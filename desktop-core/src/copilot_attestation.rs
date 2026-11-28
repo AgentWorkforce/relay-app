@@ -31,6 +31,7 @@ pub(crate) fn native_tool(name: &str) -> bool {
         name,
         "list_relay_agents"
             | "send_relay_message"
+            | "preview_relay_sender"
             | "read_relay_conversation"
             | "join_relay"
             | "leave_relay"
@@ -264,6 +265,15 @@ mod tests {
                 case["qualifiedName"]
             );
         }
+        assert_eq!(
+            tool(&json!({"toolName":"agentrelay-preview_relay_sender"})),
+            Some("preview_relay_sender")
+        );
+        assert_eq!(
+            tool(&json!({"toolName":"other-preview_relay_sender"})),
+            None
+        );
+        assert_eq!(tool(&json!({"toolName":"agentrelay-unknown_tool"})), None);
         for name in [
             "join_relay",
             "leave_relay",
@@ -277,6 +287,7 @@ mod tests {
             "read_relay_conversation",
             "list_relay_agents",
             "send_relay_message",
+            "preview_relay_sender",
         ] {
             assert_eq!(
                 tool(&json!({"toolName":format!("agentrelay-{name}")})),

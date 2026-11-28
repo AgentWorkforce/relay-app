@@ -373,7 +373,8 @@ and reply IDs, and durable history receipt when it passes.
 
 The hook exposes only a flattened tool name, not a verified MCP server URL.
 The managed Copilot namespace is `agentrelay` (no hyphen), and Desktop signs
-only the twelve exact underscore-named Relay tools. It rejects the ambiguous
+only the thirteen exact underscore-named Relay tools, including
+`preview_relay_sender`. It rejects the ambiguous
 legacy `agent-relay-*` prefix. `desktop-core/src/copilot_attestation/tool-names.json` records
 synthetic outputs from the installed SDK 1.0.73 native naming function, including
 the legacy collision between server `agent-relay` / tool `send_relay_message`
@@ -411,7 +412,7 @@ selection/configuration/grant, registration, account generation and control
 journal since issuance. A requested manual permission must have its matching
 approved completion; native rule-approved calls retain the SDK's normal policy.
 Journals provide additional call/cancellation correlation, not cryptographic
-permission or native identity. Relay's twelve native tools are advertised as
+permission or native identity. Relay's thirteen native tools are advertised as
 model-only; MCP Apps are unsupported for these native identity operations.
 
 Core holds the provider grant, mints the unchanged 60-second Cloud proof at

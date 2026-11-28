@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Copilot chats can preview their Relay sending identity.** On macOS, Agent Relay Desktop now attests Copilot's `preview_relay_sender` MCP call for the current chat, so Cloud can identify the verified Desktop sender before a message is sent. Copilot's verified Desktop MCP path remains unavailable on Linux and Windows.
+
 - **Messages stay unread until they are seen.** On macOS, Linux and Windows, loading conversation history in the background no longer clears unread messages on your other devices. The Messages page marks the conversation read when it is visible in the active window.
 
 - **An empty ChatGPT desktop chat no longer blocks Agent Relay commands in another chat.** On macOS, Linux and Windows, a chat that has started a turn can send and read messages and list agents even when another chat on the same app server has yet to start a turn.
