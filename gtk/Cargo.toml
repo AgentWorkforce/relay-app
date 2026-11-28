@@ -36,9 +36,9 @@ gtk = ["dep:gtk4", "dep:ksni"]
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main f369f105: #2308 (Codex chats without a persisted turn retain their
-# verified session attribution), over b7a15c4d: #2290 (ordered Codex direct
-# message delivery), over
+# main f369f105: #2308 (provably unwritten Codex chat locks no longer
+# invalidate another chat's verified attribution), over b7a15c4d: #2290
+# (ordered Codex direct message delivery), over
 # dec7f8bc: #2273 (Windows Claude discovery and trusted Codex hook
 # delivery, including idle-turn and restart-safe claim recovery), over
 # caac5fb: #2276 (chats open in the ChatGPT desktop app are seen running
