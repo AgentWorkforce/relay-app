@@ -171,6 +171,19 @@ struct ConversationReadState {
         return page.last { !$0.mine && !$0.id.isEmpty }?.id
     }
 
+    /// Whether a list row shows the unread dot. `unread` holds the unread
+    /// conversations' row IDs (`conversation:<peer>`). A conversation row is
+    /// unread by its own ID; an agent on the Agents list, where the app
+    /// opens, is unread when your conversation with it is, so its messages
+    /// show without switching to Messages.
+    static func rowIsUnread(source: RelayAgent.Source, id: String, name: String, unread: Set<String>) -> Bool {
+        switch source {
+        case .conversation: return unread.contains(id)
+        case .relay: return !name.isEmpty && unread.contains("conversation:\(name)")
+        case .drive, .channel: return false
+        }
+    }
+
     /// A read is posted only for an open direct conversation whose history
     /// has loaded, while the app is in the foreground. Never for a channel.
     static func mayMarkRead(isDirectConversation: Bool, isOpen: Bool, historyLoaded: Bool, appActive: Bool) -> Bool {
