@@ -133,7 +133,12 @@ How the proof reaches Cloud depends on Cloud:
   `join_relay` always keeps it: a join goes out only after Cloud took its
   proof, and the hook denies a join that has none. A background proof or
   marker is dropped, not sent, once the account or its sync generation
-  changes (sign-out, another account or workspace).
+  changes (sign-out, another account or workspace). The core answers
+  `pending` only when its key is the one the chat's identity registered; a
+  mismatch denies the call. A proof Cloud refuses gets no marker, so the call
+  is never run without the identity it needs, and a refused marker is not
+  sent again. A declaration's age is the larger of its monotonic and
+  wall-clock age, so it does not stay fresh across a system suspend.
 - **In the arguments** (an older Cloud without the handoff): the hook returns
   `hookSpecificOutput.updatedInput`, the call's own arguments with
   `_agent_relay_attestation` set to the proof, replacing any value the model

@@ -45,11 +45,12 @@ async fn retrying(f: &Fixture) {
     assert!(handoffs(f) > 0, "the background handoff started");
 }
 
-/// Asserts no further handoff POST goes out, past the retry pause.
-async fn settled(f: &Fixture, why: &str) {
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    let before = handoffs(f);
-    tokio::time::sleep(Duration::from_millis(700)).await;
+/// Brings Cloud back and asserts no handoff POST goes out past `before`,
+/// counted while the test held the (single-threaded) runtime, so before a
+/// stale retry could run.
+async fn settled(f: &Fixture, before: usize, why: &str) {
+    f.cloud.offline.store(false, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
     assert_eq!(handoffs(f), before, "{why}");
 }
 
@@ -104,8 +105,13 @@ async fn a_background_proof_is_dropped_after_an_account_change() {
         workspace_id: "6c1f3a52-0d4e-4b8a-9f27-3e5d8c7b1a90".into(),
         user_id: Some("user-2".into()),
     });
-    f.cloud.offline.store(false, Ordering::SeqCst);
-    settled(&f, "the old account's proof is not sent to the new one").await;
+    let before = handoffs(&f);
+    settled(
+        &f,
+        before,
+        "the old account's proof is not sent to the new one",
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -116,8 +122,8 @@ async fn a_background_proof_is_dropped_after_a_generation_change() {
     assert_eq!(answer["pending"], true);
     retrying(&f).await;
     f.cloud.generation.fetch_add(1, Ordering::SeqCst);
-    f.cloud.offline.store(false, Ordering::SeqCst);
-    settled(&f, "an old generation's proof is not retried").await;
+    let before = handoffs(&f);
+    settled(&f, before, "an old generation's proof is not retried").await;
 }
 
 #[tokio::test]
@@ -131,8 +137,8 @@ async fn a_marker_is_dropped_after_a_generation_change() {
     assert_eq!(refused.code, OutboundError::not_registered().code);
     retrying(&f).await;
     f.cloud.generation.fetch_add(1, Ordering::SeqCst);
-    f.cloud.offline.store(false, Ordering::SeqCst);
-    settled(&f, "an old generation's marker is not retried").await;
+    let before = handoffs(&f);
+    settled(&f, before, "an old generation's marker is not retried").await;
 }
 
 #[tokio::test]
@@ -241,4 +247,72 @@ async fn aging_a_declaration_past_the_clocks_origin_does_not_panic() {
     identities.age_async_declaration(Duration::MAX);
     assert!(!identities.claude_async_handoff());
     assert!(!identities.claude_markers_expected());
+}
+
+#[tokio::test]
+async fn a_key_the_identity_did_not_register_gets_no_pending_answer() {
+    let f = declared_fixture().await;
+    let dir = tempfile::tempdir().unwrap();
+    let other =
+        crate::claude_attestation::Key::load_or_create(&dir.path().join("other.key")).unwrap();
+    let request = Request {
+        method: "POST".into(),
+        path: "/claude/attestation".into(),
+        body: serde_json::to_vec(&call(REGISTERED, SEND)).unwrap(),
+        ..Request::default()
+    };
+    let refused = crate::attestation_route::route(
+        &f.outbound,
+        Some(Arc::new(other)),
+        f.installer.server().to_string(),
+        IN_REGISTERED,
+        agent_relay_node::relay::peer::current_uid(),
+        &request,
+    )
+    .await
+    .expect_err("no pending answer for a proof this key cannot make");
+    assert_eq!(refused.code, "claude_identity_stale");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(posts(&f)
+        .iter()
+        .all(|body| body.get("attestation").is_none()));
+}
+
+#[tokio::test]
+async fn a_refused_marker_is_posted_once() {
+    let f = fixture();
+    f.negotiate(serde_json::from_str(ALL).unwrap()).await;
+    Identities::new(f.core.clone())
+        .maintain_async_handoff()
+        .await;
+    // Cloud refuses everything: the background sync fails, so no proof is
+    // signed, and Cloud refuses the marker too.
+    *f.cloud.failure.lock().unwrap() = Some(CloudError::Status {
+        status: 403,
+        message: None,
+    });
+    let answer = f.ask(IN_REGISTERED, call(REGISTERED, SEND)).await.unwrap();
+    assert_eq!(answer["pending"], true);
+    posted(&f, |body| body.get("unattested").is_some()).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(markers(&f), 1, "a refused marker is not sent again");
+}
+
+#[tokio::test]
+async fn a_declaration_ages_through_a_system_suspend() {
+    let f = declared_fixture().await;
+    let identities = Identities::new(f.core.clone());
+    // The wall clock moves on while the monotonic clock stands still.
+    identities.suspend_after_async_declaration(Duration::from_secs(31 * 60));
+    identities.maintain_async_handoff().await;
+    assert_eq!(declarations(&f), 2, "renewed after a 31 minute suspend");
+
+    identities.suspend_after_async_declaration(Duration::from_secs(91 * 60));
+    assert!(!identities.claude_async_handoff(), "stale after a suspend");
+    assert!(identities.claude_markers_expected());
+    identities.suspend_after_async_declaration(Duration::from_secs(45 * 60));
+    assert!(
+        !identities.claude_markers_expected(),
+        "136 minutes: expired"
+    );
 }

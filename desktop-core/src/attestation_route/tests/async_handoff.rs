@@ -186,7 +186,7 @@ async fn a_background_handoff_retries_an_unreachable_cloud() {
 }
 
 #[tokio::test]
-async fn a_refused_background_proof_is_followed_by_a_marker_not_retried() {
+async fn a_refused_background_proof_is_neither_retried_nor_marked() {
     let f = declared_fixture().await;
     *f.cloud.failure.lock().unwrap() = Some(CloudError::Status {
         status: 403,
@@ -194,14 +194,19 @@ async fn a_refused_background_proof_is_followed_by_a_marker_not_retried() {
     });
     let answer = f.ask(IN_REGISTERED, call(REGISTERED, SEND)).await.unwrap();
     assert_eq!(answer["pending"], true);
-    let marker = posted(&f, |body| body.get("unattested").is_some()).await;
-    assert_eq!(marker, json!({"unattested": "toolu_01ABC"}));
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    posted(&f, |body| body.get("attestation").is_some()).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
     let proofs = posts(&f)
         .iter()
         .filter(|body| body.get("attestation").is_some())
         .count();
     assert_eq!(proofs, 1, "a refused proof is not sent again");
+    // The call needs this chat's identity: a marker would let Cloud run it
+    // without one, so Cloud's wait ends it instead.
+    assert!(
+        posts(&f).iter().all(|body| body.get("unattested").is_none()),
+        "a refused proof is not followed by a marker"
+    );
 }
 
 mod guards;

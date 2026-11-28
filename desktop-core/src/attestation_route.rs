@@ -223,9 +223,35 @@ impl Binding {
         self.current().then_some(()).ok_or_else(identity_stale)
     }
 
+    /// What a proof needs that no identity sync can supply, checked before
+    /// the hook is answered `pending`: this key is the one the identity
+    /// registered, and a proof bound to the chat's credential has a user.
+    fn signable(&self, key: &attestation::Key) -> bool {
+        self.identity.key_matches(&key.registration())
+            && (!self.identity.sender().binds_credential || self.account.user_id.is_some())
+    }
+
+    /// Answers the hook `pending` and hands off in the background, or gives
+    /// the identities back when this key cannot sign the chat's proof.
+    fn answer_pending(
+        self,
+        key: Arc<attestation::Key>,
+        tool: &str,
+        tool_use_id: &str,
+        native_join: bool,
+    ) -> Result<Value, Identities> {
+        if !self.signable(&key) {
+            return Err(self.identities);
+        }
+        tokio::spawn(self.hand_off_in_background(key, tool.into(), tool_use_id.into()));
+        Ok(json!({
+            "attestation": null, "native_join": native_join, "handoff": true, "pending": true,
+        }))
+    }
+
     /// The async handoff, after the hook was answered: the proof once it is
     /// signed (syncing this chat's identity first if Cloud lacks it), or a
-    /// marker when it cannot be.
+    /// marker when Cloud cannot hold this chat's identity.
     async fn hand_off_in_background(
         self,
         key: Arc<attestation::Key>,
@@ -233,22 +259,12 @@ impl Binding {
         tool_use_id: String,
     ) {
         let deadline = Instant::now() + BACKGROUND_BUDGET;
-        let marker = json!({ "unattested": tool_use_id });
-        let mut outcome = match self.proof(&key, &tool, &tool_use_id, deadline).await {
-            Ok(proof) => {
-                let body = json!({ "attestation": proof });
-                self.deposit(body, deadline).await
-            }
-            Err(_) => self.deposit(marker.clone(), deadline).await,
+        let outcome = match self.proof(&key, &tool, &tool_use_id, deadline).await {
+            // A proof Cloud refuses gets no marker: the call needs this
+            // chat's identity, so Cloud's wait ends it, never an unattested run.
+            Ok(proof) => self.deposit(json!({ "attestation": proof }), deadline).await,
+            Err(_) => self.deposit(json!({ "unattested": tool_use_id }), deadline).await,
         };
-        if outcome == Some("refused") {
-            // Cloud will not take this proof: a marker spares the call the
-            // wait for it. One already stored for the call is left alone.
-            agent_relay_node::relay::diagnostics::write(format_args!(
-                "Claude proof background handoff refused"
-            ));
-            outcome = self.deposit(marker, deadline).await;
-        }
         if let Some(failure) = outcome {
             agent_relay_node::relay::diagnostics::write(format_args!(
                 "Claude proof background handoff {failure}"
@@ -407,14 +423,9 @@ pub(crate) async fn route(
         handoff,
     };
     if background {
-        tokio::spawn(binding.hand_off_in_background(
-            key,
-            tool.to_string(),
-            tool_use_id.to_string(),
-        ));
-        return Ok(json!({
-            "attestation": null, "native_join": native_join, "handoff": true, "pending": true,
-        }));
+        return binding
+            .answer_pending(key, tool, tool_use_id, native_join)
+            .map_err(|identities| marked(identity_stale(), identities));
     }
     let signed = match binding.proof(&key, tool, tool_use_id, deadline).await {
         Ok(proof) => binding.dispatch(&proof, deadline).await.map(|()| proof),

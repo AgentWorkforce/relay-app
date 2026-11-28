@@ -11,7 +11,7 @@
 use super::{DesktopIdentitySync, Identities};
 use agent_relay_node::relay::cloud_session::{segment, CloudAccount};
 use serde_json::json;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// How often a declaration is renewed.
 const RENEW: Duration = Duration::from_secs(30 * 60);
@@ -27,6 +27,10 @@ pub(super) struct Declared {
     account: CloudAccount,
     generation: u64,
     at: Instant,
+    /// The wall clock at the declaration. On macOS an `Instant` stands still
+    /// while the system sleeps, so after a long suspend only this shows the
+    /// declaration's real age.
+    wall: SystemTime,
     /// How much older a test made this declaration. An `Instant` cannot be
     /// moved back past the clock's origin (on Windows, the boot, so a fresh
     /// host would panic), so tests add to its age instead.
@@ -35,11 +39,13 @@ pub(super) struct Declared {
 }
 
 impl Declared {
+    /// The older of the monotonic and the wall-clock age. A wall clock set
+    /// back counts as no time, leaving the monotonic age.
     fn age(&self) -> Duration {
         let age = self.at.elapsed();
         #[cfg(test)]
         let age = age.saturating_add(self.aged);
-        age
+        age.max(self.wall.elapsed().unwrap_or_default())
     }
 }
 
@@ -64,6 +70,7 @@ impl DesktopIdentitySync {
             account,
             generation,
             at: Instant::now(),
+            wall: SystemTime::now(),
             #[cfg(test)]
             aged: Duration::ZERO,
         });
@@ -78,6 +85,22 @@ impl DesktopIdentitySync {
             .as_mut()
         {
             declared.aged = declared.aged.saturating_add(by);
+        }
+    }
+
+    /// As a suspend of `by`: the wall clock moves on, the `Instant` does not.
+    #[cfg(test)]
+    fn suspend_declaration(&self, by: Duration) {
+        if let Some(declared) = self
+            .async_declared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_mut()
+        {
+            declared.wall = declared
+                .wall
+                .checked_sub(by)
+                .unwrap_or(SystemTime::UNIX_EPOCH);
         }
     }
 }
@@ -121,6 +144,12 @@ impl Identities {
     #[cfg(test)]
     pub(crate) fn age_async_declaration(&self, by: Duration) {
         self.state.age_declaration(by);
+    }
+
+    /// As if the system slept `by` since the last declaration.
+    #[cfg(test)]
+    pub(crate) fn suspend_after_async_declaration(&self, by: Duration) {
+        self.state.suspend_declaration(by);
     }
 
     /// Declares, or renews, this login's async handoff when Cloud
