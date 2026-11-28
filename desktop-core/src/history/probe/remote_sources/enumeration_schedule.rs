@@ -5,12 +5,22 @@ use super::*;
 /// (with or without Claude's desktop app installed) or its folder was not
 /// shared can be used now. A person who signs in, or shares the folder,
 /// then sees their cloud sessions on the next pass instead of after the
-/// interval. Only those reasons: an expired or
-/// refused login can still look usable before it is read, so a previous
-/// Keychain refusal is retried early only after a quiet read now succeeds.
+/// interval. An expired or unreadable login can still look usable before
+/// it is read, so it is retried early only once Claude Code's login (its
+/// file or Keychain item) changed after that listing, as signing in again
+/// does. A previous Keychain refusal is retried early only after a quiet
+/// read now succeeds.
 pub(super) fn due_for(host: &Host, db: &Path) -> bool {
     due(db)
         || last_enumeration(db).connectors.iter().any(|connector| {
+            if connector.connector == CLAUDE_WEB_CONNECTOR
+                && matches!(
+                    connector.reason.as_deref(),
+                    Some(claude_cloud::EXPIRED | claude_cloud::UNREADABLE)
+                )
+            {
+                return login_changed_since(host, connector.at_ms);
+            }
             if connector.state != "unavailable" {
                 return false;
             }
@@ -37,4 +47,19 @@ pub(super) fn due_for(host: &Host, db: &Path) -> bool {
                 _ => false,
             }
         })
+}
+
+/// Whether Claude Code's login changed after `at_ms`: its credentials file
+/// or its Keychain item was written since, judged by modification times
+/// alone (nothing is read, so nothing prompts).
+fn login_changed_since(host: &Host, at_ms: i64) -> bool {
+    let file_ms = std::fs::metadata(claude_cloud::credentials_path(host.home))
+        .and_then(|meta| meta.modified())
+        .ok()
+        .and_then(|at| at.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|since| i64::try_from(since.as_millis()).ok());
+    [file_ms, host.keychain.source().modified_ms()]
+        .into_iter()
+        .flatten()
+        .any(|changed| changed > at_ms)
 }
