@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Codex chats can keep using Agent Relay when another chat is still empty.** On macOS, Linux and Windows, a newly opened Codex chat that holds a writer lock before its first turn no longer makes send and read return `not_a_relay_session` for other live chats in the same Codex app server. A chat with a recorded turn still needs its open transcript for session verification.
+
 ## v2026.11.23
 
 - **Signing in can finish when a background history helper keeps an output pipe open.** On macOS, Linux and Windows, Agent Relay closes the completed install helper's event reader after a bounded drain, so local-session preparation can finish or report its actual error instead of waiting indefinitely. Final setup events remain ordered, and cancelling sign-in still reports cancellation.
