@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Sign in to Claude Code is also offered when Claude Code's sign-in has expired or cannot be read.** On macOS and Windows, Settings › Providers › Claude Code › Sharing now shows *Sign in to Claude Code* when the cloud sessions status says Claude Code's sign-in has expired or could not be read, not only when Claude Code is not signed in, since signing in again replaces the login in each case. Before, a computer whose stored Claude Code login was not usable showed the status without the button. On macOS, Agent Relay now asks for access to Claude Code's Keychain item only once the sign-in has finished, so an old item that was already there no longer uses up that request before the new login is written. On macOS, Linux and Windows, cloud sessions resume on the next pass after Claude Code's login changes, instead of up to five minutes later, and these statuses now say to sign in to Claude Code again instead of to open Claude Code.
+
 - **Copilot chats can preview their Relay sending identity.** On macOS, Agent Relay Desktop now attests Copilot's `preview_relay_sender` MCP call for the current chat, so Cloud can identify the verified Desktop sender before a message is sent. Copilot's verified Desktop MCP path remains unavailable on Linux and Windows.
 
 - **Messages stay unread until they are seen.** On macOS, Linux and Windows, loading conversation history in the background no longer clears unread messages on your other devices. The Messages page marks the conversation read when it is visible in the active window.
