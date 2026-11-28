@@ -222,8 +222,11 @@ fn shell_quote(text: &str) -> String {
 
 /// The `.command` script that runs `executable auth login` in Terminal,
 /// says how it went and removes itself. `CLAUDE_CONFIG_DIR` is cleared, so
-/// the sign-in is the default `~/.claude` login cloud sessions read.
-pub fn script(executable: &Path) -> String {
+/// the sign-in is the default `~/.claude` login cloud sessions read. Once
+/// the sign-in succeeds it creates `done`, so the app asks for Keychain
+/// access only after Claude Code has written its new login (an old or
+/// unusable Keychain item may already be there).
+pub fn script(executable: &Path, done: &Path) -> String {
     format!(
         "#!/bin/sh\n\
          # Opened by Agent Relay: Claude Code's own sign-in, for Claude Code cloud sessions.\n\
@@ -233,6 +236,7 @@ pub fn script(executable: &Path) -> String {
          echo 'Signing in to Claude Code for Agent Relay cloud sessions.'\n\
          echo\n\
          if {} auth login; then\n\
+         \x20 : > {}\n\
          \x20 echo\n\
          \x20 echo 'Signed in to Claude Code. If macOS asks whether Agent Relay may use Claude Code-credentials, choose Always Allow.'\n\
          \x20 echo 'You can close this window.'\n\
@@ -240,7 +244,8 @@ pub fn script(executable: &Path) -> String {
          \x20 echo\n\
          \x20 echo 'Claude Code sign-in did not finish. Try Sign in to Claude Code again from Agent Relay Settings.'\n\
          fi\n",
-        shell_quote(&executable.to_string_lossy())
+        shell_quote(&executable.to_string_lossy()),
+        shell_quote(&done.to_string_lossy())
     )
 }
 
@@ -262,7 +267,7 @@ pub fn start(home: &Path) -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 fn open(executable: &Path) -> Result<(), String> {
-    let path = write_script(executable).map_err(|_| NOT_STARTED.to_string())?;
+    let (path, done) = write_script(executable).map_err(|_| NOT_STARTED.to_string())?;
     let opened = std::process::Command::new("/usr/bin/open")
         .arg(&path)
         .stdin(std::process::Stdio::null())
@@ -274,14 +279,14 @@ fn open(executable: &Path) -> Result<(), String> {
         let _ = std::fs::remove_file(&path);
         return Err(NOT_STARTED.to_string());
     }
-    watch_for_login();
+    watch_for_login(done);
     Ok(())
 }
 
 /// Writes the script, owner-only, in a private folder of this user's
 /// temporary directory.
 #[cfg(target_os = "macos")]
-fn write_script(executable: &Path) -> std::io::Result<PathBuf> {
+fn write_script(executable: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
     use agent_relay_node::platform::fs as private_fs;
     use std::io::Write;
     let dir = std::env::temp_dir().join("agent-relay-claude-sign-in");
@@ -292,22 +297,33 @@ fn write_script(executable: &Path) -> std::io::Result<PathBuf> {
         std::process::id()
     ));
     let _ = std::fs::remove_file(&path);
+    let done = path.with_extension("done");
+    let _ = std::fs::remove_file(&done);
     let mut file = private_fs::private(std::fs::OpenOptions::new().write(true).create_new(true))
         .open(&path)?;
-    file.write_all(script(executable).as_bytes())?;
+    file.write_all(script(executable, &done).as_bytes())?;
     file.sync_all()?;
     drop(file);
     private_fs::set_mode(&path, 0o700)?;
-    Ok(path)
+    Ok((path, done))
 }
 
-/// Waits, on a thread of its own, for Claude Code's Keychain item, then
-/// asks for access to it as turning cloud sessions on does. One watch at a
-/// time.
+/// Waits, on a thread of its own, for the sign-in script to report that
+/// `claude auth login` succeeded (its `done` file), then asks for access to
+/// Claude Code's Keychain item as turning cloud sessions on does. Waiting
+/// for the script, not for the item, matters when an old or unusable item
+/// is already there: asking before the login rewrites it could leave the
+/// new login without access. One watch at a time; a later click's `done`
+/// file replaces the one being watched.
 #[cfg(target_os = "macos")]
-fn watch_for_login() {
+fn watch_for_login(done: PathBuf) {
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Mutex;
     static WATCHING: AtomicBool = AtomicBool::new(false);
+    static LATEST: Mutex<Option<PathBuf>> = Mutex::new(None);
+    if let Ok(mut latest) = LATEST.lock() {
+        *latest = Some(done);
+    }
     if WATCHING.swap(true, Ordering::AcqRel) {
         return;
     }
@@ -316,7 +332,10 @@ fn watch_for_login() {
         .spawn(|| {
             let deadline = std::time::Instant::now() + WATCH_FOR;
             while std::time::Instant::now() < deadline {
-                if crate::claude_keychain::present() {
+                let done = LATEST.lock().ok().and_then(|latest| latest.clone());
+                if done.as_deref().is_some_and(login_finished)
+                    && crate::claude_keychain::present()
+                {
                     crate::claude_keychain::ask_access(
                         agent_relay_node::relay::claude_dirs::cloud_sessions_on_here,
                     );
@@ -329,6 +348,13 @@ fn watch_for_login() {
     if spawned.is_err() {
         WATCHING.store(false, Ordering::Release);
     }
+}
+
+/// Whether the sign-in script reported success through `done`; the file is
+/// removed once seen.
+#[cfg(target_os = "macos")]
+fn login_finished(done: &Path) -> bool {
+    std::fs::remove_file(done).is_ok()
 }
 
 /// A console of its own, so the person sees and answers the sign-in.
@@ -454,9 +480,10 @@ mod tests {
 
     #[test]
     fn the_script_runs_claude_code_login_and_removes_itself() {
-        let script = script(Path::new(
-            "/Users/me/Library/Application Support/Claude/it's/claude",
-        ));
+        let script = script(
+            Path::new("/Users/me/Library/Application Support/Claude/it's/claude"),
+            Path::new("/tmp/agent relay/sign-in.done"),
+        );
         assert!(script.starts_with("#!/bin/sh\n"));
         assert!(script.contains("rm -f \"$0\"\n"));
         assert!(script.contains("unset CLAUDE_CONFIG_DIR\n"));
@@ -464,6 +491,23 @@ mod tests {
             "if '/Users/me/Library/Application Support/Claude/it'\\''s/claude' auth login; then"
         ));
         assert!(!script.contains("security "));
+        // Success, and only success, tells the app the login was written.
+        let (succeeded, failed) = script.split_once("else\n").unwrap();
+        assert!(succeeded.contains("  : > '/tmp/agent relay/sign-in.done'\n"));
+        assert!(!failed.contains("sign-in.done"));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_login_counts_as_finished_only_once_the_script_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let done = dir.path().join("sign-in.done");
+        // Without the script's word (an old Keychain item may be there),
+        // the watch keeps waiting.
+        assert!(!login_finished(&done));
+        std::fs::write(&done, "").unwrap();
+        assert!(login_finished(&done));
+        assert!(!done.exists(), "the done file is consumed");
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
