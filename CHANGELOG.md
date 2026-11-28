@@ -20,6 +20,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **An empty ChatGPT desktop chat no longer blocks Agent Relay commands in another chat.** On macOS, Linux and Windows, a chat that has started a turn can send and read messages and list agents even when another chat on the same app server has yet to start a turn.
 
+- **Sign in to Claude Code is also offered when Claude Code's sign-in has expired or cannot be read.** On macOS and Windows, Settings › Providers › Claude Code › Sharing now shows *Sign in to Claude Code* when the cloud sessions status says Claude Code's sign-in has expired or could not be read, not only when Claude Code is not signed in, since signing in again replaces the login in each case. Before, a computer whose stored Claude Code login was not usable showed the status without the button.
+
 ## v2026.11.23
 
 - **Signing in can finish when a background history helper keeps an output pipe open.** On macOS, Linux and Windows, Agent Relay closes the completed install helper's event reader after a bounded drain, so local-session preparation can finish or report its actual error instead of waiting indefinitely. Final setup events remain ordered, and cancelling sign-in still reports cancellation.
