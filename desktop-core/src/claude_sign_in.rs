@@ -218,9 +218,7 @@ fn owned_privately(path: &Path) -> bool {
         use std::os::unix::fs::MetadataExt;
         let uid = nix::unistd::getuid().as_raw();
         std::fs::symlink_metadata(path).is_ok_and(|m| {
-            !m.file_type().is_symlink()
-                && (m.uid() == uid || m.uid() == 0)
-                && m.mode() & 0o022 == 0
+            !m.file_type().is_symlink() && (m.uid() == uid || m.uid() == 0) && m.mode() & 0o022 == 0
         })
     }
     #[cfg(not(unix))]
@@ -343,11 +341,59 @@ fn script_name() -> String {
 /// temporary directory.
 #[cfg(target_os = "macos")]
 fn write_script(executable: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
+    write_script_in(
+        &std::env::temp_dir().join("agent-relay-claude-sign-in"),
+        executable,
+    )
+}
+
+/// A script that never ran is removed this long after it was written; a
+/// newer one may be one Terminal is still opening.
+#[cfg(target_os = "macos")]
+const LEFTOVER_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// Removes, from the private folder `dir`, scripts an earlier sign-in wrote
+/// that never ran (a script that runs removes itself) and done files no
+/// watch consumed: only this user's owner-only regular files named as
+/// [`script_name`] names them and written over [`LEFTOVER_AFTER`] ago,
+/// never a link.
+#[cfg(target_os = "macos")]
+fn remove_leftover_scripts(dir: &Path) {
+    use std::os::unix::fs::MetadataExt;
+    let uid = nix::unistd::getuid().as_raw();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let named = name.to_str().is_some_and(|name| {
+            name.starts_with("Claude Code sign-in ")
+                && (name.ends_with(".command") || name.ends_with(".done"))
+        });
+        let leftover = named
+            && std::fs::symlink_metadata(entry.path()).is_ok_and(|m| {
+                m.file_type().is_file()
+                    && m.uid() == uid
+                    && m.mode() & 0o077 == 0
+                    && m.modified()
+                        .ok()
+                        .and_then(|written| written.elapsed().ok())
+                        .is_some_and(|age| age > LEFTOVER_AFTER)
+            });
+        if leftover {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// [`write_script`] in the folder `dir`, first removing its leftovers.
+#[cfg(target_os = "macos")]
+fn write_script_in(dir: &Path, executable: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
     use agent_relay_node::platform::fs as private_fs;
     use std::io::Write;
-    let dir = std::env::temp_dir().join("agent-relay-claude-sign-in");
-    private_fs::create_private_dir_all(&dir)?;
-    private_fs::set_mode(&dir, 0o700)?;
+    private_fs::create_private_dir_all(dir)?;
+    private_fs::set_mode(dir, 0o700)?;
+    remove_leftover_scripts(dir);
     // Each click gets its own script and done file (script_name is unique
     // per click), so one click's sign-in never stands in for another's.
     let path = dir.join(script_name());
@@ -441,7 +487,9 @@ fn ready_to_ask(
 #[cfg_attr(not(windows), allow(dead_code))]
 fn login_command(executable: &Path) -> std::process::Command {
     let mut command = std::process::Command::new(executable);
-    command.args(["auth", "login"]).env_remove("CLAUDE_CONFIG_DIR");
+    command
+        .args(["auth", "login"])
+        .env_remove("CLAUDE_CONFIG_DIR");
     command
 }
 
@@ -675,33 +723,62 @@ mod tests {
         assert_eq!(desktop_app_copy(app.path()), None);
     }
 
+    /// Runs on Linux too, where a link's own mode is always 0777, so the
+    /// writable-by-others check refuses a link even without the link check;
+    /// on macOS a link has the umask's mode and only the link check refuses
+    /// it. Either way no link anywhere in the chain is followed.
     #[cfg(unix)]
     #[test]
     fn a_linked_copy_is_not_run() {
         use std::os::unix::fs::PermissionsExt;
-        let app = tempfile::tempdir().unwrap();
-        std::fs::set_permissions(app.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        let elsewhere = tempfile::tempdir().unwrap();
-        let real = copy(elsewhere.path(), "2.1.2", "b", true);
-        let folder = app.path().join("claude-code/2.1.2/b");
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join(".verified"), "x").unwrap();
-        std::os::unix::fs::symlink(&real, folder.join("claude.app")).unwrap();
-        assert_eq!(desktop_app_copy(app.path()), None);
+        for linked in [
+            "claude-code",
+            "claude-code/2.1.2",
+            "claude-code/2.1.2/b",
+            "claude-code/2.1.2/b/claude.app",
+            "claude-code/2.1.2/b/claude.app/Contents",
+            "claude-code/2.1.2/b/claude.app/Contents/MacOS",
+            "claude-code/2.1.2/b/claude.app/Contents/MacOS/claude",
+        ] {
+            let app = tempfile::tempdir().unwrap();
+            std::fs::set_permissions(app.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+            copy(app.path(), "2.1.2", "b", true);
+            // The same file or folder, moved elsewhere and linked back.
+            let elsewhere = tempfile::tempdir().unwrap();
+            let real = elsewhere.path().join("real");
+            std::fs::rename(app.path().join(linked), &real).unwrap();
+            std::os::unix::fs::symlink(&real, app.path().join(linked)).unwrap();
+            assert_eq!(desktop_app_copy(app.path()), None, "{linked}");
+            // A link to nothing is refused too.
+            std::fs::remove_file(app.path().join(linked)).unwrap();
+            std::os::unix::fs::symlink(elsewhere.path().join("gone"), app.path().join(linked))
+                .unwrap();
+            assert_eq!(desktop_app_copy(app.path()), None, "{linked} broken");
+        }
     }
 
-    #[cfg(unix)]
     #[test]
     fn the_sign_in_is_available_only_with_a_claude_to_run() {
         let home = tempfile::tempdir().unwrap();
         let none = |_: &str| None;
         assert!(!available_with(home.path(), &none, Some(&[])));
         let bin = home.path().join("bin");
+        #[cfg(unix)]
         executable(&bin.join("claude"));
+        #[cfg(windows)]
+        {
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("claude.exe"), "").unwrap();
+        }
         let path = bin.to_string_lossy().to_string();
         let env = |key: &str| (key == "PATH").then(|| path.clone());
-        // Linux has a claude to run but no terminal to open it in.
-        assert_eq!(available_with(home.path(), &env, Some(&[])), SUPPORTED);
+        assert!(locate_with(home.path(), &env, Some(&[])).is_some());
+        // macOS and Windows open it; Linux has a claude to run but no
+        // terminal to open it in, so Settings never offers it there.
+        #[cfg(any(target_os = "macos", windows))]
+        assert!(available_with(home.path(), &env, Some(&[])));
+        #[cfg(not(any(target_os = "macos", windows)))]
+        assert!(!available_with(home.path(), &env, Some(&[])));
     }
 
     #[test]
@@ -719,12 +796,54 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn every_sign_in_writes_a_script_of_its_own() {
-        let first = write_script(Path::new("/usr/bin/true")).unwrap();
-        let second = write_script(Path::new("/usr/bin/true")).unwrap();
+        let (first, first_done) = write_script(Path::new("/usr/bin/true")).unwrap();
+        let (second, second_done) = write_script(Path::new("/usr/bin/true")).unwrap();
         assert_ne!(first, second);
+        assert_ne!(first_done, second_done);
         assert!(first.is_file() && second.is_file());
         let _ = std::fs::remove_file(first);
         let _ = std::fs::remove_file(second);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_sign_in_removes_only_old_scripts_that_never_ran() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("agent-relay-claude-sign-in");
+        let old = std::time::SystemTime::now() - 2 * LEFTOVER_AFTER;
+        let write = |name: &str, mode: u32, written: std::time::SystemTime| {
+            let path = dir.join(name);
+            let file = std::fs::File::create(&path).unwrap();
+            file.set_modified(written).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            path
+        };
+        std::fs::create_dir_all(&dir).unwrap();
+        let leftover = write("Claude Code sign-in 1-2-0.command", 0o700, old);
+        let unconsumed = write("Claude Code sign-in 1-2-0.done", 0o600, old);
+        let now = std::time::SystemTime::now();
+        let recent = write("Claude Code sign-in 1-3-0.command", 0o700, now);
+        let shared = write("Claude Code sign-in 1-4-0.command", 0o744, old);
+        let other = write("notes.command", 0o700, old);
+        let target = write("target", 0o700, old);
+        let link = dir.join("Claude Code sign-in 1-5-0.command");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        // The link itself owner-only and old, so only the link check keeps it.
+        use nix::sys::stat::{fchmodat, lutimes, FchmodatFlags, Mode};
+        fchmodat(None, &link, Mode::S_IRWXU, FchmodatFlags::NoFollowSymlink).unwrap();
+        let ago = nix::sys::time::TimeVal::new(1_000_000_000, 0);
+        lutimes(&link, &ago, &ago).unwrap();
+        let (written, _) = write_script_in(&dir, Path::new("/usr/bin/true")).unwrap();
+        assert!(!leftover.exists());
+        assert!(
+            !unconsumed.exists(),
+            "an old done file no watch consumed goes too"
+        );
+        for kept in [&recent, &shared, &other, &target, &written] {
+            assert!(kept.is_file(), "{}", kept.display());
+        }
+        assert!(link.symlink_metadata().is_ok());
     }
 
     #[test]
