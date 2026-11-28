@@ -52,9 +52,9 @@ pub const CREDENTIALS_ENV: &str = "RELAYHISTORY_CLAUDE_CREDENTIALS";
 
 /// The plain reasons a Claude login cannot be used, as the remote
 /// diagnostic records them.
-pub const EXPIRED: &str = "Claude Code's sign-in has expired; open Claude Code to refresh it";
+pub const EXPIRED: &str = "Claude Code's sign-in has expired. Sign in to Claude Code again to resume cloud sessions";
 pub const UNREADABLE: &str =
-    "Claude Code's sign-in could not be read. Open Claude Code and sign in again";
+    "Claude Code's sign-in could not be read. Sign in to Claude Code again to resume cloud sessions";
 pub const NOT_SIGNED_IN: &str =
     "Claude Code is not signed in. Open Claude Code and sign in to resume cloud sessions";
 /// Claude Code has no login here, and Claude's desktop app is installed.
@@ -126,6 +126,10 @@ pub trait KeychainSource: Send + Sync {
     /// The item's secret: Claude Code's credentials JSON. Only an
     /// `interactive` read may show macOS's prompt.
     fn read(&self, interactive: bool) -> Result<Vec<u8>, claude_keychain::ReadError>;
+    /// When the item last changed, by its attributes only (never prompts).
+    fn modified_ms(&self) -> Option<i64> {
+        None
+    }
 }
 
 /// No Keychain: Linux, where Claude Code keeps its login in the file.
@@ -153,6 +157,10 @@ impl KeychainSource for LoginKeychain {
 
     fn read(&self, interactive: bool) -> Result<Vec<u8>, claude_keychain::ReadError> {
         claude_keychain::read(interactive)
+    }
+
+    fn modified_ms(&self) -> Option<i64> {
+        claude_keychain::modified_ms()
     }
 }
 

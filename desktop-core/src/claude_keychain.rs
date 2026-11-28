@@ -70,6 +70,8 @@
 //! fast does not latch. The tool's output is never logged. Product code
 //! never changes the item's access list or partition list.
 
+mod modified;
+pub use modified::modified_ms;
 #[cfg(target_os = "macos")]
 use {security_framework::os::macos::keychain::SecKeychain, std::path::Path};
 

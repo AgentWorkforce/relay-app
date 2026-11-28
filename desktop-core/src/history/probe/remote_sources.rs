@@ -1835,6 +1835,36 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn signing_in_again_after_an_unreadable_login_is_listed_without_waiting() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let api = ClaudeStub::start(false);
+        let (home, _env) = bare_home();
+        let _base = EnvGuard::set("RELAYHISTORY_CLAUDE_API_BASE_URL", api.url());
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("history.db");
+        let keychain = FakeKeychain::holding(None);
+        let host = host(home.path(), &db, &keychain);
+        let credentials = home.path().join(".claude/.credentials.json");
+        std::fs::create_dir_all(credentials.parent().unwrap()).unwrap();
+        std::fs::write(&credentials, r#"{"mcpOAuth":{}}"#).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+
+        let report = enumerate_with(&host, &db, || false).unwrap().unwrap();
+        let claude = report_for(&report, CLAUDE_WEB_CONNECTOR).unwrap();
+        assert_eq!(claude.reason.as_deref(), Some(claude_cloud::UNREADABLE));
+        // The same unusable login: the interval holds.
+        assert_eq!(enumerate_with(&host, &db, || false).unwrap(), None);
+
+        // Signed in again: listed on the next pass.
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&credentials, fresh_login()).unwrap();
+        let report = enumerate_with(&host, &db, || false).unwrap().unwrap();
+        let claude = report_for(&report, CLAUDE_WEB_CONNECTOR).unwrap();
+        assert_eq!((claude.state.as_str(), claude.sessions), ("listed", 1));
+        assert_eq!(enumerate_with(&host, &db, || false).unwrap(), None);
+    }
+
+    #[test]
     fn a_claude_sign_in_is_listed_without_waiting_out_the_interval() {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let api = ClaudeStub::start(false);
