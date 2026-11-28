@@ -331,11 +331,14 @@ fn watch_for_login(done: PathBuf) {
         .name("claude-sign-in-watch".into())
         .spawn(|| {
             let deadline = std::time::Instant::now() + WATCH_FOR;
+            let mut finished = false;
             while std::time::Instant::now() < deadline {
                 let done = LATEST.lock().ok().and_then(|latest| latest.clone());
-                if done.as_deref().is_some_and(login_finished)
-                    && crate::claude_keychain::present()
-                {
+                if ready_to_ask(
+                    &mut finished,
+                    done.as_deref(),
+                    &crate::claude_keychain::present,
+                ) {
                     crate::claude_keychain::ask_access(
                         agent_relay_node::relay::claude_dirs::cloud_sessions_on_here,
                     );
@@ -350,11 +353,16 @@ fn watch_for_login(done: PathBuf) {
     }
 }
 
-/// Whether the sign-in script reported success through `done`; the file is
-/// removed once seen.
+/// One poll of the watch: whether to ask for Keychain access now. The
+/// sign-in script's `done` file is consumed once seen and remembered in
+/// `finished`, so an item that shows up only on a later poll (or a lookup
+/// that fails once) still gets its access request.
 #[cfg(target_os = "macos")]
-fn login_finished(done: &Path) -> bool {
-    std::fs::remove_file(done).is_ok()
+fn ready_to_ask(finished: &mut bool, done: Option<&Path>, present: &dyn Fn() -> bool) -> bool {
+    if done.is_some_and(|done| std::fs::remove_file(done).is_ok()) {
+        *finished = true;
+    }
+    *finished && present()
 }
 
 /// A console of its own, so the person sees and answers the sign-in.
@@ -502,12 +510,16 @@ mod tests {
     fn the_login_counts_as_finished_only_once_the_script_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let done = dir.path().join("sign-in.done");
-        // Without the script's word (an old Keychain item may be there),
-        // the watch keeps waiting.
-        assert!(!login_finished(&done));
+        let mut finished = false;
+        // An item is there, but the script has not reported: an old or
+        // unusable login, so the watch keeps waiting.
+        assert!(!ready_to_ask(&mut finished, Some(&done), &|| true));
         std::fs::write(&done, "").unwrap();
-        assert!(login_finished(&done));
+        // Reported, but the item is not found yet (or the lookup failed).
+        assert!(!ready_to_ask(&mut finished, Some(&done), &|| false));
         assert!(!done.exists(), "the done file is consumed");
+        // A later poll that finds the item still asks.
+        assert!(ready_to_ask(&mut finished, Some(&done), &|| true));
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
