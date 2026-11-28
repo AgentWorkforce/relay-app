@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Copilot chats can preview their Relay sending identity.** On macOS, Agent Relay Desktop now attests Copilot's `preview_relay_sender` MCP call for the current chat, so Cloud can identify the verified Desktop sender before a message is sent. Copilot's verified Desktop MCP path remains unavailable on Linux and Windows.
+
 ## v2026.11.23
 
 - **Signing in can finish when a background history helper keeps an output pipe open.** On macOS, Linux and Windows, Agent Relay closes the completed install helper's event reader after a bounded drain, so local-session preparation can finish or report its actual error instead of waiting indefinitely. Final setup events remain ordered, and cancelling sign-in still reports cancellation.
