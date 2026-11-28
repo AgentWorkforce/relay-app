@@ -23,6 +23,23 @@ final class ConversationReadStateTests: XCTestCase {
         return state
     }
 
+    // MARK: Row dots
+
+    func testAnAgentOnTheAgentsListShowsItsConversationsUnreadDot() {
+        let unread: Set<String> = ["conversation:peer-a"]
+        XCTAssertTrue(ConversationReadState.rowIsUnread(source: .conversation, id: "conversation:peer-a",
+                                                        name: "peer-a", unread: unread))
+        XCTAssertTrue(ConversationReadState.rowIsUnread(source: .relay, id: "relay:peer-a@desk",
+                                                        name: "peer-a", unread: unread))
+        XCTAssertFalse(ConversationReadState.rowIsUnread(source: .relay, id: "relay:peer-b@desk",
+                                                         name: "peer-b", unread: unread))
+        XCTAssertFalse(ConversationReadState.rowIsUnread(source: .drive, id: "drive:node/peer-a",
+                                                         name: "peer-a", unread: unread))
+        XCTAssertFalse(ConversationReadState.rowIsUnread(source: .channel, id: "channel:general",
+                                                         name: "peer-a", unread: unread))
+        XCTAssertFalse(ConversationReadState.rowIsUnread(source: .relay, id: "relay:", name: "", unread: unread))
+    }
+
     // MARK: Inbox parsing
 
     func testInboxListsUnreadConversationsWithTheirLastMessage() {

@@ -1928,7 +1928,8 @@ private enum SecureStore {
             rowSummary: id.isEmpty ? nil : rowSummaries[id],
             recordedSummary: id.isEmpty ? nil : sessionSummaryState(for: id),
             goal: id.isEmpty ? "" : goals[id] ?? "",
-            unread: agent.source == .conversation && unreadConversationIDs.contains(agent.id),
+            unread: ConversationReadState.rowIsUnread(source: agent.source, id: agent.id, name: agent.name,
+                                                       unread: unreadConversationIDs),
             lastEventAt: id.isEmpty ? nil : loadedLastEventAt(for: agent))
         return AgentRowModel(agent: agent, loaded: loaded, now: now)
     }
