@@ -4661,6 +4661,25 @@ final class AppModelTests: XCTestCase {
         model.shutdown()
     }
 
+    func testTheSignInNotificationRoutesItsAnswersAndASuccessClearsARefusal() async {
+        let model = model()
+        await model.claudeSignInNoticeAnswered(.openSettings)
+        XCTAssertEqual(model.page, .settings(.tools))
+        XCTAssertEqual(core.callCount("claude_cloud.sign_in"), 0)
+        model.page = .sessions
+        core.on("claude_cloud.sign_in") { _ in throw FakeCore.Failure(kind: "refused", message: "No claude command was found.") }
+        await model.claudeSignInNoticeAnswered(.signIn)
+        XCTAssertEqual(core.callCount("claude_cloud.sign_in"), 1)
+        XCTAssertEqual(model.claudeSignInError, "No claude command was found.")
+        XCTAssertEqual(model.page, .settings(.tools))
+        core.on("claude_cloud.sign_in") { _ in [:] }
+        model.page = .sessions
+        await model.claudeSignInNoticeAnswered(.signIn)
+        XCTAssertNil(model.claudeSignInError)
+        XCTAssertEqual(model.page, .sessions)
+        model.shutdown()
+    }
+
     func testTheTeammatesToggleSendsItsValueExplicitly() async {
         let model = model()
         _ = await model.setSetting(SettingsChange(spawnAllowTeammates: false))
