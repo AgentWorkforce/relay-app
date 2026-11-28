@@ -292,9 +292,13 @@ fn write_script(executable: &Path) -> std::io::Result<(PathBuf, PathBuf)> {
     let dir = std::env::temp_dir().join("agent-relay-claude-sign-in");
     private_fs::create_private_dir_all(&dir)?;
     private_fs::set_mode(&dir, 0o700)?;
+    // Each click gets its own script and done file, so one click's
+    // sign-in never stands in for another's.
+    static CLICKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let path = dir.join(format!(
-        "Claude Code sign-in {}.command",
-        std::process::id()
+        "Claude Code sign-in {}-{}.command",
+        std::process::id(),
+        CLICKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
     let _ = std::fs::remove_file(&path);
     let done = path.with_extension("done");
@@ -322,7 +326,11 @@ fn watch_for_login(done: PathBuf) {
     static WATCHING: AtomicBool = AtomicBool::new(false);
     static LATEST: Mutex<Option<PathBuf>> = Mutex::new(None);
     if let Ok(mut latest) = LATEST.lock() {
-        *latest = Some(done);
+        // A newer click supersedes the previous one; its done file, if it
+        // turns up, is never counted.
+        if let Some(previous) = latest.replace(done) {
+            let _ = std::fs::remove_file(previous);
+        }
     }
     if WATCHING.swap(true, Ordering::AcqRel) {
         return;
@@ -331,7 +339,7 @@ fn watch_for_login(done: PathBuf) {
         .name("claude-sign-in-watch".into())
         .spawn(|| {
             let deadline = std::time::Instant::now() + WATCH_FOR;
-            let mut finished = false;
+            let mut finished = None;
             while std::time::Instant::now() < deadline {
                 let done = LATEST.lock().ok().and_then(|latest| latest.clone());
                 if ready_to_ask(
@@ -353,16 +361,28 @@ fn watch_for_login(done: PathBuf) {
     }
 }
 
-/// One poll of the watch: whether to ask for Keychain access now. The
-/// sign-in script's `done` file is consumed once seen and remembered in
-/// `finished`, so an item that shows up only on a later poll (or a lookup
-/// that fails once) still gets its access request.
+/// One poll of the watch: whether to ask for Keychain access now. `latest`
+/// is the newest click's done file. Its creation is consumed once seen and
+/// remembered in `finished` (as that click's file), so an item that shows
+/// up only on a later poll, or a lookup that fails once, still gets its
+/// access request. A newer click clears what an older one finished: only
+/// the latest click's sign-in counts.
 #[cfg(target_os = "macos")]
-fn ready_to_ask(finished: &mut bool, done: Option<&Path>, present: &dyn Fn() -> bool) -> bool {
-    if done.is_some_and(|done| std::fs::remove_file(done).is_ok()) {
-        *finished = true;
+fn ready_to_ask(
+    finished: &mut Option<PathBuf>,
+    latest: Option<&Path>,
+    present: &dyn Fn() -> bool,
+) -> bool {
+    let Some(latest) = latest else {
+        return false;
+    };
+    if finished.as_deref() != Some(latest) {
+        *finished = None;
     }
-    *finished && present()
+    if std::fs::remove_file(latest).is_ok() {
+        *finished = Some(latest.to_path_buf());
+    }
+    finished.is_some() && present()
 }
 
 /// A console of its own, so the person sees and answers the sign-in.
@@ -510,7 +530,7 @@ mod tests {
     fn the_login_counts_as_finished_only_once_the_script_says_so() {
         let dir = tempfile::tempdir().unwrap();
         let done = dir.path().join("sign-in.done");
-        let mut finished = false;
+        let mut finished = None;
         // An item is there, but the script has not reported: an old or
         // unusable login, so the watch keeps waiting.
         assert!(!ready_to_ask(&mut finished, Some(&done), &|| true));
@@ -520,6 +540,30 @@ mod tests {
         assert!(!done.exists(), "the done file is consumed");
         // A later poll that finds the item still asks.
         assert!(ready_to_ask(&mut finished, Some(&done), &|| true));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn only_the_latest_clicks_sign_in_counts() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, b) = (dir.path().join("a.done"), dir.path().join("b.done"));
+
+        // B supersedes A before A finishes: A's late report never counts.
+        let mut finished = None;
+        assert!(!ready_to_ask(&mut finished, Some(&a), &|| true));
+        std::fs::write(&a, "").unwrap();
+        assert!(!ready_to_ask(&mut finished, Some(&b), &|| true));
+        std::fs::write(&b, "").unwrap();
+        assert!(ready_to_ask(&mut finished, Some(&b), &|| true));
+
+        // A finishes while the item is not found yet, then B starts: the
+        // watch waits for B instead of asking on A's sign-in.
+        let mut finished = None;
+        std::fs::write(&a, "").unwrap();
+        assert!(!ready_to_ask(&mut finished, Some(&a), &|| false));
+        assert!(!ready_to_ask(&mut finished, Some(&b), &|| true));
+        std::fs::write(&b, "").unwrap();
+        assert!(ready_to_ask(&mut finished, Some(&b), &|| true));
     }
 
     #[cfg(not(any(target_os = "macos", windows)))]
