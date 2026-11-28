@@ -29,6 +29,49 @@ public enum ClaudeSignInNotice {
         }
     }
 
+    /// What answering the notification does.
+    public enum Response: Equatable, Sendable {
+        /// Its Sign in button: the same sign-in as Settings' button.
+        case signIn
+        /// A click on the notification itself: Claude Code's settings page.
+        case openSettings
+    }
+
+    /// What answering a notification of `category` with `action` does;
+    /// `nil` for another notification or a dismissal. `defaultAction` is
+    /// the system's identifier for a click on the notification itself.
+    public static func response(category: String, action: String, defaultAction: String) -> Response? {
+        guard category == categoryID else { return nil }
+        if action == signInActionID { return .signIn }
+        return action == defaultAction ? .openSettings : nil
+    }
+
+    /// Whether a refusal of an earlier sign-in should stop showing: the
+    /// core reports health that no longer offers the sign-in.
+    public static func clearsRefusal(_ health: ClaudeCloudHealth?) -> Bool {
+        guard let health else { return false }
+        return !ClaudeCloudHealthCopy.offersSignIn(health)
+    }
+
+    /// The flag kept in `defaults` under `notifiedKey`, applied to each
+    /// health the core reports.
+    public struct Store {
+        private let defaults: UserDefaults
+
+        public init(defaults: UserDefaults) {
+            self.defaults = defaults
+        }
+
+        public var notified: Bool { defaults.bool(forKey: ClaudeSignInNotice.notifiedKey) }
+
+        /// Keeps the flag `decide` returns; whether to post now.
+        public func note(_ health: ClaudeCloudHealth?) -> Bool {
+            let decision = ClaudeSignInNotice.decide(health, notified: notified)
+            if decision.notified != notified { defaults.set(decision.notified, forKey: ClaudeSignInNotice.notifiedKey) }
+            return decision.notify
+        }
+    }
+
     /// One notification per episode: posted when the sign-in is first
     /// offered, never again while it stays offered, and allowed again once
     /// the core reports health without it. No health (not reported yet,

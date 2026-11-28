@@ -103,14 +103,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let content = response.notification.request.content
         let link = content.userInfo["link"] as? String
-        let claudeSignIn = content.categoryIdentifier == ClaudeSignInNotice.categoryID
-        let action = response.actionIdentifier
+        let claudeSignIn = ClaudeSignInNotice.response(category: content.categoryIdentifier,
+                                                       action: response.actionIdentifier,
+                                                       defaultAction: UNNotificationDefaultActionIdentifier)
+        let isClaudeSignIn = content.categoryIdentifier == ClaudeSignInNotice.categoryID
         Task { @MainActor in
-            if claudeSignIn {
-                if action != UNNotificationDismissActionIdentifier {
-                    model.claudeSignInNoticeAnswered(signIn: action == ClaudeSignInNotice.signInActionID)
-                }
-            } else if let link, let url = URL(string: link), ["https", "http"].contains(url.scheme ?? "") {
+            if let claudeSignIn {
+                await model.claudeSignInNoticeAnswered(claudeSignIn)
+            } else if !isClaudeSignIn, let link, let url = URL(string: link), ["https", "http"].contains(url.scheme ?? "") {
                 NSWorkspace.shared.open(url)
             }
             completionHandler()

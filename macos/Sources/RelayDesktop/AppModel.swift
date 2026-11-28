@@ -1731,11 +1731,8 @@ final class AppModel {
     /// (`ClaudeSignInNotice`) when the core first offers the sign-in; the
     /// flag that says it was posted outlives a relaunch.
     private func noteClaudeCloudHealth() {
-        guard notificationsAvailable else { return }
-        let notified = defaults.bool(forKey: ClaudeSignInNotice.notifiedKey)
-        let decision = ClaudeSignInNotice.decide(status?.claudeCloud, notified: notified)
-        if decision.notified != notified { defaults.set(decision.notified, forKey: ClaudeSignInNotice.notifiedKey) }
-        guard decision.notify else { return }
+        if ClaudeSignInNotice.clearsRefusal(status?.claudeCloud) { claudeSignInError = nil }
+        guard notificationsAvailable, ClaudeSignInNotice.Store(defaults: defaults).note(status?.claudeCloud) else { return }
         let content = UNMutableNotificationContent()
         content.title = ClaudeSignInNotice.title
         content.body = ClaudeSignInNotice.body
@@ -1747,13 +1744,11 @@ final class AppModel {
     /// same sign-in as Settings' button, and a refusal shows under that
     /// button on Claude Code's page; a click on the notification itself
     /// opens that page.
-    func claudeSignInNoticeAnswered(signIn: Bool) {
-        guard signIn else { showClaudeSharingSettings(); return }
-        Task {
-            guard let error = await signInToClaudeCode() else { return }
-            claudeSignInError = error
-            showClaudeSharingSettings()
-        }
+    func claudeSignInNoticeAnswered(_ response: ClaudeSignInNotice.Response) async {
+        guard response == .signIn else { showClaudeSharingSettings(); return }
+        guard let error = await signInToClaudeCode() else { return }
+        claudeSignInError = error
+        showClaudeSharingSettings()
     }
 
     /// Settings › Providers › Claude Code, where the Sharing section is.
@@ -2914,6 +2909,7 @@ final class AppModel {
     func signInToClaudeCode() async -> String? {
         do {
             try await client.claudeCloudSignIn()
+            claudeSignInError = nil
             return nil
         } catch {
             return error.localizedDescription

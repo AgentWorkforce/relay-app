@@ -326,6 +326,9 @@ pub struct State {
     /// Why the Devin and Cursor CLI hook rows' last changes failed.
     pub hook_errors: crate::models::HookRowErrors,
     pub claude_folders_error: Option<String>,
+    /// The core's refusal of the last Claude Code sign-in, cleared with the
+    /// error it set once the sign-in is no longer offered.
+    pub claude_sign_in_refusal: Option<String>,
     /// `None` until `settings.get` answers. What is shown: the confirmed
     /// values with every pending change applied in order.
     pub settings: Option<SettingsValues>,

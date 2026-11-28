@@ -12,7 +12,8 @@ use super::widgets::{
 use crate::models::{
     claude_cloud_health_detail, claude_cloud_health_label, claude_code_sign_in_offered,
     claude_folder_detail, claude_folder_display_path, claude_folder_removable,
-    claude_folders_adding, claude_folders_removing, claude_sign_in_notice,
+    claude_folders_adding, claude_folders_removing, claude_sign_in_clears_refusal,
+    claude_sign_in_notice,
     CLAUDE_CLOUD_SESSIONS_DETAIL, CLAUDE_SIGN_IN_NOTICE_ACTION, CLAUDE_SIGN_IN_NOTICE_BODY,
     CLAUDE_SIGN_IN_NOTICE_TITLE, CLAUDE_SIGN_IN_NOTIFIED_KEY,
     CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP, CLAUDE_FOLDERS_ADD,
@@ -351,7 +352,10 @@ impl App {
             move |app, result| {
                 let error = result.err().map(|error| error.message);
                 let refused = error.is_some();
-                app.update_state(|state| state.claude_folders_error = error);
+                app.update_state(|state| {
+                    state.claude_sign_in_refusal = error.clone();
+                    state.claude_folders_error = error;
+                });
                 if reveal && refused {
                     app.open_provider("claude");
                 } else {
@@ -365,6 +369,14 @@ impl App {
     /// core first offers the sign-in; the preference that says it was posted
     /// outlives a relaunch. Matches the Mac's `ClaudeSignInNotice`.
     pub(in crate::ui) fn note_claude_cloud_health(&self, health: Option<&ClaudeCloudHealth>) {
+        if claude_sign_in_clears_refusal(health) {
+            self.update_state(|state| {
+                let refusal = state.claude_sign_in_refusal.take();
+                if refusal.is_some() && state.claude_folders_error == refusal {
+                    state.claude_folders_error = None;
+                }
+            });
+        }
         let notified = self
             .prefs()
             .get(CLAUDE_SIGN_IN_NOTIFIED_KEY)

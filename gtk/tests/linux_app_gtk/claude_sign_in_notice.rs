@@ -14,7 +14,13 @@ pub const TESTS: &[(&str, Test)] = &[
         "a_relaunch_during_a_claude_code_sign_in_episode_does_not_notify",
         a_relaunch_during_a_claude_code_sign_in_episode_does_not_notify,
     ),
+    (
+        "the_notification_actions_open_claude_and_sign_in",
+        the_notification_actions_open_claude_and_sign_in,
+    ),
 ];
+
+const REFUSED: &str = "No claude command was found.";
 
 fn health(sign_in: bool) -> Value {
     if sign_in {
@@ -89,4 +95,75 @@ fn a_relaunch_during_a_claude_code_sign_in_episode_does_not_notify(
     report(&case, health(true));
     assert!(case.desktop.notices.borrow().is_empty());
     assert_eq!(notified_flag(&case), Some(true));
+}
+
+/// Settings › Providers › Claude Code is showing.
+fn on_claude(case: &Case) -> bool {
+    case.app.page() == Page::Settings(Pane::Tools)
+        && case.app.with_state(|state| {
+            !state.tools.provider_overview && state.tools.provider_id.as_deref() == Some("claude")
+        })
+}
+
+/// The notification's body and button run the actions the app installs on
+/// its application: the body opens Claude Code's page, and the button signs
+/// in, opening that page with the refusal when the core refuses.
+fn the_notification_actions_open_claude_and_sign_in(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, |core| tools::answers(core, true));
+    case.answer("claude_cloud.sign_in", fail(ErrorKind::Refused, REFUSED));
+    case.sign_in();
+    let application = gtk::Application::new(
+        Some("com.agentrelay.ClaudeSignInNoticeTest"),
+        gtk::gio::ApplicationFlags::NON_UNIQUE,
+    );
+    application.register(gtk::gio::Cancellable::NONE).unwrap();
+    case.app.window().set_application(Some(&application));
+    case.app.install_claude_sign_in_actions(&application);
+    case.app.go(Page::Settings(Pane::Tools));
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.tools.report.is_some() && !state.tools.loading)
+    });
+
+    // A click on the notification itself.
+    case.app.go(Page::Sessions);
+    application.activate_action("claude-code-settings", None);
+    case.pump(on_claude);
+    assert!(case.called("claude_cloud.sign_in").is_empty());
+
+    // Its Sign in button, refused: Claude Code's page shows why.
+    case.app.go(Page::Sessions);
+    application.activate_action("claude-code-sign-in", None);
+    case.pump(|case| {
+        on_claude(case)
+            && case
+                .app
+                .with_state(|state| state.claude_folders_error.as_deref() == Some(REFUSED))
+    });
+    assert_eq!(case.called("claude_cloud.sign_in").len(), 1);
+    // The refusal stays while the sign-in is offered and goes once it is not.
+    report(&case, health(true));
+    assert_eq!(
+        case.app
+            .with_state(|state| state.claude_folders_error.clone()),
+        Some(REFUSED.to_string())
+    );
+    report(&case, health(false));
+    assert!(case
+        .app
+        .with_state(|state| state.claude_folders_error.is_none()));
+    report(&case, health(true));
+
+    // Signed in: the refusal goes, and the window stays where it was.
+    case.answer("claude_cloud.sign_in", json!({}));
+    case.app.go(Page::Sessions);
+    application.activate_action("claude-code-sign-in", None);
+    case.pump(|case| {
+        case.called("claude_cloud.sign_in").len() == 2
+            && case
+                .app
+                .with_state(|state| state.claude_folders_error.is_none())
+    });
+    case.settle();
+    assert_eq!(case.app.page(), Page::Sessions);
 }

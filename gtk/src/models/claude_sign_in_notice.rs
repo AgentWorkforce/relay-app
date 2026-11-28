@@ -45,6 +45,12 @@ pub fn claude_sign_in_notice(
     }
 }
 
+/// Whether a refusal of an earlier sign-in should stop showing: the core
+/// reports health that no longer offers the sign-in.
+pub fn claude_sign_in_clears_refusal(health: Option<&ClaudeCloudHealth>) -> bool {
+    health.is_some_and(|health| !claude_code_sign_in_offered(Some(health)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,6 +131,15 @@ mod tests {
         let mut notified = true;
         assert_eq!(posts(&[None], &mut notified), [false]);
         assert!(notified);
+    }
+
+    #[test]
+    fn a_refusal_stops_showing_once_the_sign_in_is_no_longer_offered() {
+        assert!(claude_sign_in_clears_refusal(working().as_ref()));
+        let unsaid = health(ClaudeCloudHealthState::Blocked, false);
+        assert!(claude_sign_in_clears_refusal(Some(&unsaid)));
+        assert!(!claude_sign_in_clears_refusal(offered().as_ref()));
+        assert!(!claude_sign_in_clears_refusal(None));
     }
 
     #[test]
