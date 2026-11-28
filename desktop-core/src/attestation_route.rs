@@ -19,7 +19,10 @@
 //! [`crate::desktop_identity::async_handoff`]), the route answers at once
 //! with `pending` and hands the proof off in the background. A slow Cloud
 //! then delays the call instead of failing the hook. A call from this chat
-//! that gets no proof gets a marker instead, so Cloud stops waiting for it.
+//! that the route refuses before answering gets a marker instead, so Cloud
+//! stops waiting for it. A call answered `pending` never gets one: if its
+//! proof cannot be made or Cloud refuses it, Cloud's wait ends the call
+//! (the owner's decision, 2026-11-28).
 //! `join_relay` keeps the synchronous handoff: it is denied without a proof.
 //! A background attempt is dropped once the account or its generation changes.
 
@@ -250,8 +253,8 @@ impl Binding {
     }
 
     /// The async handoff, after the hook was answered: the proof once it is
-    /// signed (syncing this chat's identity first if Cloud lacks it), or a
-    /// marker when Cloud cannot hold this chat's identity.
+    /// signed (syncing this chat's identity first if Cloud lacks it), and
+    /// nothing when it cannot be.
     async fn hand_off_in_background(
         self,
         key: Arc<attestation::Key>,
@@ -259,13 +262,17 @@ impl Binding {
         tool_use_id: String,
     ) {
         let deadline = Instant::now() + BACKGROUND_BUDGET;
-        let outcome = match self.proof(&key, &tool, &tool_use_id, deadline).await {
-            // A proof Cloud refuses gets no marker: the call needs this
-            // chat's identity, so Cloud's wait ends it, never an unattested run.
-            Ok(proof) => self.deposit(json!({ "attestation": proof }), deadline).await,
-            Err(_) => self.deposit(json!({ "unattested": tool_use_id }), deadline).await,
+        // The call already left needing this chat's identity. Whether its
+        // proof cannot be made or Cloud refuses it, no marker follows, so
+        // Cloud's wait ends the call and it never runs without that identity
+        // (the owner's decision, 2026-11-28).
+        let Ok(proof) = self.proof(&key, &tool, &tool_use_id, deadline).await else {
+            agent_relay_node::relay::diagnostics::write(format_args!(
+                "Claude proof background handoff could not sign"
+            ));
+            return;
         };
-        if let Some(failure) = outcome {
+        if let Some(failure) = self.deposit(json!({ "attestation": proof }), deadline).await {
             agent_relay_node::relay::diagnostics::write(format_args!(
                 "Claude proof background handoff {failure}"
             ));

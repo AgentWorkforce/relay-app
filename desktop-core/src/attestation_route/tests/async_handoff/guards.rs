@@ -142,7 +142,7 @@ async fn a_marker_is_dropped_after_a_generation_change() {
 }
 
 #[tokio::test]
-async fn a_signing_failure_after_pending_sends_a_marker() {
+async fn a_signing_failure_after_pending_sends_nothing() {
     let f = fixture();
     f.negotiate(serde_json::from_str(ALL).unwrap()).await;
     // Cloud skips this chat's identity, so the background sync cannot make
@@ -155,11 +155,32 @@ async fn a_signing_failure_after_pending_sends_a_marker() {
         .await;
     let answer = f.ask(IN_REGISTERED, call(REGISTERED, SEND)).await.unwrap();
     assert_eq!(answer["pending"], true, "the hook was answered first");
-    let marker = posted(&f, |body| body.get("unattested").is_some()).await;
-    assert_eq!(marker, json!({"unattested": "toolu_01ABC"}));
-    assert!(posts(&f)
-        .iter()
-        .all(|body| body.get("attestation").is_none()));
+    let synced = |f: &Fixture| {
+        f.cloud
+            .calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(m, _, _)| m == "PUT")
+    };
+    for _ in 0..100 {
+        if synced(&f) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        synced(&f),
+        "the background handoff tried to sync the identity"
+    );
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    // The call needs this chat's identity: Cloud's wait ends it, so neither
+    // a proof nor a marker goes out (the owner's decision, 2026-11-28).
+    assert_eq!(
+        handoffs(&f),
+        0,
+        "no marker or proof after a signing failure"
+    );
 }
 
 #[tokio::test]
@@ -280,19 +301,16 @@ async fn a_key_the_identity_did_not_register_gets_no_pending_answer() {
 
 #[tokio::test]
 async fn a_refused_marker_is_posted_once() {
-    let f = fixture();
-    f.negotiate(serde_json::from_str(ALL).unwrap()).await;
-    Identities::new(f.core.clone())
-        .maintain_async_handoff()
-        .await;
-    // Cloud refuses everything: the background sync fails, so no proof is
-    // signed, and Cloud refuses the marker too.
+    let f = declared_fixture().await;
     *f.cloud.failure.lock().unwrap() = Some(CloudError::Status {
         status: 403,
         message: None,
     });
-    let answer = f.ask(IN_REGISTERED, call(REGISTERED, SEND)).await.unwrap();
-    assert_eq!(answer["pending"], true);
+    // A chat this desktop has not registered is refused before the hook is
+    // answered, so it gets a marker, and Cloud refuses that too.
+    f.ask(IN_UNREGISTERED, call(UNREGISTERED, SEND))
+        .await
+        .unwrap_err();
     posted(&f, |body| body.get("unattested").is_some()).await;
     tokio::time::sleep(Duration::from_millis(600)).await;
     assert_eq!(markers(&f), 1, "a refused marker is not sent again");

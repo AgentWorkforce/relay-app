@@ -6,7 +6,9 @@
 //! denied tool call. Cloud keeps a declaration for 2 hours. It is renewed
 //! every half hour, and the background handoff runs only while one is
 //! recent. While Cloud may still wait on this login's calls, every call
-//! the core will not sign gets a marker, so Cloud stops waiting for it.
+//! the core refuses before answering the hook gets a marker, so Cloud stops
+//! waiting for it. A call answered `pending` gets none, even when its proof
+//! then cannot be made (the owner's decision, 2026-11-28).
 
 use super::{DesktopIdentitySync, Identities};
 use agent_relay_node::relay::cloud_session::{segment, CloudAccount};
@@ -130,8 +132,8 @@ impl Identities {
         })
     }
 
-    /// Cloud may wait on this login's calls, so a call that gets no proof
-    /// needs a marker.
+    /// Cloud may wait on this login's calls, so a call the core refuses
+    /// before answering the hook needs a marker.
     pub fn claude_markers_expected(&self) -> bool {
         let cloud = &self.plugins.cloud;
         cloud.account().is_some_and(|account| {

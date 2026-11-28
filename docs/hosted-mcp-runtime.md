@@ -123,10 +123,14 @@ How the proof reaches Cloud depends on Cloud:
   proof, retrying an unreachable or failing Cloud for up to 9 seconds. When the
   call reaches Cloud before its proof, Cloud waits up to 10 seconds for it,
   but only for tools that act as the chat and only for a login that declared.
-  When a call from a verified chat cannot be signed (the chat is not
-  registered, its identity is stale, no key), the core POSTs
-  `{"unattested": "<tool_use_id>"}` instead, so Cloud stops waiting and runs
-  the call without the chat's identity. Markers are sent while a declaration
+  When the core refuses a call from a verified chat before answering the
+  hook (the chat is not registered, its identity is stale, no key), it POSTs
+  `{"unattested": "<tool_use_id>"}`, so Cloud stops waiting for a proof that
+  will not come. A call already answered `pending` never gets a marker: if
+  its proof then cannot be made (for example, Cloud has not accepted the
+  chat's identity) or Cloud refuses it, nothing is sent, Cloud's wait times
+  out, and the call never runs without the chat's identity. This fail-closed
+  behaviour is the owner's decision (2026-11-28). Markers are sent while a declaration
   might still be in force at Cloud (up to 2 h 15 min after it). A slow Cloud
   therefore delays a call rather than denying it in the hook's 5 seconds.
   Without a recent declaration the core keeps the synchronous handoff.
@@ -135,9 +139,7 @@ How the proof reaches Cloud depends on Cloud:
   marker is dropped, not sent, once the account or its sync generation
   changes (sign-out, another account or workspace). The core answers
   `pending` only when its key is the one the chat's identity registered; a
-  mismatch denies the call. A proof Cloud refuses gets no marker, so the call
-  is never run without the identity it needs, and a refused marker is not
-  sent again. A declaration's age is the larger of its monotonic and
+  mismatch denies the call. A refused marker is not sent again. A declaration's age is the larger of its monotonic and
   wall-clock age, so it does not stay fresh across a system suspend.
 - **In the arguments** (an older Cloud without the handoff): the hook returns
   `hookSpecificOutput.updatedInput`, the call's own arguments with
