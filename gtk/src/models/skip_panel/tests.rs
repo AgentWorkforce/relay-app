@@ -1,0 +1,253 @@
+//! The Mac's `SkipPanelCopy` and `SkipPageDescriber` pin the same words.
+
+use super::*;
+use agent_relay_node::relay::contract::agents::LocalSession;
+use agent_relay_node::relay::store::{SessionKind, Target};
+
+/// The Mac's copy, read from its source so the two cannot drift.
+const MAC: &str = include_str!("../../../../macos/Sources/RelayDesktop/SkipPanelModel.swift");
+
+const NOW: i64 = 10 * 24 * 60 * 60 * 1_000;
+
+fn row(id: &str, live: bool) -> LocalSessionRow {
+    LocalSessionRow {
+        upload: None,
+        relay: Some(LocalSession {
+            target: Target::new(SessionKind::ClaudeTerminal, id),
+            title: format!("Fix {id}\nnow"),
+            project: Some("relay-app".into()),
+            directory: None,
+            live,
+            running: Some(live),
+            holder: None,
+            updated_at_ms: Some(NOW - 5 * 60_000),
+            host: None,
+            registration: None,
+            delivery_wait: None,
+            suggested_name: format!("claude-{id}"),
+        }),
+    }
+}
+
+fn entry(kind: &str, role: &str, text: &str) -> LocalTranscriptEntry {
+    LocalTranscriptEntry {
+        id: text.into(),
+        role: role.into(),
+        kind: kind.into(),
+        text: text.into(),
+        image_path: None,
+        timestamp_ms: 0,
+        truncated: false,
+    }
+}
+
+#[test]
+fn the_copy_matches_the_mac_word_for_word() {
+    for (key, value) in [
+        ("title", SKIP_TITLE),
+        ("settingTitle", SKIP_SETTING_TITLE),
+        ("settingDetail", SKIP_SETTING_DETAIL),
+        ("environmentOn", SKIP_ENVIRONMENT_ON),
+        ("environmentOff", SKIP_ENVIRONMENT_OFF),
+        ("collapse", SKIP_COLLAPSE),
+        ("expand", SKIP_EXPAND),
+        ("fullWindow", SKIP_FULL_WINDOW),
+        ("exitFullWindow", SKIP_EXIT_FULL_WINDOW),
+        ("refresh", SKIP_REFRESH),
+        ("placeholder", SKIP_PLACEHOLDER),
+        ("send", SKIP_SEND),
+        ("onThisPage", SKIP_ON_THIS_PAGE),
+        ("reading", SKIP_READING),
+        ("thinking", SKIP_THINKING),
+        ("noPage", SKIP_NO_PAGE),
+        ("you", SKIP_YOU),
+        ("suggestionsTitle", SKIP_SUGGESTIONS_TITLE),
+        ("actionsTitle", SKIP_ACTIONS_TITLE),
+        ("notFound", SKIP_NOT_FOUND),
+        ("about", SKIP_ABOUT),
+        ("aboutTitle", SKIP_ABOUT_TITLE),
+        ("aboutBody", SKIP_ABOUT_BODY),
+        ("abilitiesTitle", SKIP_ABILITIES_TITLE),
+        ("examplesTitle", SKIP_EXAMPLES_TITLE),
+    ] {
+        assert!(
+            MAC.contains(&format!("static let {key} = \"{value}\"\n")),
+            "the Mac's {key} differs"
+        );
+    }
+    for (_, title, detail) in SKIP_ABILITIES {
+        assert!(
+            MAC.contains(&format!("\"{title}\", \"{detail}\")")),
+            "the Mac's {title} differs"
+        );
+    }
+    for example in SKIP_EXAMPLES {
+        assert!(MAC.contains(&format!("\"{example}\"")), "{example}");
+    }
+    for label in [
+        "Open sessions",
+        "Open the session",
+        "Hide session details",
+        "Show session details",
+        "Collapse Skip",
+        "Fill the window with Skip",
+        "Show Skip beside the page",
+    ] {
+        assert!(MAC.contains(&format!("\"{label}\"")), "{label}");
+    }
+}
+
+#[test]
+fn layouts_are_named_as_the_core_and_the_mac_name_them() {
+    for layout in [
+        SkipPanelLayout::Collapsed,
+        SkipPanelLayout::Expanded,
+        SkipPanelLayout::FullWindow,
+    ] {
+        assert_eq!(SkipPanelLayout::from_name(layout.as_str()), Some(layout));
+    }
+    assert_eq!(SkipPanelLayout::from_name("huge"), None);
+    assert_eq!(SkipPanelLayout::default(), SkipPanelLayout::Expanded);
+}
+
+#[test]
+fn an_action_says_what_it_opens() {
+    let action = |kind, label: Option<&str>| SkipAppAction {
+        kind,
+        label: label.map(str::to_string),
+        session_id: None,
+        query: Some("inbox".into()),
+        pane: Some("relay".into()),
+        show: Some(false),
+        layout: Some("full_window".into()),
+    };
+    let pane = |pane: &str| (pane == "relay").then_some("Messages");
+    assert_eq!(
+        skip_action_label(&action(SkipAppActionKind::OpenSettings, None), pane),
+        "Open Settings › Messages"
+    );
+    assert_eq!(
+        skip_action_label(&action(SkipAppActionKind::SearchSessions, None), pane),
+        "Search sessions for “inbox”"
+    );
+    assert_eq!(
+        skip_action_label(&action(SkipAppActionKind::SessionDetails, None), pane),
+        "Hide session details"
+    );
+    assert_eq!(
+        skip_action_label(&action(SkipAppActionKind::Panel, None), pane),
+        "Fill the window with Skip"
+    );
+    assert_eq!(
+        skip_action_label(&action(SkipAppActionKind::OpenSession, Some("Open fix-ci")), pane),
+        "Open fix-ci"
+    );
+    assert_eq!(skip_action_done("Open fix-ci"), "Skip: Open fix-ci");
+}
+
+#[test]
+fn the_sessions_list_is_described_row_by_row() {
+    let rows: Vec<LocalSessionRow> = (0..SKIP_SESSION_ROWS + 2)
+        .map(|n| row(&format!("s{n}"), n == 0))
+        .collect();
+    let page = skip_sessions_page(&rows, "  fix ", NOW);
+    assert_eq!(page.key, "sessions|fix");
+    assert_eq!(page.title, "Sessions");
+    let lines: Vec<&str> = page.text.lines().collect();
+    assert_eq!(lines[0], "Sessions on this computer matching “fix”: 62 listed.");
+    assert_eq!(
+        lines[1],
+        format!(
+            "- Fix s0 now (claude, project relay-app, running, on the relay, updated 5m ago) [id: {}]",
+            rows[0].key()
+        )
+    );
+    assert!(lines[2].contains("not running"));
+    assert_eq!(*lines.last().unwrap(), "…and 2 more.");
+    assert_eq!(skip_sessions_page(&[], "", NOW).text, "Sessions on this computer: 0 listed.");
+}
+
+#[test]
+fn a_session_is_described_with_its_latest_lines() {
+    let session = row("abc", true);
+    let mut entries = vec![
+        entry("thinking", "assistant", "hidden"),
+        entry("tool_result", "user", "output"),
+    ];
+    let empty = skip_session_page(&session, &entries);
+    assert_eq!(empty.key, format!("session|{}", session.key()));
+    assert!(empty.text.ends_with("\n\nNo transcript lines are shown yet."));
+    for n in 0..SKIP_TRANSCRIPT_LINES + 1 {
+        entries.push(entry("text", "assistant", &format!("line {n}")));
+    }
+    entries.push(entry("tool_use", "assistant", "Bash: cargo test"));
+    let page = skip_session_page(&session, &entries);
+    assert!(page.text.starts_with(&format!(
+        "Session: Fix abc now [id: {}]\nHarness: claude\nProject: relay-app\nStatus: running, on the relay\n\nLatest transcript lines:\n",
+        session.key()
+    )));
+    assert!(page.text.ends_with("[tool] Bash: cargo test"));
+    // 42 lines shown; the latest 40 are kept.
+    assert!(!page.text.contains("[assistant] line 1\n"));
+    assert!(page.text.contains("[assistant] line 2\n"));
+    assert!(!page.text.contains("hidden") && !page.text.contains("output"));
+}
+
+#[test]
+fn other_pages_say_what_they_are() {
+    let settings = skip_settings_page("relay", "Messages", "How messages reach agents.");
+    assert_eq!(settings.key, "settings|relay");
+    assert_eq!(settings.title, "Settings › Messages");
+    assert_eq!(settings.text, "Settings › Messages: How messages reach agents.");
+    assert_eq!(skip_settings_page("tools", "Providers", "").text, "Settings › Providers");
+    let agent = skip_agent_page("remote:skip", "skip", "Cloud · Codex", &[]);
+    assert_eq!(agent.key, "agent|remote:skip");
+    assert!(agent.text.starts_with("Conversation with skip [id: remote:skip]\nAbout: Cloud · Codex"));
+}
+
+#[test]
+fn a_page_is_summarized_once_unless_it_changed_long_after() {
+    let page = SkipPageSnapshot {
+        key: "sessions|".into(),
+        title: "Sessions".into(),
+        text: "now".into(),
+    };
+    assert!(skip_needs_summary(None, &page, NOW));
+    let mut thread = SkipPageThread::new("now");
+    thread.asking = true;
+    assert!(!skip_needs_summary(Some(&thread), &page, NOW));
+    thread.asking = false;
+    assert!(skip_needs_summary(Some(&thread), &page, NOW));
+    thread.error = Some("HTTP 503".into());
+    assert!(!skip_needs_summary(Some(&thread), &page, NOW), "a failure waits for refresh");
+    thread.error = None;
+    thread.summary = Some("Summary".into());
+    thread.summarized_at_ms = Some(NOW);
+    assert!(!skip_needs_summary(Some(&thread), &page, NOW));
+    let later = NOW + SKIP_STALE_AFTER_MS + 1;
+    assert!(!skip_needs_summary(Some(&thread), &page, later), "unchanged");
+    thread.text = "before".into();
+    assert!(skip_needs_summary(Some(&thread), &page, later));
+    assert!(!skip_needs_summary(Some(&thread), &page, NOW + 1_000), "changed, but recently summarized");
+}
+
+#[test]
+fn suggestions_fall_back_to_examples_under_a_fresh_summary() {
+    let mut thread = SkipPageThread::new("rows");
+    assert!(thread.shown_suggestions().is_empty());
+    thread.summary = Some("Summary".into());
+    assert_eq!(thread.shown_suggestions(), SKIP_EXAMPLES.map(str::to_string));
+    thread.turns.push(SkipTurn {
+        role: "user".into(),
+        content: "Why?".into(),
+    });
+    assert!(thread.shown_suggestions().is_empty());
+    thread.suggestions = vec!["Next?".into()];
+    assert_eq!(thread.shown_suggestions(), ["Next?"]);
+}
+
+#[test]
+fn a_task_card_line_is_not_shown() {
+    assert_eq!(skip_visible_text("Hi\nSKIP_APP_TASK {}\n\n"), "Hi");
+    assert_eq!(skip_visible_text("Hi\nthere"), "Hi\nthere");
+}

@@ -53,6 +53,8 @@ mod native_visibility;
 mod pages;
 #[path = "linux_app_gtk/session_queries.rs"]
 mod session_queries;
+#[path = "linux_app_gtk/skip_panel.rs"]
+mod skip_panel;
 #[path = "linux_app_gtk/take_over.rs"]
 mod take_over;
 #[path = "linux_app_gtk/tools.rs"]
@@ -6397,6 +6399,7 @@ fn main() -> ExitCode {
         .chain(pages::TESTS)
         .chain(cobrand::TESTS)
         .chain(session_queries::TESTS)
+        .chain(skip_panel::TESTS)
         .chain(zoom::TESTS)
         .chain(native_tests)
         .filter(|(name, _)| arguments.selects(name))

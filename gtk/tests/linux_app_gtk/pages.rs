@@ -1907,7 +1907,7 @@ fn chat_lists_the_skip_lead_and_draws_its_task_card(runtime: &tokio::runtime::Ru
         false,
     ));
     case.answer("roster.list", agents);
-    let task = r#"SKIP_APP_TASK {"version":1,"taskId":"T12","title":"Ship unified chat","state":"in_progress","owner":"khaliq","nextAction":"Review the GTK slice","observedAt":"2026-11-27T10:00:00Z","agents":[{"name":"gtk-dev","machine":"linuyc","model":"opus","harness":"claude","lifecycle":"offline"}],"agentsOmitted":1}"#;
+    let task = r#"SKIP_APP_TASK {"version":1,"taskId":"T12","title":"Ship unified chat","state":"in_progress","owner":"khaliq","nextAction":"Review the GTK slice","observedAt":"2026-11-27T10:00:00Z","agents":[{"name":"gtk-dev","machine":"build-box","model":"opus","harness":"claude","lifecycle":"offline"}],"agentsOmitted":1}"#;
     case.answer(
         "messages.history",
         json!({"identity": "ada", "messages": [
@@ -1935,7 +1935,7 @@ fn chat_lists_the_skip_lead_and_draws_its_task_card(runtime: &tokio::runtime::Ru
     assert!(
         shown
             .iter()
-            .any(|label| label == "linuyc · opus · claude · Age unknown"),
+            .any(|label| label == "build-box · opus · claude · Age unknown"),
         "{shown:?}"
     );
     assert!(

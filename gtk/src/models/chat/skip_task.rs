@@ -141,7 +141,7 @@ fn optional(value: &Option<String>, max: usize) -> bool {
 mod tests {
     use super::*;
 
-    const LINE: &str = r#"SKIP_APP_TASK {"version":1,"taskId":"T12","title":"Ship unified chat","state":"in_progress","owner":"khaliq","nextAction":"Review the GTK slice","observedAt":"2026-11-27T10:00:00Z","agents":[{"name":"gtk-dev","machine":"linuyc","model":"opus","harness":"claude","startedAt":"2026-11-27T08:30:00Z","lifecycle":"live"}],"agentsOmitted":2}"#;
+    const LINE: &str = r#"SKIP_APP_TASK {"version":1,"taskId":"T12","title":"Ship unified chat","state":"in_progress","owner":"khaliq","nextAction":"Review the GTK slice","observedAt":"2026-11-27T10:00:00Z","agents":[{"name":"gtk-dev","machine":"build-box","model":"opus","harness":"claude","startedAt":"2026-11-27T08:30:00Z","lifecycle":"live"}],"agentsOmitted":2}"#;
 
     #[test]
     fn a_valid_last_line_becomes_the_task() {

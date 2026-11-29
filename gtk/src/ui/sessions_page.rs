@@ -324,6 +324,15 @@ impl SessionsPage {
         }
     }
 
+    /// The sessions the list shows, for Skip's panel.
+    pub(in crate::ui) fn shown_rows(&self) -> Vec<LocalSessionRow> {
+        self.drawn
+            .borrow()
+            .iter()
+            .map(|row| row.session.clone())
+            .collect()
+    }
+
     /// The rows shown, by `SOURCE:ID`.
     pub fn row_keys(&self) -> Vec<String> {
         self.keys

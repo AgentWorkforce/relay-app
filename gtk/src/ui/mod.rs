@@ -72,6 +72,7 @@ pub mod settings_page;
 mod settings_spawn;
 pub mod shell;
 mod sign_in_actions;
+pub mod skip_panel;
 mod sign_in_methods;
 mod spawn_end;
 pub mod spawn_join;

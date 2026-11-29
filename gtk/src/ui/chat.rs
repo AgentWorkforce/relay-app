@@ -60,6 +60,8 @@ pub struct ChatPage {
     pub header_presence: gtk::Label,
     /// The session's name, Receives messages and Upload.
     pub controls: Controls,
+    /// Shows or hides `controls` beside the conversation.
+    pub details: gtk::ToggleButton,
     pub thread: Thread,
     /// The message box: attachments, input, Send and the note under them.
     pub composer: composer::Composer,
@@ -200,6 +202,7 @@ impl ChatPage {
             header_summary,
             header_presence,
             controls,
+            details,
             thread,
             composer,
             selected: RefCell::default(),
@@ -454,6 +457,7 @@ impl App {
         }
         self.render_chat();
         page.composer.input.view.grab_focus();
+        self.skip_page_changed();
     }
 
     /// Reads the sessions, the roster and the conversation shown again.
