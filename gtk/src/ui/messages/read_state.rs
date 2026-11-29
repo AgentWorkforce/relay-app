@@ -5,7 +5,7 @@ use agent_relay_node::relay::contract::directory::MarkReadParams;
 
 impl App {
     /// Refresh the visible conversation when the window comes to the front.
-    pub(super) fn read_chats_when_active(&self) {
+    pub(in crate::ui) fn read_chats_when_active(&self) {
         let refresh = self.on(|app| {
             if app.page() == Page::Messages {
                 if let Some(shown) = app.shown_chat() {
@@ -21,7 +21,7 @@ impl App {
     }
 
     /// The core said conversations changed: each open one is read.
-    pub(super) fn refresh_chats(&self) {
+    pub(in crate::ui) fn refresh_chats(&self) {
         for key in self.open_chats() {
             self.refresh_chat(&key);
         }
