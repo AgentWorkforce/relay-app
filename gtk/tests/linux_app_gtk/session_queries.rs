@@ -836,6 +836,326 @@ fn a_failed_relay_turn_off_keeps_an_old_cursor_hide_and_tries_again_later(
     assert!(!registered.load(Ordering::SeqCst));
 }
 
+/// A core whose reads the case orders: cursor:x is hidden as `saved`, and
+/// `sessions.list` and the exclusion answer only once released.
+struct HeldHide {
+    case: Case,
+    list: tokio::sync::watch::Sender<bool>,
+    exclude: tokio::sync::watch::Sender<bool>,
+    registered: Arc<std::sync::atomic::AtomicBool>,
+    unregisters: Arc<AtomicUsize>,
+}
+
+impl HeldHide {
+    fn new(runtime: &tokio::runtime::Runtime, saved: Value, on_relay: bool) -> HeldHide {
+        let registered = Arc::new(std::sync::atomic::AtomicBool::new(on_relay));
+        let excluded = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let unregisters = Arc::new(AtomicUsize::new(0));
+        let (list, list_held) = tokio::sync::watch::channel(false);
+        let (exclude, exclude_held) = tokio::sync::watch::channel(false);
+        let (listed, off, seen, read) = (
+            registered.clone(),
+            registered.clone(),
+            unregisters.clone(),
+            excluded.clone(),
+        );
+        let case = Case::seeded(
+            runtime,
+            move |core| {
+                core.answer(
+                    "uploader.sessions.query",
+                    Answer::with(move |_| {
+                        let page = cursor_x_page(!read.load(Ordering::SeqCst));
+                        async move { Ok(page) }
+                    }),
+                );
+                core.answer(
+                    "sessions.list",
+                    Answer::with(move |_| {
+                        let mut held = list_held.clone();
+                        let listed = listed.clone();
+                        async move {
+                            held.wait_for(|released| *released).await.unwrap();
+                            let registration = if listed.load(Ordering::SeqCst) {
+                                json!({"name":"chat","address":"chat@desk","added_by_session":false,"push":null})
+                            } else {
+                                Value::Null
+                            };
+                            Ok(json!({"sessions":[local_session("cursor-cli","x","Chat",true,registration)]}))
+                        }
+                    }),
+                );
+                core.answer(
+                    "agents.unregister",
+                    Answer::with(move |_| {
+                        seen.fetch_add(1, Ordering::SeqCst);
+                        off.store(false, Ordering::SeqCst);
+                        async { Ok(json!({"removed":true})) }
+                    }),
+                );
+                let held = Answer::with(move |_| {
+                    let mut held = exclude_held.clone();
+                    async move {
+                        held.wait_for(|released| *released).await.unwrap();
+                        Ok(json!({"updated":1}))
+                    }
+                });
+                core.answer(
+                    "uploader.sessions.exclude",
+                    recording_exclusion(held, excluded),
+                );
+            },
+            Arc::new(FakeService::default()),
+            |prefs| prefs.set("hiddenSessions.v1", saved).unwrap(),
+        );
+        case.set_state(workspace_snapshot());
+        // The uploader answers first, so the hide starts without the list.
+        case.pump(|case| cursor_x_exclusions(case) == 1);
+        assert!(case.app.with_state(|s| {
+            s.local_sessions.is_empty() && s.hiding_sessions.contains("cursor:x")
+        }));
+        HeldHide {
+            case,
+            list,
+            exclude,
+            registered,
+            unregisters,
+        }
+    }
+
+    /// The list answers, with the chat on the relay, while the exclusion is
+    /// still in flight; the session reads that starts end before it answers.
+    fn list_during_exclusion(&self) {
+        self.list.send(true).unwrap();
+        self.case
+            .pump(|case| case.app.with_state(|s| listed_on_relay(&s.local_sessions)));
+        self.case.settle();
+        self.case.pump(|case| {
+            case.app.with_state(|s| {
+                !s.refreshing_sessions && !s.refreshing_uploader && !s.stale_sessions
+            })
+        });
+        assert!(self
+            .case
+            .app
+            .with_state(|s| s.hiding_sessions.contains("cursor:x")));
+        assert_eq!(self.unregisters.load(Ordering::SeqCst), 0);
+    }
+
+    fn answer_exclusion(&self) {
+        self.exclude.send(true).unwrap();
+        self.case
+            .pump(|case| case.app.with_state(|s| s.hiding_sessions.is_empty()));
+    }
+
+    fn assert_off_the_relay(&self) {
+        assert_eq!(self.unregisters.load(Ordering::SeqCst), 1);
+        assert!(!self.registered.load(Ordering::SeqCst));
+        assert!(!self
+            .case
+            .app
+            .with_state(|s| listed_on_relay(&s.local_sessions)));
+    }
+}
+
+fn listed_on_relay(
+    sessions: &[agent_relay_node::relay::contract::agents::LocalSession],
+) -> bool {
+    sessions
+        .iter()
+        .any(|s| s.target.id == "x" && s.registration.is_some())
+}
+
+fn a_registration_learned_during_an_old_cursor_exclusion_is_turned_off(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let hide = HeldHide::new(runtime, json!(["cursor-cli:x"]), true);
+    hide.list_during_exclusion();
+    hide.answer_exclusion();
+    assert_eq!(
+        saved_hidden(&hide.case),
+        Some(json!(["cursor-cli:x"])),
+        "A chat known to be on the relay keeps its old hide"
+    );
+    assert_old_cursor_hide_dropped_after_retry(&hide.case);
+    hide.assert_off_the_relay();
+}
+
+fn a_registration_learned_during_an_exclusion_is_turned_off(runtime: &tokio::runtime::Runtime) {
+    let hide = HeldHide::new(runtime, json!(["cursor:x"]), true);
+    hide.list_during_exclusion();
+    hide.answer_exclusion();
+    assert!(
+        !hide.case.app.with_state(|s| {
+            s.session_query.hidden_confirmed.contains("cursor:x")
+                && listed_on_relay(&s.local_sessions)
+        }),
+        "A hide is not confirmed while the chat is known to be on the relay"
+    );
+    hide.case.pump(|case| {
+        case.app.with_state(|s| {
+            s.session_query.hidden_confirmed.contains("cursor:x") && s.hiding_sessions.is_empty()
+        })
+    });
+    hide.case.settle();
+    hide.assert_off_the_relay();
+    assert!(hide.case.app.session_hidden("cursor:x"));
+}
+
+fn a_hide_still_on_the_relay_waits_for_the_backoff(runtime: &tokio::runtime::Runtime) {
+    let hide = HeldHide::new(runtime, json!(["cursor:x"]), true);
+    hide.list_during_exclusion();
+    // The longest backoff: it does not fire while the case runs.
+    hide.case
+        .app
+        .update_state(|s| s.session_query.hidden_retry_attempt = 5);
+    hide.answer_exclusion();
+    assert!(hide.case.app.with_state(|s| {
+        s.session_query.hidden_retry_scheduled
+            && s.session_query.hidden_retry_waiting.contains("cursor:x")
+            && !s.session_query.hidden_confirmed.contains("cursor:x")
+    }));
+    for _ in 0..3 {
+        let applied = hide.case.app.with_state(|s| s.local_applied);
+        hide.case.app.refresh_local();
+        hide.case.app.refresh_uploader(true);
+        hide.case
+            .pump(|case| case.app.with_state(|s| s.local_applied > applied));
+    }
+    hide.case.settle();
+    assert_eq!(hide.unregisters.load(Ordering::SeqCst), 0);
+    assert_eq!(cursor_x_exclusions(&hide.case), 1);
+    assert!(hide.case.app.with_state(|s| s.hiding_sessions.is_empty()));
+}
+
+fn an_old_cursor_hide_is_kept_until_the_relay_has_been_read(runtime: &tokio::runtime::Runtime) {
+    let hide = HeldHide::new(runtime, json!(["cursor-cli:x"]), true);
+    hide.answer_exclusion();
+    hide.case.settle();
+    assert_eq!(
+        saved_hidden(&hide.case),
+        Some(json!(["cursor-cli:x"])),
+        "Whether the chat is on the relay is not known yet"
+    );
+    hide.case.app.refresh_uploader(true);
+    hide.case.settle();
+    assert_eq!(cursor_x_exclusions(&hide.case), 1);
+    // The list answer itself turns it off: this backoff does not fire here.
+    hide.case
+        .app
+        .update_state(|s| s.session_query.hidden_retry_attempt = 5);
+    hide.list.send(true).unwrap();
+    assert_old_cursor_hide_dropped_after_retry(&hide.case);
+    hide.assert_off_the_relay();
+}
+
+fn an_old_cursor_hide_off_the_relay_is_dropped_by_the_first_list(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let hide = HeldHide::new(runtime, json!(["cursor-cli:x"]), false);
+    hide.answer_exclusion();
+    hide.case.settle();
+    assert_eq!(saved_hidden(&hide.case), Some(json!(["cursor-cli:x"])));
+    hide.list.send(true).unwrap();
+    assert_old_cursor_hide_dropped_after_retry(&hide.case);
+    assert_eq!(hide.unregisters.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        cursor_x_exclusions(&hide.case),
+        1,
+        "The exclusion already succeeded"
+    );
+}
+
+/// A claude.ai chat has no exclusion; its hide only waits for an upload in
+/// flight.
+fn a_registration_learned_while_a_claude_cloud_hide_waits_is_turned_off(
+    runtime: &tokio::runtime::Runtime,
+) {
+    const KEY: &str = "claude-cloud:session_hidden";
+    let registered = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let (list, list_held) = tokio::sync::watch::channel(false);
+    let (listed, off) = (registered.clone(), registered.clone());
+    let case = Case::with(runtime, move |core| {
+        core.answer(
+            "sessions.list",
+            Answer::with(move |_| {
+                let mut held = list_held.clone();
+                let listed = listed.clone();
+                async move {
+                    held.wait_for(|released| *released).await.unwrap();
+                    let registration = if listed.load(Ordering::SeqCst) {
+                        json!({"name":"chat","address":"chat@desk","added_by_session":false,"push":null})
+                    } else {
+                        Value::Null
+                    };
+                    Ok(json!({"sessions":[local_session("claude-cloud","session_hidden","Chat",true,registration)]}))
+                }
+            }),
+        );
+        core.answer(
+            "agents.unregister",
+            Answer::with(move |_| {
+                off.store(false, Ordering::SeqCst);
+                async { Ok(json!({"removed":true})) }
+            }),
+        );
+    });
+    case.set_state(workspace_snapshot());
+    case.pump(|case| case.app.with_state(|s| s.status.is_some()));
+    case.app
+        .update_state(|s| s.busy_uploads.insert(KEY.into()));
+    case.app.set_sessions_hidden(vec![KEY.into()], true);
+    list.send(true).unwrap();
+    let on_relay = |case: &Case| {
+        case.app.with_state(|s| {
+            s.local_sessions
+                .iter()
+                .any(|s| s.target.key() == KEY && s.registration.is_some())
+        })
+    };
+    case.pump(on_relay);
+    assert!(case.app.with_state(|s| s.hiding_sessions.contains(KEY)));
+    case.app.update_state(|s| s.busy_uploads.remove(KEY));
+    case.pump(|case| case.app.with_state(|s| !s.hiding_sessions.contains(KEY)));
+    assert!(case
+        .app
+        .with_state(|s| !s.session_query.hidden_confirmed.contains(KEY)));
+    case.pump(|case| {
+        case.app
+            .with_state(|s| s.session_query.hidden_confirmed.contains(KEY))
+    });
+    assert!(!registered.load(Ordering::SeqCst));
+    assert!(!on_relay(&case));
+    assert_eq!(case.called("agents.unregister").len(), 1);
+    assert!(case.app.session_hidden(KEY));
+}
+
+/// What the last connection listed says nothing about this one.
+fn an_old_cursor_hide_waits_for_the_relay_again_after_a_reconnect(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let hide = HeldHide::new(runtime, json!(["cursor-cli:x"]), false);
+    hide.list.send(true).unwrap();
+    hide.case
+        .pump(|case| case.app.with_state(|s| s.local_sessions.len() == 1));
+    hide.case.settle();
+    hide.case.app.on_connection(false, None);
+    hide.list.send(false).unwrap();
+    hide.registered.store(true, Ordering::SeqCst);
+    hide.case.app.on_connection(true, None);
+    hide.case
+        .app
+        .on_status(reader::result::<method::StatusGet>(workspace_snapshot()).unwrap());
+    hide.case.app.refresh_uploader(true);
+    hide.case.pump(|case| cursor_x_exclusions(case) == 2);
+    hide.answer_exclusion();
+    hide.case.settle();
+    assert_eq!(saved_hidden(&hide.case), Some(json!(["cursor-cli:x"])));
+    hide.list.send(true).unwrap();
+    assert_old_cursor_hide_dropped_after_retry(&hide.case);
+    hide.assert_off_the_relay();
+}
+
 fn an_old_cursor_hide_kept_while_signed_out_is_sent_again_after_sign_in(
     runtime: &tokio::runtime::Runtime,
 ) {
@@ -1278,6 +1598,34 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "a_failed_relay_turn_off_keeps_an_old_cursor_hide_and_tries_again_later",
         a_failed_relay_turn_off_keeps_an_old_cursor_hide_and_tries_again_later,
+    ),
+    (
+        "a_registration_learned_during_an_old_cursor_exclusion_is_turned_off",
+        a_registration_learned_during_an_old_cursor_exclusion_is_turned_off,
+    ),
+    (
+        "a_registration_learned_during_an_exclusion_is_turned_off",
+        a_registration_learned_during_an_exclusion_is_turned_off,
+    ),
+    (
+        "a_hide_still_on_the_relay_waits_for_the_backoff",
+        a_hide_still_on_the_relay_waits_for_the_backoff,
+    ),
+    (
+        "an_old_cursor_hide_is_kept_until_the_relay_has_been_read",
+        an_old_cursor_hide_is_kept_until_the_relay_has_been_read,
+    ),
+    (
+        "an_old_cursor_hide_off_the_relay_is_dropped_by_the_first_list",
+        an_old_cursor_hide_off_the_relay_is_dropped_by_the_first_list,
+    ),
+    (
+        "a_registration_learned_while_a_claude_cloud_hide_waits_is_turned_off",
+        a_registration_learned_while_a_claude_cloud_hide_waits_is_turned_off,
+    ),
+    (
+        "an_old_cursor_hide_waits_for_the_relay_again_after_a_reconnect",
+        an_old_cursor_hide_waits_for_the_relay_again_after_a_reconnect,
     ),
     (
         "an_old_cursor_hide_kept_while_signed_out_is_sent_again_after_sign_in",

@@ -193,6 +193,9 @@ final class AppModel {
     /// Retired hides whose exclusion failed: a reconcile skips them until the
     /// backoff timer fires or the connection is replaced.
     @ObservationIgnored private var hiddenRetryWaiting: Set<String> = []
+    /// Retired hides whose exclusion succeeded before a `sessions.list`
+    /// answer said whether the chat is on the relay.
+    @ObservationIgnored private var hiddenExcluded: Set<String> = []
     @ObservationIgnored private var sessionQueryRevision = 0
     private(set) var sessionVerificationPending = false
     @ObservationIgnored private var sessionKnownRevision: Int?
@@ -1792,6 +1795,7 @@ final class AppModel {
         hiddenRetryTask = nil
         hiddenRetryAttempt = 0
         hiddenRetryWaiting = []
+        hiddenExcluded = []
     }
 
     private func resetUploader() {
@@ -2197,7 +2201,14 @@ final class AppModel {
             !sessions.contains { $0.id == key && $0.included }
                 && LocalSessionRow.relaySession(for: key, in: relay.sessions)?.registration == nil
         }
-        let keys = hiddenSessionIDs.subtracting(hiddenConfirmed).subtracting(hidingSessionIDs).subtracting(hiddenRetryWaiting)
+        // One list answer finishes the retired hides waiting for it: a chat
+        // on the relay is hidden again, any other hide is dropped.
+        if relay.registrationsKnown {
+            let excluded = hiddenExcluded
+            hiddenExcluded = []
+            for key in excluded where LocalSessionRow.relaySession(for: key, in: relay.sessions)?.registration == nil { dropRetiredHide(key) }
+        }
+        let keys = hiddenSessionIDs.subtracting(hiddenConfirmed).subtracting(hidingSessionIDs).subtracting(hiddenRetryWaiting).subtracting(hiddenExcluded)
         guard !keys.isEmpty else { return }
         Task { await setSessionsHidden(keys: keys.filter { hiddenSessionIDs.contains($0) }, hidden: true) }
     }
@@ -2226,6 +2237,27 @@ final class AppModel {
         return true
     }
 
+    /// Drops a retired hide whose exclusion has succeeded, once which chats
+    /// are on the relay is known; until then it waits for that read.
+    private func dropRetiredHide(_ key: String) {
+        guard isRetiredHide(key) else { return }
+        guard relay.registrationsKnown else {
+            hiddenExcluded.insert(key)
+            Task { try? await relay.loadSessions() }
+            return
+        }
+        hiddenSessionIDs = hiddenSessionIDs.filter { !LocalSessionRow.sameHiddenSession($0, key) }
+    }
+
+    /// A registration learned while the exclusion was in flight keeps the
+    /// hide unconfirmed; the backoff takes the chat off the relay.
+    private func keepHideOnRelay(_ key: String) -> Bool {
+        guard LocalSessionRow.relaySession(for: key, in: relay.sessions)?.registration != nil else { return false }
+        hiddenRetryWaiting.insert(key)
+        retryHiddenSessions()
+        return true
+    }
+
     private func isRetiredHide(_ key: String) -> Bool {
         LocalSessionRow.retiredHiddenIDs(defaults.stringArray(forKey: "hiddenSessions.v1") ?? []).contains(key)
     }
@@ -2238,11 +2270,13 @@ final class AppModel {
             hiddenSessionIDs = hiddenSessionIDs.filter { stored in !keys.contains { LocalSessionRow.sameHiddenSession(stored, $0) } }
             hiddenConfirmed = hiddenConfirmed.filter { stored in !keys.contains { LocalSessionRow.sameHiddenSession(stored, $0) } }
             hiddenRetryWaiting = hiddenRetryWaiting.filter { stored in !keys.contains { LocalSessionRow.sameHiddenSession(stored, $0) } }
+            hiddenExcluded.subtract(keys)
             return
         }
         if !keys.isSubset(of: hiddenSessionIDs) { hiddenSessionIDs.formUnion(keys); hiddenRetryAttempt = 0 }
         hidingSessionIDs.formUnion(keys)
         hiddenRetryWaiting.subtract(keys)
+        hiddenExcluded.subtract(keys)
         let revision = connectionRevision
         for key in keys {
             defer { if revision == connectionRevision { hidingSessionIDs.remove(key) } }
@@ -2261,6 +2295,7 @@ final class AppModel {
             // sessions cannot start another include through the UI.
             if let task = uploadTasks[key] { _ = await task.value }
             guard revision == connectionRevision, !Task.isCancelled else { continue }
+            if key.hasPrefix("claude-cloud:") && keepHideOnRelay(key) { continue }
             if key.hasPrefix("claude-cloud:") { hiddenConfirmed.insert(key); continue }
             guard phase == .attached && isCoreConnected else { uploadErrors[key] = "Waiting to stop uploads…"; continue }
             do {
@@ -2275,6 +2310,7 @@ final class AppModel {
                     retryHiddenSessions()
                     continue
                 }
+                if keepHideOnRelay(key) { continue }
                 hiddenConfirmed.insert(key)
                 hiddenRetryAttempt = 0
                 selectionRevision += 1
@@ -2283,9 +2319,7 @@ final class AppModel {
                 // A retired hide is dropped once its exclusion succeeds, and
                 // only then: the chat shows again, its sharing stays off and
                 // no exclusion follows.
-                if isRetiredHide(key) {
-                    hiddenSessionIDs = hiddenSessionIDs.filter { !LocalSessionRow.sameHiddenSession($0, key) }
-                }
+                dropRetiredHide(key)
             } catch let error as CoreError where error.kind == ErrorKind.notSignedIn.rawValue || error.kind == ErrorKind.busy.rawValue || error.kind == CoreError.closed.kind {
                 guard revision == connectionRevision else { continue }
                 uploadErrors[key] = "Waiting to stop uploads…"

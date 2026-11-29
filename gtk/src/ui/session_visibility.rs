@@ -5,6 +5,7 @@ use crate::models::{
     retired_hidden_keys, same_hidden_session, saved_hidden_keys,
 };
 use agent_relay_desktop_core::contract::account::SessionKeysParams;
+use agent_relay_node::relay::contract::Method;
 use gtk4::glib;
 use std::{collections::BTreeSet, time::Duration};
 
@@ -75,6 +76,7 @@ impl App {
                 .filter(|key| {
                     !state.hiding_sessions.contains(*key)
                         && !state.session_query.hidden_retry_waiting.contains(*key)
+                        && !state.session_query.hidden_excluded.contains(*key)
                         && (!state.session_query.hidden_confirmed.contains(*key)
                             || state
                                 .sessions
@@ -190,10 +192,11 @@ impl App {
             }
         });
     }
-    /// A retired hide whose exclusion failed stays hidden and saved in its
-    /// old form, with no error on a row nobody sees. The exclusion is sent
-    /// again when the backoff timer fires or at the next connection.
-    fn keep_retired_hide(&self, key: &str) {
+    /// A retired hide whose exclusion failed, or any hide whose chat is known
+    /// to be on the relay after its exclusion, stays hidden as saved and
+    /// unconfirmed, with no error on a row nobody sees. It is tried again
+    /// when the backoff timer fires or at the next connection.
+    fn keep_unsettled_hide(&self, key: &str) {
         self.update_state(|s| {
             s.hiding_sessions.remove(key);
             s.session_query.hidden_retry_waiting.insert(key.into());
@@ -201,13 +204,54 @@ impl App {
         self.retry_hidden_sessions();
         self.render_sessions();
     }
+    fn registrations_known(&self) -> bool {
+        self.with_state(|s| s.session_query.registrations_read)
+            || !self
+                .bridge()
+                .offers(agent_relay_node::relay::contract::method::SessionsList::NAME)
+    }
+    /// Finishes the retired hides whose exclusion succeeded before this
+    /// connection's first `sessions.list` answer: a chat that answer shows on
+    /// the relay is hidden again, any other hide is dropped.
+    pub(super) fn finish_excluded_hides(&self) {
+        let excluded =
+            self.update_state(|s| std::mem::take(&mut s.session_query.hidden_excluded));
+        for key in excluded {
+            if !self.session_hidden(&key) {
+                continue;
+            }
+            if self.session_on_relay(&key) {
+                self.set_sessions_hidden(vec![key], true);
+            } else {
+                self.finish_hiding_session(&key, None);
+            }
+        }
+    }
+    fn session_on_relay(&self, key: &str) -> bool {
+        self.with_state(|s| {
+            relay_session_for(&s.local_sessions, key).is_some_and(|s| s.registration.is_some())
+        })
+    }
     fn finish_hiding_session(&self, key: &str, error: Option<String>) {
         // A retired hide is dropped once its exclusion succeeds, and only
         // then: the chat shows again, its sharing stays off and no exclusion
         // follows.
         let retired = retired_hidden_keys(&self.saved_hidden_sessions()).contains(key);
-        if retired && error.is_some() {
-            self.keep_retired_hide(key);
+        // A registration learned while the exclusion was in flight: the
+        // backoff takes the chat off the relay before the hide counts.
+        if (retired && error.is_some()) || (error.is_none() && self.session_on_relay(key)) {
+            self.keep_unsettled_hide(key);
+            return;
+        }
+        // Before this connection's first `sessions.list` answer the chat may
+        // be on the relay unseen, so a retired hide waits for it.
+        if retired && !self.registrations_known() {
+            self.update_state(|s| {
+                s.hiding_sessions.remove(key);
+                s.session_query.hidden_excluded.insert(key.into());
+            });
+            self.refresh_local();
+            self.render_sessions();
             return;
         }
         let rolled_back = error.is_some() || retired;

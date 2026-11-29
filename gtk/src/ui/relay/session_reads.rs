@@ -10,11 +10,13 @@ impl App {
             }
             state.local_applied = read;
             state.local_sessions = sessions;
+            state.session_query.registrations_read = true;
             true
         });
         if applied {
             self.with_state(|state| self.migrate_hidden_sessions(&state.local_sessions));
             self.reconcile_hidden_sessions();
+            self.finish_excluded_hides();
         }
         applied
     }

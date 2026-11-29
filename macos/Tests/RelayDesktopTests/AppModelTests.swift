@@ -1400,6 +1400,191 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(registered.value)
     }
 
+    /// `sessions.list` and the exclusion answer only once released, so the
+    /// hide of cursor:x starts before its registration is known.
+    private func holdHide(registered: Locked<Bool>, unregisters: Locked<Int>) -> (list: DispatchSemaphore, exclude: DispatchSemaphore) {
+        let list = DispatchSemaphore(value: 0)
+        let exclude = DispatchSemaphore(value: 0)
+        core.on("sessions.list") { _ in
+            list.wait()
+            list.signal()
+            return ["sessions": [["target": ["kind": "cursor-cli", "id": "x"], "title": "Chat", "live": true,
+                "registration": registered.value ? ["name": "chat", "address": "chat@mac", "added_by_session": false] as Any : NSNull(), "suggested_name": "chat"]]]
+        }
+        core.on("agents.unregister") { _ in
+            unregisters.value += 1
+            registered.value = false
+            return [:]
+        }
+        core.on("uploader.sessions.exclude") { _ in
+            exclude.wait()
+            exclude.signal()
+            return ["updated": 1]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        return (list, exclude)
+    }
+
+    private func onRelay(_ model: AppModel) -> Bool {
+        model.relay.sessions.contains { $0.target.id == "x" && $0.registration != nil }
+    }
+
+    private func learnRegistrationDuringExclusion(saved: String) async {
+        defaults.set([saved], forKey: "hiddenSessions.v1")
+        let registered = Locked(true)
+        let unregisters = Locked(0)
+        let held = holdHide(registered: registered, unregisters: unregisters)
+        let model = model()
+        let start = Task { await model.bootstrapIfNeeded() }
+        let sent = await eventually { self.cursorXExclusions() == 1 }
+        XCTAssertTrue(sent)
+        XCTAssertTrue(model.relay.sessions.isEmpty)
+        held.list.signal()
+        let learned = await eventually { self.onRelay(model) }
+        XCTAssertTrue(learned)
+        XCTAssertTrue(model.hidingSessionIDs.contains("cursor:x"))
+        XCTAssertEqual(unregisters.value, 0)
+        held.exclude.signal()
+        let answered = await eventually { model.hidingSessionIDs.isEmpty }
+        XCTAssertTrue(answered)
+        XCTAssertTrue(model.hiddenSessionIDs.contains("cursor:x"), "A chat known to be on the relay stays hidden")
+        model.reconcileHiddenSessions()
+        await Task.yield()
+        XCTAssertEqual(unregisters.value, 0, "Nothing is sent again before the backoff")
+        XCTAssertTrue(model.hidingSessionIDs.isEmpty)
+        let off = await eventually(10) {
+            !registered.value && !self.onRelay(model) && model.hidingSessionIDs.isEmpty && self.cursorXExclusions() == 2
+        }
+        XCTAssertTrue(off, "The backoff takes the chat off the relay")
+        XCTAssertEqual(unregisters.value, 1)
+        XCTAssertEqual(savedHidden(), saved == "cursor:x" ? ["cursor:x"] : [])
+        await start.value
+        model.shutdown()
+    }
+
+    func testARegistrationLearnedDuringAnExclusionIsTurnedOff() async {
+        await learnRegistrationDuringExclusion(saved: "cursor:x")
+    }
+
+    func testARegistrationLearnedDuringAnOldCursorExclusionIsTurnedOff() async {
+        await learnRegistrationDuringExclusion(saved: "cursor-cli:x")
+    }
+
+    private func readRelayAfterExclusion(onRelayFirst: Bool) async {
+        defaults.set(["cursor-cli:x"], forKey: "hiddenSessions.v1")
+        let registered = Locked(onRelayFirst)
+        let unregisters = Locked(0)
+        let held = holdHide(registered: registered, unregisters: unregisters)
+        held.exclude.signal()
+        let model = model()
+        let start = Task { await model.bootstrapIfNeeded() }
+        let excluded = await eventually { self.cursorXExclusions() == 1 && model.hidingSessionIDs.isEmpty }
+        XCTAssertTrue(excluded)
+        XCTAssertEqual(savedHidden(), ["cursor-cli:x"], "Whether the chat is on the relay is not known yet")
+        // A changed policy revokes confirmations, not this wait.
+        let ready = await eventually { model.status != nil }
+        XCTAssertTrue(ready)
+        var status = try! XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(model.status!)) as? [String: Any])
+        status["upload_policy_revision"] = 99
+        let changed = status
+        core.on("uploader.status") { _ in changed }
+        await model.refreshStatus()
+        XCTAssertEqual(model.status?.uploadPolicyRevision, 99)
+        await Task.yield()
+        XCTAssertTrue(model.hidingSessionIDs.isEmpty)
+        XCTAssertEqual(cursorXExclusions(), 1, "A succeeded exclusion is not sent again while the list is awaited")
+        held.list.signal()
+        let dropped = await eventually(10) { self.savedHidden().isEmpty && model.hidingSessionIDs.isEmpty }
+        XCTAssertTrue(dropped)
+        XCTAssertFalse(registered.value)
+        XCTAssertFalse(onRelay(model))
+        XCTAssertEqual(unregisters.value, onRelayFirst ? 1 : 0)
+        XCTAssertEqual(cursorXExclusions(), onRelayFirst ? 2 : 1, "A succeeded exclusion is not sent again for a chat off the relay")
+        await start.value
+        model.shutdown()
+    }
+
+    func testAnOldCursorHideIsKeptUntilTheRelayHasBeenRead() async {
+        await readRelayAfterExclusion(onRelayFirst: true)
+    }
+
+    func testAnOldCursorHideOffTheRelayIsDroppedByTheFirstList() async {
+        await readRelayAfterExclusion(onRelayFirst: false)
+    }
+
+    /// A claude.ai chat has no exclusion; its hide only waits for an upload
+    /// in flight.
+    func testARegistrationLearnedWhileAClaudeCloudHideWaitsIsTurnedOff() async {
+        let key = "claude-cloud:session_hidden"
+        let registered = Locked(true)
+        let include = DispatchSemaphore(value: 0)
+        core.on("uploader.sessions.include") { _ in include.wait(); return ["updated": 1] }
+        core.on("agents.unregister") { _ in registered.value = false; return [:] }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.phase == .attached && model.status != nil && !model.relay.sessions.isEmpty }
+        XCTAssertTrue(ready)
+        let upload = Task { await model.includeSessions(keys: [key]) }
+        let sent = await eventually { self.core.callCount("uploader.sessions.include") == 1 }
+        XCTAssertTrue(sent)
+        let hide = Task { await model.setSessionsHidden(keys: [key], hidden: true) }
+        let hiding = await eventually { model.hidingSessionIDs.contains(key) }
+        XCTAssertTrue(hiding)
+        core.on("sessions.list") { _ in
+            ["sessions": [["target": ["kind": "claude-cloud", "id": "session_hidden"], "title": "Chat", "live": true,
+                "registration": registered.value ? ["name": "chat", "address": "chat@mac", "added_by_session": false] as Any : NSNull(), "suggested_name": "chat"]]]
+        }
+        try? await model.relay.loadSessions()
+        XCTAssertTrue(model.relay.sessions.contains { $0.id == key && $0.registration != nil })
+        XCTAssertTrue(model.hidingSessionIDs.contains(key))
+        include.signal()
+        _ = await upload.value
+        await hide.value
+        model.reconcileHiddenSessions()
+        await Task.yield()
+        XCTAssertEqual(core.callCount("agents.unregister"), 0)
+        XCTAssertTrue(model.hidingSessionIDs.isEmpty, "Nothing is sent again before the backoff")
+        let off = await eventually(10) { !registered.value && model.hidingSessionIDs.isEmpty }
+        XCTAssertTrue(off)
+        XCTAssertEqual(core.callCount("agents.unregister"), 1)
+        XCTAssertTrue(model.hiddenSessionIDs.contains(key))
+    }
+
+    /// What the last connection listed says nothing about this one.
+    func testAnOldCursorHideWaitsForTheRelayAgainAfterAnAccountChange() async {
+        defaults.set(["cursor-cli:x"], forKey: "hiddenSessions.v1")
+        let registered = Locked(false)
+        let unregisters = Locked(0)
+        let held = holdHide(registered: registered, unregisters: unregisters)
+        held.list.signal()
+        let model = model()
+        await model.bootstrapIfNeeded()
+        let sent = await eventually { self.cursorXExclusions() == 1 && !model.relay.sessions.isEmpty }
+        XCTAssertTrue(sent)
+        let revision = model.uploadConnectionRevision
+        held.list.wait()
+        core.setStatus(FakeCore.snapshot(revision: 3, account: ["state": "signed_out"]))
+        let left = await eventually { model.phase == .signedOut && model.uploadConnectionRevision != revision }
+        XCTAssertTrue(left)
+        registered.value = true
+        core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
+        let again = await eventually { self.cursorXExclusions() == 2 }
+        XCTAssertTrue(again)
+        held.exclude.signal()
+        let excluded = await eventually { model.hidingSessionIDs.isEmpty }
+        XCTAssertTrue(excluded)
+        XCTAssertEqual(savedHidden(), ["cursor-cli:x"], "Whether the chat is on the relay is not known yet")
+        held.list.signal()
+        let dropped = await eventually(10) { self.savedHidden().isEmpty && model.hidingSessionIDs.isEmpty }
+        XCTAssertTrue(dropped)
+        XCTAssertFalse(registered.value)
+        XCTAssertFalse(onRelay(model))
+        XCTAssertEqual(unregisters.value, 1)
+        model.shutdown()
+    }
+
     func testAnOldCursorHideKeptWhileNotAttachedIsSentAgainAfterSignIn() async throws {
         defaults.set(["cursor-cli:x"], forKey: "hiddenSessions.v1")
         let registered = Locked(true)

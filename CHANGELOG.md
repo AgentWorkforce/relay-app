@@ -24,6 +24,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **An empty ChatGPT desktop chat no longer blocks Agent Relay commands in another chat.** On macOS, Linux and Windows, a chat that has started a turn can send and read messages and list agents even when another chat on the same app server has yet to start a turn.
 
+- **A hidden chat whose registration is learned late is still taken off the relay.** On macOS, Linux and Windows, when Agent Relay learned that a chat was on the relay only while it was stopping the chat's uploads, it counted the hide as done and left the chat on the relay until a later read of the sessions, and a Cursor chat hidden before 2026.11.16 showed again still on the relay. The hide now finishes only after the chat is off the relay, and such a Cursor chat stays hidden until Agent Relay has read which chats are on the relay.
+
 ## v2026.11.23
 
 - **Signing in can finish when a background history helper keeps an output pipe open.** On macOS, Linux and Windows, Agent Relay closes the completed install helper's event reader after a bounded drain, so local-session preparation can finish or report its actual error instead of waiting indefinitely. Final setup events remain ordered, and cancelling sign-in still reports cancellation.
