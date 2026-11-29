@@ -20,9 +20,7 @@ use crate::models::{
     delivery_note, endpoint_label, queues, recipient_params, recipient_warning, reply_note,
     DeliveryTone, ReadBackoff,
 };
-use agent_relay_node::relay::contract::directory::{
-    History, HistoryParams, MarkReadParams, Recipient, SendParams,
-};
+use agent_relay_node::relay::contract::directory::{History, HistoryParams, Recipient, SendParams};
 use agent_relay_node::relay::contract::method;
 use agent_relay_node::relay::messaging::DirectMessage;
 use agent_relay_node::relay::people::MessageState;
@@ -34,6 +32,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 mod backoff;
+mod read_state;
 mod recipient;
 mod send;
 
@@ -527,24 +526,6 @@ impl App {
         self.refresh_chat(key);
     }
 
-    /// Refresh open conversations when the window comes to the front so
-    /// the visible conversation can be marked read.
-    pub(super) fn read_chats_when_active(&self) {
-        let refresh = self.on(App::refresh_chats);
-        self.window().connect_is_active_notify(move |window| {
-            if window.is_active() {
-                refresh();
-            }
-        });
-    }
-
-    /// The core said conversations changed: each open one is read.
-    pub(super) fn refresh_chats(&self) {
-        for key in self.open_chats() {
-            self.refresh_chat(&key);
-        }
-    }
-
     /// Shows the conversation with `key`; newly shown, its recipient is
     /// read.
     pub fn select_chat(&self, key: &str) {
@@ -732,54 +713,6 @@ impl App {
         chat.show_echoes(false);
         let adjustment = chat.scroll.vadjustment();
         glib::idle_add_local_once(move || adjustment.set_value(adjustment.upper()));
-    }
-}
-
-impl App {
-    /// Marks the conversation read on every device when you can see it: it
-    /// is the one shown, on the Messages page, in the window in front.
-    /// Reading the history does not mark it read, so your phone keeps
-    /// showing what you have not seen here.
-    fn mark_chat_seen(&self, chat: &Rc<Chat>, history: &History) {
-        if !self.window().is_active()
-            || !self.bridge().offers(method::MessagesMarkRead::NAME)
-            || self.page() != Page::Messages
-            || self.shown_chat().as_deref() != Some(chat.key.as_str())
-        {
-            return;
-        }
-        // Relaycast's message ids are increasing integers in decimal.
-        let Some(newest) = history
-            .messages
-            .iter()
-            .filter(|message| !message.mine)
-            .map(|message| message.id.clone())
-            .max_by(|a, b| (a.len(), a).cmp(&(b.len(), b)))
-        else {
-            return;
-        };
-        {
-            let mut state = chat.state.borrow_mut();
-            if state.marked_read.as_ref() == Some(&newest) {
-                return;
-            }
-            state.marked_read = Some(newest.clone());
-        }
-        let chat = Rc::downgrade(chat);
-        self.call::<method::MessagesMarkRead>(
-            MarkReadParams {
-                message_id: newest.clone(),
-            },
-            move |_, result| {
-                // Not marked: the next read tries again.
-                if let (Err(_), Some(chat)) = (result, chat.upgrade()) {
-                    let mut state = chat.state.borrow_mut();
-                    if state.marked_read.as_ref() == Some(&newest) {
-                        state.marked_read = None;
-                    }
-                }
-            },
-        );
     }
 }
 

@@ -148,9 +148,8 @@ impl App {
         });
         app.theme_changed(app.inner.styling.theme());
         app.inner.window.set_title(Some(&crate::build_profile::window_title()));
-        app.prepare_zoom();
+        app.prepare_window();
         app.inner.window.set_hide_on_close(true);
-        app.read_chats_when_active();
         app.follow(events);
         app.render();
         app.refresh_service();
