@@ -195,7 +195,7 @@ impl MethodExtension for AccountMethods {
             }
             if method.starts_with("skip_panel.") {
                 let panel = self.0.skip_panel(core);
-                if let Some(answer) = crate::skip_panel::call(&panel, method, raw.clone()).await {
+                if let Some(answer) = crate::skip_panel::call(core, &panel, method, raw.clone()).await {
                     return Some(answer);
                 }
             }

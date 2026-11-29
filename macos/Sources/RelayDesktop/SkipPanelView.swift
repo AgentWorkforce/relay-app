@@ -2,8 +2,8 @@ import RelayDesktopCore
 import SwiftUI
 
 /// The Skip panel at the window's trailing edge: a rail while collapsed, a
-/// column beside the page while expanded, or the whole window. It shows the
-/// signed-in person's General conversation with Skip only.
+/// column beside the page while expanded, or the whole window. Skip
+/// summarizes the page shown on its own and answers questions about it.
 struct SkipPanelView: View {
     @Bindable var panel: SkipPanelModel
     @Environment(\.uiZoom) private var zoom
@@ -53,10 +53,8 @@ struct SkipPanelView: View {
             header
             Divider().overlay(CloudTheme.border)
             content
-            if panel.state?.access == .granted {
-                Divider().overlay(CloudTheme.border)
-                composer
-            }
+            Divider().overlay(CloudTheme.border)
+            composer
         }
         .frame(width: panel.layout == .expanded ? zoom.scale(Self.columnWidth) : nil)
         .frame(maxWidth: panel.layout == .fullWindow ? .infinity : nil, maxHeight: .infinity)
@@ -67,13 +65,21 @@ struct SkipPanelView: View {
             SkipMark(size: zoom.scale(28))
             VStack(alignment: .leading, spacing: 1) {
                 Text(SkipPanelCopy.title).zoomFont(size: 14, weight: .semibold)
-                Text(SkipPanelCopy.subtitle).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
+                Text(panel.page?.title ?? SkipPanelCopy.onThisPage)
+                    .zoomFont(size: 11)
+                    .foregroundStyle(CloudTheme.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
             Spacer(minLength: 8)
-            if panel.isRefreshing { ProgressView().controlSize(.small) }
+            if panel.isAsking { ProgressView().controlSize(.small) }
+            iconButton("arrow.clockwise", help: SkipPanelCopy.refresh) {
+                Task { await panel.summarize() }
+            }
+            .disabled(panel.page == nil || panel.isAsking)
             iconButton("info.circle", help: SkipPanelCopy.about) { showsAbout.toggle() }
                 .popover(isPresented: $showsAbout, arrowEdge: .bottom) {
-                    ScrollView { SkipIntro(panel: panel, examples: panel.state?.access == .granted) }
+                    ScrollView { SkipIntro(panel: panel, examples: false) }
                         .frame(width: zoom.scale(360), height: zoom.scale(460))
                 }
             iconButton(
@@ -106,88 +112,48 @@ struct SkipPanelView: View {
     // MARK: Content
 
     @ViewBuilder private var content: some View {
-        switch panel.state?.access {
-        case .granted:
+        if panel.page == nil {
+            ScrollView {
+                VStack(spacing: 10) {
+                    Text(SkipPanelCopy.noPage)
+                        .zoomFont(size: 13)
+                        .foregroundStyle(CloudTheme.secondary)
+                        .multilineTextAlignment(.center)
+                    Divider().overlay(CloudTheme.border).zoomPadding(.vertical, 12)
+                    SkipIntro(panel: panel, examples: false)
+                }
+                .padding(zoom.scale(20))
+            }
+        } else {
             conversation
-        case .signedOut:
-            placeholder(SkipPanelCopy.signedOut, symbol: "person.crop.circle.badge.exclamationmark")
-        case .refused:
-            placeholder(SkipPanelCopy.refused, symbol: "lock")
-        case .unavailable:
-            placeholder(SkipPanelCopy.unavailable, symbol: "icloud.slash")
-        // A read that fell short says why instead of loading forever.
-        case .pending where panel.state?.notice != nil:
-            placeholder(panel.state?.notice ?? "", symbol: "exclamationmark.circle")
-        case .pending, .off, nil:
-            VStack(spacing: 10) {
-                Spacer()
-                ProgressView().controlSize(.small)
-                Text(SkipPanelCopy.pending).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
-                Spacer()
-            }
-            .frame(maxWidth: .infinity)
-            .padding(zoom.scale(20))
         }
-    }
-
-    /// Why nothing shows, with what Skip is under it.
-    private func placeholder(_ text: String, symbol: String) -> some View {
-        ScrollView {
-            VStack(spacing: 10) {
-                Image(systemName: symbol).zoomFont(size: 22).foregroundStyle(CloudTheme.secondary)
-                Text(text)
-                    .zoomFont(size: 13)
-                    .foregroundStyle(CloudTheme.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                Divider().overlay(CloudTheme.border).zoomPadding(.vertical, 12)
-                SkipIntro(panel: panel, examples: false)
-            }
-            .padding(zoom.scale(20))
-            .frame(maxWidth: readableWidth.map { $0 + zoom.scale(40) })
-            .frame(maxWidth: .infinity)
-        }
-    }
-
-    private func noticeText(_ notice: String) -> some View {
-        Text(notice)
-            .zoomFont(size: 12)
-            .foregroundStyle(CloudTheme.warning)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var conversation: some View {
-        let state = panel.state
-        let messages = state?.messages ?? []
-        let outbox = state?.outbox ?? []
+        let thread = panel.thread
+        let turns = thread?.turns ?? []
         return ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: zoom.scale(14)) {
-                    if state?.hasEarlier == true {
-                        Button {
-                            Task { await panel.loadEarlier() }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if panel.isLoadingEarlier { ProgressView().controlSize(.mini) }
-                                Text(SkipPanelCopy.earlier).zoomFont(size: 12)
-                            }
-                            .frame(maxWidth: .infinity)
+                    summaryCard(thread)
+                    ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
+                        SkipTurnRow(turn: turn)
+                    }
+                    if thread?.asking == true, thread?.summary != nil {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text(SkipPanelCopy.thinking).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
                         }
-                        .buttonStyle(.link)
-                        .disabled(panel.isLoadingEarlier)
                     }
-                    if messages.isEmpty && outbox.isEmpty {
-                        SkipIntro(panel: panel, examples: true).zoomPadding(.top, 8)
+                    if let error = thread?.error {
+                        Text(error)
+                            .zoomFont(size: 12)
+                            .foregroundStyle(CloudTheme.warning)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    ForEach(messages, id: \.messageId) { message in
-                        SkipMessageRow(message: message, readable: readableWidth)
+                    if thread?.asking != true, let suggestions = suggestions(thread) {
+                        suggestionList(suggestions)
                     }
-                    ForEach(outbox, id: \.clientId) { outgoing in
-                        SkipOutgoingRow(outgoing: outgoing, readable: readableWidth, panel: panel)
-                    }
-                    if let notice = state?.notice { noticeText(notice).frame(maxWidth: .infinity) }
-                    if let error = panel.error { noticeText(error).frame(maxWidth: .infinity) }
                     Color.clear.frame(height: 1).id(Self.bottom)
                 }
                 .padding(.horizontal, zoom.scale(16))
@@ -195,12 +161,53 @@ struct SkipPanelView: View {
                 .frame(maxWidth: readableWidth.map { $0 + zoom.scale(32) })
                 .frame(maxWidth: .infinity)
             }
-            .onAppear { proxy.scrollTo(Self.bottom, anchor: .bottom) }
-            .onChange(of: messages.last?.messageId) { _, _ in
+            .onChange(of: turns.count) { _, _ in
                 withAnimation { proxy.scrollTo(Self.bottom, anchor: .bottom) }
             }
-            .onChange(of: outbox.count) { _, _ in
-                withAnimation { proxy.scrollTo(Self.bottom, anchor: .bottom) }
+        }
+    }
+
+    @ViewBuilder private func summaryCard(_ thread: SkipPageThread?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "doc.text.magnifyingglass").zoomFont(size: 12).foregroundStyle(CloudTheme.primary)
+                Text(SkipPanelCopy.onThisPage)
+                    .zoomFont(size: 11, weight: .semibold)
+                    .foregroundStyle(CloudTheme.secondary)
+                    .textCase(.uppercase)
+            }
+            if let summary = thread?.summary {
+                ChatMarkdownView(SkipReply.visibleText(summary), conversation: true)
+                    .textSelection(.enabled)
+            } else if thread?.error == nil {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text(SkipPanelCopy.reading).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                }
+            }
+        }
+        .padding(zoom.scale(12))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 10).fill(CloudTheme.card))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(CloudTheme.border, lineWidth: 1))
+    }
+
+    /// Skip's own suggestions, else the stock questions under a summary
+    /// nobody has asked about yet.
+    private func suggestions(_ thread: SkipPageThread?) -> [String]? {
+        guard let thread, thread.summary != nil else { return nil }
+        if !thread.suggestions.isEmpty { return thread.suggestions }
+        return thread.turns.isEmpty ? SkipPanelCopy.examples : nil
+    }
+
+    private func suggestionList(_ suggestions: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(SkipPanelCopy.suggestionsTitle)
+                .zoomFont(size: 11, weight: .semibold)
+                .foregroundStyle(CloudTheme.secondary)
+                .textCase(.uppercase)
+            ForEach(suggestions, id: \.self) { suggestion in
+                SuggestionButton(text: suggestion) { Task { await panel.ask(suggestion) } }
             }
         }
     }
@@ -224,18 +231,15 @@ struct SkipPanelView: View {
                 .padding(.vertical, zoom.scale(8))
                 .background(RoundedRectangle(cornerRadius: 8).fill(CloudTheme.card))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(CloudTheme.input, lineWidth: 1))
-                .onSubmit { Task { await panel.send() } }
+                .onSubmit { Task { await panel.ask() } }
+                .disabled(panel.page == nil)
             Button {
-                Task { await panel.send() }
+                Task { await panel.ask() }
             } label: {
-                if panel.isSending {
-                    ProgressView().controlSize(.small)
-                } else {
-                    Image(systemName: "arrow.up").zoomFont(size: 13, weight: .semibold)
-                }
+                Image(systemName: "arrow.up").zoomFont(size: 13, weight: .semibold)
             }
             .buttonStyle(AgentRelayPrimaryButtonStyle())
-            .disabled(!panel.canSend)
+            .disabled(!panel.canAsk)
             .help(SkipPanelCopy.send)
             .accessibilityLabel(SkipPanelCopy.send)
         }
@@ -245,8 +249,30 @@ struct SkipPanelView: View {
     }
 }
 
-/// What Skip is and what it can do, with questions that fill the message
-/// box when `examples` (only once the person can send).
+/// A question to ask with one click.
+private struct SuggestionButton: View {
+    let text: String
+    let action: () -> Void
+    @Environment(\.uiZoom) private var zoom
+
+    var body: some View {
+        Button(action: action) {
+            Text(text)
+                .zoomFont(size: 12)
+                .multilineTextAlignment(.leading)
+                .padding(.horizontal, zoom.scale(10))
+                .padding(.vertical, zoom.scale(6))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 8).fill(CloudTheme.card))
+                .overlay(RoundedRectangle(cornerRadius: 8).stroke(CloudTheme.border, lineWidth: 1))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+/// What Skip is and what it can do; with `examples`, questions to ask
+/// about the page with one click.
 struct SkipIntro: View {
     let panel: SkipPanelModel
     let examples: Bool
@@ -289,17 +315,7 @@ struct SkipIntro: View {
                     .foregroundStyle(CloudTheme.secondary)
                     .textCase(.uppercase)
                 ForEach(SkipPanelCopy.examples, id: \.self) { example in
-                    Button { panel.draft = example } label: {
-                        Text(example)
-                            .zoomFont(size: 12)
-                            .multilineTextAlignment(.leading)
-                            .padding(.horizontal, zoom.scale(10))
-                            .padding(.vertical, zoom.scale(6))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(RoundedRectangle(cornerRadius: 8).fill(CloudTheme.card))
-                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(CloudTheme.border, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
+                    SuggestionButton(text: example) { Task { await panel.ask(example) } }
                 }
             }
         }
@@ -321,79 +337,33 @@ struct SkipMark: View {
     }
 }
 
-/// One message: Skip's on the leading side in Markdown, the person's on the
-/// trailing side with where it is.
-private struct SkipMessageRow: View {
-    let message: SkipMessage
-    let readable: CGFloat?
+/// A question on the trailing side, or Skip's answer in Markdown.
+private struct SkipTurnRow: View {
+    let turn: SkipTurn
     @Environment(\.uiZoom) private var zoom
 
+    private var mine: Bool { turn.role == "user" }
+
     var body: some View {
-        VStack(alignment: message.mine ? .trailing : .leading, spacing: 4) {
-            Text(message.mine ? SkipPanelCopy.you : SkipPanelCopy.skip)
+        VStack(alignment: mine ? .trailing : .leading, spacing: 4) {
+            Text(mine ? SkipPanelCopy.you : SkipPanelCopy.skip)
                 .zoomFont(size: 11, weight: .medium)
                 .foregroundStyle(CloudTheme.secondary)
             Group {
-                if message.mine {
-                    Text(message.text).zoomFont(size: 13).textSelection(.enabled)
+                if mine {
+                    Text(turn.content).zoomFont(size: 13).textSelection(.enabled)
                 } else {
-                    ChatMarkdownView(SkipReply.visibleText(message.text), conversation: true)
+                    ChatMarkdownView(SkipReply.visibleText(turn.content), conversation: true)
                         .textSelection(.enabled)
                 }
             }
             .padding(.horizontal, zoom.scale(12))
             .padding(.vertical, zoom.scale(9))
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(message.mine ? CloudTheme.hover : CloudTheme.card)
-            )
-            .overlay(RoundedRectangle(cornerRadius: 10).stroke(CloudTheme.border, lineWidth: message.mine ? 0 : 1))
-            if message.mine, let status = message.status {
-                Text(SkipPanelCopy.status(status))
-                    .zoomFont(size: 11)
-                    .foregroundStyle(status == .failed ? CloudTheme.danger : CloudTheme.secondary)
-            }
+            .background(RoundedRectangle(cornerRadius: 10).fill(mine ? CloudTheme.hover : CloudTheme.card))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(CloudTheme.border, lineWidth: mine ? 0 : 1))
         }
-        .frame(maxWidth: .infinity, alignment: message.mine ? .trailing : .leading)
-        .padding(message.mine ? .leading : .trailing, zoom.scale(28))
-    }
-}
-
-/// A message not yet in the conversation, with Retry and Discard once it
-/// was refused.
-private struct SkipOutgoingRow: View {
-    let outgoing: SkipOutgoing
-    let readable: CGFloat?
-    let panel: SkipPanelModel
-    @Environment(\.uiZoom) private var zoom
-
-    var body: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            Text(SkipPanelCopy.you)
-                .zoomFont(size: 11, weight: .medium)
-                .foregroundStyle(CloudTheme.secondary)
-            Text(outgoing.text)
-                .zoomFont(size: 13)
-                .padding(.horizontal, zoom.scale(12))
-                .padding(.vertical, zoom.scale(9))
-                .background(RoundedRectangle(cornerRadius: 10).fill(CloudTheme.hover.opacity(0.6)))
-            HStack(spacing: 8) {
-                switch outgoing.state {
-                case .sending:
-                    Text(SkipPanelCopy.sending).foregroundStyle(CloudTheme.secondary)
-                case .retrying:
-                    Text(SkipPanelCopy.retrying).foregroundStyle(CloudTheme.secondary)
-                case .failed:
-                    Text(outgoing.error.map { "\(SkipPanelCopy.failed): \($0)" } ?? SkipPanelCopy.failed)
-                        .foregroundStyle(CloudTheme.danger)
-                    Button(SkipPanelCopy.retry) { Task { await panel.retry(outgoing) } }.buttonStyle(.link)
-                    Button(SkipPanelCopy.discard) { Task { await panel.discard(outgoing) } }.buttonStyle(.link)
-                }
-            }
-            .zoomFont(size: 11)
-        }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, zoom.scale(28))
+        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+        .padding(mine ? .leading : .trailing, zoom.scale(28))
     }
 }
 

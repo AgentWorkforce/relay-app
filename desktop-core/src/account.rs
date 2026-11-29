@@ -1372,12 +1372,9 @@ impl Account {
     }
 
     /// This account's Skip panel.
-    pub(crate) fn skip_panel(
-        self: &Arc<Self>,
-        core: &Arc<Core>,
-    ) -> Arc<crate::skip_panel::SkipPanel> {
+    pub(crate) fn skip_panel(&self, core: &Arc<Core>) -> Arc<crate::skip_panel::SkipPanel> {
         self.skip_panel
-            .get_or_init(|| Arc::new(crate::skip_panel::for_core(core, Arc::downgrade(self))))
+            .get_or_init(|| Arc::new(crate::skip_panel::for_core(core)))
             .clone()
     }
 

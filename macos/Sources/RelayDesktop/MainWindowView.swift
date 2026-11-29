@@ -50,6 +50,22 @@ struct MainWindowView: View {
         // The panel follows the signed-in person and workspace: another one
         // clears it before anything of theirs is read.
         .task(id: skipIdentity) { await model.skipPanel.run(identity: skipIdentity) }
+        .onChange(of: skipPage, initial: true) { if let page = skipPage { model.skipPanel.show(page) } }
+    }
+
+    /// The page shown, as Skip is told about it.
+    private var skipPage: SkipPageSnapshot? {
+        guard model.skipPanel.isEnabled else { return nil }
+        switch model.page {
+        case .sessions:
+            guard let row = model.selectedLocalSession else {
+                return SkipPageDescriber.sessions(model.sessionResults.rows, search: model.sessionSearch)
+            }
+            let shown = model.skipPanel.transcript
+            return SkipPageDescriber.session(row, entries: shown?.id == row.id ? shown?.entries ?? [] : [])
+        case .settings(let pane):
+            return SkipPageDescriber.settings(pane)
+        }
     }
 
     private var skipIdentity: String {

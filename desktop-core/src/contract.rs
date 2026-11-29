@@ -145,14 +145,10 @@ methods! {
     ChatProjectsRefresh = "chat.projects.refresh", NoParams => ProjectsState;
     ChatPush = "chat.push", PushParams => PushResult;
 
-    // The Skip panel: the person's General conversation with Skip.
+    // The Skip panel: Skip summarizes the page shown and answers questions about it.
     SkipPanelState = "skip_panel.state", NoParams => skip_panel::SkipPanelState;
-    SkipPanelRefresh = "skip_panel.refresh", NoParams => skip_panel::SkipPanelState;
-    SkipPanelEarlier = "skip_panel.earlier", NoParams => skip_panel::SkipPanelState;
-    SkipPanelSend = "skip_panel.send", SkipSendParams => skip_panel::SkipPanelState;
-    SkipPanelRetry = "skip_panel.retry", SkipOutgoingParams => skip_panel::SkipPanelState;
-    SkipPanelDiscard = "skip_panel.discard", SkipOutgoingParams => skip_panel::SkipPanelState;
     SkipPanelSetEnabled = "skip_panel.set_enabled", SkipEnabledParams => skip_panel::SkipPanelState;
+    SkipPanelAsk = "skip_panel.ask", SkipAskParams => skip_panel::SkipAnswer;
 
     // Contractor access.
     ContractorsStatus = "contractors.status", NoParams => ContractorStatus;

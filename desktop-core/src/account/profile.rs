@@ -105,7 +105,6 @@ impl Account {
         };
         if let Some(account) = self.account() {
             crate::cloud_chat::forget(&core.config().app_data_dir, &account);
-            crate::skip_panel::forget(&core.config().app_data_dir);
             self.service_callers.callers.forget(&account).await;
         }
         *core

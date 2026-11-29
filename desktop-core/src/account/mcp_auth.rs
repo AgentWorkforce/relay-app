@@ -2,7 +2,6 @@
 
 mod capability;
 mod feed_auth;
-mod tool_call;
 pub(super) use capability::Capability;
 use capability::Finding;
 

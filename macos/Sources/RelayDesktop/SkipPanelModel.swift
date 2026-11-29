@@ -11,39 +11,36 @@ enum SkipPanelLayout: String, CaseIterable {
 /// The words the Skip panel shows; `gtk/src/models/skip_panel.rs` has the same.
 enum SkipPanelCopy {
     static let title = "Skip"
-    static let subtitle = "General"
     static let settingTitle = "Skip panel (preview)"
-    static let settingDetail = "Chat with Skip, Agent Relay's lead, beside your sessions. Only your General conversation shows here."
+    static let settingDetail = "Skip, Agent Relay's lead, summarizes the page you are on and answers your questions about it."
     static let settingKey = "skip_panel"
     static let environmentOn = "Turned on by AGENT_RELAY_SKIP_CHAT."
     static let environmentOff = "Turned off by AGENT_RELAY_SKIP_CHAT."
     static let collapse = "Collapse Skip"
     static let expand = "Open Skip"
     static let fullWindow = "Fill the window"
-    static let exitFullWindow = "Back beside sessions"
-    static let placeholder = "Message Skip"
-    static let send = "Send"
-    static let earlier = "Load earlier messages"
-    static let pending = "Loading your conversation with Skip…"
-    static let signedOut = "Sign in to Agent Relay to talk to Skip."
-    static let refused = "Agent Relay did not allow this account to read its Skip conversation."
-    static let unavailable = "This Agent Relay site does not offer Skip."
+    static let exitFullWindow = "Back beside the page"
+    static let refresh = "Summarize this page again"
+    static let placeholder = "Ask Skip about this page"
+    static let send = "Ask"
+    static let onThisPage = "On this page"
+    static let reading = "Skip is reading this page…"
+    static let thinking = "Skip is thinking…"
+    static let noPage = "Open a page and Skip will summarize it here."
     static let you = "You"
     static let skip = "Skip"
-    static let retry = "Retry"
-    static let discard = "Discard"
-    static let sending = "Sending…"
-    static let retrying = "Waiting to send"
-    static let failed = "Not sent"
+    static let suggestionsTitle = "Ask next"
 
     static let about = "About Skip"
     static let aboutTitle = "Skip is your workspace's engineering manager"
-    static let aboutBody = "Skip is Agent Relay's lead agent. Tell it what you want done: it turns goals into projects, hands the work to the agents that own it, follows up until it is finished, and brings you only the decisions that need you."
+    static let aboutBody = "Skip is Agent Relay's lead agent. Here it reads the page you are on, tells you what matters on it and what needs you, and answers your questions about it. Across your workspace it turns goals into projects, hands work to the agents that own it, and follows up until it is finished."
     static let abilitiesTitle = "What Skip can do"
     static let examplesTitle = "Try asking"
 
     /// What Skip does, from its published skills, in words for anyone.
     static let abilities: [(symbol: String, title: String, detail: String)] = [
+        ("doc.text.magnifyingglass", "Summarize this page",
+         "Opens each page with what is on it, what needs your attention and what looks stuck."),
         ("flag.checkered", "Run a project end to end",
          "Give it a goal. It writes the brief and milestones, staffs it with the right agent, and tracks it to done."),
         ("arrowshape.turn.up.right", "Delegate and follow up",
@@ -55,48 +52,66 @@ enum SkipPanelCopy {
     ]
 
     static let examples = [
-        "What needs my attention today?",
-        "Who is working on what right now, and is anyone stuck?",
-        "Is anything waiting on my approval?",
+        "What needs my attention here?",
+        "Is anything on this page stuck?",
+        "What should I do next?",
     ]
-
-    static func status(_ status: SkipStatus) -> String {
-        switch status {
-        case .accepted: return "Sent"
-        case .delivered: return "Delivered"
-        case .read: return "Read"
-        case .replied: return "Replied"
-        case .failed: return "Failed"
-        }
-    }
 }
 
-/// The signed-in person's General conversation with Skip, through the
-/// core's `skip_panel.*` methods. The core holds the token, the outbox and
-/// the saved conversation; this keeps only what is on screen.
+/// What the window shows, described for Skip. `key` names the page (a
+/// different key is a different conversation); `text` is what is on it.
+struct SkipPageSnapshot: Equatable {
+    let key: String
+    let title: String
+    let text: String
+}
+
+/// One page's conversation: Skip's summary, then questions and answers.
+struct SkipPageThread {
+    var text: String
+    var summary: String?
+    var summarizedAt: Date?
+    var turns: [SkipTurn] = []
+    var suggestions: [String] = []
+    var asking = false
+    var error: String?
+}
+
+/// Skip on the page the person is looking at, through the core's
+/// `skip_panel.*`: it summarizes each page as it opens, points out what
+/// needs the person, and answers questions about it. Each page keeps its
+/// own conversation while the app runs; nothing is saved.
 @MainActor
 @Observable
 final class SkipPanelModel {
     static let layoutKey = "skipPanelLayout"
-    /// How often the conversation is read while the panel shows it.
-    static let refreshInterval: Duration = .seconds(20)
+    /// How long a page rests before Skip is asked about it, so passing
+    /// through pages asks nothing.
+    static let settle: Duration = .milliseconds(1200)
+    /// A page whose contents changed is summarized again after this long.
+    static let staleAfter: TimeInterval = 5 * 60
 
     private(set) var state: SkipPanelState?
     var draft = ""
-    private(set) var isRefreshing = false
-    private(set) var isLoadingEarlier = false
-    private(set) var isSending = false
     private(set) var isSettingPending = false
-    /// The core's sentence for the last failed action.
+    /// The core's sentence for the last failed setting change.
     private(set) var error: String?
+    private(set) var page: SkipPageSnapshot?
+    private(set) var threads: [String: SkipPageThread] = [:]
     var layout: SkipPanelLayout {
-        didSet { defaults.set(layout.rawValue, forKey: Self.layoutKey) }
+        didSet {
+            defaults.set(layout.rawValue, forKey: Self.layoutKey)
+            if layout != .collapsed { scheduleSummary() }
+        }
     }
 
+    /// The latest transcript lines of the session shown, by its row id.
+    private(set) var transcript: (id: String, entries: [LocalTranscriptEntry])?
     @ObservationIgnored private let client: CoreClient
     @ObservationIgnored private let defaults: UserDefaults
-    /// Whose conversation is on screen; a change clears it at once.
+    /// Whose pages these are; a change forgets every conversation.
     @ObservationIgnored private var identity = ""
+    @ObservationIgnored private var summaryTask: Task<Void, Never>?
 
     init(client: CoreClient, defaults: UserDefaults = .standard) {
         self.client = client
@@ -105,93 +120,186 @@ final class SkipPanelModel {
     }
 
     var isEnabled: Bool { state?.enabled ?? false }
-    var canSend: Bool {
-        state?.access == .granted && !isSending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    var thread: SkipPageThread? { page.flatMap { threads[$0.key] } }
+    var isAsking: Bool { thread?.asking ?? false }
+    var canAsk: Bool {
+        page != nil && !isAsking && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    /// Reads the panel for `identity` and keeps it current until cancelled.
+    /// Reads whether the panel is on for `identity`, and keeps reading it.
     func run(identity: String) async {
         if identity != self.identity {
             self.identity = identity
-            state = nil
-            error = nil
+            threads = [:]
             draft = ""
+            error = nil
         }
-        await load()
-        await refresh()
         while !Task.isCancelled {
-            try? await Task.sleep(for: Self.refreshInterval)
-            guard !Task.isCancelled else { return }
-            if isEnabled { await refresh() } else { await load() }
+            if let loaded = try? await client.skipPanelState(), identity == self.identity {
+                let turnedOn = loaded.enabled && !(state?.enabled ?? false)
+                state = loaded
+                if turnedOn { scheduleSummary() }
+            }
+            try? await Task.sleep(for: .seconds(30))
         }
     }
 
-    /// What the core has saved, without asking Agent Relay.
-    func load() async {
-        let identity = self.identity
-        if let loaded = try? await client.skipPanelState(), identity == self.identity { state = loaded }
+    /// The window now shows `snapshot`.
+    func show(_ snapshot: SkipPageSnapshot) {
+        guard snapshot != page else { return }
+        page = snapshot
+        scheduleSummary()
     }
 
-    func refresh() async {
-        guard isEnabled, !isRefreshing else { return }
-        let identity = self.identity
-        isRefreshing = true
-        defer { isRefreshing = false }
-        if let loaded = try? await client.skipPanelRefresh(), identity == self.identity { state = loaded }
+    /// The transcript view's latest lines for the session `id`.
+    func transcriptShown(id: String, entries: [LocalTranscriptEntry]) {
+        transcript = (id, Array(entries.suffix(SkipPageDescriber.transcriptLines * 2)))
     }
 
-    func loadEarlier() async {
-        guard state?.hasEarlier == true, !isLoadingEarlier else { return }
-        let identity = self.identity
-        isLoadingEarlier = true
-        defer { isLoadingEarlier = false }
-        if let loaded = try? await client.skipPanelEarlier(), identity == self.identity { state = loaded }
+    /// Asks for the page's summary once it has rested, when the panel is
+    /// open and Skip has not summarized this page, or summarized it a while
+    /// ago and it has changed since.
+    private func scheduleSummary() {
+        summaryTask?.cancel()
+        guard isEnabled, layout != .collapsed, let page else { return }
+        if let thread = threads[page.key] {
+            guard !thread.asking else { return }
+            let stale = thread.summarizedAt.map { Date().timeIntervalSince($0) > Self.staleAfter } ?? false
+            let unsummarized = thread.summary == nil && thread.error == nil
+            guard unsummarized || (stale && thread.text != page.text) else { return }
+        }
+        summaryTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.settle)
+            guard !Task.isCancelled else { return }
+            await self?.summarize()
+        }
     }
 
-    /// Sends the draft. The box clears at once; a refusal puts the text back.
-    func send() async {
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard canSend, !text.isEmpty else { return }
+    /// Asks Skip for this page's summary now.
+    func summarize() async {
+        guard let page, isEnabled else { return }
         let identity = self.identity
-        draft = ""
-        error = nil
-        isSending = true
-        defer { isSending = false }
+        var thread = threads[page.key] ?? SkipPageThread(text: page.text)
+        guard !thread.asking else { return }
+        thread.text = page.text
+        thread.asking = true
+        thread.error = nil
+        threads[page.key] = thread
         do {
-            let sent = try await client.skipPanelSend(SkipSendParams(clientId: UUID().uuidString, text: text))
+            let answer = try await client.skipPanelAsk(SkipAskParams(page: SkipPage(text: page.text, title: page.title)))
             guard identity == self.identity else { return }
-            state = sent
+            // A new summary starts the page's conversation over.
+            threads[page.key] = SkipPageThread(
+                text: page.text, summary: answer.message, summarizedAt: Date(),
+                suggestions: answer.suggestions
+            )
         } catch {
             guard identity == self.identity else { return }
-            if draft.isEmpty { draft = text }
-            self.error = error.localizedDescription
+            threads[page.key]?.asking = false
+            threads[page.key]?.error = error.localizedDescription
         }
     }
 
-    func retry(_ outgoing: SkipOutgoing) async {
-        await act { try await self.client.skipPanelRetry(SkipOutgoingParams(clientId: outgoing.clientId)) }
-    }
-
-    func discard(_ outgoing: SkipOutgoing) async {
-        await act { try await self.client.skipPanelDiscard(SkipOutgoingParams(clientId: outgoing.clientId)) }
+    /// Asks the draft, or `question`, about this page.
+    func ask(_ question: String? = nil) async {
+        let text = (question ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let page, !text.isEmpty, !isAsking else { return }
+        let identity = self.identity
+        if question == nil { draft = "" }
+        var thread = threads[page.key] ?? SkipPageThread(text: page.text)
+        let earlier = (thread.summary.map { [SkipTurn(content: $0, role: "assistant")] } ?? []) + thread.turns
+        thread.turns.append(SkipTurn(content: text, role: "user"))
+        thread.suggestions = []
+        thread.asking = true
+        thread.error = nil
+        threads[page.key] = thread
+        do {
+            let answer = try await client.skipPanelAsk(SkipAskParams(
+                page: SkipPage(text: page.text, title: page.title), question: text, turns: earlier
+            ))
+            guard identity == self.identity else { return }
+            threads[page.key]?.turns.append(SkipTurn(content: answer.message, role: "assistant"))
+            threads[page.key]?.suggestions = answer.suggestions
+            threads[page.key]?.asking = false
+        } catch {
+            guard identity == self.identity else { return }
+            threads[page.key]?.turns.removeLast()
+            threads[page.key]?.asking = false
+            threads[page.key]?.error = error.localizedDescription
+            if question == nil, draft.isEmpty { draft = text }
+        }
     }
 
     func setEnabled(_ enabled: Bool) async {
         guard !isSettingPending else { return }
         isSettingPending = true
         defer { isSettingPending = false }
-        await act { try await self.client.skipPanelSetEnabled(SkipEnabledParams(enabled: enabled)) }
-        if enabled { await refresh() }
-    }
-
-    private func act(_ call: @escaping () async throws -> SkipPanelState) async {
-        let identity = self.identity
         error = nil
         do {
-            let changed = try await call()
-            if identity == self.identity { state = changed }
+            state = try await client.skipPanelSetEnabled(SkipEnabledParams(enabled: enabled))
+            if enabled { scheduleSummary() }
         } catch {
-            if identity == self.identity { self.error = error.localizedDescription }
+            self.error = error.localizedDescription
         }
+    }
+}
+
+/// What each page shows, as text for Skip. GTK describes its pages the same
+/// way (`gtk/src/models/skip_panel.rs`).
+enum SkipPageDescriber {
+    static let sessionRows = 60
+    static let transcriptLines = 40
+    static let lineChars = 600
+
+    static func sessions(_ rows: [LocalSessionRow], search: String, now: Date = Date()) -> SkipPageSnapshot {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        var lines = ["Sessions on this computer\(query.isEmpty ? "" : " matching “\(query)”"): \(rows.count) listed."]
+        for row in rows.prefix(sessionRows) {
+            var facts = [row.source]
+            if !row.project.isEmpty { facts.append("project \(row.project)") }
+            if let relay = row.relay { facts.append(relay.live ? "running, on the relay" : "not running") }
+            if let updated = row.updatedAt { facts.append("updated \(relative(updated, now: now))") }
+            lines.append("- \(clip(row.title)) (\(facts.joined(separator: ", ")))")
+        }
+        if rows.count > sessionRows { lines.append("…and \(rows.count - sessionRows) more.") }
+        return SkipPageSnapshot(key: "sessions|\(query)", title: "Sessions", text: lines.joined(separator: "\n"))
+    }
+
+    static func session(_ row: LocalSessionRow, entries: [LocalTranscriptEntry]) -> SkipPageSnapshot {
+        var lines = ["Session: \(clip(row.title))", "Harness: \(row.source)"]
+        if !row.project.isEmpty { lines.append("Project: \(row.project)") }
+        if let relay = row.relay { lines.append(relay.live ? "Status: running, on the relay" : "Status: not running") }
+        let shown = entries.filter { ["text", "tool_use"].contains($0.kind) && !$0.text.isEmpty }
+        if shown.isEmpty {
+            lines.append(contentsOf: ["", "No transcript lines are shown yet."])
+        } else {
+            lines.append(contentsOf: ["", "Latest transcript lines:"])
+            for entry in shown.suffix(transcriptLines) {
+                let who = entry.kind == "tool_use" ? "tool" : entry.role
+                lines.append("[\(who)] \(clip(entry.text))")
+            }
+        }
+        return SkipPageSnapshot(key: "session|\(row.id)", title: row.title, text: lines.joined(separator: "\n"))
+    }
+
+    static func settings(_ pane: SettingsPane) -> SkipPageSnapshot {
+        let detail = pane.subtitle.isEmpty ? "" : ": \(pane.subtitle)"
+        return SkipPageSnapshot(
+            key: "settings|\(pane.rawValue)", title: "Settings › \(pane.title)",
+            text: "Settings › \(pane.title)\(detail)"
+        )
+    }
+
+    private static func clip(_ text: String) -> String {
+        let flat = text.replacingOccurrences(of: "\n", with: " ")
+        return flat.count <= lineChars ? flat : String(flat.prefix(lineChars)) + "…"
+    }
+
+    private static func relative(_ date: Date, now: Date) -> String {
+        let minutes = Int(now.timeIntervalSince(date) / 60)
+        if minutes < 1 { return "just now" }
+        if minutes < 60 { return "\(minutes)m ago" }
+        if minutes < 24 * 60 { return "\(minutes / 60)h ago" }
+        return "\(minutes / (24 * 60))d ago"
     }
 }
