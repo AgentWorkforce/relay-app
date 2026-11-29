@@ -32,6 +32,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 mod backoff;
+mod read_state;
 mod recipient;
 mod send;
 
@@ -79,6 +80,8 @@ pub struct ChatState {
     echo_token: u64,
     /// Who the last history read said you message as.
     identity: String,
+    /// The newest message from the other side this window marked read.
+    marked_read: Option<String>,
     /// Failed reads in a row; while `backoff_until` is ahead, only the
     /// user's own asking reads the conversation. `backoff_by` is the read
     /// whose failure is still unanswered.
@@ -523,13 +526,6 @@ impl App {
         self.refresh_chat(key);
     }
 
-    /// The core said conversations changed: each open one is read.
-    pub(super) fn refresh_chats(&self) {
-        for key in self.open_chats() {
-            self.refresh_chat(&key);
-        }
-    }
-
     /// Shows the conversation with `key`; newly shown, its recipient is
     /// read.
     pub fn select_chat(&self, key: &str) {
@@ -684,6 +680,7 @@ impl App {
         // A message the core took and this read lists is no longer on its
         // way, whether or not the listing changed.
         chat.retire_echoes(&ids);
+        self.mark_chat_seen(chat, &history);
         if ids == chat.state.borrow().shown {
             chat.show_echoes(false);
             return;
