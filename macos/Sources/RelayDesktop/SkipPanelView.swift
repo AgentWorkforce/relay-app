@@ -7,6 +7,7 @@ import SwiftUI
 struct SkipPanelView: View {
     @Bindable var panel: SkipPanelModel
     @Environment(\.uiZoom) private var zoom
+    @State private var showsAbout = false
 
     /// The expanded column's width at 100%.
     static let columnWidth: CGFloat = 380
@@ -70,6 +71,11 @@ struct SkipPanelView: View {
             }
             Spacer(minLength: 8)
             if panel.isRefreshing { ProgressView().controlSize(.small) }
+            iconButton("info.circle", help: SkipPanelCopy.about) { showsAbout.toggle() }
+                .popover(isPresented: $showsAbout, arrowEdge: .bottom) {
+                    ScrollView { SkipIntro(panel: panel, examples: panel.state?.access == .granted) }
+                        .frame(width: zoom.scale(360), height: zoom.scale(460))
+                }
             iconButton(
                 panel.layout == .fullWindow ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
                 help: panel.layout == .fullWindow ? SkipPanelCopy.exitFullWindow : SkipPanelCopy.fullWindow
@@ -124,18 +130,23 @@ struct SkipPanelView: View {
         }
     }
 
+    /// Why nothing shows, with what Skip is under it.
     private func placeholder(_ text: String, symbol: String) -> some View {
-        VStack(spacing: 10) {
-            Spacer()
-            Image(systemName: symbol).zoomFont(size: 22).foregroundStyle(CloudTheme.secondary)
-            Text(text)
-                .zoomFont(size: 13)
-                .foregroundStyle(CloudTheme.secondary)
-                .multilineTextAlignment(.center)
-            Spacer()
+        ScrollView {
+            VStack(spacing: 10) {
+                Image(systemName: symbol).zoomFont(size: 22).foregroundStyle(CloudTheme.secondary)
+                Text(text)
+                    .zoomFont(size: 13)
+                    .foregroundStyle(CloudTheme.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                Divider().overlay(CloudTheme.border).zoomPadding(.vertical, 12)
+                SkipIntro(panel: panel, examples: false)
+            }
+            .padding(zoom.scale(20))
+            .frame(maxWidth: readableWidth.map { $0 + zoom.scale(40) })
+            .frame(maxWidth: .infinity)
         }
-        .frame(maxWidth: .infinity)
-        .padding(zoom.scale(24))
     }
 
     private func noticeText(_ notice: String) -> some View {
@@ -167,11 +178,7 @@ struct SkipPanelView: View {
                         .disabled(panel.isLoadingEarlier)
                     }
                     if messages.isEmpty && outbox.isEmpty {
-                        Text(SkipPanelCopy.empty)
-                            .zoomFont(size: 13)
-                            .foregroundStyle(CloudTheme.secondary)
-                            .frame(maxWidth: .infinity)
-                            .zoomPadding(.top, 40)
+                        SkipIntro(panel: panel, examples: true).zoomPadding(.top, 8)
                     }
                     ForEach(messages, id: \.messageId) { message in
                         SkipMessageRow(message: message, readable: readableWidth)
@@ -235,6 +242,69 @@ struct SkipPanelView: View {
         .padding(zoom.scale(12))
         .frame(maxWidth: readableWidth.map { $0 + zoom.scale(24) })
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// What Skip is and what it can do, with questions that fill the message
+/// box when `examples` (only once the person can send).
+struct SkipIntro: View {
+    let panel: SkipPanelModel
+    let examples: Bool
+    @Environment(\.uiZoom) private var zoom
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: zoom.scale(14)) {
+            HStack(spacing: 10) {
+                SkipMark(size: zoom.scale(32))
+                Text(SkipPanelCopy.aboutTitle)
+                    .zoomFont(size: 14, weight: .semibold)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(SkipPanelCopy.aboutBody)
+                .zoomFont(size: 13)
+                .foregroundStyle(CloudTheme.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(SkipPanelCopy.abilitiesTitle)
+                .zoomFont(size: 11, weight: .semibold)
+                .foregroundStyle(CloudTheme.secondary)
+                .textCase(.uppercase)
+            ForEach(SkipPanelCopy.abilities, id: \.title) { ability in
+                HStack(alignment: .top, spacing: 10) {
+                    Image(systemName: ability.symbol)
+                        .zoomFont(size: 13)
+                        .foregroundStyle(CloudTheme.primary)
+                        .frame(width: zoom.scale(18))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(ability.title).zoomFont(size: 13, weight: .medium)
+                        Text(ability.detail)
+                            .zoomFont(size: 12)
+                            .foregroundStyle(CloudTheme.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            if examples {
+                Text(SkipPanelCopy.examplesTitle)
+                    .zoomFont(size: 11, weight: .semibold)
+                    .foregroundStyle(CloudTheme.secondary)
+                    .textCase(.uppercase)
+                ForEach(SkipPanelCopy.examples, id: \.self) { example in
+                    Button { panel.draft = example } label: {
+                        Text(example)
+                            .zoomFont(size: 12)
+                            .multilineTextAlignment(.leading)
+                            .padding(.horizontal, zoom.scale(10))
+                            .padding(.vertical, zoom.scale(6))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 8).fill(CloudTheme.card))
+                            .overlay(RoundedRectangle(cornerRadius: 8).stroke(CloudTheme.border, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(zoom.scale(4))
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

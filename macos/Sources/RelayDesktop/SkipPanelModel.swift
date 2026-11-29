@@ -24,7 +24,6 @@ enum SkipPanelCopy {
     static let placeholder = "Message Skip"
     static let send = "Send"
     static let earlier = "Load earlier messages"
-    static let empty = "No messages yet. Ask Skip what your agents are doing."
     static let pending = "Loading your conversation with Skip…"
     static let signedOut = "Sign in to Agent Relay to talk to Skip."
     static let refused = "Agent Relay did not allow this account to read its Skip conversation."
@@ -36,6 +35,30 @@ enum SkipPanelCopy {
     static let sending = "Sending…"
     static let retrying = "Waiting to send"
     static let failed = "Not sent"
+
+    static let about = "About Skip"
+    static let aboutTitle = "Skip is your workspace's engineering manager"
+    static let aboutBody = "Skip is Agent Relay's lead agent. Tell it what you want done: it turns goals into projects, hands the work to the agents that own it, follows up until it is finished, and brings you only the decisions that need you."
+    static let abilitiesTitle = "What Skip can do"
+    static let examplesTitle = "Try asking"
+
+    /// What Skip does, from its published skills, in words for anyone.
+    static let abilities: [(symbol: String, title: String, detail: String)] = [
+        ("flag.checkered", "Run a project end to end",
+         "Give it a goal. It writes the brief and milestones, staffs it with the right agent, and tracks it to done."),
+        ("arrowshape.turn.up.right", "Delegate and follow up",
+         "It hands work to the agent that owns it, chases agents that go quiet, and escalates with a ready fix."),
+        ("checkmark.seal", "Approvals",
+         "It checks what is already approved, approves what it can on evidence it checked, and asks you when the risk is unclear or an action cannot be undone."),
+        ("chart.bar.doc.horizontal", "Workspace status",
+         "Ask what is happening: which agents are active, what is blocked, and what needs you."),
+    ]
+
+    static let examples = [
+        "What needs my attention today?",
+        "Who is working on what right now, and is anyone stuck?",
+        "Is anything waiting on my approval?",
+    ]
 
     static func status(_ status: SkipStatus) -> String {
         switch status {
