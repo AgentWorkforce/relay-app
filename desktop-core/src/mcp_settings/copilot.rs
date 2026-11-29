@@ -112,7 +112,6 @@ impl Installer {
             &|key| (key == "COPILOT_HOME").then(|| data.to_string_lossy().into_owned()),
             &self.home,
         )
-        .development(self.helper.development_scope())
     }
     fn copilot_settings(&self) -> CopilotSettings {
         CopilotSettings::new(&self.copilot_config(), self.helper.copilot_executable())
