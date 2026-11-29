@@ -29,7 +29,7 @@ Platforms lacking this shared clock are unsupported. Queued ACK is not indexing.
 
 Search: state=ready|missing|pending|unsupported, source/session_id and the exact
 marker_sha256 for a ready hit. Summary ready requires source/session_id,
-source_kind=session_summary, summary_kind, reader_path=session_summary|unknown,
+source_kind=session_summary, summary_kind, reader_path=session_summary,
 recorded=true, summary_present=true, unique_live_pointer=true,
 input_manifest_verified=true, input_marker_sha256 and independently attested
 input_binding AND summary_binding. Both bindings contain exactly pointer_id,
@@ -39,6 +39,9 @@ summary read must be backed by the identical live pointer/digest. A bare revisio
 cannot qualify: re-upload may restart numbering. session_brief cannot qualify.
 Revision strings stay exact; JSON integers compare by decimal spelling (2 equals
 "2", never "02"). Booleans and fractional revisions are refused.
+Binding revisions preserve nonempty opaque strings within the response byte
+bound; expected_revision in the phase config keeps its 256-character limit.
+Unknown or missing summary reader paths are unsupported for every observation.
 These are this harness's adapter fields, not a new serving API or a substitute
 for serving-version evidence. Until that evidence exists, leave support off.
 
@@ -78,7 +81,7 @@ def revision_key(value):
     """Opaque strings stay exact; JSON integers use their decimal spelling."""
     if type(value) is int:
         return str(value)
-    if isinstance(value, str) and 0 < len(value) <= 256:
+    if isinstance(value, str) and value:
         return value
     return None
 
@@ -120,8 +123,10 @@ class Phase:
                 raise ValueError("invalid duration")
         if type(self.max_observations) is not int or not 1 <= self.max_observations <= 10000:
             raise ValueError("invalid observation bound")
-        if self.expected_revision is not None and revision_key(self.expected_revision) is None:
-            raise ValueError("revision must be an integer, exact opaque string or null")
+        if self.expected_revision is not None:
+            revision = revision_key(self.expected_revision)
+            if revision is None or len(revision) > 256:
+                raise ValueError("expected revision must be an integer, opaque string of 1..256 characters or null")
         if type(self.summary_supported) is not bool:
             raise ValueError("summary_supported must be a boolean")
 
@@ -184,7 +189,7 @@ while True:
         try:
             try:
                 process = subprocess.Popen(
-                    [sys.executable, "-c", self._SUPERVISOR, str(status_write), *argv],
+                    [sys.executable, "-I", "-c", self._SUPERVISOR, str(status_write), *argv],
                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                     start_new_session=True, pass_fds=(status_write,))
             except OSError:
@@ -319,10 +324,14 @@ class Probe:
         digest = value["content_sha256"]
         return isinstance(digest, str) and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
 
+    @staticmethod
+    def _normalized_binding(value):
+        return {**value, "revision": revision_key(value["revision"])}
+
     def _summary_state(self, body, phase, operation):
         # These are the probe's adapter fields, NOT a new public serving API.
         # Both operands require independent serving-contract evidence.
-        if (body.get("reader_path") == "session_brief" or body.get("source_kind") != "session_summary"
+        if (body.get("reader_path") != "session_summary" or body.get("source_kind") != "session_summary"
                 or body.get("summary_kind") != operation.removesuffix("_summary")):
             return "unsupported"
         if (body.get("recorded") is not True or body.get("summary_present") is not True
@@ -332,8 +341,8 @@ class Probe:
             return "unsupported"
         if phase.expected_revision is not None and revision_key(body["input_binding"]["revision"]) != revision_key(phase.expected_revision):
             return "stale_binding"
-        expected, actual = dict(body["input_binding"]), dict(body["summary_binding"])
-        expected["revision"], actual["revision"] = revision_key(expected["revision"]), revision_key(actual["revision"])
+        expected = self._normalized_binding(body["input_binding"])
+        actual = self._normalized_binding(body["summary_binding"])
         return "ready" if expected == actual else "stale_binding"
 
     def phase(self, phase):
@@ -413,7 +422,8 @@ class Probe:
                         states[operation] = "ready"
                         result[operation + "_elapsed_ms"] = elapsed
                         if operation in ("short_summary", "long_summary"):
-                            result[operation + "_binding_sha256"] = hashlib.sha256(json.dumps(body["input_binding"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                            binding = self._normalized_binding(body["input_binding"])
+                            result[operation + "_binding_sha256"] = hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
                     elif state == "unsupported":
                         states[operation] = state
                     else:

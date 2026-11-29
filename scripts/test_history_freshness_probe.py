@@ -234,6 +234,29 @@ class ProbeTests(unittest.TestCase):
             self.assertEqual(result[op], "deadline")
             self.assertIsNotNone(result[op + "_last_negative_ms"])
 
+    def test_unknown_or_missing_summary_reader_is_always_unsupported(self):
+        for state in ("ready", "missing", "pending"):
+            for path in ("unknown", None):
+                with self.subTest(state=state, path=path):
+                    self.setUp()
+                    original = self.adapter.call
+                    def unknown(op, p, cid, timeout):
+                        body = original(op, p, cid, timeout)
+                        if op.endswith("_summary"):
+                            body["state"] = state
+                            if path is None:
+                                body.pop("reader_path")
+                            else:
+                                body["reader_path"] = path
+                        return body
+                    self.adapter.call = unknown
+                    result = self.run_probe()["phases"][0]
+                    for op in ("short_summary", "long_summary"):
+                        self.assertEqual(result[op], "unsupported")
+                        self.assertIsNone(result[op + "_last_negative_ms"])
+                        self.assertIsNone(result[op + "_elapsed_ms"])
+                        self.assertNotIn(op + "_binding_sha256", result)
+
     def test_integer_revisions_use_exact_decimal_comparison(self):
         for expected, input_rev, summary_rev in (("2", 2, "2"), (2, "2", 2), (2, 2, 2), ("opaque", "opaque", "opaque")):
             with self.subTest(expected=expected, input=input_rev, summary=summary_rev):
@@ -249,6 +272,40 @@ class ProbeTests(unittest.TestCase):
                 result = self.run_probe([phase(expected_revision=expected)])["phases"][0]
                 self.assertEqual(result["short_summary"], "ready")
                 self.assertEqual(result["long_summary"], "ready")
+
+    def test_equivalent_revision_forms_have_identical_binding_hashes(self):
+        hashes = set()
+        for input_rev, summary_rev in ((2, "2"), ("2", 2), (2, 2), ("2", "2")):
+            self.setUp()
+            original = self.adapter.call
+            def converted(op, p, cid, timeout):
+                body = original(op, p, cid, timeout)
+                if op.endswith("_summary"):
+                    body["input_binding"]["revision"] = input_rev
+                    body["summary_binding"]["revision"] = summary_rev
+                return body
+            self.adapter.call = converted
+            result = self.run_probe([phase(expected_revision="2")])["phases"][0]
+            for op in ("short_summary", "long_summary"):
+                self.assertEqual(result[op], "ready")
+                hashes.add(result[op + "_binding_sha256"])
+        self.assertEqual(len(hashes), 1)
+
+    def test_long_opaque_binding_revision_remains_supported(self):
+        original = self.adapter.call
+        opaque = "opaque-" + "x" * 600
+        def long_revision(op, p, cid, timeout):
+            body = original(op, p, cid, timeout)
+            if op.endswith("_summary"):
+                body["input_binding"]["revision"] = opaque
+                body["summary_binding"]["revision"] = opaque
+            return body
+        self.adapter.call = long_revision
+        result = self.run_probe([phase(expected_revision=None)])["phases"][0]
+        self.assertEqual(result["short_summary"], "ready")
+        self.assertEqual(result["long_summary"], "ready")
+        with self.assertRaisesRegex(ValueError, "expected revision"):
+            self.run_probe([phase(expected_revision=opaque)])
 
     def test_revision_types_do_not_coerce_booleans_floats_or_padded_strings(self):
         for value in (True, 2.0, "02"):
@@ -343,6 +400,39 @@ class ProbeTests(unittest.TestCase):
         adapter = CommandAdapter({"upload": [sys.executable, "-c", "import sys;print('Bearer synthetic-secret');sys.exit(1)"]})
         with self.assertRaisesRegex(ProbeError, "^command_failed$"):
             adapter.call("upload", phase(), "clock", 1)
+
+    def test_plain_call_success_command_failure_and_timeout(self):
+        adapter = CommandAdapter({})
+        # Exercise the non-POSIX cleanup branch on this host, including real
+        # subprocess I/O. This does not claim native Windows qualification.
+        with patch("history_freshness_probe.os.name", "nt"):
+            stdout = adapter._plain_call(
+                [sys.executable, "-I", "-c", "import sys;sys.stdout.buffer.write(sys.stdin.buffer.read())"],
+                b'{"ok":true}', 2)
+            self.assertEqual(stdout, b'{"ok":true}')
+            with self.assertRaisesRegex(ProbeError, "^command_failed$"):
+                adapter._plain_call([sys.executable, "-I", "-c", "raise SystemExit(3)"], b"", 2)
+            started = time.monotonic()
+            with self.assertRaisesRegex(ProbeError, "^command_timeout$"):
+                adapter._plain_call([sys.executable, "-I", "-c", "import time;time.sleep(10)"], b"", 0.1)
+            self.assertLess(time.monotonic() - started, 2)
+
+    @unittest.skipUnless(os.name == "posix", "owned supervisor is POSIX-specific")
+    def test_supervisor_isolated_from_cwd_and_pythonpath_modules(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            marker = root / "shadow-imported"
+            (root / "subprocess.py").write_text(
+                f"open({str(marker)!r}, 'w').write('shadow');raise RuntimeError('shadow import')")
+            previous = os.getcwd()
+            try:
+                os.chdir(root)
+                with patch.dict(os.environ, {"PYTHONPATH": str(root)}):
+                    adapter = CommandAdapter({"upload": [sys.executable, "-I", "-c", "print('{}')"]})
+                    self.assertEqual(adapter.call("upload", phase(), "clock", 2), {})
+            finally:
+                os.chdir(previous)
+            self.assertFalse(marker.exists(), "supervisor must never import the working-directory module")
 
     def test_recursive_adapter_json_still_writes_a_failure_report(self):
         with tempfile.TemporaryDirectory() as directory:
