@@ -2562,7 +2562,8 @@ fn a_failed_read_holds_reads_back_until_its_wait_ends(runtime: &tokio::runtime::
         ),
     );
     let before = reads(&case);
-    case.emit("invalidated", json!({"what": "messages"}));
+    // Start the history failure without also scheduling a recipient lookup.
+    case.app.refresh_page();
     case.pump(|_| chat.status.text().starts_with("Could not read"));
     let status = chat.status.text().to_string();
     assert!(
