@@ -140,6 +140,10 @@ final class FakeCore: @unchecked Sendable {
         lock.withLock { calls.last { $0.method == method }?.params }
     }
 
+    /// Connections that asked for events. One published with none is lost,
+    /// as a core's is.
+    var subscriberCount: Int { lock.withLock { subscribers.count } }
+
     /// Publishes one event to every subscribed connection.
     func publish(_ topic: String, _ data: Any) {
         lock.lock()

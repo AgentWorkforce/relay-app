@@ -4768,6 +4768,12 @@ final class AppModelTests: XCTestCase {
         await relay.loadConversation("@bot")
         XCTAssertNil(relay.conversationError)
 
+        // bootstrapIfNeeded returns before the app has subscribed, and an
+        // event published with no subscriber is lost: the look-up below would
+        // never be asked for.
+        let subscribed = await eventually { self.core.subscriberCount > 0 && model.isCoreConnected }
+        XCTAssertTrue(subscribed, "the app subscribes to events")
+
         // An invalidation's look-up that fails starts the backoff and says so.
         overloaded.value = true
         core.publish("invalidated", ["what": "roster"])
