@@ -12,9 +12,11 @@ pub(crate) fn claude_sign_in_helps(reason: &str) -> bool {
 }
 
 /// The listing reasons [`claude_sign_in_helps`] accepts.
-pub(crate) const CLAUDE_SIGN_IN_REASONS: [&str; 4] = [
+pub(crate) const CLAUDE_SIGN_IN_REASONS: [&str; 6] = [
     claude_cloud::NOT_SIGNED_IN,
     claude_cloud::DESKTOP_APP_NOT_ENOUGH,
     claude_cloud::EXPIRED,
     claude_cloud::UNREADABLE,
+    claude_cloud::OLD_EXPIRED,
+    claude_cloud::OLD_UNREADABLE,
 ];

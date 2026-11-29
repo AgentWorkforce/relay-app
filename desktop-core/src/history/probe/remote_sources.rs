@@ -395,6 +395,9 @@ pub struct ConnectorReport {
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Enumeration {
     pub connectors: Vec<ConnectorReport>,
+    /// The version that recorded it; none in records older than the field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
 }
 
 impl Enumeration {
@@ -541,6 +544,7 @@ fn held_back(db: &Path) -> BTreeSet<String> {
 /// Stamp the marker after a pass ran, whatever each connector did: its
 /// failures are in the report and wait out the interval.
 fn mark_enumerated(db: &Path, report: &mut Enumeration) -> Result<()> {
+    report.version = Some(agent_relay_node::VERSION.to_string());
     let previous = last_enumeration(db);
     let previous_marker_ms = std::fs::metadata(marker(db))
         .and_then(|metadata| metadata.modified())
@@ -675,6 +679,7 @@ pub(crate) mod tests {
                 at_ms: 1_800_000_000_000,
                 last_success_ms: Some(1_800_000_000_000),
             }],
+            version: None,
         };
         mark_enumerated(&db, &mut listed).unwrap();
         let mut failed = Enumeration {
@@ -686,6 +691,7 @@ pub(crate) mod tests {
                 at_ms: 1_800_000_060_000,
                 last_success_ms: None,
             }],
+            version: None,
         };
         mark_enumerated(&db, &mut failed).unwrap();
 
@@ -709,6 +715,7 @@ pub(crate) mod tests {
                 at_ms,
                 last_success_ms: None,
             }],
+            version: None,
         };
         let mut first = failed(1_800_000_000_000);
         mark_enumerated(&db, &mut first).unwrap();
@@ -1832,6 +1839,74 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!((outcome.hydrated, outcome.failed), (1, 0));
         assert!(outcome.connector_failures.is_empty());
+    }
+
+    #[test]
+    fn a_listing_another_version_recorded_is_due_at_once() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (home, _env) = bare_home();
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("history.db");
+        let keychain = FakeKeychain::holding(None);
+        let host = host(home.path(), &db, &keychain);
+        enumerate_with(&host, &db, || false).unwrap().unwrap();
+        assert_eq!(enumerate_with(&host, &db, || false).unwrap(), None);
+
+        // As another version, and one older than the field, left it.
+        for version in [Some("0.0.1".to_string()), None] {
+            let mut left = last_enumeration(&db);
+            left.version = version;
+            std::fs::write(marker(&db), serde_json::to_vec(&left).unwrap()).unwrap();
+            assert!(enumerate_with(&host, &db, || false).unwrap().is_some());
+            // Once: the interval holds again.
+            assert_eq!(enumerate_with(&host, &db, || false).unwrap(), None);
+        }
+    }
+
+    #[test]
+    fn the_wording_older_versions_recorded_still_offers_the_sign_in() {
+        for reason in [claude_cloud::OLD_EXPIRED, claude_cloud::OLD_UNREADABLE] {
+            assert!(sign_in_reasons::claude_sign_in_helps(reason));
+        }
+    }
+
+    /// A Keychain item Claude Code's sign-in rewrites mid-process.
+    struct Rewritten(std::sync::Mutex<(String, i64)>);
+
+    impl claude_cloud::KeychainSource for Rewritten {
+        fn present(&self) -> bool {
+            true
+        }
+        fn read(
+            &self,
+            _interactive: bool,
+        ) -> Result<Vec<u8>, crate::claude_keychain::ReadError> {
+            Ok(self.0.lock().unwrap().0.clone().into_bytes())
+        }
+        fn modified_ms(&self) -> Option<i64> {
+            Some(self.0.lock().unwrap().1)
+        }
+    }
+
+    #[test]
+    fn a_rewritten_keychain_login_is_listed_at_once_not_from_the_kept_answer() {
+        let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let api = ClaudeStub::start(false);
+        let (home, _env) = bare_home();
+        let _base = EnvGuard::set("RELAYHISTORY_CLAUDE_API_BASE_URL", api.url());
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("history.db");
+        let unusable = r#"{"mcpOAuth":{}}"#.to_string();
+        let keychain = std::sync::Arc::new(Rewritten(std::sync::Mutex::new((unusable, 1_000))));
+        let host = host(home.path(), &db, &keychain);
+        let report = enumerate_with(&host, &db, || false).unwrap().unwrap();
+        let claude = report_for(&report, CLAUDE_WEB_CONNECTOR).unwrap();
+        assert_eq!(claude.reason.as_deref(), Some(claude_cloud::UNREADABLE));
+
+        *keychain.0.lock().unwrap() = (fresh_login(), now_ms() + 1_000);
+        let report = enumerate_with(&host, &db, || false).unwrap().unwrap();
+        let claude = report_for(&report, CLAUDE_WEB_CONNECTOR).unwrap();
+        assert_eq!((claude.state.as_str(), claude.sessions), ("listed", 1));
     }
 
     #[test]

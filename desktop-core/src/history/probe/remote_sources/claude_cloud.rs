@@ -53,6 +53,10 @@ pub const CREDENTIALS_ENV: &str = "RELAYHISTORY_CLAUDE_CREDENTIALS";
 /// The plain reasons a Claude login cannot be used, as the remote
 /// diagnostic records them.
 pub const EXPIRED: &str = "Claude Code's sign-in has expired. Sign in to Claude Code again to resume cloud sessions";
+/// [`EXPIRED`] and [`UNREADABLE`] as versions up to 2026.11.23 recorded them.
+pub const OLD_EXPIRED: &str = "Claude Code's sign-in has expired; open Claude Code to refresh it";
+pub const OLD_UNREADABLE: &str =
+    "Claude Code's sign-in could not be read. Open Claude Code and sign in again";
 pub const UNREADABLE: &str =
     "Claude Code's sign-in could not be read. Sign in to Claude Code again to resume cloud sessions";
 pub const NOT_SIGNED_IN: &str =
@@ -207,6 +211,9 @@ struct SlotState {
 /// failed. Zeroed when dropped.
 struct Answer {
     generation: u64,
+    /// When the item had last changed as the read began: an answer from
+    /// before a newer change is never used.
+    modified: Option<i64>,
     secret: Result<Vec<u8>, claude_keychain::ReadError>,
     /// The read could show macOS's prompt: its refusal is the person's.
     interactive: bool,
@@ -310,6 +317,7 @@ impl Keychain {
     }
 
     fn read_within(&self, wait: Duration, person: bool) -> Result<Vec<u8>, String> {
+        let modified = self.source.modified_ms();
         let mut state = self.slot.lock();
         state.expire(self.ttl);
         // A refusal is read again: access may have been granted since.
@@ -319,6 +327,9 @@ impl Keychain {
         let mut deadline = None;
         loop {
             match &state.answer {
+                // The item was rewritten since (Claude Code signed in or
+                // refreshed): what was read before is not its login now.
+                Some(answer) if answer.modified < modified => state.answer = None,
                 // A person is never answered by a quiet read's refusal (one
                 // already in flight when they asked): they are asked.
                 Some(answer) if person && answer.secret.is_err() && !answer.interactive => {
@@ -364,6 +375,7 @@ impl Keychain {
         std::thread::Builder::new()
             .name("claude-keychain".into())
             .spawn(move || {
+                let modified = source.modified_ms();
                 let secret = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     source.read(interactive)
                 }))
@@ -373,6 +385,7 @@ impl Keychain {
                     state.reading = None;
                     state.answer = Some(Answer {
                         generation,
+                        modified,
                         secret,
                         interactive,
                         at: Instant::now(),

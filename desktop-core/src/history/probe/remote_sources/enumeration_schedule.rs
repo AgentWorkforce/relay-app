@@ -10,8 +10,11 @@ use super::*;
 /// file or Keychain item) changed after that listing, as signing in again
 /// does. A previous Keychain refusal is retried early only after a quiet
 /// read now succeeds.
+/// A listing another version recorded is due at once: its reasons may not
+/// be this version's, and an update should not wait out its interval.
 pub(super) fn due_for(host: &Host, db: &Path) -> bool {
     due(db)
+        || !listed_by_this_version(db)
         || last_enumeration(db).connectors.iter().any(|connector| {
             if connector.connector == CLAUDE_WEB_CONNECTOR
                 && matches!(
@@ -62,4 +65,9 @@ fn login_changed_since(host: &Host, at_ms: i64) -> bool {
         .into_iter()
         .flatten()
         .any(|changed| changed > at_ms)
+}
+
+/// Whether the last listing was recorded by this version.
+fn listed_by_this_version(db: &Path) -> bool {
+    last_enumeration(db).version.as_deref() == Some(agent_relay_node::VERSION)
 }
