@@ -14,7 +14,21 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Claude desktop Code chats receive Agent Relay guidance at startup.** On macOS, a Code chat that hasn't joined Relay gets the same guidance as a Claude Code chat in a terminal.
+
+- **Agent Relay tools work again in GitHub Copilot 1.5 on macOS.** Agent Relay finds Copilot’s signed runtime in its new cache location and continues to verify the live runtime and calling chat.
+
 - **Cloud sessions resume promptly after signing in to Claude Code again.** On macOS, after Claude Code's sign-in changes, Agent Relay reads its new Keychain item instead of reusing for up to six minutes what it read before. On macOS, Linux and Windows, an updated Agent Relay checks cloud sessions once as it starts instead of waiting out the previous version's five minutes. On macOS and Windows, *Sign in to Claude Code* is offered right after updating, also when the previous version recorded the problem in its older wording.
+
+- **Codex chat identity checks are stricter.** On macOS, Linux and Windows, Agent Relay waits for verifiable evidence of the calling chat when another Codex chat holds a writer lock without an open transcript. A chat without a transcript can still leave attribution ambiguous even when it is absent from the session store.
+
+- **Codex can send Agent Relay messages from its Windows desktop app.** The core recognizes the app's fixed UTF-8 PowerShell preamble and preserves the announced PowerShell arguments when matching a tool call to its chat.
+
+- **Spawned sessions send fewer duplicate approval messages.** On macOS, Linux and Windows, when a spawning agent can answer a Claude Code or Codex permission prompt, Agent Relay sends it to that agent without also messaging the machine owner. The owner still gets requests that require their answer and prompts the spawning agent cannot approve.
+
+- **Antigravity sessions sort by recent activity sooner.** When the local Antigravity summary contains a last-modified timestamp, Agent Relay uses it before history indexing finishes.
+
+- **Desktop includes updated SQLite and certificate trust.** On macOS, Linux and Windows, the bundled core uses a patched SQLite library and rejects distrusted emSign certificate intermediates.
 
 - **Sign in to Claude Code is also offered when Claude Code's sign-in has expired or cannot be read.** On macOS and Windows, Settings › Providers › Claude Code › Sharing now shows *Sign in to Claude Code* when the cloud sessions status says Claude Code's sign-in has expired or could not be read, not only when Claude Code is not signed in, since signing in again replaces the login in each case. Before, a computer whose stored Claude Code login was not usable showed the status without the button. On macOS, Agent Relay now asks for access to Claude Code's Keychain item only once the sign-in has finished, so an old item that was already there no longer uses up that request before the new login is written. On macOS, Linux and Windows, cloud sessions resume on the next pass after Claude Code's login changes, instead of up to five minutes later, and these statuses now say to sign in to Claude Code again instead of to open Claude Code.
 

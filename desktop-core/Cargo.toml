@@ -29,7 +29,14 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main b7a15c4d: #2290 (ordered Codex direct message delivery), over
+# main 87e0e86c: #2322 restores guidance for Claude desktop Code chats,
+# over 4632ee2d: #2319 restores Copilot 1.5 runtime discovery on macOS,
+# over e08ca527b: #2306 routes approvable permissions to the spawner.
+# #2317 and #2312 match Codex's PowerShell wrapper without losing its
+# arguments. #2318 and #2313 tighten Codex chat attribution, and #2302
+# upgrades bundled SQLite (rusqlite 0.41). This includes #2309 (history preserves
+# unread state) and #2308 (the original empty-lock witness), over
+# b7a15c4d: #2290 (ordered Codex direct message delivery), over
 # dec7f8bc: #2273 (Windows Claude discovery and trusted Codex hook
 # delivery, including idle-turn and restart-safe claim recovery), over
 # caac5fb: #2276 (chats open in the ChatGPT desktop app are seen running
@@ -53,15 +60,12 @@ service-callers-dev-attest = []
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "62302f2c2428beb5ad8893702bd16adc1dc104ea", default-features = false }
-# relayhistory 0.63.1 from crates.io (Codex chats kept only in a separate
-# CODEX_SQLITE_HOME are found). `history-provider-sources` pins ai-hist
-# exactly (its helper surface carries ai-hist types), so ai-hist is pinned to
-# the same exact version here to build a single ai-hist.
-ai-hist = { version = "=0.63.1", features = ["opencode-backup", "git-hooks", "fs-events"] }
-# The remote source connectors session history composes (`devin-cloud`,
-# `cursor-cloud`).
-history-provider-sources = "=0.63.1"
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "87e0e86ccdcb970522371045a6e66f53635f8c2d", default-features = false }
+# RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
+# revision so the provider helpers and Desktop share one ai-hist and SQLite.
+ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
+# Remote source connectors for session history (`devin-cloud`, `cursor-cloud`).
+history-provider-sources = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b" }
 # The watcher ai-hist's own watch is built on, for selected mode's catalog
 # (src/probe/inventory.rs), which ai-hist's sync-driven watch cannot serve.
 notify = "8"
@@ -84,7 +88,7 @@ libc = "0.2"
 # Gravatar addresses avatars by the MD5 of an email; nothing else uses it.
 md-5 = "0.10"
 same-file = "1"
-rusqlite = { version = "0.32", features = ["backup", "bundled", "functions"] }
+rusqlite = { version = "0.41", features = ["backup", "bundled", "fallible_uint", "functions"] }
 relaycast = "10.0.0"
 # The session-body scrub engine behind history::scrub. An exact version:
 # move it in desktop-core and gtk together (scripts/apply-crate-overrides.sh).
@@ -157,7 +161,7 @@ sysinfo = { version = "0.33", default-features = false, features = ["system"] }
 agent-relay-desktop-core = { path = ".", features = ["test-site"] }
 # The contract document checks read the core's error schema.
 schemars = { version = "1", default-features = false, features = ["derive", "std"] }
-rusqlite = { version = "0.32", features = ["hooks"] }
+rusqlite = { version = "0.41", features = ["hooks"] }
 tokio = { version = "1", features = ["test-util"] }
 
 [build-dependencies]
