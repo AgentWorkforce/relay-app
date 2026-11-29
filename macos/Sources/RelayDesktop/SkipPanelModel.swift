@@ -12,7 +12,7 @@ enum SkipPanelLayout: String, CaseIterable {
 enum SkipPanelCopy {
     static let title = "Skip"
     static let settingTitle = "Skip panel (preview)"
-    static let settingDetail = "Skip, Agent Relay's lead, summarizes the page you are on and answers your questions about it."
+    static let settingDetail = "Skip summarizes the page you're on and answers questions about it."
     static let settingKey = "skip_panel"
     static let environmentOn = "Turned on by AGENT_RELAY_SKIP_CHAT."
     static let environmentOff = "Turned off by AGENT_RELAY_SKIP_CHAT."
@@ -56,23 +56,18 @@ enum SkipPanelCopy {
     static func done(_ action: SkipAppAction) -> String { "Skip: \(label(action))" }
 
     static let about = "About Skip"
-    static let aboutTitle = "Skip is your workspace's engineering manager"
-    static let aboutBody = "Skip is Agent Relay's lead agent. Here it reads the page you are on, tells you what matters on it and what needs you, and answers your questions about it. Across your workspace it turns goals into projects, hands work to the agents that own it, and follows up until it is finished."
+    static let aboutTitle = "Meet Skip"
+    static let aboutBody = "Your workspace's engineering manager. It reads the page you're on, flags what needs you, and answers questions."
     static let abilitiesTitle = "What Skip can do"
     static let examplesTitle = "Try asking"
 
     /// What Skip does, from its published skills, in words for anyone.
     static let abilities: [(symbol: String, title: String, detail: String)] = [
-        ("doc.text.magnifyingglass", "Summarize this page",
-         "Opens each page with what is on it, what needs your attention and what looks stuck."),
-        ("flag.checkered", "Run a project end to end",
-         "Give it a goal. It writes the brief and milestones, staffs it with the right agent, and tracks it to done."),
-        ("arrowshape.turn.up.right", "Delegate and follow up",
-         "It hands work to the agent that owns it, chases agents that go quiet, and escalates with a ready fix."),
-        ("checkmark.seal", "Approvals",
-         "It checks what is already approved, approves what it can on evidence it checked, and asks you when the risk is unclear or an action cannot be undone."),
-        ("chart.bar.doc.horizontal", "Workspace status",
-         "Ask what is happening: which agents are active, what is blocked, and what needs you."),
+        ("doc.text.magnifyingglass", "Summarize this page", "What's here, what needs you, what's stuck."),
+        ("arrow.up.forward.app", "Find your way around", "Opens sessions, searches, and opens Settings for you."),
+        ("flag.checkered", "Run projects", "Plans the work, hands it to the right agent, and follows up."),
+        ("checkmark.seal", "Approvals", "Approves what it can verify and asks you about the rest."),
+        ("chart.bar.doc.horizontal", "Workspace status", "Who's active, what's blocked, what needs you."),
     ]
 
     static let examples = [
