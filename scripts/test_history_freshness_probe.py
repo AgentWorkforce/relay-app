@@ -192,6 +192,83 @@ class ProbeTests(unittest.TestCase):
         self.assertEqual(result["short_summary"], "ready")
         self.assertEqual(result["long_summary"], "ready")
 
+    def test_negative_observations_require_the_requested_identity_and_reader(self):
+        for state in ("missing", "pending"):
+            for mode in ("foreign_source", "foreign_session", "brief", "unknown_path", "wrong_kind", "wrong_length"):
+                with self.subTest(state=state, mode=mode):
+                    self.setUp()
+                    original = self.adapter.call
+                    def corrupted(op, p, cid, timeout):
+                        body = original(op, p, cid, timeout)
+                        if op == "upload":
+                            return body
+                        body["state"] = state
+                        if mode == "foreign_source":
+                            body["source"] = "another-source"
+                        elif mode == "foreign_session":
+                            body["session_id"] = "another-session"
+                        elif op.endswith("_summary"):
+                            if mode in ("brief", "unknown_path"):
+                                body["reader_path"] = "session_brief" if mode == "brief" else "unknown"
+                            elif mode == "wrong_kind":
+                                body["source_kind"] = "session_brief"
+                            else:
+                                body["summary_kind"] = "wrong-length"
+                        return body
+                    self.adapter.call = corrupted
+                    result = self.run_probe()["phases"][0]
+                    for op in ("short_summary", "long_summary"):
+                        self.assertIsNone(result[op + "_last_negative_ms"])
+                    if mode.startswith("foreign"):
+                        self.assertIsNone(result["search_last_negative_ms"])
+                        self.assertGreater(result["errors"]["identity_mismatch"], 0)
+                    else:
+                        self.assertEqual(result["short_summary"], "unsupported")
+                        self.assertEqual(result["long_summary"], "unsupported")
+                        self.assertIsNotNone(result["search_last_negative_ms"])
+
+    def test_eligible_missing_summary_retains_a_negative_bound(self):
+        self.adapter.summary_after = 100
+        result = self.run_probe()["phases"][0]
+        for op in ("short_summary", "long_summary"):
+            self.assertEqual(result[op], "deadline")
+            self.assertIsNotNone(result[op + "_last_negative_ms"])
+
+    def test_integer_revisions_use_exact_decimal_comparison(self):
+        for expected, input_rev, summary_rev in (("2", 2, "2"), (2, "2", 2), (2, 2, 2), ("opaque", "opaque", "opaque")):
+            with self.subTest(expected=expected, input=input_rev, summary=summary_rev):
+                self.setUp()
+                original = self.adapter.call
+                def converted(op, p, cid, timeout):
+                    body = original(op, p, cid, timeout)
+                    if op.endswith("_summary"):
+                        body["input_binding"]["revision"] = input_rev
+                        body["summary_binding"]["revision"] = summary_rev
+                    return body
+                self.adapter.call = converted
+                result = self.run_probe([phase(expected_revision=expected)])["phases"][0]
+                self.assertEqual(result["short_summary"], "ready")
+                self.assertEqual(result["long_summary"], "ready")
+
+    def test_revision_types_do_not_coerce_booleans_floats_or_padded_strings(self):
+        for value in (True, 2.0, "02"):
+            with self.subTest(revision=value):
+                self.setUp()
+                original = self.adapter.call
+                def corrupted(op, p, cid, timeout):
+                    body = original(op, p, cid, timeout)
+                    if op.endswith("_summary"):
+                        body["input_binding"]["revision"] = value
+                        body["summary_binding"]["revision"] = value
+                    return body
+                self.adapter.call = corrupted
+                result = self.run_probe([phase(expected_revision="2")])["phases"][0]
+                self.assertNotEqual(result["short_summary"], "ready")
+                self.assertNotEqual(result["long_summary"], "ready")
+        for value in (True, 2.0, ""):
+            with self.assertRaises(ValueError):
+                self.run_probe([phase(expected_revision=value)])
+
     def test_foreign_identity_and_wrong_marker_cannot_pass(self):
         original = self.adapter.call
         for mode in ("identity", "marker"):
@@ -267,6 +344,37 @@ class ProbeTests(unittest.TestCase):
         with self.assertRaisesRegex(ProbeError, "^command_failed$"):
             adapter.call("upload", phase(), "clock", 1)
 
+    def test_recursive_adapter_json_still_writes_a_failure_report(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "report.json"
+            # Valid JSON below the size bound but beyond the parser's nesting
+            # limit. It must fail as adapter data, not crash the report writer.
+            command = [sys.executable, "-c", "print('['*10000+'0'+']'*10000)"]
+            config = root / "config.json"
+            config.write_text(json.dumps({"phases": [vars(phase(summary_supported=False))],
+                                          "commands": {"upload": command, "search": command}}))
+            run = subprocess.run([sys.executable, str(Path(__file__).with_name("history_freshness_probe.py")),
+                                  str(config), "--output", str(output), "--execute"],
+                                 capture_output=True, text=True, timeout=5)
+            self.assertEqual(run.returncode, 1, run.stderr)
+            self.assertNotIn("Traceback", run.stderr)
+            report = json.loads(output.read_text())
+            self.assertEqual(report["phases"][0]["upload"], "invalid_json")
+            self.assertEqual(report["metrics"]["search"]["denominator"], 1)
+
+    def assert_child_stopped(self, pid):
+        deadline = time.monotonic() + 1
+        while True:
+            status = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)],
+                                    capture_output=True, text=True, timeout=1)
+            # An orphan zombie has terminated but may await the host's reaper.
+            if not status.stdout.strip() or status.stdout.strip().startswith("Z"):
+                return
+            if time.monotonic() >= deadline:
+                self.fail("the owned adapter descendant is still running")
+            time.sleep(0.01)
+
     @unittest.skipUnless(os.name == "posix", "owned process-group cleanup is POSIX-specific")
     def test_timeout_stops_descendants_holding_stdout(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -280,6 +388,20 @@ class ProbeTests(unittest.TestCase):
                 adapter.call("upload", phase(), "clock", 1)
             self.assertTrue(child_pid.exists(), "the regression must actually spawn a descendant")
             self.assertLess(time.monotonic() - started, 2)
+            self.assert_child_stopped(int(child_pid.read_text()))
+
+    @unittest.skipUnless(os.name == "posix", "owned process-group cleanup is POSIX-specific")
+    def test_normal_exit_stops_background_descendants(self):
+        with tempfile.TemporaryDirectory() as directory:
+            child_pid = Path(directory) / "child.pid"
+            script = ("import subprocess,sys;from pathlib import Path;"
+                      "child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(10)'],"
+                      "stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL);"
+                      "Path(sys.argv[1]).write_text(str(child.pid));print('{}')")
+            adapter = CommandAdapter({"upload": [sys.executable, "-c", script, str(child_pid)]})
+            self.assertEqual(adapter.call("upload", phase(), "clock", 2), {})
+            self.assertTrue(child_pid.exists(), "the regression must actually spawn a descendant")
+            self.assert_child_stopped(int(child_pid.read_text()))
 
     def test_cleanup_never_signals_an_already_reaped_pid(self):
         process = Mock(returncode=0, pid=1)
