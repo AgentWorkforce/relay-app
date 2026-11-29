@@ -785,6 +785,14 @@ pub(super) fn providers_sidebar_tracks_verified_state_and_keeps_navigation(
         "a list of providers must not read as a column of primary actions"
     );
     enable.emit_clicked();
+    assert_eq!(
+        case.app.with_state(|state| state.tools.managing.clone()),
+        Some("opencode".into())
+    );
+    assert!(
+        case.settings_labels().contains(&"Adding…".into()),
+        "the provider being added shows its progress in place of Add"
+    );
     // A background poll must not announce the provider as enabled before the
     // simulated user clicks Enable, or the available-provider row disappears.
     case.answer("tools.status", enabled);
@@ -797,6 +805,7 @@ pub(super) fn providers_sidebar_tracks_verified_state_and_keeps_navigation(
         case.called("tools.manage").last().unwrap(),
         &json!({"tool_id":"opencode","action":"enable"})
     );
+    assert_eq!(case.app.with_state(|state| state.tools.managing.clone()), None);
     assert!(has_widget("provider-status-opencode-unverified"));
     buttons(&sidebar, "OpenCode")[0].emit_clicked();
     case.pump(|case| {

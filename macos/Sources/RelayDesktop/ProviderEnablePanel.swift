@@ -29,9 +29,18 @@ struct ProviderEnablePanel: View {
                                 AgentIconView(source: provider.id, size: 24).accessibilityHidden(true)
                                 Text(provider.name).zoomFont(size: 13, weight: .medium)
                                 Spacer(minLength: 12)
-                                Button("Add") { Task { await tools.manage(provider.id, action: "enable") } }
-                                    .disabled(tools.isWorking)
-                                    .accessibilityLabel("Add \(provider.name)")
+                                if tools.managingID == provider.id {
+                                    HStack(spacing: 6) {
+                                        ProgressView().controlSize(.small)
+                                        Text("Adding…").zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                                    }
+                                    .accessibilityElement(children: .combine)
+                                    .accessibilityLabel("Adding \(provider.name)")
+                                } else {
+                                    Button("Add") { Task { await tools.manage(provider.id, action: "enable") } }
+                                        .disabled(tools.isWorking)
+                                        .accessibilityLabel("Add \(provider.name)")
+                                }
                             }
                             .zoomPadding(.horizontal, 14).zoomPadding(.vertical, 10)
                         }

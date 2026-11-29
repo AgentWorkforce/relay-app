@@ -136,6 +136,8 @@ pub struct ToolsUi {
     pub report: Option<ToolsReport>,
     pub selected: BTreeSet<String>,
     pub busy: bool,
+    /// The provider `manage_tool` is changing, so its row can show progress.
+    pub managing: Option<String>,
     pub checking: bool,
     pub last_checked: Option<String>,
     operation_revision: u64,
@@ -192,6 +194,7 @@ impl ToolsUi {
         self.report = Some(report);
         self.loading = false;
         self.busy = false;
+        self.managing = None;
         self.checking = false;
         self.error = None;
     }
@@ -376,7 +379,7 @@ impl App {
     }
 
     pub fn check_tools(&self) {
-        if !self.start_tools_action(agent_relay_desktop_core::contract::method::ToolsCheck::NAME) {
+        if !self.start_tools_action(agent_relay_desktop_core::contract::method::ToolsCheck::NAME, None) {
             return;
         }
         self.update_state(|state| state.tools.checking = true);
@@ -387,7 +390,7 @@ impl App {
         });
     }
 
-    fn start_tools_action(&self, method: &str) -> bool {
+    fn start_tools_action(&self, method: &str, managing: Option<&str>) -> bool {
         if !self.bridge().offers(method) {
             return false;
         }
@@ -398,6 +401,7 @@ impl App {
             state.tools.operation_revision = state.tools.operation_revision.wrapping_add(1);
             state.tools.loading = false;
             state.tools.busy = true;
+            state.tools.managing = managing.map(str::to_owned);
             state.tools.error = None;
             true
         });
@@ -408,7 +412,7 @@ impl App {
     }
 
     pub fn manage_tool(&self, id: &str, action: &str) {
-        if !self.start_tools_action(agent_relay_desktop_core::contract::method::ToolsManage::NAME) {
+        if !self.start_tools_action(agent_relay_desktop_core::contract::method::ToolsManage::NAME, Some(id)) {
             return;
         }
         let identity = self.with_state(|state| state.request_identity_revision);
@@ -436,7 +440,7 @@ impl App {
             self.continue_without_tools();
             return;
         }
-        if !self.start_tools_action(agent_relay_desktop_core::contract::method::ToolsSelect::NAME) {
+        if !self.start_tools_action(agent_relay_desktop_core::contract::method::ToolsSelect::NAME, None) {
             return;
         }
         let tool_ids = self.with_state(|state| {
@@ -478,6 +482,7 @@ impl App {
             }
             Err(_) => {
                 state.tools.busy = false;
+                state.tools.managing = None;
                 state.tools.checking = false;
                 state.tools.error = Some(if selection {
                     "Your provider choices could not be saved. Try again in Settings › Providers."

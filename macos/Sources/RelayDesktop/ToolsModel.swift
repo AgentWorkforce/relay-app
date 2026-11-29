@@ -21,6 +21,8 @@ final class ToolsModel {
     private(set) var report: ToolsReport?
     private(set) var error: String?
     private(set) var isWorking = false
+    /// The provider `manage` is changing, so its row can show progress.
+    private(set) var managingID: String?
     private(set) var isCheckingHealth = false
     private(set) var lastCheckedAt: Date?
     private(set) var selectedIDs: Set<String> = []
@@ -137,6 +139,7 @@ final class ToolsModel {
         onboardingRequested = false
         retainedOnboardingIDs = []
         isWorking = false
+        managingID = nil
         isCheckingHealth = false
         lastCheckedAt = nil
     }
@@ -275,7 +278,8 @@ final class ToolsModel {
         preservesActionError = false
         error = nil
         isWorking = true
-        defer { if generation == request { isWorking = false } }
+        managingID = id
+        defer { if generation == request { isWorking = false; managingID = nil } }
         do {
             let result = try await operations.toolsManage(ToolsManageParams(action: action, toolId: id))
             guard generation == request else { return }

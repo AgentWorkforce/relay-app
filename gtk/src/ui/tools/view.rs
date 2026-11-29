@@ -289,15 +289,25 @@ impl App {
             let name = text(&tool.name, &["row-title"]);
             name.set_hexpand(true);
             row.append(&name);
-            let id = tool.id.clone();
-            let add = button(
-                "Add",
-                &[],
-                self.on(move |app| app.manage_tool(&id, "enable")),
-            );
-            widgets::name(&add, &format!("Add {}", tool.name));
-            add.set_sensitive(!ui.busy && self.bridge().offers(agent_relay_desktop_core::contract::method::ToolsManage::NAME));
-            row.append(&add);
+            if ui.busy && ui.managing.as_deref() == Some(tool.id.as_str()) {
+                let adding = hbox(6, &[]);
+                let spinner = gtk::Spinner::new();
+                spinner.start();
+                adding.append(&spinner);
+                adding.append(&text("Adding…", &["secondary"]));
+                widgets::name(&adding, &format!("Adding {}", tool.name));
+                row.append(&adding);
+            } else {
+                let id = tool.id.clone();
+                let add = button(
+                    "Add",
+                    &[],
+                    self.on(move |app| app.manage_tool(&id, "enable")),
+                );
+                widgets::name(&add, &format!("Add {}", tool.name));
+                add.set_sensitive(!ui.busy && self.bridge().offers(agent_relay_desktop_core::contract::method::ToolsManage::NAME));
+                row.append(&add);
+            }
             group.append(&row);
         }
         column.append(&section);
