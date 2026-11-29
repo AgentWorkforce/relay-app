@@ -138,6 +138,13 @@ public enum CoreMethod {
     public static let chatProjects = "chat.projects"
     public static let chatProjectsRefresh = "chat.projects.refresh"
     public static let chatPush = "chat.push"
+    public static let skipPanelState = "skip_panel.state"
+    public static let skipPanelRefresh = "skip_panel.refresh"
+    public static let skipPanelEarlier = "skip_panel.earlier"
+    public static let skipPanelSend = "skip_panel.send"
+    public static let skipPanelRetry = "skip_panel.retry"
+    public static let skipPanelDiscard = "skip_panel.discard"
+    public static let skipPanelSetEnabled = "skip_panel.set_enabled"
     public static let contractorsStatus = "contractors.status"
     public static let contractorsRefresh = "contractors.refresh"
     public static let contractorsPropose = "contractors.propose"
@@ -10856,6 +10863,27 @@ public enum SignInState: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 
+/// Whether this person may see their Skip conversation here.
+public enum SkipAccess: String, Codable, CaseIterable, Hashable, Sendable {
+    /// The panel is turned off (`AGENT_RELAY_SKIP_CHAT`, or the setting).
+    case off
+    /// Nobody is signed in to a workspace.
+    case signedOut = "signed_out"
+    /// No read of the conversation has succeeded yet for this person.
+    case pending
+    /// A read succeeded for this person and workspace.
+    case granted
+    /// Agent Relay refused this person's read: nothing is shown.
+    case refused
+    /// This site has no hosted relay tools.
+    case unavailable
+
+    /// A value this build does not know reads as `pending`.
+    public init(from decoder: Decoder) throws {
+        self = SkipAccess(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .pending
+    }
+}
+
 /// Skip's one-paragraph view across projects.
 public struct SkipBriefing: Codable, Equatable, Hashable, Sendable {
     public let headline: String
@@ -10891,6 +10919,268 @@ public struct SkipBriefing: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.moving, forKey: .moving)
         try c.encode(self.ready, forKey: .ready)
         try c.encode(self.stuck, forKey: .stuck)
+    }
+}
+
+public struct SkipEnabledParams: Codable, Equatable, Hashable, Sendable {
+    public let enabled: Bool
+
+    public init(enabled: Bool) {
+        self.enabled = enabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.enabled, forKey: .enabled)
+    }
+}
+
+/// A message in the conversation, oldest first.
+public struct SkipMessage: Codable, Equatable, Hashable, Sendable {
+    /// RFC 3339.
+    public let createdAt: String
+    public let messageId: String
+    /// The person sent it.
+    public let mine: Bool
+    public let sender: String
+    /// The person's own messages only.
+    public let status: SkipStatus?
+    public let text: String
+    public let threadId: String?
+
+    public init(createdAt: String, messageId: String, mine: Bool, sender: String, status: SkipStatus? = nil, text: String, threadId: String? = nil) {
+        self.createdAt = createdAt
+        self.messageId = messageId
+        self.mine = mine
+        self.sender = sender
+        self.status = status
+        self.text = text
+        self.threadId = threadId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case createdAt = "created_at"
+        case messageId = "message_id"
+        case mine
+        case sender
+        case status
+        case text
+        case threadId = "thread_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.createdAt = try c.decode(String.self, forKey: .createdAt)
+        self.messageId = try c.decode(String.self, forKey: .messageId)
+        self.mine = try c.decode(Bool.self, forKey: .mine)
+        self.sender = try c.decode(String.self, forKey: .sender)
+        self.status = try c.decodeIfPresent(SkipStatus.self, forKey: .status)
+        self.text = try c.decode(String.self, forKey: .text)
+        self.threadId = try c.decodeIfPresent(String.self, forKey: .threadId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.createdAt, forKey: .createdAt)
+        try c.encode(self.messageId, forKey: .messageId)
+        try c.encode(self.mine, forKey: .mine)
+        try c.encode(self.sender, forKey: .sender)
+        try c.encode(self.status, forKey: .status)
+        try c.encode(self.text, forKey: .text)
+        try c.encode(self.threadId, forKey: .threadId)
+    }
+}
+
+/// A message not yet in the conversation. Every try carries the same
+/// idempotency key, so it is never sent twice.
+public struct SkipOutgoing: Codable, Equatable, Hashable, Sendable {
+    public let clientId: String
+    public let createdMs: Int64
+    public let error: String?
+    public let state: SkipOutgoingState
+    public let text: String
+
+    public init(clientId: String, createdMs: Int64, error: String? = nil, state: SkipOutgoingState, text: String) {
+        self.clientId = clientId
+        self.createdMs = createdMs
+        self.error = error
+        self.state = state
+        self.text = text
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case clientId = "client_id"
+        case createdMs = "created_ms"
+        case error
+        case state
+        case text
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.clientId = try c.decode(String.self, forKey: .clientId)
+        self.createdMs = try c.decode(Int64.self, forKey: .createdMs)
+        self.error = try c.decodeIfPresent(String.self, forKey: .error)
+        self.state = try c.decode(SkipOutgoingState.self, forKey: .state)
+        self.text = try c.decode(String.self, forKey: .text)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.clientId, forKey: .clientId)
+        try c.encode(self.createdMs, forKey: .createdMs)
+        try c.encode(self.error, forKey: .error)
+        try c.encode(self.state, forKey: .state)
+        try c.encode(self.text, forKey: .text)
+    }
+}
+
+public struct SkipOutgoingParams: Codable, Equatable, Hashable, Sendable {
+    public let clientId: String
+
+    public init(clientId: String) {
+        self.clientId = clientId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case clientId = "client_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.clientId = try c.decode(String.self, forKey: .clientId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.clientId, forKey: .clientId)
+    }
+}
+
+/// Where a message the person wrote is before Agent Relay has it.
+public enum SkipOutgoingState: String, Codable, CaseIterable, Hashable, Sendable {
+    /// Being sent now.
+    case sending
+    /// The last try had no clear answer; it is tried again with the same key.
+    case retrying
+    /// Agent Relay refused it; it waits for Retry or Discard.
+    case failed
+
+    /// A value this build does not know reads as `failed`.
+    public init(from decoder: Decoder) throws {
+        self = SkipOutgoingState(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .failed
+    }
+}
+
+/// Everything the panel shows.
+public struct SkipPanelState: Codable, Equatable, Hashable, Sendable {
+    public let access: SkipAccess
+    /// The panel is on for this computer.
+    public let enabled: Bool
+    /// The environment decides, so the setting cannot change it.
+    public let enabledByEnvironment: Bool
+    /// Older messages exist before the first one shown.
+    public let hasEarlier: Bool
+    /// Empty unless `access` is `granted`.
+    public let messages: [SkipMessage]
+    /// Why the last refresh or send fell short, in words for the person.
+    public let notice: String?
+    public let outbox: [SkipOutgoing]
+
+    public init(access: SkipAccess, enabled: Bool, enabledByEnvironment: Bool, hasEarlier: Bool, messages: [SkipMessage], notice: String? = nil, outbox: [SkipOutgoing]) {
+        self.access = access
+        self.enabled = enabled
+        self.enabledByEnvironment = enabledByEnvironment
+        self.hasEarlier = hasEarlier
+        self.messages = messages
+        self.notice = notice
+        self.outbox = outbox
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case access
+        case enabled
+        case enabledByEnvironment = "enabled_by_environment"
+        case hasEarlier = "has_earlier"
+        case messages
+        case notice
+        case outbox
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.access = try c.decode(SkipAccess.self, forKey: .access)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+        self.enabledByEnvironment = try c.decode(Bool.self, forKey: .enabledByEnvironment)
+        self.hasEarlier = try c.decode(Bool.self, forKey: .hasEarlier)
+        self.messages = try c.decode([SkipMessage].self, forKey: .messages)
+        self.notice = try c.decodeIfPresent(String.self, forKey: .notice)
+        self.outbox = try c.decode([SkipOutgoing].self, forKey: .outbox)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.access, forKey: .access)
+        try c.encode(self.enabled, forKey: .enabled)
+        try c.encode(self.enabledByEnvironment, forKey: .enabledByEnvironment)
+        try c.encode(self.hasEarlier, forKey: .hasEarlier)
+        try c.encode(self.messages, forKey: .messages)
+        try c.encode(self.notice, forKey: .notice)
+        try c.encode(self.outbox, forKey: .outbox)
+    }
+}
+
+public struct SkipSendParams: Codable, Equatable, Hashable, Sendable {
+    /// The caller's id for this message, 8–64 of `A-Z a-z 0-9 _ -`; a send
+    /// repeated with the same id is the same message.
+    public let clientId: String
+    /// 1–12,000 characters.
+    public let text: String
+
+    public init(clientId: String, text: String) {
+        self.clientId = clientId
+        self.text = text
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case clientId = "client_id"
+        case text
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.clientId = try c.decode(String.self, forKey: .clientId)
+        self.text = try c.decode(String.self, forKey: .text)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.clientId, forKey: .clientId)
+        try c.encode(self.text, forKey: .text)
+    }
+}
+
+/// Where one of the person's messages is.
+public enum SkipStatus: String, Codable, CaseIterable, Hashable, Sendable {
+    case delivered
+    case read
+    case replied
+    case failed
+    /// Agent Relay took it; no receipt yet.
+    case accepted
+
+    /// A value this build does not know reads as `accepted`.
+    public init(from decoder: Decoder) throws {
+        self = SkipStatus(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .accepted
     }
 }
 
@@ -14140,6 +14430,48 @@ extension CoreClient {
     @discardableResult
     public func chatPush(_ params: PushParams) async throws -> PushResult {
         try await call(CoreMethod.chatPush, params)
+    }
+
+    /// `skip_panel.state`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelState() async throws -> SkipPanelState {
+        try await call(CoreMethod.skipPanelState, NoParams())
+    }
+
+    /// `skip_panel.refresh`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelRefresh() async throws -> SkipPanelState {
+        try await call(CoreMethod.skipPanelRefresh, NoParams())
+    }
+
+    /// `skip_panel.earlier`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelEarlier() async throws -> SkipPanelState {
+        try await call(CoreMethod.skipPanelEarlier, NoParams())
+    }
+
+    /// `skip_panel.send`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelSend(_ params: SkipSendParams) async throws -> SkipPanelState {
+        try await call(CoreMethod.skipPanelSend, params)
+    }
+
+    /// `skip_panel.retry`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelRetry(_ params: SkipOutgoingParams) async throws -> SkipPanelState {
+        try await call(CoreMethod.skipPanelRetry, params)
+    }
+
+    /// `skip_panel.discard`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelDiscard(_ params: SkipOutgoingParams) async throws -> SkipPanelState {
+        try await call(CoreMethod.skipPanelDiscard, params)
+    }
+
+    /// `skip_panel.set_enabled`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelSetEnabled(_ params: SkipEnabledParams) async throws -> SkipPanelState {
+        try await call(CoreMethod.skipPanelSetEnabled, params)
     }
 
     /// `contractors.status`; only a core built with an account answers it.
