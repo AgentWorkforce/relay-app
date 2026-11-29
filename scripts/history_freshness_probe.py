@@ -17,8 +17,8 @@ Summary calls also receive summary_kind=short|long. Commands never use a shell;
 credentials belong in the adapter's existing auth mechanism, never argv/config
 or stdout. Response JSON is validated at 64 KiB; subprocess buffering itself is
 not a hard byte bound. Stderr and raw response bodies never enter the report.
-Adapters must not detach child work into another session. Timeout cleanup kills
-only the owned adapter process group, with at most 500 ms cleanup grace.
+Adapters must not detach child work into another session. Completion and timeout
+cleanup kill only the owned adapter process group, with at most 500 ms grace.
 
 Upload response: accepted=true, source/session_id, echoed clock_id,
 first_attempt_ns, ack_ns, attempt_anchor=http_request_start|upload_command_start,
@@ -29,7 +29,7 @@ Platforms lacking this shared clock are unsupported. Queued ACK is not indexing.
 
 Search: state=ready|missing|pending|unsupported, source/session_id and the exact
 marker_sha256 for a ready hit. Summary ready requires source/session_id,
-source_kind=session_summary, summary_kind, reader_path=session_summary|unknown,
+source_kind=session_summary, summary_kind, reader_path=session_summary,
 recorded=true, summary_present=true, unique_live_pointer=true,
 input_manifest_verified=true, input_marker_sha256 and independently attested
 input_binding AND summary_binding. Both bindings contain exactly pointer_id,
@@ -37,6 +37,11 @@ physical_machine_id, physical_session_id, manifest_key, revision, content_sha256
 The source manifest must contain this phase's expected event, and the authorized
 summary read must be backed by the identical live pointer/digest. A bare revision
 cannot qualify: re-upload may restart numbering. session_brief cannot qualify.
+Revision strings stay exact; JSON integers compare by decimal spelling (2 equals
+"2", never "02"). Booleans and fractional revisions are refused.
+Binding revisions preserve nonempty opaque strings within the response byte
+bound; expected_revision in the phase config keeps its 256-character limit.
+Unknown or missing summary reader paths are unsupported for every observation.
 These are this harness's adapter fields, not a new serving API or a substitute
 for serving-version evidence. Until that evidence exists, leave support off.
 
@@ -60,14 +65,25 @@ import json
 import math
 import os
 from pathlib import Path
+import selectors
 import signal
 import subprocess
+import sys
 import time
 import uuid
 
 
 class ProbeError(Exception):
     """Content-free failure category; never retain command output or stderr."""
+
+
+def revision_key(value):
+    """Opaque strings stay exact; JSON integers use their decimal spelling."""
+    if type(value) is int:
+        return str(value)
+    if isinstance(value, str) and value:
+        return value
+    return None
 
 
 class Clock:
@@ -88,7 +104,7 @@ class Phase:
     source: str
     session_id: str
     marker_sha256: str
-    expected_revision: str | None = None
+    expected_revision: str | int | None = None
     summary_supported: bool = False
     depends_on: str | None = None
     deadline_seconds: float = 120
@@ -107,14 +123,33 @@ class Phase:
                 raise ValueError("invalid duration")
         if type(self.max_observations) is not int or not 1 <= self.max_observations <= 10000:
             raise ValueError("invalid observation bound")
-        if self.expected_revision is not None and (not isinstance(self.expected_revision, str) or not 0 < len(self.expected_revision) <= 256):
-            raise ValueError("revision must be an exact opaque string or null")
+        if self.expected_revision is not None:
+            revision = revision_key(self.expected_revision)
+            if revision is None or len(revision) > 256:
+                raise ValueError("expected revision must be an integer, opaque string of 1..256 characters or null")
         if type(self.summary_supported) is not bool:
             raise ValueError("summary_supported must be a boolean")
 
 
 class CommandAdapter:
     """Commands receive metadata on stdin. Credentials stay in their own auth mechanism."""
+    # Keep an unreaped group leader alive until the caller cleans up. A plain
+    # Popen.communicate() reaps a normally exiting adapter before descendants
+    # can be stopped safely. This supervisor reports its child's exit over a
+    # private pipe, then stays alive; it never reads or reports adapter content.
+    _SUPERVISOR = """import os,signal,subprocess,sys
+fd=int(sys.argv[1])
+try:
+    child=subprocess.Popen(sys.argv[2:],close_fds=True)
+except OSError:
+    status='unavailable'
+else:
+    status=str(child.wait())
+os.write(fd,status.encode('ascii'))
+os.close(fd)
+while True:
+    signal.pause()
+"""
     def __init__(self, commands):
         self.commands = commands
         for argv in commands.values():
@@ -134,7 +169,7 @@ class CommandAdapter:
             except ProcessLookupError:
                 pass
         try:
-            process.communicate(timeout=0.25)
+            return process.communicate(timeout=0.25)[0] or b""
         except (subprocess.TimeoutExpired, UnicodeError, OSError):
             for stream in (process.stdin, process.stdout):
                 if stream:
@@ -146,6 +181,69 @@ class CommandAdapter:
                 process.wait(timeout=0.25)
             except subprocess.TimeoutExpired:
                 pass
+        return b""
+
+    def _owned_call(self, argv, request, timeout):
+        """Exchange pipes while retaining the POSIX group leader until cleanup."""
+        status_read, status_write = os.pipe()
+        try:
+            try:
+                process = subprocess.Popen(
+                    [sys.executable, "-I", "-c", self._SUPERVISOR, str(status_write), *argv],
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                    start_new_session=True, pass_fds=(status_write,))
+            except OSError:
+                os.close(status_read)
+                raise ProbeError("command_unavailable") from None
+        finally:
+            os.close(status_write)
+        output, status = bytearray(), bytearray()
+        pending = memoryview(request)
+        deadline = time.monotonic() + timeout
+        try:
+            with selectors.DefaultSelector() as selector:
+                for stream, events, kind in ((process.stdin, selectors.EVENT_WRITE, "stdin"),
+                                              (process.stdout, selectors.EVENT_READ, "stdout"),
+                                              (status_read, selectors.EVENT_READ, "status")):
+                    fd = stream if isinstance(stream, int) else stream.fileno()
+                    os.set_blocking(fd, False)
+                    selector.register(stream, events, kind)
+                while True:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise ProbeError("command_timeout")
+                    for key, _ in selector.select(remaining):
+                        if key.data == "stdin":
+                            try:
+                                pending = pending[os.write(key.fd, pending):]
+                            except BrokenPipeError:
+                                pending = memoryview(b"")
+                            if not pending:
+                                selector.unregister(key.fileobj)
+                                process.stdin.close()
+                                process.stdin = None
+                        else:
+                            chunk = os.read(key.fd, 65536)
+                            if chunk:
+                                (status if key.data == "status" else output).extend(chunk)
+                            elif key.data == "status":
+                                # The supervisor is still alive: kill its owned
+                                # group BEFORE communicate can reap its PID.
+                                os.set_blocking(process.stdout.fileno(), True)
+                                output.extend(self._stop(process))
+                                if status == b"unavailable":
+                                    raise ProbeError("command_unavailable")
+                                if status != b"0":
+                                    raise ProbeError("command_failed")
+                                return bytes(output)
+                            else:
+                                selector.unregister(key.fileobj)
+        except OSError:
+            raise ProbeError("invalid_response") from None
+        finally:
+            os.close(status_read)
+            if process.returncode is None:
+                self._stop(process)
 
     def call(self, operation, phase, clock_id, timeout):
         command = "summary" if operation in ("short_summary", "long_summary") else operation
@@ -153,14 +251,30 @@ class CommandAdapter:
                    "timeout_seconds": timeout, "clock": "clock_gettime_ns(CLOCK_MONOTONIC) on this host"}
         if command == "summary":
             request["summary_kind"] = operation.removesuffix("_summary")
+        request_bytes = json.dumps(request).encode()
+        if os.name == "posix":
+            stdout = self._owned_call(self.commands[command], request_bytes, timeout)
+        else:
+            stdout = self._plain_call(self.commands[command], request_bytes, timeout)
+        if len(stdout) > 65536:
+            raise ProbeError("response_too_large")
         try:
-            process = subprocess.Popen(self.commands[command], stdin=subprocess.PIPE,
+            body = json.loads(stdout)
+        except (ValueError, TypeError, RecursionError):
+            raise ProbeError("invalid_json") from None
+        if not isinstance(body, dict):
+            raise ProbeError("invalid_response")
+        return body
+
+    def _plain_call(self, argv, request, timeout):
+        try:
+            process = subprocess.Popen(argv, stdin=subprocess.PIPE,
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                       text=True, start_new_session=os.name == "posix")
+                                       start_new_session=False)
         except OSError:
             raise ProbeError("command_unavailable") from None
         try:
-            stdout, _ = process.communicate(json.dumps(request), timeout=timeout)
+            stdout, _ = process.communicate(request, timeout=timeout)
         except subprocess.TimeoutExpired:
             self._stop(process)
             raise ProbeError("command_timeout") from None
@@ -169,15 +283,7 @@ class CommandAdapter:
             raise ProbeError("invalid_response") from None
         if process.returncode:
             raise ProbeError("command_failed")
-        if len(stdout.encode()) > 65536:
-            raise ProbeError("response_too_large")
-        try:
-            body = json.loads(stdout)
-        except (ValueError, TypeError):
-            raise ProbeError("invalid_json") from None
-        if not isinstance(body, dict):
-            raise ProbeError("invalid_response")
-        return body
+        return stdout
 
 
 class Probe:
@@ -213,15 +319,19 @@ class Probe:
         for key in keys - {"revision", "content_sha256"}:
             if not isinstance(value[key], str) or not 0 < len(value[key]) <= 2048:
                 return False
-        if type(value["revision"]) not in (str, int) or value["revision"] == "":
+        if revision_key(value["revision"]) is None:
             return False
         digest = value["content_sha256"]
         return isinstance(digest, str) and len(digest) == 64 and all(c in "0123456789abcdef" for c in digest)
 
+    @staticmethod
+    def _normalized_binding(value):
+        return {**value, "revision": revision_key(value["revision"])}
+
     def _summary_state(self, body, phase, operation):
         # These are the probe's adapter fields, NOT a new public serving API.
         # Both operands require independent serving-contract evidence.
-        if (body.get("reader_path") == "session_brief" or body.get("source_kind") != "session_summary"
+        if (body.get("reader_path") != "session_summary" or body.get("source_kind") != "session_summary"
                 or body.get("summary_kind") != operation.removesuffix("_summary")):
             return "unsupported"
         if (body.get("recorded") is not True or body.get("summary_present") is not True
@@ -229,9 +339,11 @@ class Probe:
                 or body.get("input_marker_sha256") != phase.marker_sha256
                 or not self._binding(body.get("input_binding")) or not self._binding(body.get("summary_binding"))):
             return "unsupported"
-        if phase.expected_revision is not None and body["input_binding"]["revision"] != phase.expected_revision:
+        if phase.expected_revision is not None and revision_key(body["input_binding"]["revision"]) != revision_key(phase.expected_revision):
             return "stale_binding"
-        return "ready" if body["input_binding"] == body["summary_binding"] else "stale_binding"
+        expected = self._normalized_binding(body["input_binding"])
+        actual = self._normalized_binding(body["summary_binding"])
+        return "ready" if expected == actual else "stale_binding"
 
     def phase(self, phase):
         invoked = self.clock.now()
@@ -292,9 +404,14 @@ class Probe:
                     state = body.get("state")
                     if state not in ("ready", "pending", "missing", "unsupported"):
                         raise ProbeError("invalid_observation")
+                    if state != "unsupported" and not self._identity(body, phase):
+                        raise ProbeError("identity_mismatch")
+                    if operation in ("short_summary", "long_summary") and state in ("missing", "pending"):
+                        if (body.get("reader_path") != "session_summary"
+                                or body.get("source_kind") != "session_summary"
+                                or body.get("summary_kind") != operation.removesuffix("_summary")):
+                            state = "unsupported"
                     if state == "ready":
-                        if not self._identity(body, phase):
-                            raise ProbeError("identity_mismatch")
                         if operation == "search" and body.get("marker_sha256") != phase.marker_sha256:
                             raise ProbeError("marker_mismatch")
                         if operation in ("short_summary", "long_summary"):
@@ -305,7 +422,8 @@ class Probe:
                         states[operation] = "ready"
                         result[operation + "_elapsed_ms"] = elapsed
                         if operation in ("short_summary", "long_summary"):
-                            result[operation + "_binding_sha256"] = hashlib.sha256(json.dumps(body["input_binding"], sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+                            binding = self._normalized_binding(body["input_binding"])
+                            result[operation + "_binding_sha256"] = hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
                     elif state == "unsupported":
                         states[operation] = state
                     else:
