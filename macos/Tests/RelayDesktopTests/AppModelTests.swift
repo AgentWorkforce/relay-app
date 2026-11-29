@@ -5067,6 +5067,18 @@ final class AppModelTests: XCTestCase {
         model.shutdown()
     }
 
+    func testClaudeRenewalSendsTheChoiceAndReturnsARefusal() async {
+        core.on("claude_cloud.renewal.set") { _ in [:] }
+        let model = model()
+        let saved = await model.setClaudeRenewal(false)
+        XCTAssertNil(saved)
+        XCTAssertEqual(core.lastParams("claude_cloud.renewal.set")?["enabled"] as? Bool, false)
+        core.on("claude_cloud.renewal.set") { _ in throw FakeCore.Failure(kind: "refused", message: "Not saved.") }
+        let refused = await model.setClaudeRenewal(true)
+        XCTAssertEqual(refused, "Not saved.")
+        model.shutdown()
+    }
+
     func testTheTeammatesToggleSendsItsValueExplicitly() async {
         let model = model()
         _ = await model.setSetting(SettingsChange(spawnAllowTeammates: false))

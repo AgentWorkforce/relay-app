@@ -19,6 +19,7 @@
 //! | `agent_settings` | New agents joining #general; the settings agents changed |
 //! | `plan` | The workspace's plan line, a cap that was reached, humans at their cap, history retention left out |
 //! | `organization_policy` | The notes on settings the organization's workspace policy decides, and its hold on messages |
+//! | `renewal_choice` | The choice to have Claude Code renew its expired sign-in |
 //! | `settings` | Sign-in wording, Claude Code direct delivery, the SessionStart hook, workspace labels, diagnostics |
 //! | `spawn` | Spawned agents: the spawn node's status line and each harness's full-access row, from the core's descriptors |
 //! | `spawn_handover` | Joining a spawned agent (its live transcript and message box) and taking it over |
@@ -51,6 +52,7 @@ mod session_opening;
 mod session_search_cache;
 mod session_titles;
 mod question_escalation;
+mod renewal_choice;
 mod settings;
 mod sign_in_again;
 mod site;
@@ -89,6 +91,7 @@ pub use session_opening::*;
 pub use session_search_cache::*;
 pub use session_titles::*;
 pub use question_escalation::*;
+pub use renewal_choice::*;
 pub use settings::*;
 pub use sign_in_again::*;
 pub use site::*;

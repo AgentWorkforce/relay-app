@@ -10,11 +10,12 @@ use super::widgets::{
 };
 use crate::models::{
     claude_cloud_health_detail, claude_cloud_health_label, claude_code_sign_in_offered,
-    claude_folder_detail, claude_folder_display_path, claude_folder_removable,
+    claude_folder_detail, claude_folder_display_path, claude_folder_removable, claude_renewal,
     claude_folders_adding, claude_folders_removing, CLAUDE_CLOUD_SESSIONS_DETAIL,
     CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP, CLAUDE_FOLDERS_ADD,
     CLAUDE_FOLDERS_ADD_HELP, CLAUDE_FOLDERS_DETAIL, CLAUDE_FOLDERS_NOT_SHARED,
-    CLAUDE_FOLDERS_REMOVE, CLAUDE_FOLDERS_SHARE_HELP, CLAUDE_FOLDERS_TITLE,
+    CLAUDE_FOLDERS_REMOVE, CLAUDE_FOLDERS_SHARE_HELP, CLAUDE_FOLDERS_TITLE, CLAUDE_RENEWAL_DETAIL,
+    CLAUDE_RENEWAL_TITLE, CLAUDE_RENEWAL_UNAVAILABLE,
 };
 use agent_relay_desktop_core::contract::account::ClaudeCloudHealth;
 use agent_relay_node::relay::contract::agents::{
@@ -35,8 +36,11 @@ const CLAUDE_CLOUD_HEALTH_NAME: &str = "claude-cloud-health";
 const CLAUDE_CODE_SIGN_IN_NAME: &str = "claude-code-sign-in";
 
 /// What Claude's page shows under cloud sessions: the health line, and
-/// whether "Sign in to Claude Code" is offered.
-type ClaudeCloudShown = (String, bool);
+/// whether "Sign in to Claude Code" is offered and its renewal is on.
+type ClaudeCloudShown = (String, bool, Option<bool>);
+/// The widget name of the sign-in renewal switch, drawn again when the core
+/// says otherwise.
+const CLAUDE_RENEWAL_NAME: &str = "claude-sign-in-renewal";
 
 /// The health line under Claude Code cloud sessions: its state, then why and
 /// when it last worked.
@@ -76,6 +80,7 @@ impl App {
             Some((
                 claude_cloud_health_line(health.as_ref()),
                 claude_code_sign_in_offered(health.as_ref()),
+                claude_renewal(health.as_ref()).map(|(on, _)| on),
             ))
         })
     }
@@ -98,14 +103,19 @@ impl App {
         };
         let mut line = None;
         let mut sign_in = false;
+        let mut renewal = None;
         widgets::walk(shell.settings.column.upcast_ref(), &mut |widget| {
             if widget.widget_name() == CLAUDE_CLOUD_HEALTH_NAME {
                 line = widget.tooltip_text().map(|line| line.to_string());
             } else if widget.widget_name() == CLAUDE_CODE_SIGN_IN_NAME {
                 sign_in = true;
+            } else if widget.widget_name() == CLAUDE_RENEWAL_NAME {
+                renewal = widget
+                    .downcast_ref::<gtk::Switch>()
+                    .map(|switch| switch.is_active());
             }
         });
-        let shown = line.map(|line| (line, sign_in));
+        let shown = line.map(|line| (line, sign_in, renewal));
         if shown != self.claude_cloud_health_wanted() {
             self.render_settings();
         }
@@ -133,6 +143,10 @@ impl App {
         if let Some(cloud) = cloud {
             settings_divider(&group, 62);
             group.append(&self.claude_cloud_row(cloud, health.as_ref()));
+            if let Some(renewal) = claude_renewal(health.as_ref()).filter(|_| cloud) {
+                settings_divider(&group, 62);
+                group.append(&self.claude_renewal_row(renewal));
+            }
         }
         if let Some(error) = error {
             settings_divider(&group, 62);
@@ -289,6 +303,37 @@ impl App {
         .0
     }
 
+    /// The choice to have Claude Code renew its own expired sign-in, under
+    /// the cloud sessions it is for: shown off and unchangeable where this
+    /// computer cannot do it.
+    fn claude_renewal_row(&self, (on, supported): (bool, bool)) -> gtk::Box {
+        let switch = gtk::Switch::new();
+        switch.set_active(on);
+        switch.set_sensitive(supported);
+        switch.set_valign(gtk::Align::Center);
+        switch.set_widget_name(CLAUDE_RENEWAL_NAME);
+        widgets::name(&switch, CLAUDE_RENEWAL_TITLE);
+        let weak = self.downgrade();
+        switch.connect_active_notify(move |switch| {
+            if let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) {
+                app.set_claude_renewal(switch.is_active());
+            }
+        });
+        let detail = if supported {
+            CLAUDE_RENEWAL_DETAIL.to_string()
+        } else {
+            format!("{CLAUDE_RENEWAL_DETAIL} {CLAUDE_RENEWAL_UNAVAILABLE}")
+        };
+        settings_row(
+            CLAUDE_RENEWAL_TITLE,
+            &detail,
+            "view-refresh-symbolic",
+            Some(switch.upcast_ref()),
+            &[],
+        )
+        .0
+    }
+
     /// Asks for a folder and adds it to the watched Claude Code folders.
     fn choose_claude_folder(&self, folders: Vec<ClaudeConfigDir>) {
         let chooser = gtk::FileChooserNative::new(
@@ -338,6 +383,28 @@ impl App {
             |app, result| {
                 let error = result.err().map(|error| error.message);
                 app.update_state(|state| state.claude_folders_error = error);
+                app.render_settings();
+            },
+        );
+    }
+
+    /// Has Claude Code renew its own expired sign-in, or not
+    /// (`claude_cloud.renewal.set`); a refusal shows under the section.
+    pub fn set_claude_renewal(&self, on: bool) {
+        self.call::<agent_relay_desktop_core::contract::method::ClaudeCloudRenewalSet>(
+            agent_relay_desktop_core::contract::account::ClaudeRenewalParams { enabled: on },
+            move |app, result| {
+                let error = result.err().map(|error| error.message);
+                app.update_state(|state| {
+                    let health = state
+                        .status
+                        .as_mut()
+                        .and_then(|status| status.claude_cloud.as_mut());
+                    if let (None, Some(health)) = (&error, health) {
+                        health.sign_in_renewal = Some(on);
+                    }
+                    state.claude_folders_error = error;
+                });
                 app.render_settings();
             },
         );

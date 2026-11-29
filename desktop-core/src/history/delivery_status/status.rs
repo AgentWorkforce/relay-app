@@ -1,7 +1,7 @@
 //! The uploader status the desktop shows, read from the install directory
 //! and its store in a few constant-time reads.
 use super::*;
-use crate::history::{acquisition, delivery, probe::remote_sources::sign_in_reasons};
+use crate::history::{acquisition, delivery, probe::remote_sources::{renewal, sign_in_reasons}};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -17,6 +17,14 @@ const CLAUDE_WEB_CONNECTOR: &str = "claude-web";
 /// already contains only fixed connector codes and plain reasons; provider
 /// detail never reaches it.
 fn claude_cloud_health(directory: &Path) -> Value {
+    claude_cloud_health_with(directory, &|listed_ms, worked_ms| {
+        renewal::pending(directory, listed_ms, worked_ms)
+    })
+}
+
+/// [`claude_cloud_health`] with whether an expired sign-in is being renewed,
+/// asked with when the listing found it and when one last worked.
+fn claude_cloud_health_with(directory: &Path, renewing: &dyn Fn(i64, i64) -> bool) -> Value {
     let report = std::fs::read(
         directory
             .join("history.db")
@@ -78,6 +86,19 @@ fn claude_cloud_health(directory: &Path) -> Value {
         let code = reason.split_once("Keychain error ")?.1;
         code.split_once(')')?.0.parse::<i32>().ok()
     });
+    // Claude Code is renewing its own expired login, or will shortly: not
+    // something to act on yet.
+    let renewing = reason.is_some_and(|reason| {
+        sign_in_reasons::claude_login_expired(reason)
+            && renewing(
+                at_ms.unwrap_or_default(),
+                connector["last_success_ms"].as_i64().unwrap_or_default(),
+            )
+    });
+    if renewing {
+        state = "checking";
+        reason = Some(renewal::RENEWING);
+    }
     // Claude Code's own sign-in would fix it, and this computer can open
     // it: Settings offers "Sign in to Claude Code".
     let claude_code_sign_in = reason.is_some_and(sign_in_reasons::claude_sign_in_helps)
@@ -90,6 +111,8 @@ fn claude_cloud_health(directory: &Path) -> Value {
         "last_success_ms": connector["last_success_ms"].as_i64(),
         "keychain_error_code": keychain_error_code,
         "claude_code_sign_in": claude_code_sign_in,
+        "sign_in_renewal": renewal::setting::on_here(),
+        "sign_in_renewal_supported": renewal::SUPPORTED,
     })
 }
 
@@ -540,6 +563,59 @@ pub(crate) mod tests {
         let health = status(directory.path(), false).unwrap()["claude_cloud"].clone();
         assert_eq!(health["state"], "blocked");
         assert_eq!(health["keychain_error_code"], -25337);
+    }
+
+    /// While Claude Code is asked to renew an expired sign-in, the status is
+    /// calm and offers no sign-in; given up on, or for any other reason, it
+    /// says what it always said.
+    #[test]
+    fn a_renewal_under_way_offers_no_sign_in() {
+        let directory = install(&[]);
+        let listed = |reason: &str| {
+            fs::write(
+                directory.path().join("history.remote-enumerated"),
+                serde_json::to_vec(&json!({"connectors": [{
+                    "connector": "claude-web",
+                    "state": "failed",
+                    "reason": reason,
+                    "at_ms": 20,
+                    "last_success_ms": 10,
+                }]}))
+                .unwrap(),
+            )
+            .unwrap();
+        };
+        let expired = "Claude Code's sign-in has expired. Sign in to Claude Code again to resume cloud sessions";
+        assert!(sign_in_reasons::claude_login_expired(expired));
+        listed(expired);
+        let asked = std::cell::Cell::new((0, 0));
+        let health = claude_cloud_health_with(directory.path(), &|listed_ms, worked_ms| {
+            asked.set((listed_ms, worked_ms));
+            true
+        });
+        assert_eq!(asked.get(), (20, 10));
+        assert_eq!(health["state"], "checking");
+        assert_eq!(health["reason"], renewal::RENEWING);
+        assert_eq!(health["claude_code_sign_in"], false);
+        assert_eq!(
+            health["sign_in_renewal_supported"],
+            cfg!(target_os = "macos")
+        );
+
+        let health = claude_cloud_health_with(directory.path(), &|_, _| false);
+        assert_eq!(health["state"], "needs_attention");
+        assert_eq!(health["reason"], expired);
+        let offered = agent_relay_node::relay::paths::home()
+            .is_ok_and(|home| crate::claude_sign_in::available(&home));
+        assert_eq!(health["claude_code_sign_in"], offered);
+
+        for reason in sign_in_reasons::CLAUDE_SIGN_IN_REASONS {
+            if reason != expired {
+                listed(reason);
+                let health = claude_cloud_health_with(directory.path(), &|_, _| true);
+                assert_eq!(health["reason"], reason);
+            }
+        }
     }
 
     #[test]

@@ -53,6 +53,11 @@ final class ClaudeFoldersTests: XCTestCase {
         let absent = try JSONDecoder().decode(ClaudeCloudHealth.self, from: Data(#"{"state":"blocked"}"#.utf8))
         XCTAssertFalse(ClaudeCloudHealthCopy.offersSignIn(absent))
         XCTAssertFalse(ClaudeCloudHealthCopy.offersSignIn(nil))
+        XCTAssertNil(ClaudeCloudHealthCopy.renews(absent))
+        let renews = try JSONDecoder().decode(ClaudeCloudHealth.self, from: Data(
+            #"{"state":"working","sign_in_renewal":false,"sign_in_renewal_supported":true}"#.utf8))
+        XCTAssertEqual(ClaudeCloudHealthCopy.renews(renews), false)
+        XCTAssertTrue(ClaudeCloudHealthCopy.renewalDetail.contains("using your Claude plan"))
         XCTAssertEqual(ClaudeCloudHealthCopy.signInLabel, "Sign in to Claude Code")
         XCTAssertEqual(ClaudeCloudHealthCopy.signInHelp,
                        "Opens Claude Code's sign-in (claude auth login) in a terminal window. Agent Relay resumes cloud sessions once it finishes.")

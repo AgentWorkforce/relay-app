@@ -21,6 +21,14 @@ pub(in crate::history::probe::live) fn remote(
             if result.is_ok() && store.head_revision().ok() != before {
                 shared.signal();
             }
+            let home = &store.roots().home;
+            if super::super::super::remote_sources::renew_claude_login(
+                store.db_path(),
+                home,
+                &|| stopping(&cancelled),
+            ) {
+                continue;
+            }
             let due =
                 Instant::now() + interval.max(started.elapsed().saturating_mul(SWEEP_DUTY_FACTOR));
             while !stopping(&cancelled) && Instant::now() < due {

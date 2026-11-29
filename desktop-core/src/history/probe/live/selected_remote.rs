@@ -100,6 +100,11 @@ pub(super) fn start(
                 shared.remote_catalogued.store(true, Ordering::Relaxed);
                 shared.catalogued();
             }
+            if home.as_deref().is_some_and(|home| {
+                super::super::remote_sources::renew_claude_login(&db, home, &is_stopped)
+            }) {
+                continue;
+            }
             let due = deadline(started, clock.now(), interval);
             clock.arm(due);
             while !is_stopped() && clock.now() < due {

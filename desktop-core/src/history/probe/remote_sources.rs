@@ -22,9 +22,11 @@ mod claude_records;
 mod cursor_tests;
 mod diagnostic;
 mod enumeration_schedule;
-use enumeration_schedule::due_for;
+use enumeration_schedule::{claude_login_shared, due_for};
 mod hydrate;
 mod pacing;
+pub(crate) mod renewal;
+pub use renewal::renew_claude_login;
 mod sweep;
 #[cfg(test)]
 pub(crate) mod test_host;
@@ -133,14 +135,6 @@ enum Reach {
     /// sessions turned off): absent, the way a `--all` selection treats it —
     /// nothing is run, asked for or reported.
     Absent,
-}
-
-/// Whether the person shares Claude Code's own `~/.claude` folder — the
-/// login `claude-web` lists cloud sessions with. A folder turned off in
-/// Settings keeps that account's cloud sessions off the relay too.
-fn claude_login_shared(home: &Path) -> bool {
-    let env = |key: &str| std::env::var(key).ok();
-    claude_dirs::cloud_sessions_shared(&env, home)
 }
 
 fn now_ms() -> i64 {
@@ -1407,7 +1401,7 @@ pub(crate) mod tests {
     /// A claude.ai stand-in: the session list (with a Remote Control bridge
     /// row the connector must skip), the OAuth profile, and teleport events.
     /// `fail_list` answers the list with a 500.
-    struct ClaudeStub {
+    pub(super) struct ClaudeStub {
         listener: std::net::TcpListener,
         requests: std::sync::Arc<std::sync::atomic::AtomicUsize>,
         authorized: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -1415,7 +1409,7 @@ pub(crate) mod tests {
     }
 
     impl ClaudeStub {
-        fn start(fail_list: bool) -> Self {
+        pub(super) fn start(fail_list: bool) -> Self {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let requests = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let authorized = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1476,11 +1470,11 @@ pub(crate) mod tests {
             server
         }
 
-        fn url(&self) -> String {
+        pub(super) fn url(&self) -> String {
             format!("http://{}", self.listener.local_addr().unwrap())
         }
 
-        fn requests(&self) -> usize {
+        pub(super) fn requests(&self) -> usize {
             self.requests.load(Ordering::SeqCst)
         }
     }

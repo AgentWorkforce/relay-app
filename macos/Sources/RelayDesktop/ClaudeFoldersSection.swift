@@ -30,6 +30,7 @@ struct ClaudeFoldersSection: View {
                 disclosureRow
                 if isExpanded { folderRows }
                 cloudRow
+                renewalRow
                 if let error {
                     SettingsDivider()
                     Label(error, systemImage: "exclamationmark.circle.fill")
@@ -143,6 +144,33 @@ struct ClaudeFoldersSection: View {
                     set: { on in
                         Task { error = await model.setSetting(SettingsChange(claudeCloudSessions: on)) }
                     }
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .actionCursor()
+            }
+            .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 12)
+        }
+    }
+
+    /// The choice to have Claude Code renew its own expired sign-in, under
+    /// the cloud sessions it is for.
+    @ViewBuilder private var renewalRow: some View {
+        if model.settings?.claudeCloudSessions == true,
+           let on = ClaudeCloudHealthCopy.renews(model.status?.claudeCloud) {
+            SettingsDivider()
+            HStack(alignment: .top, spacing: 14) {
+                SettingsIcon(systemImage: "arrow.clockwise")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ClaudeCloudHealthCopy.renewalTitle).zoomFont(.body, weight: .medium)
+                    Text(ClaudeCloudHealthCopy.renewalDetail)
+                        .zoomFont(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                Toggle(ClaudeCloudHealthCopy.renewalTitle, isOn: Binding(
+                    get: { on },
+                    set: { on in Task { error = await model.setClaudeRenewal(on) } }
                 ))
                 .toggleStyle(.switch)
                 .labelsHidden()

@@ -11,6 +11,11 @@ pub(crate) fn claude_sign_in_helps(reason: &str) -> bool {
     CLAUDE_SIGN_IN_REASONS.contains(&reason)
 }
 
+/// Whether a listing gave `reason` because Claude Code's login expired.
+pub(crate) fn claude_login_expired(reason: &str) -> bool {
+    reason == claude_cloud::EXPIRED
+}
+
 /// The listing reasons [`claude_sign_in_helps`] accepts.
 pub(crate) const CLAUDE_SIGN_IN_REASONS: [&str; 6] = [
     claude_cloud::NOT_SIGNED_IN,

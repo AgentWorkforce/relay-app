@@ -220,7 +220,7 @@ impl MethodExtension for AccountMethods {
 }
 
 /// `claude_cloud.sign_in`: opens Claude Code's own sign-in for the person.
-/// An agent session on this computer is refused, as for the person's other
+/// `claude_cloud.renewal.set`: whether it is asked to renew it. An agent session on this computer is refused, as for the person's other
 /// controls: the person asks for it in Settings.
 async fn claude_sign_in_call(
     core: &Arc<Core>,
@@ -229,7 +229,8 @@ async fn claude_sign_in_call(
     raw: Value,
 ) -> Option<Result<Value, RpcError>> {
     use agent_relay_node::relay::protocol::ErrorKind;
-    if method != method::ClaudeCloudSignIn::NAME {
+    let renewal = method == method::ClaudeCloudRenewalSet::NAME;
+    if method != method::ClaudeCloudSignIn::NAME && !renewal {
         return None;
     }
     if let Err(refused) =
@@ -238,6 +239,16 @@ async fn claude_sign_in_call(
         return Some(Err(refused));
     }
     let home = core.config().home.clone();
+    if renewal {
+        return Some(
+            answer::<method::ClaudeCloudRenewalSet, _>(raw, |request| async move {
+                crate::history::probe::remote_sources::renewal::setting::set_here(request.enabled)
+                    .map(|()| Done {})
+                    .map_err(|reason| RpcError::new(ErrorKind::Refused, reason))
+            })
+            .await,
+        );
+    }
     Some(
         answer::<method::ClaudeCloudSignIn, _>(raw, |_| async move {
             tokio::task::spawn_blocking(move || crate::claude_sign_in::start(&home))
@@ -632,6 +643,17 @@ mod tests {
         .expect("claude_cloud.sign_in is answered")
         .unwrap_err();
         assert_eq!(refused.data.kind, ErrorKind::Refused);
+        assert!(refused.message.contains("inside an agent session"));
+        // Nor may it decide whether Claude Code is asked to renew it.
+        let refused = claude_sign_in_call(
+            &core,
+            &context,
+            method::ClaudeCloudRenewalSet::NAME,
+            serde_json::json!({"enabled": true}),
+        )
+        .await
+        .expect("claude_cloud.renewal.set is answered")
+        .unwrap_err();
         assert!(refused.message.contains("inside an agent session"));
         assert!(claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
             .await

@@ -36,8 +36,13 @@
 //!
 //! [`claude_keychain`]: crate::claude_keychain
 //!
-//! Claude Code's credential is never refreshed, rewritten or otherwise
-//! changed, and neither the token nor the file's contents are logged.
+//! Agent Relay never refreshes, rewrites or otherwise changes Claude Code's
+//! credential, and neither the token nor the file's contents are logged.
+//! One exception to "nothing here renews it", on macOS: once the login has
+//! expired, Claude Code renews its own login because Agent Relay asked it
+//! to run ([`renewal`](super::renewal)). Claude Code alone makes that
+//! request and writes what it answers; Agent Relay only reads the login
+//! afterwards, as every pass does.
 use crate::claude_keychain;
 use agent_relay_node::platform::fs as private_fs;
 use anyhow::{Context, Result};
@@ -134,6 +139,11 @@ pub trait KeychainSource: Send + Sync {
     fn modified_ms(&self) -> Option<i64> {
         None
     }
+    /// Whether Claude Code, run in the background, can read and rewrite its
+    /// login here without macOS asking anyone anything. Never prompts.
+    fn quiet_for_claude_code(&self) -> bool {
+        false
+    }
 }
 
 /// No Keychain: Linux, where Claude Code keeps its login in the file.
@@ -165,6 +175,10 @@ impl KeychainSource for LoginKeychain {
 
     fn modified_ms(&self) -> Option<i64> {
         claude_keychain::modified_ms()
+    }
+
+    fn quiet_for_claude_code(&self) -> bool {
+        claude_keychain::quiet_for_claude_code()
     }
 }
 
@@ -205,7 +219,13 @@ struct SlotState {
     /// The last read's answer, shared by every caller until it expires.
     answer: Option<Answer>,
     recovery_checked: Option<Instant>,
+    /// The last rewrite of the login that was read and changed nothing for
+    /// the reason the listing recorded ([`Keychain::rewrite_matters`]).
+    judged: Option<(Rewrite, String)>,
 }
+
+/// When the credentials file and the Keychain item were last written.
+pub type Rewrite = (Option<i64>, Option<i64>);
 
 /// What a read answered: the secret, or `None` when it was refused or
 /// failed. Zeroed when dropped.
@@ -275,6 +295,35 @@ impl Keychain {
         let mut state = self.slot.lock();
         state.answer = None;
         state.recovery_checked = None;
+    }
+
+    /// Whether a `rewrite` of the login made since a listing that failed for
+    /// `reason` is worth listing again: not while the login that was written
+    /// fails for that reason too. Claude Code rewrites its Keychain item
+    /// without renewing its login (a chat that starts, another field), so
+    /// each rewrite is read once, quietly, and judged by the login in it.
+    pub(super) fn rewrite_matters(
+        &self,
+        rewrite: Rewrite,
+        reason: &str,
+        login: impl FnOnce() -> Current,
+    ) -> bool {
+        let judged = Some((rewrite, reason.to_string()));
+        if self.slot.lock().judged == judged {
+            return false;
+        }
+        match login() {
+            Current::NotRead(why) if why == KEYCHAIN_WAITING => false,
+            Current::Expired(_) if reason == EXPIRED => {
+                self.slot.lock().judged = judged;
+                false
+            }
+            Current::Unreadable if reason == UNREADABLE => {
+                self.slot.lock().judged = judged;
+                false
+            }
+            _ => true,
+        }
     }
 
     /// Whether a previous Keychain refusal has recovered. Never prompts, and
@@ -467,18 +516,71 @@ pub enum Login {
 /// and `expiresAt`; a token without `expiresAt` is taken as current, as the
 /// connector takes it.
 fn fresh(bytes: &[u8], now_ms: i64) -> Option<bool> {
+    Some(expires_ms(bytes)?.is_none_or(|expires| expires > now_ms))
+}
+
+/// When the token in credentials JSON expires, if it says: the only value
+/// read from it besides the token's presence. `None` when it is not a Claude
+/// Code credential.
+fn expires_ms(bytes: &[u8]) -> Option<Option<i64>> {
     let value: Value = serde_json::from_slice(bytes).ok()?;
     let oauth = value.get("claudeAiOauth")?;
     oauth
         .get("accessToken")
         .and_then(Value::as_str)
         .filter(|token| !token.trim().is_empty())?;
-    Some(
-        oauth
-            .get("expiresAt")
-            .and_then(Value::as_i64)
-            .is_none_or(|expires| expires > now_ms),
-    )
+    Some(oauth.get("expiresAt").and_then(Value::as_i64))
+}
+
+/// The login as [`prepare`] would judge it now, without handing it to
+/// anything: its expiry and nothing else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Current {
+    /// Usable, until then when it says.
+    Fresh(Option<i64>),
+    /// Expired, then.
+    Expired(i64),
+    Unreadable,
+    /// No login here.
+    Missing,
+    /// The Keychain did not answer, for this reason.
+    NotRead(String),
+}
+
+/// [`Current`] at `now_ms`, read quietly as a capture pass reads it.
+pub fn current(home: &Path, keychain: &Keychain, now_ms: i64) -> Current {
+    let judge = |bytes: &[u8]| match expires_ms(bytes) {
+        Some(Some(expires)) if expires <= now_ms => Current::Expired(expires),
+        Some(expires) => Current::Fresh(expires),
+        None => Current::Unreadable,
+    };
+    match choose(home, keychain.source(), now_ms) {
+        Login::Missing | Login::DesktopAppInstalled => Current::Missing,
+        Login::Keychain => match keychain.read(Ask::Pass) {
+            Ok(mut secret) => {
+                let current = judge(&secret);
+                secret.fill(0);
+                current
+            }
+            Err(reason) => Current::NotRead(reason),
+        },
+        Login::File | Login::Expired | Login::Unreadable => {
+            match std::fs::read(credentials_path(home)) {
+                Ok(mut bytes) => {
+                    let current = judge(&bytes);
+                    bytes.fill(0);
+                    current
+                }
+                Err(_) => Current::Missing,
+            }
+        }
+    }
+}
+
+/// Whether the connector's own override names the credentials file: not the
+/// login Claude Code keeps, so nothing here asks Claude Code about it.
+pub fn overridden() -> bool {
+    override_path().is_some()
 }
 
 /// The file-versus-Keychain choice. The file wins while its token is

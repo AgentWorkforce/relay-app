@@ -84,6 +84,7 @@ public enum CoreMethod {
     public static let uploaderRetry = "uploader.retry"
     public static let uploaderCompact = "uploader.compact"
     public static let claudeCloudSignIn = "claude_cloud.sign_in"
+    public static let claudeCloudRenewalSet = "claude_cloud.renewal.set"
     public static let uploaderDisconnect = "uploader.disconnect"
     public static let uploaderSharingSet = "uploader.sharing.set"
     public static let uploaderSharingPreview = "uploader.sharing.preview"
@@ -2213,14 +2214,21 @@ public struct ClaudeCloudHealth: Codable, Equatable, Hashable, Sendable {
     public let lastSuccessMs: Int64?
     /// Plain-language cause and next step when not working.
     public let reason: String?
+    /// Whether Claude Code is asked to renew its own expired sign-in
+    /// (`claude_cloud.renewal.set`). Absent with an older core.
+    public let signInRenewal: Bool?
+    /// This computer can do that; elsewhere the setting does nothing.
+    public let signInRenewalSupported: Bool?
     public let state: ClaudeCloudHealthState
 
-    public init(atMs: Int64? = nil, claudeCodeSignIn: Bool? = nil, keychainErrorCode: Int? = nil, lastSuccessMs: Int64? = nil, reason: String? = nil, state: ClaudeCloudHealthState) {
+    public init(atMs: Int64? = nil, claudeCodeSignIn: Bool? = nil, keychainErrorCode: Int? = nil, lastSuccessMs: Int64? = nil, reason: String? = nil, signInRenewal: Bool? = nil, signInRenewalSupported: Bool? = nil, state: ClaudeCloudHealthState) {
         self.atMs = atMs
         self.claudeCodeSignIn = claudeCodeSignIn
         self.keychainErrorCode = keychainErrorCode
         self.lastSuccessMs = lastSuccessMs
         self.reason = reason
+        self.signInRenewal = signInRenewal
+        self.signInRenewalSupported = signInRenewalSupported
         self.state = state
     }
 
@@ -2230,6 +2238,8 @@ public struct ClaudeCloudHealth: Codable, Equatable, Hashable, Sendable {
         case keychainErrorCode = "keychain_error_code"
         case lastSuccessMs = "last_success_ms"
         case reason
+        case signInRenewal = "sign_in_renewal"
+        case signInRenewalSupported = "sign_in_renewal_supported"
         case state
     }
 
@@ -2240,6 +2250,8 @@ public struct ClaudeCloudHealth: Codable, Equatable, Hashable, Sendable {
         self.keychainErrorCode = try c.decodeIfPresent(Int.self, forKey: .keychainErrorCode)
         self.lastSuccessMs = try c.decodeIfPresent(Int64.self, forKey: .lastSuccessMs)
         self.reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        self.signInRenewal = try c.decodeIfPresent(Bool.self, forKey: .signInRenewal)
+        self.signInRenewalSupported = try c.decodeIfPresent(Bool.self, forKey: .signInRenewalSupported)
         self.state = try c.decode(ClaudeCloudHealthState.self, forKey: .state)
     }
 
@@ -2250,6 +2262,8 @@ public struct ClaudeCloudHealth: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.keychainErrorCode, forKey: .keychainErrorCode)
         try c.encodeIfPresent(self.lastSuccessMs, forKey: .lastSuccessMs)
         try c.encodeIfPresent(self.reason, forKey: .reason)
+        try c.encodeIfPresent(self.signInRenewal, forKey: .signInRenewal)
+        try c.encodeIfPresent(self.signInRenewalSupported, forKey: .signInRenewalSupported)
         try c.encode(self.state, forKey: .state)
     }
 }
@@ -2512,6 +2526,29 @@ public struct ClaudeHeldParams: Codable, Equatable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.id, forKey: .id)
+    }
+}
+
+/// Turns asking Claude Code to renew its own expired sign-in on or off.
+public struct ClaudeRenewalParams: Codable, Equatable, Hashable, Sendable {
+    public let enabled: Bool
+
+    public init(enabled: Bool) {
+        self.enabled = enabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.enabled, forKey: .enabled)
     }
 }
 
@@ -13781,6 +13818,12 @@ extension CoreClient {
     @discardableResult
     public func claudeCloudSignIn() async throws -> Done {
         try await call(CoreMethod.claudeCloudSignIn, NoParams())
+    }
+
+    /// `claude_cloud.renewal.set`; only a core built with an account answers it.
+    @discardableResult
+    public func claudeCloudRenewalSet(_ params: ClaudeRenewalParams) async throws -> Done {
+        try await call(CoreMethod.claudeCloudRenewalSet, params)
     }
 
     /// `uploader.disconnect`; only a core built with an account answers it.

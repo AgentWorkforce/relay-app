@@ -906,6 +906,8 @@ mod tests {
             last_success_ms: Some(1_800_000_000_000),
             keychain_error_code: Some(-25337),
             claude_code_sign_in: false,
+            sign_in_renewal: None,
+            sign_in_renewal_supported: false,
         };
         assert_eq!(claude_cloud_health_label(Some(&health)), "Blocked");
         assert!(!claude_code_sign_in_offered(Some(&health)));

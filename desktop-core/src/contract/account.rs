@@ -170,6 +170,19 @@ pub struct ClaudeCloudHealth {
     /// "Sign in to Claude Code".
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub claude_code_sign_in: bool,
+    /// Whether Claude Code is asked to renew its own expired sign-in
+    /// (`claude_cloud.renewal.set`). Absent with an older core.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sign_in_renewal: Option<bool>,
+    /// This computer can do that; elsewhere the setting does nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign_in_renewal_supported: bool,
+}
+
+/// Turns asking Claude Code to renew its own expired sign-in on or off.
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct ClaudeRenewalParams {
+    pub enabled: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

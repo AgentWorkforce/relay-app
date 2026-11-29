@@ -619,9 +619,19 @@ choose **Always Allow**), every other source carries on, and the next pass
 reads again. Settings shows the source as **Working**, **Checking**,
 **Blocked**, or **Needs attention**, the plain cause and fix, and the last
 successful pass. Each failed pass and helper failure is also written to the
-credential-redacted `core.log`. The credential is never
-refreshed or changed; an expired one is not used (*Claude Code's sign-in has
-expired; open Claude Code to refresh it*). Remote Control sessions that mirror
+credential-redacted `core.log`. Agent Relay never
+refreshes or changes the credential, and an expired one is not used. On macOS
+Claude Code renews its own expired login because Agent Relay asks it to run:
+one small `claude -p` message on the person's plan, from a Claude Code verified
+as Anthropic's, with an empty folder, a built environment and no tools, hooks,
+plugins, MCP servers or saved session (`remote_sources/renewal`). It is on
+while cloud sessions are, with its own switch (**Renew Claude Code's
+sign-in**); at most four attempts for one expired login (10, 40 and 160
+minutes apart) and six in any 24 hours, recorded in
+`~/.agentworkforce/claude-sign-in-renewal` before each runs. Meanwhile the
+status says it is being renewed; after that, that the sign-in has expired,
+with **Sign in to Claude Code**. Linux and Windows report it unavailable: no
+Claude Code can be verified there. Remote Control sessions that mirror
 a local terminal are skipped (their local transcript is uploaded). Each
 connector fails on its own: a Claude failure never stops Devin or local
 discovery, is recorded per connector in `remote-diagnostic.json`, and the

@@ -68,6 +68,17 @@ public enum ClaudeCloudHealthCopy {
     public static let signInLabel = "Sign in to Claude Code"
     public static let signInHelp = "Opens Claude Code's sign-in (claude auth login) in a terminal window. Agent Relay resumes cloud sessions once it finishes."
 
+    /// The choice to have Claude Code renew its own expired sign-in
+    /// (`claude_cloud.renewal.set`).
+    public static let renewalTitle = "Renew Claude Code's sign-in"
+    public static let renewalDetail = "When Claude Code's sign-in has expired, Agent Relay asks Claude Code to send a small message using your Claude plan, which renews it. Nothing is sent before it expires."
+
+    /// Whether it is on; nil before a listing, or with a core that cannot
+    /// do it, when no row is shown.
+    public static func renews(_ health: ClaudeCloudHealth?) -> Bool? {
+        health?.signInRenewalSupported == true ? health?.signInRenewal : nil
+    }
+
     public static func offersSignIn(_ health: ClaudeCloudHealth?) -> Bool {
         health?.claudeCodeSignIn == true
     }

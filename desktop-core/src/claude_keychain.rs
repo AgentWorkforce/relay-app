@@ -72,6 +72,11 @@
 
 mod modified;
 pub use modified::modified_ms;
+mod quiet;
+#[cfg(any(target_os = "macos", test))]
+use quiet::keychain_unlocked;
+#[cfg(target_os = "macos")]
+pub use quiet::quiet_for_claude_code;
 #[cfg(target_os = "macos")]
 use {security_framework::os::macos::keychain::SecKeychain, std::path::Path};
 
@@ -234,17 +239,6 @@ impl AclSummary {
             None => text.contains("apple-tool:"),
         }
     }
-}
-
-/// `kSecUnlockStateStatus`: the keychain's status flags say it is unlocked.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const UNLOCK_STATE_STATUS: u32 = 0x1;
-
-/// Whether `SecKeychainGetStatus` flags say the keychain is unlocked. A
-/// readable but locked keychain (0x2) is not.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn keychain_unlocked(status_flags: u32) -> bool {
-    status_flags & UNLOCK_STATE_STATUS != 0
 }
 
 /// Whether the item's access list lets the `security` tool read it without

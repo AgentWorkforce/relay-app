@@ -35,6 +35,29 @@ pub struct Catalogs {
     root: PathBuf,
 }
 
+impl Catalogs {
+    #[cfg(test)]
+    pub(crate) fn at(root: PathBuf) -> Self {
+        Self { root }
+    }
+
+    /// The Claude Code session of a login renewal running now.
+    fn renewal_run(&self, config: &LocalConfig) -> Vec<Target> {
+        self.root
+            .parent()
+            .map(|kept| {
+                super::probe::remote_sources::renewal::running_sessions(
+                    kept,
+                    &config.claude.registry(),
+                )
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .map(|id| Target::new(SessionKind::ClaudeTerminal, id))
+            .collect()
+    }
+}
+
 impl RemoteSessions for Catalogs {
     fn sessions(&self, config: &LocalConfig, kind: SessionKind) -> Vec<DiscoveredSession> {
         match kind {
@@ -44,11 +67,13 @@ impl RemoteSessions for Catalogs {
         }
     }
 
-    /// Devin reviews: sessions an automation started, with nobody in them.
-    fn hidden(&self, _config: &LocalConfig) -> HashSet<Target> {
+    /// Devin reviews: sessions an automation started, with nobody in them;
+    /// and the Claude Code run that renews its own login while it runs.
+    fn hidden(&self, config: &LocalConfig) -> HashSet<Target> {
         super::devin_cloud::automation_session_ids(&self.root)
             .into_iter()
             .map(|id| Target::new(SessionKind::Devin, id))
+            .chain(self.renewal_run(config))
             .collect()
     }
 

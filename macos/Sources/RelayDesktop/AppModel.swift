@@ -2925,6 +2925,19 @@ final class AppModel {
         }
     }
 
+    /// Has Claude Code renew its own expired sign-in, or not
+    /// (`claude_cloud.renewal.set`); a refusal is returned as the core
+    /// worded it.
+    func setClaudeRenewal(_ on: Bool) async -> String? {
+        do {
+            try await client.claudeCloudRenewalSet(ClaudeRenewalParams(enabled: on))
+        } catch {
+            return error.localizedDescription
+        }
+        await refreshStatus()
+        return nil
+    }
+
     /// Whether the person's OpenClaw agents can use Agent Relay's tools
     /// (`openclaw.relay_tools.status`); a failed read says why, as the core
     /// worded it.

@@ -17,7 +17,7 @@ use std::path::Path;
 
 mod claims;
 mod inclusion;
-mod status;
+pub(crate) mod status;
 pub use crate::history::delivery::SessionIdentity;
 pub use claims::{
     collector_version, current_cycle_report, newer_build, newer_build_live, outdated, release,
