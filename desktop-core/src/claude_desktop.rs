@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 /// The desktop app's data folder on macOS for the person whose home is
 /// `home`: `~/Library/Application Support/Claude`. Only its `claude-code`
 /// folder, the copies of Claude Code the app keeps for its Code tab, is
-/// ever looked at ([`crate::claude_sign_in::desktop_app_copy`]).
+/// ever looked at ([`crate::claude_locator::desktop_app_copy`]).
 pub fn app_dir(home: &Path) -> PathBuf {
     home.join("Library/Application Support/Claude")
 }

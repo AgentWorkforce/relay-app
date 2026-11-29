@@ -8,6 +8,7 @@ pub mod browser_login;
 mod attestation_route;
 pub mod claude_attestation;
 pub mod claude_desktop;
+pub mod claude_locator;
 pub mod claude_sign_in;
 pub mod claude_keychain;
 pub mod client_telemetry;
