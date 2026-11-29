@@ -79,8 +79,8 @@ struct SkipPanelView: View {
             .disabled(panel.page == nil || panel.isAsking)
             iconButton("info.circle", help: SkipPanelCopy.about) { showsAbout.toggle() }
                 .popover(isPresented: $showsAbout, arrowEdge: .bottom) {
-                    ScrollView { SkipIntro(panel: panel, examples: false) }
-                        .frame(width: zoom.scale(360), height: zoom.scale(460))
+                    ScrollView { SkipIntro(panel: panel, examples: false).padding(zoom.scale(24)) }
+                        .frame(width: zoom.scale(400), height: zoom.scale(520))
                 }
             iconButton(
                 panel.layout == .fullWindow ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
@@ -303,48 +303,57 @@ struct SkipIntro: View {
     @Environment(\.uiZoom) private var zoom
 
     var body: some View {
-        VStack(alignment: .leading, spacing: zoom.scale(14)) {
-            HStack(spacing: 10) {
-                SkipMark(size: zoom.scale(32))
-                Text(SkipPanelCopy.aboutTitle)
-                    .zoomFont(size: 14, weight: .semibold)
+        VStack(alignment: .leading, spacing: zoom.scale(22)) {
+            VStack(alignment: .leading, spacing: zoom.scale(12)) {
+                HStack(spacing: 12) {
+                    SkipMark(size: zoom.scale(36))
+                    Text(SkipPanelCopy.aboutTitle)
+                        .zoomFont(size: 15, weight: .semibold)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text(SkipPanelCopy.aboutBody)
+                    .zoomFont(size: 13)
+                    .lineSpacing(zoom.scale(3))
+                    .foregroundStyle(CloudTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            Text(SkipPanelCopy.aboutBody)
-                .zoomFont(size: 13)
-                .foregroundStyle(CloudTheme.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            Text(SkipPanelCopy.abilitiesTitle)
-                .zoomFont(size: 11, weight: .semibold)
-                .foregroundStyle(CloudTheme.secondary)
-                .textCase(.uppercase)
-            ForEach(SkipPanelCopy.abilities, id: \.title) { ability in
-                HStack(alignment: .top, spacing: 10) {
-                    Image(systemName: ability.symbol)
-                        .zoomFont(size: 13)
-                        .foregroundStyle(CloudTheme.primary)
-                        .frame(width: zoom.scale(18))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(ability.title).zoomFont(size: 13, weight: .medium)
-                        Text(ability.detail)
-                            .zoomFont(size: 12)
-                            .foregroundStyle(CloudTheme.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
+            VStack(alignment: .leading, spacing: zoom.scale(16)) {
+                sectionTitle(SkipPanelCopy.abilitiesTitle)
+                ForEach(SkipPanelCopy.abilities, id: \.title) { ability in
+                    HStack(alignment: .firstTextBaseline, spacing: 12) {
+                        Image(systemName: ability.symbol)
+                            .zoomFont(size: 14)
+                            .foregroundStyle(CloudTheme.primary)
+                            .frame(width: zoom.scale(20))
+                        VStack(alignment: .leading, spacing: zoom.scale(4)) {
+                            Text(ability.title).zoomFont(size: 13, weight: .semibold)
+                            Text(ability.detail)
+                                .zoomFont(size: 12)
+                                .lineSpacing(zoom.scale(2))
+                                .foregroundStyle(CloudTheme.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                 }
             }
             if examples {
-                Text(SkipPanelCopy.examplesTitle)
-                    .zoomFont(size: 11, weight: .semibold)
-                    .foregroundStyle(CloudTheme.secondary)
-                    .textCase(.uppercase)
-                ForEach(SkipPanelCopy.examples, id: \.self) { example in
-                    SuggestionButton(text: example) { Task { await panel.ask(example) } }
+                VStack(alignment: .leading, spacing: zoom.scale(8)) {
+                    sectionTitle(SkipPanelCopy.examplesTitle)
+                    ForEach(SkipPanelCopy.examples, id: \.self) { example in
+                        SuggestionButton(text: example) { Task { await panel.ask(example) } }
+                    }
                 }
             }
         }
-        .padding(zoom.scale(4))
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func sectionTitle(_ text: String) -> some View {
+        Text(text)
+            .zoomFont(size: 11, weight: .semibold)
+            .tracking(0.6)
+            .foregroundStyle(CloudTheme.secondary)
+            .textCase(.uppercase)
     }
 }
 
