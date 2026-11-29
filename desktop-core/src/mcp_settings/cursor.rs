@@ -121,7 +121,7 @@ impl Installer {
     }
 
     pub(crate) fn cursor_config(&self) -> CursorConfig {
-        CursorConfig::from_env(&|_| None, &self.home).development(self.helper.development_scope())
+        CursorConfig::from_env(&|_| None, &self.home)
     }
 
     fn cursor_settings(&self) -> CursorSettings {

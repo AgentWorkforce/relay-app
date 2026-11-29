@@ -287,10 +287,7 @@ impl Helper {
         }
     }
     pub fn cursor_hook(&self) -> String {
-        agent_relay_node::relay::cursor_cli::CursorSettings::command_for(
-            &self.path,
-            self.development_scope(),
-        )
+        agent_relay_node::relay::cursor_cli::CursorSettings::command_for(&self.path)
     }
     /// This build's Cursor guide hook command and the session socket it
     /// names, a site profile build's.
