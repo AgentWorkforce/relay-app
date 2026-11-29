@@ -20,6 +20,7 @@ repository variable.
 | `CI_MACOS_ARM64_RUNNER` | `macos-15` |
 | `CI_MACOS_X64_RUNNER` | `macos-15-intel` |
 | `CI_WINDOWS_RUNNER` | `windows-latest` |
+| `CI_WINDOWS_CHECKS_RUNNER` | `CI_WINDOWS_RUNNER` |
 | `CI_WINDOWS_ARM64_RUNNER` | `windows-11-arm` |
 
 The macOS variables also choose the runners that sign and notarize release
@@ -27,7 +28,10 @@ disk images; after changing one, publish a beta release and check its images
 before the next stable one. The Windows jobs build with MSYS2's clang
 toolchain, which `msys2/setup-msys2` installs on any image, and install Inno
 Setup with Chocolatey, or winget where Chocolatey is missing, when the image
-lacks it.
+lacks it. `CI_WINDOWS_CHECKS_RUNNER` moves only Desktop CI's Windows x64 tests
+and unsigned packages (including the checks Desktop Release runs first);
+Desktop Release's own Windows jobs, which build and sign the installers, keep
+`CI_WINDOWS_RUNNER`.
 
 Keep GTK app builds on Ubuntu 22.04: its GTK 4.6 is the supported minimum.
 Each architecture builds and tests natively. Standalone probe CI uses Ubuntu

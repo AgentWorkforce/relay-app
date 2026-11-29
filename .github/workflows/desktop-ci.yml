@@ -192,7 +192,10 @@ jobs:
           # runner when its variable is unset.
           MACOS_ARM64_RUNNER: ${{ vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
           MACOS_X64_RUNNER: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
-          WINDOWS_RUNNER: ${{ vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
+          # Desktop CI's Windows x64 lanes may run elsewhere than Desktop
+          # Release's own Windows jobs, which build and sign the installers
+          # and keep CI_WINDOWS_RUNNER.
+          WINDOWS_RUNNER: ${{ vars.CI_WINDOWS_CHECKS_RUNNER || vars.CI_WINDOWS_RUNNER || 'windows-latest' }}
           WINDOWS_ARM64_RUNNER: ${{ vars.CI_WINDOWS_ARM64_RUNNER || 'windows-11-arm' }}
         run: |
           python3 - <<'PY_MATRIX'
