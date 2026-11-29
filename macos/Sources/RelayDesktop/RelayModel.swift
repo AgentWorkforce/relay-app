@@ -350,9 +350,11 @@ final class RelayModel {
     /// The connection whose `sessions.list` answer was last kept.
     @ObservationIgnored private var registrationsReadRevision: Int?
 
-    /// Whether which chats are on the relay is known on this connection.
+    /// Whether which chats are on the relay is known on this connection. A
+    /// core without `sessions.list` can tell no more, as on Linux.
     var registrationsKnown: Bool {
-        registrationsReadRevision != nil && registrationsReadRevision == model?.uploadConnectionRevision
+        if !client.offers(CoreMethod.sessionsList) { return true }
+        return registrationsReadRevision != nil && registrationsReadRevision == model?.uploadConnectionRevision
     }
 
     /// Reads this Mac's sessions with their registrations.

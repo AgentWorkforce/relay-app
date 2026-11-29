@@ -254,12 +254,23 @@ pub fn merge_local_sessions(
     });
     rows
 }
+/// Every relay session a row key names: a stopped managed session and an open
+/// window of the same chat share an upload key and can both be on the relay.
+pub fn relay_sessions_for<'a>(
+    sessions: &'a [LocalSession],
+    key: &'a str,
+) -> impl Iterator<Item = &'a LocalSession> {
+    sessions
+        .iter()
+        .filter(move |session| session.upload_key().unwrap_or_else(|| session.target.key()) == key)
+}
 /// The relay session a row key names: the live one when a stopped managed
 /// session shares its upload key, otherwise the first.
-pub fn relay_session_for<'a>(sessions: &'a [LocalSession], key: &str) -> Option<&'a LocalSession> {
-    let mut matching = sessions
-        .iter()
-        .filter(|session| session.upload_key().unwrap_or_else(|| session.target.key()) == key);
+pub fn relay_session_for<'a>(
+    sessions: &'a [LocalSession],
+    key: &'a str,
+) -> Option<&'a LocalSession> {
+    let mut matching = relay_sessions_for(sessions, key);
     let first = matching.next()?;
     Some(if first.live {
         first

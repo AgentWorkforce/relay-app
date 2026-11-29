@@ -2199,14 +2199,14 @@ final class AppModel {
     func reconcileHiddenSessions() {
         hiddenConfirmed = hiddenConfirmed.filter { key in
             !sessions.contains { $0.id == key && $0.included }
-                && LocalSessionRow.relaySession(for: key, in: relay.sessions)?.registration == nil
+                && !isOnRelay(key)
         }
         // One list answer finishes the retired hides waiting for it: a chat
         // on the relay is hidden again, any other hide is dropped.
         if relay.registrationsKnown {
             let excluded = hiddenExcluded
             hiddenExcluded = []
-            for key in excluded where LocalSessionRow.relaySession(for: key, in: relay.sessions)?.registration == nil { dropRetiredHide(key) }
+            for key in excluded where !isOnRelay(key) { dropRetiredHide(key) }
         }
         let keys = hiddenSessionIDs.subtracting(hiddenConfirmed).subtracting(hidingSessionIDs).subtracting(hiddenRetryWaiting).subtracting(hiddenExcluded)
         guard !keys.isEmpty else { return }
@@ -2224,6 +2224,7 @@ final class AppModel {
             self.hiddenRetryTask = nil
             self.hiddenRetryWaiting = []
             self.reconcileHiddenSessions()
+            self.readRelayForExcludedHides()
         }
     }
 
@@ -2243,16 +2244,28 @@ final class AppModel {
         guard isRetiredHide(key) else { return }
         guard relay.registrationsKnown else {
             hiddenExcluded.insert(key)
-            Task { try? await relay.loadSessions() }
+            readRelayForExcludedHides()
             return
         }
         hiddenSessionIDs = hiddenSessionIDs.filter { !LocalSessionRow.sameHiddenSession($0, key) }
     }
 
+    /// Reads `sessions.list` for the retired hides that wait for it, again
+    /// after each backoff until an answer is kept.
+    private func readRelayForExcludedHides() {
+        guard !hiddenExcluded.isEmpty else { return }
+        Task { try? await relay.loadSessions() }
+        retryHiddenSessions()
+    }
+
+    private func isOnRelay(_ key: String) -> Bool {
+        LocalSessionRow.relaySessions(for: key, in: relay.sessions).contains { $0.registration != nil }
+    }
+
     /// A registration learned while the exclusion was in flight keeps the
     /// hide unconfirmed; the backoff takes the chat off the relay.
     private func keepHideOnRelay(_ key: String) -> Bool {
-        guard LocalSessionRow.relaySession(for: key, in: relay.sessions)?.registration != nil else { return false }
+        guard isOnRelay(key) else { return false }
         hiddenRetryWaiting.insert(key)
         retryHiddenSessions()
         return true
@@ -2280,11 +2293,12 @@ final class AppModel {
         let revision = connectionRevision
         for key in keys {
             defer { if revision == connectionRevision { hidingSessionIDs.remove(key) } }
-            if let session = LocalSessionRow.relaySession(for: key, in: relay.sessions) {
-                relay.requestRelay(false, for: session)
-                await relay.settled(session.id)
+            let matching = LocalSessionRow.relaySessions(for: key, in: relay.sessions)
+            if !matching.isEmpty {
+                for session in matching { relay.requestRelay(false, for: session) }
+                for session in matching { await relay.settled(session.id) }
                 guard revision == connectionRevision else { continue }
-                if let error = relay.errors[session.id] {
+                if let error = matching.lazy.compactMap({ self.relay.errors[$0.id] }).first {
                     if keepRetiredHide(key) { continue }
                     hiddenSessionIDs = hiddenSessionIDs.filter { !LocalSessionRow.sameHiddenSession($0, key) }
                     uploadErrors[key] = "Could not hide session: " + error

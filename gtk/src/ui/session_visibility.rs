@@ -1,7 +1,7 @@
 //! Local visibility preferences and the sharing shutdown required by hiding.
 use super::app::App;
 use crate::models::{
-    additional_hidden_key_for_sessions, current_hidden_keys, relay_session_for,
+    additional_hidden_key_for_sessions, current_hidden_keys, relay_sessions_for,
     retired_hidden_keys, same_hidden_session, saved_hidden_keys,
 };
 use agent_relay_desktop_core::contract::account::SessionKeysParams;
@@ -82,8 +82,8 @@ impl App {
                                 .sessions
                                 .iter()
                                 .any(|s| crate::models::session_key(s) == **key && s.included)
-                            || relay_session_for(&state.local_sessions, key)
-                                .is_some_and(|s| s.registration.is_some()))
+                            || relay_sessions_for(&state.local_sessions, key)
+                                .any(|s| s.registration.is_some()))
                 })
                 .cloned()
                 .collect::<Vec<_>>()
@@ -135,12 +135,15 @@ impl App {
                 state.session_query.hidden_retry_waiting.remove(&key);
                 state.session_selection.remove(&key);
             });
-            let session =
-                self.with_state(|state| relay_session_for(&state.local_sessions, &key).cloned());
-            if let Some(session) = &session {
+            let sessions: Vec<_> = self.with_state(|state| {
+                relay_sessions_for(&state.local_sessions, &key)
+                    .cloned()
+                    .collect()
+            });
+            for session in &sessions {
                 self.toggle_relay(session, false);
             }
-            self.stop_hidden_session(key, session, generation);
+            self.stop_hidden_session(key, sessions, generation);
         }
         self.render_sessions();
     }
@@ -189,8 +192,17 @@ impl App {
             });
             if app.with_state(|s| s.core_connected) {
                 app.reconcile_hidden_sessions();
+                app.read_relay_for_excluded_hides();
             }
         });
+    }
+    /// Reads `sessions.list` for the retired hides that wait for it, again
+    /// after each backoff until an answer is kept.
+    fn read_relay_for_excluded_hides(&self) {
+        if self.with_state(|s| !s.session_query.hidden_excluded.is_empty()) {
+            self.refresh_local();
+            self.retry_hidden_sessions();
+        }
     }
     /// A retired hide whose exclusion failed, or any hide whose chat is known
     /// to be on the relay after its exclusion, stays hidden as saved and
@@ -229,7 +241,7 @@ impl App {
     }
     fn session_on_relay(&self, key: &str) -> bool {
         self.with_state(|s| {
-            relay_session_for(&s.local_sessions, key).is_some_and(|s| s.registration.is_some())
+            relay_sessions_for(&s.local_sessions, key).any(|s| s.registration.is_some())
         })
     }
     fn finish_hiding_session(&self, key: &str, error: Option<String>) {
@@ -250,7 +262,7 @@ impl App {
                 s.hiding_sessions.remove(key);
                 s.session_query.hidden_excluded.insert(key.into());
             });
-            self.refresh_local();
+            self.read_relay_for_excluded_hides();
             self.render_sessions();
             return;
         }

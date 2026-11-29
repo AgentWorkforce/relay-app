@@ -99,8 +99,15 @@ public struct LocalSessionRow: Identifiable, Equatable {
     /// The relay session a row id names: the live one when a stopped managed
     /// session shares its upload key, otherwise the first.
     public static func relaySession(for id: String, in sessions: [LocalSession]) -> LocalSession? {
-        let matching = sessions.filter { ($0.uploadKey ?? $0.id) == id }
+        let matching = relaySessions(for: id, in: sessions)
         return matching.first(where: \.live) ?? matching.first
+    }
+
+    /// Every relay session a row id names: a stopped managed session and an
+    /// open window of the same chat share an upload key and can both be on
+    /// the relay.
+    public static func relaySessions(for id: String, in sessions: [LocalSession]) -> [LocalSession] {
+        sessions.filter { ($0.uploadKey ?? $0.id) == id }
     }
 
     public func matches(_ query: String) -> Bool {

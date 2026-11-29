@@ -1585,6 +1585,227 @@ final class AppModelTests: XCTestCase {
         model.shutdown()
     }
 
+    /// A stopped managed Grok chat and the same chat open in its own window
+    /// share the upload key grok:<id>.
+    private static let grokID = "01a190ab-f370-7331-9f9b-5a99d6fecfda"
+    private static let grokKey = "grok:" + grokID
+
+    private func siblings(_ onRelay: Locked<Set<String>>, failing: String? = nil) async -> AppModel {
+        let changing = NSLock()
+        core.on("sessions.list") { _ in
+            func row(_ kind: String, _ name: String, _ live: Bool) -> [String: Any] {
+                ["target": ["kind": kind, "id": Self.grokID], "title": "Chat", "live": live,
+                 "registration": onRelay.value.contains(name) ? ["name": name, "address": name + "@mac", "added_by_session": false] as Any : NSNull(),
+                 "suggested_name": name]
+            }
+            return ["sessions": [row("grok", "stopped", false), row("grok-open", "open", true)]]
+        }
+        core.on("agents.unregister") { params in
+            let name = params["name"] as! String
+            if name == failing { throw FakeCore.Failure(kind: "internal", message: "Relay is unavailable") }
+            changing.withLock { _ = onRelay.value.remove(name) }
+            return [:]
+        }
+        core.on("uploader.sessions.exclude") { _ in ["updated": 1] }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        let ready = await eventually { model.phase == .attached && model.status != nil && model.relay.sessions.count == 2 }
+        XCTAssertTrue(ready)
+        return model
+    }
+
+    private func unregistered() -> [String] {
+        core.allParams("agents.unregister").compactMap { $0["name"] as? String }.sorted()
+    }
+
+    private func assertSiblingsHidden(_ model: AppModel, _ onRelay: Locked<Set<String>>, _ names: [String], file: StaticString = #filePath, line: UInt = #line) async {
+        let off = await eventually { onRelay.value.isEmpty && model.hidingSessionIDs.isEmpty && !model.relay.sessions.contains { $0.registration != nil } }
+        XCTAssertTrue(off, file: file, line: line)
+        XCTAssertEqual(unregistered(), names, file: file, line: line)
+        XCTAssertTrue(model.hiddenSessionIDs.contains(Self.grokKey), file: file, line: line)
+        XCTAssertTrue(core.callCount("uploader.sessions.exclude") > 0, file: file, line: line)
+    }
+
+    func testHidingUnregistersAStoppedChatBehindItsOpenWindow() async {
+        let onRelay = Locked<Set<String>>(["stopped"])
+        let model = await siblings(onRelay)
+        defer { model.shutdown() }
+        await model.setSessionsHidden(keys: [Self.grokKey], hidden: true)
+        await assertSiblingsHidden(model, onRelay, ["stopped"])
+    }
+
+    func testHidingUnregistersEveryChatWithItsKey() async {
+        let onRelay = Locked<Set<String>>(["open", "stopped"])
+        let model = await siblings(onRelay)
+        defer { model.shutdown() }
+        await model.setSessionsHidden(keys: [Self.grokKey], hidden: true)
+        await assertSiblingsHidden(model, onRelay, ["open", "stopped"])
+    }
+
+    func testAStoppedChatBackOnTheRelayUnconfirmsItsHide() async {
+        let onRelay = Locked<Set<String>>([])
+        let model = await siblings(onRelay)
+        defer { model.shutdown() }
+        await model.setSessionsHidden(keys: [Self.grokKey], hidden: true)
+        await assertSiblingsHidden(model, onRelay, [])
+        onRelay.value.insert("stopped")
+        try? await model.relay.loadSessions()
+        let again = await eventually { !self.unregistered().isEmpty }
+        XCTAssertTrue(again)
+        await assertSiblingsHidden(model, onRelay, ["stopped"])
+    }
+
+    func testAStoppedChatBackOnTheRelayDuringAnExclusionIsTurnedOff() async {
+        let onRelay = Locked<Set<String>>(["open"])
+        let model = await siblings(onRelay)
+        defer { model.shutdown() }
+        let exclude = DispatchSemaphore(value: 0)
+        core.on("uploader.sessions.exclude") { _ in exclude.wait(); exclude.signal(); return ["updated": 1] }
+        let hide = Task { await model.setSessionsHidden(keys: [Self.grokKey], hidden: true) }
+        let sent = await eventually { self.core.callCount("uploader.sessions.exclude") == 1 }
+        XCTAssertTrue(sent)
+        onRelay.value.insert("stopped")
+        try? await model.relay.loadSessions()
+        XCTAssertTrue(model.relay.sessions.contains { $0.registration != nil })
+        exclude.signal()
+        await hide.value
+        model.reconcileHiddenSessions()
+        await Task.yield()
+        XCTAssertTrue(model.hidingSessionIDs.isEmpty, "Nothing is sent again before the backoff")
+        await assertSiblingsHidden(model, onRelay, ["open", "stopped"])
+    }
+
+    func testAFailedStoppedChatReturnsTheRowWithAnError() async {
+        await failSibling("stopped")
+    }
+
+    func testAFailedOpenSiblingReturnsTheRowWithAnError() async {
+        await failSibling("open")
+    }
+
+    func testHidingWaitsForAStoppedSiblingBeforeTheExclusion() async {
+        await holdSibling("stopped")
+    }
+
+    func testHidingWaitsForAnOpenSiblingBeforeTheExclusion() async {
+        await holdSibling("open")
+    }
+
+    private func holdSibling(_ slow: String) async {
+        let onRelay = Locked<Set<String>>(["open", "stopped"])
+        let model = await siblings(onRelay)
+        defer { model.shutdown() }
+        let release = DispatchSemaphore(value: 0)
+        let changing = NSLock()
+        core.on("agents.unregister") { params in
+            let name = params["name"] as! String
+            if name == slow { release.wait() }
+            changing.withLock { _ = onRelay.value.remove(name) }
+            return [:]
+        }
+        let hide = Task { await model.setSessionsHidden(keys: [Self.grokKey], hidden: true) }
+        let one = await eventually { model.relay.busyTargets.count == 1 && onRelay.value == [slow] }
+        XCTAssertTrue(one)
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertEqual(core.callCount("uploader.sessions.exclude"), 0)
+        XCTAssertTrue(model.hidingSessionIDs.contains(Self.grokKey))
+        release.signal()
+        await hide.value
+        await assertSiblingsHidden(model, onRelay, ["open", "stopped"])
+    }
+
+    private func failSibling(_ failing: String) async {
+        let onRelay = Locked<Set<String>>(["open", "stopped"])
+        let model = await siblings(onRelay, failing: failing)
+        defer { model.shutdown() }
+        await model.setSessionsHidden(keys: [Self.grokKey], hidden: true)
+        XCTAssertFalse(model.hiddenSessionIDs.contains(Self.grokKey))
+        XCTAssertTrue(model.uploadErrors[Self.grokKey]?.contains("Relay is unavailable") == true)
+        XCTAssertEqual(unregistered(), ["open", "stopped"])
+        XCTAssertEqual(core.callCount("uploader.sessions.exclude"), 0)
+    }
+
+    /// Each list read waits at the gate; `answer` says whether it is kept.
+    private func awaitList(_ answer: @escaping @Sendable () throws -> Void) async -> (model: AppModel, gate: DispatchSemaphore) {
+        defaults.set(["cursor-cli:x"], forKey: "hiddenSessions.v1")
+        let gate = DispatchSemaphore(value: 0)
+        core.on("sessions.list") { _ in
+            gate.wait()
+            gate.signal()
+            try answer()
+            return ["sessions": [["target": ["kind": "cursor-cli", "id": "x"], "title": "Chat", "live": true,
+                "registration": NSNull(), "suggested_name": "chat"]]]
+        }
+        core.on("uploader.sessions.exclude") { _ in ["updated": 1] }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        let excluded = await eventually { self.cursorXExclusions() == 1 && model.hidingSessionIDs.isEmpty }
+        XCTAssertTrue(excluded)
+        XCTAssertEqual(savedHidden(), ["cursor-cli:x"])
+        // The connection's first reads and the wait's own read are all asked for.
+        let asked = await eventually { self.core.callCount("sessions.list") >= 2 }
+        XCTAssertTrue(asked)
+        return (model, gate)
+    }
+
+    private func assertDroppedByALaterRead(_ model: AppModel) async {
+        let dropped = await eventually(10) { self.savedHidden().isEmpty && model.hidingSessionIDs.isEmpty }
+        XCTAssertTrue(dropped)
+        XCTAssertEqual(cursorXExclusions(), 1)
+        XCTAssertFalse(model.hiddenSessionIDs.contains("cursor:x"))
+    }
+
+    func testAnOldCursorHideReadsTheRelayAgainAfterAFailedRead() async {
+        let failing = Locked(true)
+        let failed = Locked(0)
+        let (model, gate) = await awaitList {
+            if failing.value { failed.value += 1; throw FakeCore.Failure(kind: "internal", message: "Cannot read sessions") }
+        }
+        defer { model.shutdown() }
+        gate.signal()
+        let all = await eventually { failed.value >= 2 }
+        XCTAssertTrue(all)
+        XCTAssertEqual(savedHidden(), ["cursor-cli:x"])
+        failing.value = false
+        await assertDroppedByALaterRead(model)
+    }
+
+    func testAnOldCursorHideReadsTheRelayAgainAfterADiscardedRead() async {
+        let (model, gate) = await awaitList {}
+        defer { model.shutdown() }
+        // It moves the title revision on: reads asked for before are discarded.
+        model.relay.accountChanged()
+        gate.signal()
+        await assertDroppedByALaterRead(model)
+    }
+
+    func testAnAwaitedRelayReadBacksOff() async {
+        let (model, gate) = await awaitList { throw FakeCore.Failure(kind: "internal", message: "Cannot read sessions") }
+        defer { model.shutdown() }
+        gate.signal()
+        let asked = core.callCount("sessions.list")
+        try? await Task.sleep(nanoseconds: 5_500_000_000)
+        let again = core.callCount("sessions.list") - asked
+        XCTAssertTrue(again >= 1 && again <= 3, "\(again)")
+        XCTAssertEqual(savedHidden(), ["cursor-cli:x"])
+        XCTAssertEqual(cursorXExclusions(), 1)
+    }
+
+    func testAnOldCursorHideDoesNotWaitForAListTheCoreLacks() async {
+        defaults.set(["cursor-cli:x"], forKey: "hiddenSessions.v1")
+        core.forget("sessions.list")
+        core.on("uploader.sessions.exclude") { _ in ["updated": 1] }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let dropped = await eventually { self.savedHidden().isEmpty && model.hidingSessionIDs.isEmpty }
+        XCTAssertTrue(dropped)
+        XCTAssertEqual(cursorXExclusions(), 1)
+    }
+
     func testAnOldCursorHideKeptWhileNotAttachedIsSentAgainAfterSignIn() async throws {
         defaults.set(["cursor-cli:x"], forKey: "hiddenSessions.v1")
         let registered = Locked(true)
