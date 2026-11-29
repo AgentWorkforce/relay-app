@@ -123,6 +123,11 @@ final class FakeCore: @unchecked Sendable {
         lock.withLock { handlers[method] = handler }
     }
 
+    /// Stops answering and offering `method`, as a core without it.
+    func forget(_ method: String) {
+        lock.withLock { handlers[method] = nil }
+    }
+
     func callCount(_ method: String) -> Int {
         lock.withLock { calls.filter { $0.method == method }.count }
     }

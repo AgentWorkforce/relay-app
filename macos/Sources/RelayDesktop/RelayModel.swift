@@ -347,6 +347,16 @@ final class RelayModel {
         }
     }
 
+    /// The connection whose `sessions.list` answer was last kept.
+    @ObservationIgnored private var registrationsReadRevision: Int?
+
+    /// Whether which chats are on the relay is known on this connection. A
+    /// core without `sessions.list` can tell no more, as on Linux.
+    var registrationsKnown: Bool {
+        if !client.offers(CoreMethod.sessionsList) { return true }
+        return registrationsReadRevision != nil && registrationsReadRevision == model?.uploadConnectionRevision
+    }
+
     /// Reads this Mac's sessions with their registrations.
     func loadSessions() async throws {
         let revision = model?.uploadConnectionRevision
@@ -356,6 +366,7 @@ final class RelayModel {
         guard revision == model?.uploadConnectionRevision, titleRevision == titleWriteRevision,
               registrationReadRevision == registrationRevision else { return }
         if sessions != result.sessions { sessions = result.sessions }
+        registrationsReadRevision = revision
         reconcileTitleEdits()
         settle()
         model?.reconcileHiddenSessions()

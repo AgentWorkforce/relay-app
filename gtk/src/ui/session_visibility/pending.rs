@@ -3,7 +3,7 @@ impl App {
     pub(super) fn stop_hidden_session(
         &self,
         key: String,
-        session: Option<agent_relay_node::relay::contract::agents::LocalSession>,
+        sessions: Vec<agent_relay_node::relay::contract::agents::LocalSession>,
         generation: u64,
     ) {
         let weak = self.downgrade();
@@ -17,16 +17,16 @@ impl App {
                 }
                 let busy = app.with_state(|state| {
                     state.busy_uploads.contains(&key)
-                        || session
-                            .as_ref()
-                            .is_some_and(|s| state.busy_targets.contains(&s.target.key()))
+                        || sessions
+                            .iter()
+                            .any(|s| state.busy_targets.contains(&s.target.key()))
                 });
                 if busy {
                     drop(app);
                     glib::timeout_future(Duration::from_millis(20)).await;
                     continue;
                 }
-                let error = session.as_ref().and_then(|s| {
+                let error = sessions.iter().find_map(|s| {
                     app.with_state(|state| {
                         state
                             .relay_errors

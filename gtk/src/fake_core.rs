@@ -272,6 +272,15 @@ impl FakeCore {
         let _ = std::fs::remove_file(&self.path);
     }
 
+    /// Stops answering and offering `method`, as a core without it.
+    pub fn forget(&self, method: &str) {
+        self.shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .answers
+            .remove(method);
+    }
+
     fn methods(&self) -> Vec<String> {
         let shared = self.shared.lock().unwrap();
         let mut methods: BTreeSet<String> = shared.answers.keys().cloned().collect();
