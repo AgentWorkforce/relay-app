@@ -109,12 +109,14 @@ struct SkipPanelView: View {
             placeholder(SkipPanelCopy.refused, symbol: "lock")
         case .unavailable:
             placeholder(SkipPanelCopy.unavailable, symbol: "icloud.slash")
+        // A read that fell short says why instead of loading forever.
+        case .pending where panel.state?.notice != nil:
+            placeholder(panel.state?.notice ?? "", symbol: "exclamationmark.circle")
         case .pending, .off, nil:
             VStack(spacing: 10) {
                 Spacer()
                 ProgressView().controlSize(.small)
                 Text(SkipPanelCopy.pending).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
-                if let notice = panel.state?.notice { noticeText(notice) }
                 Spacer()
             }
             .frame(maxWidth: .infinity)
