@@ -39,6 +39,24 @@ struct MainWindowView: View {
     private var minimumSize: CGSize { zoom.fitted(Self.actualMinimumSize, in: UIZoom.usableMainScreen) }
 
     private var connected: some View {
+        HStack(spacing: 0) {
+            if !(model.skipPanel.isEnabled && model.skipPanel.layout == .fullWindow) {
+                workspace
+            }
+            if model.skipPanel.isEnabled {
+                SkipPanelView(panel: model.skipPanel)
+            }
+        }
+        // The panel follows the signed-in person and workspace: another one
+        // clears it before anything of theirs is read.
+        .task(id: skipIdentity) { await model.skipPanel.run(identity: skipIdentity) }
+    }
+
+    private var skipIdentity: String {
+        "\(model.siteURL)|\(model.accountID ?? "")|\(model.workspaceID ?? "")|\(model.isCoreConnected)"
+    }
+
+    private var workspace: some View {
         ToolsOnboardingHost(
             tools: model.tools,
             identity: "\(model.siteURL)|\(model.accountID ?? "")|\(model.workspaceID ?? "")",

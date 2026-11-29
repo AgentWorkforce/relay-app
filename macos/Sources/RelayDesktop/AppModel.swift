@@ -483,6 +483,8 @@ final class AppModel {
 
     let client: CoreClient
     let tools: ToolsModel
+    /// The person's General conversation with Skip (`skip_panel.*`).
+    let skipPanel: SkipPanelModel
     private let service: CoreService
     private let loginItem: any LoginItemManaging
     /// The core version this bundle carries; a running core of another
@@ -587,6 +589,7 @@ final class AppModel {
             self.openSignInBrowser = nil
         }
         self.tools = ToolsModel(socketPath: client.socketPath)
+        self.skipPanel = SkipPanelModel(client: client, defaults: defaults)
         self.service = service
         self.loginItem = loginItem
         self.bundledCoreVersion = bundledCoreVersion
