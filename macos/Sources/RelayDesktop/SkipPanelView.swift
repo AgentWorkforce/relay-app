@@ -136,8 +136,16 @@ struct SkipPanelView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: zoom.scale(14)) {
                     summaryCard(thread)
+                    if let actions = thread?.actions, !actions.isEmpty, thread?.asking != true {
+                        actionList(actions)
+                    }
                     ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
                         SkipTurnRow(turn: turn)
+                    }
+                    ForEach(Array((thread?.done ?? []).enumerated()), id: \.offset) { _, line in
+                        Label(line, systemImage: "arrow.turn.down.right")
+                            .zoomFont(size: 12)
+                            .foregroundStyle(CloudTheme.secondary)
                     }
                     if thread?.asking == true, thread?.summary != nil {
                         HStack(spacing: 6) {
@@ -198,6 +206,22 @@ struct SkipPanelView: View {
         guard let thread, thread.summary != nil else { return nil }
         if !thread.suggestions.isEmpty { return thread.suggestions }
         return thread.turns.isEmpty ? SkipPanelCopy.examples : nil
+    }
+
+    private func actionList(_ actions: [SkipAppAction]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(SkipPanelCopy.actionsTitle)
+                .zoomFont(size: 11, weight: .semibold)
+                .foregroundStyle(CloudTheme.secondary)
+                .textCase(.uppercase)
+            ForEach(Array(actions.enumerated()), id: \.offset) { _, action in
+                Button { panel.run(action) } label: {
+                    Label(SkipPanelCopy.label(action), systemImage: "arrow.up.forward.app")
+                        .zoomFont(size: 12)
+                }
+                .buttonStyle(.link)
+            }
+        }
     }
 
     private func suggestionList(_ suggestions: [String]) -> some View {

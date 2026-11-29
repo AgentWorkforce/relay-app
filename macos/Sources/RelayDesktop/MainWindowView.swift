@@ -49,7 +49,10 @@ struct MainWindowView: View {
         }
         // The panel follows the signed-in person and workspace: another one
         // clears it before anything of theirs is read.
-        .task(id: skipIdentity) { await model.skipPanel.run(identity: skipIdentity) }
+        .task(id: skipIdentity) {
+            model.skipPanel.perform = { [weak model] action in model?.performSkipAction(action) ?? false }
+            await model.skipPanel.run(identity: skipIdentity)
+        }
         .onChange(of: skipPage, initial: true) { if let page = skipPage { model.skipPanel.show(page) } }
     }
 

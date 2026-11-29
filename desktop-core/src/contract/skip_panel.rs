@@ -53,4 +53,41 @@ pub struct SkipAnswer {
     pub message: String,
     /// Up to three follow-up questions Skip suggests.
     pub suggestions: Vec<String>,
+    /// Up to three things Skip does in the app, each one the core checked.
+    pub actions: Vec<SkipAppAction>,
+}
+
+/// Something Skip can do in the app: navigation only, nothing that changes
+/// data or sends anything.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+#[serde(rename_all = "snake_case")]
+#[schemars(extend("x-fallback" = "open_sessions"))]
+pub enum SkipAppActionKind {
+    /// The sessions list.
+    OpenSessions,
+    /// One session's transcript (`session_id`).
+    OpenSession,
+    /// The sessions list searched for `query`.
+    SearchSessions,
+    /// A Settings pane (`pane`).
+    OpenSettings,
+    /// The open session's details beside it (`show`).
+    SessionDetails,
+    /// The Skip panel collapsed, expanded or filling the window (`layout`).
+    Panel,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct SkipAppAction {
+    pub kind: SkipAppActionKind,
+    /// What the button says: Skip's words, else the app's.
+    pub label: Option<String>,
+    pub session_id: Option<String>,
+    pub query: Option<String>,
+    /// `general`, `tools`, `opening`, `relay`, `sharing`, `account`,
+    /// `about` or `diagnostics`.
+    pub pane: Option<String>,
+    pub show: Option<bool>,
+    /// `collapsed`, `expanded` or `full_window`.
+    pub layout: Option<String>,
 }

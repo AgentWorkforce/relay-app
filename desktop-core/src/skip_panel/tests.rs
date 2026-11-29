@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::json;
 
 fn page(text: &str) -> SkipPage {
     SkipPage {
@@ -49,6 +50,7 @@ fn a_page_opens_with_its_contents_and_the_summary_request() {
     assert_eq!(role, "user");
     assert!(content.starts_with(PAGE_PREAMBLE));
     assert!(content.contains("Page: Sessions\n---\n- fix-ci · claude · working\n---"));
+    assert!(content.contains(APP_CONTROL));
     assert!(content.ends_with(SUMMARY_REQUEST));
 }
 
@@ -118,4 +120,46 @@ fn suggestions_come_off_the_last_line() {
     let none = answer_of("Just text\nwith SUGGESTIONS: mid-reply\nand more");
     assert_eq!(none.message, "Just text\nwith SUGGESTIONS: mid-reply\nand more");
     assert!(none.suggestions.is_empty());
+}
+
+#[test]
+fn actions_the_app_takes_come_off_the_end_and_others_are_dropped() {
+    let answer = answer_of(concat!(
+        "Opening it.\n",
+        "ACTIONS: [{\"do\":\"open_session\",\"session_id\":\"claude:abc\",\"label\":\"Open fix-ci\"},",
+        "{\"do\":\"delete_session\",\"session_id\":\"x\"},",
+        "{\"do\":\"open_settings\",\"pane\":\"account\"},",
+        "{\"do\":\"open_settings\",\"pane\":\"secrets\"},",
+        "{\"do\":\"panel\",\"layout\":\"full_window\"},",
+        "{\"do\":\"open_sessions\"}]\n",
+        "SUGGESTIONS: Why? | Next?\n"
+    ));
+    assert_eq!(answer.message, "Opening it.");
+    assert_eq!(answer.suggestions, ["Why?", "Next?"]);
+    let kinds: Vec<SkipAppActionKind> = answer.actions.iter().map(|a| a.kind).collect();
+    assert_eq!(
+        kinds,
+        [SkipAppActionKind::OpenSession, SkipAppActionKind::OpenSettings, SkipAppActionKind::Panel]
+    );
+    assert_eq!(answer.actions[0].session_id.as_deref(), Some("claude:abc"));
+    assert_eq!(answer.actions[0].label.as_deref(), Some("Open fix-ci"));
+    assert_eq!(answer.actions[1].pane.as_deref(), Some("account"));
+}
+
+#[test]
+fn an_action_needs_its_values() {
+    for bad in [
+        json!({"do": "open_session"}),
+        json!({"do": "open_session", "session_id": ""}),
+        json!({"do": "search_sessions", "query": "a\nb"}),
+        json!({"do": "session_details", "show": "yes"}),
+        json!({"do": "panel", "layout": "huge"}),
+        json!({"do": "sign_out"}),
+        json!("open_sessions"),
+    ] {
+        assert_eq!(action_of(&bad), None, "{bad}");
+    }
+    assert!(action_of(&json!({"do": "search_sessions", "query": "inbox"})).is_some());
+    assert!(answer_of("Text\nACTIONS: not json").actions.is_empty());
+    assert_eq!(answer_of("Text\nACTIONS: not json").message, "Text");
 }

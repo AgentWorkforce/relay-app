@@ -1570,6 +1570,35 @@ final class AppModel {
     /// How often the uploader is read without an event, in nanoseconds.
     static let uploaderSafetyNet: UInt64 = 60_000_000_000
 
+    /// Runs one of Skip's app actions (`skip_panel.ask`'s checked list):
+    /// navigation only. False when there is nothing to open.
+    func performSkipAction(_ action: SkipAppAction) -> Bool {
+        switch action.kind {
+        case .openSessions:
+            showLocalSessions()
+        case .openSession:
+            guard let id = action.sessionId,
+                  let row = sessionResults.sourceRows.first(where: {
+                      $0.id == id || $0.sessionID == id || "\($0.source):\($0.sessionID)" == id
+                  }) else { return false }
+            page = .sessions
+            selectedLocalSession = row
+        case .searchSessions:
+            guard let query = action.query else { return false }
+            showLocalSessions(search: query)
+        case .openSettings:
+            guard let pane = action.pane.flatMap(SettingsPane.init(rawValue:)) else { return false }
+            page = .settings(pane)
+        case .sessionDetails:
+            guard selectedLocalSession != nil, let show = action.show else { return false }
+            showsSessionDetails = show
+        case .panel:
+            guard let layout = action.layout.flatMap(SkipPanelLayout.init(rawValue:)) else { return false }
+            skipPanel.layout = layout
+        }
+        return true
+    }
+
     func showLocalSessions(search: String? = nil) {
         if let search { sessionSearch = search }
         selectedLocalSession = nil

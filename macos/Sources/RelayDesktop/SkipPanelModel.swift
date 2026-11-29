@@ -30,6 +30,30 @@ enum SkipPanelCopy {
     static let you = "You"
     static let skip = "Skip"
     static let suggestionsTitle = "Ask next"
+    static let actionsTitle = "Skip can open"
+    static let notFound = "Skip could not find that session here."
+
+    /// What a button for `action` says, when Skip gave no words.
+    static func label(_ action: SkipAppAction) -> String {
+        if let label = action.label, !label.isEmpty { return label }
+        switch action.kind {
+        case .openSessions: return "Open sessions"
+        case .openSession: return "Open the session"
+        case .searchSessions: return "Search sessions for “\(action.query ?? "")”"
+        case .openSettings:
+            return "Open Settings › \(action.pane.flatMap(SettingsPane.init(rawValue:))?.title ?? "")"
+        case .sessionDetails: return action.show == false ? "Hide session details" : "Show session details"
+        case .panel:
+            switch action.layout {
+            case "collapsed": return "Collapse Skip"
+            case "full_window": return "Fill the window with Skip"
+            default: return "Show Skip beside the page"
+            }
+        }
+    }
+
+    /// The line left in the conversation after Skip did `action`.
+    static func done(_ action: SkipAppAction) -> String { "Skip: \(label(action))" }
 
     static let about = "About Skip"
     static let aboutTitle = "Skip is your workspace's engineering manager"
@@ -73,6 +97,10 @@ struct SkipPageThread {
     var summarizedAt: Date?
     var turns: [SkipTurn] = []
     var suggestions: [String] = []
+    /// What Skip offers to open, from a summary: the person clicks.
+    var actions: [SkipAppAction] = []
+    /// What Skip did in the app, under its answers.
+    var done: [String] = []
     var asking = false
     var error: String?
 }
@@ -112,6 +140,8 @@ final class SkipPanelModel {
     /// Whose pages these are; a change forgets every conversation.
     @ObservationIgnored private var identity = ""
     @ObservationIgnored private var summaryTask: Task<Void, Never>?
+    /// Runs one of Skip's app actions; false when it could not.
+    @ObservationIgnored var perform: (SkipAppAction) -> Bool = { _ in false }
 
     init(client: CoreClient, defaults: UserDefaults = .standard) {
         self.client = client
@@ -189,9 +219,10 @@ final class SkipPanelModel {
             let answer = try await client.skipPanelAsk(SkipAskParams(page: SkipPage(text: page.text, title: page.title)))
             guard identity == self.identity else { return }
             // A new summary starts the page's conversation over.
+            // A summary only offers to go somewhere: nothing moves unasked.
             threads[page.key] = SkipPageThread(
                 text: page.text, summary: answer.message, summarizedAt: Date(),
-                suggestions: answer.suggestions
+                suggestions: answer.suggestions, actions: answer.actions
             )
         } catch {
             guard identity == self.identity else { return }
@@ -220,7 +251,11 @@ final class SkipPanelModel {
             guard identity == self.identity else { return }
             threads[page.key]?.turns.append(SkipTurn(content: answer.message, role: "assistant"))
             threads[page.key]?.suggestions = answer.suggestions
+            threads[page.key]?.actions = []
             threads[page.key]?.asking = false
+            // The person asked: Skip's actions run now, in order, and each
+            // is noted on the page it was asked from.
+            for action in answer.actions { run(action, from: page.key) }
         } catch {
             guard identity == self.identity else { return }
             threads[page.key]?.turns.removeLast()
@@ -228,6 +263,15 @@ final class SkipPanelModel {
             threads[page.key]?.error = error.localizedDescription
             if question == nil, draft.isEmpty { draft = text }
         }
+    }
+
+    /// Runs one of Skip's actions, from a button or an answer.
+    func run(_ action: SkipAppAction, from key: String? = nil) {
+        let key = key ?? page?.key
+        let ran = perform(action)
+        guard let key else { return }
+        threads[key]?.done.append(ran ? SkipPanelCopy.done(action) : SkipPanelCopy.notFound)
+        if ran { threads[key]?.actions.removeAll { $0 == action } }
     }
 
     func setEnabled(_ enabled: Bool) async {
@@ -259,14 +303,14 @@ enum SkipPageDescriber {
             if !row.project.isEmpty { facts.append("project \(row.project)") }
             if let relay = row.relay { facts.append(relay.live ? "running, on the relay" : "not running") }
             if let updated = row.updatedAt { facts.append("updated \(relative(updated, now: now))") }
-            lines.append("- \(clip(row.title)) (\(facts.joined(separator: ", ")))")
+            lines.append("- \(clip(row.title)) (\(facts.joined(separator: ", "))) [id: \(row.id)]")
         }
         if rows.count > sessionRows { lines.append("…and \(rows.count - sessionRows) more.") }
         return SkipPageSnapshot(key: "sessions|\(query)", title: "Sessions", text: lines.joined(separator: "\n"))
     }
 
     static func session(_ row: LocalSessionRow, entries: [LocalTranscriptEntry]) -> SkipPageSnapshot {
-        var lines = ["Session: \(clip(row.title))", "Harness: \(row.source)"]
+        var lines = ["Session: \(clip(row.title)) [id: \(row.id)]", "Harness: \(row.source)"]
         if !row.project.isEmpty { lines.append("Project: \(row.project)") }
         if let relay = row.relay { lines.append(relay.live ? "Status: running, on the relay" : "Status: not running") }
         let shown = entries.filter { ["text", "tool_use"].contains($0.kind) && !$0.text.isEmpty }

@@ -49,7 +49,21 @@ pub const PAGE_PREAMBLE: &str = "I'm looking at this page in the Agent Relay des
 pub const SUMMARY_REQUEST: &str = "Summarize what's on this page in a few short bullet points. Point out anything that needs my attention or looks stuck, and say what you could help me with next. On the last line, write SUGGESTIONS: followed by up to three short follow-up questions I might ask you, separated by \" | \".";
 
 /// Added to each question so the reply keeps offering next steps.
-pub const QUESTION_SUFFIX: &str = "(Answer about this page. If it helps, end with a SUGGESTIONS: line as before.)";
+pub const QUESTION_SUFFIX: &str = "(Answer about this page. If it helps, end with ACTIONS: and SUGGESTIONS: lines as before.)";
+
+/// What Skip is told it can do in the app. The core takes only these
+/// (`action_of`); the app runs them.
+pub const APP_CONTROL: &str = "You can also operate this app for me. When I ask you to go somewhere or show me something, or when it would clearly help, add a line before SUGGESTIONS: that starts with ACTIONS: followed by a JSON array of at most three of these, nothing else: {\"do\":\"open_sessions\"}, {\"do\":\"open_session\",\"session_id\":\"<an id from the page>\"}, {\"do\":\"search_sessions\",\"query\":\"<words>\"}, {\"do\":\"open_settings\",\"pane\":\"general|tools|opening|relay|sharing|account|about|diagnostics\"}, {\"do\":\"session_details\",\"show\":true}, {\"do\":\"panel\",\"layout\":\"collapsed|expanded|full_window\"}. Each may have a short \"label\" saying what it opens.";
+
+pub const ACTIONS: usize = 3;
+const ACTIONS_PREFIX: &str = "ACTIONS:";
+const LABEL_CHARS: usize = 80;
+const QUERY_CHARS: usize = 200;
+const ID_CHARS: usize = 300;
+const PANES: [&str; 8] = [
+    "general", "tools", "opening", "relay", "sharing", "account", "about", "diagnostics",
+];
+const LAYOUTS: [&str; 3] = ["collapsed", "expanded", "full_window"];
 
 #[derive(Default, Serialize, Deserialize)]
 struct Setting {
@@ -128,7 +142,7 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
         return Err(RpcError::invalid_params("There is nothing on this page to ask about."));
     }
     let opening = format!(
-        "{PAGE_PREAMBLE}\n\nPage: {title}\n---\n{text}\n---\n\n{SUMMARY_REQUEST}"
+        "{PAGE_PREAMBLE}\n\nPage: {title}\n---\n{text}\n---\n\n{APP_CONTROL}\n\n{SUMMARY_REQUEST}"
     );
     let mut turns = vec![("user".to_string(), opening)];
     let Some(question) = params.question.as_deref().map(str::trim) else {
@@ -160,39 +174,99 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
     Ok(turns)
 }
 
-/// A reply without its `SUGGESTIONS:` line, and the suggestions in it.
+/// A reply without its trailing `ACTIONS:` and `SUGGESTIONS:` lines, and
+/// what they listed: suggestions as questions, actions only those the app
+/// takes, each checked.
 pub fn answer_of(reply: &str) -> SkipAnswer {
     let mut lines: Vec<&str> = reply.trim_end().lines().collect();
     let mut suggestions = Vec::new();
-    if let Some(index) = lines
-        .iter()
-        .rposition(|line| strip_marker(line).is_some())
-        .filter(|&index| lines[index + 1..].iter().all(|l| l.trim().is_empty()))
-    {
-        let listed = strip_marker(lines[index]).unwrap_or_default();
-        suggestions = listed
-            .split('|')
-            .map(|s| s.trim().trim_matches('"').trim())
-            .filter(|s| !s.is_empty())
-            .map(|s| prefix(s, SUGGESTION_CHARS))
-            .take(SUGGESTIONS)
-            .collect();
-        lines.truncate(index);
+    let mut actions = Vec::new();
+    while let Some(last) = lines.last() {
+        if last.trim().is_empty() {
+            lines.pop();
+        } else if let Some(listed) = after_marker(last, SUGGESTIONS_PREFIX) {
+            suggestions = listed
+                .split('|')
+                .map(|s| s.trim().trim_matches('"').trim())
+                .filter(|s| !s.is_empty())
+                .map(|s| prefix(s, SUGGESTION_CHARS))
+                .take(SUGGESTIONS)
+                .collect();
+            lines.pop();
+        } else if let Some(listed) = after_marker(last, ACTIONS_PREFIX) {
+            actions = serde_json::from_str::<Vec<Value>>(listed.trim_matches('`'))
+                .unwrap_or_default()
+                .iter()
+                .filter_map(action_of)
+                .take(ACTIONS)
+                .collect();
+            lines.pop();
+        } else {
+            break;
+        }
     }
     SkipAnswer {
         message: lines.join("\n").trim_end().to_string(),
         suggestions,
+        actions,
     }
 }
 
-/// The text after a `SUGGESTIONS:` marker, which Skip may wrap in Markdown.
-fn strip_marker(line: &str) -> Option<&str> {
+/// One action Skip listed, when it is one the app takes with values it can.
+pub fn action_of(value: &Value) -> Option<SkipAppAction> {
+    let text = |key: &str, most: usize| {
+        value[key]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.chars().count() <= most && !s.chars().any(char::is_control))
+            .map(str::to_string)
+    };
+    let label = text("label", LABEL_CHARS);
+    let mut action = SkipAppAction {
+        kind: SkipAppActionKind::OpenSessions,
+        label,
+        session_id: None,
+        query: None,
+        pane: None,
+        show: None,
+        layout: None,
+    };
+    match value["do"].as_str()? {
+        "open_sessions" => {}
+        "open_session" => {
+            action.kind = SkipAppActionKind::OpenSession;
+            action.session_id = Some(text("session_id", ID_CHARS)?);
+        }
+        "search_sessions" => {
+            action.kind = SkipAppActionKind::SearchSessions;
+            action.query = Some(text("query", QUERY_CHARS)?);
+        }
+        "open_settings" => {
+            action.kind = SkipAppActionKind::OpenSettings;
+            action.pane = Some(text("pane", 20).filter(|p| PANES.contains(&p.as_str()))?);
+        }
+        "session_details" => {
+            action.kind = SkipAppActionKind::SessionDetails;
+            action.show = Some(value["show"].as_bool()?);
+        }
+        "panel" => {
+            action.kind = SkipAppActionKind::Panel;
+            action.layout = Some(text("layout", 20).filter(|l| LAYOUTS.contains(&l.as_str()))?);
+        }
+        _ => return None,
+    }
+    Some(action)
+}
+
+/// The text after `marker` at the start of `line`, which Skip may wrap in
+/// Markdown.
+fn after_marker<'a>(line: &'a str, marker: &str) -> Option<&'a str> {
     let line = line.trim().trim_start_matches(['*', '_', '-', ' ']);
-    let head = line.get(..SUGGESTIONS_PREFIX.len())?;
-    if !head.eq_ignore_ascii_case(SUGGESTIONS_PREFIX) {
+    let head = line.get(..marker.len())?;
+    if !head.eq_ignore_ascii_case(marker) {
         return None;
     }
-    Some(line[SUGGESTIONS_PREFIX.len()..].trim_start_matches(['*', '_', ' ']).trim())
+    Some(line[marker.len()..].trim_start_matches(['*', '_', ' ']).trim())
 }
 
 fn prefix(text: &str, chars: usize) -> String {
