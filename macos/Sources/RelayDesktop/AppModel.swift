@@ -483,7 +483,7 @@ final class AppModel {
 
     let client: CoreClient
     let tools: ToolsModel
-    /// The person's General conversation with Skip (`skip_panel.*`).
+    /// Skip on the page shown (`skip_panel.*`).
     let skipPanel: SkipPanelModel
     private let service: CoreService
     private let loginItem: any LoginItemManaging
@@ -1588,7 +1588,7 @@ final class AppModel {
             showLocalSessions(search: query)
         case .openSettings:
             guard let pane = action.pane.flatMap(SettingsPane.init(rawValue:)) else { return false }
-            page = .settings(pane)
+            page = .settings(pane.destination)
         case .sessionDetails:
             guard selectedLocalSession != nil, let show = action.show else { return false }
             showsSessionDetails = show

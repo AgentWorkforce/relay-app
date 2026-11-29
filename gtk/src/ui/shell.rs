@@ -234,6 +234,7 @@ impl App {
         }
         self.render_chrome();
         self.render_page();
+        self.skip_page_changed();
         self.refresh_page();
     }
 
@@ -277,6 +278,7 @@ impl App {
         self.render_topbar();
         self.render_status_bar();
         self.render_account_button(&shell);
+        self.render_skip_panel();
     }
 
     pub fn render_topbar(&self) {

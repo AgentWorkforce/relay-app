@@ -183,7 +183,6 @@ pub struct Account {
     pub identity_sync: Arc<crate::desktop_identity::DesktopIdentitySync>,
     /// Contractor access, made on first use.
     contractors: OnceLock<Arc<crate::contractor_access::ContractorAccess>>,
-    skip_panel: OnceLock<Arc<crate::skip_panel::SkipPanel>>,
     /// Turn-end coordination advisories, where this build hands them out.
     pub(crate) coordination_advisories:
         OnceLock<Arc<crate::coordination_advisories::Advisories>>,
@@ -272,7 +271,6 @@ impl Account {
             disconnecting: tokio::sync::Mutex::new(()),
             identity_sync: Default::default(),
             contractors: OnceLock::new(),
-            skip_panel: OnceLock::new(),
             coordination_advisories: OnceLock::new(),
             telemetry: None,
             upload_observations: Mutex::default(),
@@ -1368,13 +1366,6 @@ impl Account {
     ) -> Arc<crate::contractor_access::ContractorAccess> {
         self.contractors
             .get_or_init(|| crate::contractor_access::for_core(core))
-            .clone()
-    }
-
-    /// This account's Skip panel.
-    pub(crate) fn skip_panel(&self, core: &Arc<Core>) -> Arc<crate::skip_panel::SkipPanel> {
-        self.skip_panel
-            .get_or_init(|| Arc::new(crate::skip_panel::for_core(core)))
             .clone()
     }
 

@@ -251,3 +251,91 @@ fn a_task_card_line_is_not_shown() {
     assert_eq!(skip_visible_text("Hi\nSKIP_APP_TASK {}\n\n"), "Hi");
     assert_eq!(skip_visible_text("Hi\nthere"), "Hi\nthere");
 }
+
+fn panel(identity: &str) -> SkipPanelData {
+    let mut panel = SkipPanelData {
+        state: Some(agent_relay_desktop_core::contract::skip_panel::SkipPanelState {
+            enabled: true,
+            enabled_by_environment: false,
+        }),
+        page: Some(SkipPageSnapshot {
+            key: "sessions|".into(),
+            title: "Sessions".into(),
+            text: "rows".into(),
+        }),
+        ..SkipPanelData::default()
+    };
+    panel.follow(identity);
+    panel
+}
+
+fn answer(message: &str) -> Result<agent_relay_desktop_core::contract::skip_panel::SkipAnswer, String> {
+    Ok(agent_relay_desktop_core::contract::skip_panel::SkipAnswer {
+        message: message.into(),
+        suggestions: vec![],
+        actions: vec![],
+    })
+}
+
+#[test]
+fn summarizing_again_keeps_the_pages_questions_and_answers() {
+    let mut panel = panel("me");
+    let asked = panel.begin_summary().unwrap();
+    assert!(panel.begin_summary().is_none(), "one ask at a time");
+    panel.summary_answered("me", &asked, answer("First"), NOW);
+    let asked = panel.begin_question("Why?").unwrap();
+    assert_eq!(asked.turns.len(), 1);
+    assert_eq!(asked.turns[0].content, "First");
+    panel.question_answered("me", &asked, answer("Because."));
+
+    let asked = panel.begin_summary().unwrap();
+    panel.summary_answered("me", &asked, answer("Second"), NOW + 1);
+    let thread = panel.thread().unwrap();
+    assert_eq!(thread.summary.as_deref(), Some("Second"));
+    assert_eq!(thread.summarized_at_ms, Some(NOW + 1));
+    let turns: Vec<&str> = thread.turns.iter().map(|turn| turn.content.as_str()).collect();
+    assert_eq!(turns, ["Why?", "Because."]);
+    assert!(!thread.asking);
+}
+
+#[test]
+fn another_identity_forgets_every_page_and_drops_answers_asked_before() {
+    let mut panel = panel("me");
+    let summary = panel.begin_summary().unwrap();
+    panel.summary_answered("me", &summary, answer("Mine"), NOW);
+    let question = panel.begin_question("Why?").unwrap();
+    assert!(!panel.follow("me"), "the same person keeps it");
+    assert!(panel.follow("someone-else"));
+    assert!(panel.thread().is_none());
+    assert!(panel.question_answered("me", &question, answer("Mine too")).is_empty());
+    panel.summary_answered("me", &summary, answer("Mine"), NOW);
+    assert!(panel.thread().is_none(), "nothing of the last person's lands");
+    assert!(panel.begin_summary().is_some(), "the page is read again");
+}
+
+#[test]
+fn a_failed_question_is_taken_back_and_actions_are_noted() {
+    let mut panel = panel("me");
+    let asked = panel.begin_question("Why?").unwrap();
+    assert!(asked.turns.is_empty());
+    panel.question_answered("me", &asked, Err("HTTP 503".into()));
+    let thread = panel.thread().unwrap();
+    assert!(thread.turns.is_empty());
+    assert_eq!(thread.error.as_deref(), Some("HTTP 503"));
+    let action = SkipAppAction {
+        kind: SkipAppActionKind::OpenSessions,
+        label: None,
+        session_id: None,
+        query: None,
+        pane: None,
+        show: None,
+        layout: None,
+    };
+    panel.threads.get_mut("sessions|").unwrap().actions.push(action.clone());
+    panel.note_action("sessions|", &action, None);
+    assert_eq!(panel.thread().unwrap().done, [SKIP_NOT_FOUND]);
+    assert_eq!(panel.thread().unwrap().actions.len(), 1, "offered until it runs");
+    panel.note_action("sessions|", &action, Some(skip_action_done("Open sessions")));
+    assert_eq!(panel.thread().unwrap().done[1], "Skip: Open sessions");
+    assert!(panel.thread().unwrap().actions.is_empty());
+}

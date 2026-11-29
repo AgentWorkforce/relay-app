@@ -153,9 +153,8 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
             "A question about this page is 1 to 2,000 characters.",
         ));
     }
-    let earlier = &params.turns[params.turns.len().saturating_sub(TURNS)..];
     let mut expected = "assistant";
-    for turn in earlier {
+    for turn in window(&params.turns) {
         // The conversation alternates; a turn out of step (or with a role
         // Skip does not take) is left out rather than sent as the person's.
         let role = turn.role.as_str();
@@ -172,6 +171,21 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
     }
     turns.push(("user".into(), format!("{question}\n\n{QUESTION_SUFFIX}")));
     Ok(turns)
+}
+
+/// The earlier turns sent: the page's summary when it opens them, then the
+/// latest whole exchanges, `TURNS` in all, so a long conversation keeps
+/// what the questions build on.
+fn window(turns: &[SkipTurn]) -> impl Iterator<Item = &SkipTurn> {
+    let (summary, rest) = match turns.split_first() {
+        Some((first, rest)) if first.role == "assistant" => (Some(first), rest),
+        _ => (None, turns),
+    };
+    let mut start = rest.len().saturating_sub(TURNS - usize::from(summary.is_some()));
+    if rest.get(start).is_some_and(|turn| turn.role != "user") {
+        start += 1;
+    }
+    summary.into_iter().chain(&rest[start..])
 }
 
 /// A reply without its trailing `ACTIONS:` and `SUGGESTIONS:` lines, and
@@ -289,13 +303,13 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 }
 
 /// The panel for `core`, as its account keeps it.
-pub fn for_core(core: &Arc<Core>) -> SkipPanel {
+pub(crate) fn for_core(core: &Arc<Core>) -> SkipPanel {
     let config = core.config();
     SkipPanel::new(&config.app_data_dir, config.env.get(ENVIRONMENT_KEY).cloned())
 }
 
 /// Answers `method`, or `None` when this module has no such method.
-pub async fn call(
+pub(crate) async fn call(
     core: &Arc<Core>,
     panel: &SkipPanel,
     method_name: &str,

@@ -908,7 +908,6 @@ impl App {
         *self.inner.shell.borrow_mut() = Some(shell);
         self.render_chrome();
         self.render_page();
-        self.render_skip_panel();
     }
 
     /// Draws the page shown.
@@ -930,7 +929,6 @@ impl App {
             Page::Messages => self.render_messages(),
             Page::Settings(_) => self.render_settings(),
         }
-        self.skip_page_changed();
     }
 
     pub fn refresh_page(&self) {
@@ -983,7 +981,6 @@ impl App {
             self.refresh_settings_delivery(page);
         }
         self.notification_display_tick(ticks);
-        self.skip_panel_tick(ticks);
     }
 
     // Account.

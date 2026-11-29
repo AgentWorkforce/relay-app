@@ -62,7 +62,7 @@ pub struct SessionsPage {
     /// The `SOURCE:ID` of each row of `list`, in order.
     pub(in crate::ui) keys: RefCell<Vec<String>>,
     /// What each row of `list` was drawn from.
-    drawn: RefCell<Vec<DrawnRow>>,
+    pub(in crate::ui) drawn: RefCell<Vec<DrawnRow>>,
     /// Each row's last active time, with the moment it reads from: kept
     /// current on every redraw.
     active: RefCell<Vec<(gtk::Label, Option<i64>)>>,
@@ -324,15 +324,6 @@ impl SessionsPage {
         }
     }
 
-    /// The sessions the list shows, for Skip's panel.
-    pub(in crate::ui) fn shown_rows(&self) -> Vec<LocalSessionRow> {
-        self.drawn
-            .borrow()
-            .iter()
-            .map(|row| row.session.clone())
-            .collect()
-    }
-
     /// The rows shown, by `SOURCE:ID`.
     pub fn row_keys(&self) -> Vec<String> {
         self.keys
@@ -352,9 +343,9 @@ impl SessionsPage {
 
 /// What one row of the list is drawn from.
 #[derive(Clone, PartialEq)]
-struct DrawnRow {
+pub(in crate::ui) struct DrawnRow {
     activity: &'static str,
-    session: LocalSessionRow,
+    pub(in crate::ui) session: LocalSessionRow,
     state: Option<SessionUploadState>,
     presence: Option<Presence>,
     relay_error: Option<String>,

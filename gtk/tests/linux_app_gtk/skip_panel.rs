@@ -5,8 +5,10 @@
 
 use super::*;
 use agent_relay_app::models::{
-    SkipPanelLayout, SKIP_NO_PAGE, SKIP_SETTING_TITLE, SKIP_TITLE,
+    SkipPanelLayout, SKIP_NOT_FOUND, SKIP_NO_PAGE, SKIP_SETTING_TITLE, SKIP_TITLE,
 };
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 const SUMMARY: &str = "Two sessions; fix-ci looks stuck.";
 const ANSWER: &str = "Searching for fix-ci.";
@@ -34,6 +36,9 @@ fn answers(core: &FakeCore) {
             Ok(if params["question"].is_null() {
                 json!({"message": SUMMARY, "suggestions": ["Why is fix-ci stuck?"],
                     "actions": [action("open_settings", json!({"pane": "relay"}))]})
+            } else if params["question"] == "Open ghost" {
+                json!({"message": "Opening it.", "suggestions": [],
+                    "actions": [action("open_session", json!({"session_id": "ghost"}))]})
             } else {
                 json!({"message": ANSWER, "suggestions": [],
                     "actions": [action("search_sessions", json!({"query": "fix-ci"}))]})
@@ -106,7 +111,8 @@ fn the_skip_panel_summarizes_answers_and_navigates(runtime: &tokio::runtime::Run
         "Settings › Messages"
     );
 
-    // A question's actions run at once and are noted.
+    // A question's actions run at once and are noted on the page asked
+    // from.
     case.pump(|case| case.app.with_state(|state| !state.skip.asking()));
     let entry = case.app.shell().unwrap().skip.entry.clone();
     entry.set_text("Find fix-ci");
@@ -118,6 +124,19 @@ fn the_skip_panel_summarizes_answers_and_navigates(runtime: &tokio::runtime::Run
     assert_eq!(question["turns"][0]["role"], "assistant");
     assert!(case.app.with_state(|state| state.session_search == "fix-ci"));
     assert!(entry.text().is_empty());
+    let done = case.app.with_state(|state| state.skip.threads["settings|relay"].done.clone());
+    assert_eq!(done, ["Skip: Search sessions for “fix-ci”"]);
+
+    // Skip reads where it went at once; a session it names that is not here
+    // is said so, under the answer.
+    let page_key = |case: &Case| case.app.with_state(|state| state.skip.page.clone().map(|page| page.key));
+    assert_eq!(page_key(&case).as_deref(), Some("sessions|fix-ci"));
+    case.pump(|case| case.app.with_state(|state| state.skip.thread().is_some_and(|t| t.summary.is_some())));
+    entry.set_text("Open ghost");
+    entry.emit_activate();
+    case.pump(|case| says(case, SKIP_NOT_FOUND));
+    assert!(says(&case, "Opening it."));
+    assert_eq!(case.app.page(), Page::Sessions);
 
     // Collapsed, it is a rail that opens it again, and stays collapsed.
     case.app.set_skip_layout(SkipPanelLayout::Collapsed);
@@ -131,6 +150,52 @@ fn the_skip_panel_summarizes_answers_and_navigates(runtime: &tokio::runtime::Run
     assert!(!panel_labels(&case).contains(&SKIP_NO_PAGE.to_string()));
 }
 
+/// Another person or workspace never sees the last one's pages, nor an
+/// answer the last one asked for, and the page is read again for them.
+fn the_skip_panel_starts_over_for_another_workspace(runtime: &tokio::runtime::Runtime) {
+    let summaries = Arc::new(AtomicUsize::new(0));
+    let release = Arc::new(tokio::sync::Notify::new());
+    let case = Case::with(runtime, |core| {
+        on(core, true);
+        let (summaries, release) = (summaries.clone(), release.clone());
+        core.answer(
+            "skip_panel.ask",
+            Answer::with(move |params: Value| {
+                let (summaries, release) = (summaries.clone(), release.clone());
+                async move {
+                    if params["question"].is_null() {
+                        let n = summaries.fetch_add(1, Ordering::SeqCst) + 1;
+                        return Ok(json!({"message": format!("Summary {n}"), "suggestions": [], "actions": []}));
+                    }
+                    release.notified().await;
+                    Ok(json!({"message": "The last workspace's answer.", "suggestions": [], "actions": []}))
+                }
+            }),
+        );
+    });
+    case.sign_in();
+    case.pump(|case| says(case, "Summary 1"));
+    let entry = case.app.shell().unwrap().skip.entry.clone();
+    entry.set_text("Who is stuck?");
+    entry.emit_activate();
+    case.pump(|case| case.app.with_state(|state| state.skip.asking()));
+
+    let mut next = workspace_snapshot();
+    next["account"]["workspace_id"] = json!("another-workspace");
+    case.set_state(next);
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.account().workspace_id.as_deref() == Some("another-workspace"))
+    });
+    assert!(!says(&case, "Summary 1"), "the last workspace's summary is gone at once");
+    assert!(!says(&case, "Who is stuck?"));
+    case.pump(|case| says(case, "Summary 2"));
+    release.notify_one();
+    case.settle();
+    assert!(!says(&case, "The last workspace's answer."));
+    assert!(case.app.with_state(|state| state.skip.thread().is_some_and(|t| t.turns.is_empty())));
+}
+
 pub const TESTS: &[(&str, Test)] = &[
     (
         "the_skip_panel_is_hidden_until_turned_on",
@@ -139,5 +204,9 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "the_skip_panel_summarizes_answers_and_navigates",
         the_skip_panel_summarizes_answers_and_navigates,
+    ),
+    (
+        "the_skip_panel_starts_over_for_another_workspace",
+        the_skip_panel_starts_over_for_another_workspace,
     ),
 ];

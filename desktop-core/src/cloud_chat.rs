@@ -755,38 +755,6 @@ fn with_state<T>(conversation: &Path, body: impl FnOnce(&mut AccountState) -> T)
     body(states.entry(conversation.to_path_buf()).or_default())
 }
 
-/// One question to Skip with `turns` (`(role, content)`, oldest first) as
-/// the whole conversation, with the same briefing about this computer that
-/// `chat.send` gives. Nothing is saved, and the saved conversation is
-/// neither read nor changed: the Skip panel's page questions use it.
-pub async fn ask_once(core: &Arc<Core>, turns: Vec<(String, String)>) -> Result<ChatReply, RpcError> {
-    let chat = chat(core)?;
-    detached(async move {
-        let messages: Vec<ChatTurn> = turns
-            .into_iter()
-            .map(|(role, content)| ChatTurn::new(&role, content))
-            .collect();
-        let sessions = chat.sessions().await;
-        let agents = chat
-            .core
-            .store
-            .read(|store| agent_context(&sessions, &store.registrations, store.cloud.as_ref()));
-        let projects = load::<SavedProjects>(&chat.projects)
-            .map(|saved| project_context(&saved.report, &agents))
-            .unwrap_or_default();
-        let body = chat_body(&chat.timezone(), &messages, &agents, &projects);
-        let answer = chat
-            .core
-            .plugins
-            .cloud
-            .request("POST", chat.path("chat"), Some(body))
-            .await
-            .map_err(cloud_error)?;
-        serde_json::from_value(answer).map_err(|_| unreadable())
-    })
-    .await
-}
-
 // ---------------------------------------------------------------------------
 // The bridge.
 
@@ -934,21 +902,7 @@ impl Chat {
         })?;
         let user = ChatTurn::new("user", text);
         messages.push(user.clone());
-        let sessions = self.sessions().await;
-        let agents = self
-            .core
-            .store
-            .read(|store| agent_context(&sessions, &store.registrations, store.cloud.as_ref()));
-        let projects = load::<SavedProjects>(&self.projects)
-            .map(|saved| project_context(&saved.report, &agents))
-            .unwrap_or_default();
-        let body = chat_body(&self.timezone(), &messages, &agents, &projects);
-        let answer = self
-            .core
-            .plugins
-            .cloud
-            .request("POST", self.path("chat"), Some(body))
-            .await;
+        let answer = self.post(&messages).await;
         let answered = with_state(&self.conversation, |state| -> Result<bool, RpcError> {
             // A sign-out since started this conversation over; its own
             // question, if any, is still out.
@@ -1542,6 +1496,8 @@ pub async fn call(core: &Arc<Core>, method: &str, raw: Value) -> Option<Result<V
 }
 
 mod history_page;
+mod page_question;
+pub(crate) use page_question::ask_once;
 pub use history_page::HistoryEventsPage;
 
 #[cfg(test)]

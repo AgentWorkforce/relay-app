@@ -12,7 +12,7 @@ enum SkipPanelLayout: String, CaseIterable {
 enum SkipPanelCopy {
     static let title = "Skip"
     static let settingTitle = "Skip panel (preview)"
-    static let settingDetail = "Skip summarizes the page you're on and answers questions about it."
+    static let settingDetail = "Skip summarizes the page you're on and answers questions about it. What the page shows, including a session's latest transcript lines and tool calls, goes to Agent Relay Cloud, even for sessions you don't upload."
     static let settingKey = "skip_panel"
     static let environmentOn = "Turned on by AGENT_RELAY_SKIP_CHAT."
     static let environmentOff = "Turned off by AGENT_RELAY_SKIP_CHAT."
@@ -158,6 +158,8 @@ final class SkipPanelModel {
             threads = [:]
             draft = ""
             error = nil
+            // The page shown is read again for whoever is signed in now.
+            scheduleSummary()
         }
         while !Task.isCancelled {
             if let loaded = try? await client.skipPanelState(), identity == self.identity {
@@ -213,12 +215,16 @@ final class SkipPanelModel {
         do {
             let answer = try await client.skipPanelAsk(SkipAskParams(page: SkipPage(text: page.text, title: page.title)))
             guard identity == self.identity else { return }
-            // A new summary starts the page's conversation over.
+            // A new summary keeps the page's questions and answers below it.
             // A summary only offers to go somewhere: nothing moves unasked.
-            threads[page.key] = SkipPageThread(
-                text: page.text, summary: answer.message, summarizedAt: Date(),
-                suggestions: answer.suggestions, actions: answer.actions
-            )
+            var updated = threads[page.key] ?? SkipPageThread(text: page.text)
+            updated.text = page.text
+            updated.summary = answer.message
+            updated.summarizedAt = Date()
+            updated.suggestions = answer.suggestions
+            updated.actions = answer.actions
+            updated.asking = false
+            threads[page.key] = updated
         } catch {
             guard identity == self.identity else { return }
             threads[page.key]?.asking = false

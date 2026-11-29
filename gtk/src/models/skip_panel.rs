@@ -4,16 +4,12 @@
 //! `SkipPageDescriber` (`SkipPanelModel.swift`) match them word for word.
 
 use super::LocalSessionRow;
-use agent_relay_desktop_core::contract::skip_panel::{
-    SkipAppAction, SkipAppActionKind, SkipPanelState, SkipTurn,
-};
+use agent_relay_desktop_core::contract::skip_panel::{SkipAppAction, SkipAppActionKind, SkipTurn};
 use agent_relay_node::relay::contract::transcript::LocalTranscriptEntry;
-use std::collections::HashMap;
 
 pub const SKIP_TITLE: &str = "Skip";
 pub const SKIP_SETTING_TITLE: &str = "Skip panel (preview)";
-pub const SKIP_SETTING_DETAIL: &str =
-    "Skip summarizes the page you're on and answers questions about it.";
+pub const SKIP_SETTING_DETAIL: &str = "Skip summarizes the page you're on and answers questions about it. What the page shows, including a session's latest transcript lines and tool calls, goes to Agent Relay Cloud, even for sessions you don't upload.";
 pub const SKIP_ENVIRONMENT_ON: &str = "Turned on by AGENT_RELAY_SKIP_CHAT.";
 pub const SKIP_ENVIRONMENT_OFF: &str = "Turned off by AGENT_RELAY_SKIP_CHAT.";
 pub const SKIP_COLLAPSE: &str = "Collapse Skip";
@@ -397,44 +393,8 @@ fn relative(at_ms: i64, now_ms: i64) -> String {
     }
 }
 
-/// The panel as the window keeps it: whether it is on, the page shown and
-/// each page's conversation while the app runs. Nothing is saved.
-#[derive(Clone, Debug, Default)]
-pub struct SkipPanelData {
-    /// `None` until `skip_panel.state` answers; a core without the panel
-    /// never answers, and nothing shows.
-    pub state: Option<SkipPanelState>,
-    pub setting_pending: bool,
-    /// The core's sentence for the last failed setting change.
-    pub error: Option<String>,
-    pub page: Option<SkipPageSnapshot>,
-    pub threads: HashMap<String, SkipPageThread>,
-    /// Whose pages these are; a change forgets every conversation.
-    pub identity: String,
-}
-
-impl SkipPanelData {
-    pub fn enabled(&self) -> bool {
-        self.state.as_ref().is_some_and(|state| state.enabled)
-    }
-
-    pub fn thread(&self) -> Option<&SkipPageThread> {
-        self.threads.get(&self.page.as_ref()?.key)
-    }
-
-    pub fn asking(&self) -> bool {
-        self.thread().is_some_and(|thread| thread.asking)
-    }
-
-    /// Starts over for another person, workspace or site.
-    pub fn follow(&mut self, identity: &str) {
-        if self.identity != identity {
-            self.identity = identity.to_string();
-            self.threads.clear();
-            self.error = None;
-        }
-    }
-}
+mod data;
+pub use data::*;
 
 #[cfg(test)]
 mod tests;

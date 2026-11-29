@@ -97,6 +97,35 @@ fn turns_out_of_step_are_left_out_so_roles_alternate() {
 }
 
 #[test]
+fn an_unanswered_question_gets_a_placeholder_answer() {
+    let turns = turns_for(&ask(
+        "rows",
+        vec![turn("assistant", "Summary"), turn("user", "Who is stuck?")],
+        Some("Why?"),
+    ))
+    .unwrap();
+    let roles: Vec<&str> = turns.iter().map(|(r, _)| r.as_str()).collect();
+    assert_eq!(roles, ["user", "assistant", "user", "assistant", "user"]);
+    assert_eq!(turns[2].1, "Who is stuck?");
+    assert_eq!(turns[3].1, "(No answer.)");
+}
+
+#[test]
+fn a_long_conversation_keeps_the_summary_and_whole_exchanges() {
+    let mut earlier = vec![turn("assistant", "Summary")];
+    for n in 1..=7 {
+        earlier.push(turn("user", &format!("q{n}")));
+        earlier.push(turn("assistant", &format!("a{n}")));
+    }
+    let turns = turns_for(&ask("rows", earlier, Some("Next?"))).unwrap();
+    let sent: Vec<&str> = turns[1..turns.len() - 1].iter().map(|(_, c)| c.as_str()).collect();
+    assert_eq!(sent, ["Summary", "q3", "a3", "q4", "a4", "q5", "a5", "q6", "a6", "q7", "a7"]);
+    assert!(sent.len() <= TURNS);
+    let roles: Vec<&str> = turns.iter().map(|(r, _)| r.as_str()).collect();
+    assert!(roles.windows(2).all(|pair| pair[0] != pair[1]), "{roles:?}");
+}
+
+#[test]
 fn bad_asks_are_refused() {
     assert!(turns_for(&SkipAskParams {
         page: SkipPage { title: " ".into(), text: "".into() },

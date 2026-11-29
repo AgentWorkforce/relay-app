@@ -746,6 +746,14 @@ The conversation and project view are kept per account in
 `<app data>/Conversations/<sha256(site/workspace)>.json` and
 `.projects.json` (the macOS app's format); sign-out deletes them.
 
+**Skip panel** — off unless `AGENT_RELAY_SKIP_CHAT` (`1`/`true`, `0`/`false`) or the setting in `<app data>/skip-panel.json` turns it on; macOS, Linux and Windows show it
+
+| Method | Params | Result | Lands in |
+|---|---|---|---|
+| `skip_panel.state` | — | `{"enabled","enabled_by_environment"}` | 2c |
+| `skip_panel.set_enabled` | `{"enabled"}` | As `skip_panel.state`; `store_failed` when the setting could not be saved; the environment, when it says, still decides | 2c |
+| `skip_panel.ask` | `{"page":{"title","text"},"turns":[{"role":"user"\|"assistant","content"}],"question"?}` | `{"message","suggestions":[…],"actions":[{"kind","label","session_id","query","pane","show","layout"}]}`; one Cloud `skip/chat` call as the signed-in person, with `chat.send`'s briefing about this computer: the page (its latest 10,000 characters) and, for a question (1–2,000 characters), the page's summary and latest whole exchanges (12 turns in all); without a question, Skip summarizes the page. Saves nothing and leaves the saved Skip conversation alone. Actions are only the app's navigation, each checked. `refused` while the panel is off | 2c |
+
 **Contractor access** — off unless `RELAY_DESKTOP_CONTRACTOR_ACCESS` or the `contractor_access` setting is on; while off, nothing asks Cloud
 
 | Method | Params | Result | Lands in |
