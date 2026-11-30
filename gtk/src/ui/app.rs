@@ -496,14 +496,7 @@ impl App {
             }
             (landed, first, retire_account_view)
         });
-        // A direct signed-in account switch can leave the view Connected.
-        // Retire its chats and in-flight replies before drawing the new one.
-        if retire_account_view
-            && self.view() == Some(View::Connected)
-            && self.with_state(State::account_connected)
-        {
-            self.retire_connected_account_view();
-        }
+        self.retire_connected_account_view_if_needed(retire_account_view);
         if first {
             self.record(
                 TelemetryOperation::AppLaunch,
