@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **Session uploads can resume after a recent preview build upgraded local history.** On macOS, Linux and Windows, updating Agent Relay now preserves existing sessions, pending uploads and exclusions in the updated history format. Reconnecting still requires an app version at least as new as the build that last managed the workspace.
+- **Preview-upgraded history stores can be opened.** On macOS, Linux and Windows, Agent Relay now opens the updated local history format used by recent preview builds. Reconnecting still requires an app version at least as new as the build that last managed the workspace.
 
 - **Cloud sessions resume promptly after signing in to Claude Code again.** On macOS, after Claude Code's sign-in changes, Agent Relay reads its new Keychain item instead of reusing for up to six minutes what it read before. On macOS, Linux and Windows, an updated Agent Relay checks cloud sessions once as it starts instead of waiting out the previous version's five minutes. On macOS and Windows, *Sign in to Claude Code* is offered right after updating, also when the previous version recorded the problem in its older wording.
 
