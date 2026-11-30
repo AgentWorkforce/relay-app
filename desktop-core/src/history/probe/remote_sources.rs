@@ -2073,14 +2073,16 @@ pub(crate) mod tests {
     #[test]
     fn claude_cloud_sessions_stay_off_until_turned_on() {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let (home, _env) = bare_home();
-        claude_dirs_here(home.path())
-            .set_cloud_sessions(false)
-            .unwrap();
+        let Some(home) = super::super::live::tests::isolated_home(
+            "history::probe::remote_sources::tests::claude_cloud_sessions_stay_off_until_turned_on",
+        ) else {
+            return;
+        };
+        claude_dirs_here(&home).set_cloud_sessions(false).unwrap();
         let keychain = FakeKeychain::holding(Some(&fresh_login()));
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("history.db");
-        let host = host(home.path(), &db, &keychain);
+        let host = host(&home, &db, &keychain);
         assert!(!ready(&host, None)
             .iter()
             .any(|(id, _)| *id == CLAUDE_WEB_CONNECTOR));
@@ -2090,17 +2092,21 @@ pub(crate) mod tests {
     #[test]
     fn a_claude_folder_turned_off_keeps_its_cloud_sessions_off() {
         let _lock = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let (home, _env) = bare_home();
-        let _relay = EnvGuard::remove("AGENT_RELAY_HOME");
-        let env = |key: &str| std::env::var(key).ok();
-        let relay = agent_relay_node::relay::workspace::relay_home(&env, home.path());
+        // The delivery tests read consent from the process home without taking
+        // ENV_LOCK. Keep disabled consent in a child with its own home.
+        let Some(home) = super::super::live::tests::isolated_home(
+            "history::probe::remote_sources::tests::a_claude_folder_turned_off_keeps_its_cloud_sessions_off",
+        ) else {
+            return;
+        };
+        let relay = agent_relay_node::relay::workspace::relay_home(&|_| None, &home);
         std::fs::create_dir_all(&relay).unwrap();
         let mut recorded = agent_relay_node::relay::claude_dirs::Recorded {
             cloud_sessions: true,
             ..Default::default()
         };
         recorded.folders.insert(
-            home.path().join(".claude"),
+            home.join(".claude"),
             agent_relay_node::relay::claude_dirs::FolderChoice { shared: false },
         );
         std::fs::write(
@@ -2111,7 +2117,7 @@ pub(crate) mod tests {
         let keychain = FakeKeychain::holding(Some(&fresh_login()));
         let dir = tempfile::tempdir().unwrap();
         let db = dir.path().join("history.db");
-        let host = host(home.path(), &db, &keychain);
+        let host = host(&home, &db, &keychain);
         let report = enumerate_with(&host, &db, || false).unwrap().unwrap();
         let claude = report_for(&report, CLAUDE_WEB_CONNECTOR).unwrap();
         assert_eq!(claude.state, "unavailable");
