@@ -17,7 +17,6 @@ use agent_relay_node::relay::cloud_session::{self, access_is_fresh, can_refresh,
 use agent_relay_node::relay::store::session_refresh::SessionRefreshLock;
 use agent_relay_node::relay::store::CloudSession;
 use agent_relay_node::relay::workspace::Secret;
-use serde_json::Value;
 use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
@@ -228,13 +227,17 @@ impl Account {
         }
     }
 
-    /// After a Cloud call: a refusal may mean the session is gone, and an
-    /// answer that the session works again.
-    pub(super) fn note_cloud_answer(&self, answer: &Result<Value, CloudError>) {
-        if answer.is_ok() {
-            *lock(&self.refused_refresh) = None;
+    /// A successful response clears a refusal only if the request used the
+    /// same kept session. A request started before rotation may finish later.
+    pub(super) fn note_cloud_success(&self, bearer: &Secret) {
+        let mut refused = lock(&self.refused_refresh);
+        if refused.is_some()
+            && self
+                .load_session()
+                .is_some_and(|kept| &kept.access_token == bearer && kept.refresh_token == *refused)
+        {
+            *refused = None;
         }
-        self.note_credential(answer);
     }
 
     /// After looking for a credential: none may mean the session is gone,

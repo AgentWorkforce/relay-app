@@ -94,14 +94,17 @@ impl CloudAccess for Account {
                         if matches!(retried, Err(CloudError::Rejected)) {
                             self.note_refused(&renewed);
                         }
-                        retried
+                        retried.map(|value| (value, Some(renewed.access_token)))
                     }
-                    other => other,
+                    other => other.map(|value| (value, kept.then_some(bearer))),
                 }
             }
             .await;
-            self.note_cloud_answer(&answer);
-            answer
+            if let Ok((_, Some(bearer))) = &answer {
+                self.note_cloud_success(bearer);
+            }
+            self.note_credential(&answer);
+            answer.map(|(value, _)| value)
         })
     }
 }

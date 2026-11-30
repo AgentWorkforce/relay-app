@@ -1385,6 +1385,57 @@ async fn signing_in_again_after_cloud_refuses_a_renewed_session_asks_the_person(
 }
 
 #[tokio::test]
+async fn a_late_cloud_success_does_not_clear_a_refusal_after_renewal() {
+    const MEMBERS: &str = "/cloud/api/v1/members";
+    const REFRESH: &str = "/cloud/api/v1/auth/token/refresh";
+    let harness = Harness::start_with(|_, setup| {
+        setup.probe.state.lock().unwrap().installs = vec![];
+    })
+    .await;
+    let mut client = harness.client().await;
+    let sign_in = json!({"sharing": "new", "flow": "device"});
+    client.ok("account.sign_in", sign_in.clone()).await;
+    eventually("signed in", || harness.account_state() == "signed_in").await;
+
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let members = harness.cloud.requests(MEMBERS).len();
+    harness
+        .cloud
+        .state
+        .lock()
+        .unwrap()
+        .response_gates
+        .insert(MEMBERS.into(), gate.clone());
+    let older = {
+        let account = harness.account.clone();
+        tokio::spawn(async move { account.request("GET", "/members".into(), None).await })
+    };
+    eventually("the earlier Cloud answer is held", || {
+        harness.cloud.requests(MEMBERS).len() > members
+    })
+    .await;
+    {
+        let mut cloud = harness.cloud.state.lock().unwrap();
+        cloud.response_gates.remove(MEMBERS);
+        cloud.members_refused = true;
+    }
+    let refreshes = harness.cloud.requests(REFRESH).len();
+    let (kind, _) = client.error("people.list", json!({})).await;
+    assert_eq!(kind, "not_signed_in");
+    assert_eq!(harness.cloud.requests(REFRESH).len(), refreshes + 1);
+    let refused = client.ok("account.status", json!({})).await;
+    assert_eq!(refused["needs_sign_in"], true);
+
+    gate.notify_one();
+    older.await.unwrap().unwrap();
+    let after = client.ok("account.status", json!({})).await;
+    let started = client.ok("account.sign_in", sign_in).await;
+    assert_eq!(after["needs_sign_in"], true);
+    assert_eq!(started["phase"], "waiting_for_device_approval");
+    harness.stop().await;
+}
+
+#[tokio::test]
 async fn capy_spawn_without_a_model_is_refused_before_cloud() {
     // Capy has no default model: on 2026-10-28 a spawn without one was
     // accepted and bound, then failed inside Capy with model_not_selected.
