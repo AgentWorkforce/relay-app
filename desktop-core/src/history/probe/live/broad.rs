@@ -439,13 +439,11 @@ impl<'a> Scheduler<'a> {
                     )
                 }
             });
-        if matches!(&outcome, Ok(Some(_))) {
-            delivery::live_lane::complete_hint(
-                &self.context.directory.join("history.db"),
-                &self.context.store,
-                hot_ranges,
-            );
-        }
+        delivery::live_lane::complete_hint(
+            &self.context.directory.join("history.db"),
+            &self.context.store,
+            hot_ranges,
+        );
         let completed = Swept {
             ended: Instant::now(),
             took: started.elapsed(),
