@@ -110,7 +110,28 @@ selected locator rules and family hydration semantics.
 A successful cold slice sleeps 50 times its elapsed work after subtracting the
 SDK's measured SQLite busy-handler sleep, with no fixed minimum
 and no upper clamp. Hot passes retain a 10-times-cost gap and their existing
-minimum debounce/retry interval. Remote capture has its own transport/cadence
+minimum debounce/retry interval. During an unrelated hot pass's recovery gap,
+a validated filesystem-write or recent-stat hint can borrow one exact path.
+This current-path lane has its own full cost/minimum retry pace; it alternates
+between the two bounded hint classes, rotates failed attempts, and does not
+include arbitrary retained archive paths. Each borrowed attempt adds its actual
+elapsed cost times the hot duty factor to the retained background recovery debt.
+The retry floor spaces attempts but is not fictitious work debt. Time continues
+to repay old debt, and a ready background deadline takes precedence over
+borrowing; continuous cheap writes cannot indefinitely defer the archive batch.
+Ordinary hot turns still reserve the existing eight-path class shares, and cold
+turns still run after at most one hot turn. No owed path or full-rescan obligation
+is dropped. Consent changes clear both kinds of pending hints before acquisition.
+
+This separates post-pass cost accounting, not in-flight acquisition. One SDK
+transcript/provider snapshot can still occupy the one capture thread atomically;
+a cancellation/retry does not prove resumable progress within it. A costly
+current-path acquisition also retains its own full recovery gap. The bounded
+hint windows, uncatalogued paths and atomic SDK work therefore still prevent a
+universal capture-latency guarantee. The additional lane and wall-time accounting
+are occupancy controls, not measured CPU budgets.
+
+Remote capture has its own transport/cadence
 and 10-times-cost pacing. These are separate worker occupancy controls, not a
 measurement or guarantee of aggregate CPU across all workers. Errors/lock
 contention keep a nonzero retry floor. `cold_slices`, `cold_entries`, `cold_paths`,
