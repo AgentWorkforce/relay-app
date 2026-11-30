@@ -459,7 +459,7 @@ impl App {
 
     /// A snapshot newer than any before.
     pub fn on_status(&self, snapshot: Status) {
-        let (landed, first) = self.update_state(|state| {
+        let (landed, first, account_changed) = self.update_state(|state| {
             let previous_account = state.prepare_account_update(&snapshot.account);
             let before = state
                 .snapshot
@@ -470,9 +470,10 @@ impl App {
             let landed = state.sign_in_landed(before);
             let first = !std::mem::replace(&mut state.launch_recorded, true);
             let account = state.account();
-            if previous_account.workspace_id != account.workspace_id
+            let account_changed = previous_account.workspace_id != account.workspace_id
                 || previous_account.person.as_ref().map(|person| &person.id)
-                    != account.person.as_ref().map(|person| &person.id)
+                    != account.person.as_ref().map(|person| &person.id);
+            if account_changed
                 || (account.state == SignInState::SignedOut
                     && before != Some(SignInState::SignedOut))
             {
@@ -505,8 +506,17 @@ impl App {
             if state.signing_out && state.sign_out_answered && !state.account_present() {
                 state.signing_out = false;
             }
-            (landed, first)
+            (landed, first, account_changed)
         });
+        // A direct signed-in account switch can leave the view Connected.
+        // Retire its chats and in-flight replies before drawing the new one.
+        if account_changed && self.view() == Some(View::Connected) {
+            self.forget_account_view();
+            self.update_state(|state| {
+                state.view = None;
+                state.view_key = ViewKey::None;
+            });
+        }
         if first {
             self.record(
                 TelemetryOperation::AppLaunch,
