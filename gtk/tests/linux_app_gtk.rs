@@ -4329,6 +4329,71 @@ fn spawned_agents_can_let_teammates_spawn_here(runtime: &tokio::runtime::Runtime
     case.pump(|case| !case.called("spawn.claim.retry").is_empty());
 }
 
+fn spawn_subscription_usage_is_opt_in_and_honors_a_lock(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::SPAWN_SHARE_USAGE_TITLE;
+
+    let case = Case::new(runtime);
+    let mut spawning = settings();
+    spawning["accept_spawns"] = json!(true);
+    case.answer(
+        "settings.get",
+        check::<method::SettingsGet>(spawning.clone()),
+    );
+    spawning["spawn_share_usage"] = json!(true);
+    case.answer(
+        "settings.set",
+        check::<method::SettingsSet>(spawning.clone()),
+    );
+    case.sign_in();
+    case.app.go(Page::Settings(Pane::Relay));
+    case.pump(|case| {
+        case.settings_labels()
+            .contains(&SPAWN_SHARE_USAGE_TITLE.to_string())
+    });
+
+    let usage_switch = || {
+        let mut found = None;
+        walk(
+            case.app.shell().unwrap().settings.column.upcast_ref(),
+            &mut |widget| {
+                if let Some(switch) = widget.downcast_ref::<gtk::Switch>() {
+                    let row = switch.parent().and_then(|holder| holder.parent()).unwrap();
+                    if labels(&row).contains(&SPAWN_SHARE_USAGE_TITLE.to_string()) {
+                        found = Some(switch.clone());
+                    }
+                }
+            },
+        );
+        found.unwrap()
+    };
+    assert!(!usage_switch().is_active());
+    usage_switch().set_active(true);
+    case.pump(|case| {
+        case.app.with_state(|state| {
+            state.settings.as_ref().and_then(|s| s.spawn_share_usage) == Some(true)
+                && !state.setting_pending("spawn_share_usage")
+        })
+    });
+    assert_eq!(
+        case.called("settings.set")[0],
+        json!({"spawn_share_usage": true})
+    );
+    assert!(usage_switch().is_active());
+
+    spawning["spawn_share_usage"] = json!(false);
+    spawning["organization_policy"] = json!({
+        "managed": true, "locked": ["spawn_share_usage"], "defaults": [], "mismatched": []
+    });
+    case.answer("settings.set", check::<method::SettingsSet>(spawning));
+    usage_switch().set_active(false);
+    case.pump(|case| case.called("settings.set").len() == 2 && !usage_switch().is_sensitive());
+    assert_eq!(
+        case.called("settings.set")[1],
+        json!({"spawn_share_usage": false})
+    );
+    assert!(!usage_switch().is_active());
+}
+
 /// The urgent-notifications status is its own line under the unchanged
 /// detail, as on the Mac; the app reports what the OS lets it show
 /// (`unknown` on Linux) and takes the core's answer when it differs.
@@ -6285,6 +6350,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "trusted_senders_list_workspace_people_with_their_toggle",
         trusted_senders_list_workspace_people_with_their_toggle,
+    ),
+    (
+        "spawn_subscription_usage_is_opt_in_and_honors_a_lock",
+        spawn_subscription_usage_is_opt_in_and_honors_a_lock,
     ),
     (
         "spawned_agents_can_let_teammates_spawn_here",

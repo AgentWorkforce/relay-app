@@ -16,9 +16,9 @@ public enum SpawnCopy {
     public static let teammatesTitle = "Allow teammates to spawn here"
     public static let teammatesDetail = "Off: only you can start agents on this computer. On: workspace owners and admins can too."
 
-    /// `spawn_share_usage`, on unless turned off.
+    /// `spawn_share_usage`, off unless enabled.
     public static let shareUsageTitle = "Share subscription usage"
-    public static let shareUsageDetail = "On: agents choosing where to spawn see how much of this computer's Claude and Codex subscriptions is left, so they can pick a computer with room. Only percentages, reset times and the plan are shared, never your sign-in or email address. Off: nothing is read or shared."
+    public static let shareUsageDetail = "On: people and agents who can see this computer’s spawn capabilities in your workspace can see Claude’s usage percentages, reset times and plan. Account identifiers are omitted. Off: collection stops and the next update removes usage."
 
     public static let nativeInputTitle = "Native input from the spawning agent"
     public static let nativeInputDetail = "Off: messages arrive as peer messages. On: the agent that spawned a headless session can send native user input to it. Other agents remain peers."

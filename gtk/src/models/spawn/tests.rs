@@ -82,7 +82,7 @@ fn spawn_wording_matches_the_mac() {
     );
     assert_eq!(SPAWN_REQUESTER_APPROVALS_DETAIL, "Off: only you can answer a spawned session's permission prompts. On: the agent that spawned it can answer them too, by direct message, and the first answer counts. Teammates and other agents never can.");
     assert_eq!(SPAWN_SHARE_USAGE_TITLE, "Share subscription usage");
-    assert_eq!(SPAWN_SHARE_USAGE_DETAIL, "On: agents choosing where to spawn see how much of this computer's Claude and Codex subscriptions is left, so they can pick a computer with room. Only percentages, reset times and the plan are shared, never your sign-in or email address. Off: nothing is read or shared.");
+    assert_eq!(SPAWN_SHARE_USAGE_DETAIL, "On: people and agents who can see this computer’s spawn capabilities in your workspace can see Claude’s usage percentages, reset times and plan. Account identifiers are omitted. Off: collection stops and the next update removes usage.");
     assert_eq!(SPAWN_TEAMMATES_TITLE, "Allow teammates to spawn here");
     assert_eq!(
         SPAWN_TEAMMATES_DETAIL,

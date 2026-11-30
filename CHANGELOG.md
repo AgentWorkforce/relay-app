@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **Agents can spawn where your Claude or Codex plan still has room.** On macOS, Linux and Windows, a computer that accepts spawns now tells agents choosing where to spawn how much of its Claude and Codex subscriptions is used: each limit window's percentage and when it resets, whether one is used up and until when, and the plan. Claude's is read with Claude Code's own sign-in every few minutes while spawning is on; Codex's comes from Codex's own session files. Only percentages, reset times, the plan and an anonymous account id leave the computer, never your sign-in or email address. **Settings › Spawned agents › Share subscription usage**, on by default, turns it off.
+- **Share Claude subscription usage with your workspace.** On macOS, Linux and Windows, turn on **Settings › Spawned agents › Share subscription usage** to show current Claude usage and reset times in your computer's spawn capabilities. The setting defaults to off, and account identifiers are omitted.
 
 - **Cloud sessions resume promptly after signing in to Claude Code again.** On macOS, after Claude Code's sign-in changes, Agent Relay reads its new Keychain item instead of reusing for up to six minutes what it read before. On macOS, Linux and Windows, an updated Agent Relay checks cloud sessions once as it starts instead of waiting out the previous version's five minutes. On macOS and Windows, *Sign in to Claude Code* is offered right after updating, also when the previous version recorded the problem in its older wording.
 

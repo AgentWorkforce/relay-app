@@ -37,7 +37,7 @@ Configured settings (store keys, `settings.get`/`settings.set`):
 `spawn_billing_codex` and `spawn_billing_claude`: `subscription`, `api` or
 `unspecified`, default `unspecified`), `spawn_repositories` (owner/name keys,
 default none), `spawn_allow_teammates` (default false), `spawn_share_usage`
-(default true: advertise subscription usage, below).
+(default false: opt in to advertise subscription usage, below).
 
 
 Each `spawn:<harness>` capability's `metadata.configured`:
@@ -238,7 +238,7 @@ earlier quota hook, which was removed with the CodexBar helper.
 ```json
 "usage": {
   "observed_at": "2026-11-30T09:00:00Z", "source": "claude-oauth-usage",
-  "plan": "max", "account": "acct_3f2a9c0d1e2b4a5f",
+  "plan": "max",
   "used_percent": 100, "exhausted": true, "limited_until": "2026-12-02T02:00:00Z",
   "windows": [
     {"window": "five_hour", "used_percent": 12, "resets_at": "2026-11-30T12:00:00Z", "window_minutes": 300},
@@ -249,20 +249,18 @@ earlier quota hook, which was removed with the CodexBar helper.
 
 | Field | Value |
 | --- | --- |
-| `windows` | Up to six limit windows: `window` (`five_hour`, `weekly`, `weekly_<model>` such as `weekly_opus`, or the provider's own name), `used_percent` (0–100, one decimal), `resets_at`, `window_minutes` when known |
-| `used_percent` | The fullest window, a window whose reset has passed counting as 0; `null` with no windows |
-| `exhausted` | A window is at 100% and has not reset |
-| `limited_until` | When the last such window resets |
-| `plan` | The login's plan, when the provider says (`pro`, `max`, `plus`…) |
-| `account` | `acct_` and 16 hex digits of a SHA-256 of the login's account id: two computers with the same value share one subscription, so moving a spawn between them frees nothing. Never an email address |
-| `observed_at`, `source` | When and from where it was read: `claude-oauth-usage` (Claude's usage endpoint, with Claude Code's login) or `codex-session` (the last `rate_limits` in Codex's newest session file, as old as Codex's last turn here) |
-| `error` | Why the last reading failed (sign-in expired, refused with a status, unreachable); the windows of the last good reading are kept through a rate limit |
+| `windows` | Up to six measured windows with name, percentage, reset time and length when known |
+| `used_percent` | Highest measured window percentage |
+| `exhausted` | At least one measured window is at 100% |
+| `limited_until` | Latest exhausted window reset, or `null` if any exhausted window has no reset time |
+| `plan` | Known provider plan |
+| `account` | Optional workspace-scoped sibling token with login provenance and consent. Desktop omits it |
+| `observed_at`, `source` | Measurement time and provider source |
 
-A harness the host has no reading for (not signed in, or billed by API
-key) carries no `usage`: unknown is never advertised as unused. Requesters
-should treat an old `observed_at` as unknown and weigh `configured.billing`
-(usage means nothing for `api`). With `spawn_share_usage` off the field is
-never sent and nothing is read.
+A missing `usage` is unknown. This includes expired, stale, failed or unavailable
+readings and harnesses configured for API billing. A passed reset means a new
+measurement is needed. Requesters should check timestamps on previously fetched
+advertisements. Usage is visible wherever the workspace capability is visible.
 
 ## Liveness and observation
 

@@ -1,50 +1,24 @@
-//! How much of this computer's Claude and Codex subscriptions is left, read
-//! in the background and handed to the spawn node
-//! (`agent_relay_node::relay::spawn::usage`), which advertises it with each
-//! `spawn:<harness>` capability. An agent choosing where to spawn can then
-//! pass over a computer whose plan is used up ("Claude on mini-a is at
-//! 100% until Thursday") and pick one with room.
-//!
-//! ```text
-//! every 5 min while the spawn node advertises, on a thread of its own:
-//!   Claude: Claude Code's own login ─▶ GET api.anthropic.com/api/oauth/usage
-//!           ─▶ five-hour and weekly windows (percent used, reset time)
-//!   Codex:  the newest session file under ~/.codex/sessions
-//!           ─▶ the last `rate_limits` Codex recorded (primary, secondary)
-//!   ─▶ snapshot in memory ─▶ every heartbeat reads it without waiting
-//! ```
-//!
-//! Claude's login is read the way the `claude-web` history connector reads
-//! it (`history::probe::remote_sources::claude_cloud`): the credentials file
-//! while its token is current; on macOS otherwise the Keychain item, quietly
-//! (never raising macOS's prompt) and only while the person has Claude Code
-//! cloud sessions turned on, the consent every read of that item rests on.
-//! The token is sent only to Anthropic, is never refreshed, stored, rewritten
-//! or logged, and an expired one is never sent. Codex is read from files
-//! only, with no request.
-//!
-//! What leaves this computer is percentages, reset times, the plan name and
-//! an opaque account id (a hash, never an email address), so an agent can
-//! tell that two computers share one subscription.
+//! Refresh Claude subscription usage while the spawn host requests it.
+//! Codex rollout events do not prove which login produced their limits or
+//! whether that login is still selected, so they cannot inform routing.
 
-use agent_relay_node::relay::harness::{claude, codex, HarnessId};
+use agent_relay_node::relay::harness::{claude, HarnessId};
 use agent_relay_node::relay::spawn::usage::{HarnessUsage, SubscriptionUsage, UsageWindow};
-use chrono::{DateTime, TimeZone, Utc};
+use chrono::{DateTime, Utc};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
-use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-/// How often both harnesses are read again.
+/// How often Claude is read again.
 pub const INTERVAL: Duration = Duration::from_secs(5 * 60);
 /// How long after the core starts the first reading waits, so it never
 /// competes with startup.
 pub const FIRST_DELAY: Duration = Duration::from_secs(20);
 /// How often the thread checks whether a reading is due.
 const TICK: Duration = Duration::from_secs(15);
+const LOGIN_CHECK_MAX_AGE: Duration = Duration::from_secs(25);
 /// A heartbeat (every 12 s) asked this recently: a spawn node is advertising.
 const ASKED_WITHIN: Duration = Duration::from_secs(60);
 /// How long Claude's usage request may take.
@@ -52,27 +26,48 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 /// After Anthropic answers 429, Claude is not asked again for this long.
 const RATE_LIMITED_PAUSE: Duration = Duration::from_secs(30 * 60);
 /// Claude's usage endpoint. Not a published API: a reply it cannot read is
-/// reported as an error, never guessed at.
+/// treated as unknown.
 pub const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const CLAUDE_BETA: &str = "oauth-2025-04-20";
-/// The most bytes read from the end of a Codex session file.
-const CODEX_TAIL: u64 = 512 * 1024;
-/// Codex session files older than this say nothing current.
-const CODEX_MAX_AGE: Duration = Duration::from_secs(8 * 24 * 60 * 60);
+/// A measurement remains usable for at most one interval and two polls.
+const MAX_AGE: Duration = Duration::from_secs(330);
 
 pub const CLAUDE_SOURCE: &str = "claude-oauth-usage";
-pub const CODEX_SOURCE: &str = "codex-session";
 
-/// The latest reading per harness, shared between the reading thread and
-/// the spawn node's heartbeats, and when a heartbeat last asked: nothing is
-/// read while no spawn node is advertising.
 #[derive(Clone, Default)]
 pub struct Snapshot(Arc<Mutex<State>>);
 
 #[derive(Default)]
 struct State {
-    readings: BTreeMap<&'static str, HarnessUsage>,
+    reading: Option<Reading>,
     asked: Option<Instant>,
+    generation: u64,
+    last_read: Option<Instant>,
+}
+
+struct Reading {
+    usage: HarnessUsage,
+    token_digest: [u8; 32],
+    expires_at_ms: i64,
+    login_checked_at: Instant,
+}
+
+impl State {
+    fn clear(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        self.asked = None;
+        self.reading = None;
+        self.last_read = None;
+    }
+
+    fn expire_demand(&mut self, now: Instant) {
+        if self
+            .asked
+            .is_some_and(|asked| now.duration_since(asked) > ASKED_WITHIN)
+        {
+            self.clear();
+        }
+    }
 }
 
 impl Snapshot {
@@ -80,38 +75,114 @@ impl Snapshot {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn set(&self, harness: HarnessId, usage: Option<HarnessUsage>) {
+    fn begin(&self, now: Instant, paused_until: Option<Instant>) -> Option<u64> {
         let mut state = self.state();
-        match usage {
-            Some(usage) => state.readings.insert(harness.name(), usage),
-            None => state.readings.remove(harness.name()),
+        state.expire_demand(now);
+        state.asked?;
+        if paused_until.is_some_and(|until| now < until)
+            || state
+                .last_read
+                .is_some_and(|at| now.duration_since(at) < INTERVAL)
+        {
+            return None;
+        }
+        state.last_read = Some(now);
+        // A failed or interrupted refresh leaves usage unknown.
+        state.reading = None;
+        Some(state.generation)
+    }
+
+    fn finish(&self, now: Instant, generation: u64, reading: Option<Reading>) {
+        let mut state = self.state();
+        state.expire_demand(now);
+        if state.generation == generation && state.asked.is_some() {
+            state.reading = reading;
+        }
+    }
+
+    fn verify_cached_login(&self, read_login: impl FnOnce() -> Result<ClaudeLogin, NoLogin>) {
+        let (generation, token_digest) = {
+            let mut state = self.state();
+            state.expire_demand(Instant::now());
+            let Some(reading) = &state.reading else {
+                return;
+            };
+            (state.generation, reading.token_digest)
         };
+        if !self.requested(generation) {
+            return;
+        }
+        let login = read_login();
+        let mut state = self.state();
+        if state.generation != generation {
+            return;
+        }
+        if let (Some(reading), Ok(login)) = (&mut state.reading, login) {
+            if login.token_digest() == token_digest && login.plan == reading.usage.plan {
+                reading.login_checked_at = Instant::now();
+                reading.expires_at_ms = login.expires_at_ms;
+                return;
+            }
+        }
+        state.reading = None;
+        state.last_read = None;
     }
 
-    fn reading(&self, harness: HarnessId) -> Option<HarnessUsage> {
-        self.state().readings.get(harness.name()).cloned()
+    fn requested(&self, generation: u64) -> bool {
+        let mut state = self.state();
+        state.expire_demand(Instant::now());
+        state.generation == generation && state.asked.is_some()
     }
+}
 
-    /// Whether a heartbeat asked within [`ASKED_WITHIN`].
-    fn wanted(&self) -> bool {
-        self.state()
-            .asked
-            .is_some_and(|asked| asked.elapsed() <= ASKED_WITHIN)
+fn current(usage: &HarnessUsage, now: DateTime<Utc>) -> Option<&HarnessUsage> {
+    let age = now
+        .signed_duration_since(usage.observed_at?)
+        .to_std()
+        .ok()?;
+    if age >= MAX_AGE
+        || usage.error.is_some()
+        || usage.windows.is_empty()
+        || usage
+            .windows
+            .iter()
+            .any(|window| window.resets_at.is_some_and(|reset| reset <= now))
+    {
+        return None;
     }
+    Some(usage)
 }
 
 impl SubscriptionUsage for Snapshot {
-    fn usage(&self, harness: HarnessId) -> Option<HarnessUsage> {
+    fn set_offered(&self, harnesses: &[HarnessId]) {
         let mut state = self.state();
-        state.asked = Some(Instant::now());
-        state.readings.get(harness.name()).cloned()
+        let now = Instant::now();
+        state.expire_demand(now);
+        if harnesses.contains(&claude::ID) {
+            state.asked = Some(now);
+        } else if state.asked.is_some() {
+            state.clear();
+        }
+    }
+
+    fn usage(&self, harness: HarnessId) -> Option<HarnessUsage> {
+        if harness != claude::ID {
+            return None;
+        }
+        let mut state = self.state();
+        let now = Instant::now();
+        state.expire_demand(now);
+        let reading = state.reading.as_ref()?;
+        let wall_time = Utc::now();
+        if now.duration_since(reading.login_checked_at) >= LOGIN_CHECK_MAX_AGE
+            || wall_time.timestamp_millis() >= reading.expires_at_ms
+        {
+            return None;
+        }
+        current(&reading.usage, wall_time).cloned()
     }
 }
 
-/// Starts reading under `home` in the background and returns the snapshot
-/// the spawn node reads. The thread lives as long as the process, and reads
-/// only while a spawn node is advertising (a heartbeat asked lately): at
-/// once when one starts, then every [`INTERVAL`].
 pub fn start(home: PathBuf) -> Snapshot {
     let snapshot = Snapshot::default();
     let shared = snapshot.clone();
@@ -119,28 +190,21 @@ pub fn start(home: PathBuf) -> Snapshot {
         .name("subscription-usage".into())
         .spawn(move || {
             std::thread::sleep(FIRST_DELAY);
-            let mut last_read: Option<Instant> = None;
-            let mut claude_paused_until: Option<Instant> = None;
+            let mut paused_until = None;
             loop {
-                let due = last_read.is_none_or(|at| at.elapsed() >= INTERVAL);
-                if due && shared.wanted() {
-                    last_read = Some(Instant::now());
-                    if claude_paused_until.is_none_or(|until| Instant::now() >= until) {
-                        claude_paused_until = None;
-                        let (usage, rate_limited) = read_claude(&home);
-                        if rate_limited {
-                            claude_paused_until = Some(Instant::now() + RATE_LIMITED_PAUSE);
-                        }
-                        // Keep the last good windows through a rate limit, marked.
-                        let usage = match (usage, rate_limited) {
-                            (Some(failed), true) => {
-                                Some(keep_windows(shared.reading(claude::ID), failed))
-                            }
-                            (usage, _) => usage,
-                        };
-                        shared.set(claude::ID, usage);
+                if let Some(generation) = shared.begin(Instant::now(), paused_until) {
+                    let (usage, rate_limited) = read_claude(
+                        || claude_login(&home, Utc::now().timestamp_millis()),
+                        fetch_claude_usage,
+                        || shared.requested(generation),
+                    );
+                    if rate_limited {
+                        paused_until = Some(Instant::now() + RATE_LIMITED_PAUSE);
                     }
-                    shared.set(codex::ID, read_codex(&codex_home(&home), Utc::now()));
+                    shared.finish(Instant::now(), generation, usage);
+                } else {
+                    shared
+                        .verify_cached_login(|| claude_login(&home, Utc::now().timestamp_millis()));
                 }
                 std::thread::sleep(TICK);
             }
@@ -153,25 +217,19 @@ pub fn start(home: PathBuf) -> Snapshot {
     snapshot
 }
 
-/// A failed reading that keeps the previous reading's windows, so a
-/// passing rate limit does not make a used-up plan look unknown.
-fn keep_windows(previous: Option<HarnessUsage>, failed: HarnessUsage) -> HarnessUsage {
-    match previous {
-        Some(previous) if !previous.windows.is_empty() => HarnessUsage {
-            error: failed.error,
-            ..previous
-        },
-        _ => failed,
-    }
-}
-
-// ---- Claude ----------------------------------------------------------------
-
 /// Claude Code's login, as far as this reading needs it.
-#[derive(Debug, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
+#[derive(PartialEq)]
 struct ClaudeLogin {
     token: String,
     plan: Option<String>,
+    expires_at_ms: i64,
+}
+
+impl ClaudeLogin {
+    fn token_digest(&self) -> [u8; 32] {
+        Sha256::digest(self.token.as_bytes()).into()
+    }
 }
 
 /// Why there is no Claude login to read with.
@@ -180,40 +238,62 @@ enum NoLogin {
     /// Claude Code is not signed in here (or the Keychain may not be read):
     /// nothing is advertised.
     Missing,
-    /// Signed in, but the token has expired: advertised as an error.
+    /// Signed in, but the token has expired.
     Expired,
     Unreadable,
 }
 
-/// Reads Claude's usage. The second value says Anthropic answered 429.
-fn read_claude(home: &Path) -> (Option<HarnessUsage>, bool) {
+enum FetchError {
+    RateLimited,
+    Unavailable,
+}
+
+fn read_claude(
+    mut read_login: impl FnMut() -> Result<ClaudeLogin, NoLogin>,
+    fetch: impl FnOnce(&ClaudeLogin) -> Result<Value, FetchError>,
+    requested: impl Fn() -> bool,
+) -> (Option<Reading>, bool) {
     let now = Utc::now();
-    let login = match claude_login(home, now.timestamp_millis()) {
-        Ok(login) => login,
-        Err(NoLogin::Missing) => return (None, false),
-        Err(NoLogin::Expired) => {
-            return (
-                Some(failure(
-                    CLAUDE_SOURCE,
-                    now,
-                    "Claude Code's sign-in has expired",
-                )),
-                false,
-            )
-        }
-        Err(NoLogin::Unreadable) => {
-            return (
-                Some(failure(
-                    CLAUDE_SOURCE,
-                    now,
-                    "Claude Code's sign-in could not be read",
-                )),
-                false,
-            )
-        }
+    if !requested() {
+        return (None, false);
+    }
+    let Ok(login) = read_login() else {
+        return (None, false);
     };
-    let account = claude_account(home);
-    let reply = ureq::AgentBuilder::new()
+    if !requested() || Utc::now().timestamp_millis() >= login.expires_at_ms {
+        return (None, false);
+    }
+    let body = match fetch(&login) {
+        Ok(body) => body,
+        Err(FetchError::RateLimited) => return (None, true),
+        Err(FetchError::Unavailable) => return (None, false),
+    };
+    let Some(windows) = claude_windows(&body) else {
+        return (None, false);
+    };
+    if !requested() || !same_login(&login, read_login()) {
+        return (None, false);
+    }
+
+    (
+        Some(Reading {
+            token_digest: login.token_digest(),
+            expires_at_ms: login.expires_at_ms,
+            login_checked_at: Instant::now(),
+            usage: HarnessUsage {
+                observed_at: Some(now),
+                source: CLAUDE_SOURCE.into(),
+                plan: login.plan,
+                windows,
+                ..HarnessUsage::default()
+            },
+        }),
+        false,
+    )
+}
+
+fn fetch_claude_usage(login: &ClaudeLogin) -> Result<Value, FetchError> {
+    let response = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout(REQUEST_TIMEOUT)
         .try_proxy_from_env(true)
@@ -222,71 +302,41 @@ fn read_claude(home: &Path) -> (Option<HarnessUsage>, bool) {
         .set("Authorization", &format!("Bearer {}", login.token))
         .set("anthropic-beta", CLAUDE_BETA)
         .set("Accept", "application/json")
-        .call();
-    let (mut usage, rate_limited) = match reply {
-        Ok(response) => match response.into_json::<Value>() {
-            Ok(body) => match claude_windows(&body) {
-                Some(windows) => (
-                    HarnessUsage {
-                        observed_at: Some(now),
-                        source: CLAUDE_SOURCE.into(),
-                        windows,
-                        ..HarnessUsage::default()
-                    },
-                    false,
-                ),
-                None => (
-                    failure(CLAUDE_SOURCE, now, "Claude's usage reply had no limits"),
-                    false,
-                ),
-            },
-            Err(_) => (
-                failure(CLAUDE_SOURCE, now, "Claude's usage reply was not JSON"),
-                false,
-            ),
-        },
-        Err(ureq::Error::Status(status, _)) => (
-            failure(
-                CLAUDE_SOURCE,
-                now,
-                &format!("Claude's usage request was refused ({status})"),
-            ),
-            status == 429,
-        ),
-        Err(ureq::Error::Transport(_)) => (
-            failure(CLAUDE_SOURCE, now, "Claude's usage could not be reached"),
-            false,
-        ),
-    };
-    usage.plan = login.plan;
-    usage.account = account;
-    (Some(usage), rate_limited)
+        .call()
+        .map_err(|error| match error {
+            ureq::Error::Status(429, _) => FetchError::RateLimited,
+            _ => FetchError::Unavailable,
+        })?;
+    response.into_json().map_err(|_| FetchError::Unavailable)
 }
 
-fn failure(source: &str, now: DateTime<Utc>, error: &str) -> HarnessUsage {
-    HarnessUsage {
-        observed_at: Some(now),
-        source: source.into(),
-        error: Some(error.into()),
-        ..HarnessUsage::default()
-    }
+fn same_login(selected: &ClaudeLogin, current: Result<ClaudeLogin, NoLogin>) -> bool {
+    current.as_ref() == Ok(selected)
 }
 
-/// The credentials file while its token is current; on macOS otherwise the
-/// Keychain item, read quietly, and only with Claude Code cloud sessions on.
+/// Use Claude Code's credential file when present. Only a missing file
+/// allows the macOS Keychain fallback, subject to Claude cloud consent.
 fn claude_login(home: &Path, now_ms: i64) -> Result<ClaudeLogin, NoLogin> {
     use crate::history::probe::remote_sources::claude_cloud::credentials_path;
-    let file = std::fs::read(credentials_path(home)).ok();
-    let from_file = file
-        .as_deref()
-        .map(|bytes| parse_claude_login(bytes, now_ms));
-    if let Some(Ok(login)) = from_file {
-        return Ok(login);
+    select_claude_login(
+        std::fs::read(credentials_path(home)),
+        now_ms,
+        keychain_login,
+    )
+}
+
+fn select_claude_login(
+    file: std::io::Result<Vec<u8>>,
+    now_ms: i64,
+    keychain: impl FnOnce() -> Option<Vec<u8>>,
+) -> Result<ClaudeLogin, NoLogin> {
+    match file {
+        Ok(bytes) => parse_claude_login(&bytes, now_ms),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            parse_claude_login(&keychain().ok_or(NoLogin::Missing)?, now_ms)
+        }
+        Err(_) => Err(NoLogin::Unreadable),
     }
-    if let Some(bytes) = keychain_login() {
-        return parse_claude_login(&bytes, now_ms);
-    }
-    from_file.unwrap_or(Err(NoLogin::Missing))
 }
 
 #[cfg(target_os = "macos")]
@@ -311,18 +361,20 @@ fn parse_claude_login(bytes: &[u8], now_ms: i64) -> Result<ClaudeLogin, NoLogin>
         .and_then(Value::as_str)
         .filter(|token| !token.trim().is_empty())
         .ok_or(NoLogin::Unreadable)?;
-    if oauth
+    let expires = oauth
         .get("expiresAt")
         .and_then(Value::as_i64)
-        .is_some_and(|expires| expires <= now_ms)
-    {
+        .ok_or(NoLogin::Unreadable)?;
+    if expires <= now_ms {
         return Err(NoLogin::Expired);
     }
     Ok(ClaudeLogin {
         token: token.to_string(),
+        expires_at_ms: expires,
         plan: oauth
             .get("subscriptionType")
             .and_then(Value::as_str)
+            .filter(|plan| matches!(*plan, "free" | "pro" | "max" | "team" | "enterprise"))
             .map(str::to_string),
     })
 }
@@ -331,27 +383,44 @@ fn parse_claude_login(bytes: &[u8], now_ms: i64) -> Result<ClaudeLogin, NoLogin>
 /// `utilization` (percent) and an optional `resets_at`. `None` when there is
 /// none at all.
 fn claude_windows(body: &Value) -> Option<Vec<UsageWindow>> {
-    let mut windows: Vec<UsageWindow> = body
-        .as_object()?
-        .iter()
-        .filter_map(|(key, limit)| {
-            let used = limit.get("utilization")?.as_f64()?;
-            Some(UsageWindow {
-                window: claude_window_name(key),
-                used_percent: used,
-                resets_at: limit
-                    .get("resets_at")
-                    .and_then(Value::as_str)
-                    .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-                    .map(|at| at.with_timezone(&Utc)),
-                window_minutes: match key.as_str() {
-                    "five_hour" => Some(300),
-                    key if key.starts_with("seven_day") => Some(7 * 24 * 60),
-                    _ => None,
-                },
-            })
-        })
-        .collect();
+    let mut windows = Vec::new();
+    for (key, limit) in body.as_object()? {
+        if limit.is_null()
+            || !matches!(
+                key.as_str(),
+                "five_hour"
+                    | "seven_day"
+                    | "seven_day_opus"
+                    | "seven_day_sonnet"
+                    | "seven_day_oauth_apps"
+                    | "seven_day_cowork"
+            )
+        {
+            continue;
+        }
+        let used_percent = limit
+            .get("utilization")?
+            .as_f64()
+            .filter(|used| (0.0..=100.0).contains(used))?;
+        let resets_at = match limit.get("resets_at") {
+            None | Some(Value::Null) => None,
+            Some(reset) => Some(
+                DateTime::parse_from_rfc3339(reset.as_str()?)
+                    .ok()?
+                    .with_timezone(&Utc),
+            ),
+        };
+        windows.push(UsageWindow {
+            window: claude_window_name(key),
+            used_percent,
+            resets_at,
+            window_minutes: if key == "five_hour" {
+                Some(300)
+            } else {
+                Some(7 * 24 * 60)
+            },
+        });
+    }
     // The plan-wide windows first, so a bounded list keeps them.
     windows.sort_by_key(|window| match window.window.as_str() {
         "five_hour" => 0,
@@ -369,178 +438,6 @@ fn claude_window_name(key: &str) -> String {
             None => key.into(),
         },
     }
-}
-
-/// An opaque id for the Claude account: a hash of the account id Claude
-/// Code records in `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`).
-fn claude_account(home: &Path) -> Option<String> {
-    let config = std::env::var_os("CLAUDE_CONFIG_DIR")
-        .filter(|dir| !dir.is_empty())
-        .map(|dir| PathBuf::from(dir).join(".claude.json"))
-        .unwrap_or_else(|| home.join(".claude.json"));
-    let value: Value = serde_json::from_slice(&std::fs::read(config).ok()?).ok()?;
-    let account = value.get("oauthAccount")?;
-    let id = account
-        .get("accountUuid")
-        .or_else(|| account.get("emailAddress"))?
-        .as_str()?;
-    Some(opaque("claude", id))
-}
-
-/// `acct_` and the first 16 hex digits of a SHA-256 of the provider and
-/// id: stable, so two computers on one login match, and never the id itself.
-fn opaque(provider: &str, id: &str) -> String {
-    let digest = Sha256::digest(format!("agent-relay-usage:{provider}:{id}").as_bytes());
-    let hex: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
-    format!("acct_{hex}")
-}
-
-// ---- Codex -----------------------------------------------------------------
-
-fn codex_home(home: &Path) -> PathBuf {
-    std::env::var_os("CODEX_HOME")
-        .filter(|dir| !dir.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home.join(".codex"))
-}
-
-/// The last rate limits Codex recorded in its newest session file, or
-/// `None` when it has recorded none lately (not signed in with ChatGPT,
-/// billed by API key, or not used for a week).
-fn read_codex(codex_home: &Path, now: DateTime<Utc>) -> Option<HarnessUsage> {
-    let file = newest_session(&codex_home.join("sessions"))?;
-    let line = last_rate_limits(&file)?;
-    let mut usage = codex_usage(&line, now)?;
-    usage.account = codex_account(codex_home);
-    Some(usage)
-}
-
-/// The most recently written `rollout-*.jsonl` under `sessions`, which Codex
-/// lays out as `YYYY/MM/DD/`: only the newest few day folders are looked at.
-fn newest_session(sessions: &Path) -> Option<PathBuf> {
-    let newest_dirs = |dir: &Path, keep: usize| -> Vec<PathBuf> {
-        let mut dirs: Vec<PathBuf> = std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|entry| entry.path())
-            .filter(|path| path.is_dir())
-            .collect();
-        dirs.sort();
-        dirs.into_iter().rev().take(keep).collect()
-    };
-    let mut best: Option<(SystemTime, PathBuf)> = None;
-    let oldest = SystemTime::now().checked_sub(CODEX_MAX_AGE)?;
-    for year in newest_dirs(sessions, 2) {
-        for month in newest_dirs(&year, 2) {
-            for day in newest_dirs(&month, 8) {
-                for entry in std::fs::read_dir(&day).into_iter().flatten().flatten() {
-                    let path = entry.path();
-                    let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                    if !(name.starts_with("rollout-") && name.ends_with(".jsonl")) {
-                        continue;
-                    }
-                    let Ok(modified) = entry.metadata().and_then(|m| m.modified()) else {
-                        continue;
-                    };
-                    if modified >= oldest && best.as_ref().is_none_or(|(at, _)| modified > *at) {
-                        best = Some((modified, path));
-                    }
-                }
-            }
-        }
-    }
-    best.map(|(_, path)| path)
-}
-
-/// The last line in the file's tail that carries `rate_limits`.
-fn last_rate_limits(file: &Path) -> Option<Value> {
-    let mut handle = std::fs::File::open(file).ok()?;
-    let len = handle.metadata().ok()?.len();
-    let start = len.saturating_sub(CODEX_TAIL);
-    handle.seek(SeekFrom::Start(start)).ok()?;
-    let mut reader = BufReader::new(handle.take(CODEX_TAIL));
-    if start > 0 {
-        // The first line of a cut tail is partial.
-        let mut skipped = Vec::new();
-        reader.read_until(b'\n', &mut skipped).ok()?;
-    }
-    reader
-        .lines()
-        .map_while(Result::ok)
-        .filter(|line| line.contains("\"rate_limits\""))
-        .filter_map(|line| serde_json::from_str::<Value>(&line).ok())
-        .filter(|value| rate_limits_of(value).is_some_and(|limits| limits.is_object()))
-        .last()
-}
-
-fn rate_limits_of(line: &Value) -> Option<&Value> {
-    line.pointer("/payload/rate_limits")
-        .or_else(|| line.pointer("/payload/info/rate_limits"))
-        .or_else(|| line.get("rate_limits"))
-}
-
-/// One session line's `rate_limits`: `primary` and `secondary`, each with
-/// `used_percent`, `window_minutes` and `resets_at` (Unix seconds) or
-/// `resets_in_seconds` (from the line's `timestamp`).
-fn codex_usage(line: &Value, now: DateTime<Utc>) -> Option<HarnessUsage> {
-    let limits = rate_limits_of(line)?;
-    let observed_at = line
-        .get("timestamp")
-        .and_then(Value::as_str)
-        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
-        .map(|at| at.with_timezone(&Utc));
-    let windows: Vec<UsageWindow> = ["primary", "secondary"]
-        .iter()
-        .filter_map(|slot| {
-            let limit = limits.get(*slot)?;
-            let used = limit.get("used_percent")?.as_f64()?;
-            let minutes = limit
-                .get("window_minutes")
-                .and_then(Value::as_u64)
-                .and_then(|m| u32::try_from(m).ok());
-            let resets_at = limit
-                .get("resets_at")
-                .and_then(Value::as_i64)
-                .and_then(|secs| Utc.timestamp_opt(secs, 0).single())
-                .or_else(|| {
-                    let seconds = limit.get("resets_in_seconds")?.as_i64()?;
-                    Some(observed_at.unwrap_or(now) + chrono::Duration::seconds(seconds))
-                });
-            Some(UsageWindow {
-                window: match minutes {
-                    Some(300) => "five_hour".into(),
-                    Some(10080) => "weekly".into(),
-                    _ => (*slot).into(),
-                },
-                used_percent: used,
-                resets_at,
-                window_minutes: minutes,
-            })
-        })
-        .collect();
-    if windows.is_empty() {
-        return None;
-    }
-    Some(HarnessUsage {
-        observed_at: observed_at.or(Some(now)),
-        source: CODEX_SOURCE.into(),
-        plan: limits
-            .get("plan_type")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-        windows,
-        ..HarnessUsage::default()
-    })
-}
-
-/// An opaque id for the ChatGPT account Codex signed in with
-/// (`auth.json`'s `tokens.account_id`).
-fn codex_account(codex_home: &Path) -> Option<String> {
-    let value: Value =
-        serde_json::from_slice(&std::fs::read(codex_home.join("auth.json")).ok()?).ok()?;
-    let id = value.pointer("/tokens/account_id")?.as_str()?;
-    (!id.is_empty()).then(|| opaque("codex", id))
 }
 
 #[cfg(test)]
@@ -562,7 +459,8 @@ mod tests {
             parse_claude_login(login, 1000),
             Ok(ClaudeLogin {
                 token: "t".into(),
-                plan: Some("max".into())
+                plan: Some("max".into()),
+                expires_at_ms: 2000,
             })
         );
         assert_eq!(parse_claude_login(login, 2000), Err(NoLogin::Expired));
@@ -594,66 +492,10 @@ mod tests {
     }
 
     #[test]
-    fn codex_rate_limits_become_windows_with_reset_times() {
-        let line = json!({
-            "timestamp": "2026-11-30T09:00:00.000Z",
-            "type": "event_msg",
-            "payload": {"type": "token_count", "rate_limits": {
-                "primary": {"used_percent": 42.5, "window_minutes": 300, "resets_in_seconds": 3600},
-                "secondary": {"used_percent": 100.0, "window_minutes": 10080, "resets_at": 1796090400},
-                "plan_type": "pro"
-            }}
-        });
-        let usage = codex_usage(&line, at("2026-11-30T10:00:00Z")).unwrap();
-        assert_eq!(usage.source, CODEX_SOURCE);
-        assert_eq!(usage.plan.as_deref(), Some("pro"));
-        assert_eq!(usage.observed_at, Some(at("2026-11-30T09:00:00Z")));
-        assert_eq!(usage.windows[0].window, "five_hour");
-        assert_eq!(usage.windows[0].resets_at, Some(at("2026-11-30T10:00:00Z")));
-        assert_eq!(usage.windows[1].window, "weekly");
-        assert_eq!(
-            usage.windows[1].resets_at,
-            Utc.timestamp_opt(1796090400, 0).single()
-        );
-        let empty = json!({"payload": {"rate_limits": {"primary": null}}});
-        assert!(codex_usage(&empty, at("2026-11-30T10:00:00Z")).is_none());
-    }
-
-    #[test]
-    fn codex_reading_takes_the_newest_session_and_its_last_limits() {
-        let home = tempfile::tempdir().unwrap();
-        let today = Utc::now().format("%Y/%m/%d").to_string();
-        let day = home.path().join("sessions").join(today);
-        std::fs::create_dir_all(&day).unwrap();
-        let line = |used: f64| {
-            json!({"timestamp": Utc::now().to_rfc3339(), "type": "event_msg",
-                "payload": {"type": "token_count",
-                    "rate_limits": {"primary": {"used_percent": used, "window_minutes": 300}}}})
-            .to_string()
-        };
-        std::fs::write(
-            day.join("rollout-a.jsonl"),
-            format!("{}\n{}\n{{\"type\":\"other\"}}\n", line(10.0), line(55.0)),
-        )
-        .unwrap();
-        std::fs::write(day.join("notes.txt"), line(99.0)).unwrap();
-        std::fs::write(
-            home.path().join("auth.json"),
-            r#"{"tokens":{"account_id":"acc-123"}}"#,
-        )
-        .unwrap();
-        let usage = read_codex(home.path(), Utc::now()).unwrap();
-        assert_eq!(usage.windows[0].used_percent, 55.0);
-        let account = usage.account.unwrap();
-        assert!(account.starts_with("acct_") && !account.contains("acc-123"));
-        assert_eq!(account, opaque("codex", "acc-123"));
-        assert_eq!(read_codex(&home.path().join("missing"), Utc::now()), None);
-    }
-
-    #[test]
-    fn a_rate_limited_reading_keeps_the_last_windows() {
-        let previous = HarnessUsage {
-            source: CLAUDE_SOURCE.into(),
+    fn expired_reset_and_old_no_reset_are_unknown() {
+        let now = at("2026-11-30T09:00:00Z");
+        let mut usage = HarnessUsage {
+            observed_at: Some(now),
             windows: vec![UsageWindow {
                 window: "weekly".into(),
                 used_percent: 100.0,
@@ -662,28 +504,186 @@ mod tests {
             }],
             ..HarnessUsage::default()
         };
-        let failed = failure(CLAUDE_SOURCE, Utc::now(), "refused (429)");
-        let kept = keep_windows(Some(previous.clone()), failed.clone());
-        assert_eq!(kept.windows, previous.windows);
-        assert_eq!(kept.error.as_deref(), Some("refused (429)"));
-        assert_eq!(keep_windows(None, failed.clone()), failed);
+        assert!(current(&usage, now).is_some());
+        assert!(current(&usage, now + chrono::Duration::seconds(330)).is_none());
+        assert!(current(&usage, now - chrono::Duration::seconds(1)).is_none());
+        usage.windows[0].resets_at = Some(now);
+        assert!(current(&usage, now).is_none());
+        usage.windows[0].resets_at = None;
+        usage.error = Some("synthetic failure".into());
+        assert!(current(&usage, now).is_none());
+        usage.error = None;
+        usage.observed_at = None;
+        assert!(current(&usage, now).is_none());
     }
 
     #[test]
-    fn the_snapshot_answers_per_harness_and_forgets_a_cleared_one() {
-        let snapshot = Snapshot::default();
-        snapshot.set(claude::ID, Some(failure(CLAUDE_SOURCE, Utc::now(), "x")));
-        assert!(snapshot.usage(claude::ID).is_some());
-        assert!(snapshot.usage(codex::ID).is_none());
-        snapshot.set(claude::ID, None);
-        assert!(snapshot.reading(claude::ID).is_none());
+    fn sign_out_switch_and_invalid_expiration_cannot_validate_a_reading() {
+        let selected = parse_claude_login(
+            br#"{"claudeAiOauth":{"accessToken":"old","expiresAt":2000}}"#,
+            1000,
+        )
+        .unwrap();
+        let switch = parse_claude_login(
+            br#"{"claudeAiOauth":{"accessToken":"new","expiresAt":2000}}"#,
+            1000,
+        );
+        assert!(!same_login(&selected, switch));
+        assert!(!same_login(&selected, Err(NoLogin::Missing)));
+        for bytes in [
+            br#"{"claudeAiOauth":{"accessToken":"old"}}"#.as_slice(),
+            br#"{"claudeAiOauth":{"accessToken":"old","expiresAt":"2000"}}"#.as_slice(),
+        ] {
+            assert_eq!(parse_claude_login(bytes, 1000), Err(NoLogin::Unreadable));
+        }
     }
 
     #[test]
-    fn nothing_is_wanted_until_a_heartbeat_asks() {
+    fn an_invalid_selected_credential_does_not_fall_back_to_another_login() {
+        let keychain = || panic!("selected file must not fall back");
+        let expired = br#"{"claudeAiOauth":{"accessToken":"old","expiresAt":1000}}"#;
+        assert_eq!(
+            select_claude_login(Ok(expired.to_vec()), 1000, keychain),
+            Err(NoLogin::Expired)
+        );
+        assert_eq!(
+            select_claude_login(
+                Err(std::io::ErrorKind::PermissionDenied.into()),
+                1000,
+                keychain
+            ),
+            Err(NoLogin::Unreadable)
+        );
+        let missing = Err(std::io::ErrorKind::NotFound.into());
+        assert_eq!(
+            select_claude_login(missing, 1000, || None),
+            Err(NoLogin::Missing)
+        );
+    }
+
+    #[test]
+    fn a_cached_reading_is_discarded_when_the_login_changes() {
         let snapshot = Snapshot::default();
-        assert!(!snapshot.wanted());
-        snapshot.usage(codex::ID);
-        assert!(snapshot.wanted());
+        snapshot.set_offered(&[claude::ID]);
+        let generation = snapshot.begin(Instant::now(), None).unwrap();
+        let fixture = |token: &str| ClaudeLogin {
+            token: token.into(),
+            plan: None,
+            expires_at_ms: i64::MAX,
+        };
+        snapshot.finish(
+            Instant::now(),
+            generation,
+            Some(Reading {
+                usage: HarnessUsage::default(),
+                token_digest: fixture("old").token_digest(),
+                expires_at_ms: i64::MAX,
+                login_checked_at: Instant::now(),
+            }),
+        );
+        snapshot.verify_cached_login(|| Ok(fixture("old")));
+        assert!(snapshot.state().reading.is_some());
+        snapshot.verify_cached_login(|| Ok(fixture("new")));
+        assert!(snapshot.state().reading.is_none());
+        assert!(snapshot.begin(Instant::now(), None).is_some());
+    }
+
+    #[test]
+    fn errors_and_login_changes_make_provider_data_unknown() {
+        let login = |token: &str| ClaudeLogin {
+            token: token.into(),
+            plan: Some("max".into()),
+            expires_at_ms: i64::MAX,
+        };
+        let limited = read_claude(
+            || Ok(login("first")),
+            |_| Err(FetchError::RateLimited),
+            || true,
+        );
+        assert!(limited.0.is_none() && limited.1);
+        let failed = read_claude(
+            || Ok(login("first")),
+            |_| Err(FetchError::Unavailable),
+            || true,
+        );
+        assert!(failed.0.is_none() && !failed.1);
+        let mut logins = [login("first"), login("second")].into_iter();
+        let response = || json!({"five_hour": {"utilization": 50}});
+        let switched = read_claude(
+            || logins.next().ok_or(NoLogin::Missing),
+            |_| Ok(response()),
+            || true,
+        );
+        assert!(switched.0.is_none() && !switched.1);
+        let (reading, _) = read_claude(|| Ok(login("first")), |_| Ok(response()), || true);
+        let usage = reading.unwrap().usage;
+        assert_eq!(usage.account, None);
+        assert_eq!(usage.plan.as_deref(), Some("max"));
+        assert_eq!(usage.windows[0].used_percent, 50.0);
+        let cancelled = read_claude(
+            || panic!("no login read after cancellation"),
+            |_| panic!("no request after cancellation"),
+            || false,
+        );
+        assert!(cancelled.0.is_none() && !cancelled.1);
+    }
+
+    #[test]
+    fn a_backoff_never_returns_an_old_reading_or_schedules_a_retry() {
+        let snapshot = Snapshot::default();
+        snapshot.set_offered(&[claude::ID]);
+        let now = Instant::now();
+        let generation = snapshot.begin(now, None).unwrap();
+        snapshot.finish(now, generation, None);
+        let paused_until = now + RATE_LIMITED_PAUSE;
+        assert!(snapshot.begin(now + INTERVAL, Some(paused_until)).is_none());
+        assert!(snapshot.usage(claude::ID).is_none());
+    }
+
+    #[test]
+    fn unrecognized_provider_fields_are_not_published() {
+        let body = json!({
+            "private@example.invalid": {"utilization": 100},
+            "five_hour": {"utilization": 5, "resets_at": "invalid"}
+        });
+        assert!(claude_windows(&body).is_none());
+        let login = parse_claude_login(
+            br#"{"claudeAiOauth":{"accessToken":"old","expiresAt":2000,"subscriptionType":"private@example.invalid","accountUuid":"abc"}}"#,
+            1000,
+        ).unwrap();
+        assert_eq!(login.plan, None);
+    }
+
+    #[test]
+    fn demand_is_per_harness_and_reenable_discards_in_flight_reads() {
+        let snapshot = Snapshot::default();
+        let now = Instant::now();
+        let codex = agent_relay_node::relay::harness::codex::ID;
+        snapshot.set_offered(&[codex]);
+        assert_eq!(snapshot.usage(codex), None);
+        assert_eq!(snapshot.begin(now, None), None);
+        assert_eq!(snapshot.usage(claude::ID), None);
+        assert_eq!(snapshot.begin(now, None), None);
+        snapshot.set_offered(&[claude::ID]);
+        let generation = snapshot.begin(Instant::now(), None).unwrap();
+        snapshot.set_offered(&[]);
+        assert!(!snapshot.requested(generation));
+        assert_eq!(snapshot.usage(claude::ID), None);
+        snapshot.set_offered(&[claude::ID]);
+        let next = snapshot.begin(Instant::now(), None).unwrap();
+        assert_ne!(generation, next);
+        snapshot.finish(
+            Instant::now(),
+            generation,
+            Some(Reading {
+                usage: HarnessUsage::default(),
+                token_digest: [0; 32],
+                expires_at_ms: 0,
+                login_checked_at: Instant::now(),
+            }),
+        );
+        assert!(snapshot.state().reading.is_none());
+        snapshot.finish(Instant::now(), next, None);
+        assert!(snapshot.state().reading.is_none());
     }
 }

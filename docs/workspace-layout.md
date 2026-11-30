@@ -730,12 +730,8 @@ and admins can too.", with the claim under it ("Claimed by you in Agent Relay
 Cloud." or "Not claimed yet: no agent can be spawned on this computer through
 Agent Relay Cloud until it is." with why, and a primary **Retry** button when
 the claim failed),
-**Share subscription usage** (`spawn_share_usage`, on by default) reads "On:
-agents choosing where to spawn see how much of this computer's Claude and
-Codex subscriptions is left, so they can pick a computer with room. Only
-percentages, reset times and the plan are shared, never your sign-in or email
-address. Off: nothing is read or shared." (see
-[native-spawn.md](native-spawn.md#subscription-usage)), and
+**Share subscription usage** (`spawn_share_usage`, off by default) reads "On: people and agents who can see this computer’s spawn capabilities in your workspace can see Claude’s usage percentages, reset times and plan. Account identifiers are omitted. Off: collection stops and the next update removes usage."
+(see [native-spawn.md](native-spawn.md#subscription-usage)), and
 **Max spawned agents** is an optional number field (1–32). Empty means
 **No limit**, the default; `spawn_max_agents: 0` clears the cap through the API.
 The old untouched default of 12 was stored as absent and now becomes unlimited;

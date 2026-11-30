@@ -97,7 +97,7 @@ impl App {
             settings
                 .as_ref()
                 .and_then(|settings| settings.spawn_share_usage)
-                .unwrap_or(true),
+                .unwrap_or(false),
             self.with_state(|state| state.setting_pending("spawn_share_usage")),
             self.organization("spawn_share_usage"),
             move |enabled| {

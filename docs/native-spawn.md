@@ -405,42 +405,33 @@ through Agent Relay Cloud until its spawn node is claimed." until it is.
 
 ## Subscription usage
 
-So an agent can spawn where a plan still has room ("Claude on mini-a is used
-up until Thursday; spawn on mini-b"), each `spawn:<harness>`
-capability carries `metadata.live.usage`: how much of that harness's
-subscription this computer's login has used, per limit window, with reset
-times ([node-lifecycle.md](node-lifecycle.md#subscription-usage) has the
-fields). `desktop-core/src/subscription_usage.rs` reads it on a thread of its
-own, every 5 minutes while the spawn node is advertising (no heartbeat has
-asked for 60 s: nothing is read), and the core's heartbeat takes the latest
-reading from memory (`Plugins::subscription_usage`):
+**Share subscription usage** under Settings › Spawned agents
+(`spawn_share_usage`) is off by default. The person can turn it on. An agent
+can turn it off. A workspace policy follows the person-only consent rule
+for enabling and may lock it off. When enabled, current measurements for
+an offered harness can appear in `metadata.live.usage` on its spawn capability.
+Anyone who can see the capability in workspace discovery can see the usage.
+The permission to invoke a spawn is a separate check.
 
-- **Claude**: Claude Code's own login, read as the `claude-web` history
-  connector reads it: `~/.claude/.credentials.json` while its token is
-  current; on macOS otherwise the Keychain item, quietly (never macOS's
-  prompt) and only while Claude Code cloud sessions are on. The token goes
-  only to `GET https://api.anthropic.com/api/oauth/usage` (an unpublished
-  endpoint; a reply without limits is an error, never a guess). It is never
-  refreshed, stored, rewritten or logged, and an expired token is never
-  sent: the reading says the sign-in has expired. After a 429 Claude is not
-  asked again for 30 minutes, and the last windows are kept, marked with the
-  error. The plan comes from the credential's `subscriptionType`; the
-  account is a hash of `oauthAccount.accountUuid` in `~/.claude.json`.
-- **Codex**: no request. The newest `rollout-*.jsonl` under
-  `$CODEX_HOME/sessions` (`~/.codex`), written in the last 8 days, read
-  from its last 512 KiB for the last `rate_limits` Codex recorded (`primary`
-  and `secondary`: percent used, window length, reset). The account is a
-  hash of `tokens.account_id` in `auth.json`; nothing else in that file is
-  read. The reading is as old as Codex's last turn here, which
-  `observed_at` says.
+Desktop reads Claude's usage only while that harness is requested and isn't
+configured for API billing. It checks for an unexpired token in Claude Code's
+credential file. When the file is absent, macOS can use the Keychain quietly
+if Claude cloud sessions are enabled. It sends the token only to Anthropic's usage endpoint and
+checks the selected login again before accepting the measurement and on each
+15-second collection tick while a reading is cached. Desktop
+publishes percentages, window names, reset times, the observation time,
+source and known plan. It publishes no email or account identifier.
+The wire can carry a workspace-scoped account token only when its producer
+has consent for correlation in that workspace and can tie the token to the
+measured login. Desktop has no such source. Codex rollout limits likewise
+lack a binding to the current login, so Codex usage is unknown.
 
-Only percentages, reset times, the plan and an opaque account id
-(`acct_` and 16 hex digits of a SHA-256: equal on two computers sharing one
-login, never the id or an email address) leave the computer. **Share
-subscription usage** under Settings › Spawned agents (`spawn_share_usage`,
-on unless turned off; an agent may turn it off, only the person turns it on;
-`spawn_share_usage` in a workspace policy, person-only) turns it off: no
-reading is asked for or sent, and the next heartbeat goes out without it.
+A report expires after 330 seconds or when any reported window resets.
+Failed refreshes leave usage unknown. A 429 pauses Claude requests for
+30 minutes and clears the previous measurement. Turning sharing off revokes
+collection demand and clears the snapshot. A request already in progress may
+finish, but its result is discarded. The next advertisement carries no usage.
+See [the wire fields](node-lifecycle.md#subscription-usage).
 
 ## Where Codex can be spawned
 

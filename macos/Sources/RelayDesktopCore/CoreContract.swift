@@ -10253,8 +10253,8 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
     /// Whether this computer's spawn node advertises how much of each
     /// harness's subscription its login has left (percent used per limit
     /// window and when each resets), so agents can spawn where a plan has
-    /// room. On unless turned off; an agent may turn it off, only the
-    /// person turns it on. Absent in older cores.
+    /// room. Off unless enabled by the person. An agent may turn it off.
+    /// Absent in older cores.
     public let spawnShareUsage: Bool?
     /// A teammate's direct message to a Claude Code session with Agent
     /// Relay's plugin starts a user turn, labelled with the sender; on by
