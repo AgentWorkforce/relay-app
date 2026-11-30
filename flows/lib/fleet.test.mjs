@@ -153,6 +153,21 @@ test("the real local-load decision can vouch a complete named root failure", () 
   assert.equal(adjusted.ok, true, "both vouch preconditions are active in these regressions");
 });
 
+test("complete parallel child framing stays red at the real local-load gate", () => {
+  const parallelChild = [
+    "running 1 test",
+    "test child ... ok",
+    "",
+    "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2513 filtered out; finished in 0.04s",
+    "",
+    "test parent ... ok",
+  ].join("\n");
+  const { local, adjusted } = localLoadDecision(enclosing(parallelChild));
+  assert.deepEqual(local.failedTests, [], "complete child output without a parent prefix is ambiguous");
+  assert.equal(local.ok, false, "classification must preserve the raw failure");
+  assert.equal(adjusted.ok, false, "vouch and green Actions cannot classify parallel child output");
+});
+
 test("truncated or failing child output cannot pass the real local-load gate", () => {
   for (const stdout of [
     enclosing(failingChild),

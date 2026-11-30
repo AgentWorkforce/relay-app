@@ -207,6 +207,8 @@ const verdict = /^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) i
 // In the retained Cargo output, a child inherits stdout and interrupts a
 // parent's unfinished status line. Recognize only the complete successful
 // one-test block, including the parent's resumed status.
+// This is serial framing only. Parallel child output without that parent
+// prefix stays unclassified, so a red step cannot be vouched green.
 const successfulChild = /^(test \S+ \.\.\. )\r?\nrunning 1 test\r?\ntest \S+ \.\.\. ok\r?\n\r?\ntest result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out; finished in \d+(?:\.\d+)?s\r?\n\r?\nok$/gm;
 
 /** Return named failures only when all Cargo-started harnesses reported. */
