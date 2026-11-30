@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **Sign-in prompts stay visible after Cloud refuses a renewed session.** On macOS, Linux and Windows, a late response to a request made before renewal no longer clears the request to sign in again.
+- **Sign-in prompts stay visible after Cloud refuses a renewed session.** On macOS, Linux and Windows, a late response to a request sent before the refusal no longer clears the prompt to sign in again.
 
 - **Hosted Relay replies use the current Codex chat name.** On macOS, Linux and Windows, a renamed Codex chat sends through the Desktop-managed Agent Relay MCP as the same Relaycast identity it uses through the local session socket. Threaded replies stay in their original conversation. This requires the matching Agent Relay Cloud update.
 
