@@ -3383,7 +3383,7 @@ final class AppModelTests: XCTestCase {
         relay.openComposer("@bot")
 
         let error = await relay.sendMessage(to: "@bot", text: "status?")
-        XCTAssertNil(error)
+        XCTAssertEqual(error, .sent)
         // Live, but Relaycast still holds it: never shown as delivered.
         XCTAssertEqual(relay.deliveryNote(at: "bot")?.text, "Queued — not yet handed to the agent")
 
@@ -3504,7 +3504,7 @@ final class AppModelTests: XCTestCase {
         await model.bootstrapIfNeeded()
         model.relay.openComposer("ghost@box")
         let error = await model.relay.sendMessage(to: "ghost@box", text: "hello")
-        XCTAssertEqual(error, "No such agent")
+        XCTAssertEqual(error, .failed("No such agent"))
         XCTAssertEqual(model.relay.recipient(at: "ghost@box").map { MessageDelivery.warning(for: $0) },
                        "No agent has this name or address.")
         XCTAssertEqual(core.lastParams("messages.send")?["address"] as? String, "ghost@box")
@@ -3535,7 +3535,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(relay.recipient(at: "bot")?.known, false)
         gate.signal()
         let sendError = await send.value
-        XCTAssertNil(sendError)
+        XCTAssertEqual(sendError, .accountChanged)
         XCTAssertNil(relay.deliveryNote(at: "bot"))
         XCTAssertTrue(relay.pendingMessages.isEmpty)
         XCTAssertEqual(relay.recipient(at: "bot")?.known, false)
@@ -3567,7 +3567,7 @@ final class AppModelTests: XCTestCase {
         await relay.lookUpRecipient("@bot")
         gate.signal()
         let sendError = await send.value
-        XCTAssertNil(sendError)
+        XCTAssertEqual(sendError, .accountChanged)
         XCTAssertEqual(relay.recipient(at: "bot")?.known, false)
         XCTAssertNil(relay.deliveryNote(at: "bot"))
         XCTAssertTrue(relay.pendingMessages.isEmpty)
@@ -4737,14 +4737,14 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(echo.map(PendingMessages.isPending), true)
         gate.signal()
         let sendError = await send.value
-        XCTAssertNil(sendError)
+        XCTAssertEqual(sendError, .sent)
         let listed = relay.shownHistory(at: "@bot")?.messages ?? []
         XCTAssertEqual(listed.map(\.id), ["m1"], "the history's own message replaces the echo")
 
         // A failed send shows nothing as on its way.
         core.on("messages.send") { _ in throw FakeCore.Failure(kind: "unavailable", message: "Relaycast is unreachable.") }
         let refused = await relay.sendMessage(to: "@bot", text: "again")
-        XCTAssertEqual(refused, "Relaycast is unreachable.")
+        XCTAssertEqual(refused, .failed("Relaycast is unreachable."))
         XCTAssertEqual(relay.shownHistory(at: "@bot")?.messages.map(\.id), ["m1"])
     }
 

@@ -21,6 +21,31 @@ impl State {
         self.release_hidden_waits_on_sign_in(previous.state, next.state);
         previous
     }
+
+    /// Keep quota evidence scoped to the latest account identity. A newly
+    /// discovered workspace is not a switch away from an existing view.
+    pub fn note_account_identity_change(
+        &mut self,
+        previous: &AccountStatus,
+        before: Option<SignInState>,
+    ) -> bool {
+        let account = self.account();
+        let workspace_changed = previous.workspace_id != account.workspace_id;
+        let person_changed = previous.person.as_ref().map(|person| &person.id)
+            != account.person.as_ref().map(|person| &person.id);
+        if workspace_changed
+            || person_changed
+            || (account.state == SignInState::SignedOut && before != Some(SignInState::SignedOut))
+        {
+            self.relaycast_upgrade = None;
+            self.last_relaycast_upgrade_at = None;
+            self.request_identity_revision = self.request_identity_revision.wrapping_add(1);
+            self.request_identity_started_at_ms =
+                chrono::Utc::now().timestamp_millis().max(0) as u64;
+        }
+        (workspace_changed && previous.workspace_id.is_some())
+            || (person_changed && previous.person.is_some())
+    }
 }
 
 /// Why this computer is not in the account's workspace, in the same words

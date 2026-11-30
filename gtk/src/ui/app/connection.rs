@@ -63,6 +63,17 @@ impl App {
         }
     }
 
+    /// Replace the connected shell after an actual identity switch. The
+    /// diagnostics poll is scoped separately and starts on its next request.
+    pub(super) fn retire_connected_account_view(&self) {
+        self.forget_account_view();
+        self.show_connected();
+        self.refresh_uploader(true);
+        self.refresh_relay();
+        self.load_settings();
+        self.refresh_claude_delivery();
+    }
+
     /// The event connection came up or went down.
     pub fn on_connection(&self, connected: bool, error: Option<String>) {
         let claude_interrupted = !connected && self.inner.claude_delivery_changes.replace(0) > 0;
