@@ -387,6 +387,8 @@ pub fn upload_floor(conn: &Connection) -> Result<Option<u64>> {
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut floor: Option<u64> = None;
     for (job, acknowledged) in jobs {
+        // Hot delivery is redundant. Only its parent proves full coverage.
+        if delivery::live_lane::is_redundant(conn, &job)? { continue; }
         let acknowledged = u64::try_from(acknowledged).unwrap_or(0);
         let job_floor = if delivery::is_session_job(conn, &job)? && backfilling(conn, &job)? {
             0
