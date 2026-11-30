@@ -23,7 +23,7 @@ impl State {
     }
 
     /// Keep quota evidence scoped to the latest account identity. A newly
-    /// discovered workspace is not a switch away from an existing view.
+    /// discovered workspace can keep its view only for the same known person.
     pub fn note_account_identity_change(
         &mut self,
         previous: &AccountStatus,
@@ -43,8 +43,9 @@ impl State {
             self.request_identity_started_at_ms =
                 chrono::Utc::now().timestamp_millis().max(0) as u64;
         }
-        (workspace_changed && previous.workspace_id.is_some())
-            || (person_changed && previous.person.is_some())
+        let unchanged_known_person = previous.person.is_some() && !person_changed;
+        person_changed
+            || (workspace_changed && (previous.workspace_id.is_some() || !unchanged_known_person))
     }
 }
 
