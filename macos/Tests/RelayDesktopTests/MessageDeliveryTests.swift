@@ -23,6 +23,18 @@ final class MessageDeliveryTests: XCTestCase {
         XCTAssertEqual(MessageDelivery.note(nil, recipient: live).text, "Sent — delivery unknown")
     }
 
+    func testDelayedOrDuplicateRosterReadsDoNotRegressOneMessage() {
+        XCTAssertEqual(MessageDelivery.advanced(nil, observed: .queued), .queued)
+        XCTAssertEqual(MessageDelivery.advanced(.queued, observed: .delivered), .delivered)
+        XCTAssertEqual(MessageDelivery.advanced(.delivered, observed: .queued), .delivered)
+        XCTAssertEqual(MessageDelivery.advanced(.heldForApproval, observed: .delivered), .heldForApproval)
+        XCTAssertEqual(MessageDelivery.advanced(.pickedUp, observed: .heldForApproval), .heldForApproval)
+        XCTAssertEqual(MessageDelivery.advanced(.heldForApproval, observed: .pickedUp), .pickedUp)
+        XCTAssertEqual(MessageDelivery.advanced(.pickedUp, observed: .pickedUp), .pickedUp)
+        XCTAssertEqual(MessageDelivery.advanced(.pickedUp, observed: nil), .pickedUp)
+        XCTAssertEqual(MessageDelivery.advanced(.queued, observed: .noSuchAgent), .queued)
+    }
+
     func testARecipientThatIsNotRunningIsWarnedAbout() {
         XCTAssertNil(MessageDelivery.warning(for: Recipient(agent: agent(.live), known: true)))
         XCTAssertNil(MessageDelivery.warning(for: Recipient(agent: agent(.idle), known: true)))

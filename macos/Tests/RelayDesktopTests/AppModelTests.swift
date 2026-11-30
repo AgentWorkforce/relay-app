@@ -3393,6 +3393,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(delivered)
         XCTAssertEqual(core.lastParams("roster.get")?["message_id"] as? String, "m1")
 
+        // A delayed older status cannot take this exact message backwards.
+        message.value = "queued"
+        await relay.lookUpRecipient("bot")
+        XCTAssertEqual(relay.deliveryNote(at: "bot")?.text, "Handed to recipient host — input acceptance unknown")
+
         // A read that cannot tell keeps what Relaycast last reported.
         message.value = nil
         await relay.lookUpRecipient("bot")

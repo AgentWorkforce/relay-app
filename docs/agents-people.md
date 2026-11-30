@@ -93,7 +93,11 @@ message or closing the sheet drops the note. Beneath the composer it says
 whether a reply is expected, with when the recipient was last seen. The
 roster's liveness does not establish that a native harness can accept input.
 The current `picked_up` state can mean acknowledgement or refusal, so it
-does not establish an explicit read by the agent.
+does not establish an explicit read by the agent. Delayed or duplicate reads
+for the same message cannot replace a later known stage with an earlier one;
+an unknown read preserves the last known stage. Claude's temporary approval
+hold can appear after `picked_up` and clear back to it; the old roster
+contract has no revision to order those two observations.
 
 The Linux app's Messages window does the same for its conversations: a
 recipient is looked up when its conversation is shown and two seconds after a

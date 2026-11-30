@@ -113,7 +113,7 @@ impl App {
                 let mut state = chat.state.borrow_mut();
                 if let (Some(message), Some(sent)) = (recipient.message, state.last_send.as_mut()) {
                     if sent.message_id == message_id {
-                        sent.state = Some(message);
+                        sent.state = advanced_state(sent.state, Some(message));
                     }
                 }
                 state.recipient = Some(recipient);
