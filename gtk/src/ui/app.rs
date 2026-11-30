@@ -459,7 +459,7 @@ impl App {
 
     /// A snapshot newer than any before.
     pub fn on_status(&self, snapshot: Status) {
-        let (landed, first) = self.update_state(|state| {
+        let (landed, first, retire_account_view) = self.update_state(|state| {
             let previous_account = state.prepare_account_update(&snapshot.account);
             let before = state
                 .snapshot
@@ -469,19 +469,8 @@ impl App {
             state.core_connected = true;
             let landed = state.sign_in_landed(before);
             let first = !std::mem::replace(&mut state.launch_recorded, true);
+            let retire_account_view = state.note_account_identity_change(&previous_account, before);
             let account = state.account();
-            if previous_account.workspace_id != account.workspace_id
-                || previous_account.person.as_ref().map(|person| &person.id)
-                    != account.person.as_ref().map(|person| &person.id)
-                || (account.state == SignInState::SignedOut
-                    && before != Some(SignInState::SignedOut))
-            {
-                state.relaycast_upgrade = None;
-                state.last_relaycast_upgrade_at = None;
-                state.request_identity_revision = state.request_identity_revision.wrapping_add(1);
-                state.request_identity_started_at_ms =
-                    chrono::Utc::now().timestamp_millis().max(0) as u64;
-            }
             match account.state {
                 SignInState::Denied | SignInState::Expired | SignInState::Error => {
                     state.sign_in_error = account.error.clone();
@@ -505,8 +494,9 @@ impl App {
             if state.signing_out && state.sign_out_answered && !state.account_present() {
                 state.signing_out = false;
             }
-            (landed, first)
+            (landed, first, retire_account_view)
         });
+        self.retire_connected_account_view_if_needed(retire_account_view);
         if first {
             self.record(
                 TelemetryOperation::AppLaunch,

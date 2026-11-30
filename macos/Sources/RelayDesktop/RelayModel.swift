@@ -1060,13 +1060,23 @@ final class RelayModel {
         pendingMessages[endpoint]?.removeAll { $0.sent && $0.sentId.map(ids.contains) ?? true }
     }
 
+    enum SendMessageResult: Equatable {
+        case sent
+        case failed(String)
+        case accountChanged
+    }
+
+    var sendAccountToken: UUID { account }
+
     /// Sends as the signed-in person; the answer's delivery state is kept
     /// for the composer. The message shows in the conversation at once, as
-    /// on its way, until the history lists it. Returns why the send failed.
-    func sendMessage(to raw: String, text: String) async -> String? {
+    /// on its way, until the history lists it. A superseded account is
+    /// distinct from success so its old send cannot clear the new composer.
+    func sendMessage(to raw: String, text: String) async -> SendMessageResult {
         let endpoint = Self.endpoint(raw)
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return "Type a message first." }
+        guard !body.isEmpty else { return .failed("Type a message first.") }
+        let current = account
         let (address, to) = Self.recipientParams(endpoint)
         let params = SendParams(address: address, text: body, to: to)
         let echo = PendingMessages.echo(body)
@@ -1074,42 +1084,51 @@ final class RelayModel {
         // The echo goes at once when the send fails, and once a history
         // read lists the message when it succeeds.
         var taken = false
-        defer { if !taken { pendingMessages[endpoint]?.removeAll { $0.echo.id == echo.id } } }
+        defer {
+            if !taken, current == account {
+                pendingMessages[endpoint]?.removeAll { $0.echo.id == echo.id }
+            }
+        }
         do {
             let sent = try await client.messagesSend(params)
+            guard current == account else { return .accountChanged }
             taken = true
             if let index = pendingMessages[endpoint]?.firstIndex(where: { $0.echo.id == echo.id }) {
                 pendingMessages[endpoint]?[index].sent = true
                 pendingMessages[endpoint]?[index].sentId = sent.messageId
             }
-            guard endpoint == composerEndpoint else { return nil }
+            guard endpoint == composerEndpoint else { return .sent }
             recipientReads += 1
             recipient = (endpoint, sent.recipient)
             lastSend = (endpoint, sent.messageId, sent.recipient.message)
             // A failed read's backoff holds the follow-up reads too; the
             // message shows as on its way until the next read lists it.
             if !backingOff(endpoint) { await loadConversation(endpoint) }
+            guard current == account else { return .accountChanged }
             // Relaycast hands a message to a running agent's host within
             // moments; read its state again once it has had the chance.
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 // Only while the composer still shows this send: a To changed
                 // since retired it, and its read never displaces the new one.
-                guard let self, sent.messageId != nil, self.lastSend?.endpoint == endpoint,
+                guard let self, current == self.account, sent.messageId != nil, self.lastSend?.endpoint == endpoint,
                       self.lastSend?.messageId == sent.messageId, !self.backingOff(endpoint) else { return }
                 let lookUp = await self.readRecipient(endpoint)
+                guard current == self.account else { return }
                 self.settleRead(endpoint, conversation: .dropped, recipient: lookUp)
             }
-            return nil
+            return .sent
         } catch let error as CoreError where error.kind == ErrorKind.notFound.rawValue {
+            guard current == account else { return .accountChanged }
             if endpoint == composerEndpoint {
                 recipientReads += 1
                 recipient = (endpoint, Recipient(agent: nil, known: true))
                 lastSend = nil
             }
-            return MessageDelivery.note(.noSuchAgent, recipient: nil).text
+            return .failed(MessageDelivery.note(.noSuchAgent, recipient: nil).text)
         } catch {
-            return error.localizedDescription
+            guard current == account else { return .accountChanged }
+            return .failed(error.localizedDescription)
         }
     }
 }
