@@ -25,14 +25,18 @@ native creation provenance.
 
 ## Durability and privacy
 
-An open span is recorded before capture. Successful capture seals its end.
+An open span is recorded before capture. Every returned capture attempt seals
+its end, including a no-op or an error after a committed prefix; empty spans
+are removed.
 After a crash, a new process seals an earlier process's open obligation against
 the current feed head. A failed completion write remains recoverable; capture
 and the historical parent retain full coverage if the urgency queue is
 unavailable. Feed replacement clears span positions through the existing
 restart operation and preserves the normal monotonic revision-base behavior.
 The existing migration restart that retains prepared bodies still retains
-their exact bytes and batch identities.
+their exact bytes and batch identities. Adjacent or overlapping sealed spans
+coalesce without bridging unobserved historical gaps or changing prepared
+requests.
 
 Each span cursor advances in the same transaction that stores its batch,
 scrub quarantine, or policy hold. Prepared requests, exact-byte dispatch
@@ -40,7 +44,9 @@ checks, lease keepalive, receipt validation, failures, conflict isolation and
 ownership holds use the existing delivery worker. No receiver result becomes
 an acknowledgement without the existing acceptance proof. Parent exclusions,
 folder privacy, selected membership and the operator's oops window remain
-effective at preparation and immediately before dispatch. Revocation cannot
+effective at preparation and immediately before dispatch. Exhausting the last
+hot span skips only feed scanning: held copies and eligible scrub quarantine
+retries still pass through those same preparation gates. Revocation cannot
 retract an already dispatched request, as with ordinary delivery.
 
 The parent alone proves contiguous historical coverage. Its acknowledged
@@ -102,9 +108,11 @@ large record retains the existing per-record content bound. Selection and
 pending work remain durable, with bounded per-turn reads and payload memory.
 
 Compaction requires exclusive maintenance access across both delivery lanes.
-If a send is in flight, compaction is deferred rather than placing a waiting
-writer ahead of fresh delivery. A compaction already running can still delay
-delivery; capture/maintenance boundaries are cooperative, not hard realtime.
+Once requested between historical passes, compaction closes admission to new
+passes in both lanes until existing sends drain. Lock acquisition remains a
+nonblocking attempt; no waiting writer queues behind a historical network
+request. Existing sends and compaction itself can still delay delivery;
+capture/maintenance boundaries are cooperative, not hard realtime.
 
 The direct-upload transport can PUT and poll one batch while another admission
 request is pending. The client transport test exercises the real receiver,

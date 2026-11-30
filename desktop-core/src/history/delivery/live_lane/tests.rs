@@ -1,5 +1,5 @@
 use super::*;
-fn fixture() -> (tempfile::TempDir, Connection, String, String) {
+pub(super) fn fixture() -> (tempfile::TempDir, Connection, String, String) {
     let (dir, conn, parent) = parent_fixture();
     let child = ensure(&conn, &parent, 0).unwrap().unwrap();
     (dir, conn, parent, child)
@@ -34,15 +34,16 @@ fn parent_fixture() -> (tempfile::TempDir, Connection, String) {
     .job_id;
     (dir, conn, parent)
 }
-fn event(conn: &Connection, id: &str, session: &str) {
+pub(super) fn event(conn: &Connection, id: &str, session: &str) {
     test_evidence(conn).execute("INSERT INTO session_events(source,session_id,event_uid,ts_ms,role,kind,text) VALUES ('claude',?1,?2,42,'user','text','synthetic')",params![session,id]).unwrap();
 }
-fn hot(conn: &Connection) {
-    let before = feed::head(conn).unwrap();
+pub(super) fn hot(conn: &Connection) {
+    let path = std::path::Path::new(conn.path().unwrap()).with_file_name("history.db");
+    let ids = capturing(&path, feed::head(conn).unwrap(), "fixture", "fixture").unwrap();
     event(conn, "fresh-event", "fresh");
-    offer(conn, before, feed::head(conn).unwrap()).unwrap();
+    captured(&path, &ids, feed::head(conn).unwrap()).unwrap();
 }
-fn claim(conn: &Connection, id: &str) -> ClaimedBatch {
+pub(super) fn claim(conn: &Connection, id: &str) -> ClaimedBatch {
     prepare_batch(conn, id, 0).unwrap();
     claim_batch(conn, id, "fixture-worker", 30_000, &|| 100)
         .unwrap()
