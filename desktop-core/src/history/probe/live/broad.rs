@@ -2,7 +2,10 @@
 use super::*;
 mod cold;
 mod initial;
+mod pacing;
 mod remote;
+#[cfg(test)]
+mod shallow_capture_tests;
 mod startup;
 pub(super) use remote::{remote, Remote};
 pub(super) use startup::capture;
@@ -31,6 +34,8 @@ pub(super) struct Context<'a> {
 
 struct Scheduler<'a> {
     context: Context<'a>,
+    pacing: pacing::Pacing,
+    current_recent_next: bool,
     owed: Option<Owed>,
     lost: bool,
     backstop: Instant,
@@ -77,6 +82,8 @@ impl<'a> Scheduler<'a> {
             initial_unfinished_closings: 0,
             scan_paused: false,
             context,
+            pacing: Default::default(),
+            current_recent_next: true,
             owed: None,
             lost: false,
             backstop: now,
@@ -111,21 +118,48 @@ impl<'a> Scheduler<'a> {
             if cold_ready && (self.hot_since_cold || hot_due.is_none_or(|due| due > now)) {
                 self.cold();
             } else if hot_due.is_some_and(|due| now >= due) {
-                self.hot();
+                self.hot_ready(now);
             } else {
                 self.wait(now, hot_due);
             }
         }
     }
 
+    fn background_due(&self) -> Instant {
+        self.pacing
+            .background_due(self.context.last, self.options())
+    }
+
+    // Only validated current-write/recent hints may borrow one path. Arbitrary
+    // retained paths continue to owe their complete background recovery gap.
+    fn current_path(&self) -> Option<PathBuf> {
+        let pending = self.owed.as_ref()?;
+        let recent = self
+            .recent_hot
+            .iter()
+            .find(|path| pending.paths.contains(*path));
+        let native = pending
+            .priority
+            .iter()
+            .find(|path| pending.paths.contains(*path));
+        if self.current_recent_next {
+            recent.or(native)
+        } else {
+            native.or(recent)
+        }
+        .cloned()
+    }
+
     fn hot_due(&self) -> Option<Instant> {
-        self.owed
+        let pending = self
+            .owed
             .as_ref()
-            .filter(|pending| !pending.paths.is_empty())
-            .map(|pending| {
-                (pending.first + self.context.options.debounce)
-                    .max(self.context.last.ended + gap(self.context.last.took, self.options()))
-            })
+            .filter(|pending| !pending.paths.is_empty())?;
+        let mut due = self.background_due();
+        if self.current_path().is_some() {
+            due = due.min(self.pacing.current_due(self.context.last, self.options()));
+        }
+        Some(due.max(pending.first + self.context.options.debounce))
     }
 
     /// Admit queued events and validate consent before doing any capture.
@@ -313,12 +347,47 @@ impl<'a> Scheduler<'a> {
         self.backstop = now + self.coverage_interval();
     }
 
+    fn hot_ready(&mut self, now: Instant) {
+        if now < self.background_due() {
+            self.hot_current();
+        } else {
+            self.hot();
+        }
+    }
+
     fn hot(&mut self) {
         let Some(pending) = self.owed.as_ref() else {
             return;
         };
-        let fs_event = pending.fs_event;
         let paths = pending.paths_with_recent(&self.recent_hot);
+        self.hot_paths(paths, false);
+    }
+
+    fn hot_current(&mut self) {
+        let Some(path) = self.current_path() else {
+            return;
+        };
+        let native = self
+            .owed
+            .as_ref()
+            .is_some_and(|pending| pending.priority.contains(&path));
+        self.current_recent_next = !self.current_recent_next;
+        self.hot_paths(vec![path.clone()], true);
+        // A failed attempt retains its obligation, but cannot pin either
+        // bounded hint class ahead of all of its siblings.
+        if let Some(pending) = self.owed.as_mut() {
+            if native && pending.paths.contains(&path) {
+                pending.priority.retain(|known| known != &path);
+                pending.priority.push(path);
+            }
+        }
+    }
+
+    fn hot_paths(&mut self, paths: Vec<PathBuf>, borrowed: bool) {
+        let Some(pending) = self.owed.as_ref() else {
+            return;
+        };
+        let fs_event = pending.fs_event;
         if paths.is_empty() {
             if !pending.full {
                 self.owed = None;
@@ -332,7 +401,11 @@ impl<'a> Scheduler<'a> {
                     .flat_map(|path| watch.sources(path).map(|source| (source, path.clone()))),
             );
         }
-        let paced = self.context.last.ended + gap(self.context.last.took, self.options());
+        let paced = if borrowed {
+            self.pacing.current_due(self.context.last, self.options())
+        } else {
+            self.background_due()
+        };
         let debounced = pending.first + self.context.options.debounce;
         let waited = Some(paced.saturating_duration_since(debounced.max(self.context.last.ended)));
         let started = Instant::now();
@@ -360,10 +433,14 @@ impl<'a> Scheduler<'a> {
                     )
                 }
             });
-        self.context.last = Swept {
+        let completed = Swept {
             ended: Instant::now(),
             took: started.elapsed(),
         };
+        let options = self.options().clone();
+        self.pacing
+            .completed(self.context.last, completed, borrowed, &options);
+        self.context.last = completed;
         self.hot_since_cold = true;
         let attempted: Vec<_> = self
             .recent_hot
