@@ -3573,6 +3573,47 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(relay.pendingMessages.isEmpty)
     }
 
+    func testAFailedOldAccountSendKeepsItsDraftOnlyForThatAccount() async {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        core.on("messages.send") { _ in
+            gate.wait()
+            throw FakeCore.Failure(kind: "unavailable", message: "Relaycast is unreachable.")
+        }
+        var original = FakeCore.signedIn
+        original["workspace_id"] = "original-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 2, account: original))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let signedIn = await eventually { model.accountID != nil && model.workspaceID != nil }
+        XCTAssertTrue(signedIn)
+        let originalPerson = model.accountID
+        relay.openComposer("@bot")
+        let send = Task { await relay.sendMessage(to: "@bot", text: "keep this draft") }
+        let started = await eventually { self.core.callCount("messages.send") == 1 }
+        XCTAssertTrue(started)
+
+        var another = original
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        another["workspace_id"] = "other-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
+        gate.signal()
+        let result = await send.value
+        XCTAssertEqual(result, .accountChanged)
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "A draft cannot appear in B")
+
+        core.setStatus(FakeCore.snapshot(revision: 4, account: original))
+        let returned = await eventually { model.accountID == originalPerson }
+        XCTAssertTrue(returned)
+        let recovered = relay.takeInterruptedDraft(at: "@bot")
+        XCTAssertEqual(recovered?.text, "keep this draft")
+        XCTAssertEqual(recovered?.sendUnconfirmed, true)
+    }
+
     func testCarriesAnOptOutOverOnceAndForgetsTheOldKeys() async {
         defaults.set(false, forKey: LegacyMigration.analyticsEnabledKey)
         defaults.set("old-id", forKey: LegacyMigration.analyticsIdentityKey)

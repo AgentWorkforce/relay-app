@@ -24,6 +24,7 @@ struct MessageSheet: View {
     @State private var isSending = false
 
     private var endpoint: String { RelayModel.endpoint(model.messageEndpoint) }
+    private var accountScope: RelayModel.SendAccountScope? { relay.sendAccountScope }
 
     private var canSend: Bool {
         !isSending && !endpoint.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -92,11 +93,21 @@ struct MessageSheet: View {
         .onChange(of: endpoint) { _, endpoint in
             error = nil
             relay.composerShows(endpoint)
+            recoverDraft()
+        }
+        .onChange(of: accountScope) { old, _ in
+            relay.saveInterruptedDraft(text, account: old, endpoint: endpoint)
+            text = ""
+            error = nil
+            recoverDraft()
         }
         // A new message gives the last send's note way to the recipient's
         // state, so a warning about it is never hidden behind it.
         .onChange(of: text) { if !$1.isEmpty { relay.forgetLastSend() } }
-        .onAppear { relay.openComposer(endpoint) }
+        .onAppear {
+            relay.openComposer(endpoint)
+            recoverDraft()
+        }
         .onDisappear { relay.closeComposer() }
     }
 
@@ -125,6 +136,14 @@ struct MessageSheet: View {
         }
     }
 
+    private func recoverDraft() {
+        guard text.isEmpty, let draft = relay.takeInterruptedDraft(at: endpoint) else { return }
+        text = draft.text
+        if draft.sendUnconfirmed {
+            error = "The earlier send was not confirmed. Check the conversation before resending."
+        }
+    }
+
     /// The box clears at once and the message shows as on its way; a failed
     /// send puts the text back unless something else was typed meanwhile.
     private func send() {
@@ -133,10 +152,12 @@ struct MessageSheet: View {
         let target = model.messageEndpoint
         let body = text
         let account = relay.sendAccountToken
+        let sentScope = accountScope
         text = ""
         Task {
             let result = await relay.sendMessage(to: target, text: body)
             guard account == relay.sendAccountToken else {
+                if accountScope == sentScope { recoverDraft() }
                 isSending = false
                 return
             }

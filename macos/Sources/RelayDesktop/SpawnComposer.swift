@@ -12,6 +12,7 @@ struct SpawnComposer: View {
     @State private var error: String?
     @State private var sending = false
     @FocusState private var focused: Bool
+    private var accountScope: RelayModel.SendAccountScope? { relay.sendAccountScope }
 
     private var canSend: Bool { !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
@@ -40,8 +41,17 @@ struct SpawnComposer: View {
         .zoomFrame(maxWidth: 760, alignment: .leading)
         .zoomPadding(.horizontal, 32).zoomPadding(.vertical, 12)
         .frame(maxWidth: .infinity)
-        .onAppear { relay.openComposer(address) }
+        .onAppear {
+            relay.openComposer(address)
+            recoverDraft()
+        }
         .onDisappear { relay.closeComposer() }
+        .onChange(of: accountScope) { old, _ in
+            relay.saveInterruptedDraft(text, account: old, endpoint: address)
+            text = ""
+            error = nil
+            recoverDraft()
+        }
         .onChange(of: text) { if !$1.isEmpty { relay.forgetLastSend() } }
     }
 
@@ -55,6 +65,14 @@ struct SpawnComposer: View {
         }
     }
 
+    private func recoverDraft() {
+        guard text.isEmpty, let draft = relay.takeInterruptedDraft(at: address) else { return }
+        text = draft.text
+        if draft.sendUnconfirmed {
+            error = "The earlier send was not confirmed. Check the conversation before resending."
+        }
+    }
+
     /// The box clears at once; a failed send puts the text back unless
     /// something else was typed meanwhile.
     private func send() {
@@ -63,10 +81,12 @@ struct SpawnComposer: View {
         error = nil
         let body = text
         let account = relay.sendAccountToken
+        let sentScope = accountScope
         text = ""
         Task {
             let result = await relay.sendMessage(to: address, text: body)
             guard account == relay.sendAccountToken else {
+                if accountScope == sentScope { recoverDraft() }
                 sending = false
                 return
             }
