@@ -2486,20 +2486,42 @@ fn only_the_shown_conversation_and_unsettled_sends_are_followed(runtime: &tokio:
     // second has none.
     case.open_conversation("@quiet");
     case.open_conversation("bos@cloud");
+    case.settle();
     let before: Vec<usize> = ["web@desk", "@quiet", "bos@cloud"]
         .iter()
         .map(|endpoint| case.lookups(endpoint))
         .collect();
-    for what in ["sessions", "roster", "messages"] {
+    let (held, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    case.answer(
+        "roster.get",
+        held_answer(
+            held.clone(),
+            release.clone(),
+            recipient(Some("live"), None, true),
+        ),
+    );
+    // Keep the first read in flight while the next invalidations arrive.
+    // Otherwise a fast response can let each event start a separate read.
+    case.emit("invalidated", json!({"what": "sessions"}));
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), held.notified())
+            .await
+            .unwrap()
+    });
+    for what in ["roster", "messages"] {
         case.emit("invalidated", json!({"what": what}));
     }
-    case.pump(|case| case.lookups("bos@cloud") > before[2]);
     case.settle();
     assert_eq!(case.lookups("web@desk"), before[0]);
     assert_eq!(case.lookups("@quiet"), before[1]);
-    // One read runs at a time: three invalidations mid-read make one more
-    // read, not three.
-    assert!(case.lookups("bos@cloud") - before[2] <= 2);
+    assert_eq!(case.lookups("bos@cloud"), before[2] + 1);
+    case.answer("roster.get", recipient(Some("live"), None, true));
+    release.notify_one();
+    // One read runs at a time: the two invalidations mid-read make one more
+    // read, not two.
+    case.pump(|case| case.lookups("bos@cloud") >= before[2] + 2);
+    case.settle();
+    assert_eq!(case.lookups("bos@cloud"), before[2] + 2);
     // Shown again, a conversation is read again.
     case.app.select_chat("@quiet");
     case.pump(|case| case.lookups("@quiet") > before[1]);
@@ -2783,6 +2805,181 @@ fn a_queued_message_to_a_stopped_agent_says_so(runtime: &tokio::runtime::Runtime
 }
 
 // Leaving the account.
+
+fn old_account_send_answer_is_dropped(
+    runtime: &tokio::runtime::Runtime,
+    not_found: bool,
+    first_person: bool,
+) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    if first_person {
+        let mut unknown = workspace_snapshot();
+        unknown["account"]["person"] = Value::Null;
+        case.set_state(unknown);
+        case.pump(|case| {
+            case.app
+                .with_state(|state| state.account().person.is_none())
+        });
+    }
+    let (held, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    case.answer(
+        "messages.send",
+        Answer::with({
+            let (held, release) = (held.clone(), release.clone());
+            move |_| {
+                let (held, release) = (held.clone(), release.clone());
+                async move {
+                    held.notify_one();
+                    release.notified().await;
+                    if not_found {
+                        Err(RpcError::new(
+                            ErrorKind::NotFound,
+                            "No agent is at that address.",
+                        ))
+                    } else {
+                        Ok(sent(
+                            recipient(Some("live"), Some("queued"), true),
+                            "old-message",
+                        ))
+                    }
+                }
+            }
+        }),
+    );
+    let old = case.open_conversation("web@desk");
+    old.text.buffer().set_text("old account");
+    case.app.send_chat("web@desk");
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), held.notified())
+            .await
+            .unwrap()
+    });
+
+    // The account changes while retaining the Connected view and the exact
+    // same recipient address. A person first appearing is a change too.
+    let previous_identity = case.app.with_state(|state| state.request_identity_revision);
+    let mut next = workspace_snapshot();
+    if !first_person {
+        next["account"]["person"]["id"] = json!("person-new");
+        next["account"]["workspace_id"] = json!("workspace-new");
+        next["workspace"]["workspace_id"] = json!("workspace-new");
+    }
+    case.set_state(next);
+    case.pump(|case| {
+        case.app.view() == Some(View::Connected)
+            && case.app.with_state(|state| state.request_identity_revision) != previous_identity
+            && case.app.chat("web@desk").is_none()
+    });
+    let new = case.open_conversation("web@desk");
+    assert!(!Rc::ptr_eq(&old, &new));
+    assert!(new.state.borrow().last_send.is_none());
+    assert!(new.state.borrow().echoes.is_empty());
+    assert!(new
+        .state
+        .borrow()
+        .recipient
+        .as_ref()
+        .is_some_and(|recipient| recipient.agent.is_some()));
+    let lookups = case.lookups("web@desk");
+
+    release.notify_one();
+    case.wait(3);
+    assert!(new.state.borrow().last_send.is_none());
+    assert!(new.state.borrow().error.is_none());
+    assert!(new.state.borrow().echoes.is_empty());
+    assert!(new
+        .state
+        .borrow()
+        .recipient
+        .as_ref()
+        .is_some_and(|recipient| recipient.agent.is_some()));
+    assert_eq!(
+        case.lookups("web@desk"),
+        lookups,
+        "the old send starts no new-account follow-up"
+    );
+}
+
+fn old_account_send_success_does_not_restore_a_receipt(runtime: &tokio::runtime::Runtime) {
+    old_account_send_answer_is_dropped(runtime, false, false);
+}
+
+fn old_account_not_found_does_not_replace_a_recipient(runtime: &tokio::runtime::Runtime) {
+    old_account_send_answer_is_dropped(runtime, true, false);
+}
+
+fn first_person_identity_retires_an_old_send(runtime: &tokio::runtime::Runtime) {
+    old_account_send_answer_is_dropped(runtime, false, true);
+}
+
+fn same_account_status_keeps_an_in_flight_send(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    let (held, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    case.answer(
+        "messages.send",
+        held_answer(
+            held.clone(),
+            release.clone(),
+            sent(
+                recipient(Some("live"), Some("queued"), true),
+                "same-account-message",
+            ),
+        ),
+    );
+    let chat = case.open_conversation("web@desk");
+    chat.text.buffer().set_text("same account");
+    case.app.send_chat("web@desk");
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), held.notified())
+            .await
+            .unwrap()
+    });
+
+    let (revision, identity) = case.app.with_state(|state| {
+        (
+            state.snapshot.as_ref().unwrap().revision,
+            state.request_identity_revision,
+        )
+    });
+    case.set_state(workspace_snapshot());
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.snapshot.as_ref().unwrap().revision > revision)
+    });
+    assert_eq!(
+        case.app.with_state(|state| state.request_identity_revision),
+        identity
+    );
+    assert!(Rc::ptr_eq(&case.app.chat("web@desk").unwrap(), &chat));
+    release.notify_one();
+    case.pump(|_| chat.state.borrow().last_send.is_some());
+    assert_eq!(delivery(&chat), "Queued — not yet handed to the agent");
+}
+
+fn first_workspace_id_does_not_retire_a_connected_chat(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    let mut pending = workspace_snapshot();
+    pending["account"]["workspace_id"] = Value::Null;
+    case.set_state(pending);
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.account().workspace_id.is_none())
+    });
+    let chat = case.open_conversation("web@desk");
+    let revision = case
+        .app
+        .with_state(|state| state.snapshot.as_ref().unwrap().revision);
+
+    case.set_state(workspace_snapshot());
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.snapshot.as_ref().unwrap().revision > revision)
+    });
+    assert!(Rc::ptr_eq(&case.app.chat("web@desk").unwrap(), &chat));
+}
 
 fn a_mutation_answered_on_the_disconnect_screen_is_dropped(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
@@ -3327,6 +3524,26 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "a_queued_message_to_a_stopped_agent_says_so",
         a_queued_message_to_a_stopped_agent_says_so,
+    ),
+    (
+        "old_account_send_success_does_not_restore_a_receipt",
+        old_account_send_success_does_not_restore_a_receipt,
+    ),
+    (
+        "old_account_not_found_does_not_replace_a_recipient",
+        old_account_not_found_does_not_replace_a_recipient,
+    ),
+    (
+        "first_person_identity_retires_an_old_send",
+        first_person_identity_retires_an_old_send,
+    ),
+    (
+        "same_account_status_keeps_an_in_flight_send",
+        same_account_status_keeps_an_in_flight_send,
+    ),
+    (
+        "first_workspace_id_does_not_retire_a_connected_chat",
+        first_workspace_id_does_not_retire_a_connected_chat,
     ),
     (
         "a_mutation_answered_on_the_disconnect_screen_is_dropped",
