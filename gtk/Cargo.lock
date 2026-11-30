@@ -165,16 +165,14 @@ dependencies = [
 
 [[package]]
 name = "ai-hist"
-version = "0.63.1"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cade26794a11826eaada203cfb2e7de9b87178213443ae92ccde1ba131759669"
+checksum = "8df823882f2ffb5afc98b4733943aa722cd4e702b13c6e894b6980abae11ded0"
 dependencies = [
  "anyhow",
- "base64 0.22.1",
  "chrono",
- "fs2",
  "fs4",
- "libc",
+ "kqueue",
  "notify",
  "rmpv",
  "rusqlite",
@@ -183,7 +181,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tempfile",
  "url",
  "zstd",
 ]
@@ -1323,9 +1320,9 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "history-provider-sources"
-version = "0.63.1"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "77f5f15c77f09fec3c1f45e1df54a1410a0fd6c6c8c3b5426b36e3c38397fe20"
+checksum = "db9085d643eda362681a696bd23c13d4e1532901d07d957e9e6caa9407d70047"
 dependencies = [
  "ai-hist",
  "anyhow",
@@ -1334,9 +1331,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "tempfile",
  "ureq",
- "url",
 ]
 
 [[package]]
@@ -4313,27 +4308,27 @@ dependencies = [
 
 [[package]]
 name = "zstd"
-version = "0.13.3"
+version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e91ee311a569c327171651566e07972200e76fcfe2242a4fa446149a3881c08a"
+checksum = "b04655dc7bf4abd8ebe23dac6bef20fceea52a29ad19e37a4101b3951d7e8b45"
 dependencies = [
  "zstd-safe",
 ]
 
 [[package]]
 name = "zstd-safe"
-version = "7.3.0"
+version = "7.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "64d80649ab6db9d9f6f9c80a40becd948eda4714a0a5ac8c4d157a32231c7882"
+checksum = "df2575690b2a3eccad509fe7898cdde32a5afca06a06449ff4dcfb318c7b7281"
 dependencies = [
  "zstd-sys",
 ]
 
 [[package]]
 name = "zstd-sys"
-version = "2.1.0+zstd.1.5.7"
+version = "2.2.0+zstd.1.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ef0a8027ec3ee71300ab3bcbcd0393f434aa72b91ca6d635a39941deae8eea0"
+checksum = "c3f4089cda6dda4dc43c43dd9f8964140064fd2f752f3da46c3a483c3c175160"
 dependencies = [
  "cc",
  "pkg-config",
