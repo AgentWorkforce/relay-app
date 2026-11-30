@@ -30,6 +30,10 @@ pub const SPAWN_TEAMMATES_TITLE: &str = "Allow teammates to spawn here";
 pub const SPAWN_TEAMMATES_DETAIL: &str =
     "Off: only you can start agents on this computer. On: workspace owners and admins can too.";
 
+/// `spawn_share_usage`, on unless turned off.
+pub const SPAWN_SHARE_USAGE_TITLE: &str = "Share subscription usage";
+pub const SPAWN_SHARE_USAGE_DETAIL: &str = "On: agents choosing where to spawn see how much of this computer's Claude and Codex subscriptions is left, so they can pick a computer with room. Only percentages, reset times and the plan are shared, never your sign-in or email address. Off: nothing is read or shared.";
+
 pub const SPAWN_MAX_AGENTS_TITLE: &str = "Max spawned agents";
 pub const SPAWN_MAX_AGENTS_DETAIL: &str = "Leave empty for no limit. An optional cap limits how many spawned agents may run here at once. An idle agent keeps its place until it is released; a spawn beyond the cap is refused, never queued.";
 /// The range the field accepts when filled in; the empty default (0) means no limit.

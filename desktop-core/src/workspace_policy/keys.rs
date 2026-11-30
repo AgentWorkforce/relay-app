@@ -85,6 +85,7 @@ pub enum Key {
     SpawnMaxAgents,
     SpawnNativeInput,
     SpawnRequesterApprovals,
+    SpawnShareUsage,
     SpawnRepositories,
     SpawnFullAccessClaude,
     SpawnFullAccessCodex,
@@ -111,7 +112,7 @@ pub const MAX_REPOSITORY_PART: usize = 100;
 const BILLING: &[&str] = &["subscription", "api", "unspecified"];
 
 impl Key {
-    pub const ALL: [Key; 21] = [
+    pub const ALL: [Key; 22] = [
         Key::SharingMode,
         Key::UploadControl,
         Key::OopsWindowSeconds,
@@ -121,6 +122,7 @@ impl Key {
         Key::SpawnMaxAgents,
         Key::SpawnNativeInput,
         Key::SpawnRequesterApprovals,
+        Key::SpawnShareUsage,
         Key::SpawnRepositories,
         Key::SpawnFullAccessClaude,
         Key::SpawnFullAccessCodex,
@@ -146,6 +148,7 @@ impl Key {
             Key::SpawnAllowTeammates => "spawn_allow_teammates",
             Key::SpawnMaxAgents => "spawn_max_agents",
             Key::SpawnNativeInput => "spawn_native_input",
+            Key::SpawnShareUsage => "spawn_share_usage",
             Key::SpawnRequesterApprovals => "spawn_requester_approvals",
             Key::SpawnRepositories => "spawn_repositories",
             Key::SpawnFullAccessClaude => "spawn_full_access_claude",
@@ -178,6 +181,7 @@ impl Key {
             | Key::SpawnMaxAgents
             | Key::SpawnNativeInput
             | Key::SpawnRequesterApprovals
+            | Key::SpawnShareUsage
             | Key::SpawnRepositories
             | Key::SpawnFullAccessClaude
             | Key::SpawnFullAccessCodex
@@ -214,6 +218,7 @@ impl Key {
                 | Key::SpawnAllowTeammates
                 | Key::SpawnNativeInput
                 | Key::SpawnRequesterApprovals
+                | Key::SpawnShareUsage
                 | Key::SpawnRepositories
                 | Key::SpawnFullAccessClaude
                 | Key::SpawnFullAccessCodex
@@ -241,6 +246,7 @@ impl Key {
             | Key::SpawnAllowTeammates
             | Key::SpawnNativeInput
             | Key::SpawnRequesterApprovals
+            | Key::SpawnShareUsage
             | Key::SpawnFullAccessClaude
             | Key::SpawnFullAccessCodex
             | Key::AutoJoinGeneral

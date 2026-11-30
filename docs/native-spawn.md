@@ -403,6 +403,45 @@ at once, whatever the backoff). The status line under **Accept spawns** reads
 "Connected to Agent Relay as <node>. No agent can be spawned on this computer
 through Agent Relay Cloud until its spawn node is claimed." until it is.
 
+## Subscription usage
+
+So an agent can spawn where a plan still has room ("Claude on mini-a is used
+up until Thursday; spawn on mini-b"), each `spawn:<harness>`
+capability carries `metadata.live.usage`: how much of that harness's
+subscription this computer's login has used, per limit window, with reset
+times ([node-lifecycle.md](node-lifecycle.md#subscription-usage) has the
+fields). `desktop-core/src/subscription_usage.rs` reads it on a thread of its
+own, every 5 minutes while the spawn node is advertising (no heartbeat has
+asked for 60 s: nothing is read), and the core's heartbeat takes the latest
+reading from memory (`Plugins::subscription_usage`):
+
+- **Claude**: Claude Code's own login, read as the `claude-web` history
+  connector reads it: `~/.claude/.credentials.json` while its token is
+  current; on macOS otherwise the Keychain item, quietly (never macOS's
+  prompt) and only while Claude Code cloud sessions are on. The token goes
+  only to `GET https://api.anthropic.com/api/oauth/usage` (an unpublished
+  endpoint; a reply without limits is an error, never a guess). It is never
+  refreshed, stored, rewritten or logged, and an expired token is never
+  sent: the reading says the sign-in has expired. After a 429 Claude is not
+  asked again for 30 minutes, and the last windows are kept, marked with the
+  error. The plan comes from the credential's `subscriptionType`; the
+  account is a hash of `oauthAccount.accountUuid` in `~/.claude.json`.
+- **Codex**: no request. The newest `rollout-*.jsonl` under
+  `$CODEX_HOME/sessions` (`~/.codex`), written in the last 8 days, read
+  from its last 512 KiB for the last `rate_limits` Codex recorded (`primary`
+  and `secondary`: percent used, window length, reset). The account is a
+  hash of `tokens.account_id` in `auth.json`; nothing else in that file is
+  read. The reading is as old as Codex's last turn here, which
+  `observed_at` says.
+
+Only percentages, reset times, the plan and an opaque account id
+(`acct_` and 16 hex digits of a SHA-256: equal on two computers sharing one
+login, never the id or an email address) leave the computer. **Share
+subscription usage** under Settings › Spawned agents (`spawn_share_usage`,
+on unless turned off; an agent may turn it off, only the person turns it on;
+`spawn_share_usage` in a workspace policy, person-only) turns it off: no
+reading is asked for or sent, and the next heartbeat goes out without it.
+
 ## Where Codex can be spawned
 
 A spawned Codex thread runs on Codex's app-server daemon. `daemon start`

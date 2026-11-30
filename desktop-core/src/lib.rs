@@ -35,6 +35,7 @@ pub mod mcp_settings;
 pub mod onboarding;
 pub mod probe_copy;
 pub mod storage_format;
+pub mod subscription_usage;
 mod provider_methods;
 mod relay_build;
 pub mod relay_node_token;

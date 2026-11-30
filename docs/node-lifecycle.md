@@ -22,7 +22,7 @@ Two kinds of facts, kept apart on the wire:
 | What | Harnesses, billing mode per harness, full access per harness, repositories, maximum agents, whether teammates may spawn here, and what the node is (`node_kind` `desktop`, `machine`) | Slots (max, held, reserved, free, by work state), resources (CPUs, 1-minute load average, total and available memory), per-agent lifecycle, slots reclaimed with unfinished work |
 | Set by | The person in Settings, or an agent through `settings.set` | Measured by the node |
 | Changes | Rarely; stable between edits | Every heartbeat (12 s), stamped `observed_at` |
-| Where | `node.register` and every `node.heartbeat`: top-level `max_agents`; `repo_keys` (register only, Relaycast turns them into `repo:<owner/name>` tags); `metadata.configured` on each `spawn:<harness>` capability | Every `node.heartbeat`: `active_agents`, `load` with `load_reported: true` for finite caps (unknown for unlimited); `metadata.live` on each `spawn:<harness>` capability (node-wide slots and resources) and on `release` (the agents it can release, and slots reclaimed) |
+| Where | `node.register` and every `node.heartbeat`: top-level `max_agents`; `repo_keys` (register only, Relaycast turns them into `repo:<owner/name>` tags); `metadata.configured` on each `spawn:<harness>` capability | Every `node.heartbeat`: `active_agents`, `load` with `load_reported: true` for finite caps (unknown for unlimited); `metadata.live` on each `spawn:<harness>` capability (node-wide slots and resources, and that harness's subscription usage, `usage`) and on `release` (the agents it can release, and slots reclaimed) |
 
 Relaycast's heartbeat and inventory frames are strict schemas, so capability
 `metadata` (free JSON, replaced on every heartbeat and returned by the node
@@ -36,7 +36,8 @@ Configured settings (store keys, `settings.get`/`settings.set`):
 (`spawn_harnesses.<id>.billing`, and for Codex and Claude also
 `spawn_billing_codex` and `spawn_billing_claude`: `subscription`, `api` or
 `unspecified`, default `unspecified`), `spawn_repositories` (owner/name keys,
-default none), `spawn_allow_teammates` (default false).
+default none), `spawn_allow_teammates` (default false), `spawn_share_usage`
+(default true: advertise subscription usage, below).
 
 
 Each `spawn:<harness>` capability's `metadata.configured`:
@@ -224,18 +225,44 @@ person. To bind an owner, the node needs one of:
    `invocation_id` that returns the journaled `SpawnOwner`, with
    `authorityHash` to check.
 
-## Quota hook
+## Subscription usage
 
-`wire::Live.quota` (`metadata.live.quota` on each `spawn:<harness>`) takes
-`QuotaSignal {state, reason, observed_at, fresh, resets_at}`, the shape of
-`relay::quota::QuotaReading` (lanes `CodexOAuth`/`CodexRpc` map to Codex,
-`ClaudeOAuth` to Claude). A reading that is not fresh is sent as `unknown`.
-`Core::harness_quota` is the one place to wire it. It must read only
-`QuotaCache::snapshot(now)`, an instant read in which anything older than
-180 s is unknown. It must never call `quota::collect`, because a helper run
-takes up to 35 s and the heartbeat goes every 12 s. `QuotaCache::spawn_refresh`
-keeps the cache fresh every 120 s and starts nothing while no lane is on. Until
-a lane is approved, the field is `null`.
+`metadata.live.usage` on a `spawn:<harness>` capability says how much of
+that harness's subscription this computer's login has used. The core takes
+it from the host's snapshot (`Plugins::subscription_usage`,
+`spawn::usage::SubscriptionUsage`), a read from memory on every heartbeat;
+the desktop refreshes the snapshot every 5 minutes while the node advertises
+([native-spawn.md](native-spawn.md#subscription-usage)). It replaces the
+earlier quota hook, which was removed with the CodexBar helper.
+
+```json
+"usage": {
+  "observed_at": "2026-11-30T09:00:00Z", "source": "claude-oauth-usage",
+  "plan": "max", "account": "acct_3f2a9c0d1e2b4a5f",
+  "used_percent": 100, "exhausted": true, "limited_until": "2026-12-02T02:00:00Z",
+  "windows": [
+    {"window": "five_hour", "used_percent": 12, "resets_at": "2026-11-30T12:00:00Z", "window_minutes": 300},
+    {"window": "weekly", "used_percent": 100, "resets_at": "2026-12-02T02:00:00Z", "window_minutes": 10080}
+  ]
+}
+```
+
+| Field | Value |
+| --- | --- |
+| `windows` | Up to six limit windows: `window` (`five_hour`, `weekly`, `weekly_<model>` such as `weekly_opus`, or the provider's own name), `used_percent` (0–100, one decimal), `resets_at`, `window_minutes` when known |
+| `used_percent` | The fullest window, a window whose reset has passed counting as 0; `null` with no windows |
+| `exhausted` | A window is at 100% and has not reset |
+| `limited_until` | When the last such window resets |
+| `plan` | The login's plan, when the provider says (`pro`, `max`, `plus`…) |
+| `account` | `acct_` and 16 hex digits of a SHA-256 of the login's account id: two computers with the same value share one subscription, so moving a spawn between them frees nothing. Never an email address |
+| `observed_at`, `source` | When and from where it was read: `claude-oauth-usage` (Claude's usage endpoint, with Claude Code's login) or `codex-session` (the last `rate_limits` in Codex's newest session file, as old as Codex's last turn here) |
+| `error` | Why the last reading failed (sign-in expired, refused with a status, unreachable); the windows of the last good reading are kept through a rate limit |
+
+A harness the host has no reading for (not signed in, or billed by API
+key) carries no `usage`: unknown is never advertised as unused. Requesters
+should treat an old `observed_at` as unknown and weigh `configured.billing`
+(usage means nothing for `api`). With `spawn_share_usage` off the field is
+never sent and nothing is read.
 
 ## Liveness and observation
 

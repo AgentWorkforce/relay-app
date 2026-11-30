@@ -15,7 +15,7 @@
 //! Connectors fail apart: one that cannot list or read never stops another
 //! one or the local pass it rides, and a connector whose last listing failed
 //! is left alone until the next listing is due.
-mod claude_cloud;
+pub(crate) mod claude_cloud;
 pub(crate) mod sign_in_reasons;
 mod claude_records;
 #[cfg(test)]

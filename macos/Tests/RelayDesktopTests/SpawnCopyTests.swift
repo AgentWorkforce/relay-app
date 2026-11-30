@@ -78,6 +78,8 @@ final class SpawnCopyTests: XCTestCase {
             SpawnCopy.teammatesDetail,
             "Off: only you can start agents on this computer. On: workspace owners and admins can too."
         )
+        XCTAssertEqual(SpawnCopy.shareUsageTitle, "Share subscription usage")
+        XCTAssertEqual(SpawnCopy.shareUsageDetail, "On: agents choosing where to spawn see how much of this computer's Claude and Codex subscriptions is left, so they can pick a computer with room. Only percentages, reset times and the plan are shared, never your sign-in or email address. Off: nothing is read or shared.")
         XCTAssertEqual(SpawnCopy.maxAgentsRange, 1...32)
         XCTAssertEqual(SpawnCopy.maxAgentsDefault, 0)
     }
