@@ -65,6 +65,49 @@ fn a_production_copilot_source_never_replaces_the_private_development_helper() {
 }
 
 #[test]
+fn development_provider_hooks_share_the_private_probe_install_record() {
+    let root = tempfile::tempdir().unwrap();
+    let config = config(root.path());
+    fs::create_dir_all(&config.home).unwrap();
+    let source = root.path().join("source-probe");
+    fs::write(&source, "synthetic dev executable").unwrap();
+    let app = installer(&config, &source);
+    assert!(app.helper.ensure());
+    let helper = app.helper.probe();
+    assert_eq!(helper.file_stem().unwrap(), DEVELOPMENT_PROBE_STEM);
+    let record: Value = serde_json::from_slice(
+        &fs::read(helper.with_file_name(format!("{DEVELOPMENT_PROBE_STEM}{INSTALL_SUFFIX}")))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(record["app_data_dir"], json!(config.app_data_dir));
+    assert_eq!(record["provider_home"], json!(app.home));
+
+    if cfg!(unix) {
+        app.set_cursor_hooks(true).unwrap();
+        let hooks: Value =
+            serde_json::from_slice(&fs::read(app.cursor_config().hooks_file()).unwrap()).unwrap();
+        let stop = hooks["hooks"]["stop"][0]["command"].as_str().unwrap();
+        assert_eq!(stop, format!("{} --wait", app.helper.cursor_hook()));
+        assert!(stop.contains(helper.to_str().unwrap()));
+        assert!(!config.home.join(".cursor/hooks.json").exists());
+    }
+    if cfg!(target_os = "macos") {
+        app.set_copilot_hooks(true).unwrap();
+        let hooks: Value =
+            serde_json::from_slice(&fs::read(app.copilot_native_config().hooks_file()).unwrap())
+                .unwrap();
+        for entries in hooks["hooks"].as_object().unwrap().values() {
+            assert!(entries[0]["command"]
+                .as_str()
+                .unwrap()
+                .contains(helper.to_str().unwrap()));
+        }
+        assert!(!config.home.join(".copilot/hooks/agent-relay.json").exists());
+    }
+}
+
+#[test]
 fn client_profiles_are_private_without_overriding_home_or_copying_credentials() {
     let root = tempfile::tempdir().unwrap();
     let config = config(root.path());

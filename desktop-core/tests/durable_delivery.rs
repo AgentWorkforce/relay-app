@@ -1222,10 +1222,11 @@ fn resume_checks_state_after_acquiring_the_write_transaction() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("resume.db");
     let writer = open_db(&path).unwrap();
-    let reader = open_db(&path).unwrap();
+    let mut reader = open_db(&path).unwrap();
     let job = create_job(&writer, &config("race"), 0).unwrap();
     pause_job(&writer, &job.job_id).unwrap();
     reader
+        .conn
         .busy_handler(Some(|_| {
             WAITING_FOR_WRITE.store(true, Ordering::SeqCst);
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -1399,7 +1400,7 @@ fn scoped_membership_backfills_only_changes_and_preserves_pending_batches() {
 fn scoped_backfill_has_constant_unrelated_record_visits() {
     for count in [100, 10_000, 50_000] {
         for early in [true, false] {
-            let conn = db();
+            let mut conn = db();
             if early {
                 event(&conn, "selected", "fixed");
             }
@@ -1414,13 +1415,15 @@ fn scoped_backfill_has_constant_unrelated_record_visits() {
             let root = create_session_job(&conn, &config("scale"), 0).unwrap();
             let steps = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
             let counter = steps.clone();
-            conn.progress_handler(
-                1,
-                Some(move || {
-                    counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    false
-                }),
-            );
+            conn.conn
+                .progress_handler(
+                    1,
+                    Some(move || {
+                        counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        false
+                    }),
+                )
+                .unwrap();
             let started = std::time::Instant::now();
             let before = conn.total_changes();
             include_job_session(
@@ -1439,7 +1442,9 @@ fn scoped_backfill_has_constant_unrelated_record_visits() {
             let prep = prepare_batch(&conn, &root.job_id, 1).unwrap();
             let prepare_ms = started.elapsed().as_secs_f64() * 1000.;
             let prepare_steps = steps.load(std::sync::atomic::Ordering::Relaxed);
-            conn.progress_handler(0, None::<fn() -> bool>);
+            conn.conn
+                .progress_handler(0, None::<fn() -> bool>)
+                .unwrap();
             eprintln!("scoped count={count} early={early} select_ms={select_ms:.3} prepare_ms={prepare_ms:.3} writes={writes} select_vm={selected_steps} prepare_vm={prepare_steps} visits={}",prep.scanned_records);
             assert_eq!(prep.scanned_records, 1);
             assert!(prep.batch_id.is_some());

@@ -4,10 +4,13 @@ use super::*;
 mod codex;
 use agent_relay_node::platform::exe;
 use agent_relay_node::relay::daemon::Config;
+use agent_relay_node::relay::session_socket::{DEVELOPMENT_PROBE_STEM, INSTALL_SUFFIX};
 use codex::CodexScope;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
+
+const CLIENTS_PATH: &str = "mcp/clients";
 
 pub struct Clients {
     pub home: PathBuf,
@@ -18,7 +21,7 @@ pub struct Clients {
 
 impl Clients {
     pub fn new(config: &Config) -> Self {
-        let home = config.app_data_dir.join("mcp/clients");
+        let home = config.app_data_dir.join(CLIENTS_PATH);
         let codex = CodexScope::new(&config.home, &config.app_data_dir);
         let mut env = BTreeMap::new();
         for key in ["PATH", "PATHEXT", "PROGRAMFILES", "PROGRAMFILES(X86)"] {
@@ -169,7 +172,11 @@ impl Helper {
 
     fn development(root: &Path, socket: &Path, source: &Path, codex: Option<CodexScope>) -> Self {
         let digest = digest(source);
-        let name = crate::probe_copy::file_name();
+        let name = if cfg!(windows) {
+            format!("{DEVELOPMENT_PROBE_STEM}.exe")
+        } else {
+            DEVELOPMENT_PROBE_STEM.into()
+        };
         Self {
             path: root
                 .join("mcp/bin")
@@ -287,10 +294,7 @@ impl Helper {
         }
     }
     pub fn cursor_hook(&self) -> String {
-        agent_relay_node::relay::cursor_cli::CursorSettings::command_for(
-            &self.path,
-            self.development_scope(),
-        )
+        agent_relay_node::relay::cursor_cli::CursorSettings::command_for(&self.path)
     }
     /// This build's Cursor guide hook command and the session socket it
     /// names, a site profile build's.
@@ -342,21 +346,55 @@ impl Helper {
             self.checked.store(true, Ordering::Release);
             return false;
         }
-        if self.usable() {
-            return true;
-        }
         if fs::symlink_metadata(&self.path).is_ok_and(|meta| meta.file_type().is_symlink()) {
             self.checked.store(true, Ordering::Release);
             return false;
         }
-        let _ = crate::probe_copy::install_if_needed(source, &self.path, false, |_, _| false);
-        let identical = self.digest.is_some() && digest(&self.path) == self.digest;
-        if identical {
-            let _ = private_fs::set_mode(&self.path, 0o700);
-        }
-        self.ready.store(identical, Ordering::Release);
+        let identical = if self.usable() {
+            true
+        } else {
+            let _ = crate::probe_copy::install_if_needed(source, &self.path, false, |_, _| false);
+            let identical = self.digest.is_some() && digest(&self.path) == self.digest;
+            if identical {
+                let _ = private_fs::set_mode(&self.path, 0o700);
+            }
+            identical
+        };
+        let ready = identical
+            && self
+                .root
+                .as_deref()
+                .is_some_and(|root| self.write_install_record(root));
+        self.ready.store(ready, Ordering::Release);
         self.checked.store(true, Ordering::Release);
         self.usable()
+    }
+
+    fn write_install_record(&self, root: &Path) -> bool {
+        let Some(directory) = root.to_str() else {
+            return false;
+        };
+        let record = self
+            .path
+            .with_file_name(format!("{DEVELOPMENT_PROBE_STEM}{INSTALL_SUFFIX}"));
+        let value = json!({"app_data_dir": directory, "provider_home": root.join(CLIENTS_PATH)});
+        let body = value.to_string();
+        match fs::symlink_metadata(&record) {
+            Ok(metadata) => {
+                if !metadata.is_file()
+                    || !private_fs::owned_by_current_user(&metadata)
+                    || !private_fs::private_to_owner(&metadata, 0o022)
+                {
+                    return false;
+                }
+                if fs::read_to_string(&record).is_ok_and(|current| current == body) {
+                    return true;
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return false,
+        }
+        private_fs::write_atomic(&record, body.as_bytes()).is_ok()
     }
 }
 

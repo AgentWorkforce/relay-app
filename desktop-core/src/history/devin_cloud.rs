@@ -700,7 +700,6 @@ pub(crate) mod tests {
             data_dir: home.join("devin"),
             config_dir: home.join("config").join("devin"),
             home: home.to_path_buf(),
-            development: false,
         }
     }
 
