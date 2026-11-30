@@ -10,6 +10,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
 pub const USER: &str = "user-1";
@@ -38,6 +39,7 @@ pub struct State {
     /// Explicit per-request fixtures keyed by (path, bearer, RPC method or verb).
     pub response_overrides: HashMap<(String, String, String), (u16, Value)>,
     pub response_gates: HashMap<String, Arc<tokio::sync::Notify>>,
+    held_responses: HashMap<String, HeldResponse>,
     /// Device polls answered `authorization_pending` before approval.
     pub pending_polls: u32,
     /// The device poll's final answer: `None` approves.
@@ -108,6 +110,11 @@ pub struct State {
     pub delete_status: Option<u16>,
 }
 
+struct HeldResponse {
+    parked: oneshot::Sender<()>,
+    release: oneshot::Receiver<()>,
+}
+
 /// An answer that does not arrive whole.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CutShort {
@@ -125,6 +132,7 @@ impl Default for State {
             requests: Vec::new(),
             response_overrides: HashMap::new(),
             response_gates: HashMap::new(),
+            held_responses: HashMap::new(),
             pending_polls: 1,
             device_error: None,
             valid: Vec::new(),
@@ -250,6 +258,21 @@ impl FakeCloud {
             .collect()
     }
 
+    /// Holds the next answer after routing. The first channel confirms the
+    /// server has claimed the hold, and the second releases it.
+    pub fn hold_next_response(&self, path: &str) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (parked, wait_for_parked) = oneshot::channel();
+        let (release_response, release) = oneshot::channel();
+        let previous = self
+            .state
+            .lock()
+            .unwrap()
+            .held_responses
+            .insert(path.into(), HeldResponse { parked, release });
+        assert!(previous.is_none(), "response already held for {path}");
+        (wait_for_parked, release_response)
+    }
+
     /// A session Cloud honours: `(access, refresh)`.
     pub fn issue(&self) -> (String, String) {
         mint(&mut self.state.lock().unwrap())
@@ -332,7 +355,7 @@ async fn serve(stream: TcpStream, state: Arc<Mutex<State>>, site: String) {
     }
     let body: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
     let path = target.split('?').next().unwrap_or_default().to_string();
-    let (status, answer) = {
+    let (status, answer, hold) = {
         let mut state = state.lock().unwrap();
         state.requests.push(Recorded {
             method: method.clone(),
@@ -344,8 +367,13 @@ async fn serve(stream: TcpStream, state: Arc<Mutex<State>>, site: String) {
             body: body.clone(),
             at: std::time::Instant::now(),
         });
-        route(&mut state, &site, &method, &path, bearer.as_deref(), &body)
+        let (status, answer) = route(&mut state, &site, &method, &path, bearer.as_deref(), &body);
+        (status, answer, state.held_responses.remove(&path))
     };
+    if let Some(hold) = hold {
+        let _ = hold.parked.send(());
+        let _ = hold.release.await;
+    }
     let gate = if path == "/cloud/api/v1/auth/whoami" {
         state.lock().unwrap().whoami_gate.clone()
     } else if path == "/cloud/api/v1/auth/token/refresh" {
