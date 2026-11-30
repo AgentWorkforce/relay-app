@@ -10,7 +10,8 @@ import SwiftUI
 /// fixture account's hidden conversations and old device-local unread cursor
 /// and expands the sidebar. `-RelayUITestOldSeenCursor` then saves such a
 /// cursor, as an older build did, that had already seen the reviewer's newer
-/// message.
+/// message. `-RelayUITestUnreadOrder` serves four conversations, two of them
+/// unread, interleaved by time (see `UnreadOrder`).
 enum RelayUITestFixture {
     static let enabled = ProcessInfo.processInfo.arguments.contains("-RelayUITestConversations")
     private static let me = "ui-test-person"
@@ -20,6 +21,7 @@ enum RelayUITestFixture {
     static var personAgentID: String? {
         ProcessInfo.processInfo.arguments.contains("-RelayUITestPersonProof") ? "a_\(me)" : nil
     }
+    private static var unreadOrder: Bool { ProcessInfo.processInfo.arguments.contains("-RelayUITestUnreadOrder") }
 
     static func prepare() {
         guard enabled else { return }
@@ -56,6 +58,7 @@ enum RelayUITestFixture {
             RelayUITestReadPosts.shared.record(id)
             return JSONObject()
         }
+        if unreadOrder, let answer = UnreadOrder.response(path) { return answer }
         if path == "/inbox" {
             let unread = newer && !RelayUITestReadPosts.shared.posted.contains("m_reviewer_2")
             return RelayUITestReadPosts.inbox(unread ? [["conversation_id": "dm_reviewer", "from": "reviewer", "unread_count": 1,
@@ -147,6 +150,7 @@ enum RelayUITestFixture {
                let index = roster.firstIndex(where: { $0["name"] as? String == "builder" }) {
                 roster[index]["type"] = "agent"
             }
+            if unreadOrder { roster.append(UnreadOrder.tester) }
             return (path == "/agents?status=active" ? roster.filter { $0["status"] as? String == "active" } : roster).map {
                 var row = $0
                 row["last_seen"] = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(Date())
@@ -247,6 +251,64 @@ enum RelayUITestFixture {
 
     private static func message(_ id: String, from sender: String, text: String) -> JSONObject {
         ["id": id, "agent_name": sender, "agent_id": "a_\(sender)", "text": text, "created_at": "2026-10-08T12:00:00.000Z"]
+    }
+
+    /// `-RelayUITestUnreadOrder`: four conversations, newest first as the
+    /// server lists them: reviewer (read), builder (unread), sam-lee (read)
+    /// and tester (unread). Each unread one is listed in /inbox until a read
+    /// receipt for its newest incoming message is recorded. All text is
+    /// invented.
+    private enum UnreadOrder {
+        static let tester: JSONObject = ["name": "tester", "status": "active", "address": "tester@test-mini-789",
+                                         "metadata": ["host": "test-mini", "source": "relay-desktop", "cli": "codex"]]
+        private static let times = ["reviewer": "2026-10-08T12:40:00.000Z", "builder": "2026-10-08T12:30:00.000Z",
+                                    "sam-lee": "2026-10-08T12:20:00.000Z", "tester": "2026-10-08T12:10:00.000Z"]
+
+        static func response(_ path: String) -> Any? {
+            switch path {
+            case "/inbox":
+                let read = RelayUITestReadPosts.shared.posted
+                let unread = [("dm_builder", "builder", "m_builder_1", "Build passed"),
+                              ("dm_tester", "tester", "m_tester_1", "Checks are green")]
+                    .filter { !read.contains($0.2) }
+                    .map { entry -> JSONObject in
+                        ["conversation_id": entry.0, "from": entry.1, "unread_count": 1,
+                         "last_message": ["id": entry.2, "text": entry.3, "created_at": times[entry.1]!] as JSONObject]
+                    }
+                return RelayUITestReadPosts.inbox(unread)
+            case "/dm/conversations":
+                return [
+                    thread("dm_reviewer", peer: "reviewer", messageID: "m_reviewer_1", text: "Review is done"),
+                    thread("dm_builder", peer: "builder", messageID: "m_builder_1", text: "Build passed"),
+                    thread("dm_sam", peer: "sam-lee", messageID: "m_sam_1", text: "Lunch at noon?"),
+                    thread("dm_tester", peer: "tester", messageID: "m_tester_1", text: "Checks are green"),
+                ].map { item -> JSONObject in
+                    var item = item
+                    let peer = (item["participants"] as? [JSONObject])?.last?["agent_name"] as? String ?? ""
+                    var last = item["last_message"] as? JSONObject ?? [:]
+                    last["created_at"] = times[peer]
+                    item["last_message"] = last
+                    return item
+                }
+            // Newest first; each newest message is the incoming one the
+            // conversation list reports, so opening it posts that read.
+            case _ where path.hasPrefix("/dm/dm_builder/messages"):
+                return [message("m_builder_1", from: "builder", text: "Build passed", at: times["builder"]!),
+                        message("m_me_builder", from: me, text: "Ship it", at: "2026-10-08T12:25:00.000Z")]
+            case _ where path.hasPrefix("/dm/dm_tester/messages"):
+                return [message("m_tester_1", from: "tester", text: "Checks are green", at: times["tester"]!)]
+            case "/agents/tester":
+                return tester
+            default:
+                return nil
+            }
+        }
+
+        private static func message(_ id: String, from sender: String, text: String, at time: String) -> JSONObject {
+            var row = RelayUITestFixture.message(id, from: sender, text: text)
+            row["created_at"] = time
+            return row
+        }
     }
 
     private static func thread(_ id: String, peer: String, messageID: String, text: String) -> JSONObject {
