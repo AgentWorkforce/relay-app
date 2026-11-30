@@ -8,8 +8,10 @@
 
 use super::desktop::{Answer, Confirmation, Desktop};
 
+mod actions;
 mod connection;
 mod content;
+mod invalidated;
 mod lifecycle;
 mod links;
 use super::shell::Shell;
@@ -244,48 +246,6 @@ impl App {
             }
             None => glib::ControlFlow::Break,
         });
-    }
-
-    /// The actions the tray, notifications and keyboard shortcuts reach.
-    pub fn install_actions(&self, application: &gtk::Application) {
-        let simple: [(&str, Action); 12] = [
-            ("show", |app| app.show_window()),
-            ("sessions", |app| app.go(Page::Sessions)),
-            ("settings", |app| app.go(Page::Settings(Pane::General))),
-            ("account", |app| app.go(Page::Settings(Pane::Account))),
-            ("pause", |app| app.set_paused(true)),
-            ("resume", |app| app.set_paused(false)),
-            ("refresh", |app| app.refresh_page()),
-            ("find", |app| app.focus_search()),
-            ("message", |app| app.show_message_composer("")),
-            ("check-updates", |app| app.check_updates(true)),
-            ("sign-in", |app| app.sign_in(false, None)),
-            ("quit", |app| app.quit()),
-        ];
-        for (name, run) in simple {
-            let action = gio::SimpleAction::new(name, None);
-            let run = self.on(run);
-            action.connect_activate(move |_, _| run());
-            application.add_action(&action);
-        }
-        let open_link = gio::SimpleAction::new("open-link", Some(glib::VariantTy::STRING));
-        let weak = self.downgrade();
-        open_link.connect_activate(move |_, value| {
-            if let (Some(app), Some(url)) = (weak.upgrade(), value.and_then(|value| value.str())) {
-                app.open_url(url);
-            }
-        });
-        application.add_action(&open_link);
-        for (action, accels) in [
-            ("app.refresh", "<Control>r"),
-            ("app.find", "<Control>f"),
-            ("app.settings", "<Control>comma"),
-            ("app.message", "<Control>n"),
-            ("app.quit", "<Control>q"),
-        ] {
-            application.set_accels_for_action(action, &[accels]);
-        }
-        self.install_zoom_actions(application);
     }
 
     pub fn show_window(&self) {
@@ -529,42 +489,6 @@ impl App {
         self.replay_links();
     }
 
-    fn invalidated(&self, what: agent_relay_node::relay::state::Listing) {
-        use agent_relay_node::relay::state::Listing;
-        if !self.with_state(|state| state.connected()) {
-            return;
-        }
-        match what {
-            Listing::Uploader => {
-                let sessions = self.page() == Page::Sessions;
-                self.refresh_uploader(sessions);
-            }
-            Listing::Sessions => self.refresh_local(),
-            Listing::Agents => {
-                self.refresh_agents();
-                self.refresh_local();
-            }
-            Listing::Roster => self.refresh_roster(),
-            // The workspace's people are not shown.
-            Listing::People => {}
-            // An agent changed a setting (`PATCH /settings`).
-            Listing::Settings => self.load_settings(),
-            Listing::Activity => self.refresh_claude_delivery(),
-            Listing::Messages => self.refresh_chats(),
-            // Skip chat, projects and CLI fleet brokers are not read by this
-            // window.
-            Listing::Chat | Listing::Projects | Listing::Fleet => {}
-        }
-        // A session or reply changing can change whether a followed
-        // conversation's recipient runs and what became of its message.
-        if matches!(
-            what,
-            Listing::Sessions | Listing::Roster | Listing::Messages
-        ) {
-            self.follow_recipients();
-        }
-    }
-
     pub fn notify(&self, notification: &CoreNotification) {
         self.inner.desktop.notify(notification);
     }
@@ -572,6 +496,9 @@ impl App {
     /// A link from a notification: the app's own links are parsed by the
     /// core; web links open in the browser.
     pub fn open_url(&self, url: &str) {
+        if self.open_chat_link(url) {
+            return;
+        }
         if crate::launch::is_app_link(url) {
             self.open_link(url);
         } else if web_link(url) {
@@ -998,6 +925,7 @@ impl App {
         shell.page_error.set_visible(error.is_some());
         match page {
             Page::Sessions => self.render_sessions(),
+            Page::Chat => self.render_chat(),
             Page::Messages => self.render_messages(),
             Page::Settings(_) => self.render_settings(),
         }
@@ -1009,6 +937,7 @@ impl App {
                 self.refresh_uploader(true);
                 self.refresh_local();
             }
+            Page::Chat => self.refresh_chat_page(),
             Page::Messages => {
                 if let Some(shown) = self.shown_chat() {
                     self.ask_chat(&shown);

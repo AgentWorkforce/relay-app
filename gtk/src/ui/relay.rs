@@ -177,7 +177,7 @@ impl App {
             state.busy
         });
         match self.page() {
-            Page::Sessions => self.render_page(),
+            Page::Sessions | Page::Chat => self.render_page(),
             Page::Settings(pane) if !busy => self.render_uploader_settings(pane),
             _ => {}
         }
@@ -324,7 +324,7 @@ impl App {
             return;
         }
         self.refresh_presentation_query();
-        if matches!(self.page(), Page::Sessions | Page::Settings(Pane::Relay)) {
+        if matches!(self.page(), Page::Sessions | Page::Chat | Page::Settings(Pane::Relay)) {
             self.render_page();
         }
         self.render_chrome();
