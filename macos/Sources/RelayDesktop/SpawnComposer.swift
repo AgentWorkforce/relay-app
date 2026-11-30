@@ -62,10 +62,20 @@ struct SpawnComposer: View {
         sending = true
         error = nil
         let body = text
+        let account = relay.sendAccountToken
         text = ""
         Task {
-            error = await relay.sendMessage(to: address, text: body)
-            if error != nil && text.isEmpty { text = body }
+            let result = await relay.sendMessage(to: address, text: body)
+            guard account == relay.sendAccountToken else {
+                sending = false
+                return
+            }
+            switch result {
+            case .sent, .accountChanged: break
+            case .failed(let failure):
+                error = failure
+                if text.isEmpty { text = body }
+            }
             sending = false
         }
     }
