@@ -22,6 +22,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Agent Relay tools work again in GitHub Copilot 1.5 on macOS.** Agent Relay finds Copilot’s signed runtime in its new cache location and continues to verify the live runtime and calling chat.
 
+- macOS, Linux and Windows: add a separate Factory Cloud provider entry that opens the signed-in site’s Connections settings and reports saved configuration without changing local Factory Droid setup. Factory transcript history remains unavailable through this connection.
+
 - **Cloud sessions resume promptly after signing in to Claude Code again.** On macOS, after Claude Code's sign-in changes, Agent Relay reads its new Keychain item instead of reusing for up to six minutes what it read before. On macOS, Linux and Windows, an updated Agent Relay checks cloud sessions once as it starts instead of waiting out the previous version's five minutes. On macOS and Windows, *Sign in to Claude Code* is offered right after updating, also when the previous version recorded the problem in its older wording.
 
 - **Codex chat identity checks are stricter.** On macOS, Linux and Windows, Agent Relay waits for verifiable evidence of the calling chat when another Codex chat holds a writer lock without an open transcript. A chat without a transcript can still leave attribution ambiguous even when it is absent from the session store.
