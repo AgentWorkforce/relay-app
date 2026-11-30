@@ -2371,12 +2371,12 @@ fn a_conversation_warns_before_queueing_for_an_agent_not_running(
     assert_eq!(case.called("roster.get")[0]["address"], json!("web@desk"));
     assert_eq!(
         delivery(&chat),
-        "@web is not running right now. Queue anyway?"
+        "@web was last reported offline. Queue anyway?"
     );
     assert_eq!(chat.send.label().unwrap(), "Queue Anyway");
     assert_eq!(
         chat.reply.text(),
-        "Not running — no reply until it runs again."
+        "Recipient last reported offline — reply timing unknown."
     );
     // Another workspace's roster says nothing.
     case.answer("roster.get", recipient(None, None, false));
@@ -2436,7 +2436,7 @@ fn a_send_shows_what_relaycast_holds_and_follows_it(runtime: &tokio::runtime::Ru
         "roster.get",
         recipient(Some("live"), Some("delivered"), true),
     );
-    case.pump(|_| delivery(&chat) == "Delivered");
+    case.pump(|_| delivery(&chat) == "Handed to recipient host — input acceptance unknown");
     let last = case.called("roster.get").last().cloned().unwrap();
     assert_eq!(
         (&last["address"], &last["message_id"]),
@@ -2448,13 +2448,13 @@ fn a_send_shows_what_relaycast_holds_and_follows_it(runtime: &tokio::runtime::Ru
     case.emit("invalidated", json!({"what": "roster"}));
     case.pump(|case| case.called("roster.get").len() > reads);
     case.settle();
-    assert_eq!(delivery(&chat), "Delivered");
+    assert_eq!(delivery(&chat), "Handed to recipient host — input acceptance unknown");
     case.answer(
         "roster.get",
         recipient(Some("live"), Some("picked_up"), true),
     );
     case.emit("invalidated", json!({"what": "sessions"}));
-    case.pump(|_| delivery(&chat) == "Picked up by the agent");
+    case.pump(|_| delivery(&chat) == "Recipient pickup reported — read unknown");
     // Writing the next message drops the note.
     chat.text.buffer().set_text("n");
     assert_eq!(
@@ -2481,7 +2481,7 @@ fn only_the_shown_conversation_and_unsettled_sends_are_followed(runtime: &tokio:
         "roster.get",
         recipient(Some("live"), Some("picked_up"), true),
     );
-    case.pump(|_| delivery(&chat) == "Picked up by the agent");
+    case.pump(|_| delivery(&chat) == "Recipient pickup reported — read unknown");
     // A third conversation is shown; the first's send is settled and the
     // second has none.
     case.open_conversation("@quiet");
@@ -2774,7 +2774,7 @@ fn a_queued_message_to_a_stopped_agent_says_so(runtime: &tokio::runtime::Runtime
     chat.text.buffer().set_text("when you're back");
     case.app.send_chat("web@desk");
     case.pump(|_| chat.state.borrow().last_send.is_some());
-    assert_eq!(delivery(&chat), "Queued — agent not running");
+    assert_eq!(delivery(&chat), "Queued — recipient last reported offline");
     assert_eq!(chat.send.label().unwrap(), "Queue Anyway");
     assert_eq!(
         chat.state.borrow().last_send.as_ref().unwrap().state,
