@@ -1139,7 +1139,52 @@ final class RelayModel {
         case accountChanged
     }
 
+    struct SendAccountScope: Hashable {
+        let site: String
+        let person: String
+        let workspace: String?
+    }
+
+    private struct DraftKey: Hashable {
+        let account: SendAccountScope
+        let endpoint: String
+    }
+
+    struct InterruptedDraft {
+        let text: String
+        let sendUnconfirmed: Bool
+    }
+
+    @ObservationIgnored private var interruptedDrafts: [DraftKey: [InterruptedDraft]] = [:]
+
     var sendAccountToken: UUID { account }
+
+    var sendAccountScope: SendAccountScope? {
+        guard let model, let person = model.accountID, !person.isEmpty else { return nil }
+        return SendAccountScope(site: model.siteURL, person: person, workspace: model.workspaceID)
+    }
+
+    func saveInterruptedDraft(_ text: String, account: SendAccountScope?, endpoint raw: String,
+                              sendUnconfirmed: Bool = false) {
+        guard let account, !text.isEmpty else { return }
+        let key = DraftKey(account: account, endpoint: Self.endpoint(raw))
+        if interruptedDrafts[key]?.contains(where: { $0.text == text }) == true { return }
+        if interruptedDrafts[key] == nil && interruptedDrafts.count >= 8 {
+            interruptedDrafts.removeValue(forKey: interruptedDrafts.keys.first!)
+        }
+        interruptedDrafts[key, default: []].append(InterruptedDraft(text: text, sendUnconfirmed: sendUnconfirmed))
+        if interruptedDrafts[key]!.count > 3 { interruptedDrafts[key]!.removeFirst() }
+    }
+
+    func takeInterruptedDraft(at raw: String) -> InterruptedDraft? {
+        guard let account = sendAccountScope else { return nil }
+        let key = DraftKey(account: account, endpoint: Self.endpoint(raw))
+        guard var drafts = interruptedDrafts[key], !drafts.isEmpty else { return nil }
+        let draft = drafts.removeFirst()
+        if drafts.isEmpty { interruptedDrafts.removeValue(forKey: key) }
+        else { interruptedDrafts[key] = drafts }
+        return draft
+    }
 
     /// Sends as the signed-in person; the answer's delivery state is kept
     /// for the composer. The message shows in the conversation at once, as
@@ -1151,6 +1196,7 @@ final class RelayModel {
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return .failed("Type a message first.") }
         let current = account
+        let sendScope = sendAccountScope
         let (address, to) = Self.recipientParams(endpoint)
         let params = SendParams(address: address, text: body, to: to)
         let echo = PendingMessages.echo(body)
@@ -1194,7 +1240,10 @@ final class RelayModel {
             }
             return .sent
         } catch let error as CoreError where error.kind == ErrorKind.notFound.rawValue {
-            guard current == account else { return .accountChanged }
+            guard current == account else {
+                saveInterruptedDraft(body, account: sendScope, endpoint: endpoint, sendUnconfirmed: true)
+                return .accountChanged
+            }
             if endpoint == composerEndpoint {
                 recipientReads += 1
                 recipient = (endpoint, Recipient(agent: nil, known: true))
@@ -1202,7 +1251,10 @@ final class RelayModel {
             }
             return .failed(MessageDelivery.note(.noSuchAgent, recipient: nil).text)
         } catch {
-            guard current == account else { return .accountChanged }
+            guard current == account else {
+                saveInterruptedDraft(body, account: sendScope, endpoint: endpoint, sendUnconfirmed: true)
+                return .accountChanged
+            }
             return .failed(error.localizedDescription)
         }
     }
