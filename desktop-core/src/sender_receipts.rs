@@ -75,6 +75,7 @@ pub struct SenderReceipt {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectionError {
+    EmptyScope,
     MessageMismatch,
     RecipientMismatch,
     DuplicateDelivery,
@@ -89,6 +90,17 @@ impl SentDeliveries {
         delivery_id: &str,
         recipient_agent_id: &str,
     ) -> Result<Option<SenderReceipt>, ProjectionError> {
+        if [
+            message_id,
+            delivery_id,
+            recipient_agent_id,
+            &self.message_id,
+        ]
+        .iter()
+        .any(|id| id.trim().is_empty())
+        {
+            return Err(ProjectionError::EmptyScope);
+        }
         if self.message_id != message_id {
             return Err(ProjectionError::MessageMismatch);
         }
@@ -191,6 +203,49 @@ mod tests {
         assert_eq!(
             snapshot.for_original_delivery(MESSAGE, DELIVERY, RECIPIENT),
             Err(ProjectionError::DuplicateDelivery)
+        );
+    }
+
+    #[test]
+    fn blank_scope_ids_cannot_match_even_when_the_wire_row_is_blank() {
+        let mut blank_wire = snapshot("queued", "queued", None);
+        blank_wire.message_id.clear();
+        blank_wire.deliveries[0].id.clear();
+        blank_wire.deliveries[0].agent_id.clear();
+        assert_eq!(
+            blank_wire.for_original_delivery("", "", ""),
+            Err(ProjectionError::EmptyScope)
+        );
+
+        let snapshot = snapshot("queued", "queued", None);
+        for scope in [
+            (" ", DELIVERY, RECIPIENT),
+            (MESSAGE, " ", RECIPIENT),
+            (MESSAGE, DELIVERY, " "),
+        ] {
+            assert_eq!(
+                snapshot.for_original_delivery(scope.0, scope.1, scope.2),
+                Err(ProjectionError::EmptyScope)
+            );
+        }
+    }
+
+    #[test]
+    fn absence_from_a_full_snapshot_is_still_inconclusive() {
+        let template = snapshot("queued", "queued", None).deliveries[0].clone();
+        let mut full = SentDeliveries {
+            message_id: MESSAGE.into(),
+            deliveries: Vec::new(),
+        };
+        for index in 0..500 {
+            let mut row = template.clone();
+            row.id = format!("other-{index}");
+            row.agent_id = format!("other-recipient-{index}");
+            full.deliveries.push(row);
+        }
+        assert_eq!(
+            full.for_original_delivery(MESSAGE, DELIVERY, RECIPIENT),
+            Ok(None)
         );
     }
 
