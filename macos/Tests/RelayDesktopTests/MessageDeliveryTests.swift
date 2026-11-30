@@ -15,7 +15,7 @@ final class MessageDeliveryTests: XCTestCase {
         XCTAssertEqual(MessageDelivery.note(.queued, recipient: offline).tone, .waiting)
         XCTAssertEqual(MessageDelivery.note(.delivered, recipient: offline).text, "Handed to recipient host — input acceptance unknown")
         XCTAssertEqual(MessageDelivery.note(.delivered, recipient: offline).tone, .waiting)
-        XCTAssertEqual(MessageDelivery.note(.pickedUp, recipient: nil).text, "Recipient pickup reported — read unknown")
+        XCTAssertEqual(MessageDelivery.note(.pickedUp, recipient: nil).text, "No longer pending—read unknown")
         XCTAssertEqual(MessageDelivery.note(.pickedUp, recipient: nil).tone, .unknown)
         XCTAssertEqual(MessageDelivery.note(.heldForApproval, recipient: nil).text, "Held for approval in Claude Code")
         XCTAssertEqual(MessageDelivery.note(.heldForApproval, recipient: nil).tone, .waiting)

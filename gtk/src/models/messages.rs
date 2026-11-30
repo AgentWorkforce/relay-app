@@ -65,7 +65,7 @@ pub fn delivery_note(
             DeliveryTone::Waiting,
         ),
         Some(MessageState::PickedUp) => (
-            "Recipient pickup reported — read unknown",
+            "No longer pending—read unknown",
             DeliveryTone::Unknown,
         ),
         Some(MessageState::HeldForApproval) => {
@@ -194,7 +194,7 @@ mod tests {
         );
         assert_eq!(
             delivery_note(Some(MessageState::PickedUp), Some(&live)),
-            ("Recipient pickup reported — read unknown", DeliveryTone::Unknown)
+            ("No longer pending—read unknown", DeliveryTone::Unknown)
         );
         assert_eq!(
             delivery_note(Some(MessageState::HeldForApproval), None),
