@@ -233,6 +233,17 @@ fn deliver_on(
             format!("probe-{}", std::process::id()),
         )
     };
+    let options = if delivery::live_lane::is_redundant(session.connection()?, &config.job_id)? {
+        worker::DrainOptions {
+            max_batches: 1,
+            max_prepare_steps: 1,
+            request_timeout_ms: 20_000,
+            max_elapsed: Some(Duration::from_secs(5)),
+            ..options
+        }
+    } else {
+        options
+    };
     let result = session.drain(
         &worker::SingleReceiver::new(DESTINATION, INSTANCE, receiver),
         &options,

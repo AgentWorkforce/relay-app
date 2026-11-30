@@ -103,6 +103,165 @@ fn count(requests: &[Request], method: &str, path: &str) -> usize {
         .count()
 }
 
+/// Client transport proof only: the real server's admission fairness needs a
+/// separate saturated-backlog test. This server deliberately admits fresh work.
+#[test]
+fn a_pending_old_admission_does_not_hold_the_direct_upload_client_lock() {
+    isolated(
+        "direct_s3::a_pending_old_admission_does_not_hold_the_direct_upload_client_lock",
+        |home| {
+            use std::{
+                io::Write,
+                net::TcpListener,
+                sync::{
+                    atomic::{AtomicBool, Ordering},
+                    mpsc, Mutex,
+                },
+                thread,
+                time::{Duration, Instant},
+            };
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            let stop = Arc::new(AtomicBool::new(false));
+            let release = Arc::new(AtomicBool::new(false));
+            struct Release(Arc<AtomicBool>);
+            impl Drop for Release {
+                fn drop(&mut self) {
+                    self.0.store(true, Ordering::SeqCst);
+                }
+            }
+            let requests = Arc::new(Mutex::new(Vec::new()));
+            let (entered, waiting) = mpsc::channel();
+            let old_id = "synthetic-old-direct-batch";
+            let old_segment = format!("{:x}", Sha256::digest(old_id.as_bytes()))[..32].to_owned();
+            let serving = {
+                let base = base.clone();
+                let stop = stop.clone();
+                let release = release.clone();
+                let requests = requests.clone();
+                thread::spawn(move || {
+                    let mut handlers = Vec::new();
+                    while !stop.load(Ordering::SeqCst) {
+                        let stream = match listener.accept() {
+                            Ok((stream, _)) => stream,
+                            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                                thread::sleep(Duration::from_millis(2));
+                                continue;
+                            }
+                            Err(e) => panic!("{e}"),
+                        };
+                        let base = base.clone();
+                        let release = release.clone();
+                        let requests = requests.clone();
+                        let entered = entered.clone();
+                        let old_segment = old_segment.clone();
+                        handlers.push(thread::spawn(move || {
+                            let mut stream = stream;
+                            stream.set_nonblocking(false).unwrap();
+                            stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+                            let request = super::fake_s3::read(&stream);
+                            requests.lock().unwrap().push(request.clone());
+                            let reply = match (request.method.as_str(), request.path()) {
+                                ("POST", CREDENTIALS) => {
+                                    Reply::json(200, sts(&base, "fixture-session-token"))
+                                }
+                                ("PUT", _) => Reply::text(200, ""),
+                                ("GET", "/v1/delivery/admission") => {
+                                    if request.query("uploadKey").unwrap()
+                                        .contains(&format!("/b={old_segment}/"))
+                                    {
+                                        let _ = entered.send(());
+                                        let until = Instant::now() + Duration::from_secs(20);
+                                        while !release.load(Ordering::SeqCst)
+                                            && Instant::now() < until
+                                        {
+                                            thread::sleep(Duration::from_millis(2));
+                                        }
+                                    }
+                                    admission(&request, "admitted", None)
+                                }
+                                _ => Reply::json(404, json!({})),
+                            };
+                            let _ = write!(stream,
+                                "HTTP/1.1 {} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                                reply.status, reply.body.len(), reply.body);
+                        }));
+                    }
+                    for handler in handlers {
+                        handler.join().unwrap();
+                    }
+                })
+            };
+            struct ServerGuard {
+                stop: Arc<AtomicBool>,
+                release: Arc<AtomicBool>,
+                handle: Option<thread::JoinHandle<()>>,
+            }
+            impl Drop for ServerGuard {
+                fn drop(&mut self) {
+                    self.release.store(true, Ordering::SeqCst);
+                    self.stop.store(true, Ordering::SeqCst);
+                    if let Some(handle) = self.handle.take() {
+                        let _ = handle.join();
+                    }
+                }
+            }
+            let mut serving = ServerGuard {
+                stop: stop.clone(),
+                release: release.clone(),
+                handle: Some(serving),
+            };
+            auth(home, &base, "org-fixture");
+            let receiver = direct(&base);
+            let mut old = batch();
+            old.batch_id = old_id.into();
+            let mut fresh = old.clone();
+            fresh.batch_id = "synthetic-fresh-direct-batch".into();
+            let old_body = prepare(old.clone()).unwrap();
+            let fresh_body = prepare(fresh.clone()).unwrap();
+            let old_finished = AtomicBool::new(false);
+            thread::scope(|scope| {
+                let _release = Release(release.clone());
+                let handle = scope.spawn(|| {
+                    let mut ctx = context(&old);
+                    ctx.timeout_ms = 30_000;
+                    let answer = receiver.send(&old_body, &old, &ctx);
+                    old_finished.store(true, Ordering::SeqCst);
+                    answer
+                });
+                let result = (|| {
+                    waiting.recv_timeout(Duration::from_secs(10)).unwrap();
+                    let started = Instant::now();
+                    let mut ctx = context(&fresh);
+                    ctx.timeout_ms = 5_000;
+                    let answer = receiver.send(&fresh_body, &fresh, &ctx);
+                    let before_old = !old_finished.load(Ordering::SeqCst);
+                    (answer, before_old, started.elapsed())
+                })();
+                release.store(true, Ordering::SeqCst);
+                let old_result = handle.join().unwrap();
+                stop.store(true, Ordering::SeqCst);
+                serving.handle.take().unwrap().join().unwrap();
+                assert_eq!(result.0.unwrap().acceptance_level, AcceptanceLevel::Queued);
+                assert!(
+                    result.1,
+                    "fresh direct PUT and admission must finish while the old admission is pending"
+                );
+                assert!(result.2 < Duration::from_secs(30));
+                assert_eq!(
+                    old_result.unwrap().acceptance_level,
+                    AcceptanceLevel::Queued
+                );
+                assert_eq!(
+                    count(&requests.lock().unwrap(), "PUT", "/fixture-bucket/"),
+                    2
+                );
+            });
+        },
+    );
+}
+
 /// The key a batch's object goes under for witness seq 7, relative to the
 /// prefix, read from the bytes the client put.
 fn relative_key(origin: &str, batch_id: &str, body: &[u8]) -> String {

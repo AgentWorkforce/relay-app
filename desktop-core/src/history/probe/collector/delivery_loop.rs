@@ -11,6 +11,90 @@ pub(super) fn deliver_until_stopped(
     cancelled: &Arc<AtomicBool>,
     live: &live::Shared,
 ) {
+    let maintenance = std::sync::RwLock::new(());
+    let shutdown = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        if delivery::live_lane::enabled() {
+            scope.spawn(|| {
+                deliver_live_until_stopped(directory, config, cancelled, &maintenance, &shutdown)
+            });
+        }
+        struct StopOnDrop<'a>(&'a AtomicBool);
+        impl Drop for StopOnDrop<'_> {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+        let _shutdown = StopOnDrop(&shutdown);
+        deliver_history_until_stopped(directory, startup_id, config, cancelled, live, &maintenance);
+    });
+}
+
+fn deliver_live_until_stopped(
+    directory: &Path,
+    config: &Config,
+    cancelled: &AtomicBool,
+    maintenance: &std::sync::RwLock<()>,
+    shutdown: &AtomicBool,
+) {
+    let mut session: Option<worker::DrainSession> = None;
+    let mut retried: Option<String> = None;
+    let mut last_error: Option<Instant> = None;
+    while !stopping(cancelled) && !shutdown.load(Ordering::Relaxed) {
+        let attempt = (|| -> Result<()> {
+            let _permit = maintenance.read().unwrap_or_else(|e| e.into_inner());
+            if session.is_none() {
+                session = Some(worker::DrainSession::open(&directory.join("history.db"))?);
+            }
+            let session = session.as_mut().context("live delivery unavailable")?;
+            let Some(id) =
+                delivery::live_lane::ensure(session.connection()?, &config.job_id, now())?
+            else {
+                return Ok(());
+            };
+            if retried.as_deref() != Some(&id) {
+                delivery::retry_job_for_build(
+                    session.connection()?,
+                    &id,
+                    agent_relay_node::VERSION,
+                    None,
+                )?;
+                retried = Some(id.clone());
+            }
+            let Some(window) = passes::pass_window(config) else {
+                return Ok(());
+            };
+            let mut child = config.clone();
+            child.job_id = id;
+            // Reuse the production receiver, identity, scrub and dispatch path.
+            passes::deliver(session, &child, cancelled, window)?;
+            Ok(())
+        })();
+        if attempt.is_ok() {
+            last_error = None;
+        } else if !stopping(cancelled)
+            && last_error.is_none_or(|last| last.elapsed() >= Duration::from_secs(60))
+        {
+            eprintln!("live upload pass deferred; durable queue retained");
+            last_error = Some(Instant::now());
+        }
+        for _ in 0..5 {
+            if stopping(cancelled) || shutdown.load(Ordering::Relaxed) {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+
+fn deliver_history_until_stopped(
+    directory: &Path,
+    startup_id: &str,
+    config: &Config,
+    cancelled: &Arc<AtomicBool>,
+    live: &live::Shared,
+    maintenance: &std::sync::RwLock<()>,
+) {
     let mut session: Option<worker::DrainSession> = None;
     let mut performance = performance::Window::start();
     let mut deferral: Option<BusyDeferral> = None;
@@ -19,6 +103,7 @@ pub(super) fn deliver_until_stopped(
         // Whatever the capture thread wrote before this pass, the pass reads.
         live.clear();
         let delivery = (|| {
+            let _permit = maintenance.read().unwrap_or_else(|e| e.into_inner());
             if session.is_none() {
                 session = Some(worker::DrainSession::open(&directory.join("history.db"))?);
             }
@@ -51,9 +136,14 @@ pub(super) fn deliver_until_stopped(
         // uploads were acknowledged and evicts expired history no upload
         // still needs.
         let compaction = if live.take_compact_due() {
-            let started = Instant::now();
-            live::compact_store(directory, &directory.join("history.db"));
-            Some(started.elapsed())
+            if let Ok(_permit) = maintenance.try_write() {
+                let started = Instant::now();
+                live::compact_store(directory, &directory.join("history.db"));
+                Some(started.elapsed())
+            } else {
+                live.defer_compact();
+                None
+            }
         } else {
             None
         };
