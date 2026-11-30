@@ -85,7 +85,7 @@ macOS's Message an Agent sheet looks the recipient up as it is entered and
 warns inline before queueing for one that is `offline` (**Queue Anyway**).
 After a send it shows the message state (**Queued — recipient last reported offline** or
 **Queued — not yet handed to the agent**, **Handed to recipient host — input
-acceptance unknown**, **Recipient pickup reported — read unknown**,
+acceptance unknown**, **No longer pending—read unknown**,
 **No such agent**, or **Sent — delivery unknown**), read again two
 seconds after the send, on `sessions`, `roster` and `messages`
 invalidations, and every 10 seconds while the sheet is open. Writing the next
