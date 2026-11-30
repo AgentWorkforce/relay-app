@@ -61,7 +61,7 @@ struct MessageSheet: View {
                 .textFieldStyle(.roundedBorder).lineLimit(3...8)
             statusLine
             HStack {
-                if let note = recipient.flatMap({ MessageDelivery.replyNote(for: $0) }) {
+                if let note = relay.replyNote(at: endpoint) {
                     Text(note).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
                 }
                 Spacer()

@@ -2462,12 +2462,22 @@ fn a_send_shows_what_relaycast_holds_and_follows_it(runtime: &tokio::runtime::Ru
     );
     case.emit("invalidated", json!({"what": "sessions"}));
     case.pump(|_| delivery(&chat) == "No longer pending—read unknown");
+    // A rename can make the old name lookup miss after this exact send.
+    // It cannot erase the message or rule out a reply from its recipient.
+    case.answer("roster.get", recipient(None, Some("no_such_agent"), true));
+    let renamed_read = case.called("roster.get").len();
+    case.emit("invalidated", json!({"what": "roster"}));
+    case.pump(|case| case.called("roster.get").len() > renamed_read);
+    case.settle();
+    assert_eq!(delivery(&chat), "No longer pending—read unknown");
+    assert_eq!(chat.reply.text(), "Recipient lookup changed — reply status unknown.");
     // Writing the next message drops the note.
     chat.text.buffer().set_text("n");
     assert_eq!(
         delivery(&chat),
         "An exact address reaches only that agent on that machine."
     );
+    assert_eq!(chat.reply.text(), "No such agent — no reply is expected.");
     // Closed, the conversation is no longer followed.
     case.app.close_chat("web@desk");
     let reads = case.called("roster.get").len();

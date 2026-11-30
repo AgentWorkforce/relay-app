@@ -97,7 +97,10 @@ does not establish an explicit read by the agent. Delayed or duplicate reads
 for the same message cannot replace a later known stage with an earlier one;
 an unknown read preserves the last known stage. Claude's temporary approval
 hold can appear after `picked_up` and clear back to it; the old roster
-contract has no revision to order those two observations.
+contract has no revision to order those two observations. If a recipient
+name changes after a successful send, a later lookup of the old name may
+miss; the composer keeps the sent message's last status and says the reply
+status is unknown, rather than ruling out a reply.
 
 The Linux app's Messages window does the same for its conversations: a
 recipient is looked up when its conversation is shown and two seconds after a

@@ -1025,6 +1025,16 @@ final class RelayModel {
         return MessageDelivery.note(lastSend.state, recipient: recipient(at: endpoint))
     }
 
+    /// A later alias lookup may miss the recipient of an already-sent
+    /// message. That lookup cannot decide whether its original sender gets
+    /// a reply; keep the note scoped to this exact composer endpoint.
+    func replyNote(at raw: String) -> String? {
+        let endpoint = Self.endpoint(raw)
+        guard let recipient = recipient(at: endpoint) else { return nil }
+        let sentMessage = lastSend?.endpoint == endpoint
+        return MessageDelivery.replyNote(for: recipient, sentMessage: sentMessage)
+    }
+
     /// The composer moved on from its last send (a new message is being
     /// written); the note gives way to the recipient's state.
     func forgetLastSend() {
