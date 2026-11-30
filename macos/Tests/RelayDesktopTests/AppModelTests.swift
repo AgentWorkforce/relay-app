@@ -3438,7 +3438,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(core.callCount("roster.get"), reads, "the retired send's follow-up never reads")
         XCTAssertEqual(relay.recipient(at: "sleeper")?.agent?.name, "sleeper")
         XCTAssertEqual(relay.recipient(at: "sleeper").flatMap { MessageDelivery.warning(for: $0) },
-                       "@sleeper is not running right now. Queue anyway?")
+                       "@sleeper was last reported offline. Queue anyway?")
         // Invalidations follow the new recipient only.
         core.publish("invalidated", ["what": "sessions"])
         let followed = await eventually { self.core.callCount("roster.get") > reads }
