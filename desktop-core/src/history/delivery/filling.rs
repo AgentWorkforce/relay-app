@@ -354,6 +354,12 @@ pub(super) fn read_feed(
         &mut consent,
         &mut suppressed,
     )?;
+    // An exhausted urgency window still releases held copies and retries.
+    // It must never turn into an unbounded scan of the parent's history.
+    if live_span.is_empty() {
+        job.caught_up = true;
+        return Ok((0, suppressed));
+    }
     let mut changes = store.changes_since(
         origin.position(job.cursor),
         feed::query(&job.config.selection)?.batch(limits.max_scan_records),

@@ -1,4 +1,6 @@
 use super::{super::live, *};
+mod maintenance;
+use maintenance::Maintenance;
 
 /// The delivery loop: one bounded pass at a time, woken early by the capture
 /// thread when local history gained something to deliver. A pass that moved
@@ -11,7 +13,7 @@ pub(super) fn deliver_until_stopped(
     cancelled: &Arc<AtomicBool>,
     live: &live::Shared,
 ) {
-    let maintenance = std::sync::RwLock::new(());
+    let maintenance = Maintenance::default();
     let shutdown = AtomicBool::new(false);
     std::thread::scope(|scope| {
         if delivery::live_lane::enabled() {
@@ -34,7 +36,7 @@ fn deliver_live_until_stopped(
     directory: &Path,
     config: &Config,
     cancelled: &AtomicBool,
-    maintenance: &std::sync::RwLock<()>,
+    maintenance: &Maintenance,
     shutdown: &AtomicBool,
 ) {
     let mut session: Option<worker::DrainSession> = None;
@@ -42,7 +44,9 @@ fn deliver_live_until_stopped(
     let mut last_error: Option<Instant> = None;
     while !stopping(cancelled) && !shutdown.load(Ordering::Relaxed) {
         let attempt = (|| -> Result<()> {
-            let _permit = maintenance.read().unwrap_or_else(|e| e.into_inner());
+            let Some(_permit) = maintenance.read() else {
+                return Ok(());
+            };
             if session.is_none() {
                 session = Some(worker::DrainSession::open(&directory.join("history.db"))?);
             }
@@ -93,7 +97,7 @@ fn deliver_history_until_stopped(
     config: &Config,
     cancelled: &Arc<AtomicBool>,
     live: &live::Shared,
-    maintenance: &std::sync::RwLock<()>,
+    maintenance: &Maintenance,
 ) {
     let mut session: Option<worker::DrainSession> = None;
     let mut performance = performance::Window::start();
@@ -103,7 +107,9 @@ fn deliver_history_until_stopped(
         // Whatever the capture thread wrote before this pass, the pass reads.
         live.clear();
         let delivery = (|| {
-            let _permit = maintenance.read().unwrap_or_else(|e| e.into_inner());
+            let Some(_permit) = maintenance.read() else {
+                return Ok(());
+            };
             if session.is_none() {
                 session = Some(worker::DrainSession::open(&directory.join("history.db"))?);
             }
@@ -135,10 +141,12 @@ fn deliver_history_until_stopped(
         // write lock for its whole length. Retention then publishes how far
         // uploads were acknowledged and evicts expired history no upload
         // still needs.
-        let compaction = if live.take_compact_due() {
-            if let Ok(_permit) = maintenance.try_write() {
+        let compaction = if live.take_compact_due() || maintenance.requested() {
+            maintenance.request();
+            if let Some(_permit) = maintenance.write() {
                 let started = Instant::now();
                 live::compact_store(directory, &directory.join("history.db"));
+                maintenance.completed();
                 Some(started.elapsed())
             } else {
                 live.defer_compact();

@@ -1173,14 +1173,6 @@ fn prepare(
         return Ok(result);
     }
     let live_span = live_lane::Window::open(&tx, &origin, &mut job)?;
-    if live_span.is_empty() {
-        tx.commit()?;
-        return Ok(PrepareResult {
-            batch_id: None,
-            scanned_records: 0,
-            bootstrap_complete: true,
-        });
-    }
     let mut filling = Filling::new(batch_template(&tx, &job)?, scrub.clone())?;
     if scoped {
         let result = sessions::prepare(&tx, store, &origin, &job, now_ms, oops_window_ms, filling)?;
