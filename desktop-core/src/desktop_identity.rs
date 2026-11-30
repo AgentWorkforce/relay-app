@@ -546,7 +546,8 @@ mod tests {
     use agent_relay_node::relay::paths::CorePaths;
     use agent_relay_node::relay::push::PushTiming;
     use agent_relay_node::relay::store::{
-        iso8601_from_seconds, CloudWorkspace, Registration, SessionKind, SpawnOrigin, Target,
+        iso8601_from_seconds, AgentAlias, CloudWorkspace, Registration, RetiredAlias, SessionKind,
+        SpawnOrigin, Target,
     };
     use agent_relay_node::relay::workspace::Secret;
     use futures_util::future::BoxFuture;
@@ -935,6 +936,85 @@ mod tests {
         assert_eq!(identities[0]["web_session_id"], "cse_01AbCdEfGhIjKlMn");
         assert_eq!(identities[1]["name"], "cli");
         assert!(identities[1].get("web_session_id").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_renamed_codex_chat_syncs_its_current_sender_without_moving_native_authority() {
+        let (_temp, core, cloud) = core();
+        let mut chat = registration("original", "agent-1", KEY);
+        let initial_alias = AgentAlias {
+            name: "first-alias".into(),
+            agent_id: "agent-2".into(),
+            token: Secret::new("initial-fixture"),
+            registered_at: iso8601_from_seconds(1.0),
+            gate: None,
+        };
+        chat.alias = Some(initial_alias.clone());
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("original-fixture")));
+            })
+            .unwrap();
+
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"native_session_identity": 1}}));
+        core.sync_desktop_identities().await;
+        let writes = cloud.writes();
+        assert_eq!(
+            writes[0].2.as_ref().unwrap()["identities"],
+            json!([{
+                "name": "original", "address": "original@test-desk-agent-1",
+                "agent_id": "agent-1", "token": "original-fixture",
+                "native_session": { "kind": "codex", "id": chat.target.id }
+            }])
+        );
+
+        *cloud.response.lock().unwrap() = Some(
+            json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}),
+        );
+        cloud
+            .identity_sync_generation
+            .fetch_add(1, Ordering::SeqCst);
+        core.sync_desktop_identities().await;
+
+        let current_alias = AgentAlias {
+            name: "current-alias".into(),
+            agent_id: "agent-3".into(),
+            token: Secret::new("current-fixture"),
+            registered_at: iso8601_from_seconds(2.0),
+            gate: None,
+        };
+        chat.alias = Some(current_alias.clone());
+        chat.retired_aliases = Some(vec![RetiredAlias {
+            alias: initial_alias.clone(),
+            retired_at: iso8601_from_seconds(2.0),
+        }]);
+        core.store
+            .update(|store| store.update(chat.clone()))
+            .unwrap();
+        core.sync_desktop_identities().await;
+
+        let writes = cloud.writes();
+        assert_eq!(writes.len(), 3);
+        for (request, alias) in [(1, initial_alias), (2, current_alias)] {
+            let body = writes[request].2.as_ref().unwrap();
+            assert_eq!(
+                body["source_id"],
+                writes[0].2.as_ref().unwrap()["source_id"]
+            );
+            assert_eq!(
+                body["identities"],
+                json!([
+                    { "name": "original", "address": "original@test-desk-agent-1",
+                        "agent_id": "agent-1", "token": "original-fixture",
+                        "native_session": { "kind": "codex", "id": chat.target.id } },
+                    { "name": alias.name, "address": format!("{}@test-desk-{}", alias.name, alias.agent_id),
+                        "agent_id": alias.agent_id, "token": alias.token,
+                        "native_session": { "kind": "codex_sender", "id": chat.target.id } }
+                ])
+            );
+        }
     }
 
     #[tokio::test]

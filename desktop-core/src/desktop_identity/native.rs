@@ -15,6 +15,7 @@ pub(super) struct Capability {
     account: CloudAccount,
     generation: u64,
     supported: bool,
+    codex_active_sender: bool,
     provider_supported: bool,
     claude_attestation: bool,
     /// Cloud takes Claude proofs ahead of the call (`claude_attestation_handoff`),
@@ -28,6 +29,7 @@ pub(super) struct Capability {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Support {
     pub(super) codex: bool,
+    pub(super) codex_active_sender: bool,
     pub(super) providers: bool,
     /// Claude Code chats, whose calls carry this installation's proof.
     pub(super) claude: bool,
@@ -125,6 +127,15 @@ impl DesktopIdentitySync {
             .as_ref()
             .is_some_and(|c| c.account == *account && c.generation == generation && c.supported)
     }
+    fn codex_active_sender_supported(&self, account: &CloudAccount, generation: u64) -> bool {
+        self.native_capability
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|c| {
+                c.account == *account && c.generation == generation && c.codex_active_sender
+            })
+    }
     /// Whether a capability is recorded for this account generation.
     pub(super) fn capability_known(&self, account: &CloudAccount, generation: u64) -> bool {
         self.native_capability
@@ -144,6 +155,8 @@ impl DesktopIdentitySync {
             account: account.clone(),
             generation,
             supported: response["capabilities"]["native_session_identity"].as_u64() == Some(1),
+            codex_active_sender: response["capabilities"]["codex_active_sender"].as_u64()
+                == Some(1),
             provider_supported: response["capabilities"]["provider_native_session_identity"]
                 .as_u64()
                 == Some(1),
@@ -194,6 +207,7 @@ impl Identities {
             .flatten();
         let support = Support {
             codex: sync.native_supported(account, generation),
+            codex_active_sender: sync.codex_active_sender_supported(account, generation),
             providers: sync.native_providers_supported(account, generation),
             claude: key.is_some() && sync.claude_attestation_supported(account, generation),
             claude_active_alias: key.is_some()
@@ -294,6 +308,17 @@ pub(super) fn identities(
     support: Support,
 ) -> Vec<Value> {
     let current = sending_identity(registration, own_token, prefix, support);
+    if let Some((alias, token)) = (registration.target.kind == SessionKind::Codex
+        && support.codex_active_sender
+        && current.get("native_session").is_some())
+    .then(|| registration.alias_credential())
+    .flatten()
+    {
+        let mut sender = row(&alias, &token, prefix);
+        sender["native_session"] =
+            json!({"kind": "codex_sender", "id": current["native_session"]["id"]});
+        return vec![current, sender];
+    }
     if active_alias(registration, support) && registration.alias.is_some() {
         // The original remains linkable. Exactly one row owns the native SID.
         vec![row(registration, own_token, prefix), current]
@@ -366,6 +391,7 @@ mod tests {
     fn support(codex: bool, providers: bool) -> Support {
         Support {
             codex,
+            codex_active_sender: false,
             providers,
             claude: false,
             claude_active_alias: false,
