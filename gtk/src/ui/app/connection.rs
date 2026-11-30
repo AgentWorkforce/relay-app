@@ -74,6 +74,17 @@ impl App {
         self.refresh_claude_delivery();
     }
 
+    /// A direct signed-in account switch can leave the view Connected.
+    /// Retire its chats and in-flight replies before drawing the new one.
+    pub(super) fn retire_connected_account_view_if_needed(&self, retire: bool) {
+        if retire
+            && self.view() == Some(View::Connected)
+            && self.with_state(State::account_connected)
+        {
+            self.retire_connected_account_view();
+        }
+    }
+
     /// The event connection came up or went down.
     pub fn on_connection(&self, connected: bool, error: Option<String>) {
         let claude_interrupted = !connected && self.inner.claude_delivery_changes.replace(0) > 0;
