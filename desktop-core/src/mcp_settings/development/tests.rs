@@ -50,6 +50,29 @@ fn binding() -> Binding {
     }
 }
 
+fn stage_dev_installer(root: &Path, config: &Config) -> Installer {
+    fs::create_dir_all(&config.home).unwrap();
+    let source = root.join("source-probe");
+    fs::write(&source, "synthetic dev executable").unwrap();
+    let app = installer(config, &source);
+    assert!(app.helper.ensure());
+    assert!(app.helper.usable());
+    app
+}
+
+fn install_record_path(app: &Installer) -> PathBuf {
+    app.helper
+        .probe()
+        .with_file_name(format!("{DEVELOPMENT_PROBE_STEM}{INSTALL_SUFFIX}"))
+}
+
+fn assert_install_record(app: &Installer, config: &Config) {
+    let record: Value =
+        serde_json::from_slice(&fs::read(install_record_path(app)).unwrap()).unwrap();
+    assert_eq!(record["app_data_dir"], json!(config.app_data_dir));
+    assert_eq!(record["provider_home"], json!(app.home));
+}
+
 #[test]
 fn a_production_copilot_source_never_replaces_the_private_development_helper() {
     let root = tempfile::tempdir().unwrap();
@@ -68,20 +91,10 @@ fn a_production_copilot_source_never_replaces_the_private_development_helper() {
 fn development_provider_hooks_share_the_private_probe_install_record() {
     let root = tempfile::tempdir().unwrap();
     let config = config(root.path());
-    fs::create_dir_all(&config.home).unwrap();
-    let source = root.path().join("source-probe");
-    fs::write(&source, "synthetic dev executable").unwrap();
-    let app = installer(&config, &source);
-    assert!(app.helper.ensure());
+    let app = stage_dev_installer(root.path(), &config);
     let helper = app.helper.probe();
     assert_eq!(helper.file_stem().unwrap(), DEVELOPMENT_PROBE_STEM);
-    let record: Value = serde_json::from_slice(
-        &fs::read(helper.with_file_name(format!("{DEVELOPMENT_PROBE_STEM}{INSTALL_SUFFIX}")))
-            .unwrap(),
-    )
-    .unwrap();
-    assert_eq!(record["app_data_dir"], json!(config.app_data_dir));
-    assert_eq!(record["provider_home"], json!(app.home));
+    assert_install_record(&app, &config);
 
     if cfg!(unix) {
         app.set_cursor_hooks(true).unwrap();
@@ -105,6 +118,93 @@ fn development_provider_hooks_share_the_private_probe_install_record() {
         }
         assert!(!config.home.join(".copilot/hooks/agent-relay.json").exists());
     }
+}
+
+#[test]
+fn ensuring_a_usable_dev_helper_restores_its_install_record() {
+    let root = tempfile::tempdir().unwrap();
+    let config = config(root.path());
+    let app = stage_dev_installer(root.path(), &config);
+    let record = install_record_path(&app);
+
+    fs::write(
+        &record,
+        json!({
+            "app_data_dir": config.home,
+            "provider_home": config.home.join("stale-provider-home"),
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert!(app.helper.ensure());
+    assert_install_record(&app, &config);
+
+    fs::remove_file(&record).unwrap();
+    assert!(app.helper.ensure());
+    assert_install_record(&app, &config);
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_helper_refuses_symlinked_and_writable_install_records() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let root = tempfile::tempdir().unwrap();
+    let config = config(root.path());
+    let app = stage_dev_installer(root.path(), &config);
+    let record = install_record_path(&app);
+    let body = fs::read(&record).unwrap();
+
+    let target = root.path().join("unrelated-record");
+    fs::write(&target, &body).unwrap();
+    fs::remove_file(&record).unwrap();
+    symlink(&target, &record).unwrap();
+    assert!(!app.helper.ensure());
+    assert!(!app.helper.usable());
+    assert_eq!(fs::read_link(&record).unwrap(), target);
+    assert_eq!(fs::read(&target).unwrap(), body);
+
+    fs::remove_file(&record).unwrap();
+    assert!(app.helper.ensure());
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(!app.helper.ensure());
+    assert!(!app.helper.usable());
+    assert_eq!(
+        fs::metadata(&record).unwrap().permissions().mode() & 0o777,
+        0o666
+    );
+    assert_eq!(fs::read(&record).unwrap(), body);
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_helper_refuses_a_foreign_owned_install_record() {
+    use nix::unistd::{chown, geteuid, Uid};
+    use std::io::Read;
+    use std::os::unix::fs::MetadataExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let config = config(root.path());
+    let app = stage_dev_installer(root.path(), &config);
+    let record = install_record_path(&app);
+    let body = fs::read(&record).unwrap();
+    let mut original = fs::File::open(&record).unwrap();
+    let owner = geteuid();
+    let foreign = Uid::from_raw(if owner.is_root() { 65534 } else { 0 });
+    match chown(&record, Some(foreign), None) {
+        Err(nix::errno::Errno::EPERM) if !owner.is_root() => {
+            eprintln!("foreign owner check requires permission to change the fixture's owner");
+            return;
+        }
+        result => result.unwrap(),
+    }
+    assert_eq!(fs::metadata(&record).unwrap().uid(), foreign.as_raw());
+    assert!(!app.helper.ensure());
+    assert!(!app.helper.usable());
+    assert_eq!(fs::metadata(&record).unwrap().uid(), foreign.as_raw());
+    let mut after = Vec::new();
+    original.read_to_end(&mut after).unwrap();
+    assert_eq!(after, body);
 }
 
 #[test]
