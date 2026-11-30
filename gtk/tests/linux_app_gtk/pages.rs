@@ -2503,6 +2503,7 @@ fn only_the_shown_conversation_and_unsettled_sends_are_followed(runtime: &tokio:
     // Keep the first read in flight while the next invalidations arrive.
     // Otherwise a fast response can let each event start a separate read.
     case.emit("invalidated", json!({"what": "sessions"}));
+    case.pump(|case| case.lookups("bos@cloud") >= before[2] + 1);
     runtime.block_on(async {
         tokio::time::timeout(Duration::from_secs(10), held.notified())
             .await
