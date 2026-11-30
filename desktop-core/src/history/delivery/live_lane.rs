@@ -5,6 +5,7 @@
 //! that the parent's cursor can advance. The receiver must be idempotent and
 //! revision-fenced, exactly as for an ordinary uncertain-outcome retry.
 use super::*;
+mod ranges;
 mod window;
 pub(super) use window::{scoped, Window};
 #[cfg(test)]
@@ -236,8 +237,7 @@ fn recover(conn: &Connection, id: &str) -> Result<bool> {
         return Ok(false);
     }
     let head = feed::head(conn)?;
-    conn.execute("UPDATE delivery_live_ranges SET end=? WHERE job_id=? AND end<0 AND capture_owner<>? AND feed_epoch=?",
-        params![revision(head.revision)?,id,run_id()?,head.epoch as i64])?;
+    ranges::seal_open(conn, id, head, run_id()?, true)?;
     Ok(true)
 }
 
@@ -297,6 +297,8 @@ pub(super) fn restart(conn: &Connection) -> Result<()> {
 }
 
 #[cfg(test)]
+mod review_tests;
+#[cfg(test)]
 mod tests;
 
 /// Queue-only, bounded writes after a hot capture. Failure leaves full parent
@@ -314,6 +316,7 @@ pub(crate) fn captured(
             params![revision(after.revision)?, id, run_id()?, after.epoch as i64],
         )?;
         ensure!(changed == 1, "live capture boundary changed");
+        ranges::coalesce(&tx, *id)?;
     }
     tx.commit()?;
     Ok(())
@@ -374,9 +377,8 @@ pub(crate) fn capture<T, E>(
 ) -> std::result::Result<T, E> {
     let ranges = begin_hint(path, store, destination, instance);
     let result = acquire();
-    if result.is_ok() {
-        complete_hint(path, store, ranges);
-    }
+    // Failure can still have committed a prefix; a no-op must close its intent.
+    complete_hint(path, store, ranges);
     result
 }
 
@@ -400,8 +402,7 @@ pub(crate) fn capturing(
         .query_map([], |r| r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut ids = Vec::new();
     for id in jobs {
-        tx.execute("UPDATE delivery_live_ranges SET end=? WHERE job_id=? AND end<0 AND capture_owner=? AND feed_epoch=?",
-            params![revision(before.revision)?,id,run_id()?,before.epoch as i64])?;
+        ranges::seal_open(&tx, &id, before, run_id()?, false)?;
         tx.execute("INSERT INTO delivery_live_ranges(job_id,feed_epoch,start,end,cursor,capture_owner) VALUES (?,?,?,-1,?,?)",
             params![id,before.epoch as i64,revision(before.revision)?,revision(before.revision)?,run_id()?])?;
         ids.push(tx.last_insert_rowid());
