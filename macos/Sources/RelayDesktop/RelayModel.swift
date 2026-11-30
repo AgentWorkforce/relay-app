@@ -1067,6 +1067,7 @@ final class RelayModel {
         let endpoint = Self.endpoint(raw)
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !body.isEmpty else { return "Type a message first." }
+        let current = account
         let (address, to) = Self.recipientParams(endpoint)
         let params = SendParams(address: address, text: body, to: to)
         let echo = PendingMessages.echo(body)
@@ -1074,9 +1075,14 @@ final class RelayModel {
         // The echo goes at once when the send fails, and once a history
         // read lists the message when it succeeds.
         var taken = false
-        defer { if !taken { pendingMessages[endpoint]?.removeAll { $0.echo.id == echo.id } } }
+        defer {
+            if !taken, current == account {
+                pendingMessages[endpoint]?.removeAll { $0.echo.id == echo.id }
+            }
+        }
         do {
             let sent = try await client.messagesSend(params)
+            guard current == account else { return nil }
             taken = true
             if let index = pendingMessages[endpoint]?.firstIndex(where: { $0.echo.id == echo.id }) {
                 pendingMessages[endpoint]?[index].sent = true
@@ -1089,19 +1095,22 @@ final class RelayModel {
             // A failed read's backoff holds the follow-up reads too; the
             // message shows as on its way until the next read lists it.
             if !backingOff(endpoint) { await loadConversation(endpoint) }
+            guard current == account else { return nil }
             // Relaycast hands a message to a running agent's host within
             // moments; read its state again once it has had the chance.
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 // Only while the composer still shows this send: a To changed
                 // since retired it, and its read never displaces the new one.
-                guard let self, sent.messageId != nil, self.lastSend?.endpoint == endpoint,
+                guard let self, current == self.account, sent.messageId != nil, self.lastSend?.endpoint == endpoint,
                       self.lastSend?.messageId == sent.messageId, !self.backingOff(endpoint) else { return }
                 let lookUp = await self.readRecipient(endpoint)
+                guard current == self.account else { return }
                 self.settleRead(endpoint, conversation: .dropped, recipient: lookUp)
             }
             return nil
         } catch let error as CoreError where error.kind == ErrorKind.notFound.rawValue {
+            guard current == account else { return nil }
             if endpoint == composerEndpoint {
                 recipientReads += 1
                 recipient = (endpoint, Recipient(agent: nil, known: true))
@@ -1109,6 +1118,7 @@ final class RelayModel {
             }
             return MessageDelivery.note(.noSuchAgent, recipient: nil).text
         } catch {
+            guard current == account else { return nil }
             return error.localizedDescription
         }
     }
