@@ -2784,9 +2784,22 @@ fn a_queued_message_to_a_stopped_agent_says_so(runtime: &tokio::runtime::Runtime
 
 // Leaving the account.
 
-fn old_account_send_answer_is_dropped(runtime: &tokio::runtime::Runtime, not_found: bool) {
+fn old_account_send_answer_is_dropped(
+    runtime: &tokio::runtime::Runtime,
+    not_found: bool,
+    first_person: bool,
+) {
     let case = Case::new(runtime);
     case.sign_in();
+    if first_person {
+        let mut unknown = workspace_snapshot();
+        unknown["account"]["person"] = Value::Null;
+        case.set_state(unknown);
+        case.pump(|case| {
+            case.app
+                .with_state(|state| state.account().person.is_none())
+        });
+    }
     let (held, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
     case.answer(
         "messages.send",
@@ -2821,13 +2834,15 @@ fn old_account_send_answer_is_dropped(runtime: &tokio::runtime::Runtime, not_fou
             .unwrap()
     });
 
-    // The account changes directly from one signed-in person to another,
-    // retaining the Connected view and the exact same recipient address.
+    // The account changes while retaining the Connected view and the exact
+    // same recipient address. A person first appearing is a change too.
     let previous_identity = case.app.with_state(|state| state.request_identity_revision);
     let mut next = workspace_snapshot();
-    next["account"]["person"]["id"] = json!("person-new");
-    next["account"]["workspace_id"] = json!("workspace-new");
-    next["workspace"]["workspace_id"] = json!("workspace-new");
+    if !first_person {
+        next["account"]["person"]["id"] = json!("person-new");
+        next["account"]["workspace_id"] = json!("workspace-new");
+        next["workspace"]["workspace_id"] = json!("workspace-new");
+    }
     case.set_state(next);
     case.pump(|case| {
         case.app.view() == Some(View::Connected)
@@ -2865,11 +2880,15 @@ fn old_account_send_answer_is_dropped(runtime: &tokio::runtime::Runtime, not_fou
 }
 
 fn old_account_send_success_does_not_restore_a_receipt(runtime: &tokio::runtime::Runtime) {
-    old_account_send_answer_is_dropped(runtime, false);
+    old_account_send_answer_is_dropped(runtime, false, false);
 }
 
 fn old_account_not_found_does_not_replace_a_recipient(runtime: &tokio::runtime::Runtime) {
-    old_account_send_answer_is_dropped(runtime, true);
+    old_account_send_answer_is_dropped(runtime, true, false);
+}
+
+fn first_person_identity_retires_an_old_send(runtime: &tokio::runtime::Runtime) {
+    old_account_send_answer_is_dropped(runtime, false, true);
 }
 
 fn same_account_status_keeps_an_in_flight_send(runtime: &tokio::runtime::Runtime) {
@@ -3491,6 +3510,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "old_account_not_found_does_not_replace_a_recipient",
         old_account_not_found_does_not_replace_a_recipient,
+    ),
+    (
+        "first_person_identity_retires_an_old_send",
+        first_person_identity_retires_an_old_send,
     ),
     (
         "same_account_status_keeps_an_in_flight_send",
