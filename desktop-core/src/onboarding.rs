@@ -2,7 +2,7 @@
 //! stays in the running core: the wizard receives only public device approval
 //! instructions and drives the same account/provider/settings RPCs as the app.
 use crate::account::login_start::{TLS_ROOTS_REFUSED, TLS_ROOTS_REFUSED_MESSAGE};
-use agent_relay_node::relay::{cli, links::built_in_site_url};
+use agent_relay_node::relay::{cli, cloud_login, links::built_in_site_url};
 use clap::{Parser, ValueEnum};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -87,6 +87,38 @@ struct Options {
     /// without enrollment keys falls back to device approval.
     #[arg(long, value_name = "PATH|-")]
     enrollment_key_file: Option<PathBuf>,
+    /// The Claude Code on the web session (cse_...) this setup runs in, so
+    /// that session may approve this device's sign-in itself. Defaults to
+    /// $CLAUDE_CODE_REMOTE_SESSION_ID.
+    #[arg(long, value_name = "ID")]
+    web_session_id: Option<String>,
+}
+
+/// Where a Claude Code on the web container names its session.
+const WEB_SESSION_ENV: &str = "CLAUDE_CODE_REMOTE_SESSION_ID";
+
+impl Options {
+    /// `--web-session-id`, else the session the environment names. Only a
+    /// well-formed id is kept: anything else is dropped here, so a sign-in
+    /// is never started (or refused) with it.
+    fn with_web_session(mut self, env: impl Fn(&str) -> Option<String>) -> Self {
+        self.web_session_id = self
+            .web_session_id
+            .take()
+            .or_else(|| env(WEB_SESSION_ENV))
+            .and_then(|id| cloud_login::valid_web_session_id(&id));
+        self
+    }
+}
+
+/// A short, stable name for the web session, safe to print: never the id.
+fn web_session_hash(id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hex: String = Sha256::digest(id.as_bytes())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("sha256:{}", &hex[..12])
 }
 
 trait Backend {
@@ -262,7 +294,7 @@ fn auth_ready(report: &Value) -> bool {
         && report["needs_sign_in"] != true
         && report["auth_health"] != "sign_in_required"
 }
-fn approval(report: &Value) -> Value {
+fn approval(report: &Value, options: &Options) -> Value {
     // The core signs in to the site it was built for; a report names it.
     let site = report["site_url"].as_str().unwrap_or(built_in_site_url());
     let origin = |text: &str| {
@@ -291,6 +323,14 @@ fn approval(report: &Value) -> Value {
     if let Some(seconds) = report["interval"].as_u64() {
         public["poll_after_seconds"] = json!(seconds.clamp(1, 60));
     }
+    // Whether the core's device start named this setup's web session and
+    // Cloud took it: only then may that session approve the code itself.
+    // Always present, so a caller can rely on it; false from an older core.
+    let bound = options.web_session_id.is_some() && report["web_session_bound"] == true;
+    public["web_session_bound"] = json!(bound);
+    if let Some(id) = options.web_session_id.as_deref().filter(|_| bound) {
+        public["web_session"] = json!(web_session_hash(id));
+    }
     public
 }
 fn sign_in(
@@ -300,7 +340,7 @@ fn sign_in(
 ) -> Result<Value, Failure> {
     core.call(
         "account.sign_in",
-        json!({"flow":"device", "workspace":options.workspace, "sharing":"selected", "acknowledge_uninspected_schedules":acknowledge}),
+        json!({"flow":"device", "workspace":options.workspace, "sharing":"selected", "acknowledge_uninspected_schedules":acknowledge, "web_session_id":options.web_session_id}),
     )
     .map_err(|()| sign_in_failure(core))
 }
@@ -360,7 +400,7 @@ pub fn run(arguments: &[String]) -> i32 {
         std::iter::once("agent-relay-probe setup".to_string())
             .chain(arguments.iter().cloned()),
     ) {
-        Ok(options) => options,
+        Ok(options) => options.with_web_session(|name| std::env::var(name).ok()),
         Err(error) => {
             let exit = error.exit_code();
             let _ = error.print();

@@ -914,3 +914,5 @@ fn a_key_file_the_person_named_is_left_for_the_core() {
     assert!(core.seen.iter().all(|(_, exists)| *exists));
     assert!(named.path().exists());
 }
+
+mod web_session;

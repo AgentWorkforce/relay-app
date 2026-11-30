@@ -713,6 +713,15 @@ passing a service token is not a replacement for the account consent needed
 by provider MCP setup. Run `agent-relay-probe setup --help` for the
 complete options.
 
+Inside a Claude Code on the web container, device sign-in also names the
+session (`--web-session-id`, or `CLAUDE_CODE_REMOTE_SESSION_ID`) and the
+`--workspace` asked for when it starts. The `approval_required` event and the
+`action_required` result then carry `"web_session_bound": true` and
+`"web_session": "sha256:<12 hex>"` (never the id itself), and that session may
+approve the code itself. `web_session_bound` is always present in them: it is
+`false` when no session was named, the id was not well formed, or the site did
+not take it, and a person approves the code as before.
+
 For an unattended install, an administrator can mint a per-employee
 enrollment key in Agent Relay instead. Put only the key in a file and pass
 its path, or `-` to read it from standard input:
@@ -755,6 +764,7 @@ Device approval remains the default.
 | `--sharing selected\|new\|all` | Set the upload policy explicitly; omitted keeps the saved policy. |
 | `--json --non-interactive` | Produce machine-readable progress without terminal questions. |
 | `--enrollment-key-file PATH\|-` | Sign in with an administrator's enrollment key instead of device approval; `-` reads it from standard input. |
+| `--web-session-id cse_...` | Name the Claude Code on the web session this setup runs in (default: `$CLAUDE_CODE_REMOTE_SESSION_ID`), so that session may approve its own device sign-in with `approve_relay_device`. A value that is not a `cse_` session id is ignored. |
 | `--wait` | Wait for approval and connection progress. |
 | `--timeout SECONDS` | Limit waiting to 600 seconds by default, at most 3600. |
 | `--socket PATH` | Use an existing core socket. The Agent Relay site is the one the core was built for (`AGENT_RELAY_SITE_URL` when it was built); nothing at run time changes it. |

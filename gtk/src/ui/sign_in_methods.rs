@@ -166,6 +166,7 @@ impl App {
             flow: Some(Flow::Browser),
             provider: self.sign_in_provider_for(chosen, self.inner.sign_in_provider.get()),
             enrollment_key_file: None,
+            web_session_id: None,
         };
         let request = self.update_state(|state| {
             state.sign_in_error = None;

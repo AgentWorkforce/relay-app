@@ -9801,13 +9801,14 @@ public struct SettingsChange: Codable, Equatable, Hashable, Sendable {
     public let spawnNativeInput: Bool?
     public let spawnRepositories: [String]?
     public let spawnRequesterApprovals: Bool?
+    public let spawnShareUsage: Bool?
     public let teammateNativeInput: Bool?
     /// Turns trusting the people in the workspace on or off.
     public let trustWorkspaceMembers: Bool?
     /// Replaces the relay senders trusted like the person.
     public let trustedRelaySenders: [String]?
 
-    public init(acceptSpawns: Bool? = nil, allowSelfRegistration: Bool? = nil, analyticsEnabled: Bool? = nil, antigravityDirectDelivery: Bool? = nil, autoActivate: Bool? = nil, autoJoinGeneral: Bool? = nil, autoJoinRepositories: [String]? = nil, claudeCloudSessions: Bool? = nil, claudeConfigDir: ClaudeConfigDirChange? = nil, claudeConfigDirs: [String]? = nil, claudeSessionHook: Bool? = nil, codexStopHook: Bool? = nil, connectDetectedTools: Bool? = nil, contractorAccess: Bool? = nil, cursorDirectDelivery: Bool? = nil, delegatedApprovalsFrom: String? = nil, devinDirectDelivery: Bool? = nil, directDelivery: Bool? = nil, directDeliveryDefault: Bool? = nil, grokLeader: Bool? = nil, hermesAgent: Bool? = nil, historyRetentionDays: Int? = nil, mobileClaudeHandoff: Bool? = nil, mobileNativeContinuation: Bool? = nil, openclawGateway: Bool? = nil, opencodeAutoActivate: Bool? = nil, opencodePlugin: Bool? = nil, piAutoActivate: Bool? = nil, piExtension: Bool? = nil, questionEscalation: String? = nil, questionEscalationInbox: String? = nil, sessionSendTokens: Bool? = nil, showRelayMessages: Bool? = nil, spawnAllowTeammates: Bool? = nil, spawnBillingClaude: String? = nil, spawnBillingCodex: String? = nil, spawnDelegateApprovals: Bool? = nil, spawnFullAccessClaude: Bool? = nil, spawnFullAccessCodex: Bool? = nil, spawnHarnesses: [String: SpawnHarnessSettings]? = nil, spawnLeaderApprovals: Bool? = nil, spawnMaxAgents: Int? = nil, spawnNativeInput: Bool? = nil, spawnRepositories: [String]? = nil, spawnRequesterApprovals: Bool? = nil, teammateNativeInput: Bool? = nil, trustWorkspaceMembers: Bool? = nil, trustedRelaySenders: [String]? = nil) {
+    public init(acceptSpawns: Bool? = nil, allowSelfRegistration: Bool? = nil, analyticsEnabled: Bool? = nil, antigravityDirectDelivery: Bool? = nil, autoActivate: Bool? = nil, autoJoinGeneral: Bool? = nil, autoJoinRepositories: [String]? = nil, claudeCloudSessions: Bool? = nil, claudeConfigDir: ClaudeConfigDirChange? = nil, claudeConfigDirs: [String]? = nil, claudeSessionHook: Bool? = nil, codexStopHook: Bool? = nil, connectDetectedTools: Bool? = nil, contractorAccess: Bool? = nil, cursorDirectDelivery: Bool? = nil, delegatedApprovalsFrom: String? = nil, devinDirectDelivery: Bool? = nil, directDelivery: Bool? = nil, directDeliveryDefault: Bool? = nil, grokLeader: Bool? = nil, hermesAgent: Bool? = nil, historyRetentionDays: Int? = nil, mobileClaudeHandoff: Bool? = nil, mobileNativeContinuation: Bool? = nil, openclawGateway: Bool? = nil, opencodeAutoActivate: Bool? = nil, opencodePlugin: Bool? = nil, piAutoActivate: Bool? = nil, piExtension: Bool? = nil, questionEscalation: String? = nil, questionEscalationInbox: String? = nil, sessionSendTokens: Bool? = nil, showRelayMessages: Bool? = nil, spawnAllowTeammates: Bool? = nil, spawnBillingClaude: String? = nil, spawnBillingCodex: String? = nil, spawnDelegateApprovals: Bool? = nil, spawnFullAccessClaude: Bool? = nil, spawnFullAccessCodex: Bool? = nil, spawnHarnesses: [String: SpawnHarnessSettings]? = nil, spawnLeaderApprovals: Bool? = nil, spawnMaxAgents: Int? = nil, spawnNativeInput: Bool? = nil, spawnRepositories: [String]? = nil, spawnRequesterApprovals: Bool? = nil, spawnShareUsage: Bool? = nil, teammateNativeInput: Bool? = nil, trustWorkspaceMembers: Bool? = nil, trustedRelaySenders: [String]? = nil) {
         self.acceptSpawns = acceptSpawns
         self.allowSelfRegistration = allowSelfRegistration
         self.analyticsEnabled = analyticsEnabled
@@ -9853,6 +9854,7 @@ public struct SettingsChange: Codable, Equatable, Hashable, Sendable {
         self.spawnNativeInput = spawnNativeInput
         self.spawnRepositories = spawnRepositories
         self.spawnRequesterApprovals = spawnRequesterApprovals
+        self.spawnShareUsage = spawnShareUsage
         self.teammateNativeInput = teammateNativeInput
         self.trustWorkspaceMembers = trustWorkspaceMembers
         self.trustedRelaySenders = trustedRelaySenders
@@ -9904,6 +9906,7 @@ public struct SettingsChange: Codable, Equatable, Hashable, Sendable {
         case spawnNativeInput = "spawn_native_input"
         case spawnRepositories = "spawn_repositories"
         case spawnRequesterApprovals = "spawn_requester_approvals"
+        case spawnShareUsage = "spawn_share_usage"
         case teammateNativeInput = "teammate_native_input"
         case trustWorkspaceMembers = "trust_workspace_members"
         case trustedRelaySenders = "trusted_relay_senders"
@@ -9956,6 +9959,7 @@ public struct SettingsChange: Codable, Equatable, Hashable, Sendable {
         self.spawnNativeInput = try c.decodeIfPresent(Bool.self, forKey: .spawnNativeInput)
         self.spawnRepositories = try c.decodeIfPresent([String].self, forKey: .spawnRepositories)
         self.spawnRequesterApprovals = try c.decodeIfPresent(Bool.self, forKey: .spawnRequesterApprovals)
+        self.spawnShareUsage = try c.decodeIfPresent(Bool.self, forKey: .spawnShareUsage)
         self.teammateNativeInput = try c.decodeIfPresent(Bool.self, forKey: .teammateNativeInput)
         self.trustWorkspaceMembers = try c.decodeIfPresent(Bool.self, forKey: .trustWorkspaceMembers)
         self.trustedRelaySenders = try c.decodeIfPresent([String].self, forKey: .trustedRelaySenders)
@@ -10008,6 +10012,7 @@ public struct SettingsChange: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.spawnNativeInput, forKey: .spawnNativeInput)
         try c.encodeIfPresent(self.spawnRepositories, forKey: .spawnRepositories)
         try c.encodeIfPresent(self.spawnRequesterApprovals, forKey: .spawnRequesterApprovals)
+        try c.encodeIfPresent(self.spawnShareUsage, forKey: .spawnShareUsage)
         try c.encodeIfPresent(self.teammateNativeInput, forKey: .teammateNativeInput)
         try c.encodeIfPresent(self.trustWorkspaceMembers, forKey: .trustWorkspaceMembers)
         try c.encodeIfPresent(self.trustedRelaySenders, forKey: .trustedRelaySenders)
@@ -10245,6 +10250,12 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
     /// first answer counts. Needs `spawn_native_input`. On unless the machine
     /// owner turns it off. Absent in older cores.
     public let spawnRequesterApprovals: Bool?
+    /// Whether this computer's spawn node advertises how much of each
+    /// harness's subscription its login has left (percent used per limit
+    /// window and when each resets), so agents can spawn where a plan has
+    /// room. On unless turned off; an agent may turn it off, only the
+    /// person turns it on. Absent in older cores.
+    public let spawnShareUsage: Bool?
     /// A teammate's direct message to a Claude Code session with Agent
     /// Relay's plugin starts a user turn, labelled with the sender; on by
     /// default. Absent in older cores.
@@ -10272,7 +10283,7 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
     /// off, signed out, or Cloud's list has not been read lately.
     public let workspaceMembers: [TrustedWorkspaceMember]?
 
-    public init(acceptSpawns: Bool? = nil, agentChanges: [AgentSettingsChange]? = nil, allowSelfRegistration: Bool, analyticsEnabled: Bool? = nil, antigravityDirectDelivery: Bool? = nil, autoActivate: Bool, autoJoinGeneral: Bool? = nil, autoJoinRepositories: [String]? = nil, claudeCloudSessions: Bool? = nil, claudeConfigDirs: [ClaudeConfigDir]? = nil, claudeSessionHook: Bool? = nil, codexStopHook: Bool? = nil, connectDetectedTools: Bool? = nil, contractorAccess: Bool? = nil, cursorDirectDelivery: Bool? = nil, delegatedApprovalsFrom: String? = nil, detectedTools: [String]? = nil, devinDirectDelivery: Bool? = nil, directDelivery: Bool? = nil, directDeliveryManaged: String? = nil, grokLeader: Bool? = nil, hermesAgent: Bool? = nil, historyRetentionDays: Int? = nil, mobileClaudeHandoff: Bool? = nil, mobileClaudeHandoffSupported: Bool? = nil, mobileNativeContinuation: Bool? = nil, mobileNativeContinuationSupported: Bool? = nil, openclawGateway: Bool? = nil, openclawUnlimitedVersion: String? = nil, opencodeAutoActivate: Bool? = nil, opencodePlugin: Bool? = nil, organizationPolicy: OrganizationPolicyState? = nil, piAutoActivate: Bool? = nil, piExtension: Bool? = nil, questionEscalation: String? = nil, questionEscalationCoverage: [String: QuestionCoverage]? = nil, questionEscalationInbox: String? = nil, questionEscalationStatus: String? = nil, sessionSendTokens: Bool? = nil, showRelayMessages: Bool? = nil, spawnAllowTeammates: Bool? = nil, spawnBillingClaude: String? = nil, spawnBillingCodex: String? = nil, spawnDelegateApprovals: Bool? = nil, spawnFullAccessClaude: Bool? = nil, spawnFullAccessCodex: Bool? = nil, spawnHarnesses: [String: SpawnHarnessSettings]? = nil, spawnLeaderApprovals: Bool? = nil, spawnMaxAgents: Int? = nil, spawnNativeInput: Bool? = nil, spawnRepositories: [String]? = nil, spawnRequesterApprovals: Bool? = nil, teammateNativeInput: Bool? = nil, trustWorkspaceMembers: Bool? = nil, trustedRelaySenders: [String]? = nil, workspaceLeaders: WorkspaceLeaders? = nil, workspaceMembers: [TrustedWorkspaceMember]? = nil) {
+    public init(acceptSpawns: Bool? = nil, agentChanges: [AgentSettingsChange]? = nil, allowSelfRegistration: Bool, analyticsEnabled: Bool? = nil, antigravityDirectDelivery: Bool? = nil, autoActivate: Bool, autoJoinGeneral: Bool? = nil, autoJoinRepositories: [String]? = nil, claudeCloudSessions: Bool? = nil, claudeConfigDirs: [ClaudeConfigDir]? = nil, claudeSessionHook: Bool? = nil, codexStopHook: Bool? = nil, connectDetectedTools: Bool? = nil, contractorAccess: Bool? = nil, cursorDirectDelivery: Bool? = nil, delegatedApprovalsFrom: String? = nil, detectedTools: [String]? = nil, devinDirectDelivery: Bool? = nil, directDelivery: Bool? = nil, directDeliveryManaged: String? = nil, grokLeader: Bool? = nil, hermesAgent: Bool? = nil, historyRetentionDays: Int? = nil, mobileClaudeHandoff: Bool? = nil, mobileClaudeHandoffSupported: Bool? = nil, mobileNativeContinuation: Bool? = nil, mobileNativeContinuationSupported: Bool? = nil, openclawGateway: Bool? = nil, openclawUnlimitedVersion: String? = nil, opencodeAutoActivate: Bool? = nil, opencodePlugin: Bool? = nil, organizationPolicy: OrganizationPolicyState? = nil, piAutoActivate: Bool? = nil, piExtension: Bool? = nil, questionEscalation: String? = nil, questionEscalationCoverage: [String: QuestionCoverage]? = nil, questionEscalationInbox: String? = nil, questionEscalationStatus: String? = nil, sessionSendTokens: Bool? = nil, showRelayMessages: Bool? = nil, spawnAllowTeammates: Bool? = nil, spawnBillingClaude: String? = nil, spawnBillingCodex: String? = nil, spawnDelegateApprovals: Bool? = nil, spawnFullAccessClaude: Bool? = nil, spawnFullAccessCodex: Bool? = nil, spawnHarnesses: [String: SpawnHarnessSettings]? = nil, spawnLeaderApprovals: Bool? = nil, spawnMaxAgents: Int? = nil, spawnNativeInput: Bool? = nil, spawnRepositories: [String]? = nil, spawnRequesterApprovals: Bool? = nil, spawnShareUsage: Bool? = nil, teammateNativeInput: Bool? = nil, trustWorkspaceMembers: Bool? = nil, trustedRelaySenders: [String]? = nil, workspaceLeaders: WorkspaceLeaders? = nil, workspaceMembers: [TrustedWorkspaceMember]? = nil) {
         self.acceptSpawns = acceptSpawns
         self.agentChanges = agentChanges
         self.allowSelfRegistration = allowSelfRegistration
@@ -10325,6 +10336,7 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
         self.spawnNativeInput = spawnNativeInput
         self.spawnRepositories = spawnRepositories
         self.spawnRequesterApprovals = spawnRequesterApprovals
+        self.spawnShareUsage = spawnShareUsage
         self.teammateNativeInput = teammateNativeInput
         self.trustWorkspaceMembers = trustWorkspaceMembers
         self.trustedRelaySenders = trustedRelaySenders
@@ -10385,6 +10397,7 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
         case spawnNativeInput = "spawn_native_input"
         case spawnRepositories = "spawn_repositories"
         case spawnRequesterApprovals = "spawn_requester_approvals"
+        case spawnShareUsage = "spawn_share_usage"
         case teammateNativeInput = "teammate_native_input"
         case trustWorkspaceMembers = "trust_workspace_members"
         case trustedRelaySenders = "trusted_relay_senders"
@@ -10446,6 +10459,7 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
         self.spawnNativeInput = try c.decodeIfPresent(Bool.self, forKey: .spawnNativeInput)
         self.spawnRepositories = try c.decodeIfPresent([String].self, forKey: .spawnRepositories)
         self.spawnRequesterApprovals = try c.decodeIfPresent(Bool.self, forKey: .spawnRequesterApprovals)
+        self.spawnShareUsage = try c.decodeIfPresent(Bool.self, forKey: .spawnShareUsage)
         self.teammateNativeInput = try c.decodeIfPresent(Bool.self, forKey: .teammateNativeInput)
         self.trustWorkspaceMembers = try c.decodeIfPresent(Bool.self, forKey: .trustWorkspaceMembers)
         self.trustedRelaySenders = try c.decodeIfPresent([String].self, forKey: .trustedRelaySenders)
@@ -10507,6 +10521,7 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.spawnNativeInput, forKey: .spawnNativeInput)
         try c.encodeIfPresent(self.spawnRepositories, forKey: .spawnRepositories)
         try c.encodeIfPresent(self.spawnRequesterApprovals, forKey: .spawnRequesterApprovals)
+        try c.encodeIfPresent(self.spawnShareUsage, forKey: .spawnShareUsage)
         try c.encodeIfPresent(self.teammateNativeInput, forKey: .teammateNativeInput)
         try c.encodeIfPresent(self.trustWorkspaceMembers, forKey: .trustWorkspaceMembers)
         try c.encodeIfPresent(self.trustedRelaySenders, forKey: .trustedRelaySenders)
@@ -10633,6 +10648,10 @@ public struct SignInReport: Codable, Equatable, Hashable, Sendable {
     public let verificationUrl: String?
     /// What the UI opens: the link with the code filled in.
     public let verificationUrlComplete: String?
+    /// The device sign-in's start named a Claude Code on the web session and
+    /// Cloud took it, so that session may approve this code itself
+    /// (`approve_relay_device`). Absent (false) for every other sign-in.
+    public let webSessionBound: Bool?
     public let workspaceAvatarUrl: String?
     public let workspaceChoices: [WorkspaceChoice]?
     /// Distinct workspaces available to the signed-in person; absent on older Cloud versions.
@@ -10641,7 +10660,7 @@ public struct SignInReport: Codable, Equatable, Hashable, Sendable {
     public let workspaceId: String?
     public let workspaceName: String?
 
-    public init(action: AccountAction? = nil, authCheckedAt: Int64? = nil, authError: String? = nil, authHealth: String? = nil, error: String? = nil, expiresAt: String? = nil, interval: Int? = nil, needsSignIn: Bool? = nil, person: AccountPerson? = nil, phase: String? = nil, progress: CaptureProgress? = nil, reusedLogin: Bool? = nil, siteUrl: String? = nil, state: SignInState, userCode: String? = nil, verificationUrl: String? = nil, verificationUrlComplete: String? = nil, workspaceAvatarUrl: String? = nil, workspaceChoices: [WorkspaceChoice]? = nil, workspaceCount: Int? = nil, workspaceId: String? = nil, workspaceName: String? = nil) {
+    public init(action: AccountAction? = nil, authCheckedAt: Int64? = nil, authError: String? = nil, authHealth: String? = nil, error: String? = nil, expiresAt: String? = nil, interval: Int? = nil, needsSignIn: Bool? = nil, person: AccountPerson? = nil, phase: String? = nil, progress: CaptureProgress? = nil, reusedLogin: Bool? = nil, siteUrl: String? = nil, state: SignInState, userCode: String? = nil, verificationUrl: String? = nil, verificationUrlComplete: String? = nil, webSessionBound: Bool? = nil, workspaceAvatarUrl: String? = nil, workspaceChoices: [WorkspaceChoice]? = nil, workspaceCount: Int? = nil, workspaceId: String? = nil, workspaceName: String? = nil) {
         self.action = action
         self.authCheckedAt = authCheckedAt
         self.authError = authError
@@ -10659,6 +10678,7 @@ public struct SignInReport: Codable, Equatable, Hashable, Sendable {
         self.userCode = userCode
         self.verificationUrl = verificationUrl
         self.verificationUrlComplete = verificationUrlComplete
+        self.webSessionBound = webSessionBound
         self.workspaceAvatarUrl = workspaceAvatarUrl
         self.workspaceChoices = workspaceChoices
         self.workspaceCount = workspaceCount
@@ -10684,6 +10704,7 @@ public struct SignInReport: Codable, Equatable, Hashable, Sendable {
         case userCode = "user_code"
         case verificationUrl = "verification_url"
         case verificationUrlComplete = "verification_url_complete"
+        case webSessionBound = "web_session_bound"
         case workspaceAvatarUrl = "workspace_avatar_url"
         case workspaceChoices = "workspace_choices"
         case workspaceCount = "workspace_count"
@@ -10710,6 +10731,7 @@ public struct SignInReport: Codable, Equatable, Hashable, Sendable {
         self.userCode = try c.decodeIfPresent(String.self, forKey: .userCode)
         self.verificationUrl = try c.decodeIfPresent(String.self, forKey: .verificationUrl)
         self.verificationUrlComplete = try c.decodeIfPresent(String.self, forKey: .verificationUrlComplete)
+        self.webSessionBound = try c.decodeIfPresent(Bool.self, forKey: .webSessionBound)
         self.workspaceAvatarUrl = try c.decodeIfPresent(String.self, forKey: .workspaceAvatarUrl)
         self.workspaceChoices = try c.decodeIfPresent([WorkspaceChoice].self, forKey: .workspaceChoices)
         self.workspaceCount = try c.decodeIfPresent(Int.self, forKey: .workspaceCount)
@@ -10736,6 +10758,7 @@ public struct SignInReport: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.userCode, forKey: .userCode)
         try c.encode(self.verificationUrl, forKey: .verificationUrl)
         try c.encode(self.verificationUrlComplete, forKey: .verificationUrlComplete)
+        try c.encodeIfPresent(self.webSessionBound, forKey: .webSessionBound)
         try c.encode(self.workspaceAvatarUrl, forKey: .workspaceAvatarUrl)
         try c.encode(self.workspaceChoices, forKey: .workspaceChoices)
         try c.encode(self.workspaceCount, forKey: .workspaceCount)
@@ -10759,14 +10782,22 @@ public struct SignInRequest: Codable, Equatable, Hashable, Sendable {
     /// sign-in); this core's own device sign-in ignores it.
     public let provider: SignInProvider?
     public let sharing: SharingMode
+    /// The Claude Code on the web session this core runs in
+    /// (`CLAUDE_CODE_REMOTE_SESSION_ID`, `cse_...`). A device sign-in names
+    /// it, with `workspace`, when it starts, so that session may approve its
+    /// own code (`approve_relay_device`); the report's `web_session_bound`
+    /// says whether Cloud took it. One that is not well formed is left out.
+    /// Other flows ignore it.
+    public let webSessionId: String?
     public let workspace: String?
 
-    public init(acknowledgeUninspectedSchedules: Bool = false, enrollmentKeyFile: String? = nil, flow: Flow? = nil, provider: SignInProvider? = nil, sharing: SharingMode, workspace: String? = nil) {
+    public init(acknowledgeUninspectedSchedules: Bool = false, enrollmentKeyFile: String? = nil, flow: Flow? = nil, provider: SignInProvider? = nil, sharing: SharingMode, webSessionId: String? = nil, workspace: String? = nil) {
         self.acknowledgeUninspectedSchedules = acknowledgeUninspectedSchedules
         self.enrollmentKeyFile = enrollmentKeyFile
         self.flow = flow
         self.provider = provider
         self.sharing = sharing
+        self.webSessionId = webSessionId
         self.workspace = workspace
     }
 
@@ -10776,6 +10807,7 @@ public struct SignInRequest: Codable, Equatable, Hashable, Sendable {
         case flow
         case provider
         case sharing
+        case webSessionId = "web_session_id"
         case workspace
     }
 
@@ -10786,6 +10818,7 @@ public struct SignInRequest: Codable, Equatable, Hashable, Sendable {
         self.flow = try c.decodeIfPresent(Flow.self, forKey: .flow)
         self.provider = try c.decodeIfPresent(SignInProvider.self, forKey: .provider)
         self.sharing = try c.decode(SharingMode.self, forKey: .sharing)
+        self.webSessionId = try c.decodeIfPresent(String.self, forKey: .webSessionId)
         self.workspace = try c.decodeIfPresent(String.self, forKey: .workspace)
     }
 
@@ -10796,6 +10829,7 @@ public struct SignInRequest: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.flow, forKey: .flow)
         try c.encodeIfPresent(self.provider, forKey: .provider)
         try c.encode(self.sharing, forKey: .sharing)
+        try c.encodeIfPresent(self.webSessionId, forKey: .webSessionId)
         try c.encodeIfPresent(self.workspace, forKey: .workspace)
     }
 }

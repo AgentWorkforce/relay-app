@@ -146,7 +146,7 @@ fn advance(
         )));
     }
     if account["state"] == "pending_approval" && !wait.announced {
-        let instructions = approval(account);
+        let instructions = approval(account, options);
         ui.event("approval_required", instructions.clone());
         wait.announced = true;
         if !wait.enabled {
