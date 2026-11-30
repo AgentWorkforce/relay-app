@@ -21,6 +21,12 @@ use std::sync::atomic::Ordering;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
+#[derive(Default)]
+pub(super) struct SessionRefusal {
+    refresh_token: Option<Secret>,
+    revision: u64,
+}
+
 impl Account {
     /// The refresh locks, in-process then cross-process, with the store's
     /// view of the session brought up to date with the file. `None` when the
@@ -198,7 +204,7 @@ impl Account {
             Some(kept) => {
                 let stale = !access_is_fresh(&kept, FRESH_MARGIN, now);
                 let refused = kept.refresh_token.is_some()
-                    && *lock(&self.refused_refresh) == kept.refresh_token;
+                    && lock(&self.session_refusal).refresh_token == kept.refresh_token;
                 refused || (stale && !can_refresh(&kept, now))
             }
             None => true,
@@ -215,7 +221,14 @@ impl Account {
     /// Remembers that Cloud refused `session` even renewed (or refused to
     /// renew it): the person must sign in again until another is kept.
     pub(super) fn note_refused(&self, session: &CloudSession) {
-        *lock(&self.refused_refresh) = session.refresh_token.clone();
+        let mut refusal = lock(&self.session_refusal);
+        refusal.refresh_token = session.refresh_token.clone();
+        refusal.revision = refusal.revision.wrapping_add(1);
+    }
+
+    /// The latest refusal already observed when a request starts.
+    pub(super) fn refusal_revision(&self) -> u64 {
+        lock(&self.session_refusal).revision
     }
 
     /// Brings `status.account.needs_sign_in` up to date. Takes no attempt
@@ -227,16 +240,17 @@ impl Account {
         }
     }
 
-    /// A successful response clears a refusal only if the request used the
-    /// same kept session. A request started before rotation may finish later.
-    pub(super) fn note_cloud_success(&self, bearer: &Secret) {
-        let mut refused = lock(&self.refused_refresh);
-        if refused.is_some()
-            && self
-                .load_session()
-                .is_some_and(|kept| &kept.access_token == bearer && kept.refresh_token == *refused)
+    /// A success can clear a refusal only if the request started after it
+    /// and used the same kept session.
+    pub(super) fn note_cloud_success(&self, bearer: &Secret, started_at_revision: u64) {
+        let mut refusal = lock(&self.session_refusal);
+        if refusal.revision == started_at_revision
+            && refusal.refresh_token.is_some()
+            && self.load_session().is_some_and(|kept| {
+                &kept.access_token == bearer && kept.refresh_token == refusal.refresh_token
+            })
         {
-            *refused = None;
+            refusal.refresh_token = None;
         }
     }
 

@@ -1290,6 +1290,103 @@ async fn concurrent_cloud_calls_refresh_an_expired_session_once() {
 }
 
 #[tokio::test]
+async fn only_a_fresh_request_can_clear_a_refusal_on_the_same_cloud_session() {
+    const MEMBERS: &str = "/cloud/api/v1/members";
+    const REFRESH: &str = "/cloud/api/v1/auth/token/refresh";
+    const WORKSPACES: &str = "/cloud/api/v1/auth/desktop/workspaces";
+    let harness = Harness::start_with(|_, setup| {
+        setup.probe.state.lock().unwrap().installs = vec![];
+    })
+    .await;
+    let mut client = harness.client().await;
+    client
+        .ok(
+            "account.sign_in",
+            json!({"sharing": "new", "flow": "device"}),
+        )
+        .await;
+    eventually("signed in", || harness.account_state() == "signed_in").await;
+
+    let refresh_gate = Arc::new(tokio::sync::Notify::new());
+    let refusal_gate = Arc::new(tokio::sync::Notify::new());
+    let success_gate = Arc::new(tokio::sync::Notify::new());
+    let refreshes = harness.cloud.requests(REFRESH).len();
+    let members = harness.cloud.requests(MEMBERS).len();
+    {
+        let mut cloud = harness.cloud.state.lock().unwrap();
+        cloud.members_refused = true;
+        cloud.refresh_gate = Some(refresh_gate.clone());
+    }
+    let refused = {
+        let mut client = harness.client().await;
+        tokio::spawn(async move { client.error("people.list", json!({})).await })
+    };
+    eventually("first refusal started a refresh", || {
+        harness.cloud.requests(REFRESH).len() > refreshes
+    })
+    .await;
+    {
+        let mut cloud = harness.cloud.state.lock().unwrap();
+        cloud
+            .response_gates
+            .insert(MEMBERS.into(), refusal_gate.clone());
+        cloud
+            .response_gates
+            .insert(WORKSPACES.into(), success_gate.clone());
+        cloud.desktop_workspaces = Some(json!([]));
+    }
+    refresh_gate.notify_one();
+    eventually("the renewed request reached Cloud", || {
+        harness.cloud.requests(MEMBERS).len() == members + 2
+    })
+    .await;
+    let workspaces = harness.cloud.requests(WORKSPACES).len();
+    let older = {
+        let account = harness.account.clone();
+        tokio::spawn(async move {
+            account
+                .request("GET", "/auth/desktop/workspaces".into(), None)
+                .await
+        })
+    };
+    eventually("the successful request used the renewed session", || {
+        harness.cloud.requests(WORKSPACES).len() == workspaces + 1
+    })
+    .await;
+    let renewed = harness.cloud.requests(MEMBERS).pop().unwrap().bearer;
+    assert!(renewed.is_some());
+    assert!(harness.cloud.requests(WORKSPACES).pop().unwrap().bearer == renewed);
+    // Both per-path gates stay installed until their requests finish.
+    refusal_gate.notify_one();
+    assert_eq!(refused.await.unwrap().0, "not_signed_in");
+    assert_eq!(
+        client.ok("account.status", json!({})).await["needs_sign_in"],
+        true
+    );
+
+    success_gate.notify_one();
+    older.await.unwrap().unwrap();
+    assert_eq!(
+        client.ok("account.status", json!({})).await["needs_sign_in"],
+        true
+    );
+
+    {
+        let mut cloud = harness.cloud.state.lock().unwrap();
+        cloud.response_gates.remove(MEMBERS);
+        cloud.members_refused = false;
+    }
+    client.ok("people.list", json!({})).await;
+    assert!(harness.cloud.requests(MEMBERS).pop().unwrap().bearer == renewed);
+    assert_ne!(
+        client.ok("account.status", json!({})).await["needs_sign_in"],
+        true
+    );
+    assert_eq!(harness.cloud.requests(REFRESH).len(), refreshes + 1);
+    harness.stop().await;
+}
+
+#[tokio::test]
 async fn a_session_cloud_refuses_after_a_refresh_asks_to_sign_in_again() {
     let harness = Harness::start_with(|_, setup| {
         setup.probe.state.lock().unwrap().installs = vec![];
@@ -1397,28 +1494,16 @@ async fn a_late_cloud_success_does_not_clear_a_refusal_after_renewal() {
     client.ok("account.sign_in", sign_in.clone()).await;
     eventually("signed in", || harness.account_state() == "signed_in").await;
 
-    let gate = Arc::new(tokio::sync::Notify::new());
-    let members = harness.cloud.requests(MEMBERS).len();
-    harness
-        .cloud
-        .state
-        .lock()
-        .unwrap()
-        .response_gates
-        .insert(MEMBERS.into(), gate.clone());
+    let (parked, release) = harness.cloud.hold_next_response(MEMBERS);
     let older = {
         let account = harness.account.clone();
         tokio::spawn(async move { account.request("GET", "/members".into(), None).await })
     };
-    eventually("the earlier Cloud answer is held", || {
-        harness.cloud.requests(MEMBERS).len() > members
-    })
-    .await;
-    {
-        let mut cloud = harness.cloud.state.lock().unwrap();
-        cloud.response_gates.remove(MEMBERS);
-        cloud.members_refused = true;
-    }
+    tokio::time::timeout(support::bridge::WAIT, parked)
+        .await
+        .expect("the earlier Cloud answer parked")
+        .unwrap();
+    harness.cloud.state.lock().unwrap().members_refused = true;
     let refreshes = harness.cloud.requests(REFRESH).len();
     let (kind, _) = client.error("people.list", json!({})).await;
     assert_eq!(kind, "not_signed_in");
@@ -1426,7 +1511,7 @@ async fn a_late_cloud_success_does_not_clear_a_refusal_after_renewal() {
     let refused = client.ok("account.status", json!({})).await;
     assert_eq!(refused["needs_sign_in"], true);
 
-    gate.notify_one();
+    release.send(()).unwrap();
     older.await.unwrap().unwrap();
     let after = client.ok("account.status", json!({})).await;
     let started = client.ok("account.sign_in", sign_in).await;
