@@ -6,11 +6,13 @@ use crate::contract::tool_integrations::ToolsReport;
 use std::time::{Duration, Instant};
 
 mod native;
+mod factory;
 
 #[derive(Default)]
 pub(super) struct Checks {
     external: tokio::sync::Mutex<Option<ExternalCheck>>,
     native: tokio::sync::Mutex<Option<native::NativeCheck>>,
+    factory: tokio::sync::Mutex<Option<factory::FactoryCheck>>,
 }
 
 pub(super) struct ExternalCheck {
@@ -238,6 +240,7 @@ impl Account {
         binding: Option<&Binding>,
         force: bool,
     ) {
+        factory::verify(self, report, binding, force).await;
         if !report
             .tools
             .iter()

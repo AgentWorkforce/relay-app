@@ -411,7 +411,7 @@ final class ProvidersTests: XCTestCase {
         XCTAssertTrue(model.actions(for: copilot).contains("enable"))
         XCTAssertTrue(model.actions(for: amp).contains("enable"))
         XCTAssertEqual(ToolsModel.addedExplicitly, ["copilot"])
-        XCTAssertEqual(ToolsModel.cloudConfigured, ["capy", "grok-bot", "dot", "amp"])
+        XCTAssertEqual(ToolsModel.cloudConfigured, ["capy", "grok-bot", "dot", "amp", "factory"])
         XCTAssertEqual(ProviderEnablePanel.detail,
                        "Installed providers appear in the sidebar automatically. Add others here, including GitHub Copilot and Amp.")
         await model.manage("copilot", action: "enable")

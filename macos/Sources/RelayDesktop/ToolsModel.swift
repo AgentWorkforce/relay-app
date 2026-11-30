@@ -61,7 +61,7 @@ final class ToolsModel {
     /// connection configured. Amp is one of them: the core never reports Amp
     /// as detected, so no local Amp install or folder can show it; it appears
     /// once it is added or once Cloud reports its connection.
-    static let cloudConfigured: Set<String> = ["capy", "grok-bot", "dot", "amp"]
+    static let cloudConfigured: Set<String> = ["capy", "grok-bot", "dot", "amp", "factory"]
 
     /// The sidebar shows a provider when it is selected, when Agent Relay
     /// Cloud reports a Cloud provider's connection configured, or when it is
@@ -108,12 +108,12 @@ final class ToolsModel {
     /// GTK decides the same in `onboarding_action` in `gtk/src/ui/tools.rs`.
     static func onboardingAction(for tool: ToolIntegration) -> OnboardingRowAction {
         if let setup = CloudProviderSetup(rawValue: tool.id) { return .cloudSetup(setup) }
-        if tool.id == "amp" { return .openCloudConnections }
+        if ["amp", "factory"].contains(tool.id) { return .openCloudConnections }
         return isChooserEligible(tool) ? .checkbox : .noChoice
     }
     static func isChooserEligible(_ tool: ToolIntegration) -> Bool {
         // These are Cloud handoffs, never local MCP checkbox defaults.
-        !["amp", "capy"].contains(tool.id)
+        !["amp", "capy", "factory"].contains(tool.id)
             && tool.detected && (tool.supported || ["conductor", "paseo"].contains(tool.id))
     }
     var eligibleIDs: Set<String> { Set(report?.tools.filter(Self.isChooserEligible).map(\.id) ?? []) }

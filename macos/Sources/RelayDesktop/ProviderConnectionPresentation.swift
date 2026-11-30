@@ -53,6 +53,7 @@ struct ProviderConnectionPresentation {
         case "capy": external = provider.statusLabel == "Cloud integration"
             ? ("Connect in Capy", "Add Agent Relay to your Capy threads to send messages and share sessions.")
             : (provider.statusLabel, provider.detail)
+        case "factory": external = (provider.statusLabel, provider.detail)
         case "amp": external = (AmpConnections.status(state: provider.state), provider.detail)
         case "replicas": external = ("Managed in Agent Relay Cloud", "Replicas uses your cloud connection for launching agents and messaging.")
         case "claude-cloud": external = ("Uses your Claude account", "Manage cloud-session sharing in Claude Code settings.")

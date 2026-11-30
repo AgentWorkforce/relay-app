@@ -21,6 +21,7 @@ pub(super) const TOOLS: &[(&str, &str)] = &[
     ("openclaw", "OpenClaw"),
     ("hermes", "Hermes"),
     ("droid", "Factory Droid"),
+    ("factory", "Factory"),
     ("copilot", "GitHub Copilot"),
     ("amp", "Amp"),
 ];

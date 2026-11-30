@@ -193,7 +193,7 @@ impl App {
         // Amp's on state needs a ready account, so it shows the account line;
         // it has no Check again, its one action is Open Cloud connections.
         if (tool.supported && !super::external::is_external(&tool.id))
-            || matches!(tool.id.as_str(), "capy" | "grok-bot" | "dot" | "amp")
+            || matches!(tool.id.as_str(), "capy" | "grok-bot" | "dot" | "amp" | "factory")
         {
             facts.append(&text(
                 &format!("Agent Relay account: {}", account_health_label(health)),
