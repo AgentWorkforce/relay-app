@@ -2784,6 +2784,94 @@ fn a_queued_message_to_a_stopped_agent_says_so(runtime: &tokio::runtime::Runtime
 
 // Leaving the account.
 
+fn old_account_send_answer_is_dropped(runtime: &tokio::runtime::Runtime, not_found: bool) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    let (held, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    case.answer(
+        "messages.send",
+        Answer::with({
+            let (held, release) = (held.clone(), release.clone());
+            move |_| {
+                let (held, release) = (held.clone(), release.clone());
+                async move {
+                    held.notify_one();
+                    release.notified().await;
+                    if not_found {
+                        Err(RpcError::new(
+                            ErrorKind::NotFound,
+                            "No agent is at that address.",
+                        ))
+                    } else {
+                        Ok(sent(
+                            recipient(Some("live"), Some("queued"), true),
+                            "old-message",
+                        ))
+                    }
+                }
+            }
+        }),
+    );
+    let old = case.open_conversation("web@desk");
+    old.text.buffer().set_text("old account");
+    case.app.send_chat("web@desk");
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), held.notified())
+            .await
+            .unwrap()
+    });
+
+    // The account changes directly from one signed-in person to another,
+    // retaining the Connected view and the exact same recipient address.
+    let previous_identity = case.app.with_state(|state| state.request_identity_revision);
+    let mut next = workspace_snapshot();
+    next["account"]["person"]["id"] = json!("person-new");
+    next["account"]["workspace_id"] = json!("workspace-new");
+    next["workspace"]["workspace_id"] = json!("workspace-new");
+    case.set_state(next);
+    case.pump(|case| {
+        case.app.view() == Some(View::Connected)
+            && case.app.with_state(|state| state.request_identity_revision) != previous_identity
+            && case.app.chat("web@desk").is_none()
+    });
+    let new = case.open_conversation("web@desk");
+    assert!(!Rc::ptr_eq(&old, &new));
+    assert!(new.state.borrow().last_send.is_none());
+    assert!(new.state.borrow().echoes.is_empty());
+    assert!(new
+        .state
+        .borrow()
+        .recipient
+        .as_ref()
+        .is_some_and(|recipient| recipient.agent.is_some()));
+    let lookups = case.lookups("web@desk");
+
+    release.notify_one();
+    case.wait(3);
+    assert!(new.state.borrow().last_send.is_none());
+    assert!(new.state.borrow().error.is_none());
+    assert!(new.state.borrow().echoes.is_empty());
+    assert!(new
+        .state
+        .borrow()
+        .recipient
+        .as_ref()
+        .is_some_and(|recipient| recipient.agent.is_some()));
+    assert_eq!(
+        case.lookups("web@desk"),
+        lookups,
+        "the old send starts no new-account follow-up"
+    );
+}
+
+fn old_account_send_success_does_not_restore_a_receipt(runtime: &tokio::runtime::Runtime) {
+    old_account_send_answer_is_dropped(runtime, false);
+}
+
+fn old_account_not_found_does_not_replace_a_recipient(runtime: &tokio::runtime::Runtime) {
+    old_account_send_answer_is_dropped(runtime, true);
+}
+
 fn a_mutation_answered_on_the_disconnect_screen_is_dropped(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
@@ -3327,6 +3415,14 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "a_queued_message_to_a_stopped_agent_says_so",
         a_queued_message_to_a_stopped_agent_says_so,
+    ),
+    (
+        "old_account_send_success_does_not_restore_a_receipt",
+        old_account_send_success_does_not_restore_a_receipt,
+    ),
+    (
+        "old_account_not_found_does_not_replace_a_recipient",
+        old_account_not_found_does_not_replace_a_recipient,
     ),
     (
         "a_mutation_answered_on_the_disconnect_screen_is_dropped",
