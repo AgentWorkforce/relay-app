@@ -2917,6 +2917,29 @@ fn same_account_status_keeps_an_in_flight_send(runtime: &tokio::runtime::Runtime
     assert_eq!(delivery(&chat), "Queued — not yet handed to the agent");
 }
 
+fn first_workspace_id_does_not_retire_a_connected_chat(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    let mut pending = workspace_snapshot();
+    pending["account"]["workspace_id"] = Value::Null;
+    case.set_state(pending);
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.account().workspace_id.is_none())
+    });
+    let chat = case.open_conversation("web@desk");
+    let revision = case
+        .app
+        .with_state(|state| state.snapshot.as_ref().unwrap().revision);
+
+    case.set_state(workspace_snapshot());
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.snapshot.as_ref().unwrap().revision > revision)
+    });
+    assert!(Rc::ptr_eq(&case.app.chat("web@desk").unwrap(), &chat));
+}
+
 fn a_mutation_answered_on_the_disconnect_screen_is_dropped(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
@@ -3472,6 +3495,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "same_account_status_keeps_an_in_flight_send",
         same_account_status_keeps_an_in_flight_send,
+    ),
+    (
+        "first_workspace_id_does_not_retire_a_connected_chat",
+        first_workspace_id_does_not_retire_a_connected_chat,
     ),
     (
         "a_mutation_answered_on_the_disconnect_screen_is_dropped",
