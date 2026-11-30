@@ -29,7 +29,7 @@ fn helper_process() {
     std::io::stdout().flush().unwrap();
     if mode != "eof" {
         std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", HELPER, "--nocapture"])
+            .args(["--ignored", "--exact", HELPER, "--nocapture", "--quiet"])
             .env(
                 "RELAY_INSTALL_PIPE_FIXTURE",
                 if mode == "sustained" { "write" } else { "hold" },
@@ -62,6 +62,7 @@ async fn install_closes_inherited_stdout_after_success_error_and_cancellation() 
                     "--exact".into(),
                     HELPER.into(),
                     "--nocapture".into(),
+                    "--quiet".into(),
                 ],
                 None,
             )

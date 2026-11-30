@@ -23,6 +23,7 @@ fn command(home: &Path, base: &str, workspace: &str, expected: &str) -> Command 
             "--exact",
             "serialized_posts::post_from_process",
             "--nocapture",
+            "--quiet",
         ])
         .env("RELAYHISTORY_HOME", home)
         .env("HOME", home)

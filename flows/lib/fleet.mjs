@@ -201,27 +201,59 @@ async function sh(command, base, minutes = DEFAULT_STEP_MINUTES) {
 // Test runners print their verdict on stdout and progress noise on stderr.
 const outputOf = (r) => clip(r.stderr.trim() ? `${tail(r.stdout, 40)}\n--- stderr ---\n${tail(r.stderr, 15)}` : tail(r.stdout, 60));
 
-/** Sum `N failed` over every `test result:` line cargo printed. */
-const failedCount = (stdout) =>
-  [...stdout.matchAll(/^test result: \w+\. \d+ passed; (\d+) failed/gm)].reduce((sum, m) => sum + Number(m[1]), 0);
+const harnessStart = /^running (\d+) tests?$/;
+const verdict = /^test result: (ok|FAILED)\. (\d+) passed; (\d+) failed; (\d+) ignored; (\d+) measured; \d+ filtered out; finished in \d+(?:\.\d+)?s$/;
 
-/**
- * Every test binary cargo started (stderr `Running` / `Doc-tests` lines)
- * reported a verdict (stdout `test result:`). A binary that crashed or was
- * killed reports none, and its failures have no names.
- */
-const everyBinaryReported = (r) =>
-  [...r.stderr.matchAll(/^\s+(Running|Doc-tests) /gm)].length === [...r.stdout.matchAll(/^test result: /gm)].length;
+// In the retained Cargo output, a child inherits stdout and interrupts a
+// parent's unfinished status line. Recognize only the complete successful
+// one-test block, including the parent's resumed status.
+const successfulChild = /^(test \S+ \.\.\. )\r?\nrunning 1 test\r?\ntest \S+ \.\.\. ok\r?\n\r?\ntest result: ok\. 1 passed; 0 failed; 0 ignored; 0 measured; \d+ filtered out; finished in \d+(?:\.\d+)?s\r?\n\r?\nok$/gm;
 
-/**
- * The failed tests of a red cargo run, when that is all that went wrong:
- * every failure cargo counted is named and every binary reported. Anything
- * else (a build error, a crashed binary, an unnamed failure) gives none. The
- * step stays red either way; ci.flow.ts decides what a named failure means.
- */
+/** Return named failures only when all Cargo-started harnesses reported. */
 export function failedTests(r) {
-  const names = [...r.stdout.matchAll(/^test (\S+) \.\.\. FAILED$/gm)].map((m) => m[1]);
-  return names.length > 0 && failedCount(r.stdout) === names.length && everyBinaryReported(r) ? names : [];
+  const names = [];
+  let harnesses = 0;
+  let expected;
+  let failures = [];
+  let pending = false;
+  let open = false;
+  const stdout = r.stdout.replaceAll(new RegExp(
+    `${harnessStart.source}|${successfulChild.source}|^test result: `, "gm",
+  ), (match, _count, parent) => {
+    if (parent) return open ? `${parent}ok` : match;
+    open = !match.startsWith("test result: ");
+    return match;
+  });
+  for (const line of stdout.split(/\r?\n/)) {
+    const start = line.match(harnessStart);
+    if (start) {
+      if (pending) return [];
+      expected = Number(start[1]);
+      pending = true;
+    }
+    // A test status before its root header can belong to a child whose
+    // complete verdict would otherwise replace the missing parent frame.
+    if (line.startsWith("test ") && !pending) return [];
+    const failure = line.match(/^test (\S+) \.\.\. FAILED$/);
+    if (failure) {
+      failures.push(failure[1]);
+      pending = true;
+    }
+    if (!line.startsWith("test result: ")) continue;
+
+    const result = line.match(verdict);
+    if (!result) return [];
+    const [, status, passed, failed, ignored, measured] = result;
+    if ((status === "FAILED") !== (Number(failed) > 0) || Number(failed) !== failures.length) return [];
+    if (expected !== undefined && Number(passed) + Number(failed) + Number(ignored) + Number(measured) !== expected) return [];
+    names.push(...failures);
+    harnesses++;
+    failures = [];
+    expected = undefined;
+    pending = false;
+  }
+  const starts = [...r.stderr.matchAll(/^\s+(Running|Doc-tests) /gm)].length;
+  return !pending && starts === harnesses ? names : [];
 }
 
 /** Written whole, then renamed, so `wait` never reads half a file. */

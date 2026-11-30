@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
 import { failedTests, PREEMPTED, stopPrevious, wait } from "./fleet.mjs";
 import { preempted, PREEMPTED as PREEMPTED_TS } from "./fleet.ts";
+import { GITHUB_STEP, underLocalLoad } from "./changes.ts";
 
 const FLEET = fileURLToPath(new URL("./fleet.mjs", import.meta.url));
 // The pids files go to a temp dir, never the checkout's .relayflow/.fleets.
@@ -79,7 +80,7 @@ test("output stays short enough for the journal however much a step prints", () 
 });
 
 const cargo = (failed, names) =>
-  `${names.map((n) => `test ${n} ... FAILED`).join("\n")}\ntest result: FAILED. 10 passed; ${failed} failed; 0 ignored\n`;
+  `running ${10 + failed} tests\n${names.map((n) => `test ${n} ... FAILED`).join("\n")}\ntest result: FAILED. 10 passed; ${failed} failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n`;
 // One `Running` line per binary that printed a `test result:` line.
 const ran = (binaries) => Array.from({ length: binaries }, (_, i) => `     Running unittests (target/t${i})`).join("\n");
 
@@ -92,6 +93,83 @@ test("a build error, an unnamed failure or a crashed binary lists none", () => {
   assert.deepEqual(failedTests({ stdout: cargo(2, ["a::b"]), stderr: ran(1) }), []);
   // Two binaries started; only one printed a result, the other was killed.
   assert.deepEqual(failedTests({ stdout: cargo(1, ["a::b"]), stderr: ran(2) }), []);
+});
+
+// Sanitized from retained T183 fleet stdout 1.1.out, lines 1496–1502 and
+// 1848–1854. Reduce the harness size and rename tests, retaining line framing.
+const child = [
+  "test parent ... ",
+  "running 1 test",
+  "test child ... ok",
+  "",
+  "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2513 filtered out; finished in 0.04s",
+  "",
+  "ok",
+].join("\n");
+const enclosing = (block) => [
+  "running 2 tests",
+  block,
+  "test outer_failure ... FAILED",
+  "test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1s",
+].join("\n");
+
+test("successful child harnesses do not count as Cargo-started binaries", () => {
+  const stdout = [enclosing(child), enclosing(child).replace("outer_failure", "second_failure")].join("\n");
+  assert.deepEqual(failedTests({ stdout, stderr: ran(2) }), ["outer_failure", "second_failure"]);
+  assert.deepEqual(failedTests({ stdout, stderr: ran(3) }), []);
+});
+
+test("an incomplete or inconsistent nested harness leaves failures unclassified", () => {
+  for (const block of [
+    child.replace(/\n\nok$/, ""),
+    child.replace("test child ... ok", "test child ... FAILED"),
+    child.replace("1 passed", "2 passed"),
+    child.replace("test parent ... \n", ""),
+  ]) {
+    assert.deepEqual(failedTests({ stdout: enclosing(block), stderr: ran(1) }), []);
+  }
+  const truncated = enclosing(child).split("\n").slice(0, -1).join("\n");
+  assert.deepEqual(failedTests({ stdout: truncated, stderr: ran(1) }), []);
+  const badTotal = enclosing(child).replace("running 2 tests", "running 3 tests");
+  assert.deepEqual(failedTests({ stdout: badTotal, stderr: ran(1) }), []);
+});
+
+const localLoadDecision = (stdout) => {
+  const local = {
+    job: "native", step: "core", ok: false, output: "cargo exited 1",
+    vouched: true, failedTests: failedTests({ stdout, stderr: ran(1) }),
+  };
+  const github = { job: "github", step: GITHUB_STEP, ok: true, output: "" };
+  return { local, adjusted: underLocalLoad([local, github])[0] };
+};
+const failingChild = child
+  .replace("test child ... ok", "test child_only_failure ... FAILED")
+  .replace("test result: ok. 1 passed; 0 failed", "test result: FAILED. 0 passed; 1 failed");
+
+test("the real local-load decision can vouch a complete named root failure", () => {
+  const { local, adjusted } = localLoadDecision(enclosing(child));
+  assert.deepEqual(local.failedTests, ["outer_failure"]);
+  assert.equal(local.ok, false, "classification must not rewrite the raw exit");
+  assert.equal(adjusted.ok, true, "both vouch preconditions are active in these regressions");
+});
+
+test("truncated or failing child output cannot pass the real local-load gate", () => {
+  for (const stdout of [
+    enclosing(failingChild),
+    enclosing(failingChild).split("\n").slice(0, -1).join("\n"),
+    enclosing(child).split("\n").slice(0, -1).join("\n"),
+    enclosing(child).replace(/; 0 measured; 0 filtered out; finished in 1s$/, ""),
+  ]) {
+    const { local, adjusted } = localLoadDecision(stdout);
+    assert.deepEqual(local.failedTests, [], "child failures are not root attributions");
+    assert.equal(adjusted.ok, false, "green Actions and vouch cannot hide a nested failure or missing root verdict");
+  }
+});
+
+test("a child cannot replace a missing root harness in the local-load gate", () => {
+  const { local, adjusted } = localLoadDecision(failingChild);
+  assert.deepEqual(local.failedTests, [], "one child verdict cannot account for the Cargo-started parent");
+  assert.equal(adjusted.ok, false);
 });
 
 test("a step that fails on stderr alone names the log that holds it", () => {
