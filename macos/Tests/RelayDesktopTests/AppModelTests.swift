@@ -3389,14 +3389,14 @@ final class AppModelTests: XCTestCase {
 
         message.value = "delivered"
         core.publish("invalidated", ["what": "sessions"])
-        let delivered = await eventually { relay.deliveryNote(at: "bot")?.text == "Delivered" }
+        let delivered = await eventually { relay.deliveryNote(at: "bot")?.text == "Handed to recipient host — input acceptance unknown" }
         XCTAssertTrue(delivered)
         XCTAssertEqual(core.lastParams("roster.get")?["message_id"] as? String, "m1")
 
         // A read that cannot tell keeps what Relaycast last reported.
         message.value = nil
         await relay.lookUpRecipient("bot")
-        XCTAssertEqual(relay.deliveryNote(at: "bot")?.text, "Delivered")
+        XCTAssertEqual(relay.deliveryNote(at: "bot")?.text, "Handed to recipient host — input acceptance unknown")
 
         // Writing the next message gives the note way to the recipient.
         relay.forgetLastSend()
