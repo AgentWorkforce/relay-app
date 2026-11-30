@@ -68,9 +68,11 @@ public enum MessageDelivery {
     }
 
     /// Whether a reply is expected, and when the recipient was last seen.
-    public static func replyNote(for recipient: Recipient, now: Date = Date()) -> String? {
+    public static func replyNote(for recipient: Recipient, sentMessage: Bool = false, now: Date = Date()) -> String? {
         guard recipient.known else { return nil }
-        guard let agent = recipient.agent else { return "No such agent — no reply is expected." }
+        guard let agent = recipient.agent else {
+            return sentMessage ? "Recipient lookup changed — reply status unknown." : "No such agent — no reply is expected."
+        }
         let seen = agent.lastSeenMs.map { ", last seen \(RelativeTime.string(milliseconds: $0, relativeTo: now))" } ?? ""
         switch agent.liveness {
         case .live: return "Relay sees agent\(seen) — harness readiness unknown."

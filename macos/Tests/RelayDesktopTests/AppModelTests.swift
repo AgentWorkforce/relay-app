@@ -3369,8 +3369,10 @@ final class AppModelTests: XCTestCase {
 
     func testTheComposerShowsWhatRelaycastHoldsForTheMessage() async {
         let message = Locked<String?>("queued")
+        let renamed = Locked(false)
         core.on("roster.get") { params in
-            Self.recipient("live", message: params["message_id"] == nil ? nil : message.value)
+            if renamed.value { return ["known": true, "agent": NSNull(), "message": "no_such_agent"] }
+            return Self.recipient("live", message: params["message_id"] == nil ? nil : message.value)
         }
         core.on("messages.send") { params in
             ["message_id": "m1", "conversation_id": "c1", "to": params["to"] ?? NSNull(),
@@ -3403,9 +3405,17 @@ final class AppModelTests: XCTestCase {
         await relay.lookUpRecipient("bot")
         XCTAssertEqual(relay.deliveryNote(at: "bot")?.text, "Handed to recipient host — input acceptance unknown")
 
+        // The name may change after the send. A failed name lookup cannot
+        // erase the original message or decide that it will get no reply.
+        renamed.value = true
+        await relay.lookUpRecipient("bot")
+        XCTAssertEqual(relay.deliveryNote(at: "bot")?.text, "Handed to recipient host — input acceptance unknown")
+        XCTAssertEqual(relay.replyNote(at: "bot"), "Recipient lookup changed — reply status unknown.")
+
         // Writing the next message gives the note way to the recipient.
         relay.forgetLastSend()
         XCTAssertNil(relay.deliveryNote(at: "bot"))
+        XCTAssertEqual(relay.replyNote(at: "bot"), "No such agent — no reply is expected.")
         relay.closeComposer()
         XCTAssertNil(relay.recipient(at: "bot"))
         let reads = core.callCount("roster.get")

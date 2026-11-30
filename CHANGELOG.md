@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **Message delivery notes now distinguish host handoff from agent reading.** On macOS, Linux and Windows, a message handed to a recipient host no longer appears as delivered to the agent, and a pickup acknowledgement no longer claims that the agent read it. The composer says when input acceptance or reading remains unknown; roster activity no longer implies the native harness is ready. A delayed roster response for the same message no longer moves its shown status backwards.
+- **Message delivery notes now distinguish host handoff from agent reading.** On macOS, Linux and Windows, a message handed to a recipient host no longer appears as delivered to the agent, and a pickup acknowledgement no longer claims that the agent read it. The composer says when input acceptance or reading remains unknown; roster activity no longer implies the native harness is ready. A delayed roster response for the same message no longer moves its shown status backwards, and a lookup that misses after an agent rename no longer rules out a reply to the sent message.
 
 - **Hosted Relay replies use the current Codex chat name.** On macOS, Linux and Windows, a renamed Codex chat sends through the Desktop-managed Agent Relay MCP as the same Relaycast identity it uses through the local session socket. Threaded replies stay in their original conversation. This requires the matching Agent Relay Cloud update.
 

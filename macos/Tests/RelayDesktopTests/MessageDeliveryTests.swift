@@ -55,6 +55,8 @@ final class MessageDeliveryTests: XCTestCase {
         XCTAssertEqual(MessageDelivery.replyNote(for: Recipient(agent: agent(.idle), known: true), now: now),
                        "Relay sees idle agent — harness readiness unknown.")
         XCTAssertEqual(MessageDelivery.replyNote(for: Recipient(known: true), now: now), "No such agent — no reply is expected.")
+        XCTAssertEqual(MessageDelivery.replyNote(for: Recipient(known: true), sentMessage: true, now: now),
+                       "Recipient lookup changed — reply status unknown.")
         XCTAssertNil(MessageDelivery.replyNote(for: Recipient(known: false), now: now))
     }
 }

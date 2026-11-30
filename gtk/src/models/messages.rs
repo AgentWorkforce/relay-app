@@ -104,12 +104,16 @@ pub fn recipient_warning(recipient: &Recipient) -> Option<String> {
 }
 
 /// Whether a reply is expected, and when the recipient was last seen.
-pub fn reply_note(recipient: &Recipient, now_ms: i64) -> Option<String> {
+pub fn reply_note(recipient: &Recipient, sent_message: bool, now_ms: i64) -> Option<String> {
     if !recipient.known {
         return None;
     }
     let Some(agent) = &recipient.agent else {
-        return Some("No such agent — no reply is expected.".to_string());
+        return Some(if sent_message {
+            "Recipient lookup changed — reply status unknown."
+        } else {
+            "No such agent — no reply is expected."
+        }.to_string());
     };
     let seen = match agent.last_seen_ms.filter(|seen| *seen > 0) {
         Some(seen) => format!(", last seen {}", relative_ms(Some(seen), now_ms)),
@@ -252,7 +256,7 @@ mod tests {
         let unknown = recipient(false, None, None);
         assert!(!queues(Some(&unknown)));
         assert_eq!(recipient_warning(&unknown), None);
-        assert_eq!(reply_note(&unknown, 0), None);
+        assert_eq!(reply_note(&unknown, false, 0), None);
     }
 
     #[test]
@@ -260,24 +264,29 @@ mod tests {
         let now = 1_000_000_000;
         let seen = Some(now - 5 * 60_000);
         assert_eq!(
-            reply_note(&recipient(true, Some("live"), seen), now).as_deref(),
+            reply_note(&recipient(true, Some("live"), seen), false, now).as_deref(),
             Some("Relay sees agent, last seen 5 minutes ago — harness readiness unknown.")
         );
         assert_eq!(
-            reply_note(&recipient(true, Some("idle"), None), now).as_deref(),
+            reply_note(&recipient(true, Some("idle"), None), false, now).as_deref(),
             Some("Relay sees idle agent — harness readiness unknown.")
         );
         assert_eq!(
             reply_note(
                 &recipient(true, Some("offline"), Some(now - 3_600_000)),
+                false,
                 now
             )
             .as_deref(),
             Some("Recipient last reported offline, last seen 1 hour ago — reply timing unknown.")
         );
         assert_eq!(
-            reply_note(&recipient(true, None, None), now).as_deref(),
+            reply_note(&recipient(true, None, None), false, now).as_deref(),
             Some("No such agent — no reply is expected.")
+        );
+        assert_eq!(
+            reply_note(&recipient(true, None, None), true, now).as_deref(),
+            Some("Recipient lookup changed — reply status unknown.")
         );
     }
 

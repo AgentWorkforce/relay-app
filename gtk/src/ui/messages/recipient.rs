@@ -154,7 +154,8 @@ impl App {
         }
         chat.delivery.add_css_class(class);
         chat.delivery.set_text(&line);
-        let note = recipient.and_then(|recipient| reply_note(recipient, super::super::now_ms()));
+        let sent_message = state.last_send.is_some();
+        let note = recipient.and_then(|recipient| reply_note(recipient, sent_message, super::super::now_ms()));
         chat.reply.set_text(note.as_deref().unwrap_or_default());
         chat.reply.set_visible(note.is_some());
         chat.send.set_label(if state.sending {
