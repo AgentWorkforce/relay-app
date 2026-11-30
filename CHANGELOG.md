@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Provider hooks stay in Agent Relay Desktop Dev.** Copilot on macOS and Cursor on macOS and Linux send hook events to the Dev core when installed from Desktop Dev.
+
 - **Claude desktop Code chats receive Agent Relay guidance at startup.** On macOS, a Code chat that hasn't joined Relay gets the same guidance as a Claude Code chat in a terminal.
 
 - **Agent Relay tools work again in GitHub Copilot 1.5 on macOS.** Agent Relay finds Copilot’s signed runtime in its new cache location and continues to verify the live runtime and calling chat.
