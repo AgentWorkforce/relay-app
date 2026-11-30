@@ -159,7 +159,8 @@ fn add_later_columns(conn: &Connection) -> Result<()> {
     add_held_columns(conn)?;
     add_user_exclusion_column(conn)?;
     add_attempt_outcome_column(conn)?;
-    add_upload_key_column(conn)
+    add_upload_key_column(conn)?;
+    live_lane::init(conn)
 }
 
 /// The current claim window's increment is provisional (0), was undone

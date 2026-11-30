@@ -41,7 +41,7 @@ use member_watch::observed;
 use member_watch::{MemberWatch, Observed};
 mod metrics;
 mod selected_remote;
-use metrics::Metrics;
+use metrics::{capture_lag, Metrics};
 mod not_ready;
 mod watching;
 
@@ -115,9 +115,6 @@ pub(super) fn fs_events_enabled() -> bool {
 /// How often the capture thread rechecks the probe's stop request while it
 /// waits for a tick.
 const STOP_POLL: Duration = Duration::from_millis(100);
-/// Most changed sessions of one tick whose files are stat'ed to measure
-/// capture lag: a sweep after a long gap can change thousands.
-const LAG_SAMPLE: usize = 64;
 
 /// How the capture thread runs. [`LiveOptions::default`] is production; tests
 /// shorten the intervals.
@@ -219,6 +216,9 @@ impl Shared {
     /// time this was asked.
     pub(super) fn take_compact_due(&self) -> bool {
         self.compact_due.swap(false, Ordering::Relaxed)
+    }
+    pub(super) fn defer_compact(&self) {
+        self.compact_due.store(true, Ordering::Relaxed);
     }
     /// The capture verdict, once a capture has finished.
     pub(super) fn verdict(&self) -> Option<Option<String>> {
@@ -408,22 +408,6 @@ fn tick(report: &Tick, store: &ai_hist::SessionStore, shared: &Shared) {
     if wrote {
         shared.signal();
     }
-}
-
-/// From the newest modification among `changed` sessions' files to now.
-fn capture_lag(store: &ai_hist::SessionStore, changed: &[SessionRef]) -> Option<u64> {
-    let sample = &changed[..changed.len().min(LAG_SAMPLE)];
-    let newest = history::raw_paths(store, sample)
-        .ok()?
-        .into_iter()
-        .flatten()
-        .filter_map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
-        .max()?;
-    Some(millis(
-        SystemTime::now()
-            .duration_since(newest)
-            .unwrap_or(Duration::ZERO),
-    ))
 }
 
 /// Where selected mode looks for a member's change.
@@ -943,12 +927,20 @@ fn poll_members(
         || stopping(cancelled),
         |member| {
             let stop = cancelled.clone();
-            let result = history::hydrate_snapshot(
+            let result = delivery::live_lane::capture(
+                &directory.join("history.db"),
                 &readers.store,
-                extra.clone(),
-                &member.source,
-                &member.session_id,
-                move || stopping(&stop),
+                collector::DESTINATION,
+                collector::INSTANCE,
+                || {
+                    history::hydrate_snapshot(
+                        &readers.store,
+                        extra.clone(),
+                        &member.source,
+                        &member.session_id,
+                        move || stopping(&stop),
+                    )
+                },
             );
             tally.note(&member, &result);
             result
