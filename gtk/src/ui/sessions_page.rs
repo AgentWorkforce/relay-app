@@ -24,11 +24,13 @@ use std::time::Duration;
 
 mod column_resize;
 mod empty;
+mod glyphs;
 mod message_controls;
 mod paging;
 mod policy;
 mod query;
 mod titles;
+use glyphs::{stage_glyph, state_color};
 
 /// The page's parts that are redrawn in place.
 pub struct SessionsPage {
@@ -58,7 +60,7 @@ pub struct SessionsPage {
     pub list: gtk::ListBox,
     pub(super) scroller: gtk::ScrolledWindow,
     /// The `SOURCE:ID` of each row of `list`, in order.
-    keys: RefCell<Vec<String>>,
+    pub(in crate::ui) keys: RefCell<Vec<String>>,
     /// What each row of `list` was drawn from.
     drawn: RefCell<Vec<DrawnRow>>,
     /// Each row's last active time, with the moment it reads from: kept
@@ -71,7 +73,7 @@ pub struct SessionsPage {
     first_page: gtk::Button,
     /// Set while the list is rebuilt: its selection changing then is not
     /// the person's.
-    drawing: Cell<bool>,
+    pub(in crate::ui) drawing: Cell<bool>,
 }
 
 /// Hover previews the next click, while the resting arrow records current order.
@@ -105,7 +107,7 @@ fn update_sort_indicator(
 
 /// Overlays do not contribute their content's natural width. Long titles and
 /// controls therefore cannot force a resized column wider than its header.
-fn session_column_frame(child: &impl IsA<gtk::Widget>, width: i32) -> gtk::Overlay {
+pub(in crate::ui) fn session_column_frame(child: &impl IsA<gtk::Widget>, width: i32) -> gtk::Overlay {
     let frame = gtk::Overlay::new();
     frame.set_child(Some(&gtk::DrawingArea::new()));
     frame.set_size_request(width, -1);
@@ -284,7 +286,6 @@ impl SessionsPage {
         ));
 
         root.append(&table);
-        root.append(&transcript.root);
         SessionsPage {
             root,
             table,
@@ -355,36 +356,9 @@ struct DrawnRow {
     requesting: bool,
     stopping: bool,
     read_only: bool,
+    unread: u64,
     /// The theme's text color: the marks and glyphs are drawn in the theme.
     theme: &'static str,
-}
-
-/// The palette color a row's status reads in, as the Mac's.
-fn state_color(state: SessionUploadState) -> &'static str {
-    match state {
-        SessionUploadState::Uploaded => "secondary",
-        SessionUploadState::Uploading
-        | SessionUploadState::Preparing
-        | SessionUploadState::Waiting
-        | SessionUploadState::Queued => "accent",
-        SessionUploadState::Paused
-        | SessionUploadState::Blocked
-        | SessionUploadState::Stopped
-        | SessionUploadState::Unknown => "orange",
-        SessionUploadState::Discovering
-        | SessionUploadState::Local
-        | SessionUploadState::Checking => "secondary",
-    }
-}
-
-fn stage_glyph(state: StageState) -> (&'static str, &'static str) {
-    match state {
-        StageState::Waiting => ("content-loading-symbolic", "secondary"),
-        StageState::Active => ("view-refresh-symbolic", "accent"),
-        StageState::Complete => ("emblem-ok-symbolic", "ok"),
-        StageState::Paused => ("media-playback-pause-symbolic", "warn"),
-        StageState::Blocked => ("dialog-warning-symbolic", "warn"),
-    }
 }
 
 fn sessions_noun(count: usize) -> String {
@@ -462,11 +436,7 @@ impl App {
                 return glib::Propagation::Proceed;
             }
             if let Some(app) = weak.upgrade() {
-                if app.page() != super::state::Page::Sessions
-                    || app
-                        .shell()
-                        .is_some_and(|shell| shell.pages.sessions.transcript.root.is_visible())
-                {
+                if app.page() != super::state::Page::Sessions {
                     return glib::Propagation::Proceed;
                 }
                 app.focus_search();
@@ -535,7 +505,7 @@ impl App {
     }
 
     pub fn render_sessions(&self) {
-        self.render_transcript_controls();
+        self.render_session_extras();
         let Some(shell) = self.shell() else {
             return;
         };
@@ -557,7 +527,7 @@ impl App {
                 if let Some(app) = weak.upgrade() {
                     if let Some(shell) = app.shell() {
                         let page = &shell.pages.sessions;
-                        if page.list.selected_rows().len() == page.keys.borrow().len() {
+                        if page.list.selected_rows().len() == page.row_keys().len() {
                             app.clear_session_selection();
                         } else {
                             page.list.select_all();
@@ -694,6 +664,7 @@ impl App {
                     (presence, error, can, state.relay_not_running(session.relay.as_ref()))
                 });
                 DrawnRow {
+                    unread: self.chat_unread(&crate::models::chat_row_names(session)),
                     activity: activity.activity(session),
                     state: session
                         .upload
@@ -975,7 +946,6 @@ impl App {
             let toolbar = SessionControls::build(self, &page.search);
             if let Some(shell) = self.shell() {
                 shell.header_search.append(&toolbar.root);
-                shell.header_search.append(&page.transcript.heading);
                 shell.header_grouping.append(&page.controls);
             }
             let columns =
@@ -1031,7 +1001,7 @@ impl App {
         let words = vbox(3, &[]);
         words.set_hexpand(true);
         let title_label = text(&title, &["row-title"]).ellipsized();
-        words.append(&title_label);
+        words.append(&super::chat::with_unread(&title_label, drawn.unread));
         let metadata = session.execution_details();
         let subtitle = text(&metadata, &["caption", "secondary"]).ellipsized();
         subtitle.set_tooltip_text(Some(&metadata));
@@ -1060,7 +1030,7 @@ impl App {
         let selected = session.clone();
         let open = button("", &["session-open"], move || {
             if let Some(app) = weak.upgrade() {
-                app.open_local_session(selected.clone());
+                app.open_session_conversation(&selected);
             }
         });
         open.set_child(Some(&details));
@@ -1184,7 +1154,7 @@ impl App {
                     let selected = session.clone();
                     let cell = button("", &["session-open"], move || {
                         if let Some(app) = weak.upgrade() {
-                            app.open_local_session(selected.clone());
+                            app.open_session_conversation(&selected);
                         }
                     });
                     widgets::name(&cell, &format!("Open session: {title}"));
@@ -1280,7 +1250,7 @@ impl App {
                 }
                 Some(false) => {
                     if let Some(app) = weak.upgrade() {
-                        app.open_local_session(clicked_session.clone());
+                        app.open_session_conversation(&clicked_session);
                     }
                 }
                 None => {}
@@ -1649,7 +1619,7 @@ impl App {
             .find(|row| row.key() == key)
         });
         if let Some(session) = session {
-            self.open_local_session(session);
+            self.open_session_conversation(&session);
         }
     }
 
