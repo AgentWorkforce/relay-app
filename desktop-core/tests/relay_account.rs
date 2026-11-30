@@ -1397,28 +1397,16 @@ async fn a_late_cloud_success_does_not_clear_a_refusal_after_renewal() {
     client.ok("account.sign_in", sign_in.clone()).await;
     eventually("signed in", || harness.account_state() == "signed_in").await;
 
-    let gate = Arc::new(tokio::sync::Notify::new());
-    let members = harness.cloud.requests(MEMBERS).len();
-    harness
-        .cloud
-        .state
-        .lock()
-        .unwrap()
-        .response_gates
-        .insert(MEMBERS.into(), gate.clone());
+    let (parked, release) = harness.cloud.hold_next_response(MEMBERS);
     let older = {
         let account = harness.account.clone();
         tokio::spawn(async move { account.request("GET", "/members".into(), None).await })
     };
-    eventually("the earlier Cloud answer is held", || {
-        harness.cloud.requests(MEMBERS).len() > members
-    })
-    .await;
-    {
-        let mut cloud = harness.cloud.state.lock().unwrap();
-        cloud.response_gates.remove(MEMBERS);
-        cloud.members_refused = true;
-    }
+    tokio::time::timeout(support::bridge::WAIT, parked)
+        .await
+        .expect("the earlier Cloud answer parked")
+        .unwrap();
+    harness.cloud.state.lock().unwrap().members_refused = true;
     let refreshes = harness.cloud.requests(REFRESH).len();
     let (kind, _) = client.error("people.list", json!({})).await;
     assert_eq!(kind, "not_signed_in");
@@ -1426,7 +1414,7 @@ async fn a_late_cloud_success_does_not_clear_a_refusal_after_renewal() {
     let refused = client.ok("account.status", json!({})).await;
     assert_eq!(refused["needs_sign_in"], true);
 
-    gate.notify_one();
+    release.send(()).unwrap();
     older.await.unwrap().unwrap();
     let after = client.ok("account.status", json!({})).await;
     let started = client.ok("account.sign_in", sign_in).await;
