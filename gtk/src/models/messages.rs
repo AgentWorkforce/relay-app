@@ -1,6 +1,7 @@
 //! What the composer says about a recipient and a message sent to it. The
 //! message's state is what Relaycast holds for it (`roster.get` with its
-//! id); the recipient's liveness is only a hint shown beside it.
+//! id); the recipient's liveness is only a hint shown beside it. Neither
+//! host handoff nor pickup proves native input acceptance or explicit read.
 
 use super::time::relative_ms;
 use agent_relay_node::relay::contract::directory::{Recipient, RecipientParams};
@@ -24,14 +25,20 @@ pub fn delivery_note(
     match state {
         None => ("Sent — delivery unknown", DeliveryTone::Unknown),
         Some(MessageState::Queued) if offline(recipient) => {
-            ("Queued — agent not running", DeliveryTone::Waiting)
+            ("Queued — recipient last reported offline", DeliveryTone::Waiting)
         }
         Some(MessageState::Queued) => (
             "Queued — not yet handed to the agent",
             DeliveryTone::Waiting,
         ),
-        Some(MessageState::Delivered) => ("Delivered", DeliveryTone::Delivered),
-        Some(MessageState::PickedUp) => ("Picked up by the agent", DeliveryTone::Delivered),
+        Some(MessageState::Delivered) => (
+            "Handed to recipient host — input acceptance unknown",
+            DeliveryTone::Waiting,
+        ),
+        Some(MessageState::PickedUp) => (
+            "Recipient pickup reported — read unknown",
+            DeliveryTone::Unknown,
+        ),
         Some(MessageState::HeldForApproval) => {
             ("Held for approval in Claude Code", DeliveryTone::Waiting)
         }
@@ -60,7 +67,7 @@ pub fn recipient_warning(recipient: &Recipient) -> Option<String> {
     match &recipient.agent {
         None => Some("No agent has this name or address.".to_string()),
         Some(agent) if agent.liveness == Liveness::Offline => Some(format!(
-            "@{} is not running right now. Queue anyway?",
+            "@{} was last reported offline. Queue anyway?",
             agent.name
         )),
         Some(_) => None,
@@ -80,9 +87,9 @@ pub fn reply_note(recipient: &Recipient, now_ms: i64) -> Option<String> {
         None => String::new(),
     };
     Some(match agent.liveness {
-        Liveness::Live => format!("Running{seen} — a reply can come any time."),
-        Liveness::Idle => format!("Idle{seen} — it replies when it picks the message up."),
-        Liveness::Offline => format!("Not running{seen} — no reply until it runs again."),
+        Liveness::Live => format!("Relay sees agent{seen} — harness readiness unknown."),
+        Liveness::Idle => format!("Relay sees idle agent{seen} — harness readiness unknown."),
+        Liveness::Offline => format!("Recipient last reported offline{seen} — reply timing unknown."),
     })
 }
 
@@ -133,7 +140,7 @@ mod tests {
         let live = recipient(true, Some("live"), None);
         assert_eq!(
             delivery_note(Some(MessageState::Queued), Some(&offline)),
-            ("Queued — agent not running", DeliveryTone::Waiting)
+            ("Queued — recipient last reported offline", DeliveryTone::Waiting)
         );
         assert_eq!(
             delivery_note(Some(MessageState::Queued), Some(&live)),
@@ -151,11 +158,14 @@ mod tests {
         );
         assert_eq!(
             delivery_note(Some(MessageState::Delivered), Some(&offline)),
-            ("Delivered", DeliveryTone::Delivered)
+            (
+                "Handed to recipient host — input acceptance unknown",
+                DeliveryTone::Waiting
+            )
         );
         assert_eq!(
             delivery_note(Some(MessageState::PickedUp), Some(&live)),
-            ("Picked up by the agent", DeliveryTone::Delivered)
+            ("Recipient pickup reported — read unknown", DeliveryTone::Unknown)
         );
         assert_eq!(
             delivery_note(Some(MessageState::HeldForApproval), None),
@@ -178,7 +188,7 @@ mod tests {
         assert!(queues(Some(&offline)));
         assert_eq!(
             recipient_warning(&offline).as_deref(),
-            Some("@web is not running right now. Queue anyway?")
+            Some("@web was last reported offline. Queue anyway?")
         );
         for liveness in ["live", "idle"] {
             let running = recipient(true, Some(liveness), None);
@@ -208,11 +218,11 @@ mod tests {
         let seen = Some(now - 5 * 60_000);
         assert_eq!(
             reply_note(&recipient(true, Some("live"), seen), now).as_deref(),
-            Some("Running, last seen 5 minutes ago — a reply can come any time.")
+            Some("Relay sees agent, last seen 5 minutes ago — harness readiness unknown.")
         );
         assert_eq!(
             reply_note(&recipient(true, Some("idle"), None), now).as_deref(),
-            Some("Idle — it replies when it picks the message up.")
+            Some("Relay sees idle agent — harness readiness unknown.")
         );
         assert_eq!(
             reply_note(
@@ -220,7 +230,7 @@ mod tests {
                 now
             )
             .as_deref(),
-            Some("Not running, last seen 1 hour ago — no reply until it runs again.")
+            Some("Recipient last reported offline, last seen 1 hour ago — reply timing unknown.")
         );
         assert_eq!(
             reply_note(&recipient(true, None, None), now).as_deref(),

@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Message delivery notes now distinguish host handoff from agent reading.** On macOS, Linux and Windows, a message handed to a recipient host no longer appears as delivered to the agent, and a pickup acknowledgement no longer claims that the agent read it. The composer says when input acceptance or reading remains unknown; roster activity no longer implies the native harness is ready.
+
 - **Hosted Relay replies use the current Codex chat name.** On macOS, Linux and Windows, a renamed Codex chat sends through the Desktop-managed Agent Relay MCP as the same Relaycast identity it uses through the local session socket. Threaded replies stay in their original conversation. This requires the matching Agent Relay Cloud update.
 
 - **Cloud sessions resume promptly after signing in to Claude Code again.** On macOS, after Claude Code's sign-in changes, Agent Relay reads its new Keychain item instead of reusing for up to six minutes what it read before. On macOS, Linux and Windows, an updated Agent Relay checks cloud sessions once as it starts instead of waiting out the previous version's five minutes. On macOS and Windows, *Sign in to Claude Code* is offered right after updating, also when the previous version recorded the problem in its older wording.

@@ -83,13 +83,17 @@ does.
 
 macOS's Message an Agent sheet looks the recipient up as it is entered and
 warns inline before queueing for one that is `offline` (**Queue Anyway**).
-After a send it shows the message state (**Queued — agent not running** or
-**Queued — not yet handed to the agent**, **Delivered**, **Picked up by the
-agent**, **No such agent**, or **Sent — delivery unknown**), read again two
+After a send it shows the message state (**Queued — recipient last reported offline** or
+**Queued — not yet handed to the agent**, **Handed to recipient host — input
+acceptance unknown**, **Recipient pickup reported — read unknown**,
+**No such agent**, or **Sent — delivery unknown**), read again two
 seconds after the send, on `sessions`, `roster` and `messages`
 invalidations, and every 10 seconds while the sheet is open. Writing the next
 message or closing the sheet drops the note. Beneath the composer it says
-whether a reply is expected, with when the recipient was last seen.
+whether a reply is expected, with when the recipient was last seen. The
+roster's liveness does not establish that a native harness can accept input.
+The current `picked_up` state can mean acknowledgement or refusal, so it
+does not establish an explicit read by the agent.
 
 The Linux app's Messages window does the same for its conversations: a
 recipient is looked up when its conversation is shown and two seconds after a

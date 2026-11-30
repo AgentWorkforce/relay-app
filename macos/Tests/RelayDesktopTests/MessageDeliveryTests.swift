@@ -11,10 +11,12 @@ final class MessageDeliveryTests: XCTestCase {
         let live = Recipient(agent: agent(.live), known: true)
         let offline = Recipient(agent: agent(.offline), known: true)
         XCTAssertEqual(MessageDelivery.note(.queued, recipient: live).text, "Queued — not yet handed to the agent")
-        XCTAssertEqual(MessageDelivery.note(.queued, recipient: offline).text, "Queued — agent not running")
+        XCTAssertEqual(MessageDelivery.note(.queued, recipient: offline).text, "Queued — recipient last reported offline")
         XCTAssertEqual(MessageDelivery.note(.queued, recipient: offline).tone, .waiting)
-        XCTAssertEqual(MessageDelivery.note(.delivered, recipient: offline).text, "Delivered")
-        XCTAssertEqual(MessageDelivery.note(.pickedUp, recipient: nil).text, "Picked up by the agent")
+        XCTAssertEqual(MessageDelivery.note(.delivered, recipient: offline).text, "Handed to recipient host — input acceptance unknown")
+        XCTAssertEqual(MessageDelivery.note(.delivered, recipient: offline).tone, .waiting)
+        XCTAssertEqual(MessageDelivery.note(.pickedUp, recipient: nil).text, "Recipient pickup reported — read unknown")
+        XCTAssertEqual(MessageDelivery.note(.pickedUp, recipient: nil).tone, .unknown)
         XCTAssertEqual(MessageDelivery.note(.heldForApproval, recipient: nil).text, "Held for approval in Claude Code")
         XCTAssertEqual(MessageDelivery.note(.heldForApproval, recipient: nil).tone, .waiting)
         XCTAssertEqual(MessageDelivery.note(.noSuchAgent, recipient: nil).tone, .failed)
@@ -25,7 +27,7 @@ final class MessageDeliveryTests: XCTestCase {
         XCTAssertNil(MessageDelivery.warning(for: Recipient(agent: agent(.live), known: true)))
         XCTAssertNil(MessageDelivery.warning(for: Recipient(agent: agent(.idle), known: true)))
         XCTAssertEqual(MessageDelivery.warning(for: Recipient(agent: agent(.offline), known: true)),
-                       "@bot is not running right now. Queue anyway?")
+                       "@bot was last reported offline. Queue anyway?")
         XCTAssertTrue(MessageDelivery.queues(Recipient(agent: agent(.offline), known: true)))
         XCTAssertEqual(MessageDelivery.warning(for: Recipient(known: true)), "No agent has this name or address.")
         XCTAssertNil(MessageDelivery.warning(for: Recipient(known: false)), "another workspace says nothing")
@@ -35,10 +37,11 @@ final class MessageDeliveryTests: XCTestCase {
         let now = Date(timeIntervalSince1970: 1_000_000)
         let seen = Int64(now.timeIntervalSince1970 * 1_000) - 3_600_000
         let offline = MessageDelivery.replyNote(for: Recipient(agent: agent(.offline, lastSeenMs: seen), known: true), now: now)
-        XCTAssertEqual(offline, "Not running, last seen 1 hour ago — no reply until it runs again.")
+        XCTAssertEqual(offline, "Recipient last reported offline, last seen 1 hour ago — reply timing unknown.")
         XCTAssertEqual(MessageDelivery.replyNote(for: Recipient(agent: agent(.live), known: true), now: now),
-                       "Running — a reply can come any time.")
-        XCTAssertTrue(MessageDelivery.replyNote(for: Recipient(agent: agent(.idle), known: true), now: now)?.hasPrefix("Idle") == true)
+                       "Relay sees agent — harness readiness unknown.")
+        XCTAssertEqual(MessageDelivery.replyNote(for: Recipient(agent: agent(.idle), known: true), now: now),
+                       "Relay sees idle agent — harness readiness unknown.")
         XCTAssertEqual(MessageDelivery.replyNote(for: Recipient(known: true), now: now), "No such agent — no reply is expected.")
         XCTAssertNil(MessageDelivery.replyNote(for: Recipient(known: false), now: now))
     }
