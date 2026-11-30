@@ -2487,6 +2487,28 @@ fn a_send_shows_what_relaycast_holds_and_follows_it(runtime: &tokio::runtime::Ru
     assert!(case.app.open_chats().is_empty());
 }
 
+fn a_recipient_rename_keeps_an_unknown_sent_message_unknown(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.answer(
+        "messages.send",
+        sent(recipient(Some("live"), None, true), "m-unknown"),
+    );
+    let chat = case.open_conversation("web@desk");
+    chat.text.buffer().set_text("status?");
+    case.app.send_chat("web@desk");
+    case.pump(|_| chat.state.borrow().last_send.is_some());
+    assert_eq!(delivery(&chat), "Sent — delivery unknown");
+
+    case.answer("roster.get", recipient(None, Some("no_such_agent"), true));
+    let reads = case.called("roster.get").len();
+    case.emit("invalidated", json!({"what": "roster"}));
+    case.pump(|case| case.called("roster.get").len() > reads);
+    case.settle();
+    assert_eq!(delivery(&chat), "Sent — delivery unknown");
+    assert_eq!(chat.reply.text(), "Recipient lookup changed — reply status unknown.");
+}
+
 fn only_the_shown_conversation_and_unsettled_sends_are_followed(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
@@ -3316,6 +3338,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "a_send_shows_what_relaycast_holds_and_follows_it",
         a_send_shows_what_relaycast_holds_and_follows_it,
+    ),
+    (
+        "a_recipient_rename_keeps_an_unknown_sent_message_unknown",
+        a_recipient_rename_keeps_an_unknown_sent_message_unknown,
     ),
     (
         "only_the_shown_conversation_and_unsettled_sends_are_followed",

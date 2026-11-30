@@ -23,12 +23,13 @@ pub fn advanced_state(
     observed: Option<MessageState>,
 ) -> Option<MessageState> {
     let Some(observed) = observed else { return previous };
-    let Some(previous) = previous else { return Some(observed) };
     // A later name lookup can miss after a recipient rename. It says
     // nothing about the already-sent message's immutable recipient.
-    if previous == MessageState::NoSuchAgent || observed == MessageState::NoSuchAgent {
-        return Some(previous);
+    if observed == MessageState::NoSuchAgent {
+        return previous;
     }
+    let Some(previous) = previous else { return Some(observed) };
+    if previous == MessageState::NoSuchAgent { return Some(previous); }
     // Core overlays Claude's temporary approval hold on picked_up and
     // clears it back to picked_up after approval. The old contract has
     // no revision with which to order those two observations.
@@ -219,6 +220,7 @@ mod tests {
     fn delayed_or_duplicate_roster_reads_do_not_regress_one_message() {
         use MessageState::*;
         assert_eq!(advanced_state(None, Some(Queued)), Some(Queued));
+        assert_eq!(advanced_state(None, Some(NoSuchAgent)), None);
         assert_eq!(advanced_state(Some(Queued), Some(Delivered)), Some(Delivered));
         assert_eq!(advanced_state(Some(Delivered), Some(Queued)), Some(Delivered));
         assert_eq!(advanced_state(Some(HeldForApproval), Some(Delivered)), Some(HeldForApproval));

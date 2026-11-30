@@ -17,10 +17,11 @@ public enum MessageDelivery {
     /// reports an earlier stage. The caller must first match the message ID.
     public static func advanced(_ previous: MessageState?, observed: MessageState?) -> MessageState? {
         guard let observed else { return previous }
-        guard let previous else { return observed }
         // A later name lookup can miss after a recipient rename. It says
         // nothing about the already-sent message's immutable recipient.
-        if previous == .noSuchAgent || observed == .noSuchAgent { return previous }
+        if observed == .noSuchAgent { return previous }
+        guard let previous else { return observed }
+        if previous == .noSuchAgent { return previous }
         // Core overlays Claude's temporary approval hold on picked_up and
         // clears it back to picked_up after approval. The old contract has
         // no revision with which to order those two observations.
