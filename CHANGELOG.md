@@ -16,6 +16,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Sign-in prompts stay visible after Cloud refuses a renewed session.** On macOS, Linux and Windows, a late response to a request sent before the refusal no longer clears the prompt to sign in again.
 
+- **A late message send no longer restores the previous account's status.** On macOS, switching accounts while a send is in flight leaves the new account's recipient and delivery notes alone, even when the reply arrives for the same recipient name.
+
 - **Hosted Relay replies use the current Codex chat name.** On macOS, Linux and Windows, a renamed Codex chat sends through the Desktop-managed Agent Relay MCP as the same Relaycast identity it uses through the local session socket. Threaded replies stay in their original conversation. This requires the matching Agent Relay Cloud update.
 
 - **Provider hooks stay in Agent Relay Desktop Dev.** Copilot on macOS and Cursor on macOS and Linux send hook events to the Dev core when installed from Desktop Dev.
