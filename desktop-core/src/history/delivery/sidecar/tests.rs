@@ -363,12 +363,10 @@ fn a_full_queue_keeps_the_cursor_and_evidence_for_retry() {
     let evidence = test_evidence(&queue);
     evidence.execute("INSERT INTO session_events(source,session_id,event_uid,ts_ms,role,kind,text) VALUES('claude','full','first',1,'user','text',?)", ["x".repeat(256 * 1024)]).unwrap();
     let pages: i64 = queue
-        .pragma_query_value(Some(rusqlite::DatabaseName::Main), "page_count", |r| {
-            r.get(0)
-        })
+        .pragma_query_value(Some("main"), "page_count", |r| r.get(0))
         .unwrap();
     queue
-        .pragma_update(Some(rusqlite::DatabaseName::Main), "max_page_count", pages)
+        .pragma_update(Some("main"), "max_page_count", pages)
         .unwrap();
     let error = prepare_batch(&queue, &job, 1).unwrap_err();
     assert!(error.chain().any(|cause| matches!(cause.downcast_ref::<rusqlite::Error>(),Some(rusqlite::Error::SqliteFailure(error, _)) if error.code == rusqlite::ErrorCode::DiskFull)), "{error:#}");
@@ -389,11 +387,7 @@ fn a_full_queue_keeps_the_cursor_and_evidence_for_retry() {
         2
     );
     queue
-        .pragma_update(
-            Some(rusqlite::DatabaseName::Main),
-            "max_page_count",
-            pages + 1024,
-        )
+        .pragma_update(Some("main"), "max_page_count", pages + 1024)
         .unwrap();
     assert!(prepare_batch(&queue, &job, 2).unwrap().batch_id.is_some());
 }
