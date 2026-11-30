@@ -16,6 +16,35 @@ pub enum DeliveryTone {
     Unknown,
 }
 
+/// Keep the best evidence for one message when a delayed roster read reports
+/// an earlier stage. The caller must first match the message ID.
+pub fn advanced_state(
+    previous: Option<MessageState>,
+    observed: Option<MessageState>,
+) -> Option<MessageState> {
+    let Some(observed) = observed else { return previous };
+    let Some(previous) = previous else { return Some(observed) };
+    // A later name lookup can miss after a recipient rename. It says
+    // nothing about the already-sent message's immutable recipient.
+    if previous == MessageState::NoSuchAgent || observed == MessageState::NoSuchAgent {
+        return Some(previous);
+    }
+    // Core overlays Claude's temporary approval hold on picked_up and
+    // clears it back to picked_up after approval. The old contract has
+    // no revision with which to order those two observations.
+    if previous == MessageState::PickedUp && observed == MessageState::HeldForApproval {
+        return Some(observed);
+    }
+    let rank = |state| match state {
+        MessageState::Queued => 0,
+        MessageState::Delivered => 1,
+        MessageState::HeldForApproval => 2,
+        MessageState::PickedUp => 3,
+        MessageState::NoSuchAgent => 4,
+    };
+    Some(if rank(observed) >= rank(previous) { observed } else { previous })
+}
+
 /// The note after a send. `recipient` is the latest lookup, for why a
 /// message is queued.
 pub fn delivery_note(
@@ -180,6 +209,20 @@ mod tests {
             delivery_note(None, Some(&live)),
             ("Sent — delivery unknown", DeliveryTone::Unknown)
         );
+    }
+
+    #[test]
+    fn delayed_or_duplicate_roster_reads_do_not_regress_one_message() {
+        use MessageState::*;
+        assert_eq!(advanced_state(None, Some(Queued)), Some(Queued));
+        assert_eq!(advanced_state(Some(Queued), Some(Delivered)), Some(Delivered));
+        assert_eq!(advanced_state(Some(Delivered), Some(Queued)), Some(Delivered));
+        assert_eq!(advanced_state(Some(HeldForApproval), Some(Delivered)), Some(HeldForApproval));
+        assert_eq!(advanced_state(Some(PickedUp), Some(HeldForApproval)), Some(HeldForApproval));
+        assert_eq!(advanced_state(Some(HeldForApproval), Some(PickedUp)), Some(PickedUp));
+        assert_eq!(advanced_state(Some(PickedUp), Some(PickedUp)), Some(PickedUp));
+        assert_eq!(advanced_state(Some(PickedUp), None), Some(PickedUp));
+        assert_eq!(advanced_state(Some(Queued), Some(NoSuchAgent)), Some(Queued));
     }
 
     #[test]

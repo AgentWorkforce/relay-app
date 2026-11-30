@@ -1007,7 +1007,7 @@ final class RelayModel {
         guard read == recipientReads, current == account, endpoint == composerEndpoint else { return .dropped }
         recipient = (endpoint, result)
         if let state = result.message, let sent = lastSend, sent.endpoint == endpoint, sent.messageId == messageId {
-            lastSend = (endpoint, messageId, state)
+            lastSend = (endpoint, messageId, MessageDelivery.advanced(sent.state, observed: state))
         }
         return .read
     }

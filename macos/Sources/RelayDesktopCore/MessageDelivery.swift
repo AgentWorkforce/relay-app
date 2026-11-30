@@ -13,6 +13,30 @@ public enum DeliveryTone: Equatable, Sendable {
 /// id); the recipient's liveness is only a hint shown beside it. Neither
 /// host handoff nor pickup proves native input acceptance or explicit read.
 public enum MessageDelivery {
+    /// Keep the best evidence for one message when a delayed roster read
+    /// reports an earlier stage. The caller must first match the message ID.
+    public static func advanced(_ previous: MessageState?, observed: MessageState?) -> MessageState? {
+        guard let observed else { return previous }
+        guard let previous else { return observed }
+        // A later name lookup can miss after a recipient rename. It says
+        // nothing about the already-sent message's immutable recipient.
+        if previous == .noSuchAgent || observed == .noSuchAgent { return previous }
+        // Core overlays Claude's temporary approval hold on picked_up and
+        // clears it back to picked_up after approval. The old contract has
+        // no revision with which to order those two observations.
+        if previous == .pickedUp && observed == .heldForApproval { return observed }
+        func rank(_ state: MessageState) -> Int {
+            switch state {
+            case .queued: 0
+            case .delivered: 1
+            case .heldForApproval: 2
+            case .pickedUp: 3
+            case .noSuchAgent: 4
+            }
+        }
+        return rank(observed) >= rank(previous) ? observed : previous
+    }
+
     /// The note after a send. `recipient` is the latest lookup, for why a
     /// message is queued.
     public static func note(_ state: MessageState?, recipient: Recipient?) -> (text: String, tone: DeliveryTone) {

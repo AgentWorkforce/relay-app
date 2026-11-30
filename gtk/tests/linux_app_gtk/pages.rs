@@ -2442,6 +2442,13 @@ fn a_send_shows_what_relaycast_holds_and_follows_it(runtime: &tokio::runtime::Ru
         (&last["address"], &last["message_id"]),
         (&json!("web@desk"), &json!("m2"))
     );
+    // A delayed older status cannot take this exact message backwards.
+    case.answer("roster.get", recipient(Some("live"), Some("queued"), true));
+    let stale_read = case.called("roster.get").len();
+    case.emit("invalidated", json!({"what": "roster"}));
+    case.pump(|case| case.called("roster.get").len() > stale_read);
+    case.settle();
+    assert_eq!(delivery(&chat), "Handed to recipient host — input acceptance unknown");
     // A read that cannot tell keeps the last reported state.
     case.answer("roster.get", recipient(Some("live"), None, true));
     let reads = case.called("roster.get").len();
