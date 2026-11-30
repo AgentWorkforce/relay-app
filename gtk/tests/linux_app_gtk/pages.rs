@@ -2486,20 +2486,42 @@ fn only_the_shown_conversation_and_unsettled_sends_are_followed(runtime: &tokio:
     // second has none.
     case.open_conversation("@quiet");
     case.open_conversation("bos@cloud");
+    case.settle();
     let before: Vec<usize> = ["web@desk", "@quiet", "bos@cloud"]
         .iter()
         .map(|endpoint| case.lookups(endpoint))
         .collect();
-    for what in ["sessions", "roster", "messages"] {
+    let (held, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    case.answer(
+        "roster.get",
+        held_answer(
+            held.clone(),
+            release.clone(),
+            recipient(Some("live"), None, true),
+        ),
+    );
+    // Keep the first read in flight while the next invalidations arrive.
+    // Otherwise a fast response can let each event start a separate read.
+    case.emit("invalidated", json!({"what": "sessions"}));
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), held.notified())
+            .await
+            .unwrap()
+    });
+    for what in ["roster", "messages"] {
         case.emit("invalidated", json!({"what": what}));
     }
-    case.pump(|case| case.lookups("bos@cloud") > before[2]);
     case.settle();
     assert_eq!(case.lookups("web@desk"), before[0]);
     assert_eq!(case.lookups("@quiet"), before[1]);
-    // One read runs at a time: three invalidations mid-read make one more
-    // read, not three.
-    assert!(case.lookups("bos@cloud") - before[2] <= 2);
+    assert_eq!(case.lookups("bos@cloud"), before[2] + 1);
+    case.answer("roster.get", recipient(Some("live"), None, true));
+    release.notify_one();
+    // One read runs at a time: the two invalidations mid-read make one more
+    // read, not two.
+    case.pump(|case| case.lookups("bos@cloud") >= before[2] + 2);
+    case.settle();
+    assert_eq!(case.lookups("bos@cloud"), before[2] + 2);
     // Shown again, a conversation is read again.
     case.app.select_chat("@quiet");
     case.pump(|case| case.lookups("@quiet") > before[1]);
