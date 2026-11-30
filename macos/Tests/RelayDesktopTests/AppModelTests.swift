@@ -3425,6 +3425,33 @@ final class AppModelTests: XCTestCase {
         model.shutdown()
     }
 
+    func testRecipientRenameKeepsAnUnknownSentMessageUnknown() async {
+        let renamed = Locked(false)
+        core.on("roster.get") { _ in
+            renamed.value
+                ? ["known": true, "agent": NSNull(), "message": "no_such_agent"]
+                : Self.recipient("live", message: nil)
+        }
+        core.on("messages.send") { params in
+            ["message_id": "m-unknown", "conversation_id": "c1", "to": params["to"] ?? NSNull(),
+             "recipient": Self.recipient("live", message: nil)]
+        }
+        core.on("messages.history") { _ in ["identity": "ada", "messages": []] }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        let relay = model.relay
+        relay.openComposer("bot")
+
+        let error = await relay.sendMessage(to: "bot", text: "status?")
+        XCTAssertNil(error)
+        XCTAssertEqual(relay.deliveryNote(at: "bot")?.text, "Sent — delivery unknown")
+        renamed.value = true
+        await relay.lookUpRecipient("bot")
+        XCTAssertEqual(relay.deliveryNote(at: "bot")?.text, "Sent — delivery unknown")
+        XCTAssertEqual(relay.replyNote(at: "bot"), "Recipient lookup changed — reply status unknown.")
+        model.shutdown()
+    }
+
     func testChangingToRetiresTheLastSendAndItsFollowUp() async {
         core.on("roster.get") { params in
             let offline = params["to"] as? String == "sleeper"

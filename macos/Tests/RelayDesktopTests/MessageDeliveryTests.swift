@@ -25,6 +25,7 @@ final class MessageDeliveryTests: XCTestCase {
 
     func testDelayedOrDuplicateRosterReadsDoNotRegressOneMessage() {
         XCTAssertEqual(MessageDelivery.advanced(nil, observed: .queued), .queued)
+        XCTAssertNil(MessageDelivery.advanced(nil, observed: .noSuchAgent))
         XCTAssertEqual(MessageDelivery.advanced(.queued, observed: .delivered), .delivered)
         XCTAssertEqual(MessageDelivery.advanced(.delivered, observed: .queued), .delivered)
         XCTAssertEqual(MessageDelivery.advanced(.heldForApproval, observed: .delivered), .heldForApproval)
