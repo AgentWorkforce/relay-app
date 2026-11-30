@@ -3553,6 +3553,68 @@ final class AppModelTests: XCTestCase {
         model.shutdown()
     }
 
+    func testAnOldAccountSendSuccessCannotRestoreTheNewAccountsReceipt() async {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        core.on("messages.send") { params in
+            gate.wait()
+            return ["message_id": "old-message", "conversation_id": "old-conversation",
+                    "to": params["to"] ?? NSNull(), "recipient": Self.recipient("live", message: "queued")]
+        }
+        core.on("roster.get") { _ in Self.recipient("live", message: nil, known: false) }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        relay.openComposer("@bot")
+        let send = Task { await relay.sendMessage(to: "@bot", text: "old account") }
+        let started = await eventually { self.core.callCount("messages.send") == 1 }
+        XCTAssertTrue(started)
+
+        relay.accountChanged()
+        relay.openComposer("@bot")
+        await relay.lookUpRecipient("@bot")
+        XCTAssertEqual(relay.recipient(at: "bot")?.known, false)
+        gate.signal()
+        let sendError = await send.value
+        XCTAssertNil(sendError)
+        XCTAssertNil(relay.deliveryNote(at: "bot"))
+        XCTAssertTrue(relay.pendingMessages.isEmpty)
+        XCTAssertEqual(relay.recipient(at: "bot")?.known, false)
+        XCTAssertEqual(core.callCount("messages.history"), 0, "the old send cannot read the new account")
+        let recipientReads = core.callCount("roster.get")
+        try? await Task.sleep(nanoseconds: 2_200_000_000)
+        XCTAssertEqual(core.callCount("roster.get"), recipientReads, "the old send cannot schedule a follow-up")
+    }
+
+    func testAnOldAccountNotFoundCannotReplaceTheNewAccountsRecipient() async {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        core.on("messages.send") { _ in
+            gate.wait()
+            throw FakeCore.Failure(kind: "not_found", message: "No agent is at that address.")
+        }
+        core.on("roster.get") { _ in Self.recipient("live", message: nil, known: false) }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        relay.openComposer("@bot")
+        let send = Task { await relay.sendMessage(to: "@bot", text: "old account") }
+        let started = await eventually { self.core.callCount("messages.send") == 1 }
+        XCTAssertTrue(started)
+
+        relay.accountChanged()
+        relay.openComposer("@bot")
+        await relay.lookUpRecipient("@bot")
+        gate.signal()
+        let sendError = await send.value
+        XCTAssertNil(sendError)
+        XCTAssertEqual(relay.recipient(at: "bot")?.known, false)
+        XCTAssertNil(relay.deliveryNote(at: "bot"))
+        XCTAssertTrue(relay.pendingMessages.isEmpty)
+    }
+
     func testCarriesAnOptOutOverOnceAndForgetsTheOldKeys() async {
         defaults.set(false, forKey: LegacyMigration.analyticsEnabledKey)
         defaults.set("old-id", forKey: LegacyMigration.analyticsIdentityKey)
