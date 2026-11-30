@@ -2872,6 +2872,51 @@ fn old_account_not_found_does_not_replace_a_recipient(runtime: &tokio::runtime::
     old_account_send_answer_is_dropped(runtime, true);
 }
 
+fn same_account_status_keeps_an_in_flight_send(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    let (held, release) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    case.answer(
+        "messages.send",
+        held_answer(
+            held.clone(),
+            release.clone(),
+            sent(
+                recipient(Some("live"), Some("queued"), true),
+                "same-account-message",
+            ),
+        ),
+    );
+    let chat = case.open_conversation("web@desk");
+    chat.text.buffer().set_text("same account");
+    case.app.send_chat("web@desk");
+    runtime.block_on(async {
+        tokio::time::timeout(Duration::from_secs(10), held.notified())
+            .await
+            .unwrap()
+    });
+
+    let (revision, identity) = case.app.with_state(|state| {
+        (
+            state.snapshot.as_ref().unwrap().revision,
+            state.request_identity_revision,
+        )
+    });
+    case.set_state(workspace_snapshot());
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.snapshot.as_ref().unwrap().revision > revision)
+    });
+    assert_eq!(
+        case.app.with_state(|state| state.request_identity_revision),
+        identity
+    );
+    assert!(Rc::ptr_eq(&case.app.chat("web@desk").unwrap(), &chat));
+    release.notify_one();
+    case.pump(|_| chat.state.borrow().last_send.is_some());
+    assert_eq!(delivery(&chat), "Queued — not yet handed to the agent");
+}
+
 fn a_mutation_answered_on_the_disconnect_screen_is_dropped(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
@@ -3423,6 +3468,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "old_account_not_found_does_not_replace_a_recipient",
         old_account_not_found_does_not_replace_a_recipient,
+    ),
+    (
+        "same_account_status_keeps_an_in_flight_send",
+        same_account_status_keeps_an_in_flight_send,
     ),
     (
         "a_mutation_answered_on_the_disconnect_screen_is_dropped",
