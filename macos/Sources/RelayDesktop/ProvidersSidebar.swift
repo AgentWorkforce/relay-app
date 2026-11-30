@@ -8,7 +8,7 @@ enum ProviderConnectionState: Equatable {
     init(_ provider: ToolIntegration, accountHealth: String?) {
         // Cloud-connected providers, Amp included, are on once Agent Relay Cloud
         // reports them configured and the account is ready, selected or not.
-        if ["capy", "grok-bot", "dot", "amp"].contains(provider.id), provider.state == "configured", accountHealth == "ready" { self = .on }
+        if ["capy", "grok-bot", "dot", "amp", "factory"].contains(provider.id), provider.state == "configured", accountHealth == "ready" { self = .on }
         else if provider.state == "external_setup" || provider.state == "checking" || (provider.selected && provider.state == "unavailable") { self = .unverified }
         else if !provider.selected { self = .off }
         else if provider.state == "installed" { self = .unverified }

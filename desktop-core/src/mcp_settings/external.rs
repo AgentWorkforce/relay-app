@@ -87,6 +87,11 @@ pub(super) fn setup(id: &str, home: &Path) -> Option<Setup> {
             "Replicas launches and messaging are managed through Agent Relay Cloud. Local MCP installation is not used, and its cloud connection is not verified here.",
             false,
         ),
+        "factory" => (
+            "Connects through Agent Relay Cloud",
+            "Factory connects existing Droid sessions through Agent Relay Cloud. Open Cloud connections to manage its API key and session bindings. The key stays in Cloud. This connection does not provide transcript history or verify running chats.",
+            false,
+        ),
         "amp" => (
             "Connects through Agent Relay Cloud",
             "Amp connects through Agent Relay Cloud, in your workspace's Settings under Connections. Open Cloud connections to add or change it there. Agent Relay Desktop never asks for or stores the Amp token, and Amp's connection is not verified here.",
@@ -205,6 +210,28 @@ mod tests {
         assert!(app.select(vec!["amp".into()], None, None).is_err());
         assert!(app.manage("amp", "install", None, None).is_err());
         assert!(!app.choices.exists());
+    }
+
+    #[test]
+    fn factory_cloud_is_distinct_from_local_droid_and_cannot_install_or_capture_a_key() {
+        let root = tempfile::tempdir().unwrap();
+        let app = installer(root.path());
+        let report = app.report(None, None);
+        let factory = report.tools.iter().find(|row| row.id == "factory").unwrap();
+        let droid = report.tools.iter().find(|row| row.id == "droid").unwrap();
+        assert_eq!(factory.name, "Factory"); assert_eq!(droid.name, "Factory Droid");
+        assert_eq!(factory.state, "external_setup");
+        assert!(factory.detail.contains("key stays in Cloud"));
+        assert!(factory.detail.contains("does not provide transcript history"));
+        assert!(!factory.detected && !factory.supported && !factory.can_install && !factory.can_repair && !factory.can_uninstall);
+        assert!(!Installer::credential_provider("factory"));
+        assert!(Installer::credential_provider("droid"));
+        for action in ["install", "repair", "reinstall", "uninstall"] { assert!(app.manage("factory", action, None, None).is_err()); }
+        assert!(app.select(vec!["factory".into()], None, None).is_err());
+        assert!(!root.path().join(".factory/mcp.json").exists());
+        app.manage("factory", "enable", None, None).unwrap();
+        assert_eq!(app.selection().unwrap().unwrap(), vec!["factory"]);
+        assert!(!root.path().join(".factory/mcp.json").exists());
     }
 
     #[test]

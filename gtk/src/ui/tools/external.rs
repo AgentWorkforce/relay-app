@@ -8,11 +8,11 @@ use gtk4 as gtk;
 pub(super) fn is_external(id: &str) -> bool {
     matches!(
         id,
-        "conductor" | "paseo" | "capy" | "grok-bot" | "dot" | "muse-assistant" | "replicas" | "claude-cloud" | "amp"
+        "conductor" | "paseo" | "capy" | "grok-bot" | "dot" | "muse-assistant" | "replicas" | "claude-cloud" | "amp" | "factory"
     )
 }
 
-/// Amp's one action: its token lives on the Cloud workspace, never here.
+/// Amp and Factory use Cloud settings; their API keys are never stored here.
 pub(super) const AMP_ACTION: &str = "Open Cloud connections";
 /// Amp's connection is claimed only when Agent Relay Cloud reports it
 /// configured; otherwise the status says how Amp connects.
@@ -102,9 +102,9 @@ impl App {
         }
     }
 
-    /// Open the workspace's Cloud connections in the browser, where Amp connects.
+    /// Open the signed-in workspace's Cloud connections for Amp or Factory.
     pub(super) fn amp_connections_button(&self, id: &str) -> Option<gtk::Button> {
-        (id == "amp").then(|| {
+        matches!(id, "amp" | "factory").then(|| {
             button(AMP_ACTION, &["primary"], self.on(|app| {
                 let site = app.with_state(|state| state.account().site_url);
                 if let Some(url) = amp_connections(site.as_deref()) {
@@ -141,6 +141,9 @@ mod tests {
     #[test]
     fn amp_opens_the_cloud_connections_tab_on_the_signed_in_site() {
         assert!(is_external("amp"));
+        assert!(is_external("factory"));
+        assert!(!is_external("droid"));
+        assert_eq!(amp_connections(Some("https://staging.example.com")).as_deref(), Some("https://staging.example.com/cloud/dashboard/settings#connections"));
         assert_eq!(AMP_ACTION, "Open Cloud connections");
         assert_eq!(
             amp_connections(Some("https://agentrelay.com")).as_deref(),

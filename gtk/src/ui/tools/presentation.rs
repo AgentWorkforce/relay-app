@@ -191,7 +191,7 @@ impl Presentation {
         None
     }
 
-    fn external(tool: &ToolIntegration) -> (&'static str, Option<String>, Option<NextAction>) {
+    fn external(tool: &ToolIntegration) -> (&str, Option<String>, Option<NextAction>) {
         let (status, summary) = match tool.id.as_str() {
             "conductor" => (
                 "Uses Codex or Claude Code",
@@ -207,6 +207,7 @@ impl Presentation {
             ),
             "grok-bot" | "dot" => ("Cloud integration", tool.detail.as_str()),
             "muse-assistant" => ("Personal assistant", tool.detail.as_str()),
+            "factory" => (tool.status_label.as_str(), tool.detail.as_str()),
             "amp" if tool.state == "configured" => (AMP_CONNECTED, tool.detail.as_str()),
             "amp" => (AMP_CONNECTS, tool.detail.as_str()),
             "replicas" => (
@@ -247,6 +248,17 @@ impl Presentation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn factory_shows_cloud_configuration_and_permission_without_a_local_installer() {
+        let mut tool: ToolIntegration = serde_json::from_value(serde_json::json!({"id":"factory","name":"Factory","detected":false,"selected":false,"supported":false,"state":"external_setup","status_label":"Owner or admin required","detail":"Transcript history is unavailable.","can_install":false,"can_repair":false,"can_uninstall":false})).unwrap();
+        for label in ["Owner or admin required", "Configured in Agent Relay Cloud", "Factory is not enabled on this server"] {
+            tool.status_label = label.into();
+            let shown = Presentation::new(&tool, Some("ready"));
+            assert_eq!(shown.status, label); assert!(shown.action.is_none());
+            assert_eq!(shown.summary.as_deref(), Some("Transcript history is unavailable."));
+        }
+    }
+
     #[test]
     fn detected_host_can_be_enabled_again_after_deselecting() {
         for id in ["conductor", "paseo"] {

@@ -29,7 +29,7 @@ struct ProviderConnectionView: View {
                 } else if let setup = CloudProviderSetup(rawValue: provider.id) {
                     Button(setup.action) { model.setUpCloudProvider(setup) }
                         .buttonStyle(AgentRelayPrimaryButtonStyle())
-                } else if provider.id == "amp" {
+                } else if ["amp", "factory"].contains(provider.id) {
                     Button(AmpConnections.action) { model.openAmpConnections() }
                         .buttonStyle(AgentRelayPrimaryButtonStyle())
                 }
@@ -103,7 +103,7 @@ struct ProviderConnectionDetails: View {
             VStack(alignment: .leading, spacing: 10) {
                 // Amp's on state needs a ready account, so it shows the account line;
                 // it has no Check again, its one action is Open Cloud connections.
-                if provider.supported || ["capy", "grok-bot", "dot", "amp"].contains(provider.id) {
+                if provider.supported || ["capy", "grok-bot", "dot", "amp", "factory"].contains(provider.id) {
                     Text("Agent Relay account: \(ToolsCopy.accountHealth(tools.report?.accountHealth))")
                 }
                 Text(provider.statusLabel).fontWeight(.medium)

@@ -2046,6 +2046,15 @@ running chats have loaded the tools.
 
 ### Choose and manage providers
 
+Factory has a separate Cloud provider entry alongside local **Factory Droid**.
+Its **Open Cloud connections** action opens the signed-in site’s Connections
+settings, where an owner or admin manages the Factory API key and existing
+session bindings. Desktop never stores that key. The status reports saved
+Cloud configuration and permission or server availability; it does not verify
+running chats or delivery. Factory transcript history is unavailable through
+this connection. Both macOS and GTK use the same setup and status semantics.
+
+
 **Choose providers…** on the Settings › Providers overview reopens the onboarding overlay
 with the saved choices. Only Continue applies changes; Not now closes a reopened
 chooser without changing existing connections.

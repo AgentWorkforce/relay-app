@@ -42,7 +42,7 @@ const ADDED_EXPLICITLY: &[&str] = &["copilot"];
 /// detected, so no local Amp install or folder can show it; it appears once
 /// it is added or once Cloud reports its connection.
 /// The Mac applies the same list in `ToolsModel.cloudConfigured`.
-const CLOUD_CONFIGURED: &[&str] = &["capy", "grok-bot", "dot", "amp"];
+const CLOUD_CONFIGURED: &[&str] = &["capy", "grok-bot", "dot", "amp", "factory"];
 
 /// The sidebar shows a provider when it is selected, when Agent Relay Cloud
 /// reports a Cloud provider's connection configured, or when it is detected
@@ -79,7 +79,7 @@ fn chooser_eligible(
     tool: &agent_relay_desktop_core::contract::tool_integrations::ToolIntegration,
 ) -> bool {
     // These are Cloud handoffs, never local MCP checkbox defaults.
-    !matches!(tool.id.as_str(), "amp" | "capy")
+    !matches!(tool.id.as_str(), "amp" | "capy" | "factory")
         && tool.detected
         && (tool.supported || matches!(tool.id.as_str(), "conductor" | "paseo"))
 }
@@ -107,7 +107,7 @@ pub(super) fn onboarding_action(
     if let Some(setup) = crate::models::CloudProviderSetup::for_id(&tool.id) {
         return OnboardingAction::CloudSetup(setup);
     }
-    if tool.id == "amp" {
+    if matches!(tool.id.as_str(), "amp" | "factory") {
         return OnboardingAction::OpenCloudConnections;
     }
     if chooser_eligible(tool) {
@@ -724,6 +724,17 @@ mod tests {
         report.tools[0].state = "external_setup".into();
         assert!(visible_providers(&report).is_empty());
         assert_eq!(available_providers(&report).len(), 1);
+    }
+
+    #[test]
+    fn factory_cloud_handoff_is_separate_from_local_droid() {
+        let mut factory = tool("factory", false, false, false);
+        factory.state = "external_setup".into();
+        assert_eq!(onboarding_action(&factory), OnboardingAction::OpenCloudConnections);
+        assert!(!chooser_eligible(&factory));
+        factory.state = "configured".into();
+        assert!(is_visible(&factory));
+        assert_ne!(onboarding_action(&tool("droid", true, true, false)), OnboardingAction::OpenCloudConnections);
     }
 
     #[test]

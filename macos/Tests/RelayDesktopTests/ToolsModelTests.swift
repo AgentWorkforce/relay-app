@@ -6,6 +6,33 @@ import XCTest
 
 @MainActor
 final class ToolsModelTests: XCTestCase {
+    func testFactoryCloudUsesSettingsHandoffAndPreservesConfigurationOnlyStatus() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        var factory = tool("factory", supported: false)
+        factory["detected"] = false; factory["name"] = "Factory"
+        factory["state"] = "external_setup"; factory["status_label"] = "Owner or admin required"
+        factory["detail"] = "Manage the key in Cloud. Transcript history is unavailable."
+        core.on("tools.status") { _ in FakeCore.toolsReport(tools: [factory, self.tool("droid")]) }
+        let tools = model(core); await tools.refresh()
+        let row = try XCTUnwrap(tools.report?.tools.first { $0.id == "factory" })
+        XCTAssertFalse(ToolsModel.isChooserEligible(row))
+        XCTAssertEqual(ToolsModel.onboardingAction(for: row), .openCloudConnections)
+        let presentation = ProviderConnectionPresentation(row, health: "ready")
+        XCTAssertEqual(presentation.status, "Owner or admin required")
+        XCTAssertNil(presentation.action)
+        XCTAssertTrue(presentation.summary?.contains("Transcript history is unavailable") == true)
+        XCTAssertEqual(AmpConnections.url(siteURL: "https://staging.example.com")?.absoluteString,
+                       "https://staging.example.com/cloud/dashboard/settings#connections")
+        XCTAssertTrue(tools.availableProviders.contains { $0.id == "factory" })
+        XCTAssertTrue(tools.report?.tools.contains { $0.id == "droid" } == true)
+        factory["state"] = "configured"; factory["status_label"] = "Configured in Agent Relay Cloud"
+        core.on("tools.status") { _ in FakeCore.toolsReport(tools: [factory]) }
+        await tools.refresh()
+        XCTAssertTrue(tools.sidebarProviders.contains { $0.id == "factory" })
+        XCTAssertEqual(ProviderConnectionPresentation(tools.report!.tools[0], health: "ready").status, "Configured in Agent Relay Cloud")
+    }
+
     func testReopeningChooserPreservesChoicesAndNotNowDoesNotSave() async {
         let core = FakeCore()
         defer { core.stop() }
