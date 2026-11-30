@@ -5,6 +5,9 @@ thread_local! { static AFTER_COUNTERS: std::cell::RefCell<Option<Box<dyn FnMut()
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DeliveryStatus {
+    /// Redundant hot delivery; never a contiguous historical coverage proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_lane: Option<live_lane::LiveStatus>,
     pub job_id: String,
     pub config: DeliveryJobConfig,
     pub generation: i64,
@@ -100,12 +103,17 @@ fn status_counting(conn: &Connection, job_id: &str, always: bool) -> Result<Deli
     }
 }
 
-fn status_snapshot(conn: &Connection, job_id: &str, always: bool) -> Result<DeliveryStatus> {
+fn current_job(conn: &Connection, job_id: &str) -> Result<(Job, bool)> {
     let mut job = job(conn, job_id)?;
     let scoped = is_session_job(conn, job_id)?;
     if scoped {
         job.caught_up = !conn.query_row("SELECT EXISTS(SELECT 1 FROM delivery_session_members WHERE job_id=? AND bootstrap_done=0)", [job_id], |r| r.get::<_, bool>(0))?;
     }
+    Ok((job, scoped))
+}
+
+fn status_snapshot(conn: &Connection, job_id: &str, always: bool) -> Result<DeliveryStatus> {
+    let (job, scoped) = current_job(conn, job_id)?;
     let (pending_records, pending_bytes, quarantined_records) = counters::read(conn, job_id)?;
     #[cfg(test)]
     AFTER_COUNTERS.with(|hook| {
@@ -126,9 +134,11 @@ fn status_snapshot(conn: &Connection, job_id: &str, always: bool) -> Result<Deli
     } else {
         "0"
     };
+    let live_lane = live_lane::summary(conn, job_id)?;
     let query = format!("SELECT acknowledged_cursor,next_attempt_ms,last_attempt_ms,attempts,last_acknowledged_ms,acceptance_level,failure,{skipped},suppressed_records,acknowledged_records FROM delivery_jobs WHERE id=?");
     conn.query_row(&query, [job_id], |row| {
         Ok(DeliveryStatus {
+            live_lane,
             job_id: job.id.clone(),
             config: job.config.clone(),
             generation: job.generation,
@@ -173,6 +183,13 @@ fn held_records(conn: &Connection, job_id: &str) -> Result<(&'static str, i64)> 
 }
 
 fn unqueued_count(conn: &Connection, job: &Job, scoped: bool, always: bool) -> Result<i64> {
+    if live_lane::is_lane(conn, &job.id)? {
+        return Ok(conn.query_row(
+            "SELECT COUNT(*) FROM delivery_live_ranges WHERE job_id=? AND (end<0 OR cursor<end)",
+            [&job.id],
+            |r| r.get(0),
+        )?);
+    }
     if !always && !job.caught_up {
         return Ok(0);
     }
