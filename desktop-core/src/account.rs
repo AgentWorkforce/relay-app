@@ -163,8 +163,8 @@ pub struct Account {
     epoch: AtomicU64,
     /// One refresh at a time: Cloud rotates the refresh token on use.
     refreshing: tokio::sync::Mutex<()>,
-    /// The kept session's refresh token Cloud last refused, if any.
-    refused_refresh: Mutex<Option<Secret>>,
+    /// The latest kept-session refusal and its ordering relative to requests.
+    session_refusal: Mutex<session_refresh::SessionRefusal>,
     /// One attempt per refused account key and sign-out epoch, including failures.
     workspace_recovery: tokio::sync::Mutex<Option<(u64, agent_relay_node::relay::workspace::Workspace)>>,
     identity: Mutex<Option<Identity>>,
@@ -258,7 +258,7 @@ impl Account {
             attempt: Mutex::default(),
             epoch: AtomicU64::new(0),
             refreshing: tokio::sync::Mutex::new(()),
-            refused_refresh: Mutex::default(),
+            session_refusal: Mutex::default(),
             workspace_recovery: tokio::sync::Mutex::new(None),
             identity: Mutex::new(None),
             auth_check: tokio::sync::Mutex::new(()),

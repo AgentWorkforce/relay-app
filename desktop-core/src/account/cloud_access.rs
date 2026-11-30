@@ -82,26 +82,28 @@ impl CloudAccess for Account {
                 });
             let answer = async {
                 let (bearer, kept) = self.request_bearer(&site).await?;
+                let revision = self.refusal_revision();
                 match send(&site, &bearer, method, &path, body.clone(), telemetry).await {
                     Err(CloudError::Rejected) if kept => {
                         // Revoked or expired server-side despite looking fresh:
                         // renew once; a session Cloud refuses is forgotten, one
                         // it could not answer for is kept.
                         let renewed = self.renew(&site, &bearer).await?;
+                        let revision = self.refusal_revision();
                         let retried =
                             send(&site, &renewed.access_token, method, &path, body, telemetry)
                                 .await;
                         if matches!(retried, Err(CloudError::Rejected)) {
                             self.note_refused(&renewed);
                         }
-                        retried.map(|value| (value, Some(renewed.access_token)))
+                        retried.map(|value| (value, Some((renewed.access_token, revision))))
                     }
-                    other => other.map(|value| (value, kept.then_some(bearer))),
+                    other => other.map(|value| (value, kept.then_some((bearer, revision)))),
                 }
             }
             .await;
-            if let Ok((_, Some(bearer))) = &answer {
-                self.note_cloud_success(bearer);
+            if let Ok((_, Some((bearer, revision)))) = &answer {
+                self.note_cloud_success(bearer, *revision);
             }
             self.note_credential(&answer);
             answer.map(|(value, _)| value)
