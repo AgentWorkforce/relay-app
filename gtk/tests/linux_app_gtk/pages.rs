@@ -2475,7 +2475,7 @@ fn a_send_shows_what_relaycast_holds_and_follows_it(runtime: &tokio::runtime::Ru
     chat.text.buffer().set_text("n");
     assert_eq!(
         delivery(&chat),
-        "An exact address reaches only that agent on that machine."
+        "No agent has this name or address."
     );
     assert_eq!(chat.reply.text(), "No such agent — no reply is expected.");
     // Closed, the conversation is no longer followed.

@@ -81,6 +81,19 @@ pub enum ProjectionError {
     DuplicateDelivery,
 }
 
+impl std::fmt::Display for ProjectionError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(match self {
+            Self::EmptyScope => "sender receipt scope contains a blank ID",
+            Self::MessageMismatch => "sender receipt message ID does not match",
+            Self::RecipientMismatch => "sender receipt recipient ID does not match",
+            Self::DuplicateDelivery => "sender receipt delivery ID is duplicated",
+        })
+    }
+}
+
+impl std::error::Error for ProjectionError {}
+
 impl SentDeliveries {
     /// A missing row is inconclusive: the endpoint caps snapshots at 500 rows
     /// and has no cursor. The caller must not resend the original message.
