@@ -14,6 +14,12 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Antigravity can connect incoming messages from Settings.** On macOS, after Antigravity has run, Settings › Messages offers one explicit *Connect* action that adds Agent Relay's managed lifecycle hooks. *Disconnect* removes only those managed hooks. Agent Relay never connects Antigravity because it was detected, launched or upgraded, and a failed hook edit stays visible without claiming it connected.
+
+- **Antigravity sessions sort by recent activity sooner.** When the local Antigravity summary contains a last-modified timestamp, Agent Relay uses it before history indexing finishes.
+
+- **Agent Relay tools work again in GitHub Copilot 1.5 on macOS.** Agent Relay finds Copilot's signed runtime in its new cache location and continues to verify the live runtime and calling chat.
+
 - **Signing in can finish when a background history helper keeps an output pipe open.** On macOS, Linux and Windows, Agent Relay closes the completed install helper's event reader after a bounded drain, so local-session preparation can finish or report its actual error instead of waiting indefinitely. Final setup events remain ordered, and cancelling sign-in still reports cancellation.
 
 - **Settings can open Claude Code's sign-in for cloud sessions.** On macOS, when Claude Code cloud sessions are on and Claude Code is not signed in, Settings › Providers › Claude Code › Sharing now has *Sign in to Claude Code*, which opens Claude Code's own sign-in (`claude auth login`) in a Terminal window and, once it finishes, asks for access to Claude Code's Keychain item, as turning cloud sessions on does, so they resume. It uses a `claude` command on your `PATH` or in Claude Code's usual install folders, and otherwise the copy of Claude Code that Claude's desktop app installed, only when that copy is owned by you or the system, cannot be changed by other users and is signed by Anthropic. On Windows, the button opens the same sign-in in a new console window, using a `claude` command on your `PATH` or in Claude Code's usual install folders. On Linux the button is not offered; the status still says to run `claude auth login`. The button is shown only when a `claude` command is found, and an agent session cannot use it.
