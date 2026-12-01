@@ -35,6 +35,7 @@ pub(in crate::history::delivery) fn restart_preserving_batches(
 }
 
 fn restart_cursors(conn: &Connection, head: i64) -> Result<()> {
+    live_lane::restart(conn)?;
     conn.execute(
         "UPDATE delivery_jobs SET acknowledged_cursor=0,fence=fence+1,worker_id=NULL,lease_until_ms=NULL WHERE state<>'cancelled'",
         [],

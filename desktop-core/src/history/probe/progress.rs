@@ -555,6 +555,7 @@ mod tests {
         quarantined_records: i64,
     ) -> delivery::DeliveryStatus {
         delivery::DeliveryStatus {
+            live_lane: None,
             job_id: "job".into(),
             config: delivery::DeliveryJobConfig {
                 destination_id: "relayhistory".into(),

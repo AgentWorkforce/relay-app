@@ -326,3 +326,72 @@ pub(super) fn refused(conn: &Connection, job_id: &str) -> Result<PrepareResult> 
         bootstrap_complete,
     })
 }
+
+/// Fill one bounded feed window through the shared consent and hold gates.
+pub(super) fn read_feed(
+    conn: &Connection,
+    store: &ai_hist::SessionStore,
+    origin: &feed::Origin,
+    job: &mut Job,
+    now_ms: i64,
+    oops_window_ms: Option<i64>,
+    filling: &mut Filling,
+    live_span: &live_lane::Window,
+) -> Result<(usize, i64)> {
+    let limits = job.config.limits.clone();
+    let mut consent = Consent::new(conn, &job.id, &job.config.selection)?;
+    let mut scanned = 0;
+    let mut suppressed = 0;
+    // Copies whose sessions have finished go first, so a session's records
+    // leave in order; a batch they fill leaves the feed for the next one.
+    // Records an earlier engine panicked on are offered to this one next.
+    let (mut hold, released_full) = hold::release_to_feed(
+        (conn, store, origin),
+        &job.id,
+        &job.config,
+        (oops_window_ms, now_ms),
+        filling,
+        &mut consent,
+        &mut suppressed,
+    )?;
+    // An exhausted urgency window still releases held copies and retries.
+    // It must never turn into an unbounded scan of the parent's history.
+    if live_span.is_empty() {
+        job.caught_up = true;
+        return Ok((0, suppressed));
+    }
+    let mut changes = store.changes_since(
+        origin.position(job.cursor),
+        feed::query(&job.config.selection)?.batch(limits.max_scan_records),
+    )?;
+    while !released_full
+        && scanned < limits.max_scan_records
+        && filling.batch.records.len() < limits.max_batch_records
+    {
+        let Some(change) = changes.next().transpose()? else {
+            job.cursor = live_span.head(changes.head().revision)?;
+            job.caught_up = true;
+            break;
+        };
+        if !live_span.includes(change.revision, &mut job.cursor)? {
+            break;
+        }
+        let record = record_from_change(origin, &change)?;
+        if !hold::admit(
+            filling,
+            Offered::Read(record),
+            &change.key,
+            &job.config,
+            &mut consent,
+            &mut hold,
+            &mut suppressed,
+        )? {
+            break;
+        }
+        scanned += 1;
+        job.cursor = feed::revision(change.revision)?;
+    }
+    drop(consent);
+    drop(hold);
+    Ok((scanned, suppressed))
+}

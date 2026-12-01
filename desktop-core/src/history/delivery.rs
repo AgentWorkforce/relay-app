@@ -35,7 +35,9 @@ pub use census::{
     catalog_changed, counts as session_counts, refresh as refresh_session_census,
     selectable as is_selectable, selectable_session_identities, CensusRefresh, SessionCounts,
 };
+mod consent;
 mod database;
+use consent::Consent;
 mod exclusions;
 mod sidecar;
 pub use counters::reconcile as reconcile_status_counters;
@@ -47,7 +49,10 @@ pub use database::{
     ensure_current, is_upgrade_pending, open_control_db, open_db, open_db_readonly,
     open_for_capture, upload_queue_path, UpgradePending,
 };
-pub use exclusions::{is_explicitly_excluded, is_shareable, set_policy_excluded, set_session_excluded, user_exclusions};
+pub use exclusions::{
+    is_explicitly_excluded, is_shareable, set_policy_excluded, set_session_excluded,
+    user_exclusions,
+};
 pub use pending::read as pending_sessions;
 mod feed;
 mod limits;
@@ -61,6 +66,7 @@ mod acceptance;
 pub use acceptance::AcceptanceLevel;
 mod held;
 mod hold;
+pub mod live_lane;
 mod unresolved;
 pub(crate) use held::hold_sessions;
 pub use held::{held_sessions, origin_id, relabel_held, release_held};
@@ -556,7 +562,7 @@ fn create_job_inner(
         return status(conn, &id);
     }
     let count: i64 = tx.query_row(
-        "SELECT COUNT(*) FROM delivery_jobs WHERE state <> 'cancelled'",
+        "SELECT COUNT(*) FROM delivery_jobs WHERE state <> 'cancelled' AND id NOT IN (SELECT job_id FROM delivery_live_lanes)",
         [],
         |row| row.get(0),
     )?;
@@ -596,7 +602,14 @@ pub(crate) fn schedule(conn: &Connection, job_id: &str) -> Result<Schedule> {
 }
 
 pub fn list_jobs(conn: &Connection) -> Result<Vec<DeliveryStatus>> {
-    job_ids(conn)?.iter().map(|id| status(conn, id)).collect()
+    job_ids(conn)?
+        .iter()
+        .filter_map(|id| match live_lane::is_lane(conn, id) {
+            Ok(true) => None,
+            Ok(false) => Some(status(conn, id)),
+            Err(error) => Some(Err(error)),
+        })
+        .collect()
 }
 /// Every job's id, in [`list_jobs`] order, without reading its status.
 pub(crate) fn job_ids(conn: &Connection) -> Result<Vec<String>> {
@@ -1149,7 +1162,7 @@ fn prepare(
     let mut job = job(&tx, job_id)?;
     ensure!(job.state == "active", "delivery job is not active");
     job.config.limits = job.config.limits.clone().with_published(published);
-    let scoped = is_session_job(&tx, job_id)?;
+    let scoped = live_lane::scoped(&tx, job_id)?;
     let bootstrap_complete = bootstrap_complete(&tx, &job, job_id, scoped)?;
     if !bootstrap_complete {
         job.config.limits = job.config.limits.clone().for_bootstrap();
@@ -1159,60 +1172,26 @@ fn prepare(
         tx.commit()?;
         return Ok(result);
     }
+    let live_span = live_lane::Window::open(&tx, &origin, &mut job)?;
     let mut filling = Filling::new(batch_template(&tx, &job)?, scrub.clone())?;
     if scoped {
         let result = sessions::prepare(&tx, store, &origin, &job, now_ms, oops_window_ms, filling)?;
         tx.commit()?;
         return Ok(result);
     }
-    let limits = job.config.limits.clone();
-    let mut consent = Consent::new(&tx, &job.id, &job.config.selection)?;
-    let mut scanned = 0;
-    let mut suppressed = 0;
-    // Copies whose sessions have finished go first, so a session's records
-    // leave in order; a batch they fill leaves the feed for the next one.
-    // Records an earlier engine panicked on are offered to this one next.
-    let (mut hold, released_full) = hold::release_to_feed(
-        (&tx, store, &origin),
-        job_id,
-        &job.config,
-        (oops_window_ms, now_ms),
+    let (scanned, suppressed) = filling::read_feed(
+        &tx,
+        store,
+        &origin,
+        &mut job,
+        now_ms,
+        oops_window_ms,
         &mut filling,
-        &mut consent,
-        &mut suppressed,
+        &live_span,
     )?;
-    let mut changes = store.changes_since(
-        origin.position(job.cursor),
-        feed::query(&job.config.selection)?.batch(limits.max_scan_records),
-    )?;
-    while !released_full
-        && scanned < limits.max_scan_records
-        && filling.batch.records.len() < limits.max_batch_records
-    {
-        let Some(change) = changes.next().transpose()? else {
-            job.cursor = feed::revision(changes.head().revision)?;
-            job.caught_up = true;
-            break;
-        };
-        let record = record_from_change(&origin, &change)?;
-        if !hold::admit(
-            &mut filling,
-            Offered::Read(record),
-            &change.key,
-            &job.config,
-            &mut consent,
-            &mut hold,
-            &mut suppressed,
-        )? {
-            break;
-        }
-        scanned += 1;
-        job.cursor = feed::revision(change.revision)?;
-    }
-    drop(consent);
-    drop(hold);
     tx.execute("UPDATE delivery_jobs SET journal_cursor=?,bootstrap_done=?,suppressed_records=suppressed_records+? WHERE id=?",params![job.cursor,job.caught_up,suppressed,job_id])?;
     let batch_id = filling::seal(&tx, job_id, &origin, filling, job.cursor, now_ms)?;
+    live_span.advance(&tx, job.cursor)?;
     tx.commit()?;
     Ok(PrepareResult {
         batch_id,
@@ -2326,120 +2305,6 @@ impl<'a> RecordScope<'a> {
                 .get("child_session_id")
                 .and_then(|v| v.as_str()),
         }
-    }
-}
-
-/// Consent for the records of one batch, read inside one transaction: the
-/// job's mode once, and each session's stored exclusion and membership once,
-/// however many of the batch's records name it. It lives no longer than the
-/// transaction that built it, so it answers exactly as a point query per
-/// record in that transaction would, including the recheck immediately
-/// before dispatch.
-struct Consent<'a> {
-    conn: &'a Connection,
-    job_id: &'a str,
-    selection: &'a ExportSelection,
-    scoped: bool,
-    excluded: HashMap<(String, String), bool>,
-    members: HashMap<(String, String), bool>,
-}
-impl<'a> Consent<'a> {
-    fn new(conn: &'a Connection, job_id: &'a str, selection: &'a ExportSelection) -> Result<Self> {
-        Ok(Self {
-            conn,
-            job_id,
-            selection,
-            scoped: is_session_job(conn, job_id)?,
-            excluded: HashMap::new(),
-            members: HashMap::new(),
-        })
-    }
-    /// [`excluded`], remembered per session.
-    fn excluded(&mut self, source: &str, session: Option<&str>) -> Result<bool> {
-        let Some(session_id) = session else {
-            return Ok(!self.selection.sessionless);
-        };
-        if self
-            .selection
-            .excluded_sessions
-            .iter()
-            .any(|id| id.source == source && id.session_id == session_id)
-        {
-            return Ok(true);
-        }
-        let key = (source.to_owned(), session_id.to_owned());
-        if let Some(&excluded) = self.excluded.get(&key) {
-            return Ok(excluded);
-        }
-        let excluded = self
-            .conn
-            .prepare_cached(
-                "SELECT EXISTS(SELECT 1 FROM delivery_exclusions WHERE source=? AND session_id=?)",
-            )?
-            .query_row(params![source, session_id], |row| row.get::<_, bool>(0))?
-            || in_unshared_folder(self.conn, source, session_id)?;
-        self.excluded.insert(key, excluded);
-        Ok(excluded)
-    }
-    /// Whether the stored exclusions or the job's own selection withhold the
-    /// record, or the child session a relationship discloses.
-    fn record_excluded(&mut self, record: &HistoryExportRecord) -> Result<bool> {
-        self.scope_excluded(&RecordScope::of(record))
-    }
-    fn scope_excluded(&mut self, record: &RecordScope<'_>) -> Result<bool> {
-        if self.excluded(record.source, record.session_id)? {
-            return Ok(true);
-        }
-        if record.kind == "relationship" {
-            if let Some(child) = record.child_session_id {
-                return self.excluded(record.source, Some(child));
-            }
-        }
-        Ok(false)
-    }
-    /// Whether `session` is a member of this session job.
-    fn member(&mut self, source: &str, session: Option<&str>) -> Result<bool> {
-        let Some(session_id) = session else {
-            return Ok(false);
-        };
-        let key = (source.to_owned(), session_id.to_owned());
-        if let Some(&member) = self.members.get(&key) {
-            return Ok(member);
-        }
-        let member = self
-            .conn
-            .prepare_cached("SELECT EXISTS(SELECT 1 FROM delivery_session_members WHERE job_id=? AND source=? AND session_id=?)")?
-            .query_row(params![self.job_id, source, session_id], |row| row.get::<_, bool>(0))?;
-        self.members.insert(key, member);
-        Ok(member)
-    }
-    /// A session job sends only its members' records, and a relationship
-    /// only when its child is a member too, so it cannot disclose a private
-    /// child through a public parent. Every record of any other job is allowed.
-    fn allowed(&mut self, record: &RecordScope<'_>) -> Result<bool> {
-        if !self.scoped {
-            return Ok(true);
-        }
-        if !self.member(record.source, record.session_id)? {
-            return Ok(false);
-        }
-        if record.kind == "relationship" {
-            if let Some(child) = record.child_session_id {
-                return self.member(record.source, Some(child));
-            }
-        }
-        Ok(true)
-    }
-    fn admits(&mut self, record: &RecordScope<'_>) -> Result<bool> {
-        Ok(!self.scope_excluded(record)? && self.allowed(record)?)
-    }
-    fn admits_all(&mut self, records: &[StoredRecord]) -> Result<bool> {
-        for record in records {
-            if !self.admits(&record.scope())? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
     }
 }
 
