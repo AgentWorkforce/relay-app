@@ -606,6 +606,41 @@ fn interactive_wizard_accepts_explicit_choices_after_device_approval() {
     ui.assert_private();
 }
 
+/// The interactive question comes after the disclosure, which names the
+/// policy in effect; a named or enforced policy asks nothing and shows none.
+#[test]
+fn the_interactive_upload_question_follows_the_sharing_disclosure() {
+    let mut core = Fake::default();
+    core.uploader["sharing_mode"] = json!("new");
+    let mut ui = Console {
+        interactive: true,
+        answers: VecDeque::from(["codex".into(), String::new()]),
+        ..Console::default()
+    };
+    assert_eq!(setup(&mut core, &mut ui, &options(&[])).unwrap(), 0);
+    let sharing: Vec<&str> = ui
+        .events
+        .iter()
+        .filter(|event| event["event"] == "sharing")
+        .filter_map(|event| event["message"].as_str())
+        .collect();
+    assert_eq!(
+        sharing[0],
+        crate::sharing_disclosure::terminal_text(
+            "Your upload policy is “Automatically upload new sessions”. Sessions you put on the relay are always shared."
+        )
+    );
+    assert!(sharing[1].starts_with("Upload policy is new."));
+    assert_eq!(core.uploader["sharing_mode"], "new");
+
+    let mut ui = Console::default();
+    let opts = options(&["--sharing", "all", "--non-interactive"]);
+    assert_eq!(setup(&mut core, &mut ui, &opts).unwrap(), 0);
+    assert!(!ui.events.iter().any(|event| event["message"]
+        .as_str()
+        .is_some_and(|message| message.starts_with(crate::sharing_disclosure::TITLE))));
+}
+
 #[test]
 fn unhealthy_results_require_action_without_private_error_details() {
     for broken in [
