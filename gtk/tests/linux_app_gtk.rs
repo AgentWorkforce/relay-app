@@ -28,6 +28,7 @@ use agent_relay_app::ui::tray::{self, Tray, TrayEntry, TrayModel};
 use agent_relay_app::ui::widgets::{buttons, labels, walk};
 use agent_relay_app::ui::{App, Options};
 use agent_relay_desktop_core::contract::account::SharingMode;
+use agent_relay_desktop_core::history::session_model::SHARING_DISCLOSURE;
 use agent_relay_node::relay::contract::agents::SettingsChange;
 use agent_relay_node::relay::contract::connection::CoreNotification;
 use agent_relay_node::relay::contract::{method, reader, Method};
@@ -1181,7 +1182,13 @@ fn signed_out_shows_sign_in_and_records_the_launch(runtime: &tokio::runtime::Run
     assert!(case
         .window_labels()
         .contains(&"Works with all your agents".to_string()));
-    assert!(!buttons(case.app.window(), "Continue with Google").is_empty());
+    let labels = case.window_labels();
+    let sign_in = labels
+        .iter()
+        .position(|label| label == "Continue with Google")
+        .unwrap();
+    let disclosure: Vec<&str> = labels[..sign_in].iter().map(String::as_str).collect();
+    assert!(disclosure.ends_with(&SHARING_DISCLOSURE));
     // The fake core reports the production site, so no "Development"
     // badge, whatever site this binary was built for: the core's word
     // wins (`signed_out_names_a_development_site` has the other answer).

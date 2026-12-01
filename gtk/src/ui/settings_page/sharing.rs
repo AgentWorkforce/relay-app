@@ -7,6 +7,7 @@ use crate::ui::widgets::{
     self, hbox, icon, settings_divider, settings_row, settings_section, text, vbox, LabelStyle,
 };
 use agent_relay_desktop_core::contract::account::SharingMode;
+use agent_relay_desktop_core::history::session_model::UPLOAD_POLICY_DESCRIPTION;
 use gtk::prelude::*;
 use gtk4 as gtk;
 
@@ -63,10 +64,7 @@ impl App {
             column.append(&details);
             return;
         };
-        let (section, group) = settings_section(
-            "Upload policy",
-            Some("Applies to all providers. Shared sessions are visible to your workspace. Sessions you put on the relay are always shared."),
-        );
+        let (section, group) = settings_section("Upload policy", Some(UPLOAD_POLICY_DESCRIPTION));
         let lock = match upload_policy_shown(&status) {
             UploadPolicyShown::Managed(mode) => {
                 group.append(&enforced_policy_row(mode));

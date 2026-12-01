@@ -4220,6 +4220,15 @@ final class AppModelTests: XCTestCase {
         XCTAssertNil(plain, "A logo loads only over https")
     }
 
+    func testSignInSharingDisclosureUsesTheUploadPolicyDescription() {
+        XCTAssertEqual(SharingPolicyCopy.disclosure, [
+            "Applies to all providers. Shared sessions are visible to everyone in your workspace. Sessions you put on the relay are always shared.",
+            "Hide removes a session from the Sessions list, takes it off the relay, and stops future uploads. Any existing cloud copy stays available to your workspace.",
+            "Turning Upload off asks you to confirm Delete from Cloud. Confirming removes the uploaded copy and its subagents from Cloud, stops future uploads, and takes the session off the relay. Your local history stays on this machine."
+        ])
+        XCTAssertEqual(SharingPolicyCopy.disclosure.first, SharingPolicyCopy.description)
+    }
+
     func testAConnectionLinkKeepsItsWorkspaceOnTheFirstSignIn() async {
         core.on("links.parse") { _ in
             ["kind": "connect", "site_url": "https://agentrelay.com", "account_id": "a",

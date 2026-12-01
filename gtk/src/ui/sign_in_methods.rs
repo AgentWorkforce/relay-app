@@ -14,6 +14,7 @@ use agent_relay_desktop_core::contract::account::{
 };
 use agent_relay_desktop_core::contract::method::{AccountLoginConfig, AccountSignIn};
 use agent_relay_desktop_core::history::cloud::history_agent;
+use agent_relay_desktop_core::history::session_model::SHARING_DISCLOSURE;
 use agent_relay_node::relay::contract::NoParams;
 use agent_relay_node::relay::state::SignInState;
 use gtk::{gdk, glib, prelude::*};
@@ -91,11 +92,18 @@ impl App {
         Some(row)
     }
 
-    /// The sign-in buttons: the site's own page in the browser when its
-    /// login configuration names its methods, else Google and Microsoft.
+    /// The sharing disclosure above the site's sign-in buttons.
     pub(super) fn sign_in_choices(&self, starting: bool) -> gtk::Box {
+        let panel = vbox(28, &[]);
+        let sharing = vbox(8, &[]);
+        for detail in SHARING_DISCLOSURE {
+            sharing.append(&text(detail, &[]).wrapped());
+        }
+        panel.append(&sharing);
+
         let enabled = self.bridge().offers(AccountSignIn::NAME) && !starting;
         let choices = vbox(12, &[]);
+        panel.append(&choices);
         if let Some(config) = self.site_login_config() {
             // Microsoft, when the site has it configured, opens the site's
             // own Microsoft sign-in, above the site's page.
@@ -114,7 +122,7 @@ impl App {
             if let Some(methods) = config.methods_line {
                 choices.append(&text(&methods, &["secondary", "signin-methods"]).wrapped());
             }
-            return choices;
+            return panel;
         }
         for provider in [SignInProvider::Google, SignInProvider::Microsoft] {
             let button = sign_in_button(Some(provider), None);
@@ -123,7 +131,7 @@ impl App {
             button.connect_clicked(move |_| sign_in());
             choices.append(&button);
         }
-        choices
+        panel
     }
 
     /// The provider a sign-in names: on a self-host site only its own

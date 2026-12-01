@@ -1,5 +1,6 @@
 //! Provider choices and upload settings preserve existing values when omitted.
 use super::*;
+use crate::history::session_model::SHARING_DISCLOSURE;
 
 pub(super) fn provider_ids(report: &Value) -> BTreeSet<String> {
     report["tools"]
@@ -207,7 +208,13 @@ fn configure_sharing(
     }
     let mut chosen = options.sharing;
     if chosen.is_none() && ui.interactive() {
-        ui.event("sharing", json!({"message":format!("Upload policy is {}. selected shares only chosen chats; new uploads future chats; all uploads existing and future chats.", current.name())}));
+        let disclosure = SHARING_DISCLOSURE.join("\n\n");
+        let message = format!(
+            "{disclosure}\n\nUpload policy is {}. selected shares only chosen chats; \
+             new uploads future chats; all uploads existing and future chats.",
+            current.name()
+        );
+        ui.event("sharing", json!({"message":message}));
         let answer = ui
             .prompt("Upload policy (selected, new, all; Enter keeps current):")
             .map_err(|_| Failure::choice())?;
