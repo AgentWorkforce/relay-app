@@ -142,6 +142,7 @@ final class RelayModel {
     private(set) var lastSend: (endpoint: String, messageId: String?, state: MessageState?)?
 
     @ObservationIgnored private let client: CoreClient
+    @ObservationIgnored private let isApplicationActive: @MainActor () -> Bool
     @ObservationIgnored weak var model: AppModel?
     @ObservationIgnored private var conversationReads = 0
     @ObservationIgnored private var recipientReads = 0
@@ -181,8 +182,9 @@ final class RelayModel {
     /// Reads the conversation shown when Agent Relay comes to the front.
     @ObservationIgnored private var activation: NSObjectProtocol?
 
-    init(client: CoreClient) {
+    init(client: CoreClient, isApplicationActive: @escaping @MainActor () -> Bool = { NSApp?.isActive == true }) {
         self.client = client
+        self.isApplicationActive = isApplicationActive
         activation = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -672,6 +674,7 @@ final class RelayModel {
                 errors[key] = nil
                 await refresh(.agents)
             } catch {
+                if let expectedAccount, expectedAccount != account { wanted[key] = nil; return }
                 errors[key] = error.localizedDescription
                 receiveMessagesError = error.localizedDescription
                 if let next = wanted[key], next != on { continue }
@@ -840,7 +843,7 @@ final class RelayModel {
     /// in front. Reading the history does not mark it read, so the phone
     /// keeps showing what was not seen here.
     private func markSeen(_ endpoint: String, _ history: History) {
-        guard NSApp?.isActive == true, windowVisible, endpoint == composerEndpoint,
+        guard isApplicationActive(), windowVisible, endpoint == composerEndpoint,
               client.offers(CoreMethod.messagesMarkRead) else { return }
         // Relaycast's message ids are increasing integers in decimal.
         guard let newest = history.messages.filter({ !$0.mine }).map(\.id)
@@ -851,7 +854,7 @@ final class RelayModel {
         Task { [weak self] in
             guard let self, self.account == current else { return }
             do {
-                guard self.composerEndpoint == endpoint, self.windowVisible, NSApp?.isActive == true else {
+                guard self.composerEndpoint == endpoint, self.windowVisible, self.isApplicationActive() else {
                     if self.markedRead[endpoint] == newest { self.markedRead[endpoint] = nil }
                     return
                 }

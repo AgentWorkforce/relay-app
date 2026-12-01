@@ -28,6 +28,41 @@ final class ChatRosterTests: XCTestCase {
         XCTAssertTrue(ChatStatusFilter.all.includes(agents[1].activity))
     }
 
+    func testChatRosterExposesFilterMetadataAndExcludesLocalAndDuplicateRosterRows() throws {
+        let local = LocalSession(live: true, project: "local-repo",
+                                 registration: SessionRegistration(addedBySession: false, address: "local@desk", name: "local"),
+                                 suggestedName: "local", target: Target(id: "local", kind: .codex), title: "Local work",
+                                 updatedAtMs: 1_000_000)
+        let upload = UploadSession(included: true, isAgent: false, sessionId: "local", source: "codex",
+                                   status: .uploaded, title: "Local work")
+        let remote = RosterAgent(activity: AgentActivity(doing: "Running tests", repo: "remote-repo", turn: .idle),
+                                 address: "bot@laptop", description: "", host: "Build laptop",
+                                 isSelf: true, kind: "agent", liveness: .live, name: "bot", provider: "claude-code",
+                                 status: "active", where: .otherDesktop)
+        let rows = LocalSessionRow.merge(uploads: [upload], sessions: [local])
+        let roster = [
+            remote, remote,
+            RosterAgent(address: "on-this-machine@desk", description: "", isSelf: true, kind: "agent",
+                        liveness: .live, name: "on-this-machine", status: "active", where: .thisComputer),
+            RosterAgent(address: "local@desk", description: "", isSelf: true, kind: "agent",
+                        liveness: .live, name: "duplicate-address", status: "active", where: .otherDesktop),
+            RosterAgent(address: "duplicate-upload@cloud", description: "", isSelf: true, kind: "agent",
+                        liveness: .live, name: "duplicate-upload", sessionId: "local", status: "active", where: .cloud),
+            RosterAgent(address: "person@cloud", description: "", isSelf: false, kind: "human",
+                        liveness: .live, name: "person", status: "active", where: .cloud),
+        ]
+        let agents = ChatAgent.list(rows: rows, roster: roster, localAgents: [], summaries: [:], now: 1_000_000)
+        XCTAssertEqual(agents.map(\.id), [.local("codex:local"), .elsewhere("bot@laptop")])
+        XCTAssertEqual(agents.filter { ChatStatusFilter.working.includes($0.activity) }.map(\.id), [.local("codex:local")])
+        XCTAssertEqual(agents.filter { ChatStatusFilter.idle.includes($0.activity) }.map(\.id), [.elsewhere("bot@laptop")])
+        let agent = try XCTUnwrap(agents.last)
+        XCTAssertEqual(agent.machine, "Build laptop")
+        XCTAssertEqual(agent.project, "remote-repo")
+        XCTAssertEqual(agent.source, "claude-code")
+        for search in ["claude code", "remote-repo", "build laptop"] { XCTAssertTrue(agent.matches(search), search) }
+        XCTAssertFalse(agent.matches("local-repo"))
+    }
+
     func testDeliveryFrameKeepsBodyAndOnlyNamesAnAttributedSender() {
         let delivered = ChatRelayMessage("""
             [via Agent Relay — from @sender · message 123456 · ref 12]

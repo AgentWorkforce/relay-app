@@ -280,7 +280,24 @@ final class AppModel {
         DevinSetup.shows(hooks: settings?.devinDirectDelivery, dismissed: devinSetupDismissed)
     }
 
-    var selectedChatAgent: ChatAgent.ID?
+    private var explicitlyOpenedChatSession: LocalSessionRow?
+    var selectedChatAgent: ChatAgent.ID? {
+        didSet {
+            if let row = explicitlyOpenedChatSession, selectedChatAgent != .local(row.id) {
+                explicitlyOpenedChatSession = nil
+            }
+        }
+    }
+
+    /// Hidden sessions stay out of the picker. An explicit open from
+    /// Sessions can still read that row's transcript in Chat.
+    var chatSessionRows: [LocalSessionRow] {
+        let rows = LocalSessionRow.merge(uploads: sessions, sessions: relay.sessions)
+        let visible = rows.filter { !hiddenSessionIDs.contains($0.id) }
+        guard let opened = explicitlyOpenedChatSession,
+              !visible.contains(where: { $0.id == opened.id }) else { return visible }
+        return visible + [rows.first(where: { $0.id == opened.id }) ?? opened]
+    }
     var page: DesktopPage = .chat {
         didSet {
             if page != .sessions { showsSessionSearch = false }
@@ -1767,7 +1784,10 @@ final class AppModel {
     static let uploaderSafetyNet: UInt64 = 60_000_000_000
 
     func showChat(for row: LocalSessionRow? = nil) {
-        if let row { selectedChatAgent = .local(row.id) }
+        if let row {
+            selectedChatAgent = .local(row.id)
+            explicitlyOpenedChatSession = row
+        }
         selectedLocalSession = nil
         page = .chat
     }

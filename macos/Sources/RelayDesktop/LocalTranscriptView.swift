@@ -204,7 +204,10 @@ struct LocalTranscriptView: View {
                 .frame(maxWidth: .infinity)
         }
         Divider().overlay(CloudTheme.border)
-        if activity == .ended {
+        if model.hiddenSessionIDs.contains(transcript.row.id) {
+            Text("Unhide this session to send messages.")
+                .zoomFont(.caption).foregroundStyle(CloudTheme.secondary).zoomPadding(12)
+        } else if activity == .ended {
             Text("This session has ended. Its conversation stays readable here.")
                 .zoomFont(.caption).foregroundStyle(CloudTheme.secondary).zoomPadding(12)
         } else if let session {

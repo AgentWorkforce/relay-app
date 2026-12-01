@@ -18,9 +18,7 @@ struct ChatPage: View {
     private var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     private var agents: [ChatAgent] {
-        let localRows = LocalSessionRow.merge(uploads: model.sessions, sessions: relay.sessions)
-            .filter { !model.hiddenSessionIDs.contains($0.id) }
-            .map { $0.withTitle(relay.displayedTitle(for: $0)) }
+        let localRows = model.chatSessionRows.map { $0.withTitle(relay.displayedTitle(for: $0)) }
         return ChatAgent.list(rows: localRows, roster: relay.roster, localAgents: relay.agents,
                               summaries: relay.titleOverviews.mapValues(\.description), now: now)
     }
@@ -31,7 +29,9 @@ struct ChatPage: View {
         let address = selected.flatMap(directAddress)
         let account = relay.sendAccountToken
         HSplitView {
-            if showsAgents { sidebar(agents).zoomFrame(minWidth: 228, idealWidth: 292, maxWidth: 458) }
+            if showsAgents {
+                sidebar(agents.filter { !isHidden($0) }).zoomFrame(minWidth: 228, idealWidth: 292, maxWidth: 458)
+            }
             VStack(spacing: 0) {
                 conversationHeader(selected)
                 Divider().overlay(CloudTheme.border)
@@ -65,6 +65,11 @@ struct ChatPage: View {
                 do { try await Task.sleep(for: .seconds(15)) } catch { return }
             }
         }
+    }
+
+    private func isHidden(_ agent: ChatAgent) -> Bool {
+        guard case .local(let row) = agent.destination else { return false }
+        return model.hiddenSessionIDs.contains(row.id)
     }
 
     private func unread(_ agent: ChatAgent) -> Int {
@@ -192,7 +197,7 @@ struct ChatPage: View {
             }
             Spacer(minLength: 0)
             if let selected, case .local(let row) = selected.destination {
-                if row.relay?.registration?.isProvisional == false {
+                if !isHidden(selected), row.relay?.registration?.isProvisional == false {
                     Button(showingDirectFor == selected.id ? "Session transcript" : "Direct messages") {
                         showingDirectFor = showingDirectFor == selected.id ? nil : selected.id
                     }
@@ -212,7 +217,7 @@ struct ChatPage: View {
         switch agent.destination {
         case .elsewhere(_, let address): return address
         case .local(let row):
-            guard showingDirectFor == agent.id, let registration = row.relay?.registration, !registration.isProvisional else { return nil }
+            guard !isHidden(agent), showingDirectFor == agent.id, let registration = row.relay?.registration, !registration.isProvisional else { return nil }
             return registration.address
         }
     }

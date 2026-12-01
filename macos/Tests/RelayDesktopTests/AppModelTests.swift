@@ -1033,6 +1033,40 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(opened, [AppInfo.mainWindowID, AppInfo.mainWindowID, AppInfo.mainWindowID])
     }
 
+    func testExplicitlyOpeningAHiddenSessionsRowReadsItsTranscriptInChat() async throws {
+        defaults.set(["codex:a"], forKey: "hiddenSessions.v1")
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        core.on("uploader.sessions.exclude") { _ in ["updated": 1] }
+        core.on("sessions.transcript") { _ in
+            ["entries": [["id": "message", "role": "assistant", "kind": "text",
+                          "text": "Hidden transcript", "timestamp_ms": 1, "truncated": false]], "next_cursor": NSNull()]
+        }
+        let model = model()
+        model.showHiddenSessions = true
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.sessions.contains { $0.id == "codex:a" } }
+        XCTAssertTrue(ready)
+        let rows = LocalSessionRow.merge(uploads: model.sessions, sessions: model.relay.sessions)
+        let hidden = try XCTUnwrap(rows.first { $0.id == "codex:a" })
+        XCTAssertTrue(model.hiddenSessionIDs.contains(hidden.id))
+        XCTAssertFalse(model.chatSessionRows.contains { $0.id == hidden.id })
+
+        model.showChat(for: hidden)
+        XCTAssertEqual(model.page, .chat)
+        XCTAssertEqual(model.selectedChatAgent, .local(hidden.id))
+        let opened = try XCTUnwrap(model.chatSessionRows.first { $0.id == hidden.id })
+        let transcript = LocalTranscriptModel(row: opened, client: model.client, relay: model.relay,
+                                             followsLocalSession: true)
+        await transcript.load()
+        XCTAssertEqual(transcript.entries.map(\.text), ["Hidden transcript"])
+        XCTAssertEqual(core.lastParams("sessions.transcript")?["session_id"] as? String, "a")
+        XCTAssertEqual(core.callCount("agents.register"), 0)
+
+        model.selectedChatAgent = .elsewhere("another@desk")
+        XCTAssertFalse(model.chatSessionRows.contains { $0.id == hidden.id })
+    }
+
     func testHidingStopsSharingWithoutDeletingAndBlocksReenableUntilUnhidden() async {
         var registered = true
         var included = true
@@ -3479,6 +3513,43 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(core.callCount("roster.get"), afterClose)
     }
 
+    func testChatInboxNormalizesPeerNamesAndRetiresThePreviousAccount() async {
+        core.on("messages.inbox") { _ in
+            ["identity": "ada", "unread_channels": [], "unread": [
+                ["conversation_id": "c1", "peer": "BoT", "unread_count": 2],
+                ["conversation_id": "c2", "peer": "bot", "unread_count": 1],
+            ]]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        await relay.refreshChatInbox()
+        XCTAssertEqual(relay.chatUnread, ["bot": 2])
+        model.selectedChatAgent = .elsewhere("bot@desk")
+
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.on("messages.inbox") { _ in
+            release.wait()
+            return ["identity": "ada", "unread_channels": [], "unread": [
+                ["conversation_id": "c1", "peer": "BoT", "unread_count": 9],
+            ]]
+        }
+        let count = core.callCount("messages.inbox")
+        let pending = Task { await relay.refreshChatInbox() }
+        let held = await eventually { self.core.callCount("messages.inbox") > count }
+        XCTAssertTrue(held)
+
+        relay.accountChanged()
+        XCTAssertNil(model.selectedChatAgent)
+        XCTAssertTrue(relay.chatUnread.isEmpty)
+        release.signal()
+        await pending.value
+        XCTAssertTrue(relay.chatUnread.isEmpty, "A late inbox must not replace the new account’s unread counts.")
+    }
+
     func testAClosedComposerFollowsNothing() async {
         let held = DispatchSemaphore(value: 0)
         let holding = Locked(true)
@@ -4541,6 +4612,39 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(receipt, .queued)
         XCTAssertEqual(core.callCount("agents.register"), 1)
         XCTAssertEqual(core.lastParams("messages.send")?["address"] as? String, "core-picked@mac")
+    }
+
+    func testFirstChatRegistrationFromAPreviousAccountCannotStartTheSend() async throws {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        core.on("agents.register") { _ in
+            release.wait()
+            return ["name": "old-bot", "address": "old-bot@desk", "already_registered": false]
+        }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.phase == .attached && !model.relay.sessions.isEmpty }
+        XCTAssertTrue(ready)
+        let relay = model.relay
+        let session = try XCTUnwrap(relay.sessions.first)
+        let account = relay.sendAccountToken
+        let send = Task {
+            await relay.sendChatMessage(toLocalSession: session.id, text: "old draft", account: account) { _ in
+                XCTFail("The old registration must not deliver a receipt.")
+            }
+        }
+        let held = await eventually { self.core.callCount("agents.register") == 1 }
+        XCTAssertTrue(held)
+
+        relay.accountChanged()
+        release.signal()
+        let result = await send.value
+        XCTAssertEqual(result, .accountChanged)
+        XCTAssertNil(relay.sessions.first { $0.id == session.id }?.registration)
+        XCTAssertFalse(relay.busyTargets.contains(session.id))
+        XCTAssertEqual(core.callCount("messages.send"), 0)
     }
 
     func testSwitchingAManagedPickerSessionRegistersItsExactTarget() async {
