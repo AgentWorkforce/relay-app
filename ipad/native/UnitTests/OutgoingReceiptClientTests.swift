@@ -195,6 +195,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        RelayClient.clearFailingSecureWrites()
         client?.selectConversation(nil)
         client = nil
         net.release()
@@ -545,6 +546,35 @@ final class OutgoingReceiptClientTests: XCTestCase {
         }
         assertUnknown(agent, lookups: [firstToken])
         XCTAssertNil(client.outgoingReceiptBinding(for: agent), "the row is no longer that person's to ask about")
+    }
+
+    // MARK: The stored person ID follows the token
+
+    func testATokenSaveFailureOnRefreshKeepsThePreviousAgentID() async throws {
+        net.credentials = [credential(token: firstToken),
+                           credential(token: "at_live_receipts_other", agentID: "agent-receipt-other-person")]
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        net.deliveries = { _ in (401, ["error": ["code": "unauthorized"]]) }
+        await signIn()
+        RelayClient.failNextSecureWrite(of: "agentToken")
+        let agent = try await openConversation()
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID,
+                       "the new credential's ID is not stored beside a token that was not saved")
+        XCTAssertEqual(lookups.map(\.token), [firstToken], "nothing is asked under the other credential")
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+    }
+
+    func testASignInWhoseIDSaveFailsRestoresThePreviousPair() async throws {
+        net.credentials = [credential(token: firstToken),
+                           credential(token: "at_live_receipts_other", agentID: "agent-receipt-other-person")]
+        await signIn()
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
+        // A saved Cloud sign-in finishing again, as for an older identity.
+        UserDefaults.standard.set("device", forKey: "relay.messagingIdentitySource")
+        RelayClient.failNextSecureWrite(of: "messagingAgentID")
+        await client.resumePendingSignIn()
+        XCTAssertEqual(readSecure("agentToken"), firstToken, "the token and its ID change together or not at all")
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
     }
 
     // MARK: Stale answers
