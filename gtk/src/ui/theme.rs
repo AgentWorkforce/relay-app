@@ -251,6 +251,30 @@ button.session-open:focus-visible { outline: 2px solid $accent; }
 .transcript-tool-group > title { padding: 8px 0; font-size: 12px; color: $secondary; }
 .transcript-text { font-size: 14px; line-height: 2; }
 /* The session composer: one chat-bubble shell (Cloud's --radius-bubble-lg) around the growing input and Send, with one focus ring. */
+/* Chat: the header's tabs, the agent list and the docked composer (Pear's chat, in the Cloud palette). */
+.chat-sidebar { background-color: $sidebar; }
+/* The list's divider: a hairline with a grab area wide enough to drag. */
+paned.chat-split > separator { min-width: 7px; background-color: transparent; background-image: linear-gradient(to right, transparent 3px, $border 3px, $border 4px, transparent 4px); }
+paned.chat-split > separator:hover { background-image: linear-gradient(to right, transparent 2px, $ring 2px, $ring 5px, transparent 5px); }
+label.chat-status { font-size: 10px; font-weight: 600; border-radius: 9px; padding: 0 7px; color: $secondary; background-color: alpha($secondary, 0.14); }
+label.chat-status.working, .presence-badge.working { color: $green; background-color: alpha($green, 0.16); }
+label.chat-status.offline { color: $tertiary; background-color: transparent; }
+label.chat-glance { font-size: 12px; color: $secondary; }
+label.elsewhere-tag { font-size: 11px; font-weight: 600; color: $accent; background-color: alpha($accent, 0.12); border-radius: 9px; padding: 1px 8px; }
+.chat-header { background-color: $panel; }
+.chat-dock { background-color: $window; }
+.chat-pending { opacity: 0.7; }
+textview.chat-message-input { font-size: 15px; padding-top: 6px; padding-bottom: 6px; }
+label.chat-message-placeholder { font-size: 15px; margin-top: 6px; }
+.chat-composer.chat-composer-stacked { border-radius: 16px; padding: 8px 8px 6px 14px; }
+.chat-attachment { background-color: $panel_alt; border: 1px solid $border; border-radius: 6px; padding: 2px 4px 2px 8px; }
+picture.chat-inline-image { border-radius: 8px; border: 1px solid $border; }
+.chat-details { background-color: $panel; padding: 18px 20px; }
+button.chat-jump { border-radius: 999px; min-width: 36px; min-height: 36px; padding: 0; background-color: $card; border: 1px solid $border; box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
+label.chat-unread { background-color: $accent; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; min-width: 8px; }
+.relay-turn { border-left: 3px solid $accent; padding-left: 10px; }
+label.relay-marker { font-size: 11px; font-weight: 600; color: $accent; }
+.chat-working { padding: 4px 2px; }
 .chat-composer { background-color: $card; border: 1px solid $border; border-radius: 20px 20px 20px 3px; padding: 6px 6px 6px 14px; }
 .chat-composer.typing { border-color: $ring; box-shadow: inset 0 0 0 1px $ring; }
 textview.chat-input, textview.chat-input text { background: transparent; color: $text; border: 0; outline: none; box-shadow: none; padding: 0; caret-color: $text; }

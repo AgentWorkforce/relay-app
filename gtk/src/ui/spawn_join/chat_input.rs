@@ -11,10 +11,11 @@ pub struct ChatInput {
     pub root: gtk::Overlay,
     pub view: gtk::TextView,
     placeholder: gtk::Label,
+    scroll: gtk::ScrolledWindow,
 }
 
 impl ChatInput {
-    pub(super) fn build() -> ChatInput {
+    pub(in crate::ui) fn build() -> ChatInput {
         let view = gtk::TextView::new();
         view.set_wrap_mode(gtk::WrapMode::WordChar);
         view.set_accepts_tab(false);
@@ -43,7 +44,25 @@ impl ChatInput {
             root,
             view,
             placeholder,
+            scroll,
         }
+    }
+
+    /// Starts at `min` points tall and grows with what is typed up to `max`,
+    /// the placeholder at the top as in Pear's message box.
+    pub fn grow(&self, min: i32, max: i32) {
+        self.scroll
+            .set_min_content_height(super::super::zoom::px(min));
+        self.scroll
+            .set_max_content_height(super::super::zoom::px(max));
+        self.scroll.set_valign(gtk::Align::Fill);
+        self.placeholder.set_valign(gtk::Align::Start);
+    }
+
+    /// Styles the placeholder like the text it stands for, so it sits where
+    /// the first typed line will.
+    pub fn set_placeholder_class(&self, class: &str) {
+        self.placeholder.add_css_class(class);
     }
 
     pub fn text(&self) -> glib::GString {

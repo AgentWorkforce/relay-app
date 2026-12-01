@@ -7,10 +7,14 @@ import RelayDesktopCore
 struct SpawnComposer: View {
     var relay: RelayModel
     let name: String
-    let address: String
+    let address: String?
+    var localSessionID: String? = nil
+    var chatNote: String? = nil
+    var isChat = false
     @State private var text = ""
     @State private var error: String?
     @State private var sending = false
+    @State private var localReceipt: MessageState?
     @FocusState private var focused: Bool
 
     private var canSend: Bool { !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -26,7 +30,7 @@ struct SpawnComposer: View {
                     .zoomPadding(.vertical, 5)
                     .accessibilityLabel(SpawnHandover.composerPlaceholder(name))
                     .onSubmit(send)
-                Button(sending ? "Sending…" : SpawnHandover.send, action: send)
+                Button(sendLabel, action: send)
                     .buttonStyle(AgentRelayPrimaryButtonStyle())
                     .disabled(!canSend)
             }
@@ -40,18 +44,36 @@ struct SpawnComposer: View {
         .zoomFrame(maxWidth: 760, alignment: .leading)
         .zoomPadding(.horizontal, 32).zoomPadding(.vertical, 12)
         .frame(maxWidth: .infinity)
-        .onAppear { relay.openComposer(address) }
-        .onDisappear { relay.closeComposer() }
-        .onChange(of: text) { if !$1.isEmpty { relay.forgetLastSend() } }
+        .onAppear { if !isChat, let address { relay.openComposer(address, inTranscript: true) } }
+        .onDisappear { if !isChat { relay.closeComposer(inTranscript: true) } }
+        .onChange(of: text) { _, text in
+            guard !text.isEmpty else { return }
+            if localSessionID == nil { relay.forgetLastSend() }
+            else { localReceipt = nil }
+        }
+    }
+
+    private var sendLabel: String {
+        if sending { return localSessionID != nil && address == nil ? "Joining…" : "Sending…" }
+        if isChat, localSessionID == nil, let address, MessageDelivery.queues(relay.recipient(at: address)) {
+            return "Queue Anyway"
+        }
+        return SpawnHandover.send
     }
 
     @ViewBuilder private var status: some View {
         if let error {
             Text(error).zoomFont(.caption).foregroundStyle(.red)
-        } else if let note = relay.deliveryNote(at: address) {
+        } else if let localReceipt {
+            Text(MessageDelivery.note(localReceipt, recipient: nil).text)
+                .zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+        } else if let address, let note = relay.deliveryNote(at: address) {
             Text(note.text).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+        } else if let address, isChat, localSessionID == nil,
+                  let warning = relay.recipient(at: address).flatMap(MessageDelivery.warning) {
+            Text(warning).zoomFont(.caption).foregroundStyle(CloudTheme.warning)
         } else {
-            Text(SpawnHandover.composerNote).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+            Text(chatNote ?? SpawnHandover.composerNote).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
         }
     }
 
@@ -61,11 +83,22 @@ struct SpawnComposer: View {
         guard canSend else { return }
         sending = true
         error = nil
+        localReceipt = nil
         let body = text
         let account = relay.sendAccountToken
         text = ""
         Task {
-            let result = await relay.sendMessage(to: address, text: body)
+            guard relay.sendAccountToken == account else { sending = false; return }
+            let result: RelayModel.SendMessageResult
+            if let localSessionID {
+                result = await relay.sendChatMessage(toLocalSession: localSessionID, text: body, account: account) { state in
+                    if text.isEmpty { localReceipt = state }
+                }
+            } else if let address {
+                result = await relay.sendMessage(to: address, text: body)
+            } else {
+                result = .failed("This session has no relay address.")
+            }
             guard account == relay.sendAccountToken else {
                 sending = false
                 return
