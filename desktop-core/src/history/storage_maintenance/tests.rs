@@ -108,6 +108,7 @@ mod unix {
         let (args, migrate) = match operation {
             Operation::InspectCopy(args) => (args, false),
             Operation::MigrateCopy(args) => (args, true),
+            Operation::SnapshotCopy(_) => return Err(Refusal::InvalidArguments),
         };
         // An invalid/missing work parent is refused without spawning a child.
         validate_work_path(&args)?;

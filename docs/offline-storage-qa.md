@@ -9,9 +9,9 @@ there; `migrate-copy` first runs the collector's actual `delivery::open_db`
 schema-owner path there, under its own collector lock. It does not reproduce
 migration SQL. Ordinary collector and control behavior is unchanged.
 
-This is a qualification tool, **not a live snapshot or rollback procedure**.
-No command in this interface fences live writers, creates a snapshot, seals an
-input pair, replaces an installed store, or certifies an older build's reader.
+These copy-reader commands are qualification tools, **not a live snapshot or
+rollback procedure**. Neither reader command fences live writers, creates a
+snapshot, seals an input pair, replaces an installed store, or certifies an older build's reader.
 A seal verifies bytes; it cannot prove a common database cut, privacy state,
 in-flight transfer consistency, snapshot provenance, or recovery compatibility.
 Those require a separately reviewed native snapshot protocol and an actual
@@ -107,3 +107,95 @@ point/hard-link admission has not been qualified. Synthetic tests use separate
 clean-environment workers and production owner-open to create their fixtures;
 they do not access an installation. Native platform CI and maintainer review
 remain required before use with any real offline pair.
+
+## Conservative producer prototype
+
+`storage snapshot-copy` is a separate, explicitly scoped maintenance producer.
+Its implementation and synthetic fixtures do not approve operating on an
+installed profile. It never discovers an install, opens a schema owner, migrates
+source data, starts/stops a collector, changes sharing, restores files, or sends
+network requests. Windows is explicitly unsupported. The early clean-environment
+dispatch described above applies to this operation too; no hidden flag bypasses
+admission. A matching source/SDK label or successful JSON is not qualification.
+
+Every invocation requires all of the following, with no default source or budget:
+
+| Argument | Required meaning |
+| --- | --- |
+| `--source-dir` | Existing private absolute probe-install directory containing the two databases and existing control/collector/migration locks. |
+| `--reset-root` | Existing private absolute source state root; the source must be its direct `probe/<install>` child. |
+| `--output-dir` | Missing absolute destination with an existing private parent, outside both source/reset trees. Its `<name>.incomplete` sibling must also be missing. |
+| `--expected-scope-sha256` | SHA-256 of the JSON object containing production-validated config fields `version`, `site_url`, `account_id`, `workspace_id`, `org_id`, `history_url`, `delivery_account`, `job_id`, serialized by the same helper. This is an externally supplied expected scope, not account discovery. |
+| `--max-source-bytes` | Positive ceiling for aggregate primary-file bytes at admission and aggregate logical bytes on the pinned database views. |
+| `--max-wal-bytes` | Positive ceiling for aggregate source WAL bytes, checked between steps. |
+| `--min-free-bytes` | Positive destination free-space floor, plus room for both logical databases before copying starts. |
+| `--max-steps` | Positive maximum total backup steps across both databases; each step copies at most 64 SQLite pages. |
+| `--max-duration-ms` | Positive original cooperative deadline, including admission, copying and sealing. |
+
+Admission does not create/chmod source roots, primary databases or lockfiles.
+It checks ownership, one-link regular files, no aliases/symlinks, private paths,
+existing WAL **and** SHM files, and bounded existing config/runtime metadata.
+Pending reset/sharing/sign-out/stop markers refuse admission. Scope and metadata
+are rechecked throughout. Only hashes of config/runtime/reset-baseline bytes are
+retained; no config, auth, token, provider or wildcard metadata copy is made.
+Database payloads themselves can contain secrets and must stay private.
+
+This is **not forensic zero-write acquisition**. After valid existing-WAL
+admission, ordinary SQLite WAL/SHM bookkeeping is possible, including if the
+collector closes its last connection between admission and open. Source opens
+use READ_WRITE without CREATE for short fences, and separate READ_ONLY handles
+for snapshots. All source connections require `NO_CKPT_ON_CLOSE`; the command
+does not issue source checkpoint/truncate/journal-mode/schema operations.
+Auxiliary identity disappearance/replacement or other lifecycle drift aborts;
+it never manually deletes source WAL/SHM or undoes SQLite bookkeeping. A literal
+zero-auxiliary-write requirement needs a different qualified owner/VFS protocol.
+
+The lock order is existing desktop control lock, nonwaiting source-root reset
+reader, then the existing sidecar migration lock. All remain held until every
+source handle is closed and publication or abort finishes. No desktop lock is
+reacquired while holding a reset reader. Retaining the migration lock can stall
+collector maintenance; this operation promises **no fresh-session latency**.
+
+Short SQLite IMMEDIATE fences are acquired history first, queue second. A
+failed second fence releases the first. Separate read transactions materialize
+actual reads while both fences are held. On those same pinned handles, the
+production sidecar decoder requires source `done`, queue `ready`, matching
+current-format manifests and the configured noncancelled job/account. Only
+then are SQL write fences released. Existing queue renewals/ACKs may progress
+while backup reads keep their original cut; copied prepared payload bytes,
+leases, ACK state and privacy rows remain exactly those at that cut. This does
+not authorize sending an old lease, resuming uploads, or treating the cut as
+current privacy/canonical acceptance authority. A final newly pinned witness
+must still agree before sealing.
+
+Cancellation, reset intent, file identities, lifecycle metadata, WAL bytes,
+available space and time are checked between backup/hash steps. There is no
+hard preemption of stalled SQLite/VFS/fsync calls, and source WAL growth is
+bounded by observation, not a disk reservation. Parent cancellation signals
+only its own unreaped child and waits for it; no supplied PID or service control
+exists. All lifetime locks remain until source handles close on success/abort.
+
+Copies are normalized to standalone files only at the destination. Source
+SQLite files are never opened as raw files or hashed while SQLite handles are
+active; the receipt uses stat identities. After destination connections close,
+bounded hashing produces the strict `pair/` input accepted by `inspect-copy`
+and `migrate-copy`. Files and directories are fsynced; the pair seal is last
+inside the pair. A fresh final directory is atomically reserved without
+overwriting existing output. The staged pair remains private `0700` until moved
+there; macOS cannot rename a sealed `0500` directory. The pair is then changed
+to `0500` and synced. Its outer receipt is moved last, followed by directory
+fsyncs. The output container remains private `0700`. Publication can fail partway; an
+existing output or `.incomplete` directory is never reused or cleaned up.
+
+The on-disk outer receipt remains `prepared` and
+`qualification: unqualified_offline_copy`. Only the successful command result
+says `complete`; lost/error output or partial publication never becomes success
+from a file's presence. A failure after final pair permissions are set can leave
+a structurally valid **unqualified** inner pair that `inspect-copy` accepts;
+that reader checks bytes, not producer completion or product common-cut proof.
+No failed-publication rollback or atomic qualification is promised. Even Exit0 requires the immutable input/helper/source/
+SDK/lockfile/child-image provenance binding above. The receipt explicitly leaves
+the previous reader unchecked. Product-native common-cut review, real installed
+provenance, native CI, the actual old reader and approved operator procedure
+remain separate gates. There is no rollback, release, upload or 30/60-second
+qualification from this prototype.

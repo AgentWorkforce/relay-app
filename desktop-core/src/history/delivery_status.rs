@@ -91,6 +91,11 @@ pub fn read_config(directory: &Path) -> Result<Config> {
 /// and identifiers, and the delivery account its workspace names.
 pub fn read_config_file(path: &Path) -> Result<Config> {
     let config: Config = serde_json::from_slice(&fs::read(path)?)?;
+    validate_config(config)
+}
+
+/// Validate an already bounded read with the same normal scope/origin rules.
+pub(crate) fn validate_config(config: Config) -> Result<Config> {
     ensure!(
         config.version == CONFIG_VERSION
             && cloud::site_origin(&config.site_url)? == config.site_url,

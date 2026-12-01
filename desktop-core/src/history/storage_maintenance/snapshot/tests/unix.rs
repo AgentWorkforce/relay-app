@@ -1,0 +1,793 @@
+use super::*;
+use crate::history::{delivery, delivery_status::Config};
+use rusqlite::{config::DbConfig, Connection, OpenFlags};
+use std::{
+    os::unix::fs::PermissionsExt,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    thread,
+};
+
+#[derive(Serialize, Deserialize)]
+struct FixtureInfo {
+    scope: String,
+    lease: delivery::DeliveryLease,
+    ack: delivery::DeliveryAcknowledgment,
+    prepared: String,
+}
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "action")]
+enum Request {
+    Create {
+        source: PathBuf,
+        reset: PathBuf,
+    },
+    Run {
+        args: Options,
+        info: FixtureInfo,
+        scenario: String,
+    },
+}
+
+fn child(request: Request, home: &Path) -> serde_json::Value {
+    let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+    command.args([
+        "--exact",
+        "history::storage_maintenance::snapshot::tests::unix::worker",
+        "--nocapture",
+    ]);
+    configure_isolation(&mut command, home).unwrap();
+    command.env(
+        "SNAPSHOT_FIXTURE_REQUEST",
+        serde_json::to_string(&request).unwrap(),
+    );
+    let output = command.output().unwrap();
+    assert!(
+        output.status.success(),
+        "synthetic snapshot worker failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = String::from_utf8(output.stdout).unwrap();
+    let result = text
+        .lines()
+        .find_map(|line| line.split_once("SNAPSHOT_RESULT:").map(|(_, s)| s))
+        .expect("synthetic result");
+    serde_json::from_str(result).unwrap()
+}
+
+fn configured_source(source: &Path, reset: &Path) -> FixtureInfo {
+    let history = source.join(HISTORY);
+    let queue = delivery::open_db(&history).unwrap();
+    let evidence =
+        Connection::open_with_flags(&history, OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+    for db in [&queue, &evidence] {
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+            .unwrap();
+    }
+    evidence.execute("INSERT INTO sessions(source,session_id,first_prompt,last_activity_ms) VALUES('codex','snapshot-session','Synthetic fixture',10)",[]).unwrap();
+    let account = crate::history::destination::account_id("org", Some("workspace"));
+    delivery::set_session_excluded(
+        &queue,
+        &delivery::SessionIdentity {
+            source: "codex".into(),
+            session_id: "excluded-synthetic".into(),
+        },
+        true,
+    )
+    .unwrap();
+    let job = delivery::create_job(
+        &queue,
+        &delivery::DeliveryJobConfig {
+            destination_id: "relayhistory".into(),
+            instance_id: "teams-probe".into(),
+            account_id: account.clone(),
+            mapping_version: "1".into(),
+            selection: delivery::ExportSelection {
+                all_sources: true,
+                kinds: vec!["session".into()],
+                ..Default::default()
+            },
+            limits: Default::default(),
+        },
+        100,
+    )
+    .unwrap();
+    delivery::prepare_batch(&queue, &job.job_id, 100).unwrap();
+    let claim = delivery::claim_batch(&queue, &job.job_id, "fixture-worker", 60_000, &|| 100)
+        .unwrap()
+        .expect("real prepared session fixture");
+    delivery::store_prepared_payload(
+        &queue,
+        &claim.lease,
+        "1",
+        "application/json",
+        r#"{"synthetic":true}"#,
+        &|| 100,
+    )
+    .unwrap();
+    let prepared: String = queue
+        .query_row(
+            "SELECT prepared FROM delivery_batches WHERE id=?",
+            [&claim.lease.batch_id],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let ack = delivery::DeliveryAcknowledgment {
+        batch_id: claim.batch.batch_id.clone(),
+        accepted_revision_ids: claim
+            .batch
+            .records
+            .iter()
+            .map(|r| r.revision_id.clone())
+            .collect(),
+        unsupported_revision_ids: vec![],
+        suppressed_revision_ids: vec![],
+        rejected_revision_ids: vec![],
+        isolation_frontier: vec![],
+        acceptance_level: delivery::AcceptanceLevel::Durable,
+    };
+    let config = Config {
+        version: 1,
+        site_url: "https://agentrelay.com".into(),
+        account_id: "account".into(),
+        account_email: None,
+        account_name: None,
+        account_avatar_url: None,
+        org_id: "org".into(),
+        workspace_id: "workspace".into(),
+        workspace_name: None,
+        history_url: "https://history.agentrelay.com".into(),
+        cloud_history_origin: None,
+        delivery_account: account,
+        job_id: job.job_id,
+        include_existing: true,
+        sharing_mode: Some(crate::contract::account::SharingMode::All),
+        acknowledge_uninspected_schedules: false,
+        sharing_unchosen: false,
+    };
+    crate::history::delivery_status::validate_config(config.clone()).unwrap();
+    fs::write(
+        source.join("config.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    fs::write(source.join("runtime.json"),br#"{"startup_id":"synthetic-run","pid":1,"ready":true,"version":"1.0.0","revision":"synthetic"}"#).unwrap();
+    for path in [
+        source.join("desktop.lock"),
+        source.join("collector.lock"),
+        reset.join("session-reset-intent.lock"),
+        reset.join("session-reset.lock"),
+    ] {
+        drop(private_file(&path).unwrap());
+    }
+    for db in [&queue, &evidence] {
+        db.execute_batch("CREATE TABLE snapshot_test_value(epoch INTEGER NOT NULL,payload BLOB);INSERT INTO snapshot_test_value VALUES(0,zeroblob(262144));").unwrap();
+    }
+    let scope = serde_json::json!({"version":config.version,"site_url":config.site_url,"account_id":config.account_id,
+        "workspace_id":config.workspace_id,"org_id":config.org_id,"history_url":config.history_url,
+        "delivery_account":config.delivery_account,"job_id":config.job_id});
+    FixtureInfo {
+        scope: digest(&serde_json::to_vec(&scope).unwrap()),
+        lease: claim.lease,
+        ack,
+        prepared,
+    }
+}
+
+struct Fixture {
+    root: tempfile::TempDir,
+    source: PathBuf,
+    reset: PathBuf,
+    info: FixtureInfo,
+}
+impl Fixture {
+    fn new() -> Self {
+        let target = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .join("target");
+        fs::create_dir_all(&target).unwrap();
+        absolute_without_links(&target).unwrap();
+        let root = tempfile::Builder::new()
+            .permissions(fs::Permissions::from_mode(0o700))
+            .tempdir_in(target)
+            .unwrap();
+        let reset = root.path().join("state");
+        create_private_dir(&reset).unwrap();
+        let probes = reset.join("probe");
+        create_private_dir(&probes).unwrap();
+        let source = probes.join("synthetic-install");
+        create_private_dir(&source).unwrap();
+        let info = serde_json::from_value(child(
+            Request::Create {
+                source: source.clone(),
+                reset: reset.clone(),
+            },
+            &source,
+        ))
+        .unwrap();
+        Self {
+            root,
+            source,
+            reset,
+            info,
+        }
+    }
+    fn args(&self) -> Options {
+        Options {
+            source_dir: self.source.clone(),
+            reset_root: self.reset.clone(),
+            output_dir: self.root.path().join("output"),
+            expected_scope_sha256: self.info.scope.clone(),
+            max_source_bytes: 64 * 1024 * 1024,
+            max_wal_bytes: 32 * 1024 * 1024,
+            min_free_bytes: 1024 * 1024,
+            max_steps: 1024,
+            max_duration_ms: 20_000,
+        }
+    }
+    fn run(&self, scenario: &str, mutate: impl FnOnce(&mut Options)) -> Result<Receipt> {
+        let mut args = self.args();
+        mutate(&mut args);
+        let home = admission::stage_path(&args).unwrap();
+        let info = serde_json::from_value(serde_json::to_value(&self.info).unwrap()).unwrap();
+        serde_json::from_value(child(
+            Request::Run {
+                args,
+                info,
+                scenario: scenario.into(),
+            },
+            &home,
+        ))
+        .unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        for output in [
+            self.root.path().join("output"),
+            self.root.path().join("output.incomplete"),
+        ] {
+            let pair = output.join("pair");
+            if pair.exists() {
+                let _ = fs::set_permissions(pair, fs::Permissions::from_mode(0o700));
+            }
+        }
+    }
+}
+
+fn writer(source: &Path) -> (Connection, Connection) {
+    let history =
+        Connection::open_with_flags(source.join(HISTORY), OpenFlags::SQLITE_OPEN_READ_WRITE)
+            .unwrap();
+    let queue =
+        Connection::open_with_flags(source.join(QUEUE), OpenFlags::SQLITE_OPEN_READ_WRITE).unwrap();
+    for db in [&history, &queue] {
+        db.busy_timeout(Duration::from_millis(100)).unwrap();
+        db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)
+            .unwrap();
+    }
+    (history, queue)
+}
+
+fn case(args: Options, info: FixtureInfo, scenario: &str) -> Result<Receipt> {
+    let (history, queue) = writer(&args.source_dir);
+    let source = args.source_dir.clone();
+    let output = args.output_dir.clone();
+    let work = admission::stage_path(&args)?;
+    let reset = args.reset_root.clone();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    let cancel = cancelled.clone();
+    let mut acted = false;
+    let mut acked = false;
+    let mut held_intent = None;
+    let mut reset_writer = None;
+    let mut held = Some((history, queue));
+    let mut hook = |stage| -> Result<()> {
+        if stage == Stage::BeforeSourceOpen
+            && matches!(scenario, "huge-history-phase" | "huge-queue-phase")
+            && !acted
+        {
+            acted = true;
+            let (db, prefix) = if scenario == "huge-history-phase" {
+                (&held.as_ref().unwrap().0, "done")
+            } else {
+                (&held.as_ref().unwrap().1, "ready")
+            };
+            db.execute(
+                "UPDATE _relay_delivery_sidecar SET phase=?1 || CAST(zeroblob(?2) AS TEXT)",
+                rusqlite::params![prefix, 2 * 1024 * 1024],
+            )
+            .unwrap();
+            return Ok(());
+        }
+        if scenario == "missing-primary" && stage == Stage::BeforeSourceOpen && !acted {
+            acted = true;
+            fs::remove_file(source.join(HISTORY)).unwrap();
+            return Ok(());
+        }
+        if scenario == "close-race" && stage == Stage::BeforeSourceOpen && !acted {
+            acted = true;
+            for db in [&held.as_ref().unwrap().0, &held.as_ref().unwrap().1] {
+                // Actually register the fixture owner as a WAL reader before
+                // its last close; merely opening a Connection is lazy.
+                let _: i64 = db
+                    .query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))
+                    .unwrap();
+                db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)
+                    .unwrap();
+            }
+            held.take();
+            // Simulate the current owner closing between admission and open.
+            // Auxiliary bookkeeping may reappear, but primary files cannot.
+            return Ok(());
+        }
+        if scenario == "cancel" && stage == Stage::Released {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        if scenario == "seal-error" && stage == Stage::BeforeSeal {
+            return Err(Refusal::SealFailed);
+        }
+        if scenario == "seal-collision" && stage == Stage::BeforeSeal {
+            let pair = work.join("pair");
+            fs::write(pair.join(SEAL), b"retain").unwrap();
+        }
+        if scenario == "timeout" && stage == Stage::Released {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        if scenario == "writes" && stage == Stage::Step && !acked {
+            acked = true;
+            let source = source.clone();
+            let lease = info.lease.clone();
+            let ack = info.ack.clone();
+            thread::spawn(move || {
+                let (_, queue) = writer(&source);
+                delivery::acknowledge(&queue, &lease, &ack, &|| 200).unwrap();
+                queue
+                    .execute("UPDATE snapshot_test_value SET epoch=1", [])
+                    .unwrap();
+            })
+            .join()
+            .unwrap();
+        }
+        if scenario == "publish-race" && stage == Stage::BeforeSeal {
+            create_private_dir(&output)?;
+            fs::write(output.join("retain"), b"existing-output").unwrap();
+        }
+        if stage != Stage::Released || acted {
+            return Ok(());
+        }
+        acted = true;
+        match scenario {
+            "writes" => {
+                let source = source.clone();
+                let lease = info.lease.clone();
+                thread::spawn(move || {
+                    let (history, queue) = writer(&source);
+                    delivery::renew_lease(&queue, &lease, 60_000, &|| 200).unwrap();
+
+                    history
+                        .execute("UPDATE snapshot_test_value SET epoch=1", [])
+                        .unwrap();
+                })
+                .join()
+                .unwrap();
+            }
+            "phase" => {
+                held.as_ref()
+                    .unwrap()
+                    .1
+                    .execute("UPDATE _relay_delivery_sidecar SET phase='copied'", [])
+                    .unwrap();
+            }
+            "lifecycle" => fs::write(
+                source.join("stop.json"),
+                br#"{"startup_id":"synthetic-run"}"#,
+            )
+            .unwrap(),
+            "identity" => {
+                fs::rename(source.join(HISTORY), source.join("replaced.db")).unwrap();
+            }
+            "reset-intent" => {
+                let path = reset.join("session-reset-intent.lock");
+                let lock = admission::existing_file(&path, true)?;
+                fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+                // Retain until the check; dropping would remove the request.
+                held_intent = Some(lock);
+            }
+            "reset-writer" => {
+                let root = reset.clone();
+                let (sender, receiver) = std::sync::mpsc::channel();
+                let writer = thread::spawn(move || {
+                    let _access = crate::history::history_access::writer(&root).unwrap();
+                    sender.send(()).unwrap();
+                });
+                let until = Instant::now() + Duration::from_secs(1);
+                while !crate::history::history_access::reset_requested_existing(&reset).unwrap() {
+                    assert!(Instant::now() < until, "reset must advertise intent");
+                    thread::yield_now();
+                }
+                assert!(
+                    matches!(
+                        receiver.try_recv(),
+                        Err(std::sync::mpsc::TryRecvError::Empty)
+                    ),
+                    "reset writer cannot enter while the source reader is retained"
+                );
+                reset_writer = Some((writer, receiver));
+            }
+            _ => {}
+        }
+        Ok(())
+    };
+    let result = run_with(args, &|| cancelled.load(Ordering::Relaxed), &mut hook);
+    drop(hook);
+    if let Some((writer, receiver)) = reset_writer {
+        receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        writer.join().unwrap();
+    }
+    result
+}
+
+#[test]
+fn worker() {
+    let Ok(text) = std::env::var("SNAPSHOT_FIXTURE_REQUEST") else {
+        return;
+    };
+    std::env::remove_var("SNAPSHOT_FIXTURE_REQUEST");
+    match serde_json::from_str::<Request>(&text).unwrap() {
+        Request::Create { source, reset } => println!(
+            "SNAPSHOT_RESULT:{}",
+            serde_json::to_string(&configured_source(&source, &reset)).unwrap()
+        ),
+        Request::Run {
+            args,
+            info,
+            scenario,
+        } => println!(
+            "SNAPSHOT_RESULT:{}",
+            serde_json::to_string(&case(args, info, &scenario)).unwrap()
+        ),
+    }
+}
+
+#[test]
+fn actual_pair_cut_retains_prepared_bytes_while_real_ack_and_renewal_progress() {
+    let fixture = Fixture::new();
+    let result = fixture.run("writes", |_| {}).unwrap();
+    assert_eq!(result.phase, "complete");
+    assert_eq!(result.qualification, "unqualified_offline_copy");
+    assert_eq!(result.scope_sha256, fixture.info.scope);
+    assert_eq!(
+        result.witness.as_ref().unwrap().format,
+        crate::storage_format::UPLOAD_QUEUE_FORMAT
+    );
+    let disk: Receipt = serde_json::from_slice(
+        &fs::read(fixture.args().output_dir.join("snapshot-receipt.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        disk.phase, "prepared",
+        "disk presence cannot independently assert command success"
+    );
+    assert_eq!(disk.witness, result.witness);
+    let pair = fixture.args().output_dir.join("pair");
+    let source =
+        Connection::open_with_flags(fixture.source.join(QUEUE), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let copy =
+        Connection::open_with_flags(pair.join(QUEUE), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    let state = |db: &Connection| {
+        db.query_row(
+            "SELECT state,prepared FROM delivery_batches WHERE id=?",
+            [&fixture.info.lease.batch_id],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(state(&copy).0, "leased");
+    assert!(delivery::is_explicitly_excluded(
+        &copy,
+        &delivery::SessionIdentity {
+            source: "codex".into(),
+            session_id: "excluded-synthetic".into()
+        }
+    )
+    .unwrap());
+    assert_eq!(state(&source).0, "acknowledged");
+    assert_eq!(
+        state(&source).1,
+        None,
+        "normal ACK clears its live prepared bytes"
+    );
+    assert_eq!(
+        state(&copy).1.as_deref(),
+        Some(fixture.info.prepared.as_str()),
+        "snapshot retains exact pre-ACK bytes"
+    );
+    for name in [HISTORY, QUEUE] {
+        let copied =
+            Connection::open_with_flags(pair.join(name), OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        assert_eq!(
+            copied
+                .query_row("SELECT epoch FROM snapshot_test_value", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+    // The resulting strict pair is admitted by the unchanged copy-only reader.
+    let options = CopyArgs {
+        snapshot_dir: pair,
+        work_dir: fixture.root.path().join("verify-copy"),
+        expected_seal_sha256: result.seal_sha256.unwrap(),
+        max_total_bytes: 64 * 1024 * 1024,
+    };
+    assert!(validate(&options).is_ok());
+}
+
+#[test]
+fn all_aborts_remain_incomplete_and_release_existing_source_guards() {
+    for (scenario, expected) in [
+        ("cancel", Refusal::Cancelled),
+        ("seal-error", Refusal::SealFailed),
+        ("seal-collision", Refusal::SealFailed),
+        ("phase", Refusal::WitnessMismatch),
+        ("lifecycle", Refusal::SourcePending),
+        ("identity", Refusal::MetadataFailed),
+        ("reset-intent", Refusal::Cancelled),
+        ("reset-writer", Refusal::Cancelled),
+    ] {
+        let fixture = Fixture::new();
+        assert_eq!(
+            fixture.run(scenario, |_| {}).unwrap_err(),
+            expected,
+            "{scenario}"
+        );
+        assert!(!fixture.args().output_dir.exists());
+        let lock = admission::existing_file(&fixture.source.join("desktop.lock"), true).unwrap();
+        fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+    }
+}
+
+#[test]
+fn budgets_refuse_without_success_or_missing_primary_creation() {
+    for (scenario, expected) in [
+        ("steps", Refusal::StepBudget),
+        ("space", Refusal::SpaceBudget),
+        ("wal", Refusal::WalBudget),
+        ("bytes", Refusal::ByteLimit),
+        ("timeout", Refusal::TimeBudget),
+    ] {
+        let fixture = Fixture::new();
+        let result = fixture.run(scenario, |args| match scenario {
+            "steps" => args.max_steps = 1,
+            "space" => args.min_free_bytes = u64::MAX,
+            "wal" => args.max_wal_bytes = 1,
+            "bytes" => args.max_source_bytes = 1,
+            "timeout" => args.max_duration_ms = 20,
+            _ => {}
+        });
+        assert_eq!(result.unwrap_err(), expected, "{scenario}");
+        assert!(!fixture.args().output_dir.exists());
+    }
+}
+
+#[test]
+fn missing_existing_paths_and_wrong_scope_are_nonmutating() {
+    let fixture = Fixture::new();
+    let mut args = fixture.args();
+    args.expected_scope_sha256 = "a".repeat(64);
+    assert!(matches!(Input::admit(&args), Err(Refusal::ScopeMismatch)));
+    let missing = fixture.source.join("desktop.lock");
+    fs::remove_file(&missing).unwrap();
+    assert!(Input::admit(&fixture.args()).is_err());
+    assert!(!missing.exists());
+    assert!(!fixture.args().output_dir.exists());
+}
+
+#[test]
+fn existing_control_reset_and_migration_locks_refuse_without_output() {
+    for (root, name) in [
+        ("source", "desktop.lock"),
+        ("source", "delivery-queue.migration-lock"),
+        ("reset", "session-reset.lock"),
+    ] {
+        let fixture = Fixture::new();
+        let path = if root == "source" {
+            &fixture.source
+        } else {
+            &fixture.reset
+        }
+        .join(name);
+        let lock = admission::existing_file(&path, true).unwrap();
+        fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+        assert_eq!(
+            fixture.run("plain", |_| {}).unwrap_err(),
+            Refusal::LockBusy,
+            "{name}"
+        );
+        assert!(!fixture.root.path().join("output.incomplete").exists());
+    }
+}
+
+#[test]
+fn oversized_phase_with_valid_prefix_refuses_and_releases_every_source_fence() {
+    for scenario in ["huge-history-phase", "huge-queue-phase"] {
+        let fixture = Fixture::new();
+        assert_eq!(
+            fixture.run(scenario, |_| {}).unwrap_err(),
+            Refusal::WitnessMismatch
+        );
+        assert!(!fixture.args().output_dir.exists());
+        let (history, queue) = writer(&fixture.source);
+        let corrupted = if scenario == "huge-history-phase" {
+            &history
+        } else {
+            &queue
+        };
+        let phase_bytes: u64 = corrupted
+            .query_row(
+                "SELECT length(CAST(phase AS BLOB)) FROM _relay_delivery_sidecar WHERE singleton=1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(
+            phase_bytes > 2 * 1024 * 1024,
+            "fixture must contain the actual oversized value"
+        );
+        // Both write fences were held before witness reads. Neither may leak
+        // when malformed phase data refuses, nor may the lifetime guards leak.
+        history.execute_batch("BEGIN IMMEDIATE").unwrap();
+        queue.execute_batch("BEGIN IMMEDIATE;ROLLBACK").unwrap();
+        history.execute_batch("ROLLBACK").unwrap();
+        for path in [
+            fixture.source.join("desktop.lock"),
+            fixture.source.join("delivery-queue.migration-lock"),
+            fixture.reset.join("session-reset.lock"),
+            fixture.reset.join("session-reset-intent.lock"),
+        ] {
+            let lock = admission::existing_file(&path, true).unwrap();
+            fs2::FileExt::try_lock_exclusive(&lock).unwrap();
+        }
+    }
+}
+
+#[test]
+fn failed_queue_fence_releases_history_fence_without_touching_queue_transaction() {
+    let fixture = Fixture::new();
+    let (history, queue) = writer(&fixture.source);
+    queue.execute_batch("BEGIN IMMEDIATE").unwrap();
+    assert_eq!(fixture.run("plain", |_| {}).unwrap_err(), Refusal::LockBusy);
+    assert!(
+        !queue.is_autocommit(),
+        "other owner's transaction is untouched"
+    );
+    history.execute_batch("BEGIN IMMEDIATE;ROLLBACK").unwrap();
+    queue.execute_batch("ROLLBACK").unwrap();
+    assert!(!fixture.args().output_dir.exists());
+}
+
+#[test]
+fn owner_close_race_aborts_without_recreating_primary_and_missing_primary_is_not_created() {
+    let fixture = Fixture::new();
+    let identities =
+        [HISTORY, QUEUE].map(|name| admission::identity(&fixture.source.join(name)).unwrap());
+    let closed = fixture.run("close-race", |_| {});
+    assert!(
+        matches!(
+            &closed,
+            Err(Refusal::SourceChanged | Refusal::MetadataFailed | Refusal::SourceOpenFailed)
+        ),
+        "owner close must refuse on observed auxiliary drift: {closed:?}"
+    );
+    for (name, identity) in [HISTORY, QUEUE].into_iter().zip(identities) {
+        assert_eq!(
+            admission::identity(&fixture.source.join(name)).unwrap(),
+            identity
+        );
+    }
+    let (_, queue) = writer(&fixture.source);
+    let (state, prepared): (String, String) = queue
+        .query_row(
+            "SELECT state,prepared FROM delivery_batches WHERE id=?",
+            [&fixture.info.lease.batch_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(state, "leased");
+    assert_eq!(prepared, fixture.info.prepared);
+    assert!(!fixture.args().output_dir.exists());
+
+    let missing = Fixture::new();
+    assert_eq!(
+        missing.run("missing-primary", |_| {}).unwrap_err(),
+        Refusal::SourceOpenFailed
+    );
+    assert!(
+        !missing.source.join(HISTORY).exists(),
+        "RW without CREATE cannot recreate the primary"
+    );
+}
+
+#[test]
+fn publication_collision_preserves_existing_output_and_failed_work_cannot_be_reused() {
+    let fixture = Fixture::new();
+    assert_eq!(
+        fixture.run("publish-race", |_| {}).unwrap_err(),
+        Refusal::WorkExists
+    );
+    assert_eq!(
+        fs::read(fixture.args().output_dir.join("retain")).unwrap(),
+        b"existing-output"
+    );
+    assert!(!fixture.args().output_dir.join("pair").exists());
+    assert_eq!(
+        fixture.run("plain", |_| {}).unwrap_err(),
+        Refusal::WorkExists
+    );
+}
+
+#[test]
+fn producer_source_handles_do_not_checkpoint_or_delete_admitted_auxiliaries_on_close() {
+    let fixture = Fixture::new();
+    let before: Vec<_> = [HISTORY, QUEUE]
+        .into_iter()
+        .flat_map(|name| {
+            [
+                name.to_string(),
+                format!("{name}-wal"),
+                format!("{name}-shm"),
+            ]
+        })
+        .map(|name| {
+            let path = fixture.source.join(name);
+            let metadata = fs::metadata(&path).unwrap();
+            (
+                path.clone(),
+                admission::identity(&path).unwrap(),
+                metadata.len(),
+                metadata.modified().unwrap(),
+            )
+        })
+        .collect();
+    fixture.run("plain", |_| {}).unwrap();
+    for (path, identity, length, modified) in before {
+        assert_eq!(admission::identity(&path).unwrap(), identity);
+        let metadata = fs::metadata(&path).unwrap();
+        assert_eq!(metadata.len(), length);
+        // SHM is ordinary SQLite lock/read-mark bookkeeping; primary + WAL
+        // contents are not checkpointed or truncated by producer close.
+        if path.extension().and_then(|s| s.to_str()) != Some("db-shm") {
+            assert_eq!(metadata.modified().unwrap(), modified);
+        }
+    }
+}
+
+#[test]
+fn auxiliary_aliases_and_source_aliases_refuse_before_any_output() {
+    use std::os::unix::fs::symlink;
+    let fixture = Fixture::new();
+    let link = fixture.source.join("history.db-wal");
+    fs::rename(&link, fixture.source.join("saved-wal")).unwrap();
+    symlink("saved-wal", &link).unwrap();
+    assert!(matches!(
+        Input::admit(&fixture.args()),
+        Err(Refusal::UnsafeSource)
+    ));
+    assert!(!fixture.root.path().join("output.incomplete").exists());
+
+    let fixture = Fixture::new();
+    fs::hard_link(
+        fixture.source.join(HISTORY),
+        fixture.root.path().join("alias"),
+    )
+    .unwrap();
+    assert!(matches!(
+        Input::admit(&fixture.args()),
+        Err(Refusal::UnsafeSource)
+    ));
+}

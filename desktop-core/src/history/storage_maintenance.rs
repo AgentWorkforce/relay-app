@@ -1,7 +1,7 @@
 //! Offline-copy qualification only. No install discovery, capture or transport.
 //!
-//! The seal binds bytes, not the consistency or provenance of a live snapshot.
-//! This command intentionally cannot create a seal or restore an installation.
+//! Seals bind bytes, not restore or upload authority. Snapshot production is
+//! conservative maintenance, not a forensic zero-write or activation command.
 
 use clap::{Args, Parser, Subcommand};
 use serde::{Deserialize, Serialize};
@@ -15,11 +15,13 @@ const HISTORY: &str = "history.db";
 const QUEUE: &str = "delivery-queue.db";
 const STATE: &str = "offline-qa.json";
 const MAX_SEAL: u64 = 16 * 1024;
+mod snapshot;
+mod transport;
 
 #[derive(Parser)]
 #[command(
     name = "storage",
-    about = "Inspect or migrate sealed offline copies only"
+    about = "Produce explicit maintenance copies, or inspect/migrate sealed offline copies"
 )]
 struct Command {
     #[arg(long, global = true, hide = true)]
@@ -34,6 +36,8 @@ enum Operation {
     InspectCopy(CopyArgs),
     /// Run the collector's schema owner-open on a disposable copy only.
     MigrateCopy(CopyArgs),
+    /// Conservative maintenance snapshot from an explicitly scoped existing pair.
+    SnapshotCopy(snapshot::Options),
 }
 
 #[derive(Debug, Args, Deserialize, Serialize)]
@@ -85,6 +89,20 @@ enum Refusal {
     SourceChanged,
     ReceiptFailed,
     IsolationRequired,
+    LockBusy,
+    MetadataFailed,
+    ScopeMismatch,
+    SourcePending,
+    WitnessMismatch,
+    SourceOpenFailed,
+    LifecycleChanged,
+    StepBudget,
+    TimeBudget,
+    WalBudget,
+    SpaceBudget,
+    Cancelled,
+    SealFailed,
+    PublicationUncertain,
 }
 type Result<T> = std::result::Result<T, Refusal>;
 
@@ -117,6 +135,23 @@ struct Receipt {
     refusal: Option<Refusal>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(untagged)]
+enum Output {
+    Copy(Receipt),
+    Snapshot(snapshot::Receipt),
+}
+
+fn execute_output(operation: Operation) -> Result<Output> {
+    match operation {
+        Operation::SnapshotCopy(args) => {
+            let signals = transport::Signals::new()?;
+            snapshot::run(args, &|| signals.cancelled()).map(Output::Snapshot)
+        }
+        copy => execute(copy).map(Output::Copy),
+    }
+}
+
 /// Called before the normal CLI's profile/account/plugin startup. Errors are
 /// codes only: SQLite errors and user arguments can contain private contents.
 pub fn dispatch(arguments: &[String]) -> Option<i32> {
@@ -135,7 +170,7 @@ pub fn dispatch(arguments: &[String]) -> Option<i32> {
         }
     };
     let result = if command.offline_isolated {
-        execute(command.operation)
+        execute_output(command.operation)
     } else {
         isolated(arguments, command.operation)
     };
@@ -160,9 +195,13 @@ pub fn dispatch(arguments: &[String]) -> Option<i32> {
     }
 }
 
-fn operation_args(operation: &Operation) -> &CopyArgs {
+fn operation_work(operation: &Operation) -> Result<PathBuf> {
     match operation {
-        Operation::InspectCopy(args) | Operation::MigrateCopy(args) => args,
+        Operation::InspectCopy(args) | Operation::MigrateCopy(args) => {
+            validate_work_path(args)?;
+            Ok(args.work_dir.clone())
+        }
+        Operation::SnapshotCopy(args) => snapshot::working_path(args),
     }
 }
 
@@ -213,15 +252,18 @@ fn configure_isolation(command: &mut std::process::Command, work: &Path) -> Resu
     Ok(())
 }
 
-fn isolated(arguments: &[String], operation: Operation) -> Result<Receipt> {
+fn isolated(arguments: &[String], operation: Operation) -> Result<Output> {
     platform_supported()?;
-    let args = operation_args(&operation);
-    validate_work_path(args)?;
+    let work = operation_work(&operation)?;
     let executable = std::env::current_exe().map_err(|_| Refusal::IsolationRequired)?;
     let mut command = std::process::Command::new(executable);
     command.args(arguments).arg("--offline-isolated");
-    configure_isolation(&mut command, &args.work_dir)?;
-    let output = command.output().map_err(|_| Refusal::IsolationRequired)?;
+    configure_isolation(&mut command, &work)?;
+    let output = if matches!(operation, Operation::SnapshotCopy(_)) {
+        transport::wait(command)?
+    } else {
+        command.output().map_err(|_| Refusal::IsolationRequired)?
+    };
     // Do not forward unexpected SDK output, errors or raw private paths.
     if output.status.success() {
         serde_json::from_slice(&output.stdout).map_err(|_| Refusal::ReceiptFailed)
@@ -243,12 +285,22 @@ fn execute(operation: Operation) -> Result<Receipt> {
     let (args, migrate) = match operation {
         Operation::InspectCopy(args) => (args, false),
         Operation::MigrateCopy(args) => (args, true),
+        Operation::SnapshotCopy(_) => return Err(Refusal::InvalidArguments),
     };
+    ensure_isolated(&args.work_dir)?;
+    execute_copy(args, migrate)
+}
+
+fn ensure_isolated(work: &Path) -> Result<()> {
     if std::env::vars_os().collect::<std::collections::BTreeMap<_, _>>()
-        != isolation_environment(&args.work_dir)
+        != isolation_environment(work)
     {
         return Err(Refusal::IsolationRequired);
     }
+    Ok(())
+}
+
+fn execute_copy(args: CopyArgs, migrate: bool) -> Result<Receipt> {
     let seal = validate(&args)?;
     validate_work_path(&args)?;
     create_private_dir(&args.work_dir)?;

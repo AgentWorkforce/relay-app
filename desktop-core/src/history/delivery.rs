@@ -39,7 +39,7 @@ mod consent;
 mod database;
 use consent::Consent;
 mod exclusions;
-mod sidecar;
+pub(crate) mod sidecar;
 pub use counters::reconcile as reconcile_status_counters;
 pub(crate) use database::DatabaseIdentity;
 #[cfg(test)]

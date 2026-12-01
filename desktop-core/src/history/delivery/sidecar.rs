@@ -72,12 +72,78 @@ fn state(conn: &Connection) -> Result<Option<(String, Manifest)>> {
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
-    let manifest: Manifest = serde_json::from_str(&json)?;
+    let manifest = decode_manifest(json.as_bytes())?;
+    Ok(Some((phase, manifest)))
+}
+
+fn decode_manifest(bytes: &[u8]) -> Result<Manifest> {
+    let manifest: Manifest = serde_json::from_slice(bytes)?;
     ensure!(
         manifest.version == crate::storage_format::UPLOAD_QUEUE_FORMAT,
         "unsupported upload queue migration version"
     );
-    Ok(Some((phase, manifest)))
+    Ok(manifest)
+}
+
+fn bounded_snapshot_state(conn: &Connection) -> Result<(&'static str, Manifest)> {
+    const LIMIT: usize = 1024 * 1024;
+    ensure!(exists(conn, "main", STATE)?, UpgradePending);
+    // Longest accepted phase is five bytes. Read one extra byte so a valid
+    // prefix followed by arbitrarily large corrupt content cannot truncate
+    // into acceptance or allocate that content in Rust under both fences.
+    let (phase, bytes): (Vec<u8>, Vec<u8>) = conn.query_row(
+        &format!("SELECT substr(CAST(phase AS BLOB),1,?),substr(CAST(manifest AS BLOB),1,?) FROM {STATE} WHERE singleton=1"),
+        [6, LIMIT + 1],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    let phase = match phase.as_slice() {
+        b"done" => "done",
+        b"ready" => "ready",
+        _ => anyhow::bail!("unsupported snapshot phase"),
+    };
+    ensure!(
+        bytes.len() <= LIMIT,
+        "snapshot witness exceeds metadata limit"
+    );
+    Ok((phase, decode_manifest(&bytes)?))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub(crate) struct SnapshotWitness {
+    pub format: u32,
+    pub manifest_sha256: String,
+}
+
+/// Read the actual owner witness on BOTH caller-pinned read transactions.
+/// No fresh connection, attach, initialization, repair or phase transition.
+pub(crate) fn snapshot_witness(
+    history: &Connection,
+    queue: &Connection,
+    job_id: &str,
+    account_id: &str,
+) -> Result<SnapshotWitness> {
+    ensure!(
+        !history.is_autocommit() && !queue.is_autocommit(),
+        "snapshot reads must be pinned"
+    );
+    let (source_phase, source) = bounded_snapshot_state(history)?;
+    let (queue_phase, destination) = bounded_snapshot_state(queue)?;
+    ensure!(
+        source_phase == "done" && queue_phase == "ready" && source == destination,
+        "upload pair snapshot witness disagrees"
+    );
+    let scoped: bool = queue.query_row(
+        "SELECT EXISTS(SELECT 1 FROM delivery_jobs WHERE id=? AND account_id=? AND state<>'cancelled')",
+        params![job_id,account_id], |row|row.get(0))?;
+    ensure!(scoped, "snapshot job scope disagrees");
+    Ok(SnapshotWitness {
+        format: source.version,
+        manifest_sha256: format!("{:x}", Sha256::digest(serde_json::to_vec(&source)?)),
+    })
+}
+
+pub(crate) fn snapshot_migration_lock(history: &Path) -> Result<std::fs::File> {
+    migration::existing_migration_lock(&path(history))
 }
 
 #[cfg(test)]
