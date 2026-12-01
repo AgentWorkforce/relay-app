@@ -576,7 +576,15 @@ impl App {
         super::zoom::size(panel, 360, -1);
         form.append(panel);
         widgets::pad(&form, 40, None, None);
-        surface.append(&form);
+        // The column scrolls when it is taller than the window, as the
+        // Mac's sign-in column does: the sharing disclosure above the
+        // sign-in buttons never pushes them out of reach.
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_propagate_natural_height(false);
+        scroller.set_vexpand(true);
+        scroller.set_child(Some(&form));
+        surface.append(&scroller);
         // A core for another site than production says so, and which: the
         // core's site once it reported one, else this build's own
         // (AppModel.developmentBadge on macOS decides the same way).
@@ -723,6 +731,11 @@ impl App {
             (account, error, state.starting_sign_in)
         });
         let panel = vbox(28, &[]);
+        // Signing in chooses to share only the sessions picked later: said
+        // before any button that makes that choice, as the Mac does.
+        panel.append(&super::sharing_disclosure::disclosure(
+            &crate::models::sign_in_disclosure_policy(),
+        ));
         panel.append(&self.sign_in_choices(starting));
         let works = vbox(0, &["signin-works-with"]);
         super::zoom::margins(&works, 12, 0, 0, 0);
