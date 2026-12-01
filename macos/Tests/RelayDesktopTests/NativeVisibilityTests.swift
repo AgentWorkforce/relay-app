@@ -79,6 +79,8 @@ import XCTest
         let model = AppModel(client: client, service: FakeService(status: .enabled), bundledCoreVersion: nil,
                              manageSystemServices: false, defaults: defaults)
         defer { model.shutdown() }
+        // Enable messaging through the Sessions table's rendered row.
+        model.showLocalSessions()
         let id = UUID().uuidString.lowercased()
         let title = kind == "codex" ? "Fresh Codex Orchard" : "Fresh Claude Orchard"
         let projectedRows = Locked<Int?>(nil)
