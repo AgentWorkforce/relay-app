@@ -58,6 +58,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **A hidden chat whose registration is learned late is still taken off the relay.** On macOS, Linux and Windows, when Agent Relay learned that a chat was on the relay only while it was stopping the chat's uploads, it counted the hide as done and left the chat on the relay until a later read of the sessions, and a Cursor chat hidden before 2026.11.16 showed again still on the relay. A hide now counts as done only when no listed session of the chat is on the relay, including a stopped session behind the same chat's open window, which hiding used to leave registered. Such a Cursor chat stays hidden until Agent Relay has read which chats are on the relay, and a failed read is tried again.
 
+- **macOS: sign-in and Settings explain sharing before you choose.** The sign-in screen and Settings › Session sharing now show what Agent Relay reads from interactive CLI sessions, the upload policy in effect (and whether your organization sets it), what Antigravity conversations include, that your Upload session choices are kept when the policy changes, and how Hide session differs from Delete from Cloud. `agent-relay-probe setup` and a first command-line install show it before asking for an upload policy.
+
+- **Linux and Windows: sign-in and Settings explain sharing before you choose.** The sign-in screen and Settings › Session sharing show the same explanation as macOS, and the sign-in column scrolls when the window is short. `agent-relay-probe setup` and a first command-line install show it before asking for an upload policy.
+
 ## v2026.11.23
 
 - **Signing in can finish when a background history helper keeps an output pipe open.** On macOS, Linux and Windows, Agent Relay closes the completed install helper's event reader after a bounded drain, so local-session preparation can finish or report its actual error instead of waiting indefinitely. Final setup events remain ordered, and cancelling sign-in still reports cancellation.

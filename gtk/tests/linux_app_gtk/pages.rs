@@ -5075,6 +5075,14 @@ fn an_upload_policy_the_organization_sets_replaces_the_rows(runtime: &tokio::run
     assert!(labels.contains(&"Upload policy".to_string()));
     assert!(labels.contains(&SharingMode::All.title().to_string()));
     assert!(labels.contains(&SharingMode::All.explanation().to_string()));
+    // The disclosure names the organization's policy, not the person's.
+    assert!(labels.contains(&agent_relay_app::models::sharing_disclosure_copy::TITLE.to_string()));
+    assert!(
+        labels.contains(&agent_relay_app::models::settings_disclosure_policy(
+            Some(SharingMode::All),
+            SharingMode::All
+        ))
+    );
     // The other modes are not offered: the rows are removed, not locked.
     assert!(!labels.contains(&SharingMode::Selected.title().to_string()));
     let (mut rows, mut enforced_rows) = (0, 0);
@@ -5114,6 +5122,23 @@ fn uploads_waiting_for_the_organization_policy_lock_the_rows(runtime: &tokio::ru
     );
     assert_eq!(rows.len(), 3);
     assert!(rows.iter().all(|sensitive| !sensitive));
+    // The disclosure comes before the rows and names the person's policy.
+    let labels = case.settings_labels();
+    let disclosure = labels
+        .iter()
+        .position(|label| label == agent_relay_app::models::sharing_disclosure_copy::TITLE)
+        .expect("the sharing disclosure");
+    let first_row = labels
+        .iter()
+        .position(|label| label == SharingMode::Selected.title())
+        .expect("the first upload policy row");
+    assert!(disclosure < first_row, "the disclosure follows the rows");
+    for (title, detail) in agent_relay_app::models::sharing_disclosure_copy::points(
+        &agent_relay_app::models::settings_disclosure_policy(None, SharingMode::Selected),
+    ) {
+        assert!(labels.contains(&title.to_string()), "{title} is missing");
+        assert!(labels.contains(&detail), "{title}'s detail is missing");
+    }
 }
 
 fn claude_delivery_refusal_survives_reconciliation_until_explicit_refresh(

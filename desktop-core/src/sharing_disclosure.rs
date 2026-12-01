@@ -1,0 +1,129 @@
+//! What a person is told before choosing what to share: in sign-in, in
+//! Settings › Session sharing, and before the interactive command line asks
+//! for an upload policy. GTK and the command line read it from here; the
+//! Mac's `SharingDisclosureCopy` says the same word for word (GTK's
+//! `sharing_disclosure` tests read that file).
+
+/// The heading over the points.
+pub const TITLE: &str = "Before you choose what to share";
+
+pub const CLI_SESSIONS_TITLE: &str = "Interactive CLI sessions";
+pub const CLI_SESSIONS_DETAIL: &str = "Agent Relay reads the sessions you run in coding CLIs on this computer, such as Claude Code and Codex, from their local transcripts: your prompts, the agent's replies and its tool activity. Sharing a session uploads that content to your workspace.";
+
+pub const POLICY_TITLE: &str = "Your upload policy";
+/// After the policy line in sign-in, which always starts with "Only
+/// sessions I choose".
+pub const SIGN_IN_POLICY_NOTE: &str = "Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another.";
+/// After the policy line, always.
+pub const RELAY_ALWAYS_SHARED: &str = "Sessions you put on the relay are always shared.";
+
+pub const ANTIGRAVITY_TITLE: &str = "Antigravity";
+pub const ANTIGRAVITY_DETAIL: &str = "Antigravity conversations include your requests, Antigravity's replies and the step records it saves with them, such as tool calls and reasoning, along with conversation titles and the subagent conversations it started.";
+
+pub const SELECTIONS_TITLE: &str = "Your choices are kept";
+pub const SELECTIONS_DETAIL: &str = "Sessions you turned Upload session on or off for keep that choice when the upload policy changes. Changing the policy never deletes anything already uploaded.";
+
+pub const HIDE_DELETE_TITLE: &str = "Hide session or Delete from Cloud";
+pub const HIDE_DELETE_DETAIL: &str = "Hide session stops sharing a session and keeps any copy already in Cloud; unhiding it does not share it again. Delete from Cloud removes its cloud copies and stops future uploads; your local history stays on this computer.";
+
+/// The policy line: the policy in effect, by its title, and whether the
+/// organization sets it.
+pub fn policy_line(title: &str, managed: bool) -> String {
+    if managed {
+        format!(
+            "Your upload policy is “{title}”. {}",
+            crate::history::operator_policy::MANAGED
+        )
+    } else {
+        format!("Your upload policy is “{title}”.")
+    }
+}
+
+/// The points, in order, as (title, detail), with `policy` as the upload
+/// policy's detail.
+pub fn points(policy: &str) -> [(&'static str, String); 5] {
+    [
+        (CLI_SESSIONS_TITLE, CLI_SESSIONS_DETAIL.to_owned()),
+        (POLICY_TITLE, policy.to_owned()),
+        (ANTIGRAVITY_TITLE, ANTIGRAVITY_DETAIL.to_owned()),
+        (SELECTIONS_TITLE, SELECTIONS_DETAIL.to_owned()),
+        (HIDE_DELETE_TITLE, HIDE_DELETE_DETAIL.to_owned()),
+    ]
+}
+
+/// The upload policy's detail in Settings: the policy in effect, then that
+/// relay sessions are always shared.
+pub fn settings_policy(title: &str, managed: bool) -> String {
+    format!("{} {RELAY_ALWAYS_SHARED}", policy_line(title, managed))
+}
+
+/// The upload policy's detail in sign-in, which always shares only chosen
+/// sessions.
+pub fn sign_in_policy(selected_title: &str) -> String {
+    format!(
+        "{} {SIGN_IN_POLICY_NOTE} {RELAY_ALWAYS_SHARED}",
+        policy_line(selected_title, false)
+    )
+}
+
+/// The disclosure as plain text for a terminal: the heading, then one
+/// `- Title: detail` line per point.
+pub fn terminal_text(policy: &str) -> String {
+    let mut text = format!("{TITLE}:");
+    for (title, detail) in points(policy) {
+        text.push_str(&format!("\n  - {title}: {detail}"));
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_point_is_covered_in_order() {
+        let points = points("POLICY");
+        let titles: Vec<_> = points.iter().map(|(title, _)| *title).collect();
+        assert_eq!(
+            titles,
+            [
+                "Interactive CLI sessions",
+                "Your upload policy",
+                "Antigravity",
+                "Your choices are kept",
+                "Hide session or Delete from Cloud",
+            ]
+        );
+        assert_eq!(points[1].1, "POLICY");
+        assert!(points[4].1.contains("Hide session") && points[4].1.contains("Delete from Cloud"));
+    }
+
+    #[test]
+    fn the_policy_line_names_the_effective_policy_and_who_sets_it() {
+        assert_eq!(
+            settings_policy("Automatically upload new sessions", false),
+            "Your upload policy is “Automatically upload new sessions”. Sessions you put on the relay are always shared."
+        );
+        assert_eq!(
+            settings_policy("Only sessions I choose", true),
+            "Your upload policy is “Only sessions I choose”. Managed by your organization. Sessions you put on the relay are always shared."
+        );
+        assert_eq!(
+            sign_in_policy("Only sessions I choose"),
+            "Your upload policy is “Only sessions I choose”. Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another. Sessions you put on the relay are always shared."
+        );
+    }
+
+    #[test]
+    fn the_terminal_text_lists_every_point_under_the_heading() {
+        let text = terminal_text("Your upload policy is “all”.");
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines[0], "Before you choose what to share:");
+        assert_eq!(lines.len(), 6);
+        assert_eq!(
+            lines[2],
+            "  - Your upload policy: Your upload policy is “all”."
+        );
+        assert!(lines[3].starts_with("  - Antigravity: Antigravity conversations"));
+    }
+}

@@ -40,6 +40,17 @@ impl Sharing {
             _ => None,
         }
     }
+    /// The policy's title, as Settings words it.
+    fn title(self) -> &'static str {
+        use crate::history::session_model::SharingModeText;
+        use crate::contract::account::SharingMode;
+        match self {
+            Self::Selected => SharingMode::Selected,
+            Self::New => SharingMode::New,
+            Self::All => SharingMode::All,
+        }
+        .title()
+    }
 }
 
 #[derive(Debug, Parser)]

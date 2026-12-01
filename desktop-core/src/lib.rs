@@ -44,5 +44,6 @@ pub mod telemetry;
 pub mod session_locations;
 pub mod site_build;
 pub mod service_callers;
+pub mod sharing_disclosure;
 #[cfg(test)]
 mod workspace_recovery_tests;
