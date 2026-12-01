@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **A failed message send keeps its draft with the account that started it.** On macOS, if you switch accounts while a send is pending and it fails, the original account can recover its text when you return. The other account's message stays separate, and Agent Relay does not resend automatically.
+
 - **Sign-in prompts stay visible after Cloud refuses a renewed session.** On macOS, Linux and Windows, a late response to a request sent before the refusal no longer clears the prompt to sign in again.
 
 - **A late message send no longer restores the previous account's status.** On macOS, Linux and Windows, switching accounts while a send is in flight leaves the new account's recipient and delivery notes alone, even when the reply arrives for the same recipient name.

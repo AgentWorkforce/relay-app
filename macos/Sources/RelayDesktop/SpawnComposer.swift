@@ -8,28 +8,24 @@ struct SpawnComposer: View {
     var relay: RelayModel
     let name: String
     let address: String
-    @State private var text = ""
-    @State private var error: String?
-    @State private var sending = false
+    @State private var draft = ComposerDraftFlow()
     @FocusState private var focused: Bool
     private var accountScope: RelayModel.SendAccountScope? { relay.sendAccountScope }
-
-    private var canSend: Bool { !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             // One rounded shell holds the growing input and Send at its far
             // right, with a single focus ring around the whole shell.
             HStack(alignment: .bottom, spacing: 8) {
-                TextField(SpawnHandover.composerPlaceholder(name), text: $text, axis: .vertical)
+                TextField(SpawnHandover.composerPlaceholder(name), text: $draft.text, axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(1...8)
                     .focused($focused)
                     .zoomPadding(.vertical, 5)
                     .accessibilityLabel(SpawnHandover.composerPlaceholder(name))
                     .onSubmit(send)
-                Button(sending ? "Sending…" : SpawnHandover.send, action: send)
+                Button(draft.sending ? "Sending…" : SpawnHandover.send, action: send)
                     .buttonStyle(AgentRelayPrimaryButtonStyle())
-                    .disabled(!canSend)
+                    .disabled(!draft.canSend)
             }
             .zoomPadding(.leading, 14).zoomPadding(.trailing, 6).zoomPadding(.vertical, 6)
             .background(CloudTheme.card, in: AgentRelayButtonShape(radius: 20))
@@ -43,20 +39,17 @@ struct SpawnComposer: View {
         .frame(maxWidth: .infinity)
         .onAppear {
             relay.openComposer(address)
-            recoverDraft()
+            draft.recover(at: address, relay: relay)
         }
         .onDisappear { relay.closeComposer() }
         .onChange(of: accountScope) { old, _ in
-            relay.saveInterruptedDraft(text, account: old, endpoint: address)
-            text = ""
-            error = nil
-            recoverDraft()
+            draft.accountChanged(from: old, endpoint: address, relay: relay)
         }
-        .onChange(of: text) { if !$1.isEmpty { relay.forgetLastSend() } }
+        .onChange(of: draft.text) { if !$1.isEmpty { relay.forgetLastSend() } }
     }
 
     @ViewBuilder private var status: some View {
-        if let error {
+        if let error = draft.error {
             Text(error).zoomFont(.caption).foregroundStyle(.red)
         } else if let note = relay.deliveryNote(at: address) {
             Text(note.text).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
@@ -65,38 +58,13 @@ struct SpawnComposer: View {
         }
     }
 
-    private func recoverDraft() {
-        guard text.isEmpty, let draft = relay.takeInterruptedDraft(at: address) else { return }
-        text = draft.text
-        if draft.sendUnconfirmed {
-            error = "The earlier send was not confirmed. Check the conversation before resending."
-        }
-    }
-
     /// The box clears at once; a failed send puts the text back unless
     /// something else was typed meanwhile.
     private func send() {
-        guard canSend else { return }
-        sending = true
-        error = nil
-        let body = text
-        let account = relay.sendAccountToken
-        let sentScope = accountScope
-        text = ""
+        guard let attempt = draft.begin(to: address, relay: relay) else { return }
         Task {
-            let result = await relay.sendMessage(to: address, text: body)
-            guard account == relay.sendAccountToken else {
-                if accountScope == sentScope { recoverDraft() }
-                sending = false
-                return
-            }
-            switch result {
-            case .sent, .accountChanged: break
-            case .failed(let failure):
-                error = failure
-                if text.isEmpty { text = body }
-            }
-            sending = false
+            let result = await relay.sendMessage(to: address, text: attempt.body)
+            draft.complete(result, attempt: attempt, relay: relay)
         }
     }
 }

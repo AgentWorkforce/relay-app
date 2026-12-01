@@ -3618,6 +3618,127 @@ final class AppModelTests: XCTestCase {
         let recovered = relay.takeInterruptedDraft(at: "@bot")
         XCTAssertEqual(recovered?.text, "keep this draft")
         XCTAssertEqual(recovered?.sendUnconfirmed, true)
+        XCTAssertEqual(recovered?.failure, "Relaycast is unreachable.")
+    }
+
+    /// Both message entry points drive ComposerDraftFlow. A held synthetic send
+    /// fails after A changes to B; neither entry point may write A's text
+    /// into B's visible composer, and only A can recover it on return.
+    func testMessageSheetRecoversOnlyItsOwnFailedSend() async {
+        await assertHeldFailedDraftFlow(endpoint: "@bot")
+    }
+
+    func testSpawnComposerRecoversOnlyItsOwnFailedSend() async {
+        await assertHeldFailedDraftFlow(endpoint: "bot@box")
+    }
+
+    private func assertHeldFailedDraftFlow(endpoint: String) async {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        core.on("messages.send") { _ in
+            gate.wait()
+            throw FakeCore.Failure(kind: "unavailable", message: "Relaycast is unreachable.")
+        }
+        var original = FakeCore.signedIn
+        original["workspace_id"] = "original-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 2, account: original))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let ready = await eventually { model.accountID != nil && model.workspaceID != nil }
+        XCTAssertTrue(ready)
+        let originalPerson = model.accountID
+        relay.openComposer(endpoint)
+        var composer = ComposerDraftFlow()
+        composer.text = "A's unfinished message"
+        guard let attempt = composer.begin(to: endpoint, relay: relay) else {
+            XCTFail("The composer should start the send")
+            return
+        }
+        let send = Task { await relay.sendMessage(to: endpoint, text: attempt.body) }
+        let started = await eventually { self.core.callCount("messages.send") == 1 }
+        XCTAssertTrue(started)
+
+        var another = original
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        another["workspace_id"] = "other-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
+        composer.accountChanged(from: attempt.scope, endpoint: endpoint, relay: relay)
+        composer.text = "B's newer message"
+        gate.signal()
+        let result = await send.value
+        XCTAssertEqual(result, .accountChanged)
+        composer.complete(result, attempt: attempt, relay: relay)
+        XCTAssertEqual(composer.text, "B's newer message")
+        XCTAssertNil(composer.error)
+
+        let secondScope = relay.sendAccountScope
+        core.setStatus(FakeCore.snapshot(revision: 4, account: original))
+        let returned = await eventually { model.accountID == originalPerson }
+        XCTAssertTrue(returned)
+        composer.accountChanged(from: secondScope, endpoint: endpoint, relay: relay)
+        XCTAssertEqual(composer.text, "A's unfinished message")
+        XCTAssertEqual(composer.error,
+                       "The earlier send was not confirmed (Relaycast is unreachable). Check the conversation before resending.")
+
+        // B's newer text remains available only under B's account scope.
+        let firstScope = relay.sendAccountScope
+        core.setStatus(FakeCore.snapshot(revision: 5, account: another))
+        let backToB = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(backToB)
+        composer.accountChanged(from: firstScope, endpoint: endpoint, relay: relay)
+        XCTAssertEqual(composer.text, "B's newer message")
+    }
+
+    func testComposerDraftFlowSameAccountResultsDoNotCreateRetryableDrafts() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let signedIn = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(signedIn)
+        var composer = ComposerDraftFlow()
+        composer.text = "confirmed"
+        guard let success = composer.begin(to: "@bot", relay: relay) else {
+            XCTFail("The composer should start the send")
+            return
+        }
+        composer.complete(.sent, attempt: success, relay: relay)
+        XCTAssertEqual(composer.text, "")
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"))
+
+        composer.text = "retry this"
+        guard let failed = composer.begin(to: "@bot", relay: relay) else {
+            XCTFail("The composer should start another send")
+            return
+        }
+        composer.complete(.failed("Unavailable"), attempt: failed, relay: relay)
+        XCTAssertEqual(composer.text, "retry this")
+        XCTAssertEqual(composer.error, "Unavailable")
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "same-account failure stays visible")
+    }
+
+    func testFailedSendMarksAnIdenticalSavedDraftAsUnconfirmed() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let signedIn = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(signedIn)
+        let scope = relay.sendAccountScope
+        relay.saveInterruptedDraft("same text", account: scope, endpoint: "@bot")
+        relay.saveInterruptedDraft("same text", account: scope, endpoint: "@bot",
+                                   sendUnconfirmed: true, failure: "Relay unavailable")
+        let saved = relay.takeInterruptedDraft(at: "@bot")
+        XCTAssertEqual(saved?.text, "same text")
+        XCTAssertEqual(saved?.sendUnconfirmed, true)
+        XCTAssertEqual(saved?.failure, "Relay unavailable")
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "the same draft is not duplicated")
     }
 
     func testCarriesAnOptOutOverOnceAndForgetsTheOldKeys() async {
