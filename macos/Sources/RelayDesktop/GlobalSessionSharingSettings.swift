@@ -88,7 +88,7 @@ struct GlobalSessionSharingSettings: View {
         if model.phase == .attached {
             SettingsSection(
                 title: "Upload policy",
-                description: "Applies to all providers. Shared sessions are visible to your workspace. Sessions you put on the relay are always shared."
+                description: SharingPolicyCopy.description
             ) {
                 VStack(spacing: 0) {
                     switch presentation {

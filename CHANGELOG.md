@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Sign-in explains what sharing a session does.** On macOS, Linux and Windows, the sign-in screen and interactive terminal setup explain who can see uploads and what Hide, turning Upload off, and Delete from Cloud do before you choose what to share.
+
 - **Recent captures have an optional independent upload path during historical backlog.** On macOS, Linux and Windows, the path retains its own durable requests while sharing the existing privacy and acknowledgement checks. It remains off pending backend qualification.
 
 - **Sign-in prompts stay visible after Cloud refuses a renewed session.** On macOS, Linux and Windows, a late response to a request sent before the refusal no longer clears the prompt to sign in again.

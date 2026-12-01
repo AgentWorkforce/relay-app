@@ -116,6 +116,7 @@ struct Console {
     interactive: bool,
     answers: VecDeque<String>,
     events: Vec<Value>,
+    prompts: Vec<(String, usize)>,
 }
 impl Interface for Console {
     fn interactive(&self) -> bool {
@@ -125,8 +126,9 @@ impl Interface for Console {
         fields["event"] = json!(event);
         self.events.push(fields);
     }
-    fn prompt(&mut self, _: &str) -> Result<String, ()> {
+    fn prompt(&mut self, question: &str) -> Result<String, ()> {
         assert!(self.interactive, "noninteractive setup prompted");
+        self.prompts.push((question.to_owned(), self.events.len()));
         self.answers.pop_front().ok_or(())
     }
 }
@@ -587,6 +589,8 @@ fn a_site_url_is_refused_with_why_before_any_rpc() {
 
 #[test]
 fn interactive_wizard_accepts_explicit_choices_after_device_approval() {
+    use crate::history::session_model::SHARING_DISCLOSURE;
+
     let mut core = Fake {
         statuses: VecDeque::from([pending_account(), ready()]),
         ..Fake::default()
@@ -603,6 +607,19 @@ fn interactive_wizard_accepts_explicit_choices_after_device_approval() {
         BTreeSet::from(["codex".into(), "claude".into()])
     );
     assert_eq!(core.uploader["sharing_mode"], "selected");
+    let (question, event_count) = ui.prompts.last().unwrap();
+    assert_eq!(
+        question,
+        "Upload policy (selected, new, all; Enter keeps current):"
+    );
+    let preceding_event = &ui.events[*event_count - 1];
+    assert_eq!(preceding_event["event"], "sharing");
+    let message = preceding_event["message"].as_str().unwrap();
+    let mut paragraphs = message.split("\n\n");
+    for expected in SHARING_DISCLOSURE {
+        assert_eq!(paragraphs.next(), Some(expected));
+    }
+    assert!(paragraphs.next().unwrap().starts_with("Upload policy is "));
     ui.assert_private();
 }
 

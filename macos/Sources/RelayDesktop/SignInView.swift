@@ -2,6 +2,15 @@ import AppKit
 import RelayDesktopCore
 import SwiftUI
 
+/// Matches desktop-core's sharing policy copy used by GTK and terminal setup.
+enum SharingPolicyCopy {
+    static let description = "Applies to all providers. Shared sessions are visible to everyone in your workspace. Sessions you put on the relay are always shared."
+    static let hide = "Hide removes a session from the Sessions list, takes it off the relay, and stops future uploads. Any existing cloud copy stays available to your workspace."
+    static let delete = "Turning Upload off asks you to confirm Delete from Cloud. Confirming removes the uploaded copy and its subagents from Cloud, stops future uploads, and takes the session off the relay. Your local history stays on this machine."
+
+    static let disclosure = [description, hide, delete]
+}
+
 /// Sign in first; choose what to share in the Sessions window.
 struct SignInView: View {
     @Environment(AppModel.self) private var model
@@ -171,6 +180,14 @@ struct SignInView: View {
 
     @ViewBuilder
     private var signIn: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(SharingPolicyCopy.disclosure, id: \.self) { detail in
+                Text(detail)
+                    .zoomFont(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .zoomPadding(.bottom, 28)
         // From the click until the core's snapshot shows the attempt, no
         // second one starts.
         VStack(alignment: .leading, spacing: 12) {

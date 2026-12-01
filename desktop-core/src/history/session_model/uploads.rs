@@ -19,7 +19,9 @@ pub use capture::{capture_detail, capture_fraction, capture_headline, capture_is
 mod sharing_replay;
 pub use sharing_replay::{SHARING_REPLAY_ACTION, SHARING_REPLAY_DETAIL, SHARING_REPLAY_TITLE};
 mod sharing_modes;
-pub use sharing_modes::{SharingModeText, SHARING_DISPLAY_ORDER};
+pub use sharing_modes::{
+    SharingModeText, SHARING_DISCLOSURE, SHARING_DISPLAY_ORDER, UPLOAD_POLICY_DESCRIPTION,
+};
 
 /// `uploader.status` in words. The core decides the stage; this only
 /// names it.
