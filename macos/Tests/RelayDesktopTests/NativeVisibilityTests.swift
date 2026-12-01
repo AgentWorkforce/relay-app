@@ -178,7 +178,7 @@ import XCTest
         if opensOnChat {
             XCTAssertEqual(model.page, .chat)
             let frame = try await Self.renderedFrame(title: title, deadline: visibilityDeadline, output: imageURL,
-                accepts: { $0.title(title) != nil }, readiness: {
+                accepts: { $0.containsChatTitle(title) }, readiness: {
                     host.layoutSubtreeIfNeeded()
                     return model.chatSessionRows.contains { $0.sessionID == id }
                 }, readsChatSidebar: true) {
@@ -186,7 +186,7 @@ import XCTest
                     return try SessionRenderFixture.bitmap(for: host)
                 }
             if let imageURL { try Self.save(frame.bitmap, to: imageURL) }
-            let matched = frame.title(title) != nil
+            let matched = frame.containsChatTitle(title)
             fixture.record("default_chat_frame_observed", ["id": id, "exact_row_match": matched,
                 "capture_to_ms": (frame.capturedAt-created)*1000, "attempt_count": frame.attempts])
             XCTAssertTrue(matched, "The new session title must render in the Chat sidebar: \(frame.words.map(\.0))")
@@ -305,6 +305,13 @@ import XCTest
         let attempts: Int
         func title(_ title: String) -> CGRect? {
             words.first { $0.0.trimmingCharacters(in: .whitespacesAndNewlines) == title }?.1
+        }
+        func containsChatTitle(_ title: String) -> Bool {
+            words.contains { word, _ in
+                // Vision can read the Chat agent icon as a leading bullet.
+                let label = word.trimmingCharacters(in: .whitespacesAndNewlines)
+                return label == title || label == "• \(title)"
+            }
         }
         func control(title: String) -> CGRect? {
             guard let label = self.title(title) else { return nil }
