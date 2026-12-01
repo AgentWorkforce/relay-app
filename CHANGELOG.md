@@ -20,6 +20,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Chat with your agents from one page on macOS.** Chat opens with your local sessions and agents elsewhere. Filter by status, harness, project or machine, follow a local transcript live, or open your direct messages with an agent. Unread direct messages are marked read when displayed in the foreground. A local session opens here from the Sessions table, with its existing transcript details and controls.
 
+- **A refused transcript no longer holds its siblings behind the same capture batch.** On macOS, Linux and Windows, ordinary capture turns rotate one path at a time, preserving retries and historical coverage while yielding between transcript acquisitions. A single acquisition still keeps its existing atomic boundary.
+
 - **Recent captures have an optional independent upload path during historical backlog.** On macOS, Linux and Windows, the path retains its own durable requests while sharing the existing privacy and acknowledgement checks. It remains off pending backend qualification.
 
 - **A failed message send keeps its draft with the account that started it.** On macOS, if you switch accounts while a send is pending and it fails, the original account can recover its text when you return. The other account's message stays separate, and Agent Relay does not resend automatically. Matching recovery for a retired Linux or Windows conversation is still pending.

@@ -25,6 +25,7 @@ impl Owed {
         self.paths_with_recent(&[])
     }
 
+    #[cfg(test)]
     pub(super) fn paths_with_recent(&self, recent: &[PathBuf]) -> Vec<PathBuf> {
         // A safety poll's obligation survives later filesystem notice bursts.
         // With all three classes busy, reserve4 recent,2 native and2 backlog
@@ -54,6 +55,7 @@ impl Owed {
         paths
     }
 
+    #[cfg(test)]
     fn extend_paths<'a>(
         chosen: &mut Vec<PathBuf>,
         candidates: impl IntoIterator<Item = &'a PathBuf>,

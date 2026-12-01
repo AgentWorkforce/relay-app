@@ -4,13 +4,27 @@ mod cold;
 mod initial;
 mod pacing;
 mod remote;
+mod selection;
 #[cfg(test)]
 mod shallow_capture_tests;
+#[cfg(test)]
+mod caller_fairness_tests;
 mod startup;
 pub(super) use remote::{remote, Remote};
 pub(super) use startup::capture;
 #[cfg(test)]
 pub(super) use startup::{start, Started};
+
+fn wake_written_prefix(
+    before: Option<ai_hist::Watermark>,
+    after: Option<ai_hist::Watermark>,
+    shared: &Shared,
+    stopped: bool,
+) {
+    if !stopped && before.zip(after).is_some_and(|(before, after)| before != after) {
+        shared.signal();
+    }
+}
 
 /// How long after a sweep that took `took` the next may start:
 /// `duty_factor` times as long, at least `min_gap`. Expensive passes keep
@@ -36,6 +50,7 @@ struct Scheduler<'a> {
     context: Context<'a>,
     pacing: pacing::Pacing,
     current_recent_next: bool,
+    selection: selection::Selection,
     owed: Option<Owed>,
     lost: bool,
     backstop: Instant,
@@ -84,6 +99,7 @@ impl<'a> Scheduler<'a> {
             context,
             pacing: Default::default(),
             current_recent_next: true,
+            selection: Default::default(),
             owed: None,
             lost: false,
             backstop: now,
@@ -196,6 +212,7 @@ impl<'a> Scheduler<'a> {
         self.rounds.clear();
         self.partial_pass_finished = false;
         self.owed = None;
+        self.selection = Default::default();
         self.recent = Default::default();
         self.recent_hot.clear();
         self.report_recent_hints();
@@ -356,14 +373,20 @@ impl<'a> Scheduler<'a> {
     }
 
     fn hot(&mut self) {
+        let started = Instant::now();
         let Some(pending) = self.owed.as_ref() else {
             return;
         };
-        let paths = pending.paths_with_recent(&self.recent_hot);
-        self.hot_paths(paths, false);
+        let paths = self
+            .selection
+            .next(pending, &self.recent_hot)
+            .into_iter()
+            .collect();
+        self.hot_paths(paths, false, started);
     }
 
     fn hot_current(&mut self) {
+        let started = Instant::now();
         let Some(path) = self.current_path() else {
             return;
         };
@@ -372,7 +395,7 @@ impl<'a> Scheduler<'a> {
             .as_ref()
             .is_some_and(|pending| pending.priority.contains(&path));
         self.current_recent_next = !self.current_recent_next;
-        self.hot_paths(vec![path.clone()], true);
+        self.hot_paths(vec![path.clone()], true, started);
         // A failed attempt retains its obligation, but cannot pin either
         // bounded hint class ahead of all of its siblings.
         if let Some(pending) = self.owed.as_mut() {
@@ -383,7 +406,7 @@ impl<'a> Scheduler<'a> {
         }
     }
 
-    fn hot_paths(&mut self, paths: Vec<PathBuf>, borrowed: bool) {
+    fn hot_paths(&mut self, paths: Vec<PathBuf>, borrowed: bool, started: Instant) {
         let Some(pending) = self.owed.as_ref() else {
             return;
         };
@@ -408,7 +431,10 @@ impl<'a> Scheduler<'a> {
         };
         let debounced = pending.first + self.context.options.debounce;
         let waited = Some(paced.saturating_duration_since(debounced.max(self.context.last.ended)));
-        let started = Instant::now();
+        // A successful public report may be lost after an inner committed
+        // prefix. Observe the durable feed independently on every outcome;
+        // this is a wake request, not capture completion or upload authority.
+        let before = self.context.store.head_revision().ok();
         let stop = self.context.cancelled.clone();
         let hot_ranges = delivery::live_lane::begin_hint(
             &self.context.directory.join("history.db"),
@@ -443,6 +469,12 @@ impl<'a> Scheduler<'a> {
             &self.context.directory.join("history.db"),
             &self.context.store,
             hot_ranges,
+        );
+        wake_written_prefix(
+            before,
+            self.context.store.head_revision().ok(),
+            self.context.shared,
+            stopping(self.context.cancelled),
         );
         let completed = Swept {
             ended: Instant::now(),
@@ -773,6 +805,7 @@ mod scheduling_tests {
                 scheduler.refresh(now);
                 assert!(scheduler.rounds.is_empty(), "reconciliation retry remains deferred");
                 scheduler.hot();
+                scheduler.hot();
                 for id in ["first", "second"] {
                     assert_eq!(crate::history::probe::live::tests::events(&db, id), 2, "a full request must retain exact appended evidence during retry backoff");
                 }
@@ -796,9 +829,9 @@ mod scheduling_tests {
                 scheduler.refresh(now);
                 assert!(!scheduler.rounds.is_empty());
                 let project = paths[0].parent().unwrap();
-                let mut queued: HashSet<_> = (0..4094).map(|n| project.join(format!("queued-{n}.jsonl"))).collect();
+                let mut queued: HashSet<_> = (0..4094).map(|n| project.join(format!("000-queued-{n}.jsonl"))).collect();
                 queued.extend(paths.iter().cloned());
-                let selected = queued.iter().take(8).find(|path| !paths.contains(path)).unwrap().clone();
+                let selected = queued.iter().min().unwrap().clone();
                 crate::history::probe::live::tests::append(&selected, &crate::history::probe::live::tests::transcript_line("queued", "one"));
                 let overflow = project.join("overflow.jsonl");
                 crate::history::probe::live::tests::append(&overflow, &crate::history::probe::live::tests::transcript_line("overflow", "one"));
@@ -815,13 +848,19 @@ mod scheduling_tests {
                 });
                 scheduler.poll_recent(now);
                 assert!(scheduler.owed.as_ref().unwrap().full, "exercise actual recent-poll overflow after refresh");
-                scheduler.hot();
+                // The two existing recent fixture paths may precede this
+                // archive path. Full coverage must preserve all three grants.
+                for _ in 0..3 {
+                    let before = scheduler.owed.as_ref().unwrap().paths.len();
+                    scheduler.hot();
+                    assert_eq!(scheduler.owed.as_ref().unwrap().paths.len(), before - 1);
+                }
                 let db = scheduler.context.store.db_path();
                 assert_eq!(crate::history::probe::live::tests::events(db, "queued"), 1, "queued exact work must survive a later full notice");
                 assert_eq!(crate::history::probe::live::tests::events(db, "overflow"), 0, "overflowed paths belong to reconciliation, outside the bounded exact batch");
                 let pending = scheduler.owed.as_ref().unwrap();
                 assert!(pending.full);
-                assert_eq!(pending.paths.len(), 4088, "one hot turn acquires at most eight queued paths");
+                assert_eq!(pending.paths.len(), 4093, "three singleton turns preserve the rest of the full obligation");
                 scheduler.refresh(now);
                 assert!(scheduler.rescan_again, "full coverage during a round must retain its successor obligation");
                 assert!(!scheduler.owed.as_ref().unwrap().full);
@@ -859,6 +898,7 @@ mod scheduling_tests {
                     priority: Default::default(),
                     paths: HashSet::from([paths[0].clone(), codex.clone()]),
                 });
+                scheduler.hot();
                 scheduler.hot();
                 assert_eq!(crate::history::probe::live::tests::events(&db, "first"), 2);
                 assert_eq!(
@@ -933,7 +973,7 @@ mod scheduling_tests {
                     2,
                     "a changed recent transcript must not wait behind archive notices",
                 );
-                assert_eq!(scheduler.owed.as_ref().unwrap().paths.len(), 4088);
+                assert_eq!(scheduler.owed.as_ref().unwrap().paths.len(), 4095);
             },
         );
     }
@@ -980,6 +1020,7 @@ mod scheduling_tests {
                     &mut scheduler.lost,
                 );
                 assert!(scheduler.owed.as_ref().unwrap().fs_event);
+                scheduler.hot();
                 scheduler.hot();
                 let count: i64 = rusqlite::Connection::open(scheduler.context.store.db_path())
                     .unwrap()
