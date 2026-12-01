@@ -1152,3 +1152,52 @@ async fn failed_project_read_after_sign_out_cannot_return_disk_content() {
         ErrorKind::NotSignedIn
     );
 }
+
+// --- The Skip panel's page questions (`skip_panel.ask`) --------------------
+
+#[tokio::test]
+async fn a_page_question_goes_to_skip_chat_with_the_briefing_and_saves_nothing() {
+    let h = Harness::new();
+    let panel = crate::skip_panel::for_core(&h.core);
+    let ask = |question: Value| {
+        let params = json!({"page": {"title": "Sessions", "text": "- fix-ci · claude"},
+            "turns": [{"role": "assistant", "content": "Two sessions."}], "question": question});
+        crate::skip_panel::call(&h.core, &panel, "skip_panel.ask", params)
+    };
+    let saved = SavedConversation {
+        messages: vec![ChatTurn::new("user", "Earlier".to_string())],
+        receipts: BTreeMap::new(),
+    };
+    save(&h.conversation_path(), &saved).unwrap();
+    let before = std::fs::read(h.conversation_path()).unwrap();
+    h.add_session(&codex("thread-1"), "/Users/me/storefront");
+    h.answer_chat(reply("fix-ci is waiting on CI.\nSUGGESTIONS: Why? | What next?"));
+
+    // Off, Skip is not asked.
+    let error = ask(json!("Who is stuck?")).await.unwrap().unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::Refused);
+    assert!(h.cloud.calls("POST /workspaces/workspace/skip/chat").is_empty());
+
+    panel.set_enabled(true).unwrap();
+    let answer = ask(json!("Who is stuck?")).await.unwrap().unwrap();
+    assert_eq!(answer["message"], "fix-ci is waiting on CI.");
+    assert_eq!(answer["suggestions"], json!(["Why?", "What next?"]));
+    let body = h.cloud.last_body("POST /workspaces/workspace/skip/chat");
+    assert_eq!(body["timezone"], "Europe/Berlin");
+    assert_eq!(body["agents"][0]["sessionId"], "thread-1");
+    let roles: Vec<&str> = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|turn| turn["role"].as_str().unwrap())
+        .collect();
+    assert_eq!(roles, ["user", "assistant", "user"]);
+    assert!(body["messages"][0]["content"]
+        .as_str()
+        .unwrap()
+        .contains("Page: Sessions\n---\n- fix-ci · claude\n---"));
+    assert_eq!(body["messages"][1]["content"], "Two sessions.");
+    // The saved Skip conversation is neither read into the ask nor changed.
+    assert!(!body["messages"].to_string().contains("Earlier"));
+    assert_eq!(std::fs::read(h.conversation_path()).unwrap(), before);
+}

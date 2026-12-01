@@ -198,6 +198,24 @@ entry.search { border-radius: 7px; min-height: 26px; }
 .banner-neutral { background-color: $panel_alt; }
 
 .card { background-color: $card; border: 1px solid $border; border-radius: 10px; padding: 16px; }
+/* The Skip panel (ui/skip_panel.rs), as the Mac's SkipPanelView. */
+.skip-mark { background-color: $hover; border-radius: 999px; }
+.skip-mark image { color: $accent; }
+button.skip-mark-button { padding: 0; min-width: 0; min-height: 0; border-radius: 999px; }
+.skip-title { font-size: 14px; font-weight: 600; }
+.skip-subtitle { font-size: 11px; }
+.skip-about-title { font-size: 15px; font-weight: 600; }
+.skip-ability { font-size: 13px; font-weight: 600; }
+.skip-body { font-size: 13px; }
+.skip-small { font-size: 12px; }
+.skip-heading { font-size: 11px; font-weight: 600; letter-spacing: 0.6px; }
+.skip-card { background-color: $card; border: 1px solid $border; border-radius: 10px; padding: 12px; }
+.skip-bubble { background-color: $card; border: 1px solid $border; border-radius: 10px; padding: 9px 12px; }
+.skip-bubble-mine { background-color: $hover; border-radius: 10px; padding: 9px 12px; }
+button.skip-suggestion { background-color: $card; border: 1px solid $border; border-radius: 8px; padding: 6px 10px; box-shadow: none; }
+button.skip-suggestion:hover { background-color: $hover; }
+button.skip-link { padding: 2px 4px; color: $accent; }
+button.skip-link label, button.skip-link image { color: $accent; }
 .settings-section-title { font-size: 13px; font-weight: 600; }
 .settings-section-description { font-size: 12px; color: $secondary; }
 .settings-group { background-color: $card; border: 1px solid $border; border-radius: 8px; }

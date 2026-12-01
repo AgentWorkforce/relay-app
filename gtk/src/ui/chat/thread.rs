@@ -252,6 +252,13 @@ impl Thread {
         remembered.insert(previous, kept);
     }
 
+    /// The latest `count` entries read for the agent shown, for Skip's
+    /// panel (`ui/skip_panel.rs`).
+    pub fn latest_entries(&self, count: usize) -> Vec<LocalTranscriptEntry> {
+        let kept = self.kept.borrow();
+        kept[kept.len().saturating_sub(count)..].to_vec()
+    }
+
     /// What was read before for the agent with `key`, taken.
     fn recall(&self, key: &str) -> Option<Vec<LocalTranscriptEntry>> {
         self.remembered.borrow_mut().remove(key)

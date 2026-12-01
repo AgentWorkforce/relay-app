@@ -12,6 +12,7 @@ pub mod cursor_cloud;
 pub mod platform;
 pub mod replicas;
 pub mod service_callers;
+pub mod skip_panel;
 pub mod tool_integrations;
 
 use account::*;
@@ -29,6 +30,7 @@ use cursor_cloud::*;
 use platform::*;
 use replicas::*;
 use service_callers::*;
+use skip_panel::*;
 use tool_integrations::*;
 
 macro_rules! methods {
@@ -145,6 +147,11 @@ methods! {
     ChatProjects = "chat.projects", NoParams => ProjectsState;
     ChatProjectsRefresh = "chat.projects.refresh", NoParams => ProjectsState;
     ChatPush = "chat.push", PushParams => PushResult;
+
+    // The Skip panel: Skip summarizes the page shown and answers questions about it.
+    SkipPanelState = "skip_panel.state", NoParams => skip_panel::SkipPanelState;
+    SkipPanelSetEnabled = "skip_panel.set_enabled", SkipEnabledParams => skip_panel::SkipPanelState;
+    SkipPanelAsk = "skip_panel.ask", SkipAskParams => skip_panel::SkipAnswer;
 
     // Contractor access.
     ContractorsStatus = "contractors.status", NoParams => ContractorStatus;

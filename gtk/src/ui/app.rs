@@ -894,7 +894,7 @@ impl App {
 
     fn show_connected(&self) {
         let shell = Shell::build(self);
-        self.replace(&shell.root);
+        self.replace(&shell.frame);
         *self.inner.shell.borrow_mut() = Some(shell);
         self.render_chrome();
         self.render_page();

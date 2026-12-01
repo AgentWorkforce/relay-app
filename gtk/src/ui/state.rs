@@ -354,6 +354,9 @@ pub struct State {
     pub coordination_notifications: Option<bool>,
     pub coordination_notifications_wanted: PendingValue<bool>,
     pub coordination_notification_status: Option<String>,
+    /// The Skip panel: whether it is on, the page shown and its
+    /// conversations (`ui/skip_panel.rs`).
+    pub skip: crate::models::SkipPanelData,
     /// The shown statuses: the core's last answer under the changes on their way.
     pub claude_delivery: Option<ClaudeDeliveryStatus>,
     pub claude_delivery_pending: PendingStatuses<ClaudeDeliveryStatus>,

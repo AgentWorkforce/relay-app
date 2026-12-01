@@ -23,6 +23,9 @@ mod upgrade_notice;
 
 /// The shell's widgets that change after it is built.
 pub struct Shell {
+    /// The window's content: the workspace (`root`), then Skip's panel.
+    pub frame: gtk::Box,
+    /// The workspace: header, pages and status bar.
     pub root: gtk::Box,
     pub sessions_button: gtk::Button,
     pub header: gtk::Box,
@@ -46,6 +49,7 @@ pub struct Shell {
     pub relay_count_text: gtk::Label,
     pub settings: SettingsPage,
     pub pages: Pages,
+    pub skip: super::skip_panel::SkipPanel,
 }
 
 impl Shell {
@@ -155,7 +159,13 @@ impl Shell {
         page_error.add_controller(error_click);
         main.insert_child_after(&page_error, Some(&topbar_separator));
         root.append(&bar);
+        root.set_hexpand(true);
+        let skip = super::skip_panel::SkipPanel::build(app);
+        let frame = hbox(0, &[]);
+        frame.append(&root);
+        frame.append(&skip.root);
         Rc::new(Shell {
+            frame,
             root,
             sessions_button,
             header,
@@ -177,6 +187,7 @@ impl Shell {
             relay_count_text,
             settings,
             pages,
+            skip,
         })
     }
 }
@@ -225,6 +236,7 @@ impl App {
         }
         self.render_chrome();
         self.render_page();
+        self.skip_page_changed();
         self.refresh_page();
     }
 
@@ -268,6 +280,7 @@ impl App {
         self.render_topbar();
         self.render_status_bar();
         self.render_account_button(&shell);
+        self.render_skip_panel();
     }
 
     pub fn render_topbar(&self) {

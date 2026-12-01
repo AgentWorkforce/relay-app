@@ -39,6 +39,53 @@ struct MainWindowView: View {
     private var minimumSize: CGSize { zoom.fitted(Self.actualMinimumSize, in: UIZoom.usableMainScreen) }
 
     private var connected: some View {
+        HStack(spacing: 0) {
+            if !(model.skipPanel.isEnabled && model.skipPanel.layout == .fullWindow) {
+                workspace
+            }
+            if model.skipPanel.isEnabled {
+                SkipPanelView(panel: model.skipPanel)
+            }
+        }
+        // The panel follows the signed-in person and workspace: another one
+        // clears it before anything of theirs is read.
+        .task(id: skipIdentity) {
+            model.skipPanel.perform = { [weak model] action in model?.performSkipAction(action) ?? false }
+            await model.skipPanel.run(identity: skipIdentity)
+        }
+        .onChange(of: skipPage, initial: true) { if let page = skipPage { model.skipPanel.show(page) } }
+    }
+
+    /// The page shown, as Skip is told about it.
+    private var skipPage: SkipPageSnapshot? {
+        guard model.skipPanel.isEnabled else { return nil }
+        switch model.page {
+        case .chat:
+            // A session chosen in Chat is described as on Sessions, with the
+            // transcript lines its reader shows; otherwise the page itself,
+            // as on Linux and Windows.
+            if case .local(let id)? = model.selectedChatAgent,
+               let row = model.chatSessionRows.first(where: { $0.id == id }) {
+                let shown = model.skipPanel.transcript
+                return SkipPageDescriber.session(row, entries: shown?.id == row.id ? shown?.entries ?? [] : [])
+            }
+            return SkipPageDescriber.chat
+        case .sessions:
+            guard let row = model.selectedLocalSession else {
+                return SkipPageDescriber.sessions(model.sessionResults.rows, search: model.sessionSearch)
+            }
+            let shown = model.skipPanel.transcript
+            return SkipPageDescriber.session(row, entries: shown?.id == row.id ? shown?.entries ?? [] : [])
+        case .settings(let pane):
+            return SkipPageDescriber.settings(pane)
+        }
+    }
+
+    private var skipIdentity: String {
+        "\(model.siteURL)|\(model.accountID ?? "")|\(model.workspaceID ?? "")|\(model.isCoreConnected)"
+    }
+
+    private var workspace: some View {
         ToolsOnboardingHost(
             tools: model.tools,
             identity: "\(model.siteURL)|\(model.accountID ?? "")|\(model.workspaceID ?? "")",

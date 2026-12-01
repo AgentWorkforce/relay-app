@@ -27,6 +27,7 @@ impl App {
         self.load_login_item();
         self.load_coordination_advisories();
         self.load_openclaw_tools();
+        self.load_skip_panel();
     }
 
     fn load_core_settings(&self) {
