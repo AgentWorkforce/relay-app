@@ -57,6 +57,12 @@ service-callers-dev-attest = []
 # against Relaycast after a restart), over 4cfe098: #2258 (Codex installed
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
+# Dependency-level hotfix evidence is in relay-node's
+# current_and_previous_signed_runtime_cache_layouts,
+# unsigned_code_or_an_unsealed_desktop_bundle_is_refused, and
+# discover_and_session_read_last_modified_time_from_summaries_db tests.
+# A live Copilot 1.5 runtime and Antigravity 2.36 delivery remain release
+# verification, not synthetic Desktop evidence.
 # Move it in desktop-core and gtk together.
 agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "0f782ce93a1bd545a82020f2b3dfdfe1b2f4982a", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same

@@ -423,6 +423,23 @@ final class CoreClientTests: XCTestCase {
         XCTAssertNil(unsupported.antigravityDirectDelivery)
     }
 
+    func testAntigravityMessagesPropagatesARejectedHookWrite() async {
+        core.on("settings.set") { params in
+            XCTAssertEqual(params as? [String: Bool], ["antigravity_direct_delivery": true])
+            throw FakeCore.Failure(kind: "invalid_request", message: "Could not save Antigravity hooks.")
+        }
+        let client = CoreClient(socketPath: core.path)
+        do {
+            _ = try await client.settingsSet(SettingsChange(antigravityDirectDelivery: true))
+            XCTFail("expected the failed hook write")
+        } catch let error as CoreError {
+            XCTAssertEqual(error.kind, "invalid_request")
+            XCTAssertEqual(error.localizedDescription, "Could not save Antigravity hooks.")
+        } catch {
+            XCTFail("unexpected \(error)")
+        }
+    }
+
     func testCodexStopHookSettingDecodesAndSetsOnlyItsOwnKey() async throws {
         core.on("settings.get") { _ in
             ["allow_self_registration": true, "auto_activate": false, "analytics_enabled": true,

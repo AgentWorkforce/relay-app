@@ -1,5 +1,11 @@
 use super::*;
-use agent_relay_node::relay::{daemon::Config, local::LocalConfig, paths::CorePaths};
+use agent_relay_node::relay::{
+    daemon::Config,
+    local::LocalConfig,
+    outbound::{pointer_directory, Build},
+    paths::CorePaths,
+    session_socket::Lookup,
+};
 
 fn config(root: &Path) -> Config {
     Config {
@@ -75,13 +81,31 @@ fn development_provider_hooks_share_the_private_probe_install_record() {
     assert!(app.helper.ensure());
     let helper = app.helper.probe();
     assert_eq!(helper.file_stem().unwrap(), DEVELOPMENT_PROBE_STEM);
-    let record: Value = serde_json::from_slice(
-        &fs::read(helper.with_file_name(format!("{DEVELOPMENT_PROBE_STEM}{INSTALL_SUFFIX}")))
-            .unwrap(),
-    )
-    .unwrap();
+    let install_record = helper.with_file_name(format!("{DEVELOPMENT_PROBE_STEM}{INSTALL_SUFFIX}"));
+    let record: Value = serde_json::from_slice(&fs::read(&install_record).unwrap()).unwrap();
     assert_eq!(record["app_data_dir"], json!(config.app_data_dir));
     assert_eq!(record["provider_home"], json!(app.home));
+
+    // Exercise relay-node's sidecar reader, rather than comparing only the
+    // command builder with itself: this private probe belongs to Dev and its
+    // actual session-socket lookup selects Dev's pointer.
+    let pointer = pointer_directory(&config.home).join(Build::Development.pointer_name());
+    fs::create_dir_all(pointer.parent().unwrap()).unwrap();
+    fs::write(&pointer, config.paths.socket.to_string_lossy().as_bytes()).unwrap();
+    let env = |_: &str| None;
+    let lookup = Lookup {
+        home: &config.home,
+        env: &env,
+        executable: Some(helper.to_path_buf()),
+        uid: agent_relay_node::relay::peer::current_uid(),
+    };
+    let installed = lookup.installed().unwrap();
+    assert_eq!(installed.build, Build::Development);
+    assert_eq!(
+        installed.app_data_dir.as_deref(),
+        Some(config.app_data_dir.as_path())
+    );
+    assert_eq!(lookup.socket().unwrap(), config.paths.socket);
 
     if cfg!(unix) {
         app.set_cursor_hooks(true).unwrap();
@@ -105,6 +129,48 @@ fn development_provider_hooks_share_the_private_probe_install_record() {
         }
         assert!(!config.home.join(".copilot/hooks/agent-relay.json").exists());
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn development_probe_install_record_refuses_unsafe_or_linked_files_and_rewrites_stale_ones() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    let root = tempfile::tempdir().unwrap();
+    let config = config(root.path());
+    let source = root.path().join("source-probe");
+    fs::write(&source, "synthetic dev executable").unwrap();
+    let app = installer(&config, &source);
+    let record = app
+        .helper
+        .probe()
+        .with_file_name(format!("{DEVELOPMENT_PROBE_STEM}{INSTALL_SUFFIX}"));
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+
+    fs::write(&record, "unsafe-mode-sentinel").unwrap();
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o666)).unwrap();
+    assert!(!app.helper.write_install_record(&config.app_data_dir));
+    assert_eq!(fs::read_to_string(&record).unwrap(), "unsafe-mode-sentinel");
+
+    fs::remove_file(&record).unwrap();
+    let target = root.path().join("unrelated-target");
+    fs::write(&target, "unrelated-sentinel").unwrap();
+    symlink(&target, &record).unwrap();
+    assert!(!app.helper.write_install_record(&config.app_data_dir));
+    assert_eq!(fs::read_to_string(&target).unwrap(), "unrelated-sentinel");
+    assert_eq!(fs::read_link(&record).unwrap(), target);
+
+    fs::remove_file(&record).unwrap();
+    fs::write(
+        &record,
+        r#"{"app_data_dir":"/stale","provider_home":"/stale/home"}"#,
+    )
+    .unwrap();
+    fs::set_permissions(&record, fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(app.helper.write_install_record(&config.app_data_dir));
+    let rewritten: Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    assert_eq!(rewritten["app_data_dir"], json!(config.app_data_dir));
+    assert_eq!(rewritten["provider_home"], json!(app.home));
 }
 
 #[test]

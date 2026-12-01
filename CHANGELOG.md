@@ -20,6 +20,16 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Agent Relay tools work again in GitHub Copilot 1.5 on macOS.** Agent Relay finds Copilot's signed runtime in its new cache location and continues to verify the live runtime and calling chat.
 
+- **Copilot chats can preview their Relay sending identity.** On macOS, Agent Relay Desktop now attests Copilot's `preview_relay_sender` MCP call for the current chat, so Cloud can identify the verified Desktop sender before a message is sent. Copilot's verified Desktop MCP path remains unavailable on Linux and Windows.
+
+- **Provider hooks stay in Agent Relay Desktop Dev.** Copilot on macOS and Cursor on macOS and Linux send hook events to the Dev core when installed from Desktop Dev.
+
+- **Claude desktop Code chats receive Agent Relay guidance at startup.** On macOS, a Code chat that has not joined Relay gets the same guidance as a Claude Code chat in a terminal.
+
+- **Provider hook files use one private locking and cleanup path.** On macOS, Linux and Windows, Agent Relay rejects unsafe or linked private lock files, tightens safe legacy lock files in place, and removes only Relay-managed legacy Dev hook entries when disconnecting Antigravity, Copilot or Cursor. Unrelated and user-edited hooks remain untouched.
+
+- **Desktop includes the reviewed local-history SQLite migration.** On macOS, Linux and Windows, this hotfix replaces registry RelayHistory 0.63.1 with reviewed revision `d37ff6a8` and moves the bundled core from rusqlite 0.32 to 0.41.1, including the indexed scoped-continuity fix. Rolling the local history store back to v2026.11.23 after this hotfix has opened it has not been qualified.
+
 - **Signing in can finish when a background history helper keeps an output pipe open.** On macOS, Linux and Windows, Agent Relay closes the completed install helper's event reader after a bounded drain, so local-session preparation can finish or report its actual error instead of waiting indefinitely. Final setup events remain ordered, and cancelling sign-in still reports cancellation.
 
 - **Settings can open Claude Code's sign-in for cloud sessions.** On macOS, when Claude Code cloud sessions are on and Claude Code is not signed in, Settings › Providers › Claude Code › Sharing now has *Sign in to Claude Code*, which opens Claude Code's own sign-in (`claude auth login`) in a Terminal window and, once it finishes, asks for access to Claude Code's Keychain item, as turning cloud sessions on does, so they resume. It uses a `claude` command on your `PATH` or in Claude Code's usual install folders, and otherwise the copy of Claude Code that Claude's desktop app installed, only when that copy is owned by you or the system, cannot be changed by other users and is signed by Anthropic. On Windows, the button opens the same sign-in in a new console window, using a `claude` command on your `PATH` or in Claude Code's usual install folders. On Linux the button is not offered; the status still says to run `claude auth login`. The button is shown only when a `claude` command is found, and an agent session cannot use it.

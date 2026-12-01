@@ -26,6 +26,20 @@ final class LocalSessionListTests: XCTestCase {
                      target: Target(id: id, kind: kind), title: "Local work", updatedAtMs: at)
     }
 
+    func testAntigravitySummaryTimestampOrdersRelayOnlySessionsBeforeHistoryArrives() {
+        let rows = LocalSessionRow.merge(
+            uploads: [],
+            sessions: [session(.antigravity, "older", at: 100),
+                       session(.antigravity, "recent", at: 300)])
+        let sorted = LocalSessionSort().sorted(
+            rows,
+            status: { _ in nil },
+            onRelay: { _ in nil },
+            uploadEnabled: { _ in nil })
+        XCTAssertEqual(sorted.map(\.id), ["antigravity:recent", "antigravity:older"])
+        XCTAssertEqual(sorted.map { $0.relay?.updatedAtMs }, [300, 100])
+    }
+
     func testIconSourceSeparatesClaudeAppFromClaudeCodeInTheTerminal() {
         let historyOnly = LocalSessionRow.merge(uploads: [upload("claude", "term")], sessions: [])
         XCTAssertEqual(historyOnly.first?.iconSource, "claude-code")

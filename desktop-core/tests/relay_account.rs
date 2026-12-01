@@ -304,6 +304,7 @@ impl Harness {
             env: Mutex::new(BTreeMap::new()),
             site_analytics: Mutex::new(false),
             build_site: Mutex::new(None),
+            antigravity_settings: Mutex::new(false),
         };
         prepare(&cloud, &setup);
         let socket = home.join("run/core.sock");
@@ -386,6 +387,18 @@ impl Harness {
             account: Some(account.clone().into_plugin()),
             ..Plugins::default()
         };
+        if *setup.antigravity_settings.lock().unwrap() {
+            let antigravity = agent_relay_node::relay::antigravity::AntigravityConfig::from_env(
+                &|key| env.get(key).cloned(),
+                &home,
+            );
+            plugins.settings.push(Arc::new(
+                agent_relay_node::relay::antigravity::AntigravitySettings::new(
+                    &antigravity,
+                    std::env::current_exe().unwrap(),
+                ),
+            ));
+        }
         account.register_coordination_advisories(&config, &mut plugins);
         let (core, signals) = Core::with_plugins(config, plugins);
         let task = tokio::spawn(daemon::run(core.clone(), bound, signals));
@@ -482,6 +495,9 @@ struct Harnessing {
     site_analytics: Mutex<bool>,
     /// The site this build signs in to, when not the fake Cloud's.
     build_site: Mutex<Option<String>>,
+    /// Add the real core Antigravity settings extension to this temporary
+    /// bridge; off for unrelated account tests.
+    antigravity_settings: Mutex<bool>,
 }
 
 trait StateName {
@@ -496,6 +512,72 @@ impl StateName for agent_relay_node::relay::state::AccountStatus {
             .unwrap()
             .to_string()
     }
+}
+
+/// Detection is read-only; only the person's settings.set connects the
+/// managed hooks. Both directions preserve an unrelated hook, and a write
+/// failure is returned while settings.get remains disconnected.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn antigravity_connect_and_disconnect_are_explicit_reversible_core_settings() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let unrelated = json!({
+        "user-hook": {
+            "SessionStart": [{"type": "command", "command": "user-owned-hook", "timeout": 9}]
+        }
+    });
+    let harness = Harness::start_with(|_, setup| {
+        *setup.antigravity_settings.lock().unwrap() = true;
+        std::fs::create_dir_all(setup.home.join(".gemini/antigravity")).unwrap();
+        std::fs::create_dir_all(setup.home.join(".gemini/config")).unwrap();
+        std::fs::write(
+            setup.home.join(".gemini/config/hooks.json"),
+            serde_json::to_vec_pretty(&unrelated).unwrap(),
+        )
+        .unwrap();
+    })
+    .await;
+    let hooks = harness.home.join(".gemini/config/hooks.json");
+    let original = std::fs::read(&hooks).unwrap();
+    let mut client = harness.client().await;
+
+    let detected = client.ok("settings.get", json!({})).await;
+    assert_eq!(detected["antigravity_direct_delivery"], false);
+    assert_eq!(std::fs::read(&hooks).unwrap(), original);
+
+    let connected = client
+        .ok("settings.set", json!({"antigravity_direct_delivery": true}))
+        .await;
+    assert_eq!(connected["antigravity_direct_delivery"], true);
+    let connected_hooks: Value = serde_json::from_slice(&std::fs::read(&hooks).unwrap()).unwrap();
+    assert_eq!(connected_hooks["user-hook"], unrelated["user-hook"]);
+    assert!(connected_hooks["agent-relay"].is_object());
+
+    let disconnected = client
+        .ok(
+            "settings.set",
+            json!({"antigravity_direct_delivery": false}),
+        )
+        .await;
+    assert_eq!(disconnected["antigravity_direct_delivery"], false);
+    let disconnected_hooks: Value =
+        serde_json::from_slice(&std::fs::read(&hooks).unwrap()).unwrap();
+    assert_eq!(disconnected_hooks, unrelated);
+
+    std::fs::remove_file(&hooks).unwrap();
+    let config_dir = hooks.parent().unwrap();
+    let permissions = std::fs::metadata(config_dir).unwrap().permissions();
+    std::fs::set_permissions(config_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let failed = client
+        .error("settings.set", json!({"antigravity_direct_delivery": true}))
+        .await;
+    std::fs::set_permissions(config_dir, permissions).unwrap();
+    assert!(failed.1.contains("Antigravity"), "{failed:?}");
+    let after_failure = client.ok("settings.get", json!({})).await;
+    assert_eq!(after_failure["antigravity_direct_delivery"], false);
+    assert!(!hooks.exists());
+    harness.stop().await;
 }
 
 #[tokio::test]
