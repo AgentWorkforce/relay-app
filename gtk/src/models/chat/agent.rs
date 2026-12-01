@@ -217,17 +217,20 @@ impl ChatAgent {
         self.activity != ChatActivity::Ended && (self.local().is_some() || self.address().is_some())
     }
 
-    /// Whether the agent is yours: every agent on this computer is, and an
-    /// agent elsewhere when the relay says so.
     /// Whether it is the cloud Skip lead, which coordinates the team's
-    /// tasks.
+    /// tasks: the agent named `skip` that runs in Agent Relay Cloud. An
+    /// agent of that name on someone's computer is not it.
     pub fn is_skip_lead(&self) -> bool {
         matches!(
             &self.place,
-            ChatPlace::Elsewhere(remote) if remote.name.eq_ignore_ascii_case(SKIP_LEAD)
+            ChatPlace::Elsewhere(remote)
+                if remote.name.eq_ignore_ascii_case(SKIP_LEAD)
+                    && remote.where_runs == RosterWhere::Cloud
         )
     }
 
+    /// Whether the agent is yours: every agent on this computer is, and an
+    /// agent elsewhere when the relay says so.
     pub fn is_yours(&self) -> bool {
         match &self.place {
             ChatPlace::Elsewhere(remote) => remote.is_self,

@@ -18,7 +18,6 @@ use crate::models::{
     chat_relay_outgoing, chat_relay_sent_marker, chat_turn_open, chat_user_text,
     transcript_entry_visible, ChatAgent, ChatPlace, SkipTask, SpawnHandover, CHAT_DELIVERED,
     CHAT_EARLIER, CHAT_JUMP_LATEST, CHAT_LOADING, CHAT_NO_MESSAGES, CHAT_SENDING, CHAT_WORKING,
-    SKIP_LEAD,
 };
 use agent_relay_node::relay::contract::transcript::{LocalTranscriptCursor, LocalTranscriptEntry};
 use gtk::{glib, prelude::*};
@@ -88,6 +87,9 @@ pub struct Thread {
     /// The harness an agent elsewhere's replies are drawn with (its logo),
     /// when its computer reports one; its name marks them.
     elsewhere_icon: RefCell<Option<String>>,
+    /// Whether the agent shown is the cloud Skip lead, whose replies may
+    /// end with a task's details.
+    skip_lead: Cell<bool>,
     /// The agent shown, by key, and every entry read for it so far.
     shown: RefCell<String>,
     kept: RefCell<Vec<LocalTranscriptEntry>>,
@@ -149,6 +151,7 @@ impl Thread {
             direct: Cell::new(false),
             relay_seen: RefCell::default(),
             elsewhere_icon: RefCell::default(),
+            skip_lead: Cell::new(false),
             shown: RefCell::default(),
             kept: RefCell::default(),
             remembered: RefCell::default(),
@@ -176,6 +179,7 @@ impl Thread {
         self.remember(agent.key());
         self.elsewhere
             .set(matches!(agent.place, ChatPlace::Elsewhere(_)));
+        self.skip_lead.set(agent.is_skip_lead());
         *self.elsewhere_icon.borrow_mut() = match &agent.place {
             ChatPlace::Elsewhere(_) => Some(agent.icon_source()).filter(|icon| !icon.is_empty()),
             _ => None,
@@ -363,8 +367,9 @@ impl Thread {
         if !self.first_sighting(key, entry.timestamp_ms) {
             return None;
         }
-        // The Skip lead ends a reply about a task with the task's details.
-        let task = if !mine && source.eq_ignore_ascii_case(SKIP_LEAD) {
+        // The Skip lead ends a reply about a task with the task's details;
+        // only its replies are read for one, not a namesake's.
+        let task = if !mine && self.skip_lead.get() {
             let (message, task) = SkipTask::parse_reply(&entry.text);
             entry.text = message;
             task
