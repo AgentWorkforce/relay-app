@@ -207,6 +207,13 @@ fn configure_sharing(
     }
     let mut chosen = options.sharing;
     if chosen.is_none() && ui.interactive() {
+        // Said before the question, so the choice is an informed one.
+        ui.event(
+            "sharing",
+            json!({"message":crate::sharing_disclosure::terminal_text(
+                &crate::sharing_disclosure::settings_policy(current.title(), false),
+            )}),
+        );
         ui.event("sharing", json!({"message":format!("Upload policy is {}. selected shares only chosen chats; new uploads future chats; all uploads existing and future chats.", current.name())}));
         let answer = ui
             .prompt("Upload policy (selected, new, all; Enter keeps current):")
