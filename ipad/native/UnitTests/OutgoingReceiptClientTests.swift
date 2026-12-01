@@ -684,4 +684,77 @@ final class OutgoingReceiptClientTests: XCTestCase {
         _ = await client.refreshDelivery(for: agent)
         XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
     }
+
+    // MARK: A history load rechecks a final receipt once
+
+    private func redactedConsume() -> (Int, Any)? {
+        var redacted = consumeAnswer(delivery: "d_mine")
+        var entries = redacted["deliveries"] as! [[String: Any]]
+        entries[0]["explicit_consume"] = NSNull()
+        redacted["deliveries"] = entries
+        return ok(redacted)
+    }
+
+    private func reopen() async throws -> RelayAgent {
+        client.selectConversation(nil)
+        return try await openConversation()
+    }
+
+    func testReopeningRechecksReadAndARedactedConsumeShowsAccepted() async throws {
+        var agent = try await openAgentRow(first: consumeAnswer(delivery: "d_mine"))
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
+        let answer = redactedConsume()
+        net.deliveries = { _ in answer }
+        agent = try await reopen()
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(lookups.count, 2)
+    }
+
+    func testReopeningRechecksAPersonsAcceptedAndNoAcceptedAtShowsSent() async throws {
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        let accepted = ok(acceptedRow(message: "m_mine", delivery: "d_mine"))
+        net.deliveries = { _ in accepted }
+        await signIn()
+        var agent = try await openConversation()
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        let queued = ok(rows([("d_mine", false)], message: "m_mine"))
+        net.deliveries = { _ in queued }
+        agent = try await reopen()
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+    }
+
+    func testAHistoryLoadIssuesExactlyOneLookupForAFinalRowAndThePollNone() async throws {
+        let agent = try await openAgentRow(first: consumeAnswer(delivery: "d_mine"))
+        XCTAssertEqual(lookups.count, 1)
+        await client.loadHistory(for: agent)
+        XCTAssertEqual(lookups.count, 2, "one per history load")
+        await client.loadHistory(for: agent)
+        XCTAssertEqual(lookups.count, 3)
+        // The post-send poll's call stops at the final receipt.
+        let settled = await client.refreshDelivery(for: agent)
+        XCTAssertTrue(settled)
+        XCTAssertEqual(lookups.count, 3, "no lookup from the poll after a final state")
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
+    }
+
+    func testAnOlderLookupArrivingAfterTheReopenLookupIsDropped() async throws {
+        let agent = try await openAgentRow(first: consumeAnswer(delivery: "d_mine"))
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
+        net.holdDeliveries = true
+        let older = Task { await client.loadHistory(for: agent) }
+        await waitUntil { self.net.heldCount == 1 }
+        let newer = Task { await client.loadHistory(for: agent) }
+        await waitUntil { self.net.heldCount == 2 }
+        XCTAssertEqual(net.heldCount, 2)
+        let redacted = redactedConsume()
+        net.deliveries = { _ in redacted }
+        net.releaseNewest()
+        await newer.value
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        let read = ok(consumeAnswer(delivery: "d_mine"))
+        net.deliveries = { _ in read }
+        net.releaseOldest()
+        await older.value
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted", "the older answer arriving last is dropped")
+    }
 }
