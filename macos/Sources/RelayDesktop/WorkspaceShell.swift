@@ -105,7 +105,7 @@ struct WorkspaceShell<Content: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Sessions")
-            if !model.page.isSettings {
+            if model.page == .chat || (model.page == .sessions && model.selectedLocalSession == nil) {
                 Button { model.showChat() } label: {
                     Label("Chat", systemImage: "bubble.left.and.bubble.right")
                         .zoomPadding(.horizontal, 8).zoomFrame(height: 44)

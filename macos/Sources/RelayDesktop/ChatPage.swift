@@ -57,8 +57,8 @@ struct ChatPage: View {
             model.showsSessionDetails = false
             if showingDirectFor != selected { showingDirectFor = nil }
         }
-        .task(id: windowIsVisible) {
-            guard windowIsVisible else { return }
+        .task(id: windowIsVisible && model.isCoreConnected) {
+            guard windowIsVisible, model.isCoreConnected else { return }
             while !Task.isCancelled {
                 now = currentTimeMs()
                 await relay.refreshChatInbox()

@@ -230,6 +230,7 @@ final class AppModelTests: XCTestCase {
         defer { model.shutdown() }
         let ready = await eventually { model.phase == .attached && model.queriedLocalSessions != nil && model.status != nil }
         XCTAssertTrue(ready)
+        model.showLocalSessions()
         let projectedRows = Locked<Int?>(nil)
         let host = NSHostingView(rootView: MainWindowView().environment(model)
             .onPreferenceChange(LocalSessionCountPreference.self) { projectedRows.value = $0 })
@@ -259,6 +260,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(live)
         let queried = await eventually(2) { model.queriedLocalSessions?.contains { $0.target.id == "fresh-full-window" } == true }
         XCTAssertTrue(queried, "A completed history query must not hide new relay-only sessions while status is held")
+        XCTAssertTrue(model.chatSessionRows.contains { $0.sessionID == "fresh-full-window" })
         XCTAssertGreaterThan(core.callCount("uploader.sessions.query"), queries)
         let renderDeadline = ProcessInfo.processInfo.systemUptime + 2
         let output = (ProcessInfo.processInfo.environment["REQUEST_RENDER_DIR"] ?? ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_ARTIFACTS"]).map {
@@ -486,14 +488,17 @@ final class AppModelTests: XCTestCase {
         let before = core.allParams("telemetry.record").count
         model.openConnection(URL(string: "agentrelay://message?to=web%40desk")!)
         let messageVisible = await eventually {
-            self.core.allParams("telemetry.record").contains {
+            self.core.allParams("telemetry.record").dropFirst(before).contains {
                 $0["operation"] as? String == "page_view" && $0["surface"] as? String == "messages"
             }
         }
         XCTAssertTrue(messageVisible)
         model.showSettingsWindow(.general)
         let settingsVisible = await eventually {
-            self.core.allParams("telemetry.record").contains { $0["operation"] as? String == "settings" }
+            let events = self.core.allParams("telemetry.record").dropFirst(before)
+            return events.contains { $0["operation"] as? String == "settings" } && events.contains {
+                $0["operation"] as? String == "page_view" && $0["surface"] as? String == "settings_general"
+            }
         }
         XCTAssertTrue(settingsVisible)
         let events = Array(core.allParams("telemetry.record").dropFirst(before))
@@ -3524,6 +3529,8 @@ final class AppModelTests: XCTestCase {
         let model = model()
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
+        let connected = await eventually { model.isCoreConnected && model.client.offers(CoreMethod.messagesInbox) }
+        XCTAssertTrue(connected)
         let relay = model.relay
         await relay.refreshChatInbox()
         XCTAssertEqual(relay.chatUnread, ["bot": 2])
