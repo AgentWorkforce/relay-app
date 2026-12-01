@@ -273,9 +273,8 @@ fn a_repaid_background_deadline_wins_over_a_current_hint() {
             scheduler.hot_ready(repaid);
             assert!(scheduler.background_due() < repaid,
                 "a due ordinary turn establishes new cost instead of retaining borrowed archive debt");
-            assert_eq!(scheduler.owed.as_ref().unwrap().paths.len(), 2,
-                "an ordinary turn also yields after one acquisition");
-            for _ in 0..2 { scheduler.hot_ready(scheduler.background_due()); }
+            assert!(scheduler.owed.is_none(),
+                "a repaid ordinary window completes all three distinct obligations within its eight-path budget");
             for id in ["first", "second"] {
                 assert_eq!(crate::history::probe::live::tests::events(scheduler.context.store.db_path(), id), 2,
                     "due ordinary turns must finish their retained archive paths");

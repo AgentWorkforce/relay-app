@@ -2,6 +2,7 @@
 use super::*;
 mod cold;
 mod initial;
+mod ordinary;
 mod pacing;
 mod remote;
 mod selection;
@@ -372,21 +373,8 @@ impl<'a> Scheduler<'a> {
         }
     }
 
-    fn hot(&mut self) {
-        let started = Instant::now();
-        let Some(pending) = self.owed.as_ref() else {
-            return;
-        };
-        let paths = self
-            .selection
-            .next(pending, &self.recent_hot)
-            .into_iter()
-            .collect();
-        self.hot_paths(paths, false, started);
-    }
 
     fn hot_current(&mut self) {
-        let started = Instant::now();
         let Some(path) = self.current_path() else {
             return;
         };
@@ -395,7 +383,10 @@ impl<'a> Scheduler<'a> {
             .as_ref()
             .is_some_and(|pending| pending.priority.contains(&path));
         self.current_recent_next = !self.current_recent_next;
-        self.hot_paths(vec![path.clone()], true, started);
+        let previous = self.context.last;
+        self.hot_paths(vec![path.clone()], true, true);
+        let options = self.options().clone();
+        self.pacing.completed(previous, self.context.last, true, &options);
         // A failed attempt retains its obligation, but cannot pin either
         // bounded hint class ahead of all of its siblings.
         if let Some(pending) = self.owed.as_mut() {
@@ -406,16 +397,16 @@ impl<'a> Scheduler<'a> {
         }
     }
 
-    fn hot_paths(&mut self, paths: Vec<PathBuf>, borrowed: bool, started: Instant) {
+    fn hot_paths(&mut self, paths: Vec<PathBuf>, borrowed: bool, paced: bool) -> bool {
         let Some(pending) = self.owed.as_ref() else {
-            return;
+            return false;
         };
         let fs_event = pending.fs_event;
         if paths.is_empty() {
             if !pending.full {
                 self.owed = None;
             }
-            return;
+            return false;
         }
         if let Ok(watch) = &self.context.watch.watch {
             self.recent.remember(
@@ -424,13 +415,13 @@ impl<'a> Scheduler<'a> {
                     .flat_map(|path| watch.sources(path).map(|source| (source, path.clone()))),
             );
         }
-        let paced = if borrowed {
+        let due = if borrowed {
             self.pacing.current_due(self.context.last, self.options())
         } else {
             self.background_due()
         };
         let debounced = pending.first + self.context.options.debounce;
-        let waited = Some(paced.saturating_duration_since(debounced.max(self.context.last.ended)));
+        let waited = paced.then(|| due.saturating_duration_since(debounced.max(self.context.last.ended)));
         // A successful public report may be lost after an inner committed
         // prefix. Observe the durable feed independently on every outcome;
         // this is a wake request, not capture completion or upload authority.
@@ -442,15 +433,20 @@ impl<'a> Scheduler<'a> {
             collector::DESTINATION,
             collector::INSTANCE,
         );
+        let mut took = Duration::ZERO;
         let outcome = self
             .roots
             .extra_claude_roots(&self.context.store)
             .and_then(|extra| {
-                if fs_event {
+                let sources = Some(pending.exact_sources());
+                // Selection, feed observation and hint setup are not sweep
+                // cost and must not be multiplied by the capture duty factor.
+                let started = Instant::now();
+                let outcome = if fs_event {
                     history::sweep_paths_with_roots(
                         &self.context.store,
                         true,
-                        Some(pending.exact_sources()),
+                        sources,
                         Some(paths.clone()),
                         extra,
                         move || stopping(&stop),
@@ -459,11 +455,13 @@ impl<'a> Scheduler<'a> {
                     self.safety.sweep(
                         &self.context.store,
                         extra,
-                        Some(pending.exact_sources()),
+                        sources,
                         paths.clone(),
                         move || stopping(&stop),
                     )
-                }
+                };
+                took = started.elapsed();
+                outcome
             });
         delivery::live_lane::complete_hint(
             &self.context.directory.join("history.db"),
@@ -476,13 +474,8 @@ impl<'a> Scheduler<'a> {
             self.context.shared,
             stopping(self.context.cancelled),
         );
-        let completed = Swept {
-            ended: Instant::now(),
-            took: started.elapsed(),
-        };
-        let options = self.options().clone();
-        self.pacing
-            .completed(self.context.last, completed, borrowed, &options);
+        let keep_going = ordinary::continue_window(&outcome);
+        let completed = Swept { ended: Instant::now(), took };
         self.context.last = completed;
         self.hot_since_cold = true;
         let attempted: Vec<_> = self
@@ -538,6 +531,7 @@ impl<'a> Scheduler<'a> {
                 self.context.shared,
             );
         }
+        keep_going
     }
 
     fn wait(&mut self, now: Instant, hot_due: Option<Instant>) {
@@ -849,18 +843,18 @@ mod scheduling_tests {
                 scheduler.poll_recent(now);
                 assert!(scheduler.owed.as_ref().unwrap().full, "exercise actual recent-poll overflow after refresh");
                 // The two existing recent fixture paths may precede this
-                // archive path. Full coverage must preserve all three grants.
+                // archive path. Full coverage survives bounded eight-path windows.
                 for _ in 0..3 {
                     let before = scheduler.owed.as_ref().unwrap().paths.len();
                     scheduler.hot();
-                    assert_eq!(scheduler.owed.as_ref().unwrap().paths.len(), before - 1);
+                    assert_eq!(scheduler.owed.as_ref().unwrap().paths.len(), before - 8);
                 }
                 let db = scheduler.context.store.db_path();
                 assert_eq!(crate::history::probe::live::tests::events(db, "queued"), 1, "queued exact work must survive a later full notice");
                 assert_eq!(crate::history::probe::live::tests::events(db, "overflow"), 0, "overflowed paths belong to reconciliation, outside the bounded exact batch");
                 let pending = scheduler.owed.as_ref().unwrap();
                 assert!(pending.full);
-                assert_eq!(pending.paths.len(), 4093, "three singleton turns preserve the rest of the full obligation");
+                assert_eq!(pending.paths.len(), 4072, "three eight-path windows preserve the rest of the full obligation");
                 scheduler.refresh(now);
                 assert!(scheduler.rescan_again, "full coverage during a round must retain its successor obligation");
                 assert!(!scheduler.owed.as_ref().unwrap().full);
@@ -973,7 +967,7 @@ mod scheduling_tests {
                     2,
                     "a changed recent transcript must not wait behind archive notices",
                 );
-                assert_eq!(scheduler.owed.as_ref().unwrap().paths.len(), 4095);
+                assert_eq!(scheduler.owed.as_ref().unwrap().paths.len(), 4088);
             },
         );
     }

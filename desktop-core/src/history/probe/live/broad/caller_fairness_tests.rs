@@ -98,30 +98,35 @@ fn retained_safety_context_does_not_turn_a_path_failure_into_sibling_starvation(
 }
 
 #[test]
-fn one_ordinary_grant_captures_only_one_path_and_keeps_its_sibling_owed() {
+fn ordinary_window_drains_eight_healthy_singletons_without_losing_the_backlog() {
     scheduling_tests::with_native_scheduler(
-        "history::probe::live::broad::caller_fairness_tests::one_ordinary_grant_captures_only_one_path_and_keeps_its_sibling_owed",
+        "history::probe::live::broad::caller_fairness_tests::ordinary_window_drains_eight_healthy_singletons_without_losing_the_backlog",
         true,
-        |scheduler, _, paths| {
-            for (path, id) in paths.iter().zip(["first", "second"]) {
-                crate::history::probe::live::tests::append(path,
-                    &crate::history::probe::live::tests::transcript_line(id, "second"));
-            }
+        |scheduler, home, _| {
+            scheduler.initial = None;
+            let project = home.join(".claude/projects/healthy-backlog");
+            std::fs::create_dir_all(&project).unwrap();
+            let ids: Vec<_> = (0..16).map(|n| format!("10000000-2222-4333-8444-{n:012}")).collect();
+            let paths: Vec<_> = ids.iter().map(|id| {
+                let path = project.join(format!("{id}.jsonl"));
+                native(&path, id);
+                path
+            }).collect();
             scheduler.owed = Some(Owed {
                 first: Instant::now(), sources: HashSet::from([Source::Claude]), full: false,
                 fs_event: true, priority: Default::default(), paths: paths.iter().cloned().collect(),
             });
-            scheduler.hot();
-            let counts: Vec<_> = ["first", "second"].iter().map(|id|
-                crate::history::probe::live::tests::events(scheduler.context.store.db_path(), id)).collect();
-            assert_eq!(counts.iter().filter(|count| **count == 2).count(), 1,
-                "a hot grant must yield before a second atomic acquisition");
-            assert_eq!(scheduler.owed.as_ref().unwrap().paths.len(), 1);
-            scheduler.hot();
-            assert!(scheduler.owed.is_none());
-            for id in ["first", "second"] {
-                assert_eq!(crate::history::probe::live::tests::events(scheduler.context.store.db_path(), id), 2);
+            for remaining in [8, 0] {
+                scheduler.hot();
+                let captured = ids.iter().filter(|id|
+                    crate::history::probe::live::tests::events(scheduler.context.store.db_path(), id) > 0).count();
+                assert_eq!(captured, 16 - remaining,
+                    "one ordinary pacing window must retain the prior eight-path healthy throughput");
+                assert_eq!(scheduler.owed.as_ref().map_or(0, |pending| pending.paths.len()), remaining);
+                assert!(scheduler.background_due() >= scheduler.context.last.ended + scheduler.options().min_gap,
+                    "the window must still pay its configured recovery gap");
             }
+            assert!(scheduler.owed.is_none());
         },
     );
 }
