@@ -32,4 +32,5 @@ pub mod session_model;
 pub mod session_naming;
 pub mod session_query;
 pub mod sources;
+pub mod storage_maintenance;
 pub mod uploader;
