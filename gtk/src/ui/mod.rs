@@ -73,6 +73,7 @@ mod settings_claude_folders;
 mod settings_organization;
 pub mod settings_page;
 mod settings_spawn;
+mod sharing_disclosure;
 pub mod shell;
 mod sign_in_actions;
 pub mod skip_panel;
