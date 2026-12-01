@@ -142,7 +142,7 @@ final class MobileHandoffUITests: XCTestCase {
         send(app)
         XCTAssertTrue(app.staticTexts["Could not continue Claude"].firstMatch.waitForExistence(timeout: 10))
         // A subscript query takes at most 128 characters, so match the label.
-        let guidance = "Your last message may not have reached the session. Check the status under it and send it again only if it shows Queued or Sent, not Delivered."
+        let guidance = "Your last message may not have reached the session. Don't send it again if the status under it shows Accepted or Read; if it shows Queued or Sent, check the session for a reply first and send it again only if nothing shows it arrived."
         XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", guidance)).firstMatch.exists)
         XCTAssertTrue(app.buttons["Dismiss mobile handoff notice"].exists)
         XCTAssertFalse(app.buttons["Authorize"].exists)

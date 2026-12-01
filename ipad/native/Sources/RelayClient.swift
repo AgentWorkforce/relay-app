@@ -91,6 +91,9 @@ struct RelayAgent: Identifiable, Hashable, Sendable {
     let attachable: Bool
     /// A person (Relaycast `type: "human"`) rather than an agent.
     var isHuman = false
+    /// A roster record that states `type: "agent"`. Neither this nor
+    /// `isHuman` is set when the record states no type.
+    var isTypedAgent = false
     /// A person's display name; empty for agents.
     var displayName = ""
     var lastSeen: Date?
@@ -171,6 +174,7 @@ struct RelayAgent: Identifiable, Hashable, Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let host = string(metadata["host"])
         isHuman = PersonIdentity.isHuman(data)
+        isTypedAgent = PersonIdentity.isAgent(data)
         // A person is one identity across devices: no machine, and the
         // persona is their name, not an agent role.
         machine = isHuman ? "" : (host.isEmpty ? machineIn(address) : host)
@@ -249,6 +253,8 @@ struct RelayMessage: Identifiable {
     let id: String
     let text: String
     let sender: String
+    /// The server's agent ID of the sender (`agent_id`); empty when absent.
+    let senderID: String
     let mine: Bool
     let createdAt: Date?
     /// False when Relaycast sent no id and the row index stands in for one.
@@ -259,6 +265,7 @@ struct RelayMessage: Identifiable {
         id = hasServerID ? string(data["id"]) : String(index)
         text = string(data["text"])
         sender = string(data["agent_name"])
+        senderID = string(data["agent_id"])
         mine = sender == UserDefaults.standard.string(forKey: "relay.mobileName")
         let timestamp = string(data["created_at"])
         createdAt = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp))
@@ -481,6 +488,11 @@ private enum SecureStore {
         } else {
             self.sessionEventSnapshots = MemoryOnlySessionEventSnapshots()
         }
+        #if DEBUG
+        // UI tests: the fixture's person agent ID, kept where a Cloud
+        // credential answer keeps it.
+        if fixture { storeMessagingAgentID(RelayUITestFixture.personAgentID) }
+        #endif
     }
     /// The conversation whose relay history read has finished, found no
     /// thread or failed, so the chat can tell loading from empty.
@@ -497,9 +509,12 @@ private enum SecureStore {
     @Published private(set) var sessionSources: [String: String] = [:]
     /// Session IDs Cloud History has no copy of (a 404 for their analysis).
     @Published var sessionsMissingFromHistory: Set<String> = []
-    /// Outgoing messages Relaycast reports as read by someone other than the
-    /// sender, which happens when the broker puts them into the agent's session.
-    @Published var deliveredMessageIDs: Set<String> = []
+    /// Sender-side receipts for the latest outgoing message of an open
+    /// direct conversation, under the binding that asked for them. A failed,
+    /// unavailable or unmatched lookup stores nothing.
+    @Published private(set) var outgoingReceipts: [OutgoingReceiptBinding: OutgoingReceipt] = [:]
+    /// What each direct message sent through this app recorded, by message ID.
+    private var outgoingSends: [String: OutgoingSendRecord] = [:]
     @Published var attachedID: String?
     @Published var attachedMode: String?
     @Published var terminalEnded = false
@@ -577,6 +592,15 @@ private enum SecureStore {
     private var relaycast: String { SecureStore.read("relaycastURL") ?? defaultRelaycast }
     private var workspaceKey: String? { SecureStore.read("workspaceKey") }
     private var agentToken: String? { SecureStore.read("agentToken") }
+    /// The immutable Relaycast agent ID of the person `agentToken` speaks
+    /// as, from the Cloud credential answer that gave the token. Stored and
+    /// cleared with it; a token saved by an older build has none, and so no
+    /// receipt proof, until the next credential answer.
+    private var messagingAgentID: String? = SecureStore.read("messagingAgentID")
+    private func storeMessagingAgentID(_ id: String?) {
+        if let id, !id.isEmpty { SecureStore.write(id, for: "messagingAgentID") } else { SecureStore.remove("messagingAgentID") }
+        messagingAgentID = SecureStore.read("messagingAgentID")
+    }
     private var unreadStoragePrefix: String {
         let workspace = cloudWorkspaceID ?? "unknown"
         let mobileName = UserDefaults.standard.string(forKey: "relay.mobileName") ?? "unknown"
@@ -631,8 +655,11 @@ private enum SecureStore {
         throw RelayAPIError(message: "Agent Relay is busy. Try again in a moment.", status: 503,
                             code: "database_overloaded")
     }
+    /// `requiringPerson`: the immutable person agent ID this request must
+    /// run as. A credential refresh that returns another person is stored as
+    /// for any request, but this request is not sent again under it.
     private func api(_ path: String, agent: Bool = false, method: String = "GET", body: JSONObject? = nil,
-                     idempotencyKey: String? = nil) async throws -> Any {
+                     idempotencyKey: String? = nil, requiringPerson: String? = nil) async throws -> Any {
         #if DEBUG
         if let fixture = RelayUITestFixture.response(path, method: method, body: body) { return fixture }
         #endif
@@ -659,11 +686,15 @@ private enum SecureStore {
                 throw RelayAPIError(message: "Cloud returned a different Relaycast server for this workspace")
             }
             SecureStore.write(person.token, for: "agentToken")
+            storeMessagingAgentID(person.agentID)
             guard agentToken == person.token else {
                 throw RelayAPIError(message: "Could not save your messaging credential")
             }
             UserDefaults.standard.set(person.name, forKey: "relay.mobileName")
             registeredPushToken = nil
+            // A request bound to the person who sent a message is never sent
+            // as anyone else.
+            if let requiringPerson, requiringPerson != person.agentID { throw failure }
             result = try await resend(request, with: person.token, pausing: readScope)
         } catch let failure as RelayAPIError where !agent && failure.status == 401 {
             // Relaycast answers 401 for a workspace key it no longer knows: a
@@ -850,7 +881,7 @@ private enum SecureStore {
             return false
         }
     }
-    private func cloudPersonCredential(workspaceID: String) async throws -> (name: String, token: String, baseURL: String) {
+    private func cloudPersonCredential(workspaceID: String) async throws -> (name: String, token: String, baseURL: String, agentID: String) {
         guard UUID(uuidString: workspaceID) != nil else {
             throw RelayAPIError(message: "No Agent Relay workspace is selected")
         }
@@ -870,7 +901,7 @@ private enum SecureStore {
               (components?.port == nil || components?.port == 443) else {
             throw RelayAPIError(message: "Cloud did not return a valid messaging identity")
         }
-        return (name, token, base.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+        return (name, token, base.trimmingCharacters(in: CharacterSet(charactersIn: "/")), string(identity["agentId"]))
     }
     func checkConnection() async {
         guard paired, !signingOut else { return }
@@ -1037,6 +1068,7 @@ private enum SecureStore {
         let previousKey = workspaceKey
         let previousURL = SecureStore.read("relaycastURL")
         let previousToken = agentToken
+        let previousAgentID = messagingAgentID
         let previousMobileName = UserDefaults.standard.string(forKey: "relay.mobileName")
         if previousKey != key {
             summaries = [:]
@@ -1060,6 +1092,7 @@ private enum SecureStore {
             SecureStore.write(key, for: "workspaceKey")
             SecureStore.write(messagingIdentity.baseURL, for: "relaycastURL")
             SecureStore.write(messagingIdentity.token, for: "agentToken")
+            storeMessagingAgentID(messagingIdentity.agentID)
             guard workspaceKey == key, agentToken == messagingIdentity.token,
                   relaycast == messagingIdentity.baseURL else {
                 throw RelayAPIError(message: "Could not save the messaging credential")
@@ -1071,12 +1104,14 @@ private enum SecureStore {
             else { SecureStore.remove("relaycastURL") }
             if let previousToken { SecureStore.write(previousToken, for: "agentToken") }
             else { SecureStore.remove("agentToken") }
+            storeMessagingAgentID(previousAgentID)
             if let previousMobileName { UserDefaults.standard.set(previousMobileName, forKey: "relay.mobileName") }
             else { UserDefaults.standard.removeObject(forKey: "relay.mobileName") }
             throw error
         }
         workspaceKeyRecovery.reset()
-        if previousToken != messagingIdentity.token || previousURL != messagingIdentity.baseURL {
+        if previousToken != messagingIdentity.token || previousURL != messagingIdentity.baseURL
+            || previousAgentID != messagingIdentity.agentID {
             resetPeople()
             registeredPushToken = nil
             advanceSessionGeneration()
@@ -1120,7 +1155,8 @@ private enum SecureStore {
             latestIncomingMessageIDs = [:]
             conversationsInitialized = false
             selectedConversation = nil
-            deliveredMessageIDs = []
+            outgoingReceipts = [:]
+            outgoingSends = [:]
         }
         UserDefaults.standard.set(id, forKey: "relay.workspaceID")
         cloudWorkspaceID = id
@@ -1148,6 +1184,7 @@ private enum SecureStore {
         registeredPushToken = nil
         await closeTerminal()
         UserDefaults.standard.removeObject(forKey: hiddenConversationsKey)
+        storeMessagingAgentID(nil)
         for key in ["workspaceKey", "agentToken", "relaycastURL", "cloudAccessToken", "cloudRefreshToken", "cloudAccessExpiresAt",
                     "cloudPendingDeviceCode", "cloudPendingExpiresAt", "cloudPendingUserCode", "cloudPendingURL"] {
             SecureStore.remove(key)
@@ -1185,7 +1222,8 @@ private enum SecureStore {
         localMessageNotices = LocalMessageNotices()
         latestIncomingMessageIDs = [:]
         conversationsInitialized = false
-        deliveredMessageIDs = []
+        outgoingReceipts = [:]
+        outgoingSends = [:]
         summaries = [:]
         goals = [:]
         resetRowSummaries()
@@ -2283,18 +2321,67 @@ private enum SecureStore {
         guard let result = try? await api(path, agent: true), current() else { return .failed }
         return .messages(objects(result).reversed().enumerated().map { RelayMessage($0.element, index: $0.offset) })
     }
-    /// Checks whether the latest outgoing message in the open conversation has
-    /// reached its recipient. Returns true once it has.
+    /// The person messages are sent as now, by immutable IDs, or nil when
+    /// the app holds no such proof: not signed in through Cloud, no
+    /// workspace, or a token saved without its person agent ID.
+    private var signedInAuthor: OutgoingAuthor? {
+        guard paired, !signingOut, UserDefaults.standard.string(forKey: "relay.messagingIdentitySource") == "cloud",
+              let personID = messagingAgentID, let workspaceID = cloudWorkspaceID else { return nil }
+        return OutgoingAuthor(personID: personID, workspaceID: workspaceID,
+                              server: relaycast.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
+    }
+    /// What a receipt lookup for the latest outgoing message to `agent`
+    /// would answer for now, or nil when it may not be looked up.
+    func outgoingReceiptBinding(for agent: RelayAgent) -> OutgoingReceiptBinding? {
+        let message = messages.last(where: \.mine)
+        let messageID = message?.hasServerID == true ? message?.id : nil
+        let thread = conversationIDs[agent.name]
+        return OutgoingReceiptBinding.current(
+            session: sessionGeneration, live: paired && !signingOut, signedIn: signedInAuthor,
+            sent: messageID.flatMap { outgoingSends[$0] }, authorID: message?.senderID ?? "",
+            selectedConversation: selectedConversation, agent: agent, threadID: thread,
+            recipient: OutgoingRecipient.resolve(threads: latestConversationThreads, threadID: thread,
+                                                 name: agent.name, sender: message?.sender ?? ""),
+            recipientIsAgent: OutgoingReceiptBinding.isTypedAgent(conversationAgentMetadata[agent.name]),
+            messageID: messageID)
+    }
+    /// The receipt for the latest outgoing message to `agent`, as shown now.
+    func outgoingReceipt(for agent: RelayAgent) -> OutgoingReceipt {
+        outgoingReceiptBinding(for: agent).flatMap { outgoingReceipts[$0] } ?? .unknown
+    }
+    /// One lookup of the sender-side delivery status of the latest outgoing
+    /// message in the open direct conversation, as the person who sent it.
+    /// Returns true when there is nothing more to ask: the row was consumed,
+    /// failed, or accepted by a recipient that cannot show a consume. The
+    /// request runs under the person's own messaging credential
+    /// (`agent: true`), never the workspace key, and is not sent again under
+    /// a refreshed credential for another person. An answer that comes
+    /// back after a sign-out, workspace or person change, another
+    /// conversation or a newer message is dropped; a failed, unavailable or
+    /// unmatched lookup stays unknown. There is no other request, credential
+    /// or fallback route.
     @discardableResult
     func refreshDelivery(for agent: RelayAgent) async -> Bool {
-        guard selectedConversation == agent.id,
-              let message = messages.last(where: \.mine), message.hasServerID else { return false }
-        if deliveredMessageIDs.contains(message.id) { return true }
-        let id = message.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? message.id
-        guard let result = try? await api("/messages/\(id)/readers", agent: true) else { return false }
-        guard MessageDelivery.delivered(readers: objects(result), sender: message.sender) else { return false }
-        deliveredMessageIDs.insert(message.id)
-        return true
+        // Without a proven person, or in a channel, nothing can ever be asked.
+        guard let binding = outgoingReceiptBinding(for: agent) else {
+            return signedInAuthor == nil || agent.source == .channel
+        }
+        if outgoingReceipts[binding]?.settled(recipientIsAgent: binding.recipientIsAgent) == true { return true }
+        let result: Any
+        do {
+            let id = binding.message.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? binding.message
+            result = try await api("/messages/\(id)/deliveries", agent: true, requiringPerson: binding.author.personID)
+        } catch {
+            return false
+        }
+        guard OutgoingReceiptBinding.applies(binding, now: outgoingReceiptBinding(for: agent)) else { return false }
+        // A row chosen by an earlier answer stays the row: a later answer
+        // with another one says nothing.
+        let receipt = OutgoingReceipt.decode(deliveries: result, for: binding,
+                                             pinnedDelivery: outgoingReceipts[binding]?.deliveryID)
+        guard receipt.settlement != .unknown else { return false }
+        outgoingReceipts[binding] = receipt
+        return receipt.settled(recipientIsAgent: binding.recipientIsAgent)
     }
     /// Only server metadata can describe a handoff; viewing has no side effect.
     func handoffNotice(for agent: RelayAgent) -> MobileHandoffNotice? {
@@ -2321,9 +2408,10 @@ private enum SecureStore {
     func nativeContinuationNotice(for agent: RelayAgent) -> String? {
         (conversationAgentMetadata[agent.name] ?? agent).nativeContinuationNotice
     }
-    func deliveryLabel(for message: RelayMessage, to agent: RelayAgent) -> String {
-        let current = conversationAgentMetadata[agent.name] ?? agent
-        return current.deliveryLabel(delivered: deliveredMessageIDs.contains(message.id))
+    /// "Read" or "Accepted" for the latest outgoing message's proven
+    /// receipt (see `OutgoingReceipt.label`), otherwise its confirmed send state.
+    func deliveryLabel(to agent: RelayAgent) -> String {
+        outgoingReceipt(for: agent).label(sendState: (conversationAgentMetadata[agent.name] ?? agent).sentStateLabel)
     }
     func send(_ text: String, to agent: RelayAgent) async -> Bool {
         if case .accepted = await send(text, attachments: [], to: agent) { return true }
@@ -2354,7 +2442,14 @@ private enum SecureStore {
             }
             var body: JSONObject = ["to": agent.name, "text": text]
             if !attachments.isEmpty { body["attachments"] = attachments.map(\.id) }
+            let author = signedInAuthor, session = sessionGeneration
             let response = try await api("/dm", agent: true, method: "POST", body: body, idempotencyKey: idempotencyKey)
+            // The person it ran as, if still the one signed in after any
+            // credential refresh during the request.
+            if let author, author == signedInAuthor, session == sessionGeneration,
+               let sent = OutgoingSendRecord.record(answer: response, author: author, session: session) {
+                outgoingSends[sent.messageID] = sent.record
+            }
             // The first message starts the thread: a voice call may look it up again now.
             threadMisses.sent(to: agent.name)
             return response
@@ -2375,8 +2470,8 @@ private enum SecureStore {
             #if DEBUG
             MobileHandoffFixture.trace("history finished; send completed")
             #endif
-            // Delivery usually follows within seconds; check briefly, then
-            // leave it to the regular history refresh.
+            // A receipt usually follows within seconds; check briefly,
+            // then leave it to the regular history refresh.
             for _ in 0..<10 where self.selectedConversation == agent.id {
                 if await self.refreshDelivery(for: agent) { break }
                 try? await Task.sleep(for: .seconds(3))

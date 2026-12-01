@@ -1,0 +1,583 @@
+import Security
+import XCTest
+@testable import AgentRelayiPad
+
+/// A synthetic Cloud and Relaycast for the outgoing receipt path, behind
+/// URLSession: every request is answered here and recorded with its bearer
+/// token, so nothing leaves the test host. Names, IDs and tokens are invented.
+final class ReceiptNetwork: URLProtocol {
+    static let workspaceID = "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d"
+    static let relaycast = "https://receipts-relay.example"
+    static let workspaceKey = "rk_live_receiptsreceiptsrec01"
+    static let me = "unit-receipt-person"
+    static let personID = "agent-receipt-person"
+    static let peer = "unit-receipt-peer"
+    static let peerID = "agent-receipt-peer"
+    static let thread = "dm_unit_receipt"
+
+    struct Seen: Equatable {
+        let method: String
+        let path: String
+        let token: String
+    }
+
+    /// What the server answers; set by the test, read on URLSession's threads.
+    final class State: @unchecked Sendable {
+        private let lock = NSLock()
+        private var _seen: [Seen] = []
+        /// Credential answers in order; the last repeats.
+        var credentials: [[String: Any]] = []
+        private var credentialIndex = 0
+        /// The peer's roster `type`; nil leaves it out.
+        var peerType: String? = "human"
+        /// Newest first, as Relaycast returns them.
+        var history: [[String: Any]] = []
+        var sendAnswer: [String: Any] = [:]
+        /// The deliveries answer for a request's token: status and body, or nil for offline.
+        var deliveries: @Sendable (_ token: String) -> (Int, Any)? = { _ in (404, ["error": ["code": "route_not_found"]]) }
+        var holdDeliveries = false
+        private var held: [DispatchSemaphore] = []
+        /// Conversation list reads answered 401 for this token.
+        var refuseConversationsFor: String?
+
+        var seen: [Seen] { lock.withLock { _seen } }
+        var heldCount: Int { lock.withLock { held.count } }
+        func record(_ request: Seen) { lock.withLock { _seen.append(request) } }
+        func nextCredential() -> [String: Any] {
+            lock.withLock {
+                let answer = credentials[min(credentialIndex, credentials.count - 1)]
+                credentialIndex += 1
+                return answer
+            }
+        }
+        func hold() -> DispatchSemaphore {
+            let gate = DispatchSemaphore(value: 0)
+            lock.withLock { held.append(gate) }
+            return gate
+        }
+        func release() { lock.withLock { held.forEach { $0.signal() }; held = [] } }
+    }
+
+    nonisolated(unsafe) static var state = State()
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let state = Self.state
+        let url = request.url!
+        let token = (request.value(forHTTPHeaderField: "Authorization") ?? "").replacingOccurrences(of: "Bearer ", with: "")
+        let method = request.httpMethod ?? "GET"
+        let host = url.host ?? ""
+        let path = host == "receipts-relay.example" ? String(url.path.dropFirst("/v1".count)) : url.path
+        state.record(Seen(method: method, path: path, token: token))
+        let ok = { (data: Any) -> (Int, Any)? in (200, ["ok": true, "data": data]) }
+        let answer: (Int, Any)?
+        switch (host, path) {
+        case ("agentrelay.com", "/cloud/api/v1/auth/whoami"):
+            answer = (200, ["user": ["name": "Unit Person"], "currentWorkspace": ["id": Self.workspaceID]])
+        case ("agentrelay.com", "/cloud/api/v1/workspaces/\(Self.workspaceID)/resolve"):
+            answer = (200, ["relaycastApiKey": Self.workspaceKey, "name": "Unit Workspace",
+                            "urls": ["relaycastUrl": Self.relaycast]])
+        case ("agentrelay.com", "/cloud/api/v1/workspaces/\(Self.workspaceID)/messaging/identity/credential"):
+            answer = (200, ["identity": state.nextCredential()])
+        case ("receipts-relay.example", "/dm/conversations"):
+            if let refused = state.refuseConversationsFor, refused == token {
+                answer = (401, ["error": ["code": "unauthorized"]])
+            } else {
+                answer = ok([["id": Self.thread,
+                              "participants": [["agent_name": Self.me, "agent_id": Self.personID],
+                                               ["agent_name": Self.peer, "agent_id": Self.peerID]]]])
+            }
+        case ("receipts-relay.example", "/dm/\(Self.thread)/messages"):
+            answer = ok(state.history)
+        case ("receipts-relay.example", "/dm") where method == "POST":
+            let sent = state.sendAnswer
+            if let message = sent["message"] as? [String: Any] {
+                state.history.insert(message.merging(["agent_name": Self.me, "text": "Invented text",
+                                                      "created_at": "2026-11-01T10:05:00.000Z"]) { old, _ in old }, at: 0)
+            }
+            answer = ok(sent)
+        case ("receipts-relay.example", let path) where path.hasPrefix("/messages/") && path.hasSuffix("/deliveries"):
+            if state.holdDeliveries {
+                let gate = state.hold()
+                DispatchQueue.global().async { [self] in
+                    gate.wait()
+                    self.respond(state.deliveries(token))
+                }
+                return
+            }
+            answer = state.deliveries(token)
+        case ("receipts-relay.example", let path) where path.hasPrefix("/agents"):
+            var entry: [String: Any] = ["name": Self.peer, "status": "online"]
+            if let type = state.peerType { entry["type"] = type }
+            answer = path == "/agents" ? ok([entry]) : ok([String: Any]())
+        case ("receipts-relay.example", "/inbox"):
+            answer = ok(["unread_channels": [], "mentions": [], "unread_dms": [], "recent_reactions": []])
+        case ("receipts-relay.example", _):
+            answer = ok([Any]())
+        default:
+            answer = (404, ["error": ["code": "not_found"]])
+        }
+        respond(answer)
+    }
+
+    private func respond(_ answer: (Int, Any)?) {
+        guard let (status, body) = answer else {
+            client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            return
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// The outgoing row's receipt through the production path: a saved Cloud
+/// sign-in whose credential answer carries the person's agent ID, a send,
+/// the deliveries lookup under that person's token, and the row's label.
+@MainActor
+final class OutgoingReceiptClientTests: XCTestCase {
+    private static let service = "com.agentworkforce.relayipad"
+    private static let secureKeys = ["cloudRefreshToken", "cloudAccessToken", "cloudAccessExpiresAt", "agentToken",
+                                     "messagingAgentID", "workspaceKey", "relaycastURL", "cloudPendingDeviceCode",
+                                     "cloudPendingExpiresAt", "cloudPendingUserCode", "cloudPendingURL"]
+    private static let defaultsKeys = ["relay.messagingIdentitySource", "relay.workspaceID", "relay.mobileName",
+                                       "relay.accountName", "relay.workspaceName", "relay.mobileIdentity"]
+    private var savedSecure: [String: String?] = [:]
+    private var savedDefaults: [String: Any?] = [:]
+    private var savedPushToken: String?
+    private var client: RelayClient!
+    private var net: ReceiptNetwork.State { ReceiptNetwork.state }
+    private let acceptedAt = "2026-11-01T10:06:00.000Z"
+    private let firstToken = "at_live_receipts_first"
+
+    // The app's keychain item, written the way the app writes it.
+    private func query(_ key: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
+         kSecAttrAccount as String: key]
+    }
+    private func readSecure(_ key: String) -> String? {
+        var item: CFTypeRef?
+        var search = query(key)
+        search[kSecReturnData as String] = true
+        search[kSecMatchLimit as String] = kSecMatchLimitOne
+        let status = SecItemCopyMatching(search as CFDictionary, &item)
+        if status == errSecMissingEntitlement { return UserDefaults.standard.string(forKey: "relay.simulator.\(key)") }
+        return (item as? Data).flatMap { String(data: $0, encoding: .utf8) }
+    }
+    private func writeSecure(_ value: String?, for key: String) {
+        SecItemDelete(query(key) as CFDictionary)
+        UserDefaults.standard.removeObject(forKey: "relay.simulator.\(key)")
+        guard let value else { return }
+        var item = query(key)
+        item[kSecValueData as String] = Data(value.utf8)
+        item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        if SecItemAdd(item as CFDictionary, nil) == errSecMissingEntitlement {
+            UserDefaults.standard.set(value, forKey: "relay.simulator.\(key)")
+        }
+    }
+
+    override func setUp() async throws {
+        for key in Self.secureKeys { savedSecure.updateValue(readSecure(key), forKey: key) }
+        for key in Self.defaultsKeys { savedDefaults.updateValue(UserDefaults.standard.object(forKey: key), forKey: key) }
+        for key in Self.secureKeys { writeSecure(nil, for: key) }
+        savedPushToken = RelayPushState.shared.token
+        RelayPushState.shared.token = nil
+        ReceiptNetwork.state = ReceiptNetwork.State()
+        net.credentials = [credential(token: firstToken)]
+        net.history = [message("m_peer", from: ReceiptNetwork.peer, id: ReceiptNetwork.peerID)]
+        URLProtocol.registerClass(ReceiptNetwork.self)
+    }
+
+    override func tearDown() async throws {
+        client?.selectConversation(nil)
+        client = nil
+        net.release()
+        URLProtocol.unregisterClass(ReceiptNetwork.self)
+        RelayPushState.shared.token = savedPushToken
+        for (key, value) in savedSecure { writeSecure(value, for: key) }
+        for (key, value) in savedDefaults {
+            if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+        }
+    }
+
+    private func credential(token: String, agentID: String? = ReceiptNetwork.personID) -> [String: Any] {
+        var identity: [String: Any] = ["name": ReceiptNetwork.me, "token": token, "relaycastUrl": ReceiptNetwork.relaycast]
+        if let agentID { identity["agentId"] = agentID }
+        return identity
+    }
+
+    private func message(_ id: String, from name: String, id authorID: String) -> [String: Any] {
+        ["id": id, "agent_name": name, "agent_id": authorID, "text": "Invented text", "created_at": "2026-11-01T10:00:00.000Z"]
+    }
+
+    private func acceptedRow(message: String, delivery: String = "d_sent", agentID: String = ReceiptNetwork.peerID,
+                             extra: [String: Any] = [:]) -> [String: Any] {
+        let row: [String: Any] = ["id": delivery, "agent_id": agentID, "agent_name": ReceiptNetwork.peer, "status": "delivered",
+                                  "state": "delivered", "accepted_at": acceptedAt]
+        return ["message_id": message, "deliveries": [row.merging(extra) { $1 }]]
+    }
+
+    /// A saved Cloud sign-in finished the way the app finishes one.
+    private func signIn() async {
+        let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3_600))
+        writeSecure("refresh-receipts", for: "cloudRefreshToken")
+        writeSecure("access-receipts", for: "cloudAccessToken")
+        writeSecure(expires, for: "cloudAccessExpiresAt")
+        UserDefaults.standard.set("device", forKey: "relay.messagingIdentitySource")
+        client = RelayClient()
+        client.isAppActive = { false }
+        client.notificationCenter = RelayNotificationCenter(delivered: { [] }, remove: { _ in }, post: { _ in })
+        await client.resumePendingSignIn()
+    }
+
+    private func openConversation() async throws -> RelayAgent {
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer }, "the conversation is listed")
+        client.selectConversation(agent)
+        await client.loadHistory(for: agent)
+        return agent
+    }
+
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    private var lookups: [ReceiptNetwork.Seen] { net.seen.filter { $0.path.hasSuffix("/deliveries") } }
+    private var readers: [ReceiptNetwork.Seen] { net.seen.filter { $0.path.hasSuffix("/readers") } }
+    /// Requests under the workspace key, or another credential than the person's.
+    private var workspaceKeyLookups: [ReceiptNetwork.Seen] { lookups.filter { $0.token == ReceiptNetwork.workspaceKey } }
+
+    // MARK: Send, lookup, label
+
+    func testASendIsAcceptedForTheExactRecipient() async throws {
+        await signIn()
+        XCTAssertTrue(client.paired)
+        net.sendAnswer = ["message": ["id": "m_sent", "agent_id": ReceiptNetwork.personID],
+                          "delivery": ["id": "d_sent", "agent_id": ReceiptNetwork.peerID]]
+        let row = acceptedRow(message: "m_sent")
+        net.deliveries = { _ in (200, ["ok": true, "data": row]) }
+        let agent = try await openConversation()
+        XCTAssertTrue(lookups.isEmpty, "the peer's own message is never looked up")
+
+        let outcome = await client.send("Invented text", attachments: [], to: agent)
+        XCTAssertEqual(outcome, .accepted(messageID: "m_sent"))
+        await waitUntil { client.deliveryLabel(to: agent) == "Accepted" }
+
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(lookups, [.init(method: "GET", path: "/messages/m_sent/deliveries", token: firstToken)],
+                       "one lookup, as the person who sent it")
+        XCTAssertTrue(readers.isEmpty)
+        XCTAssertEqual(client.outgoingReceiptBinding(for: agent)?.delivery, "d_sent")
+    }
+
+    func testTheRowMustBeTheDeliveryTheSendNamed() async throws {
+        await signIn()
+        net.sendAnswer = ["message": ["id": "m_sent", "agent_id": ReceiptNetwork.personID], "delivery": ["id": "d_sent"]]
+        let row = acceptedRow(message: "m_sent", delivery: "d_other")
+        net.deliveries = { _ in (200, ["ok": true, "data": row]) }
+        let agent = try await openConversation()
+        _ = await client.send("Invented text", attachments: [], to: agent)
+        await waitUntil { !self.lookups.isEmpty }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(lookups.isEmpty)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertTrue(client.outgoingReceipts.isEmpty)
+    }
+
+    /// A history row of the person's with fully valid consume evidence.
+    private func consumeAnswer(delivery: String = "d_mine") -> [String: Any] {
+        let at = acceptedAt
+        let evidence = { (kind: String) -> [String: Any] in
+            ["message_id": "m_mine", "evidence_id": "e_\(kind)", "kind": kind, "adapter": "unit-adapter",
+             "session_id": "s_unit", "turn_id": NSNull(), "source_at": NSNull(), "source_authority": NSNull(),
+             "observed_at": at, "delivery_id": delivery, "recipient_agent_id": ReceiptNetwork.peerID,
+             "recorded_at": at]
+        }
+        return acceptedRow(message: "m_mine", delivery: delivery, extra: [
+            "settlement": evidence("native_accepted"), "explicit_consume": evidence("explicit_consume")])
+    }
+
+    private func labelWithConsumeEvidence() async throws -> String {
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        let row = consumeAnswer()
+        net.deliveries = { _ in (200, ["ok": true, "data": row]) }
+        await signIn()
+        let agent = try await openConversation()
+        XCTAssertEqual(lookups.map(\.token), [firstToken])
+        return client.deliveryLabel(to: agent)
+    }
+
+    func testReadOnlyForARecipientTypedAsAnAgent() async throws {
+        net.peerType = "agent"
+        let label = try await labelWithConsumeEvidence()
+        XCTAssertEqual(label, "Read")
+    }
+
+    func testReadIsNotShownForAPerson() async throws {
+        net.peerType = "human"
+        let label = try await labelWithConsumeEvidence()
+        XCTAssertEqual(label, "Accepted")
+    }
+
+    func testReadIsNotShownWhenTheRosterStatesNoType() async throws {
+        net.peerType = nil
+        let label = try await labelWithConsumeEvidence()
+        XCTAssertEqual(label, "Accepted")
+    }
+
+    func testReadIsNotShownWhenTheTypeIsUnrecognised() async throws {
+        net.peerType = "service"
+        let label = try await labelWithConsumeEvidence()
+        XCTAssertEqual(label, "Accepted")
+    }
+
+    // MARK: Which row
+
+    private func rows(_ rows: [(id: String, accepted: Bool)], message: String) -> [String: Any] {
+        ["message_id": message, "deliveries": rows.map { row -> [String: Any] in
+            var entry: [String: Any] = ["id": row.id, "agent_id": ReceiptNetwork.peerID, "agent_name": ReceiptNetwork.peer,
+                                        "status": "delivered", "state": row.accepted ? "delivered" : "queued"]
+            if row.accepted { entry["accepted_at"] = acceptedAt }
+            return entry
+        }]
+    }
+
+    /// A history row of the person's (no delivery named), answered with `answer`.
+    private func historyLabel(_ answer: [String: Any]) async throws -> String {
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        net.deliveries = { _ in (200, ["ok": true, "data": answer]) }
+        await signIn()
+        let agent = try await openConversation()
+        XCTAssertEqual(lookups.count, 1)
+        return client.deliveryLabel(to: agent)
+    }
+
+    func testWithoutANamedDeliveryOneRowIsAccepted() async throws {
+        let label = try await historyLabel(rows([("d_one", true)], message: "m_mine"))
+        XCTAssertEqual(label, "Accepted")
+    }
+
+    func testWithoutANamedDeliveryAnAcceptedAndAQueuedRowAreAmbiguous() async throws {
+        let label = try await historyLabel(rows([("d_one", true), ("d_two", false)], message: "m_mine"))
+        XCTAssertEqual(label, "Sent")
+        XCTAssertTrue(client.outgoingReceipts.isEmpty)
+    }
+
+    func testWithoutANamedDeliveryTwoAcceptedRowsAreAmbiguous() async throws {
+        let label = try await historyLabel(rows([("d_one", true), ("d_two", true)], message: "m_mine"))
+        XCTAssertEqual(label, "Sent")
+        XCTAssertTrue(client.outgoingReceipts.isEmpty)
+    }
+
+    private func sentLabel(_ answer: [String: Any]) async throws -> String {
+        await signIn()
+        net.sendAnswer = ["message": ["id": "m_sent", "agent_id": ReceiptNetwork.personID], "delivery": ["id": "d_sent"]]
+        net.deliveries = { _ in (200, ["ok": true, "data": answer]) }
+        let agent = try await openConversation()
+        _ = await client.send("Invented text", attachments: [], to: agent)
+        await waitUntil { !self.lookups.isEmpty }
+        try? await Task.sleep(for: .milliseconds(100))
+        return client.deliveryLabel(to: agent)
+    }
+
+    func testANamedDeliverySelectsItsAcceptedRow() async throws {
+        let label = try await sentLabel(rows([("d_other", false), ("d_sent", true)], message: "m_sent"))
+        XCTAssertEqual(label, "Accepted")
+    }
+
+    func testANamedDeliveryDecidesEvenWhenAnotherRowIsAccepted() async throws {
+        let label = try await sentLabel(rows([("d_other", true), ("d_sent", false)], message: "m_sent"))
+        XCTAssertEqual(label, "Sent")
+    }
+
+    func testTheRowReadFirstCannotBeReplacedByAnother() async throws {
+        net.peerType = "agent"
+        let label = try await historyLabel(rows([("d_one", true)], message: "m_mine"))
+        XCTAssertEqual(label, "Accepted")
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        // A later answer with a different single row, even one with a
+        // proven consume, does not replace the row read first.
+        let other = consumeAnswer(delivery: "d_two")
+        net.deliveries = { _ in (200, ["ok": true, "data": other]) }
+        let settled = await client.refreshDelivery(for: agent)
+        XCTAssertFalse(settled)
+        XCTAssertEqual(lookups.count, 2)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        // The same row with a proven consume does.
+        let same = consumeAnswer(delivery: "d_one")
+        net.deliveries = { _ in (200, ["ok": true, "data": same]) }
+        _ = await client.refreshDelivery(for: agent)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
+    }
+
+    // MARK: Rows that are never looked up
+
+    func testACredentialWithoutAnAgentIDPairsNothingAndAsksNothing() async throws {
+        net.credentials = [credential(token: firstToken, agentID: nil)]
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        await signIn()
+        XCTAssertFalse(client.paired, "the app already refuses a credential without agentId")
+        XCTAssertTrue(lookups.isEmpty)
+    }
+
+    func testAHistoryRowBindsOnlyByThePersonsAgentID() async throws {
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: "agent-receipt-recreated"), at: 0)
+        let row = acceptedRow(message: "m_mine")
+        net.deliveries = { _ in (200, ["ok": true, "data": row]) }
+        await signIn()
+        var agent = try await openConversation()
+        XCTAssertNil(client.outgoingReceiptBinding(for: agent), "same name, another sender agent")
+        XCTAssertTrue(lookups.isEmpty)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+
+        // The same row authored by the person's own agent ID is looked up;
+        // with no send record, message and recipient decide.
+        net.history[0] = message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID)
+        client.selectConversation(nil)
+        agent = try await openConversation()
+        XCTAssertEqual(lookups.map(\.token), [firstToken])
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+    }
+
+    func testARelaunchWithATokenButNoStoredAgentIDAsksNothing() async throws {
+        // As an older build left it: paired through Cloud, no person agent ID.
+        writeSecure(ReceiptNetwork.workspaceKey, for: "workspaceKey")
+        writeSecure(firstToken, for: "agentToken")
+        writeSecure(ReceiptNetwork.relaycast, for: "relaycastURL")
+        UserDefaults.standard.set("cloud", forKey: "relay.messagingIdentitySource")
+        UserDefaults.standard.set(ReceiptNetwork.workspaceID, forKey: "relay.workspaceID")
+        UserDefaults.standard.set(ReceiptNetwork.me, forKey: "relay.mobileName")
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        let row = acceptedRow(message: "m_mine")
+        net.deliveries = { _ in (200, ["ok": true, "data": row]) }
+        client = RelayClient()
+        client.isAppActive = { false }
+        client.notificationCenter = RelayNotificationCenter(delivered: { [] }, remove: { _ in }, post: { _ in })
+        XCTAssertTrue(client.paired)
+        await client.refresh()
+        let agent = try await openConversation()
+        XCTAssertNil(client.outgoingReceiptBinding(for: agent))
+        XCTAssertTrue(lookups.isEmpty)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+    }
+
+    // MARK: Refused, unavailable and offline lookups
+
+    /// Opens a conversation whose latest row is the person's own, answering
+    /// its one lookup with `answer`.
+    private func lookUp(_ answer: @escaping @Sendable (String) -> (Int, Any)?) async throws -> RelayAgent {
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        net.deliveries = answer
+        await signIn()
+        return try await openConversation()
+    }
+
+    private func assertUnknown(_ agent: RelayAgent, lookups expected: [String], file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent", file: file, line: line)
+        XCTAssertTrue(client.outgoingReceipts.isEmpty, "nothing cached", file: file, line: line)
+        XCTAssertEqual(lookups.map(\.token), expected, file: file, line: line)
+        XCTAssertTrue(workspaceKeyLookups.isEmpty, "never the workspace key", file: file, line: line)
+        XCTAssertTrue(readers.isEmpty, "never /readers", file: file, line: line)
+    }
+
+    func testAnUnsupportedRouteIsUnknownAfterOneLookup() async throws {
+        let agent = try await lookUp { _ in (404, ["error": ["code": "route_not_found"]]) }
+        assertUnknown(agent, lookups: [firstToken])
+    }
+
+    func testAMessageTheServerWillNotShowIsUnknown() async throws {
+        let agent = try await lookUp { _ in (404, ["error": ["code": "message_not_found"]]) }
+        assertUnknown(agent, lookups: [firstToken])
+    }
+
+    func testAServerFailureIsUnknownAfterOneLookup() async throws {
+        let agent = try await lookUp { _ in (503, ["error": ["code": "unavailable"]]) }
+        assertUnknown(agent, lookups: [firstToken])
+    }
+
+    func testOfflineIsUnknownAfterOneLookup() async throws {
+        let agent = try await lookUp { _ in nil }
+        assertUnknown(agent, lookups: [firstToken])
+    }
+
+    func testARefusalIsRetriedOnceAsTheSamePersonOnly() async throws {
+        for status in [401, 403] {
+            net.credentials = [credential(token: firstToken), credential(token: "at_live_receipts_same")]
+            let agent = try await lookUp { _ in (status, ["error": ["code": "unauthorized"]]) }
+            assertUnknown(agent, lookups: [firstToken, "at_live_receipts_same"])
+            try await tearDown()
+            try await setUp()
+        }
+    }
+
+    func testASamePersonRefreshRetriesOnceAndIsApplied() async throws {
+        let second = "at_live_receipts_same"
+        net.credentials = [credential(token: firstToken), credential(token: second)]
+        let row = acceptedRow(message: "m_mine")
+        let agent = try await lookUp { token in
+            token == second ? (200, ["ok": true, "data": row]) : (401, [:])
+        }
+        XCTAssertEqual(lookups.map(\.token), [firstToken, second], "one logical lookup and one same-person retry")
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+    }
+
+    func testARefreshToAnotherPersonIsNotRetriedUnderIt() async throws {
+        let other = "at_live_receipts_other"
+        net.credentials = [credential(token: firstToken), credential(token: other, agentID: "agent-receipt-other-person")]
+        let row = acceptedRow(message: "m_mine")
+        let agent = try await lookUp { token in
+            token == other ? (200, ["ok": true, "data": row]) : (401, [:])
+        }
+        assertUnknown(agent, lookups: [firstToken])
+        XCTAssertNil(client.outgoingReceiptBinding(for: agent), "the row is no longer that person's to ask about")
+    }
+
+    // MARK: Stale answers
+
+    private func heldLookup(meanwhile change: () async -> Void) async throws -> RelayAgent {
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        let row = acceptedRow(message: "m_mine")
+        net.deliveries = { _ in (200, ["ok": true, "data": row]) }
+        net.holdDeliveries = true
+        await signIn()
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        client.selectConversation(agent)
+        let load = Task { await client.loadHistory(for: agent) }
+        await waitUntil { self.net.heldCount > 0 }
+        XCTAssertEqual(net.heldCount, 1)
+        await change()
+        net.release()
+        await load.value
+        XCTAssertTrue(client.outgoingReceipts.isEmpty, "nothing applied")
+        return agent
+    }
+
+    func testAnAnswerAfterAnIdentitySwitchIsDropped() async throws {
+        let agent = try await heldLookup { client.advanceSessionGeneration() }
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+    }
+
+    func testAnAnswerAfterAWorkspaceSwitchIsDropped() async throws {
+        _ = try await heldLookup { client.cloudWorkspaceID = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e" }
+    }
+
+    func testAnAnswerAfterAnotherChatOpenedIsDropped() async throws {
+        _ = try await heldLookup { client.selectConversation(nil) }
+    }
+
+    func testAnAnswerAfterThePersonChangedOnARefreshIsDropped() async throws {
+        net.credentials = [credential(token: firstToken), credential(token: "at_live_receipts_other",
+                                                                      agentID: "agent-receipt-other-person")]
+        let agent = try await heldLookup {
+            // Another request meets a refusal; its refresh returns another person.
+            net.refuseConversationsFor = firstToken
+            await client.refresh()
+        }
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+    }
+}

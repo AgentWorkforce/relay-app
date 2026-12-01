@@ -1600,7 +1600,7 @@ struct RelayWorkspaceView: View {
             // Part of the row so it scrolls into view and
             // slides with the bubble when times are revealed.
             if showsDelivery {
-                Text(client.deliveryLabel(for: message, to: agent))
+                Text(client.deliveryLabel(to: agent))
                     .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
                     .accessibilityIdentifier("Delivery status")
             }

@@ -19,7 +19,7 @@ struct MobileHandoffNotice: Equatable, Hashable, Sendable {
     /// The core's generic text for a failed or in-doubt Claude submission.
     /// It is replaced with app guidance; any other detail is shown as sent.
     static let unconfirmedDetail = "Claude's mobile connection could not be confirmed. Check the message status before sending again."
-    static let unconfirmedGuidance = "Your last message may not have reached the session. Check the status under it and send it again only if it shows Queued or Sent, not Delivered."
+    static let unconfirmedGuidance = "Your last message may not have reached the session. Don't send it again if the status under it shows Accepted or Read; if it shows Queued or Sent, check the session for a reply first and send it again only if nothing shows it arrived."
     static let unconfirmedHint = "If this keeps happening, keep the computer awake and the session running, and run /reload-plugins once in a session opened before mobile control was set up."
 
     /// The text shown under the title. Nothing here sends a message again.
@@ -53,9 +53,10 @@ extension RelayAgent {
         return "The verified computer owner's messages continue this conversation. \(approvals) Keep it awake and the session running."
     }
 
-    /// A provider name alone does not opt this session into native handoff.
-    func deliveryLabel(delivered: Bool) -> String {
-        if delivered { return "Delivered" }
+    /// The confirmed send state shown under the latest outgoing message. No
+    /// receipt changes it (see `OutgoingReceipt`). A provider name alone does
+    /// not opt this session into native handoff.
+    var sentStateLabel: String {
         if mobileNativeContinuationEnabled && isDesktopRegistration { return "Queued" }
         return mobileHandoffEnabled && isDesktopRegistration && ["claude", "claudecode"].contains(cli)
             ? "Queued" : "Sent"

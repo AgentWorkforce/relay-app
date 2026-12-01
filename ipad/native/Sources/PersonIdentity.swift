@@ -9,6 +9,12 @@ enum PersonIdentity {
         (data["type"] as? String)?.lowercased() == "human"
     }
 
+    /// Only an explicit `type: "agent"` marks an agent; a record with no or
+    /// another type is not known to be one.
+    static func isAgent(_ data: JSONObject) -> Bool {
+        (data["type"] as? String)?.lowercased() == "agent"
+    }
+
     /// Up to two initials from the display name, else from the handle's
     /// dash-separated parts, so "Ada Lovelace" and "ada-lovelace" are both "AL".
     static func initials(displayName: String, handle: String) -> String {

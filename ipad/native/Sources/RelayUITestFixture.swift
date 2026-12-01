@@ -15,6 +15,11 @@ enum RelayUITestFixture {
     static let enabled = ProcessInfo.processInfo.arguments.contains("-RelayUITestConversations")
     private static let me = "ui-test-person"
     private static var newer: Bool { ProcessInfo.processInfo.arguments.contains("-RelayUITestNewMessage") }
+    /// The fixture person's immutable agent ID, as a Cloud credential would
+    /// give it, with `-RelayUITestPersonProof`; otherwise none.
+    static var personAgentID: String? {
+        ProcessInfo.processInfo.arguments.contains("-RelayUITestPersonProof") ? "a_\(me)" : nil
+    }
 
     static func prepare() {
         guard enabled else { return }
@@ -65,8 +70,8 @@ enum RelayUITestFixture {
                 thread("dm_sam", peer: "sam-lee", messageID: "m_sam_1", text: "Lunch at noon?"),
             ]
         }
-        // Newest first, as Relaycast returns them. The builder has read the
-        // person's last message; the reviewer has not.
+        // Newest first, as Relaycast returns them. The builder's software
+        // accepted the person's last message; the reviewer's has not.
         if path.hasPrefix("/dm/dm_builder/messages") {
             return [message("m_me_builder", from: me, text: "Ship it"), message("m_builder_1", from: "builder", text: "Build passed")]
         }
@@ -74,8 +79,22 @@ enum RelayUITestFixture {
             let history = [message("m_me_reviewer", from: me, text: "Thanks"), message("m_reviewer_1", from: "reviewer", text: "Review is done")]
             return newer ? [message("m_reviewer_2", from: "reviewer", text: "One more thing on the PR")] + history : history
         }
-        if path == "/messages/m_me_builder/readers" {
-            return [["agent_name": "builder", "agent_id": "a_builder", "read_at": "2026-10-08T12:00:00.000Z"]]
+        if path == "/messages/m_me_builder/deliveries" {
+            var row: JSONObject = ["id": "d_me_builder", "agent_id": "a_builder", "agent_name": "builder", "status": "acked",
+                                   "state": "consumed", "accepted_at": "2026-10-08T12:00:00.000Z",
+                                   "acked_at": "2026-10-08T12:00:00.000Z", "read_at": "2026-10-08T12:00:00.000Z"]
+            // `-RelayUITestConsumeEvidence`: the builder's adapter attested an explicit consume.
+            if ProcessInfo.processInfo.arguments.contains("-RelayUITestConsumeEvidence") {
+                for kind in ["native_accepted", "explicit_consume"] {
+                    row[kind == "native_accepted" ? "settlement" : "explicit_consume"] = [
+                        "message_id": "m_me_builder", "evidence_id": "e_\(kind)", "kind": kind, "adapter": "ui-adapter",
+                        "session_id": "session-builder", "turn_id": NSNull(), "source_at": NSNull(),
+                        "source_authority": NSNull(), "observed_at": "2026-10-08T12:00:00.000Z",
+                        "delivery_id": "d_me_builder", "recipient_agent_id": "a_builder",
+                        "recorded_at": "2026-10-08T12:00:00.000Z"] as JSONObject
+                }
+            }
+            return ["message_id": "m_me_builder", "deliveries": [row]] as JSONObject
         }
         if path.hasSuffix("/readers") { return [JSONObject]() }
         if path.hasPrefix("/dm/") { return [JSONObject]() }
@@ -123,6 +142,11 @@ enum RelayUITestFixture {
                  "address": "sam-lee@cloud-1234567890", "status": offlinePerson ? "offline" : "active"],
             ]
             if !departed || path != "/agents?status=active" { roster.append(reviewer) }
+            // `-RelayUITestTypedAgent`: the builder's record states that it is an agent.
+            if ProcessInfo.processInfo.arguments.contains("-RelayUITestTypedAgent"),
+               let index = roster.firstIndex(where: { $0["name"] as? String == "builder" }) {
+                roster[index]["type"] = "agent"
+            }
             return (path == "/agents?status=active" ? roster.filter { $0["status"] as? String == "active" } : roster).map {
                 var row = $0
                 row["last_seen"] = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(Date())
