@@ -45,7 +45,9 @@ final class SkipCallModelTests: XCTestCase {
         available: Bool = true,
         microphone: Bool = true,
         start: ((SkipVoiceStartParams) async throws -> SkipVoiceCall)? = nil,
-        answer: @escaping (String) async throws -> String = { _ in "**fix-ci** waits on CI. Rerun it.\nACTIONS: []" }
+        answer: @escaping (String) async throws -> String = { _ in "**fix-ci** waits on CI. Rerun it.\nACTIONS: []" },
+        parts: [String] = [],
+        afterPart: @escaping (Int, Log) -> Void = { _, _ in }
     ) -> Setup {
         let log = Log()
         let transport = FakeTransport(log: log)
@@ -65,8 +67,13 @@ final class SkipCallModelTests: XCTestCase {
             microphone: { microphone }
         )
         let call = SkipCallModel(services: services)
-        call.ask = { text in
+        call.ask = { text, partial in
             log.asked.append(text)
+            // The answer so far, as the core reads it while Skip writes it.
+            for (index, part) in parts.enumerated() {
+                await partial(part)
+                afterPart(index, log)
+            }
             return try await answer(text)
         }
         call.history = { [SkipTurn(content: "Two sessions.", role: "assistant")] }
@@ -260,6 +267,58 @@ final class SkipCallModelTests: XCTestCase {
         XCTAssertEqual(deaf.call.error, SkipVoiceCopy.microphoneDenied)
         XCTAssertEqual(deaf.call.phase, .idle)
         XCTAssertEqual(deaf.log.lines, [])
+    }
+
+    func testAStreamedAnswerIsSaidASentenceAtATimeAndNeverTwice() async {
+        var saidBeforeTheEnd: [[String]] = []
+        let s = setup(
+            answer: { _ in "**fix-ci** waits on CI. Rerun it." },
+            parts: [
+                "**fix-ci** waits",
+                "**fix-ci** waits on CI. Rer",
+                "**fix-ci** waits on CI. Rerun it.\nACT",
+                "**fix-ci** waits on CI. Rerun it.\nACTIONS: []",
+            ],
+            afterPart: { _, log in
+                saidBeforeTheEnd.append(log.sent
+                    .filter { $0["type"] as? String == "session.commentary.append" }
+                    .compactMap { $0["content"] as? String })
+            }
+        )
+        await s.call.start()
+        speak("Why is fix-ci stuck?", at: 100, to: s.call)
+        delegate("d1", at: 200, to: s.call)
+        let answered = await eventually { s.call.timings["d1"]?.marks[.answered] != nil }
+        XCTAssertTrue(answered)
+        XCTAssertEqual(saidBeforeTheEnd, [
+            [],
+            ["fix-ci waits on CI."],
+            ["fix-ci waits on CI.", "Rerun it."],
+            ["fix-ci waits on CI.", "Rerun it."],
+        ], "each sentence is said once it is complete, and the ACTIONS line never")
+        XCTAssertEqual(commentary(s.log), ["fix-ci waits on CI.", "Rerun it."], "the whole answer says nothing twice")
+        let marks = s.call.timings["d1"]?.marks
+        XCTAssertNotNil(marks?[.firstText])
+        XCTAssertLessThanOrEqual(marks![.spoken]!, marks![.answered]!)
+    }
+
+    func testAStreamedAnswerHoldsBackCommandsAndKeepsTheCap() {
+        var answer = SkipVoiceAnswerStream()
+        XCTAssertEqual(answer.receive("It needs you.\nSUGG"), ["It needs you."])
+        XCTAssertEqual(answer.receive("It needs you.\nSUGGESTIONS: Why? Next?"), [])
+        XCTAssertEqual(answer.finish("It needs you."), [])
+
+        var long = SkipVoiceAnswerStream()
+        let sentence = "This sentence is forty characters long. "
+        let first = long.receive(String(repeating: sentence, count: 10))
+        let rest = long.finish(String(repeating: sentence, count: 30))
+        XCTAssertEqual(rest.last, SkipVoiceCopy.restInPanel)
+        XCTAssertEqual(first + rest, SkipVoiceSpeech.chunks(String(repeating: sentence, count: 30)))
+
+        var changed = SkipVoiceAnswerStream()
+        XCTAssertEqual(changed.receive("It waits. "), ["It waits."])
+        XCTAssertEqual(changed.finish("Something else entirely."), [SkipVoiceCopy.restInPanel],
+                       "an answer that no longer begins with what was said is not said again")
     }
 
     func testAnswersAreSaidWithoutMarkupOrSkipsListsAndCapped() {

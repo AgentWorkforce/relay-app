@@ -86,6 +86,40 @@ final class SkipPanelModelTests: XCTestCase {
         XCTAssertEqual(model.earlierTurns().first?.content, "Summary 1", "a call starts knowing the summary")
     }
 
+    func testASpokenQuestionIsReadAsSkipWritesIt() async {
+        let core = core()
+        defer { core.stop() }
+        let asked = Counter()
+        core.on("skip_panel.ask_stream") { params in
+            XCTAssertEqual(params["spoken"] as? Bool, true)
+            _ = asked.next()
+            return ["id": "q1"]
+        }
+        core.on("skip_panel.ask_read") { params in
+            XCTAssertEqual(params["id"] as? String, "q1")
+            switch params["seen"] as? Int ?? 0 {
+            case 0: return ["seq": 1, "text": "It's waiting", "tool": NSNull(), "answer": NSNull()]
+            default:
+                return ["seq": 2, "text": "It's waiting on CI.", "tool": NSNull(), "answer":
+                    ["message": "It's waiting on CI.", "suggestions": [String](), "actions": [[String: Any]]()]]
+            }
+        }
+        let model = model(core)
+        let running = Task { await model.run(identity: "site|me|ws") }
+        defer { running.cancel() }
+        let enabled = await eventually { model.isEnabled }
+        XCTAssertTrue(enabled)
+        model.show(page)
+        let summarized = await eventually(5) { model.thread?.summary != nil }
+        XCTAssertTrue(summarized)
+        var partials: [String] = []
+        let said = try? await model.askSpoken("Why is fix-ci stuck?") { partials.append($0) }
+        XCTAssertEqual(said, "It's waiting on CI.")
+        XCTAssertEqual(partials, ["It's waiting"])
+        XCTAssertEqual(asked.next(), 2, "asked once, as it is written")
+        XCTAssertEqual(model.thread?.turns.map(\.content), ["Why is fix-ci stuck?", "It's waiting on CI."])
+    }
+
     func testASpokenAnswersNavigationRunsOnceThroughTheCheckedPath() async {
         let core = FakeCore()
         defer { core.stop() }

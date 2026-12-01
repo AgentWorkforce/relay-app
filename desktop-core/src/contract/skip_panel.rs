@@ -142,3 +142,37 @@ pub struct SkipVoiceUsage {
     pub reported: bool,
     pub remaining_seconds: Option<f64>,
 }
+
+/// One question asked with its answer read as it is written
+/// (`skip_panel.ask_read`).
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct SkipAskStream {
+    pub id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct SkipAskReadParams {
+    pub id: String,
+    /// The `seq` last read; 0 at first. The read waits, up to ten seconds,
+    /// for more of the answer than that.
+    #[serde(default)]
+    pub seen: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct SkipAskCancelParams {
+    pub id: String,
+}
+
+/// The answer so far.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct SkipAskProgress {
+    /// Grows with each part of the answer; `text` changes only with it.
+    pub seq: u32,
+    /// Everything Skip has written so far.
+    pub text: String,
+    /// What Skip is looking up now, when it says.
+    pub tool: Option<String>,
+    /// The whole answer, once Skip is done; the question is then over.
+    pub answer: Option<SkipAnswer>,
+}

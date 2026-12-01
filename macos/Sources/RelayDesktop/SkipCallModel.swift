@@ -32,9 +32,9 @@ struct SkipCallServices {
 
 /// A call with Skip from the panel, over GPT-Live. GPT-Live listens and
 /// speaks; each request it hands to the app ("delegation") is asked of Skip
-/// the way a typed question is (`skip_panel.ask`, about the page shown and
-/// its conversation), the answer appears in the panel, and its words are
-/// handed back for GPT-Live to say.
+/// the way a typed question is (about the page shown and its conversation),
+/// the answer appears in the panel, and its words are handed back for
+/// GPT-Live to say, a sentence at a time as Skip writes them.
 @MainActor
 @Observable
 final class SkipCallModel {
@@ -58,8 +58,9 @@ final class SkipCallModel {
     private(set) var startedAt: Date?
 
     @ObservationIgnored private let services: SkipCallServices
-    /// Asks Skip `text` by voice about the page shown; the answer's words.
-    @ObservationIgnored var ask: (String) async throws -> String = { _ in "" }
+    /// Asks Skip `text` by voice about the page shown, telling `partial` the
+    /// answer so far as Skip writes it; the whole answer's words.
+    @ObservationIgnored var ask: (String, _ partial: @escaping @MainActor (String) -> Void) async throws -> String = { _, _ in "" }
     /// What the call starts knowing: the page's summary and conversation.
     @ObservationIgnored var history: () -> [SkipTurn] = { [] }
     @ObservationIgnored private var transport: SkipVoiceTransport?
@@ -72,6 +73,8 @@ final class SkipCallModel {
     @ObservationIgnored private(set) var timings: [String: SkipVoiceTiming] = [:]
     /// Requests answered and handed to GPT-Live, waiting for its first words.
     @ObservationIgnored private var awaitingAudio: Set<String> = []
+    /// What each request being answered has said so far.
+    @ObservationIgnored private var answers: [String: SkipVoiceAnswerStream] = [:]
 
     init(services: SkipCallServices) {
         self.services = services
@@ -116,6 +119,7 @@ final class SkipCallModel {
         handled = []
         timings = [:]
         awaitingAudio = []
+        answers = [:]
         billedSeconds = 0
         lastSpeech = nil
         // Never two microphones: anything left from before is closed first.
@@ -261,19 +265,35 @@ final class SkipCallModel {
             "delegation_id": delegation, "content": "Skip is checking.",
         ])
         mark(.askSent, delegation: delegation)
+        answers[delegation] = SkipVoiceAnswerStream()
         Task {
-            let words: [String]
+            var words: [String]
             do {
-                let reply = try await ask(request)
-                words = SkipVoiceSpeech.chunks(reply)
+                let reply = try await ask(request) { [weak self] partial in
+                    self?.heard(partial, delegation: delegation, generation: current)
+                }
+                guard current == generation else { return }
+                words = answers[delegation]?.finish(reply) ?? SkipVoiceSpeech.chunks(reply)
             } catch {
+                guard current == generation else { return }
                 words = [error.localizedDescription]
             }
-            guard current == generation else { return }
+            let saidSome = answers.removeValue(forKey: delegation)?.said.isEmpty == false
             mark(.answered, delegation: delegation)
-            speak(words.isEmpty ? [SkipVoiceCopy.couldNotHear] : words, delegation: delegation)
+            if words.isEmpty && !saidSome { words = [SkipVoiceCopy.couldNotHear] }
+            if !words.isEmpty { speak(words, delegation: delegation) }
             status = SkipVoiceCopy.listening
         }
+    }
+
+    /// More of a request's answer, as Skip writes it: its sentences now
+    /// complete are said straight away.
+    private func heard(_ partial: String, delegation: String, generation current: Int) {
+        guard current == generation, var answer = answers[delegation] else { return }
+        if !partial.isEmpty { mark(.firstText, delegation: delegation) }
+        let words = answer.receive(partial)
+        answers[delegation] = answer
+        if !words.isEmpty { speak(words, delegation: delegation) }
     }
 
     private func speak(_ chunks: [String], delegation: String) {

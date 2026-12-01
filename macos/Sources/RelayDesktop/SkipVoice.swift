@@ -114,6 +114,65 @@ enum SkipVoiceSpeech {
     }
 }
 
+/// One answer said as Skip writes it: each read of the answer so far gives
+/// the sentences now complete and not yet said, and the whole answer gives
+/// the rest, so nothing is said twice. A line that may still become
+/// `ACTIONS:` or `SUGGESTIONS:` waits until it is whole, and the spoken cap
+/// holds across the whole answer.
+struct SkipVoiceAnswerStream {
+    /// What was handed over to say, in order.
+    private(set) var said: [String] = []
+    private var over = false
+
+    /// What to say now of `partial`, the answer so far.
+    mutating func receive(_ partial: String) -> [String] {
+        next(SkipVoiceSpeech.chunks(Self.complete(partial)), whole: false)
+    }
+
+    /// What is left to say of the whole answer.
+    mutating func finish(_ answer: String) -> [String] {
+        next(SkipVoiceSpeech.chunks(answer), whole: true)
+    }
+
+    private mutating func next(_ chunks: [String], whole: Bool) -> [String] {
+        guard !over else { return [] }
+        guard chunks.starts(with: said) else {
+            // The answer no longer begins with what was said: never say it
+            // twice; the panel has the whole of it.
+            guard whole else { return [] }
+            over = true
+            return [SkipVoiceCopy.restInPanel]
+        }
+        let new = Array(chunks.dropFirst(said.count))
+        said += new
+        if whole || new.last == SkipVoiceCopy.restInPanel { over = true }
+        return new
+    }
+
+    /// `partial` up to its last complete sentence: its whole lines, then the
+    /// line being written up to its last sentence end, unless that line may
+    /// still become a command.
+    static func complete(_ partial: String) -> String {
+        var lines = partial.components(separatedBy: "\n")
+        let open = lines.removeLast()
+        let whole = lines.joined(separator: "\n")
+        let start = SkipVoiceSpeech.clean(open).uppercased()
+        if ["ACTIONS:", "SUGGESTIONS:"].contains(where: { $0.hasPrefix(start) || start.hasPrefix($0) }) {
+            return whole
+        }
+        var end: String.Index?
+        var index = open.startIndex
+        while index < open.endIndex {
+            let next = open.index(after: index)
+            if ".!?".contains(open[index]), next < open.endIndex, open[next].isWhitespace { end = next }
+            index = next
+        }
+        guard let end else { return whole }
+        let sentence = String(open[..<end])
+        return lines.isEmpty ? sentence : whole + "\n" + sentence
+    }
+}
+
 /// Words that ask Skip to change something; such a spoken request is shown
 /// to the person to confirm before Skip is asked, as in the Skip app.
 enum SkipVoiceRisk {
@@ -156,7 +215,10 @@ struct SkipVoiceTiming {
         case speechEnded = "speech_ended"
         case delegated
         case askSent = "ask_sent"
+        /// The first words of Skip's answer, read as it writes it.
+        case firstText = "first_text"
         case answered
+        /// The first words handed to GPT-Live to say.
         case spoken
         /// GPT-Live's first transcribed words after the answer was handed to
         /// it: close to, but not, the first sound from the speaker.

@@ -145,9 +145,9 @@ final class SkipPanelModel {
         self.defaults = defaults
         self.call = SkipCallModel(services: call ?? .live(client))
         layout = defaults.string(forKey: Self.layoutKey).flatMap(SkipPanelLayout.init(rawValue:)) ?? .expanded
-        self.call.ask = { [weak self] text in
+        self.call.ask = { [weak self] text, partial in
             guard let self else { throw CancellationError() }
-            return try await self.askSpoken(text)
+            return try await self.askSpoken(text, partial: partial)
         }
         self.call.history = { [weak self] in self?.earlierTurns() ?? [] }
     }
@@ -261,11 +261,13 @@ final class SkipPanelModel {
 
     /// Asks `text`, spoken on a call, about this page, as a typed question
     /// is asked: it and the answer join the page's conversation and the
-    /// answer's actions run. The answer's words, to be said.
-    func askSpoken(_ text: String) async throws -> String {
+    /// answer's actions run. `partial` is told the answer so far as Skip
+    /// writes it, when the core reads it that way. The answer's words, to be
+    /// said.
+    func askSpoken(_ text: String, partial: @escaping @MainActor (String) -> Void = { _ in }) async throws -> String {
         guard page != nil else { throw SkipCallError(SkipVoiceCopy.pageGone) }
         guard !isAsking else { throw SkipCallError(SkipVoiceCopy.busy) }
-        return try await send(text, spoken: true).message
+        return try await send(text, spoken: true, partial: partial).message
     }
 
     /// The page's summary and its questions and answers, oldest first.
@@ -276,7 +278,10 @@ final class SkipPanelModel {
 
     /// Asks `text` about the page shown and keeps the exchange on that page.
     /// `spoken`: asked on a call, so Skip is asked for a sentence or two to say.
-    private func send(_ text: String, spoken: Bool = false) async throws -> SkipAnswer {
+    /// `partial`: told the answer so far as Skip writes it.
+    private func send(
+        _ text: String, spoken: Bool = false, partial: (@MainActor (String) -> Void)? = nil
+    ) async throws -> SkipAnswer {
         guard let page else { throw SkipCallError(SkipPanelCopy.noPage) }
         let identity = self.identity
         var thread = threads[page.key] ?? SkipPageThread(text: page.text)
@@ -287,9 +292,14 @@ final class SkipPanelModel {
         thread.error = nil
         threads[page.key] = thread
         do {
-            let answer = try await client.skipPanelAsk(SkipAskParams(
+            let params = SkipAskParams(
                 page: SkipPage(text: page.text, title: page.title), question: text, spoken: spoken, turns: earlier
-            ))
+            )
+            let answer = if let partial, client.offers(CoreMethod.skipPanelAskStream) {
+                try await streamed(params, partial: partial)
+            } else {
+                try await client.skipPanelAsk(params)
+            }
             guard identity == self.identity else { throw SkipCallError(SkipVoiceCopy.identityChanged) }
             threads[page.key]?.turns.append(SkipTurn(content: answer.message, role: "assistant"))
             threads[page.key]?.suggestions = answer.suggestions
@@ -305,6 +315,30 @@ final class SkipPanelModel {
                 threads[page.key]?.asking = false
                 threads[page.key]?.error = error.localizedDescription
             }
+            throw error
+        }
+    }
+
+    /// Asks `params` with the answer read as Skip writes it: `partial` is
+    /// told the answer so far each time there is more. A failed or cancelled
+    /// read stops the question at the core.
+    private func streamed(_ params: SkipAskParams, partial: @MainActor (String) -> Void) async throws -> SkipAnswer {
+        let id = try await client.skipPanelAskStream(params).id
+        var seen = 0
+        var text = ""
+        do {
+            while true {
+                try Task.checkCancellation()
+                let read = try await client.skipPanelAskRead(SkipAskReadParams(id: id, seen: seen))
+                if let answer = read.answer { return answer }
+                seen = max(seen, read.seq)
+                if read.text != text {
+                    text = read.text
+                    partial(text)
+                }
+            }
+        } catch {
+            _ = try? await client.skipPanelAskCancel(SkipAskCancelParams(id: id))
             throw error
         }
     }

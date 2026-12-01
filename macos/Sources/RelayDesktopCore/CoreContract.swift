@@ -144,6 +144,9 @@ public enum CoreMethod {
     public static let skipPanelVoiceState = "skip_panel.voice_state"
     public static let skipPanelVoiceStart = "skip_panel.voice_start"
     public static let skipPanelVoiceUsage = "skip_panel.voice_usage"
+    public static let skipPanelAskStream = "skip_panel.ask_stream"
+    public static let skipPanelAskRead = "skip_panel.ask_read"
+    public static let skipPanelAskCancel = "skip_panel.ask_cancel"
     public static let contractorsStatus = "contractors.status"
     public static let contractorsRefresh = "contractors.refresh"
     public static let contractorsPropose = "contractors.propose"
@@ -10976,6 +10979,28 @@ public enum SkipAppActionKind: String, Codable, CaseIterable, Hashable, Sendable
     }
 }
 
+public struct SkipAskCancelParams: Codable, Equatable, Hashable, Sendable {
+    public let id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.id, forKey: .id)
+    }
+}
+
 public struct SkipAskParams: Codable, Equatable, Hashable, Sendable {
     public let page: SkipPage
     /// The person's question, 1–2,000 characters; none asks for the page's
@@ -11015,6 +11040,101 @@ public struct SkipAskParams: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.question, forKey: .question)
         try c.encode(self.spoken, forKey: .spoken)
         try c.encode(self.turns, forKey: .turns)
+    }
+}
+
+/// The answer so far.
+public struct SkipAskProgress: Codable, Equatable, Hashable, Sendable {
+    /// The whole answer, once Skip is done; the question is then over.
+    public let answer: SkipAnswer?
+    /// Grows with each part of the answer; `text` changes only with it.
+    public let seq: Int
+    /// Everything Skip has written so far.
+    public let text: String
+    /// What Skip is looking up now, when it says.
+    public let tool: String?
+
+    public init(answer: SkipAnswer? = nil, seq: Int, text: String, tool: String? = nil) {
+        self.answer = answer
+        self.seq = seq
+        self.text = text
+        self.tool = tool
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case answer
+        case seq
+        case text
+        case tool
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.answer = try c.decodeIfPresent(SkipAnswer.self, forKey: .answer)
+        self.seq = try c.decode(Int.self, forKey: .seq)
+        self.text = try c.decode(String.self, forKey: .text)
+        self.tool = try c.decodeIfPresent(String.self, forKey: .tool)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.answer, forKey: .answer)
+        try c.encode(self.seq, forKey: .seq)
+        try c.encode(self.text, forKey: .text)
+        try c.encode(self.tool, forKey: .tool)
+    }
+}
+
+public struct SkipAskReadParams: Codable, Equatable, Hashable, Sendable {
+    public let id: String
+    /// The `seq` last read; 0 at first. The read waits, up to ten seconds,
+    /// for more of the answer than that.
+    public let seen: Int
+
+    public init(id: String, seen: Int = 0) {
+        self.id = id
+        self.seen = seen
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case seen
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.seen = try c.decodeIfPresent(Int.self, forKey: .seen) ?? 0
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.id, forKey: .id)
+        try c.encode(self.seen, forKey: .seen)
+    }
+}
+
+/// One question asked with its answer read as it is written
+/// (`skip_panel.ask_read`).
+public struct SkipAskStream: Codable, Equatable, Hashable, Sendable {
+    public let id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try c.decode(String.self, forKey: .id)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.id, forKey: .id)
     }
 }
 
@@ -14604,6 +14724,24 @@ extension CoreClient {
     @discardableResult
     public func skipPanelVoiceUsage(_ params: SkipVoiceUsageParams) async throws -> SkipVoiceUsage {
         try await call(CoreMethod.skipPanelVoiceUsage, params)
+    }
+
+    /// `skip_panel.ask_stream`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelAskStream(_ params: SkipAskParams) async throws -> SkipAskStream {
+        try await call(CoreMethod.skipPanelAskStream, params)
+    }
+
+    /// `skip_panel.ask_read`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelAskRead(_ params: SkipAskReadParams) async throws -> SkipAskProgress {
+        try await call(CoreMethod.skipPanelAskRead, params)
+    }
+
+    /// `skip_panel.ask_cancel`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelAskCancel(_ params: SkipAskCancelParams) async throws -> Done {
+        try await call(CoreMethod.skipPanelAskCancel, params)
     }
 
     /// `contractors.status`; only a core built with an account answers it.

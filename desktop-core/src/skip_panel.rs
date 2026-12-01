@@ -23,6 +23,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+pub mod answers;
 #[cfg(test)]
 mod tests;
 pub mod voice;
@@ -345,6 +346,24 @@ pub(crate) async fn call(
                 let turns = panel.turns_for(&p)?;
                 let reply = crate::cloud_chat::ask_once(core, turns).await?;
                 Ok(answer_of(&reply.message))
+            })
+            .await
+        }
+        method::SkipPanelAskStream::NAME => {
+            answer::<method::SkipPanelAskStream, _>(raw, |p: SkipAskParams| async move {
+                panel.ask_stream(core, &p)
+            })
+            .await
+        }
+        method::SkipPanelAskRead::NAME => {
+            answer::<method::SkipPanelAskRead, _>(raw, |p: SkipAskReadParams| async move {
+                answers::read(&p).await
+            })
+            .await
+        }
+        method::SkipPanelAskCancel::NAME => {
+            answer::<method::SkipPanelAskCancel, _>(raw, |p: SkipAskCancelParams| async move {
+                Ok(answers::cancel(&p))
             })
             .await
         }
