@@ -10981,18 +10981,24 @@ public struct SkipAskParams: Codable, Equatable, Hashable, Sendable {
     /// The person's question, 1–2,000 characters; none asks for the page's
     /// summary.
     public let question: String?
+    /// The question was spoken on a call: Skip answers in a sentence or two
+    /// as it would say them, which it writes much faster than a panel
+    /// answer.
+    public let spoken: Bool
     /// Earlier turns about this page, oldest first; the summary is first.
     public let turns: [SkipTurn]
 
-    public init(page: SkipPage, question: String? = nil, turns: [SkipTurn] = []) {
+    public init(page: SkipPage, question: String? = nil, spoken: Bool = false, turns: [SkipTurn] = []) {
         self.page = page
         self.question = question
+        self.spoken = spoken
         self.turns = turns
     }
 
     enum CodingKeys: String, CodingKey {
         case page
         case question
+        case spoken
         case turns
     }
 
@@ -11000,6 +11006,7 @@ public struct SkipAskParams: Codable, Equatable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.page = try c.decode(SkipPage.self, forKey: .page)
         self.question = try c.decodeIfPresent(String.self, forKey: .question)
+        self.spoken = try c.decodeIfPresent(Bool.self, forKey: .spoken) ?? false
         self.turns = try c.decodeIfPresent([SkipTurn].self, forKey: .turns) ?? []
     }
 
@@ -11007,6 +11014,7 @@ public struct SkipAskParams: Codable, Equatable, Hashable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.page, forKey: .page)
         try c.encodeIfPresent(self.question, forKey: .question)
+        try c.encode(self.spoken, forKey: .spoken)
         try c.encode(self.turns, forKey: .turns)
     }
 }

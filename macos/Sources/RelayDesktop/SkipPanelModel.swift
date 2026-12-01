@@ -265,7 +265,7 @@ final class SkipPanelModel {
     func askSpoken(_ text: String) async throws -> String {
         guard page != nil else { throw SkipCallError(SkipVoiceCopy.pageGone) }
         guard !isAsking else { throw SkipCallError(SkipVoiceCopy.busy) }
-        return try await send(text).message
+        return try await send(text, spoken: true).message
     }
 
     /// The page's summary and its questions and answers, oldest first.
@@ -275,7 +275,8 @@ final class SkipPanelModel {
     }
 
     /// Asks `text` about the page shown and keeps the exchange on that page.
-    private func send(_ text: String) async throws -> SkipAnswer {
+    /// `spoken`: asked on a call, so Skip answers in a sentence or two to say.
+    private func send(_ text: String, spoken: Bool = false) async throws -> SkipAnswer {
         guard let page else { throw SkipCallError(SkipPanelCopy.noPage) }
         let identity = self.identity
         var thread = threads[page.key] ?? SkipPageThread(text: page.text)
@@ -287,7 +288,7 @@ final class SkipPanelModel {
         threads[page.key] = thread
         do {
             let answer = try await client.skipPanelAsk(SkipAskParams(
-                page: SkipPage(text: page.text, title: page.title), question: text, turns: earlier
+                page: SkipPage(text: page.text, title: page.title), question: text, spoken: spoken, turns: earlier
             ))
             guard identity == self.identity else { throw SkipCallError(SkipVoiceCopy.identityChanged) }
             threads[page.key]?.turns.append(SkipTurn(content: answer.message, role: "assistant"))

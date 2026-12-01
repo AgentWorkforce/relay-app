@@ -52,6 +52,10 @@ pub const SUMMARY_REQUEST: &str = "Summarize what's on this page in a few short 
 /// Added to each question so the reply keeps offering next steps.
 pub const QUESTION_SUFFIX: &str = "(Answer about this page. If it helps, end with ACTIONS: and SUGGESTIONS: lines as before.)";
 
+/// Added instead to a question spoken on a call: the answer is said aloud,
+/// and a short one is written, and so heard, much sooner.
+pub const SPOKEN_SUFFIX: &str = "(I asked this out loud on a call, and your answer will be spoken. Answer about this page in one or two short sentences, as you would say them: no lists, no Markdown, no links, no SUGGESTIONS: line. If I asked you to open something, you may still end with an ACTIONS: line.)";
+
 /// What Skip is told it can do in the app. The core takes only these
 /// (`action_of`); the app runs them.
 pub const APP_CONTROL: &str = "You can also operate this app for me. When I ask you to go somewhere or show me something, or when it would clearly help, add a line before SUGGESTIONS: that starts with ACTIONS: followed by a JSON array of at most three of these, nothing else: {\"do\":\"open_sessions\"}, {\"do\":\"open_session\",\"session_id\":\"<an id from the page>\"}, {\"do\":\"search_sessions\",\"query\":\"<words>\"}, {\"do\":\"open_settings\",\"pane\":\"general|tools|opening|relay|sharing|account|about|diagnostics\"}, {\"do\":\"session_details\",\"show\":true}, {\"do\":\"panel\",\"layout\":\"collapsed|expanded|full_window\"}. Each may have a short \"label\" saying what it opens.";
@@ -170,7 +174,8 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
         // own, unanswered: Skip needs an answer before the new question.
         turns.push(("assistant".into(), "(No answer.)".into()));
     }
-    turns.push(("user".into(), format!("{question}\n\n{QUESTION_SUFFIX}")));
+    let suffix = if params.spoken { SPOKEN_SUFFIX } else { QUESTION_SUFFIX };
+    turns.push(("user".into(), format!("{question}\n\n{suffix}")));
     Ok(turns)
 }
 

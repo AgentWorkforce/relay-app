@@ -15,7 +15,10 @@ final class SkipPanelModelTests: XCTestCase {
         let summaries = Counter()
         core.on("skip_panel.state") { _ in ["enabled": true, "enabled_by_environment": false] }
         core.on("skip_panel.ask") { params in
-            let message = params["question"] is String ? "It waits on CI." : "Summary \(summaries.next())"
+            let spoken = params["spoken"] as? Bool == true
+            let message = params["question"] is String
+                ? (spoken ? "It's waiting on CI." : "It waits on CI.")
+                : "Summary \(summaries.next())"
             return ["message": message, "suggestions": [String](), "actions": [[String: Any]]()]
         }
         return core
@@ -78,8 +81,8 @@ final class SkipPanelModelTests: XCTestCase {
         let summarized = await eventually(5) { model.thread?.summary != nil }
         XCTAssertTrue(summarized)
         let said = try? await model.askSpoken("Why is fix-ci stuck?")
-        XCTAssertEqual(said, "It waits on CI.")
-        XCTAssertEqual(model.thread?.turns.map(\.content), ["Why is fix-ci stuck?", "It waits on CI."])
+        XCTAssertEqual(said, "It's waiting on CI.", "a spoken question asks for a short answer to say")
+        XCTAssertEqual(model.thread?.turns.map(\.content), ["Why is fix-ci stuck?", "It's waiting on CI."])
         XCTAssertEqual(model.earlierTurns().first?.content, "Summary 1", "a call starts knowing the summary")
     }
 }

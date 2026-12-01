@@ -44,6 +44,11 @@ pub struct SkipAskParams {
     /// The person's question, 1–2,000 characters; none asks for the page's
     /// summary.
     pub question: Option<String>,
+    /// The question was spoken on a call: Skip answers in a sentence or two
+    /// as it would say them, which it writes much faster than a panel
+    /// answer.
+    #[serde(default)]
+    pub spoken: bool,
 }
 
 /// Skip's reply about the page.

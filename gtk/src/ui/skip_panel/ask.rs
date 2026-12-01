@@ -280,5 +280,6 @@ fn ask_params(asked: &SkipAsked, question: Option<&str>) -> SkipAskParams {
         },
         turns: asked.turns.clone(),
         question: question.map(str::to_string),
+        spoken: false,
     }
 }

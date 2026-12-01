@@ -20,6 +20,7 @@ fn ask(text: &str, turns: Vec<SkipTurn>, question: Option<&str>) -> SkipAskParam
         page: page(text),
         turns,
         question: question.map(str::to_string),
+        spoken: false,
     }
 }
 
@@ -130,7 +131,8 @@ fn bad_asks_are_refused() {
     assert!(turns_for(&SkipAskParams {
         page: SkipPage { title: " ".into(), text: "".into() },
         turns: vec![],
-        question: None
+        question: None,
+        spoken: false,
     })
     .is_err());
     assert!(turns_for(&ask("rows", vec![], Some("   "))).is_err());
@@ -191,4 +193,19 @@ fn an_action_needs_its_values() {
     assert!(action_of(&json!({"do": "search_sessions", "query": "inbox"})).is_some());
     assert!(answer_of("Text\nACTIONS: not json").actions.is_empty());
     assert_eq!(answer_of("Text\nACTIONS: not json").message, "Text");
+}
+
+#[test]
+fn a_spoken_question_asks_for_a_short_answer_to_say() {
+    let mut params = ask("rows", vec![], Some("What needs me?"));
+    let typed = turns_for(&params).unwrap();
+    assert!(typed.last().unwrap().1.ends_with(QUESTION_SUFFIX));
+    params.spoken = true;
+    let spoken = turns_for(&params).unwrap();
+    let question = &spoken.last().unwrap().1;
+    assert!(question.starts_with("What needs me?"));
+    assert!(question.ends_with(SPOKEN_SUFFIX));
+    assert!(SPOKEN_SUFFIX.contains("one or two short sentences"));
+    // Everything before the question is the same either way.
+    assert_eq!(spoken[..spoken.len() - 1], typed[..typed.len() - 1]);
 }
