@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Offline storage copies can be checked without starting uploads.** On macOS and Linux, explicit sealed database copies can be inspected or migrated into a new private working directory. This does not create a live snapshot or establish rollback compatibility; Windows reports this operation as unsupported.
+
 - **Recent captures have an optional independent upload path during historical backlog.** On macOS, Linux and Windows, the path retains its own durable requests while sharing the existing privacy and acknowledgement checks. It remains off pending backend qualification.
 
 - **Sign-in prompts stay visible after Cloud refuses a renewed session.** On macOS, Linux and Windows, a late response to a request sent before the refusal no longer clears the prompt to sign in again.
