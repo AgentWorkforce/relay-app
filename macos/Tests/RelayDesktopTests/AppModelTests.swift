@@ -3384,6 +3384,7 @@ final class AppModelTests: XCTestCase {
 
         let error = await relay.sendMessage(to: "@bot", text: "status?")
         XCTAssertEqual(error, .sent)
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "a confirmed send has no recovery draft")
         // Live, but Relaycast still holds it: never shown as delivered.
         XCTAssertEqual(relay.deliveryNote(at: "bot")?.text, "Queued — not yet handed to the agent")
 
@@ -3505,6 +3506,7 @@ final class AppModelTests: XCTestCase {
         model.relay.openComposer("ghost@box")
         let error = await model.relay.sendMessage(to: "ghost@box", text: "hello")
         XCTAssertEqual(error, .failed("No such agent"))
+        XCTAssertNil(model.relay.takeInterruptedDraft(at: "ghost@box"), "same-account failure stays in the composer")
         XCTAssertEqual(model.relay.recipient(at: "ghost@box").map { MessageDelivery.warning(for: $0) },
                        "No agent has this name or address.")
         XCTAssertEqual(core.lastParams("messages.send")?["address"] as? String, "ghost@box")
@@ -3536,6 +3538,7 @@ final class AppModelTests: XCTestCase {
         gate.signal()
         let sendError = await send.value
         XCTAssertEqual(sendError, .accountChanged)
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "old-account success creates no retryable draft")
         XCTAssertNil(relay.deliveryNote(at: "bot"))
         XCTAssertTrue(relay.pendingMessages.isEmpty)
         XCTAssertEqual(relay.recipient(at: "bot")?.known, false)
@@ -3601,10 +3604,13 @@ final class AppModelTests: XCTestCase {
         core.setStatus(FakeCore.snapshot(revision: 3, account: another))
         let switched = await eventually { model.accountID == "other-person" }
         XCTAssertTrue(switched)
+        relay.saveInterruptedDraft("B's newer text", account: relay.sendAccountScope, endpoint: "@bot")
         gate.signal()
         let result = await send.value
         XCTAssertEqual(result, .accountChanged)
-        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "A draft cannot appear in B")
+        XCTAssertEqual(relay.takeInterruptedDraft(at: "@bot")?.text, "B's newer text",
+                       "A's failed send cannot displace B's newer draft")
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "A's draft cannot appear in B")
 
         core.setStatus(FakeCore.snapshot(revision: 4, account: original))
         let returned = await eventually { model.accountID == originalPerson }
