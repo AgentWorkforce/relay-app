@@ -51,25 +51,27 @@ struct OutgoingReceipt: Equatable, Sendable {
         }
     }
 
-    /// How much is proven: Read, then Accepted, failed, pending, nothing.
-    private var proven: Int {
-        switch settlement {
-        case .accepted: return explicitConsume == nil ? 3 : 4
-        case .failed: return 2
-        case .pending: return 1
-        case .unknown: return 0
-        }
+    /// What a binding holds after a fresh answer (the newest-issued lookup,
+    /// binding intact) while it held `kept`; nil for nothing.
+    ///
+    /// The answer replaces the stored receipt, downward too: without
+    /// `accepted_at` the row is no longer Accepted, without matching consume
+    /// evidence (removed, null or redacted) it is no longer Read. An answer
+    /// for this message whose pinned row is gone or ambiguous withdraws the
+    /// receipt to unknown (the send state) and keeps the pin, so another row
+    /// can never take over. An answer that is not one for this message
+    /// (another or no `message_id`, malformed) changes nothing.
+    static func applying(_ data: Any, for binding: OutgoingReceiptBinding, kept: OutgoingReceipt?) -> OutgoingReceipt? {
+        let decoded = decode(deliveries: data, for: binding, pinnedDelivery: kept?.deliveryID)
+        if decoded.settlement != .unknown { return decoded }
+        guard let kept, isAnswer(data, for: binding) else { return kept }
+        return OutgoingReceipt(deliveryID: kept.deliveryID)
     }
 
-    /// What a binding keeps when `answer` arrives while it holds `kept`.
-    /// `accepted_at` and recorded consume evidence are durable, so for the
-    /// same binding and delivery row (an answer for another row decodes as
-    /// unknown and is never applied) a proven state never goes back: Read
-    /// stays Read and Accepted stays Accepted. Only a binding change, which
-    /// starts a new entry, clears them.
-    static func keepingProven(_ kept: OutgoingReceipt?, answer: OutgoingReceipt) -> OutgoingReceipt {
-        guard let kept, kept.proven > answer.proven else { return answer }
-        return kept
+    /// Whether `data` is a deliveries answer for exactly `binding.message`.
+    static func isAnswer(_ data: Any, for binding: OutgoingReceiptBinding) -> Bool {
+        guard let data = data as? [String: Any] else { return false }
+        return data["message_id"] as? String == binding.message && data["deliveries"] is [[String: Any]]
     }
 
     /// The wording under the latest outgoing message: "Read" for a proven
