@@ -636,6 +636,7 @@ and auto-activation waits.
 | `messages.send` | `{"to"\|"address","text","reply_to"?}` | `{"message_id","conversation_id","to","recipient":{…roster.get's answer for this message}}`, read just after the send; no agent at the name or address is `not_found` | 2a |
 | `sessions.overview.get` | `{"session_id"}` | Cloud's saved session analysis, including request status and any generated brief | 2a |
 | `sessions.overview.request` | `{"session_id"}` | Cloud's accepted summary request; the app reads status with `sessions.overview.get` | 2a |
+| `sessions.cloud_transcript` | `{"session_id","cursor"?,"limit"?}` | `{"entries":[{"id","role","kind","text","timestamp_ms",…}],"next_cursor"?}`: one page of an uploaded session from Cloud, newest first, as transcript entries (`limit` 200 by default, at most 1,000); events with nothing to show are left out | 2a |
 | `sessions.overview.events` | `{"session_id"}` | A bounded excerpt of the first uploaded session events, used to show the original user request when no generated brief exists | 2a |
 | `people.list` | — | `{"people":[{"name","avatar_url","identity_hash","is_self"}]}` | 2a |
 

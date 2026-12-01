@@ -103,3 +103,22 @@ impl Metrics {
         self.capture_lag_ms_max = Some(self.capture_lag_ms_max.map_or(lag, |max| max.max(lag)));
     }
 }
+
+/// Most changed sessions sampled for lag after a large sweep.
+const LAG_SAMPLE: usize = 64;
+
+/// From the newest modification among `changed` sessions' files to now.
+pub(super) fn capture_lag(store: &ai_hist::SessionStore, changed: &[SessionRef]) -> Option<u64> {
+    let sample = &changed[..changed.len().min(LAG_SAMPLE)];
+    let newest = history::raw_paths(store, sample)
+        .ok()?
+        .into_iter()
+        .flatten()
+        .filter_map(|path| std::fs::metadata(path).and_then(|m| m.modified()).ok())
+        .max()?;
+    Some(millis(
+        SystemTime::now()
+            .duration_since(newest)
+            .unwrap_or(Duration::ZERO),
+    ))
+}

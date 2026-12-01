@@ -142,11 +142,17 @@ final class RelayModel {
     private(set) var lastSend: (endpoint: String, messageId: String?, state: MessageState?)?
 
     @ObservationIgnored private let client: CoreClient
+    @ObservationIgnored private let isApplicationActive: @MainActor () -> Bool
     @ObservationIgnored weak var model: AppModel?
     @ObservationIgnored private var conversationReads = 0
     @ObservationIgnored private var recipientReads = 0
     /// The recipient the open composer shows; `nil` while it is closed.
     @ObservationIgnored private var composerEndpoint: String?
+    @ObservationIgnored private var sheetEndpoint: String?
+    @ObservationIgnored private var transcriptEndpoint: String?
+    @ObservationIgnored private var chatEndpoint: String?
+    @ObservationIgnored private var inboxRequest = 0
+    private(set) var chatUnread: [String: Int] = [:]
     /// Reads the open composer's recipient and conversation: once To
     /// settles, then again every 10 s while the window shows it.
     @ObservationIgnored private var composerRefresh: Task<Void, Never>?
@@ -171,13 +177,14 @@ final class RelayModel {
     @ObservationIgnored private var titlePreloadGeneration: UInt64 = 0
     /// Renewed when the account changes: an answer about the previous
     /// account's roster or messages is dropped.
-    @ObservationIgnored private var account = UUID()
+    private var account = UUID()
 
     /// Reads the conversation shown when Agent Relay comes to the front.
     @ObservationIgnored private var activation: NSObjectProtocol?
 
-    init(client: CoreClient) {
+    init(client: CoreClient, isApplicationActive: @escaping @MainActor () -> Bool = { NSApp?.isActive == true }) {
         self.client = client
+        self.isApplicationActive = isApplicationActive
         activation = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -341,7 +348,10 @@ final class RelayModel {
                 // Any other failure keeps the last roster.
             }
         case .messages:
-            if let endpoint = conversation?.endpoint, !backingOff(endpoint) { await loadConversation(endpoint) }
+            if let endpoint = conversation?.endpoint, endpoint == composerEndpoint, !backingOff(endpoint) {
+                await loadConversation(endpoint)
+            }
+            if model?.page == .chat { await refreshChatInbox() }
         default:
             break
         }
@@ -408,6 +418,10 @@ final class RelayModel {
 
     func accountChanged() {
         account = UUID()
+        model?.selectedChatAgent = nil
+        chatEndpoint = nil
+        chatUnread = [:]
+        syncComposer()
         markedRead.removeAll()
         // A refusal in the previous workspace says nothing about this one.
         errors = [:]
@@ -569,14 +583,14 @@ final class RelayModel {
     /// Puts a session on the relay or takes it off. The switch shows the new
     /// state at once; one change per session runs at a time, and the last
     /// state asked for wins.
-    func requestRelay(_ on: Bool, for session: LocalSession) {
+    func requestRelay(_ on: Bool, for session: LocalSession, account expectedAccount: UUID? = nil) {
         guard !on || model?.hiddenSessionIDs.contains(session.uploadKey ?? session.id) != true else { return }
         wanted[session.id] = on
         errors[session.id] = nil
         receiveMessagesError = nil
         guard !busyTargets.contains(session.id) else { return }
         busyTargets.insert(session.id)
-        Task { await drive(session.id, target: session.target) }
+        Task { await drive(session.id, target: session.target, account: expectedAccount) }
     }
 
     func register(_ session: LocalSession, as name: String) async {
@@ -619,18 +633,20 @@ final class RelayModel {
         if wanted[session.id] != nil { await drive(session.id, target: session.target) }
     }
 
-    private func drive(_ key: String, target: Target) async {
+    private func drive(_ key: String, target: Target, account expectedAccount: UUID? = nil) async {
         defer {
             busyTargets.remove(key)
             settle()
         }
         while let on = wanted[key] {
+            if let expectedAccount, expectedAccount != account { wanted[key] = nil; return }
             let current = sessions.first { $0.id == key }
             let isOn = current?.registration != nil
             if on == isOn { break }
             do {
                 if on {
                     let registered = try await client.agentsRegister(RegisterParams(target: target))
+                    if let expectedAccount, expectedAccount != account { wanted[key] = nil; return }
                     registrationRevision &+= 1
                     if let index = sessions.firstIndex(where: { $0.id == key }) {
                         let current = sessions[index]
@@ -658,6 +674,7 @@ final class RelayModel {
                 errors[key] = nil
                 await refresh(.agents)
             } catch {
+                if let expectedAccount, expectedAccount != account { wanted[key] = nil; return }
                 errors[key] = error.localizedDescription
                 receiveMessagesError = error.localizedDescription
                 if let next = wanted[key], next != on { continue }
@@ -798,23 +815,24 @@ final class RelayModel {
     }
 
     private func readConversation(_ endpoint: String) async -> ReadOutcome {
-        guard !endpoint.isEmpty else { return .dropped }
+        guard !endpoint.isEmpty, !Task.isCancelled else { return .dropped }
         if conversation?.endpoint != endpoint { conversation = nil }
         // The newest read wins: an older one finishing later is dropped.
         conversationReads += 1
         let read = conversationReads
+        let current = account
         isLoadingConversation = true
         defer { if read == conversationReads { isLoadingConversation = false } }
         do {
             let history = try await client.messagesHistory(HistoryParams(endpoint: endpoint))
-            guard read == conversationReads else { return .dropped }
+            guard read == conversationReads, current == account, !Task.isCancelled else { return .dropped }
             conversation = (endpoint, history)
             conversationError = nil
             retirePendingMessages(endpoint, listed: history)
             markSeen(endpoint, history)
             return .read
         } catch {
-            guard read == conversationReads else { return .dropped }
+            guard read == conversationReads, current == account, !Task.isCancelled else { return .dropped }
             conversationError = error.localizedDescription
             return .failed(error.localizedDescription)
         }
@@ -825,7 +843,7 @@ final class RelayModel {
     /// in front. Reading the history does not mark it read, so the phone
     /// keeps showing what was not seen here.
     private func markSeen(_ endpoint: String, _ history: History) {
-        guard NSApp?.isActive == true, windowVisible, endpoint == composerEndpoint,
+        guard isApplicationActive(), windowVisible, endpoint == composerEndpoint,
               client.offers(CoreMethod.messagesMarkRead) else { return }
         // Relaycast's message ids are increasing integers in decimal.
         guard let newest = history.messages.filter({ !$0.mine }).map(\.id)
@@ -836,7 +854,12 @@ final class RelayModel {
         Task { [weak self] in
             guard let self, self.account == current else { return }
             do {
+                guard self.composerEndpoint == endpoint, self.windowVisible, self.isApplicationActive() else {
+                    if self.markedRead[endpoint] == newest { self.markedRead[endpoint] = nil }
+                    return
+                }
                 _ = try await self.client.messagesMarkRead(MarkReadParams(messageId: newest))
+                if self.account == current, self.model?.page == .chat { await self.refreshChatInbox() }
             } catch {
                 // Not marked: the next read tries again.
                 if self.account == current, self.markedRead[endpoint] == newest {
@@ -895,9 +918,16 @@ final class RelayModel {
     /// recipient (its record, a read in flight, its last send and that
     /// send's follow-up) is retired.
     func composerShows(_ raw: String) {
-        let endpoint = Self.endpoint(raw)
-        guard endpoint != composerEndpoint else { return }
+        sheetEndpoint = Self.endpoint(raw)
+        syncComposer()
+    }
+
+    private func syncComposer(reopen: Bool = false) {
+        let endpoint = sheetEndpoint ?? chatEndpoint ?? transcriptEndpoint
+        guard endpoint != composerEndpoint || reopen else { return }
         composerEndpoint = endpoint
+        conversationReads += 1
+        isLoadingConversation = false
         recipientReads += 1
         if recipient?.endpoint != endpoint { recipient = nil }
         if lastSend?.endpoint != endpoint { lastSend = nil }
@@ -914,6 +944,7 @@ final class RelayModel {
     func refreshConversation(_ raw: String) async {
         let endpoint = Self.endpoint(raw)
         let lookUp = await readRecipient(endpoint)
+        guard !Task.isCancelled, endpoint == composerEndpoint else { return }
         let read = await readConversation(endpoint)
         settleRead(endpoint, conversation: read, recipient: lookUp)
     }
@@ -939,6 +970,7 @@ final class RelayModel {
                     continue
                 }
                 let lookUp = await self.readRecipient(endpoint)
+                guard !Task.isCancelled, endpoint == self.composerEndpoint else { return }
                 let read = await self.readConversation(endpoint)
                 self.settleRead(endpoint, conversation: read, recipient: lookUp)
                 let wait = min(self.backoffRemaining(endpoint) ?? ReadBackoff.cadence, ReadBackoff.cadence)
@@ -961,9 +993,68 @@ final class RelayModel {
 
     /// The composer opened showing `raw`: it starts clean and follows that
     /// recipient until it closes.
-    func openComposer(_ raw: String) {
-        closeComposer()
-        composerShows(raw)
+    func openComposer(_ raw: String, inTranscript: Bool = false) {
+        if inTranscript { transcriptEndpoint = Self.endpoint(raw) }
+        else { sheetEndpoint = Self.endpoint(raw) }
+        syncComposer(reopen: !inTranscript || (sheetEndpoint == nil && chatEndpoint == nil))
+        if !inTranscript || (sheetEndpoint == nil && chatEndpoint == nil) {
+            lastSend = nil
+        }
+    }
+
+    /// The Chat page follows the direct conversation actually drawn. The
+    /// message sheet owns reads while it covers Chat.
+    func showChatConversation(_ address: String?) {
+        chatEndpoint = address.map(Self.endpoint)
+        syncComposer()
+    }
+
+    func refreshChatInbox() async {
+        guard client.offers(CoreMethod.messagesInbox) else { return }
+        inboxRequest += 1
+        let request = inboxRequest
+        let current = account
+        guard let inbox = try? await client.messagesInbox(), !Task.isCancelled,
+              account == current, inboxRequest == request else { return }
+        let counts = Dictionary(inbox.unread.map { ($0.peer.lowercased(), $0.unreadCount) }, uniquingKeysWith: max)
+        if chatUnread != counts { chatUnread = counts }
+    }
+
+    /// Sending to an unregistered local session turns on the existing
+    /// Receive messages switch, then uses the address the core returned.
+    func sendChatMessage(toLocalSession id: String, text: String, account current: UUID,
+                         draftScope: SendAccountScope? = nil, draftEndpoint: String? = nil,
+                         received: (MessageState?) -> Void) async -> SendMessageResult {
+        let key = draftEndpoint ?? "local-session:\(id)"
+        guard current == account else {
+            saveInterruptedDraft(text, account: draftScope, endpoint: key,
+                                 failure: "Account changed before sending")
+            return .accountChanged
+        }
+        guard let session = sessions.first(where: { $0.id == id }), session.running != false,
+              model?.hiddenSessionIDs.contains(session.uploadKey ?? id) != true else {
+            return .notSubmitted("This session can’t receive messages.")
+        }
+        if session.registration == nil {
+            guard session.live, workspace != nil else {
+                return .notSubmitted(switchHelp(session, presence: presence(of: session)))
+            }
+            requestRelay(true, for: session, account: current)
+        }
+        await settled(id)
+        guard current == account else {
+            saveInterruptedDraft(text, account: draftScope, endpoint: key,
+                                 failure: "Account changed before sending")
+            return .accountChanged
+        }
+        guard let session = sessions.first(where: { $0.id == id }), session.running != false,
+              model?.hiddenSessionIDs.contains(session.uploadKey ?? id) != true,
+              let address = session.registration?.address, !address.isEmpty else {
+            return .notSubmitted(errors[id] ?? "This session is no longer on the relay.")
+        }
+        return await sendMessage(to: address, text: text, showsEcho: false,
+                                 expectedAccount: current, draftScope: draftScope,
+                                 draftEndpoint: key, received: received)
     }
 
     /// Reads the open composer's recipient `raw` and, for its last send
@@ -1032,14 +1123,10 @@ final class RelayModel {
     }
 
     /// The composer closed: nothing is followed for it any more.
-    func closeComposer() {
-        composerRefresh?.cancel()
-        composerRefresh = nil
-        composerEndpoint = nil
-        readBackoff = nil
-        recipientReads += 1
-        recipient = nil
-        lastSend = nil
+    func closeComposer(inTranscript: Bool = false) {
+        if inTranscript { transcriptEndpoint = nil }
+        else { sheetEndpoint = nil }
+        syncComposer()
     }
 
     /// The conversation with `raw` as the composer shows it: the history
@@ -1060,56 +1147,161 @@ final class RelayModel {
         pendingMessages[endpoint]?.removeAll { $0.sent && $0.sentId.map(ids.contains) ?? true }
     }
 
+    enum SendMessageResult: Equatable {
+        case sent
+        case failed(String)
+        case notSubmitted(String)
+        case accountChanged
+    }
+
+    struct SendAccountScope: Hashable {
+        let site: String
+        let person: String
+        let workspace: String?
+    }
+
+    private struct DraftKey: Hashable {
+        let account: SendAccountScope
+        let endpoint: String
+    }
+
+    struct InterruptedDraft {
+        let text: String
+        let sendUnconfirmed: Bool
+        let failure: String?
+    }
+
+    @ObservationIgnored private var interruptedDrafts: [DraftKey: [InterruptedDraft]] = [:]
+    @ObservationIgnored private var interruptedDraftOrder: [DraftKey] = []
+    /// A composer remounted before an old send fails can recover when its
+    /// account's draft arrives, without polling or exposing another account.
+    private(set) var interruptedDraftRevision = 0
+
+    var sendAccountToken: UUID { account }
+
+    var sendAccountScope: SendAccountScope? {
+        guard let model, let person = model.accountID, !person.isEmpty else { return nil }
+        return SendAccountScope(site: model.siteURL, person: person, workspace: model.workspaceID)
+    }
+
+    func saveInterruptedDraft(_ text: String, account: SendAccountScope?, endpoint raw: String,
+                              sendUnconfirmed: Bool = false, failure: String? = nil) {
+        guard let account, !text.isEmpty else { return }
+        let key = DraftKey(account: account, endpoint: Self.endpoint(raw))
+        if var drafts = interruptedDrafts[key], let index = drafts.firstIndex(where: { $0.text == text }) {
+            if sendUnconfirmed && !drafts[index].sendUnconfirmed {
+                drafts[index] = InterruptedDraft(text: text, sendUnconfirmed: true, failure: failure)
+                interruptedDrafts[key] = drafts
+                interruptedDraftRevision &+= 1
+            }
+            return
+        }
+        if interruptedDrafts[key] == nil {
+            if interruptedDraftOrder.count >= 8 {
+                interruptedDrafts.removeValue(forKey: interruptedDraftOrder.removeFirst())
+            }
+            interruptedDraftOrder.append(key)
+        }
+        interruptedDrafts[key, default: []].append(InterruptedDraft(text: text, sendUnconfirmed: sendUnconfirmed,
+                                                                    failure: failure))
+        if interruptedDrafts[key]!.count > 3 { interruptedDrafts[key]!.removeFirst() }
+        interruptedDraftRevision &+= 1
+    }
+
+    func takeInterruptedDraft(at raw: String) -> InterruptedDraft? {
+        guard let account = sendAccountScope else { return nil }
+        let key = DraftKey(account: account, endpoint: Self.endpoint(raw))
+        guard var drafts = interruptedDrafts[key], !drafts.isEmpty else { return nil }
+        let preferred = drafts.firstIndex(where: \.sendUnconfirmed) ?? 0
+        let draft = drafts.remove(at: preferred)
+        if drafts.isEmpty {
+            interruptedDrafts.removeValue(forKey: key)
+            interruptedDraftOrder.removeAll { $0 == key }
+        }
+        else { interruptedDrafts[key] = drafts }
+        return draft
+    }
+
     /// Sends as the signed-in person; the answer's delivery state is kept
     /// for the composer. The message shows in the conversation at once, as
-    /// on its way, until the history lists it. Returns why the send failed.
-    func sendMessage(to raw: String, text: String) async -> String? {
+    /// on its way, until the history lists it. A superseded account is
+    /// distinct from success so its old send cannot clear the new composer.
+    func sendMessage(to raw: String, text: String, showsEcho: Bool = true,
+                     expectedAccount: UUID? = nil, draftScope: SendAccountScope? = nil,
+                     draftEndpoint: String? = nil,
+                     received: (MessageState?) -> Void = { _ in }) async -> SendMessageResult {
         let endpoint = Self.endpoint(raw)
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return "Type a message first." }
+        guard !body.isEmpty else { return .notSubmitted("Type a message first.") }
+        let interruptedEndpoint = draftEndpoint ?? endpoint
+        guard expectedAccount == nil || expectedAccount == account else {
+            saveInterruptedDraft(body, account: draftScope, endpoint: interruptedEndpoint,
+                                 failure: "Account changed before sending")
+            return .accountChanged
+        }
+        let current = account
+        let sendScope = draftScope ?? sendAccountScope
         let (address, to) = Self.recipientParams(endpoint)
         let params = SendParams(address: address, text: body, to: to)
         let echo = PendingMessages.echo(body)
-        pendingMessages[endpoint, default: []].append(PendingMessage(echo: echo))
+        if showsEcho { pendingMessages[endpoint, default: []].append(PendingMessage(echo: echo)) }
         // The echo goes at once when the send fails, and once a history
         // read lists the message when it succeeds.
         var taken = false
-        defer { if !taken { pendingMessages[endpoint]?.removeAll { $0.echo.id == echo.id } } }
+        defer {
+            if !taken, current == account {
+                pendingMessages[endpoint]?.removeAll { $0.echo.id == echo.id }
+            }
+        }
         do {
             let sent = try await client.messagesSend(params)
+            guard current == account else { return .accountChanged }
             taken = true
+            received(sent.recipient.message)
             if let index = pendingMessages[endpoint]?.firstIndex(where: { $0.echo.id == echo.id }) {
                 pendingMessages[endpoint]?[index].sent = true
                 pendingMessages[endpoint]?[index].sentId = sent.messageId
             }
-            guard endpoint == composerEndpoint else { return nil }
+            guard endpoint == composerEndpoint else { return .sent }
             recipientReads += 1
             recipient = (endpoint, sent.recipient)
             lastSend = (endpoint, sent.messageId, sent.recipient.message)
             // A failed read's backoff holds the follow-up reads too; the
             // message shows as on its way until the next read lists it.
             if !backingOff(endpoint) { await loadConversation(endpoint) }
+            guard current == account else { return .accountChanged }
             // Relaycast hands a message to a running agent's host within
             // moments; read its state again once it has had the chance.
             Task { [weak self] in
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
                 // Only while the composer still shows this send: a To changed
                 // since retired it, and its read never displaces the new one.
-                guard let self, sent.messageId != nil, self.lastSend?.endpoint == endpoint,
+                guard let self, current == self.account, sent.messageId != nil, self.lastSend?.endpoint == endpoint,
                       self.lastSend?.messageId == sent.messageId, !self.backingOff(endpoint) else { return }
                 let lookUp = await self.readRecipient(endpoint)
+                guard current == self.account else { return }
                 self.settleRead(endpoint, conversation: .dropped, recipient: lookUp)
             }
-            return nil
+            return .sent
         } catch let error as CoreError where error.kind == ErrorKind.notFound.rawValue {
+            guard current == account else {
+                saveInterruptedDraft(body, account: sendScope, endpoint: interruptedEndpoint, sendUnconfirmed: true,
+                                     failure: MessageDelivery.note(.noSuchAgent, recipient: nil).text)
+                return .accountChanged
+            }
             if endpoint == composerEndpoint {
                 recipientReads += 1
                 recipient = (endpoint, Recipient(agent: nil, known: true))
                 lastSend = nil
             }
-            return MessageDelivery.note(.noSuchAgent, recipient: nil).text
+            return .failed(MessageDelivery.note(.noSuchAgent, recipient: nil).text)
         } catch {
-            return error.localizedDescription
+            guard current == account else {
+                saveInterruptedDraft(body, account: sendScope, endpoint: interruptedEndpoint, sendUnconfirmed: true,
+                                     failure: error.localizedDescription)
+                return .accountChanged
+            }
+            return .failed(error.localizedDescription)
         }
     }
 }

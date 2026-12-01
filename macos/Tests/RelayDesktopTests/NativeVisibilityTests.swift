@@ -68,7 +68,19 @@ import XCTest
         }
     }
 
-    private func exercise(executable: String, kind: String, mode: String) async throws {
+    func testDefaultChatRendersNewSessionAndAcknowledgesItsHistoryAfterIdle() async throws {
+        guard let executable = ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_HOST"],
+              ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_PROBE"] != nil else {
+            throw XCTSkip("Run explicitly with built native host and immutable collector; a skip is not acceptance evidence")
+        }
+        if let requested = ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_CASE"],
+           requested != "codex/after-idle-backoff" {
+            throw XCTSkip("The default Chat case exercises Codex after idle")
+        }
+        try await exercise(executable: executable, kind: "codex", mode: "after-idle-backoff", opensOnChat: true)
+    }
+
+    private func exercise(executable: String, kind: String, mode: String, opensOnChat: Bool = false) async throws {
         let history = mode == "backfill-held-status" || mode == "after-idle-backoff"
         let fixture = try NativeVisibilityHost(executable: executable, probe: history ? ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_PROBE"] : nil)
         defer { fixture.stop() }
@@ -79,6 +91,12 @@ import XCTest
         let model = AppModel(client: client, service: FakeService(status: .enabled), bundledCoreVersion: nil,
                              manageSystemServices: false, defaults: defaults)
         defer { model.shutdown() }
+        if opensOnChat {
+            XCTAssertEqual(model.page, .chat, "Start on the app's default page")
+        } else {
+            // Enable messaging through the Sessions table's rendered row.
+            model.showLocalSessions()
+        }
         let id = UUID().uuidString.lowercased()
         let title = kind == "codex" ? "Fresh Codex Orchard" : "Fresh Claude Orchard"
         let projectedRows = Locked<Int?>(nil)
@@ -155,7 +173,31 @@ import XCTest
         XCTAssertTrue(committed, "Actual query page must admit the new relay-only target before native rendering")
         let visibilityDeadline = created + (mode == "blocked-other-provider" ? 7 : 10)
         let imageURL = ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_ARTIFACTS"].map {
-            URL(fileURLWithPath: $0).appendingPathComponent("\(kind)-\(mode)-agents.png")
+            URL(fileURLWithPath: $0).appendingPathComponent("\(kind)-\(mode)-\(opensOnChat ? "chat-agents" : "agents").png")
+        }
+        if opensOnChat {
+            XCTAssertEqual(model.page, .chat)
+            let frame = try await Self.renderedFrame(title: title, deadline: visibilityDeadline, output: imageURL,
+                accepts: { $0.containsChatTitle(title) }, readiness: {
+                    host.layoutSubtreeIfNeeded()
+                    return model.chatSessionRows.contains { $0.sessionID == id }
+                }, readsChatSidebar: true) {
+                    host.layoutSubtreeIfNeeded()
+                    return try SessionRenderFixture.bitmap(for: host)
+                }
+            if let imageURL { try Self.save(frame.bitmap, to: imageURL) }
+            let matched = frame.containsChatTitle(title)
+            fixture.record("default_chat_frame_observed", ["id": id, "exact_row_match": matched,
+                "capture_to_ms": (frame.capturedAt-created)*1000, "attempt_count": frame.attempts])
+            XCTAssertTrue(matched, "The new session title must render in the Chat sidebar: \(frame.words.map(\.0))")
+            XCTAssertLessThanOrEqual(frame.capturedAt, visibilityDeadline)
+            guard matched, frame.capturedAt <= visibilityDeadline else { return }
+            XCTAssertFalse(model.sessions.contains { $0.sessionId == id }, "The first Chat row is relay-only")
+            XCTAssertEqual(model.page, .chat)
+            _ = try fixture.command(["op": "history_new_path", "id": id, "kind": kind])
+            try verifyHistoryCapture(fixture, id: id, created: created)
+            XCTAssertEqual(model.page, .chat, "The collector must acknowledge new history without leaving Chat")
+            return
         }
         // Publication is only a readiness hint: the retained exact row and
         // its same-row Off pixels below still decide acceptance.
@@ -241,17 +283,19 @@ import XCTest
             XCTAssertEqual(receipt["message_id"] as? String, messageID)
             XCTAssertTrue((receipt["text"] as? String ?? "").contains(message))
         }
-        if history {
-            let captured = try fixture.command(["op": "history_capture", "id": id])
-            XCTAssertEqual(captured["marker"] as? String, "native-new-\(id)")
-            fixture.record("native_history_ack_observed", ["id": id, "creation_to_ms": (ProcessInfo.processInfo.systemUptime-created)*1000])
-        }
+        if history { try verifyHistoryCapture(fixture, id: id, created: created) }
         if let output = ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_ARTIFACTS"] {
             let destination = URL(fileURLWithPath: output)
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
             try FileManager.default.copyItem(at: fixture.directory.appendingPathComponent("stages.jsonl"),
                 to: destination.appendingPathComponent("\(kind)-\(mode)-\(id).jsonl"))
         }
+    }
+
+    private func verifyHistoryCapture(_ fixture: NativeVisibilityHost, id: String, created: TimeInterval) throws {
+        let captured = try fixture.command(["op": "history_capture", "id": id])
+        XCTAssertEqual(captured["marker"] as? String, "native-new-\(id)")
+        fixture.record("native_history_ack_observed", ["id": id, "creation_to_ms": (ProcessInfo.processInfo.systemUptime-created)*1000])
     }
 
     struct RenderedFrame {
@@ -261,6 +305,13 @@ import XCTest
         let attempts: Int
         func title(_ title: String) -> CGRect? {
             words.first { $0.0.trimmingCharacters(in: .whitespacesAndNewlines) == title }?.1
+        }
+        func containsChatTitle(_ title: String) -> Bool {
+            words.contains { word, _ in
+                // Vision can read the Chat agent icon as a leading bullet.
+                let label = word.trimmingCharacters(in: .whitespacesAndNewlines)
+                return label == title || label == "• \(title)"
+            }
         }
         func control(title: String) -> CGRect? {
             guard let label = self.title(title) else { return nil }
@@ -276,6 +327,7 @@ import XCTest
     static func renderedFrame(title: String, deadline: TimeInterval, output: URL? = nil,
                               accepts: (RenderedFrame) -> Bool,
                               readiness: (() -> Bool)? = nil,
+                              readsChatSidebar: Bool = false,
                               capture: () throws -> NSBitmapImageRep) async throws -> RenderedFrame {
         if let readiness {
             while true {
@@ -295,7 +347,12 @@ import XCTest
             let image = try XCTUnwrap(bitmap.cgImage)
             // The immutable captured image crosses threads; AppKit and future
             // SwiftUI frames stay on MainActor while Vision recognizes it.
-            let words = try await Task.detached { try Self.rowText(in: image, title: title) }.value
+            let words = try await Task.detached {
+                if readsChatSidebar {
+                    return try Self.text(in: image, region: CGRect(x: 0, y: 0.25, width: 0.4, height: 0.72))
+                }
+                return try Self.rowText(in: image, title: title)
+            }.value
             let frame = RenderedFrame(bitmap: bitmap, words: words, capturedAt: capturedAt, attempts: attempts)
             if let output { try Self.save(bitmap, to: output.deletingPathExtension().appendingPathExtension("attempt-\(attempts).png")) }
             if accepts(frame) || attempts == 3 || ProcessInfo.processInfo.systemUptime >= deadline { return frame }

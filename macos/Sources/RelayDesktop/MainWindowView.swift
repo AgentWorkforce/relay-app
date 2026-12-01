@@ -51,6 +51,7 @@ struct MainWindowView: View {
             ) {
                 VStack(alignment: .leading, spacing: 0) {
                     switch model.page {
+                    case .chat: ChatPage(relay: model.relay).id(model.relay.sendAccountToken)
                     case .sessions: LocalSessionsView(relay: model.relay)
                     case .settings(let pane): SettingsPaneView(pane: pane)
                     }

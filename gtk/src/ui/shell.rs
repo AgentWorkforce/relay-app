@@ -17,6 +17,8 @@ use std::rc::Rc;
 
 mod notices;
 mod providers;
+mod status_bar;
+use status_bar::status_bar;
 mod upgrade_notice;
 
 /// The shell's widgets that change after it is built.
@@ -110,15 +112,24 @@ impl Shell {
         let page_stack = gtk::Stack::new();
         page_stack.set_transition_type(gtk::StackTransitionType::None);
         page_stack.set_vexpand(true);
-        // Each page is as wide as it needs, not as the widest page: a hidden
-        // page must not hold the window wider than the page shown.
+        // Each page is as wide and as tall as it needs, not as the largest
+        // page: a hidden page, such as Chat with its composer and details,
+        // must not hold the window wider or taller than the page shown.
         page_stack.set_hhomogeneous(false);
+        page_stack.set_vhomogeneous(false);
         let pages = Pages::build();
         for (name, page) in pages.named() {
             page_stack.add_named(&page, Some(name));
         }
         app.connect_sessions_page(&pages.sessions, &root);
         app.connect_messages_page(&pages.messages);
+        app.connect_chat_page(&pages.chat);
+        // The selected session's controls sit in Chat's details panel.
+        pages
+            .chat
+            .controls
+            .root
+            .append(&pages.sessions.transcript.sidebar);
         let settings = SettingsPage::build();
         page_stack.add_named(&settings.scroller, Some("settings"));
         main.append(&page_stack);
@@ -179,37 +190,10 @@ fn focused_within(widget: &impl IsA<gtk::Widget>) -> bool {
         .is_some_and(|focus| focus == *widget.as_ref() || focus.is_ancestor(widget))
 }
 
-fn status_bar(app: &App) -> (gtk::Box, Dot, gtk::Label) {
-    // Its 6-point insets are CSS padding, so the bar's color reaches the edges.
-    let bar = hbox(4, &["statusbar"]);
-    bar.append(&widgets::spacer());
-    let relay_count_button = gtk::Button::new();
-    crate::ui::widgets::action_cursor(&relay_count_button);
-    let counted = hbox(6, &[]);
-    let relay_count_dot = Dot::colored(6, widgets::Color::Grey);
-    counted.append(&relay_count_dot.widget);
-    let relay_count_text = text("Live Agents on Relay: 0", &[]);
-    counted.append(&relay_count_text);
-    relay_count_button.set_child(Some(&counted));
-    relay_count_button.set_tooltip_text(Some("Show live sessions on the relay"));
-    let on_relay = app.on(|app| {
-        app.set_session_search("is:active is:on-relay");
-        app.open_section(Section::Mine);
-    });
-    relay_count_button.connect_clicked(move |_| on_relay());
-    bar.append(&relay_count_button);
-    (bar, relay_count_dot, relay_count_text)
-}
-
 impl App {
     // Navigation.
 
     pub fn open_section(&self, section: Section) {
-        if section == Section::Mine {
-            if let Some(shell) = self.shell() {
-                shell.pages.sessions.transcript.back.emit_clicked();
-            }
-        }
         self.go(section.home());
     }
 
@@ -274,19 +258,12 @@ impl App {
             .settings_back
             .set_visible(section == Section::Settings);
 
-        let reading_session = shell.pages.sessions.transcript.root.get_visible();
         if let Some(search) = shell.header_search.first_child() {
-            search.set_visible(section != Section::Settings && !reading_session);
+            search.set_visible(section != Section::Settings);
         }
         shell
-            .pages
-            .sessions
-            .transcript
-            .heading
-            .set_visible(section != Section::Settings && reading_session);
-        shell
             .header_grouping
-            .set_visible(section != Section::Settings && !reading_session);
+            .set_visible(section != Section::Settings);
         self.render_sidebar();
         self.render_topbar();
         self.render_status_bar();
@@ -298,8 +275,9 @@ impl App {
             return;
         };
         let page = self.page();
-        shell.topbar.set_visible(page != Page::Sessions);
-        shell.topbar_separator.set_visible(page != Page::Sessions);
+        shell.header_search.set_visible(page != Page::Chat); // The table's search.
+        shell.topbar.set_visible(!matches!(page, Page::Sessions | Page::Chat));
+        shell.topbar_separator.set_visible(!matches!(page, Page::Sessions | Page::Chat));
         // A status refresh must not take the search field from someone
         // typing; only the same page's search keeps it, since another page
         // has its own query.

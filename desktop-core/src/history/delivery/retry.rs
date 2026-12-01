@@ -471,6 +471,9 @@ fn reset_job_retry(conn: &Connection, job_id: &str) -> Result<()> {
         "UPDATE delivery_batches SET rejected_revision_ids='[]',isolation_frontier='[]' WHERE job_id=?",
         [job_id],
     )?;
+    if let Some(child) = super::live_lane::child(conn, job_id)? {
+        reset_job_retry(conn, &child)?;
+    }
     Ok(())
 }
 
