@@ -2421,16 +2421,13 @@ private enum SecureStore {
             return false
         }
         guard OutgoingReceiptBinding.applies(binding, now: outgoingReceiptBinding(for: agent)) else { return false }
-        // A row chosen by an earlier answer stays the row: a later answer
-        // with another one says nothing.
-        let receipt = OutgoingReceipt.decode(deliveries: result, for: binding,
-                                             pinnedDelivery: outgoingReceipts[binding]?.deliveryID)
         // An answer to an older lookup that finishes after a newer one was
-        // issued is dropped, and an applied answer never lowers what is proven.
-        guard receipt.settlement != .unknown, receiptLookupsIssued[binding] == issued else { return false }
-        let kept = OutgoingReceipt.keepingProven(outgoingReceipts[binding], answer: receipt)
-        outgoingReceipts[binding] = kept
-        return kept.settled(recipientIsAgent: binding.recipientIsAgent)
+        // issued is dropped. The newest answer replaces what is stored, for
+        // the row pinned by the first answer (see `OutgoingReceipt.applying`).
+        guard receiptLookupsIssued[binding] == issued,
+              let receipt = OutgoingReceipt.applying(result, for: binding, kept: outgoingReceipts[binding]) else { return false }
+        outgoingReceipts[binding] = receipt
+        return receipt.settled(recipientIsAgent: binding.recipientIsAgent)
     }
     /// Only server metadata can describe a handoff; viewing has no side effect.
     func handoffNotice(for agent: RelayAgent) -> MobileHandoffNotice? {
