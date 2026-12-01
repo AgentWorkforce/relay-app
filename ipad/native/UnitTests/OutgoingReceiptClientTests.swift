@@ -723,17 +723,23 @@ final class OutgoingReceiptClientTests: XCTestCase {
         XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
     }
 
-    func testAHistoryLoadIssuesExactlyOneLookupForAFinalRowAndThePollNone() async throws {
-        let agent = try await openAgentRow(first: consumeAnswer(delivery: "d_mine"))
+    func testOpeningRechecksAFinalRowOnceAndPeriodicLoadsDoNot() async throws {
+        var agent = try await openAgentRow(first: consumeAnswer(delivery: "d_mine"))
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
         XCTAssertEqual(lookups.count, 1)
+        agent = try await reopen()
+        XCTAssertEqual(lookups.count, 2, "opening the conversation rechecks the final row once")
         await client.loadHistory(for: agent)
-        XCTAssertEqual(lookups.count, 2, "one per history load")
         await client.loadHistory(for: agent)
-        XCTAssertEqual(lookups.count, 3)
+        XCTAssertEqual(lookups.count, 2, "periodic reloads of the open conversation ask nothing")
         // The post-send poll's call stops at the final receipt.
         let settled = await client.refreshDelivery(for: agent)
         XCTAssertTrue(settled)
-        XCTAssertEqual(lookups.count, 3, "no lookup from the poll after a final state")
+        XCTAssertEqual(lookups.count, 2, "no lookup from the poll after a final state")
+        // Leaving for another conversation and coming back opens it again.
+        client.selectConversation(RelayAgent(conversation: ["participants": [["agent_name": "unit-receipt-elsewhere"]]]))
+        agent = try await openConversation()
+        XCTAssertEqual(lookups.count, 3)
         XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
     }
 
@@ -741,8 +747,13 @@ final class OutgoingReceiptClientTests: XCTestCase {
         let agent = try await openAgentRow(first: consumeAnswer(delivery: "d_mine"))
         XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
         net.holdDeliveries = true
+        // An opening whose lookup is held, then another opening (newer).
+        client.selectConversation(nil)
+        client.selectConversation(agent)
         let older = Task { await client.loadHistory(for: agent) }
         await waitUntil { self.net.heldCount == 1 }
+        client.selectConversation(nil)
+        client.selectConversation(agent)
         let newer = Task { await client.loadHistory(for: agent) }
         await waitUntil { self.net.heldCount == 2 }
         XCTAssertEqual(net.heldCount, 2)
