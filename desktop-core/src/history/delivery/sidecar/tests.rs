@@ -1,5 +1,34 @@
 use super::*;
 
+#[test]
+fn snapshot_phase_decoder_refuses_oversized_valid_prefix_at_the_boundary() {
+    let conn = Connection::open_in_memory().unwrap();
+    let manifest = Manifest {
+        version: crate::storage_format::UPLOAD_QUEUE_FORMAT,
+        identity: "synthetic".into(),
+        tables: vec![],
+        objects: vec![],
+        capture_triggers: vec![],
+    };
+    for phase in ["ready", "done"] {
+        save(&conn, phase, &manifest).unwrap();
+        let (decoded, actual) = bounded_snapshot_state(&conn).unwrap();
+        assert_eq!(decoded, phase);
+        assert_eq!(actual, manifest);
+        conn.execute(
+            "UPDATE _relay_delivery_sidecar SET phase=?1 || CAST(zeroblob(?2) AS TEXT)",
+            params![phase, 2 * 1024 * 1024],
+        )
+        .unwrap();
+        assert!(
+            bounded_snapshot_state(&conn).is_err(),
+            "the decoder must refuse oversized valid prefixes before returning a phase"
+        );
+    }
+    save(&conn, "unknown", &manifest).unwrap();
+    assert!(bounded_snapshot_state(&conn).is_err());
+}
+
 fn fixture() -> (tempfile::TempDir, PathBuf, Connection) {
     let dir = tempfile::tempdir().unwrap();
     let history = dir.path().join("history.db");

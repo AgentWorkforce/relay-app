@@ -20,6 +20,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Chat with your agents from one page on macOS.** Chat opens with your local sessions and agents elsewhere. Filter by status, harness, project or machine, follow a local transcript live, or open your direct messages with an agent. Unread direct messages are marked read when displayed in the foreground. A local session opens here from the Sessions table, with its existing transcript details and controls.
 
+- **Maintenance copies keep the two history stores together.** A conservative macOS and Linux operator command can copy an explicitly scoped existing WAL pair while retaining reset and migration fences, with mandatory time, space and size limits. Its output remains an unqualified offline copy; native review and operator qualification are required before use on an installed profile. Windows reports the command as unsupported.
+
+- **Offline storage copies can be checked without starting uploads.** On macOS and Linux, explicit sealed database copies can be inspected or migrated into a new private working directory. This does not create a live snapshot or establish rollback compatibility; Windows reports this operation as unsupported.
+
 - **Recent captures have an optional independent upload path during historical backlog.** On macOS, Linux and Windows, the path retains its own durable requests while sharing the existing privacy and acknowledgement checks. It remains off pending backend qualification.
 
 - **A failed message send keeps its draft with the account that started it.** On macOS, if you switch accounts while a send is pending and it fails, the original account can recover its text when you return. The other account's message stays separate, and Agent Relay does not resend automatically. Matching recovery for a retired Linux or Windows conversation is still pending.
