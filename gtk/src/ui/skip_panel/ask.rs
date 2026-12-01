@@ -9,7 +9,7 @@ use crate::models::{
 use crate::ui::app::App;
 use crate::ui::state::Page;
 use agent_relay_desktop_core::contract::method;
-use agent_relay_desktop_core::contract::skip_panel::{SkipAskParams, SkipPage};
+use agent_relay_desktop_core::contract::skip_panel::{SkipAskParams, SkipPage, SkipVoiceState};
 use agent_relay_node::relay::contract::NoParams;
 use gtk::{glib, prelude::*};
 use gtk4 as gtk;
@@ -105,6 +105,13 @@ impl App {
                 app.schedule_skip_summary();
             }
         });
+        let voice = |app: &App, result: Result<SkipVoiceState, _>| {
+            if let Ok(voice) = result {
+                app.update_state(|state| state.skip.voice = Some(voice));
+                app.render_skip_panel();
+            }
+        };
+        self.once::<method::SkipPanelVoiceState>("skip_voice", NoParams {}, App::load_skip_panel, voice);
     }
 
     /// The panel's poll (`TICK`): whether it is on every 30 s, and the page

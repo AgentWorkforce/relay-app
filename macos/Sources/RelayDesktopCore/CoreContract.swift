@@ -141,6 +141,9 @@ public enum CoreMethod {
     public static let skipPanelState = "skip_panel.state"
     public static let skipPanelSetEnabled = "skip_panel.set_enabled"
     public static let skipPanelAsk = "skip_panel.ask"
+    public static let skipPanelVoiceState = "skip_panel.voice_state"
+    public static let skipPanelVoiceStart = "skip_panel.voice_start"
+    public static let skipPanelVoiceUsage = "skip_panel.voice_usage"
     public static let contractorsStatus = "contractors.status"
     public static let contractorsRefresh = "contractors.refresh"
     public static let contractorsPropose = "contractors.propose"
@@ -11157,6 +11160,161 @@ public struct SkipTurn: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// A started call: Agent Relay Cloud's answer to the offer.
+public struct SkipVoiceCall: Codable, Equatable, Hashable, Sendable {
+    /// Seconds of calling left this month before this call.
+    public let remainingSeconds: Double?
+    /// The WebRTC answer (SDP).
+    public let sdp: String
+    /// The call's id, which its usage report names.
+    public let sessionId: String
+
+    public init(remainingSeconds: Double? = nil, sdp: String, sessionId: String) {
+        self.remainingSeconds = remainingSeconds
+        self.sdp = sdp
+        self.sessionId = sessionId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case remainingSeconds = "remaining_seconds"
+        case sdp
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.remainingSeconds = try c.decodeIfPresent(Double.self, forKey: .remainingSeconds)
+        self.sdp = try c.decode(String.self, forKey: .sdp)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.remainingSeconds, forKey: .remainingSeconds)
+        try c.encode(self.sdp, forKey: .sdp)
+        try c.encode(self.sessionId, forKey: .sessionId)
+    }
+}
+
+public struct SkipVoiceStartParams: Codable, Equatable, Hashable, Sendable {
+    /// What the call starts knowing: the page's summary and its questions
+    /// and answers, oldest first. The latest 20 are sent, each cut to 2,000
+    /// characters.
+    public let history: [SkipTurn]
+    /// The app's WebRTC offer (SDP), at most 64 KiB.
+    public let sdp: String
+
+    public init(history: [SkipTurn] = [], sdp: String) {
+        self.history = history
+        self.sdp = sdp
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case history
+        case sdp
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.history = try c.decodeIfPresent([SkipTurn].self, forKey: .history) ?? []
+        self.sdp = try c.decode(String.self, forKey: .sdp)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.history, forKey: .history)
+        try c.encode(self.sdp, forKey: .sdp)
+    }
+}
+
+/// Whether this app can call Skip by voice from the panel.
+public struct SkipVoiceState: Codable, Equatable, Hashable, Sendable {
+    public let available: Bool
+    /// Why calling is unavailable, in words for the person; none when it is
+    /// available.
+    public let reason: String?
+
+    public init(available: Bool, reason: String? = nil) {
+        self.available = available
+        self.reason = reason
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case available
+        case reason
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.available = try c.decode(Bool.self, forKey: .available)
+        self.reason = try c.decodeIfPresent(String.self, forKey: .reason)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.available, forKey: .available)
+        try c.encode(self.reason, forKey: .reason)
+    }
+}
+
+public struct SkipVoiceUsage: Codable, Equatable, Hashable, Sendable {
+    public let remainingSeconds: Double?
+    /// False when the report is kept to send again (Cloud could not be
+    /// reached, or asked to retry).
+    public let reported: Bool
+
+    public init(remainingSeconds: Double? = nil, reported: Bool) {
+        self.remainingSeconds = remainingSeconds
+        self.reported = reported
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case remainingSeconds = "remaining_seconds"
+        case reported
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.remainingSeconds = try c.decodeIfPresent(Double.self, forKey: .remainingSeconds)
+        self.reported = try c.decode(Bool.self, forKey: .reported)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.remainingSeconds, forKey: .remainingSeconds)
+        try c.encode(self.reported, forKey: .reported)
+    }
+}
+
+/// The call's final length, reported once the app has closed its WebRTC
+/// connection: the report ends the call at Agent Relay Cloud.
+public struct SkipVoiceUsageParams: Codable, Equatable, Hashable, Sendable {
+    public let seconds: Double
+    public let sessionId: String
+
+    public init(seconds: Double, sessionId: String) {
+        self.seconds = seconds
+        self.sessionId = sessionId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case seconds
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.seconds = try c.decode(Double.self, forKey: .seconds)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.seconds, forKey: .seconds)
+        try c.encode(self.sessionId, forKey: .sessionId)
+    }
+}
+
 /// What a session or project needs next, as Skip classified it.
 public enum SkipWorkState: String, Codable, CaseIterable, Hashable, Sendable {
     case needsYou = "needs_you"
@@ -14421,6 +14579,24 @@ extension CoreClient {
     @discardableResult
     public func skipPanelAsk(_ params: SkipAskParams) async throws -> SkipAnswer {
         try await call(CoreMethod.skipPanelAsk, params)
+    }
+
+    /// `skip_panel.voice_state`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelVoiceState() async throws -> SkipVoiceState {
+        try await call(CoreMethod.skipPanelVoiceState, NoParams())
+    }
+
+    /// `skip_panel.voice_start`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelVoiceStart(_ params: SkipVoiceStartParams) async throws -> SkipVoiceCall {
+        try await call(CoreMethod.skipPanelVoiceStart, params)
+    }
+
+    /// `skip_panel.voice_usage`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelVoiceUsage(_ params: SkipVoiceUsageParams) async throws -> SkipVoiceUsage {
+        try await call(CoreMethod.skipPanelVoiceUsage, params)
     }
 
     /// `contractors.status`; only a core built with an account answers it.

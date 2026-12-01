@@ -65,6 +65,23 @@ final class SkipPanelModelTests: XCTestCase {
         XCTAssertTrue(again, "the page is summarized again, not left reading")
         XCTAssertEqual(model.thread?.turns ?? [], [], "the earlier person's questions are gone")
     }
+
+    func testASpokenQuestionJoinsThePagesConversationLikeATypedOne() async {
+        let core = core()
+        defer { core.stop() }
+        let model = model(core)
+        let running = Task { await model.run(identity: "site|me|ws") }
+        defer { running.cancel() }
+        let enabled = await eventually { model.isEnabled }
+        XCTAssertTrue(enabled)
+        model.show(page)
+        let summarized = await eventually(5) { model.thread?.summary != nil }
+        XCTAssertTrue(summarized)
+        let said = try? await model.askSpoken("Why is fix-ci stuck?")
+        XCTAssertEqual(said, "It waits on CI.")
+        XCTAssertEqual(model.thread?.turns.map(\.content), ["Why is fix-ci stuck?", "It waits on CI."])
+        XCTAssertEqual(model.earlierTurns().first?.content, "Summary 1", "a call starts knowing the summary")
+    }
 }
 
 private final class Counter: @unchecked Sendable {

@@ -91,3 +91,50 @@ pub struct SkipAppAction {
     /// `collapsed`, `expanded` or `full_window`.
     pub layout: Option<String>,
 }
+
+/// Whether this app can call Skip by voice from the panel.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct SkipVoiceState {
+    pub available: bool,
+    /// Why calling is unavailable, in words for the person; none when it is
+    /// available.
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct SkipVoiceStartParams {
+    /// The app's WebRTC offer (SDP), at most 64 KiB.
+    pub sdp: String,
+    /// What the call starts knowing: the page's summary and its questions
+    /// and answers, oldest first. The latest 20 are sent, each cut to 2,000
+    /// characters.
+    #[serde(default)]
+    pub history: Vec<SkipTurn>,
+}
+
+/// A started call: Agent Relay Cloud's answer to the offer.
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema, Serialize)]
+pub struct SkipVoiceCall {
+    /// The call's id, which its usage report names.
+    pub session_id: String,
+    /// The WebRTC answer (SDP).
+    pub sdp: String,
+    /// Seconds of calling left this month before this call.
+    pub remaining_seconds: Option<f64>,
+}
+
+/// The call's final length, reported once the app has closed its WebRTC
+/// connection: the report ends the call at Agent Relay Cloud.
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct SkipVoiceUsageParams {
+    pub session_id: String,
+    pub seconds: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema, Serialize)]
+pub struct SkipVoiceUsage {
+    /// False when the report is kept to send again (Cloud could not be
+    /// reached, or asked to retry).
+    pub reported: bool,
+    pub remaining_seconds: Option<f64>,
+}

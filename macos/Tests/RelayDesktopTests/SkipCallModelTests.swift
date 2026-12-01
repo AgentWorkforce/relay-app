@@ -1,0 +1,250 @@
+import XCTest
+@testable import RelayDesktop
+@testable import RelayDesktopCore
+
+/// A call with Skip against a fake connection and core: what GPT-Live is
+/// handed, what needs the person's yes, and how a call ends and is reported.
+@MainActor
+final class SkipCallModelTests: XCTestCase {
+    /// Everything the call did, in order.
+    private final class Log {
+        var lines: [String] = []
+        var sent: [[String: Any]] = []
+        var reports: [SkipVoiceUsageParams] = []
+        var asked: [String] = []
+        var history: [SkipTurn] = []
+    }
+
+    private final class FakeTransport: SkipVoiceTransport {
+        let log: Log
+        var onEvent: (([String: Any]) -> Void)?
+        var onDisconnect: (() -> Void)?
+        var open = true
+
+        init(log: Log) { self.log = log }
+        func makeOffer() async throws -> String { "v=0 offer" }
+        func accept(answer: String) async throws { log.lines.append("accept \(answer)") }
+        func send(_ event: [String: Any]) -> Bool {
+            guard open else { return false }
+            log.sent.append(event)
+            return true
+        }
+        func tearDown() {
+            open = false
+            log.lines.append("tear down")
+        }
+    }
+
+    private struct Setup {
+        let call: SkipCallModel
+        let log: Log
+        let transport: FakeTransport
+    }
+
+    private func setup(
+        available: Bool = true,
+        microphone: Bool = true,
+        start: ((SkipVoiceStartParams) async throws -> SkipVoiceCall)? = nil,
+        answer: @escaping (String) async throws -> String = { _ in "**fix-ci** waits on CI. Rerun it.\nACTIONS: []" }
+    ) -> Setup {
+        let log = Log()
+        let transport = FakeTransport(log: log)
+        let services = SkipCallServices(
+            state: { SkipVoiceState(available: available, reason: available ? nil : "Not on this computer.") },
+            start: start ?? { params in
+                log.history = params.history
+                log.lines.append("start \(params.sdp)")
+                return SkipVoiceCall(remainingSeconds: 600, sdp: "v=0 answer", sessionId: "rtc_1")
+            },
+            report: { params in
+                log.reports.append(params)
+                log.lines.append("report \(params.sessionId)")
+                return SkipVoiceUsage(reported: true)
+            },
+            transport: { transport },
+            microphone: { microphone }
+        )
+        let call = SkipCallModel(services: services)
+        call.ask = { text in
+            log.asked.append(text)
+            return try await answer(text)
+        }
+        call.history = { [SkipTurn(content: "Two sessions.", role: "assistant")] }
+        return Setup(call: call, log: log, transport: transport)
+    }
+
+    private func speak(_ words: String, at ms: Int, to call: SkipCallModel) {
+        call.handle(["type": "session.input_transcript.delta", "delta": words, "start_ms": ms])
+    }
+
+    private func delegate(_ id: String, at ms: Int, to call: SkipCallModel) {
+        call.handle(["type": "session.delegation.created", "offset_ms": ms, "delegation": ["id": id]])
+    }
+
+    private func commentary(_ log: Log) -> [String] {
+        log.sent.filter { $0["type"] as? String == "session.commentary.append" }.compactMap { $0["content"] as? String }
+    }
+
+    func testAPageQuestionIsAskedOfSkipAndItsAnswerIsHandedBackToSay() async {
+        let s = setup()
+        await s.call.start()
+        XCTAssertEqual(s.call.phase, .live)
+        XCTAssertEqual(s.log.lines, ["start v=0 offer", "accept v=0 answer"])
+        XCTAssertEqual(s.log.history.map(\.content), ["Two sessions."], "the call starts knowing the page")
+
+        speak("What needs ", at: 100, to: s.call)
+        speak("me here?", at: 400, to: s.call)
+        delegate("d1", at: 500, to: s.call)
+        let said = await eventually { !commentary(s.log).isEmpty }
+        XCTAssertTrue(said)
+        XCTAssertEqual(s.log.asked, ["What needs me here?"])
+        XCTAssertEqual(commentary(s.log), ["fix-ci waits on CI.", "Rerun it."])
+        XCTAssertTrue(s.log.sent.allSatisfy { $0["delegation_id"] as? String == "d1" })
+        XCTAssertEqual(s.log.sent.first?["type"] as? String, "session.thinking.append")
+
+        // The same delegation again is not asked twice; the next request is
+        // only what was said after the first.
+        delegate("d1", at: 500, to: s.call)
+        speak("And after that?", at: 900, to: s.call)
+        delegate("d2", at: 1000, to: s.call)
+        let second = await eventually { s.log.asked.count == 2 }
+        XCTAssertTrue(second)
+        XCTAssertEqual(s.log.asked.last, "And after that?")
+
+        s.call.handle(["type": "session.output_transcript.delta", "delta": "fix-ci"])
+        let marks = s.call.timings["d1"]?.marks.keys.map(\.rawValue).sorted()
+        XCTAssertEqual(marks, ["answered", "ask_sent", "delegated", "speech_ended", "spoken"])
+    }
+
+    func testARequestToChangeSomethingWaitsForTheYes() async {
+        let s = setup()
+        await s.call.start()
+        speak("Merge the fix-ci branch.", at: 100, to: s.call)
+        delegate("d1", at: 200, to: s.call)
+        XCTAssertEqual(s.call.confirmation?.text, "Merge the fix-ci branch.")
+        XCTAssertEqual(s.log.asked, [])
+
+        s.call.decline()
+        XCTAssertEqual(commentary(s.log), [SkipVoiceCopy.confirmCancelled])
+        XCTAssertEqual(s.log.asked, [])
+
+        speak("Deploy it.", at: 300, to: s.call)
+        delegate("d2", at: 400, to: s.call)
+        s.call.confirm()
+        let asked = await eventually { s.log.asked == ["Deploy it."] }
+        XCTAssertTrue(asked)
+    }
+
+    func testNothingHeardIsSaidAndNotAsked() async {
+        let s = setup()
+        await s.call.start()
+        delegate("d1", at: 100, to: s.call)
+        XCTAssertEqual(commentary(s.log), [SkipVoiceCopy.couldNotHear])
+        XCTAssertEqual(s.log.asked, [])
+    }
+
+    func testHangingUpClosesTheConnectionBeforeReportingTheLength() async {
+        let s = setup()
+        await s.call.start()
+        s.call.handle(["type": "session.usage.updated", "usage": ["seconds": 61.5]])
+        await s.call.end()
+        XCTAssertEqual(s.log.lines.suffix(2), ["tear down", "report rtc_1"])
+        XCTAssertEqual(s.log.reports.map(\.seconds), [61.5])
+        XCTAssertEqual(s.call.phase, .idle)
+        // An answer arriving after the hang-up is not said.
+        XCTAssertFalse(s.transport.send(["type": "x"]))
+    }
+
+    func testGptLiveClosingTheCallEndsIt() async {
+        let s = setup()
+        await s.call.start()
+        s.call.handle(["type": "session.closed", "usage": ["seconds": 12]])
+        let ended = await eventually { s.call.phase == .idle }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(s.log.reports.map(\.seconds), [12])
+    }
+
+    func testALostConnectionEndsTheCallAndSaysSo() async {
+        let s = setup()
+        await s.call.start()
+        s.transport.onDisconnect?()
+        let ended = await eventually { s.call.phase == .idle }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(s.call.error, SkipVoiceCopy.lost)
+        XCTAssertEqual(s.log.reports.count, 1)
+    }
+
+    func testHangingUpWhileCloudStartsTheCallEndsThatCallToo() async {
+        let gate = AsyncGate()
+        var call: SkipCallModel!
+        let s = setup(start: { _ in
+            await gate.wait()
+            return SkipVoiceCall(sdp: "v=0 answer", sessionId: "rtc_late")
+        })
+        call = s.call
+        let starting = Task { await call.start() }
+        let connecting = await eventually { call.phase == .connecting }
+        XCTAssertTrue(connecting)
+        await call.end()
+        await gate.open()
+        await starting.value
+        XCTAssertEqual(s.log.reports.map(\.sessionId), ["rtc_late"])
+        XCTAssertEqual(s.log.reports.map(\.seconds), [0])
+        XCTAssertEqual(s.log.lines.filter { $0 == "tear down" }.count, 2)
+        XCTAssertFalse(s.log.lines.contains("accept v=0 answer"))
+    }
+
+    func testAFailedStartReportsNothingItNeverStarted() async {
+        let s = setup(start: { _ in throw SkipCallError("Too many voice calls are already running") })
+        await s.call.start()
+        XCTAssertEqual(s.call.phase, .idle)
+        XCTAssertEqual(s.call.error, "Too many voice calls are already running")
+        XCTAssertEqual(s.log.reports.count, 0)
+        XCTAssertEqual(s.log.lines, ["tear down"])
+    }
+
+    func testUnavailableOrNoMicrophoneStartsNothing() async {
+        let off = setup(available: false)
+        await off.call.start()
+        XCTAssertEqual(off.call.error, "Not on this computer.")
+        XCTAssertEqual(off.call.unavailable, "Not on this computer.")
+        XCTAssertEqual(off.log.lines, [])
+
+        let deaf = setup(microphone: false)
+        await deaf.call.start()
+        XCTAssertEqual(deaf.call.error, SkipVoiceCopy.microphoneDenied)
+        XCTAssertEqual(deaf.call.phase, .idle)
+        XCTAssertEqual(deaf.log.lines, [])
+    }
+
+    func testAnswersAreSaidWithoutMarkupOrSkipsListsAndCapped() {
+        let answer = """
+        - **fix-ci** waits on [CI](https://ci.example). It needs you.
+        `docs` is idle.
+        ACTIONS: [{"do":"open_sessions"}]
+        SUGGESTIONS: Why? | Next?
+        """
+        XCTAssertEqual(SkipVoiceSpeech.chunks(answer), ["fix-ci waits on CI.", "It needs you.", "docs is idle."])
+        let long = String(repeating: "This sentence is forty characters long. ", count: 30)
+        let chunks = SkipVoiceSpeech.chunks(long)
+        XCTAssertEqual(chunks.last, SkipVoiceCopy.restInPanel)
+        XCTAssertLessThanOrEqual(chunks.dropLast().joined().count, SkipVoiceSpeech.limit)
+    }
+}
+
+/// Holds a fake Cloud answer until the test lets it go.
+private actor AsyncGate {
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var isOpen = false
+
+    func wait() async {
+        if isOpen { return }
+        await withCheckedContinuation { waiters.append($0) }
+    }
+
+    func open() {
+        isOpen = true
+        waiters.forEach { $0.resume() }
+        waiters = []
+    }
+}

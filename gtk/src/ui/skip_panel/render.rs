@@ -4,7 +4,7 @@ use super::actions::pane_title;
 use super::{busy, heading, intro, suggestion, turn_row, SkipPanel, COLUMN_WIDTH, MARK_ICON, READABLE_WIDTH};
 use crate::models::{
     skip_action_label, skip_visible_text, SkipPageSnapshot, SkipPageThread, SkipPanelLayout,
-    SKIP_ACTIONS_TITLE, SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON, SKIP_EXIT_FULL_WINDOW,
+    SKIP_ACTIONS_TITLE, SKIP_CALL, SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON, SKIP_EXIT_FULL_WINDOW,
     SKIP_FULL_WINDOW, SKIP_NO_PAGE, SKIP_ON_THIS_PAGE, SKIP_READING, SKIP_SETTING_DETAIL,
     SKIP_SETTING_TITLE, SKIP_SUGGESTIONS_TITLE, SKIP_THINKING,
 };
@@ -71,6 +71,11 @@ impl App {
             panel.spinner.stop();
         }
         panel.refresh.set_sensitive(page.is_some() && !asking);
+        // This app has no voice connection: the button says why, from the core.
+        let reason = self.with_state(|state| state.skip.voice.as_ref().and_then(|v| v.reason.clone()));
+        let words = reason.as_deref().unwrap_or(SKIP_CALL);
+        panel.call.set_tooltip_text(Some(words));
+        widgets::name(&panel.call, words);
         panel.entry.set_sensitive(page.is_some());
         self.render_skip_composer();
     }

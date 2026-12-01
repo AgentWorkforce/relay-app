@@ -54,6 +54,7 @@ struct SkipPanelView: View {
             Divider().overlay(CloudTheme.border)
             content
             Divider().overlay(CloudTheme.border)
+            SkipCallStrip(call: panel.call)
             composer
         }
         .frame(width: panel.layout == .expanded ? zoom.scale(Self.columnWidth) : nil)
@@ -73,6 +74,7 @@ struct SkipPanelView: View {
             }
             Spacer(minLength: 8)
             if panel.isAsking { ProgressView().controlSize(.small) }
+            callButton
             iconButton("arrow.clockwise", help: SkipPanelCopy.refresh) {
                 Task { await panel.summarize() }
             }
@@ -94,6 +96,16 @@ struct SkipPanelView: View {
         .padding(.leading, panel.layout == .fullWindow ? zoom.scale(78) : zoom.scale(14))
         .padding(.trailing, zoom.scale(10))
         .frame(height: zoom.scale(52))
+    }
+
+    /// Calls Skip, or says why calling is unavailable here.
+    private var callButton: some View {
+        let call = panel.call
+        return iconButton(call.isOnCall ? "phone.down.fill" : "phone", help: call.isOnCall
+            ? SkipVoiceCopy.hangUp : (call.unavailable ?? SkipVoiceCopy.call)) {
+            Task { call.isOnCall ? await call.end() : await call.start() }
+        }
+        .disabled(!call.isOnCall && (panel.page == nil || call.unavailable != nil))
     }
 
     private func iconButton(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
@@ -408,5 +420,61 @@ enum SkipReply {
         while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
         if let last = lines.last, last.hasPrefix("SKIP_APP_TASK ") { lines.removeLast() }
         return lines.joined(separator: "\n")
+    }
+}
+
+/// The call under the conversation: what it is doing, a request waiting for
+/// the person's yes, and hanging up.
+struct SkipCallStrip: View {
+    let call: SkipCallModel
+    @Environment(\.uiZoom) private var zoom
+
+    var body: some View {
+        if call.isOnCall || call.error != nil {
+            VStack(alignment: .leading, spacing: zoom.scale(8)) {
+                if call.isOnCall {
+                    HStack(spacing: 8) {
+                        Image(systemName: "waveform").foregroundStyle(CloudTheme.primary)
+                        Text(call.status ?? SkipVoiceCopy.listening)
+                            .zoomFont(size: 12)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 8)
+                        if let started = call.startedAt {
+                            Text(started, style: .timer)
+                                .zoomFont(size: 12)
+                                .monospacedDigit()
+                                .foregroundStyle(CloudTheme.secondary)
+                        }
+                        Button(SkipVoiceCopy.hangUp, role: .destructive) { Task { await call.end() } }
+                            .controlSize(.small)
+                    }
+                }
+                if let confirmation = call.confirmation {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(SkipVoiceCopy.confirmTitle).zoomFont(size: 12, weight: .semibold)
+                        Text("“\(confirmation.text)”")
+                            .zoomFont(size: 12)
+                            .fixedSize(horizontal: false, vertical: true)
+                        HStack {
+                            Button(SkipVoiceCopy.confirm) { call.confirm() }
+                                .buttonStyle(AgentRelayPrimaryButtonStyle())
+                            Button(SkipVoiceCopy.cancel) { call.decline() }
+                        }
+                        .controlSize(.small)
+                    }
+                }
+                if let error = call.error {
+                    Text(error)
+                        .zoomFont(size: 12)
+                        .foregroundStyle(CloudTheme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(.horizontal, zoom.scale(14))
+            .padding(.vertical, zoom.scale(10))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(CloudTheme.card)
+        }
     }
 }

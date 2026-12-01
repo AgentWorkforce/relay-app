@@ -25,6 +25,7 @@ use std::sync::Arc;
 
 #[cfg(test)]
 mod tests;
+pub mod voice;
 
 /// Turns the panel on (`1`, `true`) or off (`0`, `false`) whatever the
 /// setting says.
@@ -330,6 +331,24 @@ pub(crate) async fn call(
                 let turns = panel.turns_for(&p)?;
                 let reply = crate::cloud_chat::ask_once(core, turns).await?;
                 Ok(answer_of(&reply.message))
+            })
+            .await
+        }
+        method::SkipPanelVoiceState::NAME => {
+            answer::<method::SkipPanelVoiceState, _>(raw, |_: NoParams| async {
+                Ok(panel.voice_state())
+            })
+            .await
+        }
+        method::SkipPanelVoiceStart::NAME => {
+            answer::<method::SkipPanelVoiceStart, _>(raw, |p: SkipVoiceStartParams| async move {
+                panel.voice_start(core, &p).await
+            })
+            .await
+        }
+        method::SkipPanelVoiceUsage::NAME => {
+            answer::<method::SkipPanelVoiceUsage, _>(raw, |p: SkipVoiceUsageParams| async move {
+                panel.voice_usage(core, &p).await
             })
             .await
         }

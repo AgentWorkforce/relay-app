@@ -149,6 +149,9 @@ methods! {
     SkipPanelState = "skip_panel.state", NoParams => skip_panel::SkipPanelState;
     SkipPanelSetEnabled = "skip_panel.set_enabled", SkipEnabledParams => skip_panel::SkipPanelState;
     SkipPanelAsk = "skip_panel.ask", SkipAskParams => skip_panel::SkipAnswer;
+    SkipPanelVoiceState = "skip_panel.voice_state", NoParams => skip_panel::SkipVoiceState;
+    SkipPanelVoiceStart = "skip_panel.voice_start", SkipVoiceStartParams => skip_panel::SkipVoiceCall;
+    SkipPanelVoiceUsage = "skip_panel.voice_usage", SkipVoiceUsageParams => skip_panel::SkipVoiceUsage;
 
     // Contractor access.
     ContractorsStatus = "contractors.status", NoParams => ContractorStatus;

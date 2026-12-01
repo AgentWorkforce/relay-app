@@ -17,6 +17,9 @@ pub const SKIP_EXPAND: &str = "Open Skip";
 pub const SKIP_FULL_WINDOW: &str = "Fill the window";
 pub const SKIP_EXIT_FULL_WINDOW: &str = "Back beside the page";
 pub const SKIP_REFRESH: &str = "Summarize this page again";
+/// The call button; GTK has no voice connection, so it shows the core's
+/// reason instead (`skip_panel.voice_state`). The Mac's `SkipVoiceCopy`.
+pub const SKIP_CALL: &str = "Call Skip";
 pub const SKIP_PLACEHOLDER: &str = "Ask Skip about this page";
 pub const SKIP_SEND: &str = "Ask";
 pub const SKIP_ON_THIS_PAGE: &str = "On this page";

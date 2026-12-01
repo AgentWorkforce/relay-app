@@ -17,7 +17,7 @@ use super::widgets::{self, hbox, text, vbox, LabelStyle};
 use crate::models::{
     skip_visible_text, SkipPanelLayout, SKIP_ABILITIES, SKIP_ABILITIES_TITLE, SKIP_ABOUT,
     SKIP_ABOUT_BODY, SKIP_ABOUT_TITLE, SKIP_COLLAPSE, SKIP_EXAMPLES, SKIP_EXAMPLES_TITLE,
-    SKIP_EXPAND, SKIP_FULL_WINDOW, SKIP_ON_THIS_PAGE, SKIP_PLACEHOLDER, SKIP_REFRESH, SKIP_SEND,
+    SKIP_CALL, SKIP_EXPAND, SKIP_FULL_WINDOW, SKIP_ON_THIS_PAGE, SKIP_PLACEHOLDER, SKIP_REFRESH, SKIP_SEND,
     SKIP_TITLE, SKIP_YOU,
 };
 use agent_relay_desktop_core::contract::skip_panel::SkipTurn;
@@ -47,6 +47,8 @@ pub struct SkipPanel {
     subtitle: gtk::Label,
     spinner: gtk::Spinner,
     pub refresh: gtk::Button,
+    /// Calling Skip: insensitive here, with the core's reason as its tooltip.
+    pub call: gtk::Button,
     full: gtk::Button,
     pub content: gtk::Box,
     scroll: gtk::ScrolledWindow,
@@ -103,6 +105,9 @@ impl SkipPanel {
         let spinner = gtk::Spinner::new();
         spinner.set_visible(false);
         header.append(&spinner);
+        let call = header_button("call-start-symbolic", SKIP_CALL, || {});
+        call.set_sensitive(false);
+        header.append(&call);
         let refresh = header_button(
             "view-refresh-symbolic",
             SKIP_REFRESH,
@@ -182,6 +187,7 @@ impl SkipPanel {
             subtitle,
             spinner,
             refresh,
+            call,
             full,
             content,
             scroll,

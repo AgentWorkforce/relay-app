@@ -4,7 +4,7 @@
 
 use super::{SkipPageSnapshot, SkipPageThread};
 use agent_relay_desktop_core::contract::skip_panel::{
-    SkipAnswer, SkipAppAction, SkipPanelState, SkipTurn,
+    SkipAnswer, SkipAppAction, SkipPanelState, SkipTurn, SkipVoiceState,
 };
 use std::collections::HashMap;
 
@@ -20,6 +20,8 @@ pub struct SkipPanelData {
     pub threads: HashMap<String, SkipPageThread>,
     /// Whose pages these are; a change forgets every conversation.
     pub identity: String,
+    /// Whether this app can call Skip, as the core reports it.
+    pub voice: Option<SkipVoiceState>,
 }
 
 /// An ask on its way: the page it is about, and the earlier turns sent.
