@@ -113,9 +113,12 @@ fn request(socket: &TcpStream) -> Received {
     }
 }
 
-/// Signed in at the local Cloud; a refused bearer renews to `renewed`.
+/// Signed in at the local Cloud. The kept bearer is for `kept` and a
+/// renewed one for `renewed`: another site's when a test says so.
 struct FakeCloud {
     site: String,
+    kept: String,
+    renewed: String,
 }
 
 impl CloudAccess for FakeCloud {
@@ -132,8 +135,10 @@ impl CloudAccess for FakeCloud {
     }
 
     fn credential(&self, refused: Option<Secret>) -> BoxFuture<'_, Option<(String, Secret)>> {
-        let bearer = if refused.is_some() { "renewed" } else { "kept" };
-        let site = self.site.clone();
+        let (site, bearer) = match refused {
+            Some(_) => (self.renewed.clone(), "renewed"),
+            None => (self.kept.clone(), "kept"),
+        };
         Box::pin(async move { Some((site, Secret::new(bearer))) })
     }
 
@@ -156,6 +161,15 @@ struct Harness {
 
 impl Harness {
     fn new(scripts: Vec<Vec<Part>>) -> Harness {
+        Harness::with_credentials(scripts, None, None)
+    }
+
+    /// The credential is for another site, at first or once renewed.
+    fn with_credentials(
+        scripts: Vec<Vec<Part>>,
+        kept: Option<&str>,
+        renewed: Option<&str>,
+    ) -> Harness {
         let cloud = LocalCloud::new(scripts);
         let temp = tempfile::tempdir().unwrap();
         let home = temp.path().to_path_buf();
@@ -173,6 +187,8 @@ impl Harness {
         let plugins = Plugins {
             cloud: Arc::new(FakeCloud {
                 site: cloud.site.clone(),
+                kept: kept.map_or_else(|| cloud.site.clone(), str::to_string),
+                renewed: renewed.map_or_else(|| cloud.site.clone(), str::to_string),
             }),
             ..Plugins::default()
         };
@@ -288,6 +304,18 @@ async fn a_spoken_question_is_read_as_skip_writes_it() {
     assert!(asked.starts_with("Why is fix-ci stuck?"));
     assert!(asked.contains("out loud"));
 
+    // The request log says how the answer arrived.
+    let logged = agent_relay_node::relay::request_log::snapshot()
+        .entries
+        .into_iter()
+        .find(|entry| entry.endpoint.starts_with(&h.cloud.site))
+        .unwrap();
+    let logged: Value = serde_json::from_str(&logged.response).unwrap();
+    assert_eq!(logged["stream"], true);
+    assert_eq!(logged["deltas"], 2);
+    assert!(logged["firstTextMs"].as_u64().is_some());
+    assert!(logged["firstTextMs"].as_u64() <= logged["ms"].as_u64());
+
     // Read whole, the question is over.
     let gone = read(&SkipAskReadParams {
         id: question.id.clone(),
@@ -330,11 +358,87 @@ async fn a_refused_bearer_is_renewed_once() {
 }
 
 #[tokio::test]
+async fn refused_twice_is_signed_out_after_two_requests() {
+    let _turn = serial();
+    let refused = || {
+        vec![
+            head(401, "application/json"),
+            Part::Write(json!({"error": "unauthorized"}).to_string()),
+        ]
+    };
+    let h = Harness::new(vec![refused(), refused(), refused()]);
+    let question = h.ask();
+    let error = h.read_all(&question.id).await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::NotSignedIn);
+    assert!(h.cloud.received.recv().unwrap().head.contains("Bearer kept"));
+    assert!(h.cloud.received.recv().unwrap().head.contains("Bearer renewed"));
+    assert!(
+        h.cloud
+            .received
+            .recv_timeout(Duration::from_millis(300))
+            .is_err(),
+        "never a third"
+    );
+}
+
+#[tokio::test]
+async fn a_credential_for_another_site_is_never_sent() {
+    let _turn = serial();
+    let elsewhere = Harness::with_credentials(vec![], Some("https://elsewhere.example"), None);
+    let question = elsewhere.ask();
+    let error = elsewhere.read_all(&question.id).await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::NotSignedIn);
+    assert!(elsewhere
+        .cloud
+        .received
+        .recv_timeout(Duration::from_millis(300))
+        .is_err());
+
+    // Renewed for another site after a refusal: no second request.
+    let renewed_elsewhere = Harness::with_credentials(
+        vec![
+            vec![
+                head(401, "application/json"),
+                Part::Write(json!({"error": "unauthorized"}).to_string()),
+            ],
+            vec![head(200, "text/event-stream"), stream(&[delta("Yes."), done("Yes.")])],
+        ],
+        None,
+        Some("https://elsewhere.example"),
+    );
+    let question = renewed_elsewhere.ask();
+    let error = renewed_elsewhere.read_all(&question.id).await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::NotSignedIn);
+    let first = renewed_elsewhere.cloud.received.recv().unwrap();
+    assert!(first.head.contains("Bearer kept"));
+    assert!(renewed_elsewhere
+        .cloud
+        .received
+        .recv_timeout(Duration::from_millis(300))
+        .is_err());
+}
+
+#[tokio::test]
+async fn an_answer_too_long_is_no_answer() {
+    let _turn = serial();
+    let long = "a".repeat(crate::cloud_chat::stream::MAX_ANSWER as usize);
+    let h = Harness::new(vec![vec![
+        head(200, "text/event-stream"),
+        stream(&[delta("It is waiting. "), delta(&long), done("It is waiting.")]),
+    ]]);
+    let question = h.ask();
+    let error = h.read_all(&question.id).await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::CloudFailed);
+    assert_eq!(open_count(), 0);
+}
+
+#[tokio::test]
 async fn an_answer_cut_off_or_failed_is_no_answer() {
     let _turn = serial();
     let cut = Harness::new(vec![vec![head(200, "text/event-stream"), stream(&[delta("It is")])]]);
     let question = cut.ask();
-    assert!(cut.read_all(&question.id).await.is_err());
+    let error = cut.read_all(&question.id).await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::CloudFailed);
 
     let failed = Harness::new(vec![vec![
         head(200, "text/event-stream"),
@@ -345,6 +449,7 @@ async fn an_answer_cut_off_or_failed_is_no_answer() {
     ]]);
     let question = failed.ask();
     let error = failed.read_all(&question.id).await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::CloudFailed);
     assert!(!error.message.contains("model unavailable"));
 
     let refused = Harness::new(vec![vec![
@@ -352,7 +457,8 @@ async fn an_answer_cut_off_or_failed_is_no_answer() {
         Part::Write(json!({"message": "Slow down."}).to_string()),
     ]]);
     let question = refused.ask();
-    assert!(refused.read_all(&question.id).await.is_err());
+    let error = refused.read_all(&question.id).await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::CloudFailed, "a rate limit is Cloud's, to try again");
     assert_eq!(open_count(), 0);
 }
 
@@ -375,6 +481,32 @@ async fn a_question_is_stopped_and_forgotten_when_cancelled() {
         id: question.id.clone(),
     });
     assert!(stopped.lock().unwrap().as_ref().unwrap().load(Ordering::Relaxed));
+    let gone = read(&SkipAskReadParams {
+        id: question.id,
+        seen: 0,
+    })
+    .await
+    .unwrap_err();
+    assert_eq!(gone.data.kind, ErrorKind::NotFound);
+}
+
+#[tokio::test]
+async fn a_question_nobody_reads_is_stopped_and_forgotten() {
+    let _turn = serial();
+    let stopped = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
+    let kept = stopped.clone();
+    let question = open(move |cancel, _| {
+        *kept.lock().unwrap() = Some(cancel);
+        std::future::pending::<Result<ChatReply, RpcError>>()
+    })
+    .unwrap();
+    let cancel = stopped.lock().unwrap().clone().unwrap();
+    sweep_at(Instant::now() + IDLE - Duration::from_secs(1));
+    assert!(!cancel.load(Ordering::Relaxed), "read recently enough");
+    assert_eq!(open_count(), 1);
+
+    sweep_at(Instant::now() + IDLE);
+    assert!(cancel.load(Ordering::Relaxed));
     let gone = read(&SkipAskReadParams {
         id: question.id,
         seen: 0,

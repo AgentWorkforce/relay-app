@@ -75,6 +75,9 @@ final class SkipCallModel {
     @ObservationIgnored private var awaitingAudio: Set<String> = []
     /// What each request being answered has said so far.
     @ObservationIgnored private var answers: [String: SkipVoiceAnswerStream] = [:]
+    /// Each request being answered. Hanging up stops them: no answer is
+    /// read, said, added to the panel or acted on after the call.
+    @ObservationIgnored private var asking: [String: Task<Void, Never>] = [:]
 
     init(services: SkipCallServices) {
         self.services = services
@@ -119,7 +122,7 @@ final class SkipCallModel {
         handled = []
         timings = [:]
         awaitingAudio = []
-        answers = [:]
+        stopAsking()
         billedSeconds = 0
         lastSpeech = nil
         // Never two microphones: anything left from before is closed first.
@@ -163,6 +166,7 @@ final class SkipCallModel {
         generation += 1
         phase = .ending
         confirmation = nil
+        stopAsking()
         transport?.tearDown()
         transport = nil
         let session = sessionID
@@ -266,7 +270,8 @@ final class SkipCallModel {
         ])
         mark(.askSent, delegation: delegation)
         answers[delegation] = SkipVoiceAnswerStream()
-        Task {
+        asking[delegation] = Task {
+            defer { if current == generation { asking[delegation] = nil } }
             var words: [String]
             do {
                 let reply = try await ask(request) { [weak self] partial in
@@ -284,6 +289,12 @@ final class SkipCallModel {
             if !words.isEmpty { speak(words, delegation: delegation) }
             status = SkipVoiceCopy.listening
         }
+    }
+
+    private func stopAsking() {
+        asking.values.forEach { $0.cancel() }
+        asking = [:]
+        answers = [:]
     }
 
     /// More of a request's answer, as Skip writes it: its sentences now

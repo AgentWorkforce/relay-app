@@ -21,7 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 /// The largest answer read, stream or body.
-const MAX_ANSWER: u64 = 4 * 1024 * 1024;
+pub(crate) const MAX_ANSWER: u64 = 4 * 1024 * 1024;
 
 /// Something Skip did while answering.
 #[derive(Clone, Debug, PartialEq, Eq)]

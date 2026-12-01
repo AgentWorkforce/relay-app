@@ -57,7 +57,11 @@ fn questions() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Question>>>
 
 /// Stops and forgets every question nobody read for [`IDLE`].
 fn sweep() {
-    let now = Instant::now();
+    sweep_at(Instant::now());
+}
+
+/// [`sweep`] as of `now`.
+fn sweep_at(now: Instant) {
     questions().retain(|_, question| {
         let idle = question.idle(now);
         if idle {

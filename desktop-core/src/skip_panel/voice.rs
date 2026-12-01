@@ -96,18 +96,23 @@ pub fn outcome(result: &Result<Value, CloudError>) -> Outcome {
 /// Skip's) and the latest turns after it, `HISTORY` in all as Cloud takes,
 /// each cut to `HISTORY_CHARS`.
 pub fn history(turns: &[SkipTurn]) -> Vec<Value> {
-    let kept: Vec<Value> = turns
+    let kept: Vec<(usize, Value)> = turns
         .iter()
-        .filter(|turn| turn.role == "user" || turn.role == "assistant")
-        .filter_map(|turn| {
+        .enumerate()
+        .filter(|(_, turn)| turn.role == "user" || turn.role == "assistant")
+        .filter_map(|(index, turn)| {
             let text: String = turn.content.trim().chars().take(HISTORY_CHARS).collect();
-            (!text.trim().is_empty()).then(|| json!({"role": turn.role, "text": text.trim_end()}))
+            (!text.trim().is_empty())
+                .then(|| (index, json!({"role": turn.role, "text": text.trim_end()})))
         })
         .collect();
+    // The summary is kept only when it is the first turn and was kept
+    // itself: an empty one leaves nothing in its place.
+    let summary = matches!(kept.first(), Some((0, turn)) if turn["role"] == "assistant") as usize;
+    let kept: Vec<Value> = kept.into_iter().map(|(_, turn)| turn).collect();
     if kept.len() <= HISTORY {
         return kept;
     }
-    let summary = turns.first().is_some_and(|turn| turn.role == "assistant") as usize;
     let mut sent = kept[..summary].to_vec();
     sent.extend_from_slice(&kept[kept.len() - (HISTORY - summary)..]);
     sent

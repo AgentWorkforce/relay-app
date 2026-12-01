@@ -480,3 +480,21 @@ fn a_long_conversation_keeps_the_pages_summary_in_the_calls_history() {
     assert_eq!(sent.last().unwrap()["text"], "turn 29");
     assert_eq!(sent[1]["text"], "turn 11");
 }
+
+#[test]
+fn an_empty_summary_keeps_no_stale_turn_in_its_place() {
+    let mut turns = vec![SkipTurn {
+        role: "assistant".into(),
+        content: "  ".into(),
+    }];
+    turns.extend((0..30).map(|n| SkipTurn {
+        role: if n % 2 == 0 { "user" } else { "assistant" }.into(),
+        content: format!("turn {n}"),
+    }));
+    let sent = history(&turns);
+    assert_eq!(sent.len(), HISTORY);
+    // Only the latest turns: "turn 0", the oldest question, is not kept as
+    // if it were the summary.
+    assert_eq!(sent[0]["text"], "turn 10");
+    assert_eq!(sent.last().unwrap()["text"], "turn 29");
+}

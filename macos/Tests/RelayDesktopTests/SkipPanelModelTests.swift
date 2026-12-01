@@ -120,6 +120,64 @@ final class SkipPanelModelTests: XCTestCase {
         XCTAssertEqual(model.thread?.turns.map(\.content), ["Why is fix-ci stuck?", "It's waiting on CI."])
     }
 
+    func testAFailedOrStoppedReadStopsTheQuestionAtTheCore() async {
+        let core = core()
+        defer { core.stop() }
+        let cancelled = Recorder()
+        let reads = Counter()
+        core.on("skip_panel.ask_stream") { _ in ["id": "q\(reads.next())"] }
+        core.on("skip_panel.ask_cancel") { params in
+            cancelled.add(params["id"] as? String ?? "")
+            return [String: Any]()
+        }
+        // The first question's read fails; the second's never ends.
+        core.on("skip_panel.ask_read") { params in
+            if params["id"] as? String == "q1" {
+                throw FakeCore.Failure(kind: "cloud_failed", message: "Skip could not answer.")
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+            return ["seq": 1, "text": "It is ", "tool": NSNull(), "answer": NSNull()]
+        }
+        let open: [String: Any] = ["kind": "search_sessions", "query": "fix-ci", "label": NSNull(),
+                                   "session_id": NSNull(), "pane": NSNull(), "show": NSNull(), "layout": NSNull()]
+        core.on("skip_panel.ask") { _ in
+            ["message": "Summary", "suggestions": [String](), "actions": [open]]
+        }
+        let model = model(core)
+        var performed: [SkipAppAction] = []
+        model.perform = { action in
+            performed.append(action)
+            return true
+        }
+        let running = Task { await model.run(identity: "site|me|ws") }
+        defer { running.cancel() }
+        let enabled = await eventually { model.isEnabled }
+        XCTAssertTrue(enabled)
+        model.show(page)
+        let summarized = await eventually(5) { model.thread?.summary != nil }
+        XCTAssertTrue(summarized)
+
+        let failed = try? await model.askSpoken("Why?") { _ in }
+        XCTAssertNil(failed)
+        let failedStopped = await eventually { cancelled.values == ["q1"] }
+        XCTAssertTrue(failedStopped, "a failed read stops the question")
+        XCTAssertEqual(model.thread?.error, "Skip could not answer.")
+
+        var partials: [String] = []
+        let asking = Task { try await model.askSpoken("And now?") { partials.append($0) } }
+        let started = await eventually { !partials.isEmpty }
+        XCTAssertTrue(started)
+        asking.cancel()
+        let result = await asking.result
+        XCTAssertThrowsError(try result.get())
+        let stopped = await eventually { cancelled.values == ["q1", "q2"] }
+        XCTAssertTrue(stopped, "a hung-up question is stopped at the core")
+        XCTAssertEqual(model.thread?.turns.map(\.content), [], "nothing is added for it")
+        XCTAssertEqual(model.thread?.asking, false)
+        XCTAssertNil(model.thread?.error, "hanging up is not an error")
+        XCTAssertEqual(performed, [], "no action runs after hanging up")
+    }
+
     func testASpokenAnswersNavigationRunsOnceThroughTheCheckedPath() async {
         let core = FakeCore()
         defer { core.stop() }
@@ -191,6 +249,13 @@ final class SkipPanelModelTests: XCTestCase {
         XCTAssertEqual(events, ["tear down", "report rtc_1"])
         XCTAssertEqual(model.call.error, SkipVoiceCopy.identityChanged)
     }
+}
+
+private final class Recorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [String] = []
+    var values: [String] { lock.withLock { recorded } }
+    func add(_ value: String) { lock.withLock { recorded.append(value) } }
 }
 
 private final class Counter: @unchecked Sendable {

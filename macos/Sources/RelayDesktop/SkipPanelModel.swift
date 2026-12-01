@@ -300,6 +300,8 @@ final class SkipPanelModel {
             } else {
                 try await client.skipPanelAsk(params)
             }
+            // A call hung up while Skip answered: nothing is added or run.
+            try Task.checkCancellation()
             guard identity == self.identity else { throw SkipCallError(SkipVoiceCopy.identityChanged) }
             threads[page.key]?.turns.append(SkipTurn(content: answer.message, role: "assistant"))
             threads[page.key]?.suggestions = answer.suggestions
@@ -313,7 +315,7 @@ final class SkipPanelModel {
             if identity == self.identity {
                 threads[page.key]?.turns.removeLast()
                 threads[page.key]?.asking = false
-                threads[page.key]?.error = error.localizedDescription
+                if !(error is CancellationError) { threads[page.key]?.error = error.localizedDescription }
             }
             throw error
         }
@@ -330,6 +332,7 @@ final class SkipPanelModel {
             while true {
                 try Task.checkCancellation()
                 let read = try await client.skipPanelAskRead(SkipAskReadParams(id: id, seen: seen))
+                try Task.checkCancellation()
                 if let answer = read.answer { return answer }
                 seen = max(seen, read.seq)
                 if read.text != text {
@@ -338,7 +341,10 @@ final class SkipPanelModel {
                 }
             }
         } catch {
-            _ = try? await client.skipPanelAskCancel(SkipAskCancelParams(id: id))
+            // Its own task, since this one may be the one cancelled: a
+            // hung-up call's question is stopped at the core too.
+            let client = client
+            Task { _ = try? await client.skipPanelAskCancel(SkipAskCancelParams(id: id)) }
             throw error
         }
     }

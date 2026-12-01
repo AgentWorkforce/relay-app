@@ -302,6 +302,33 @@ final class SkipCallModelTests: XCTestCase {
         XCTAssertLessThanOrEqual(marks![.spoken]!, marks![.answered]!)
     }
 
+    func testHangingUpStopsTheAnswerBeingAsked() async {
+        let log = Log()
+        let s = setup(
+            answer: { _ in
+                do {
+                    try await Task.sleep(nanoseconds: 5_000_000_000)
+                } catch {
+                    log.lines.append("stopped")
+                    throw error
+                }
+                return "Too late."
+            },
+            parts: ["It is "]
+        )
+        await s.call.start()
+        speak("Why is fix-ci stuck?", at: 100, to: s.call)
+        delegate("d1", at: 200, to: s.call)
+        let asked = await eventually { !s.log.asked.isEmpty }
+        XCTAssertTrue(asked)
+        await s.call.end()
+        let stopped = await eventually { log.lines.contains("stopped") }
+        XCTAssertTrue(stopped, "the answer being asked is stopped on hang-up")
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        XCTAssertFalse(commentary(s.log).contains("Too late."))
+        XCTAssertNil(s.call.timings["d1"]?.marks[.answered])
+    }
+
     func testAStreamedAnswerHoldsBackCommandsAndKeepsTheCap() {
         var answer = SkipVoiceAnswerStream()
         XCTAssertEqual(answer.receive("It needs you.\nSUGG"), ["It needs you."])
