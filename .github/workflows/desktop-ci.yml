@@ -801,6 +801,12 @@ jobs:
       - name: Test the desktop core
         run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --lib
 
+      - name: Test offline storage producer fences and cancellation (Unix)
+        run: 'bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --lib history::storage_maintenance:: -- --test-threads=1'
+
+      - name: Test the public offline storage CLI (Unix)
+        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --test storage_cli -- --test-threads=1
+
   windows-package:
     needs: changes
     if: needs.changes.outputs.windows_package == 'true' && !inputs.skip-packages
@@ -1042,6 +1048,9 @@ jobs:
       - name: Test the desktop core's platform paths and session discovery
         run: 'cargo test --manifest-path desktop-core/Cargo.toml --locked --lib -- mcp_settings:: install:: login_item:: history::probe::inventory:: history::probe::history::wsl:: history::probe::history::wsl_capture:: history::probe::history::extra_claude:: feed_headers:: claude_sign_in::'
 
+      - name: Test the public offline storage refusal (Windows)
+        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --test storage_cli_windows -- --test-threads=1
+
       - name: Test the app's wording and state
         run: cargo test --manifest-path gtk/Cargo.toml --locked --no-default-features --features gtk --lib
 
@@ -1190,6 +1199,14 @@ jobs:
           arch: ${{ matrix.arch }}
           rust-target: ${{ matrix.rust_target }}
           probe-version: ${{ env.CI_PROBE_VERSION }}
+
+      - name: Test offline storage producer fences and cancellation (Unix)
+        if: needs.changes.outputs.linux_integration == 'true'
+        run: 'bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --lib history::storage_maintenance:: -- --test-threads=1'
+
+      - name: Test the public offline storage CLI (Unix)
+        if: needs.changes.outputs.linux_integration == 'true'
+        run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --test storage_cli -- --test-threads=1
 
       - name: Build and test the native visibility host
         if: needs.changes.outputs.linux == 'true' && needs.changes.outputs.linux_integration == 'true'

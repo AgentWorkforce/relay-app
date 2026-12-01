@@ -312,6 +312,23 @@ fn migration_lock(queue: &Path) -> Result<std::fs::File> {
         options.mode(0o600);
     }
     let lock = options.open(queue.with_extension("migration-lock"))?;
+    acquire_migration_lock(lock)
+}
+
+/// Same production lock and refusal; explicit-source admission must precede it.
+/// Unlike normal owner startup, maintenance must not create missing source files.
+pub(super) fn existing_migration_lock(queue: &Path) -> Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC | nix::libc::O_NONBLOCK);
+    }
+    acquire_migration_lock(options.open(queue.with_extension("migration-lock"))?)
+}
+
+fn acquire_migration_lock(lock: std::fs::File) -> Result<std::fs::File> {
     fs2::FileExt::try_lock_exclusive(&lock).map_err(|_| anyhow::Error::from(UpgradePending))?;
     Ok(lock)
 }

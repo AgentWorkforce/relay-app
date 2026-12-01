@@ -7,6 +7,12 @@ use agent_relay_desktop_core::{
 use agent_relay_node::relay::daemon::{self, PluginBuilder};
 
 fn main() {
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    let arguments = command_line::without_relay_word(given.clone());
+    // Offline maintenance never enters install/profile/account/daemon startup.
+    if let Some(code) = history::storage_maintenance::dispatch(&arguments) {
+        std::process::exit(code);
+    }
     // Before any startup work, so the core and the collector notice an
     // installer replacing this executable while they are still starting.
     agent_relay_desktop_core::executable_identity::capture_at_start();
@@ -15,9 +21,7 @@ fn main() {
         session_sources: history::sources::session_sources,
         finish: |local, config, options| account::with_account(local, config, options.headless),
     });
-    let given: Vec<String> = std::env::args().skip(1).collect();
     // Hooks and header helpers earlier versions wrote say `relay <command>`.
-    let arguments = command_line::without_relay_word(given.clone());
     if let Some((text, code)) = command_line::answer(&arguments) {
         if code == 0 {
             print!("{text}");

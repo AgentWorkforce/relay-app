@@ -53,6 +53,39 @@ pub fn try_reader(root: &Path) -> io::Result<Access> {
     })
 }
 
+/// Existing-source maintenance: never creates a root/lock or changes permissions.
+/// Caller validates the explicit source root and file identities before entry.
+pub(crate) fn try_reader_existing(root: &Path) -> io::Result<Access> {
+    let intent = existing_file(root, "session-reset-intent.lock")?;
+    FileExt::try_lock_shared(&intent)?;
+    let file = existing_file(root, "session-reset.lock")?;
+    FileExt::try_lock_shared(&file)?;
+    Ok(Access {
+        _file: file,
+        _intent: None,
+    })
+}
+
+pub(crate) fn reset_requested_existing(root: &Path) -> io::Result<bool> {
+    let intent = existing_file(root, "session-reset-intent.lock")?;
+    match FileExt::try_lock_shared(&intent) {
+        Ok(()) => Ok(false),
+        Err(error) if agent_relay_node::platform::fs::lock_held(&error) => Ok(true),
+        Err(error) => Err(error),
+    }
+}
+
+fn existing_file(root: &Path, name: &str) -> io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(nix::libc::O_NOFOLLOW | nix::libc::O_CLOEXEC | nix::libc::O_NONBLOCK);
+    }
+    options.open(root.join(name))
+}
+
 pub fn writer(root: &Path) -> io::Result<Access> {
     let intent = file(root, "session-reset-intent.lock")?;
     intent.lock_exclusive()?;
