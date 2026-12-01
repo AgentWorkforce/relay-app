@@ -71,7 +71,10 @@ pub struct Thread {
     cursor: RefCell<Option<Option<LocalTranscriptCursor>>>,
     /// Bumped by every new read: answers for an older one are dropped.
     generation: Cell<u64>,
-    following: Cell<bool>,
+    /// A follow read in flight, by the connection generation it started
+    /// in: a reconnect drops its answer, so an older one no longer holds
+    /// following back.
+    following: Cell<Option<u64>>,
     table_cells: Cell<usize>,
     status: RefCell<Option<String>>,
     /// Every turn the person sends reaches this agent through the relay.
@@ -138,7 +141,7 @@ impl Thread {
             group: RefCell::default(),
             cursor: RefCell::default(),
             generation: Cell::new(0),
-            following: Cell::new(false),
+            following: Cell::new(None),
             table_cells: Cell::new(4000),
             status: RefCell::default(),
             relay_only: Cell::new(false),
@@ -178,7 +181,7 @@ impl Thread {
         };
         self.group.borrow_mut().take();
         self.cursor.borrow_mut().take();
-        self.following.set(false);
+        self.following.set(None);
         self.table_cells.set(4000);
         self.placeholder.set_text(CHAT_LOADING);
         self.placeholder.set_visible(true);

@@ -290,15 +290,23 @@ fn an_agent_the_sessions_list_shows_is_not_listed_elsewhere_too() {
          "host": null, "owner_hash": null, "session_id": "s-9", "is_self": true}
     ]))
     .unwrap();
+    // A local session titled with an agent's name is not that agent: the
+    // agent elsewhere stays listed, as on macOS.
     let mut titled = session("a", None);
     titled.title = "custsuccessgrok".into();
-    assert!(chat_elsewhere_agents(&roster, &[row(titled)], i64::MAX, |_| false).len() == 1);
+    assert_eq!(chat_elsewhere_agents(&roster, &[row(titled)], i64::MAX, |_| false).len(), 2);
+    // Its uploaded session is that agent.
     let uploaded = session("s-9", None);
-    assert!(chat_elsewhere_agents(&roster, &[row(uploaded)], i64::MAX, |_| false).len() == 1);
-    let named = session("b", Some("other"));
-    let left = chat_elsewhere_agents(&roster, &[row(named)], i64::MAX, |_| false);
+    assert_eq!(chat_elsewhere_agents(&roster, &[row(uploaded)], i64::MAX, |_| false).len(), 1);
+    // So is a session registered here at its exact address.
+    let mut here = session("b", Some("other"));
+    here.registration.as_mut().unwrap().address = "other@cloud".into();
+    let left = chat_elsewhere_agents(&roster, &[row(here)], i64::MAX, |_| false);
     assert_eq!(left.len(), 1);
     assert_eq!(left[0].name(), "custsuccessgrok");
+    // The same name at another address is another agent.
+    let named = session("c", Some("other"));
+    assert_eq!(chat_elsewhere_agents(&roster, &[row(named)], i64::MAX, |_| false).len(), 2);
 }
 
 #[test]

@@ -436,8 +436,10 @@ fn sort_agents(agents: &mut [ChatAgent]) {
 }
 
 /// Whether the sessions list already has a row for the roster `agent`: its
-/// uploaded session, a session registered under its name, or a session
-/// titled with its name. Such an agent is that row, not another one.
+/// uploaded session, or a session registered here at its exact address.
+/// Such an agent is that row, not another one. A name or title alone does
+/// not make it one: an agent elsewhere may share a local session's name,
+/// as on macOS.
 fn listed(agent: &RosterAgent, rows: &[LocalSessionRow]) -> bool {
     rows.iter().any(|row| {
         agent.session_id.as_deref() == Some(row.session_id().as_str())
@@ -446,10 +448,8 @@ fn listed(agent: &RosterAgent, rows: &[LocalSessionRow]) -> bool {
                 .as_ref()
                 .and_then(|session| session.registration.as_ref())
                 .is_some_and(|registration| {
-                    registration.name == agent.name
-                        || registration.alias.as_deref() == Some(agent.name.as_str())
+                    agent.address.as_deref() == Some(registration.address.as_str())
                 })
-            || row.title() == agent.name
     })
 }
 

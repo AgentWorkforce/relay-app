@@ -106,6 +106,7 @@ impl App {
         if self.page() != crate::ui::state::Page::Chat || !self.window().is_visible() {
             return;
         }
+        let connection = self.with_state(|state| state.generation);
         let Some((key, cursor, generation)) = self
             .with_chat(|page| {
                 let key = page.selected.borrow().clone()?;
@@ -120,9 +121,12 @@ impl App {
                 {
                     return None;
                 }
-                if page.thread.following.replace(true) {
+                // One follow read at a time; one from before a reconnect is
+                // gone, its answer dropped, and no longer counts.
+                if page.thread.following.get() == Some(connection) {
                     return None;
                 }
+                page.thread.following.set(Some(connection));
                 Some((key, cursor, page.thread.generation.get()))
             })
             .flatten()
@@ -130,7 +134,7 @@ impl App {
             return;
         };
         let Some(agent) = self.chat_agent(&key) else {
-            self.with_chat(|page| page.thread.following.set(false));
+            self.with_chat(|page| page.thread.following.set(None));
             return;
         };
         let requested = cursor.clone();
@@ -142,7 +146,9 @@ impl App {
                 if thread.generation.get() != generation {
                     return;
                 }
-                thread.following.set(false);
+                if thread.following.get() == Some(connection) {
+                    thread.following.set(None);
+                }
                 let Ok(page) = result else {
                     return;
                 };

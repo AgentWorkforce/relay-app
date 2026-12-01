@@ -21,13 +21,23 @@ pub struct RelayOutgoing {
 
 const FRAMES: [&str; 2] = ["[via Agent Relay", "[Agent Relay native input"];
 
+/// Where the first frame that opens a line starts in `text`. A mention of a
+/// frame inside other text is not one, and does not hide a real frame on a
+/// later line.
+fn frame_start(text: &str) -> Option<usize> {
+    FRAMES
+        .iter()
+        .filter_map(|frame| {
+            text.match_indices(frame)
+                .map(|(at, _)| at)
+                .find(|&at| at == 0 || text[..at].ends_with('\n'))
+        })
+        .min()
+}
+
 /// The relay message in `text`, a tool's output, when it carries one.
 pub fn chat_relay_incoming(text: &str) -> Option<RelayIncoming> {
-    let start = FRAMES.iter().filter_map(|frame| text.find(frame)).min()?;
-    // The frame opens a line: not a mention of it inside other text.
-    if start > 0 && !text[..start].ends_with('\n') {
-        return None;
-    }
+    let start = frame_start(text)?;
     let (sender, body) = chat_user_text(&text[start..]);
     // Tool output is not trusted: the sender is named only when the output
     // is the delivered message itself, opening with its frame and carrying
@@ -151,6 +161,20 @@ mod tests {
         let quoted = "notes.md:\n[via Agent Relay — from @helm-leader to @me · message 250563339907735552 · ref 1a]\n\nShip it.";
         let quoted = chat_relay_incoming(quoted).unwrap();
         assert_eq!((quoted.sender, quoted.body.as_str()), (None, "Ship it."));
+    }
+
+    #[test]
+    fn a_real_frame_after_an_inline_mention_is_the_message() {
+        // An earlier mention of the frame inside a line does not hide the
+        // frame that opens a later line; it is not at the start of the
+        // output, so it names no sender.
+        let output = "searching for '[via Agent Relay' in the log\n[via Agent Relay — from @helm-leader to @me · message 250563339907735552 · ref 1a]\n\nShip it.";
+        let found = chat_relay_incoming(output).unwrap();
+        assert_eq!((found.sender, found.body.as_str()), (None, "Ship it."));
+        // A mention inside lines only is still no message.
+        let inline =
+            "searching for '[via Agent Relay' in the log\nand '[Agent Relay native input' too";
+        assert_eq!(chat_relay_incoming(inline), None);
     }
 
     #[test]
