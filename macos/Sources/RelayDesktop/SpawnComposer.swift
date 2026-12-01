@@ -1,9 +1,7 @@
 import SwiftUI
 import RelayDesktopCore
 
-/// The message box under a spawned agent's live transcript: it sends into the
-/// running agent through the relay, as any message to it is delivered, and
-/// starts no process of its own. The Linux app's `ui::spawn_join` matches it.
+/// The message box under a local agent's transcript or a direct Chat.
 struct SpawnComposer: View {
     var relay: RelayModel
     let name: String
@@ -11,21 +9,16 @@ struct SpawnComposer: View {
     var localSessionID: String? = nil
     var chatNote: String? = nil
     var isChat = false
-    @State private var text = ""
-    @State private var error: String?
-    @State private var sending = false
+    @State private var draft = ComposerDraftFlow()
     @State private var localReceipt: MessageState?
     @FocusState private var focused: Bool
     private var accountScope: RelayModel.SendAccountScope? { relay.sendAccountScope }
-
-    private var canSend: Bool { !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var draftEndpoint: String { address ?? "local-session:\(localSessionID ?? "unavailable")" }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            // One rounded shell holds the growing input and Send at its far
-            // right, with a single focus ring around the whole shell.
             HStack(alignment: .bottom, spacing: 8) {
-                TextField(SpawnHandover.composerPlaceholder(name), text: $text, axis: .vertical)
+                TextField(SpawnHandover.composerPlaceholder(name), text: $draft.text, axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(1...8)
                     .focused($focused)
                     .zoomPadding(.vertical, 5)
@@ -33,7 +26,7 @@ struct SpawnComposer: View {
                     .onSubmit(send)
                 Button(sendLabel, action: send)
                     .buttonStyle(AgentRelayPrimaryButtonStyle())
-                    .disabled(!canSend)
+                    .disabled(!draft.canSend)
             }
             .zoomPadding(.leading, 14).zoomPadding(.trailing, 6).zoomPadding(.vertical, 6)
             .background(CloudTheme.card, in: AgentRelayButtonShape(radius: 20))
@@ -47,16 +40,13 @@ struct SpawnComposer: View {
         .frame(maxWidth: .infinity)
         .onAppear {
             if !isChat, let address { relay.openComposer(address, inTranscript: true) }
-            recoverDraft()
+            draft.recover(at: draftEndpoint, relay: relay)
         }
         .onDisappear { if !isChat { relay.closeComposer(inTranscript: true) } }
         .onChange(of: accountScope) { old, _ in
-            if let address { relay.saveInterruptedDraft(text, account: old, endpoint: address) }
-            text = ""
-            error = nil
-            recoverDraft()
+            draft.accountChanged(from: old, endpoint: draftEndpoint, relay: relay)
         }
-        .onChange(of: text) { _, text in
+        .onChange(of: draft.text) { _, text in
             guard !text.isEmpty else { return }
             if localSessionID == nil { relay.forgetLastSend() }
             else { localReceipt = nil }
@@ -64,7 +54,7 @@ struct SpawnComposer: View {
     }
 
     private var sendLabel: String {
-        if sending { return localSessionID != nil && address == nil ? "Joining…" : "Sending…" }
+        if draft.sending { return localSessionID != nil && address == nil ? "Joining…" : "Sending…" }
         if isChat, localSessionID == nil, let address, MessageDelivery.queues(relay.recipient(at: address)) {
             return "Queue Anyway"
         }
@@ -72,7 +62,7 @@ struct SpawnComposer: View {
     }
 
     @ViewBuilder private var status: some View {
-        if let error {
+        if let error = draft.error {
             Text(error).zoomFont(.caption).foregroundStyle(.red)
         } else if let localReceipt {
             Text(MessageDelivery.note(localReceipt, recipient: nil).text)
@@ -87,49 +77,26 @@ struct SpawnComposer: View {
         }
     }
 
-    private func recoverDraft() {
-        guard let address, text.isEmpty, let draft = relay.takeInterruptedDraft(at: address) else { return }
-        text = draft.text
-        if draft.sendUnconfirmed {
-            error = "The earlier send was not confirmed. Check the conversation before resending."
-        }
-    }
-
-    /// The box clears at once; a failed send puts the text back unless
-    /// something else was typed meanwhile.
     private func send() {
-        guard canSend else { return }
-        sending = true
-        error = nil
+        guard let attempt = draft.begin(to: draftEndpoint, relay: relay) else { return }
         localReceipt = nil
-        let body = text
-        let account = relay.sendAccountToken
-        let sentScope = accountScope
-        text = ""
         Task {
-            guard relay.sendAccountToken == account else { sending = false; return }
             let result: RelayModel.SendMessageResult
-            if let localSessionID {
-                result = await relay.sendChatMessage(toLocalSession: localSessionID, text: body, account: account) { state in
-                    if text.isEmpty { localReceipt = state }
+            if relay.sendAccountToken != attempt.account {
+                result = .accountChanged
+            } else if let localSessionID {
+                result = await relay.sendChatMessage(toLocalSession: localSessionID,
+                                                     text: attempt.body, account: attempt.account) { state in
+                    if relay.sendAccountToken == attempt.account && draft.text.isEmpty {
+                        localReceipt = state
+                    }
                 }
             } else if let address {
-                result = await relay.sendMessage(to: address, text: body)
+                result = await relay.sendMessage(to: address, text: attempt.body)
             } else {
                 result = .failed("This session has no relay address.")
             }
-            guard account == relay.sendAccountToken else {
-                if accountScope == sentScope { recoverDraft() }
-                sending = false
-                return
-            }
-            switch result {
-            case .sent, .accountChanged: break
-            case .failed(let failure):
-                error = failure
-                if text.isEmpty { text = body }
-            }
-            sending = false
+            draft.complete(result, attempt: attempt, relay: relay)
         }
     }
 }

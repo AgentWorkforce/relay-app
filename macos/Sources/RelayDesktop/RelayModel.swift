@@ -1153,6 +1153,7 @@ final class RelayModel {
     struct InterruptedDraft {
         let text: String
         let sendUnconfirmed: Bool
+        let failure: String?
     }
 
     @ObservationIgnored private var interruptedDrafts: [DraftKey: [InterruptedDraft]] = [:]
@@ -1165,14 +1166,21 @@ final class RelayModel {
     }
 
     func saveInterruptedDraft(_ text: String, account: SendAccountScope?, endpoint raw: String,
-                              sendUnconfirmed: Bool = false) {
+                              sendUnconfirmed: Bool = false, failure: String? = nil) {
         guard let account, !text.isEmpty else { return }
         let key = DraftKey(account: account, endpoint: Self.endpoint(raw))
-        if interruptedDrafts[key]?.contains(where: { $0.text == text }) == true { return }
+        if var drafts = interruptedDrafts[key], let index = drafts.firstIndex(where: { $0.text == text }) {
+            if sendUnconfirmed && !drafts[index].sendUnconfirmed {
+                drafts[index] = InterruptedDraft(text: text, sendUnconfirmed: true, failure: failure)
+                interruptedDrafts[key] = drafts
+            }
+            return
+        }
         if interruptedDrafts[key] == nil && interruptedDrafts.count >= 8 {
             interruptedDrafts.removeValue(forKey: interruptedDrafts.keys.first!)
         }
-        interruptedDrafts[key, default: []].append(InterruptedDraft(text: text, sendUnconfirmed: sendUnconfirmed))
+        interruptedDrafts[key, default: []].append(InterruptedDraft(text: text, sendUnconfirmed: sendUnconfirmed,
+                                                                    failure: failure))
         if interruptedDrafts[key]!.count > 3 { interruptedDrafts[key]!.removeFirst() }
     }
 
@@ -1241,7 +1249,8 @@ final class RelayModel {
             return .sent
         } catch let error as CoreError where error.kind == ErrorKind.notFound.rawValue {
             guard current == account else {
-                saveInterruptedDraft(body, account: sendScope, endpoint: endpoint, sendUnconfirmed: true)
+                saveInterruptedDraft(body, account: sendScope, endpoint: endpoint, sendUnconfirmed: true,
+                                     failure: MessageDelivery.note(.noSuchAgent, recipient: nil).text)
                 return .accountChanged
             }
             if endpoint == composerEndpoint {
@@ -1252,7 +1261,8 @@ final class RelayModel {
             return .failed(MessageDelivery.note(.noSuchAgent, recipient: nil).text)
         } catch {
             guard current == account else {
-                saveInterruptedDraft(body, account: sendScope, endpoint: endpoint, sendUnconfirmed: true)
+                saveInterruptedDraft(body, account: sendScope, endpoint: endpoint, sendUnconfirmed: true,
+                                     failure: error.localizedDescription)
                 return .accountChanged
             }
             return .failed(error.localizedDescription)
