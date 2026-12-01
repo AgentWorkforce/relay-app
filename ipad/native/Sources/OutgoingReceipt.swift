@@ -51,6 +51,27 @@ struct OutgoingReceipt: Equatable, Sendable {
         }
     }
 
+    /// How much is proven: Read, then Accepted, failed, pending, nothing.
+    private var proven: Int {
+        switch settlement {
+        case .accepted: return explicitConsume == nil ? 3 : 4
+        case .failed: return 2
+        case .pending: return 1
+        case .unknown: return 0
+        }
+    }
+
+    /// What a binding keeps when `answer` arrives while it holds `kept`.
+    /// `accepted_at` and recorded consume evidence are durable, so for the
+    /// same binding and delivery row (an answer for another row decodes as
+    /// unknown and is never applied) a proven state never goes back: Read
+    /// stays Read and Accepted stays Accepted. Only a binding change, which
+    /// starts a new entry, clears them.
+    static func keepingProven(_ kept: OutgoingReceipt?, answer: OutgoingReceipt) -> OutgoingReceipt {
+        guard let kept, kept.proven > answer.proven else { return answer }
+        return kept
+    }
+
     /// The wording under the latest outgoing message: "Read" for a proven
     /// explicit consume on an accepted row, "Accepted" for an accepted row,
     /// otherwise the confirmed send state. Never "Delivered".

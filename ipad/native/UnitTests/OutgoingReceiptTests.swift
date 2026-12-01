@@ -421,6 +421,27 @@ final class OutgoingReceiptTests: XCTestCase {
         XCTAssertNil(binding(selected: channel.id, agent: channel), "a channel has no single recipient")
     }
 
+    // MARK: Proven states do not go back
+
+    func testAProvenStateIsNeverLowered() throws {
+        let proven = try XCTUnwrap(ExplicitConsume(
+            settlement: try XCTUnwrap(RecordedDeliveryEvidence(evidence("native_accepted"))),
+            consume: try XCTUnwrap(RecordedDeliveryEvidence(evidence("explicit_consume"))),
+            messageID: "m_unit_1", recipientAgentID: "a_unit_A", deliveryID: "d_unit"))
+        let read = OutgoingReceipt(settlement: .accepted(at: atDate), explicitConsume: proven, deliveryID: "d_unit")
+        let accepted = OutgoingReceipt(settlement: .accepted(at: atDate), deliveryID: "d_unit")
+        let pending = OutgoingReceipt(settlement: .pending, deliveryID: "d_unit")
+        let failed = OutgoingReceipt(settlement: .failed, deliveryID: "d_unit")
+        XCTAssertEqual(OutgoingReceipt.keepingProven(read, answer: accepted), read)
+        XCTAssertEqual(OutgoingReceipt.keepingProven(read, answer: pending), read)
+        XCTAssertEqual(OutgoingReceipt.keepingProven(accepted, answer: pending), accepted)
+        XCTAssertEqual(OutgoingReceipt.keepingProven(accepted, answer: failed), accepted)
+        XCTAssertEqual(OutgoingReceipt.keepingProven(accepted, answer: .unknown), accepted)
+        XCTAssertEqual(OutgoingReceipt.keepingProven(accepted, answer: read), read, "more proof replaces less")
+        XCTAssertEqual(OutgoingReceipt.keepingProven(pending, answer: accepted), accepted)
+        XCTAssertEqual(OutgoingReceipt.keepingProven(nil, answer: pending), pending)
+    }
+
     // MARK: Hints
 
     func testADeliveryEventIsOnlyARequeryHint() throws {
