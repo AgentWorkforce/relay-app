@@ -123,7 +123,7 @@ struct ChatPage: View {
     }
 
     private func dimension(_ title: String, all: String, values: [String], selection: Binding<String>,
-                           label: (String) -> String = { $0 }) -> some View {
+                           label: @escaping (String) -> String = { $0 }) -> some View {
         let choices = Set(values.filter { !$0.isEmpty } + [selection.wrappedValue].filter { !$0.isEmpty })
             .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
         return Picker(title, selection: selection) {
