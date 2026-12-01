@@ -33,10 +33,13 @@ enum Request {
 
 #[derive(Debug, Serialize, Deserialize)]
 struct CloseObservation {
+    admitted: Vec<Option<admission::Identity>>,
+    owner_closed: bool,
     before: Vec<Option<admission::Identity>>,
     after_close: Vec<Option<admission::Identity>>,
     after_control: Vec<Option<admission::Identity>>,
     forced_replacement: bool,
+    at_guard_boundary: Option<Vec<Option<admission::Identity>>>,
 }
 
 fn aux_identities(source: &Path) -> Vec<Option<admission::Identity>> {
@@ -316,9 +319,38 @@ fn case(
     let mut reset_writer = None;
     let mut held = Some((history, queue));
     let mut close_observation = None;
+    let mut admitted_auxiliary = None;
     let mut retained_auxiliary = None;
     let mut paired_writer = None;
     let mut hook = |stage| -> Result<()> {
+        if stage == Stage::Admitted
+            && matches!(
+                scenario,
+                "close-race" | "close-race-drift" | "transient-aux-gap"
+            )
+        {
+            admitted_auxiliary = Some(aux_identities(&source));
+        }
+        if stage == Stage::BeforeSourceOpen && scenario == "transient-aux-gap" && !acted {
+            acted = true;
+            let before = aux_identities(&source);
+            let path = source.join(format!("{HISTORY}-shm"));
+            let held_path = source.join("transient-synthetic-shm");
+            fs::rename(&path, &held_path).unwrap();
+            let after_gap = aux_identities(&source);
+            fs::rename(&held_path, &path).unwrap();
+            close_observation = Some(CloseObservation {
+                admitted: admitted_auxiliary.clone().unwrap(),
+                owner_closed: false,
+                before,
+                after_close: after_gap,
+                after_control: aux_identities(&source),
+                forced_replacement: false,
+                at_guard_boundary: None,
+            });
+            return Ok(());
+        }
+
         if stage == Stage::BeforeSourceOpen
             && matches!(scenario, "huge-history-phase" | "huge-queue-phase")
             && !acted
@@ -384,12 +416,22 @@ fn case(
                 retained_auxiliary = Some(retained);
             }
             close_observation = Some(CloseObservation {
+                admitted: admitted_auxiliary.clone().unwrap(),
+                owner_closed: true,
                 before,
                 after_close,
                 after_control: aux_identities(&source),
                 forced_replacement: scenario == "close-race-drift",
+                at_guard_boundary: None,
             });
             return Ok(());
+        }
+        if stage == Stage::Fenced {
+            if let Some(observation) = close_observation.as_mut() {
+                // Source opens and the production Input::recheck have already
+                // completed. Old-owner close-time stats precede that boundary.
+                observation.at_guard_boundary = Some(aux_identities(&source));
+            }
         }
         if scenario == "paired-fenced" && stage == Stage::Fenced {
             let source = source.clone();
@@ -552,7 +594,13 @@ fn case(
         }
         Ok(())
     };
-    let result = run_with(args, &|| cancelled.load(Ordering::Relaxed), &mut hook);
+    let committed_path = output.clone();
+    let late_cancel = scenario == "cancel-after-publication";
+    let result = run_with(
+        args,
+        &|| cancelled.load(Ordering::Relaxed) || (late_cancel && committed_path.exists()),
+        &mut hook,
+    );
     drop(hook);
     if let Some((writer, receiver)) = reset_writer {
         receiver.recv_timeout(Duration::from_secs(1)).unwrap();
@@ -881,6 +929,50 @@ fn assert_close_primary_and_queue_unchanged(
     assert_eq!(prepared, fixture.info.prepared);
 }
 
+fn assert_guard_bound_close_outcome(result: &Result<Receipt>, observation: &CloseObservation) {
+    match result {
+        Ok(receipt) => {
+            // The guard samples after SQLite opens. A close-time gap alone is
+            // not persistent identity drift (restoration/reuse is possible).
+            assert_eq!(
+                observation.at_guard_boundary.as_ref(),
+                Some(&observation.admitted),
+                "success must retain admitted identities at the actual guard boundary"
+            );
+            assert_eq!(receipt.phase, "complete");
+            assert_eq!(receipt.qualification, "unqualified_offline_copy");
+        }
+        Err(error) => assert!(
+            matches!(
+                error,
+                Refusal::SourceChanged | Refusal::MetadataFailed | Refusal::SourceOpenFailed
+            ),
+            "unexpected genuine-close refusal: {error:?}"
+        ),
+    }
+}
+
+#[test]
+fn transient_auxiliary_gap_restored_before_guard_is_not_persistent_drift() {
+    let fixture = Fixture::new();
+    let (result, observation) = fixture.run_observed("transient-aux-gap", |_| {});
+    let observation = observation.unwrap();
+    assert!(!observation.owner_closed);
+    assert_ne!(
+        observation.before, observation.after_close,
+        "must actually observe the temporary SHM gap"
+    );
+    assert_eq!(
+        observation.after_control, observation.admitted,
+        "restore original identity before opening"
+    );
+    assert!(
+        result.is_ok(),
+        "a restored auxiliary identity must pass unchanged production guards: {result:?}"
+    );
+    assert_guard_bound_close_outcome(&result, &observation);
+}
+
 #[test]
 fn owner_close_records_auxiliary_observation_and_never_recreates_primary() {
     let fixture = Fixture::new();
@@ -889,33 +981,17 @@ fn owner_close_records_auxiliary_observation_and_never_recreates_primary() {
     let (closed, observation) = fixture.run_observed("close-race", |_| {});
     let observation = observation.unwrap();
     assert!(!observation.forced_replacement);
+    let closed_probe = closed.as_ref().map(|receipt| serde_json::json!({"phase":receipt.phase,"qualification":receipt.qualification})).map_err(|error| *error);
+    println!(
+        "owner_close_guard_probe:{}",
+        serde_json::json!({"observation":&observation,"closed_result":closed_probe})
+    );
     println!(
         "owner_close_auxiliary_drift_observed={}",
         observation.before != observation.after_close
     );
-    if observation.before != observation.after_close {
-        assert!(
-            matches!(
-                closed,
-                Err(Refusal::SourceChanged | Refusal::MetadataFailed | Refusal::SourceOpenFailed)
-            ),
-            "observed auxiliary drift must refuse"
-        );
-    } else {
-        // Last close does not guarantee auxiliary unlink/identity change on
-        // every SQLite/platform combination. Stable admitted identities can
-        // succeed only through all normal witness/lifecycle/budget checks.
-        match closed {
-            Ok(receipt) => {
-                assert_eq!(receipt.phase, "complete");
-                assert_eq!(receipt.qualification, "unqualified_offline_copy");
-            }
-            Err(error) => assert!(matches!(
-                error,
-                Refusal::SourceChanged | Refusal::MetadataFailed | Refusal::SourceOpenFailed
-            )),
-        }
-    }
+    assert!(observation.owner_closed);
+    assert_guard_bound_close_outcome(&closed, &observation);
     assert_close_primary_and_queue_unchanged(&fixture, identities);
     let missing = Fixture::new();
     assert_eq!(
@@ -1025,4 +1101,22 @@ fn auxiliary_aliases_and_source_aliases_refuse_before_any_output() {
         Input::admit(&fixture.args()),
         Err(Refusal::UnsafeSource)
     ));
+}
+
+#[test]
+fn durable_publication_is_not_revoked_by_a_late_cancel_flag() {
+    let fixture = Fixture::new();
+    let result = fixture.run("cancel-after-publication", |_| {});
+    assert!(
+        result.is_ok(),
+        "successful durable publication must not be revoked by a late flag: {result:?}"
+    );
+    let receipt = result.unwrap();
+    assert_eq!(receipt.phase, "complete");
+    let disk: Receipt = serde_json::from_slice(
+        &fs::read(fixture.args().output_dir.join("snapshot-receipt.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(disk.phase, "prepared");
+    assert_eq!(disk.qualification, "unqualified_offline_copy");
 }

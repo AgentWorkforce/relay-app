@@ -6,7 +6,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         Arc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(super) struct Signals {
@@ -57,7 +57,31 @@ pub(super) fn wait(command: Command) -> Result<Output> {
     wait_with(command, &|| signals.cancelled())
 }
 
-fn wait_with(mut command: Command, cancelled: &dyn Fn() -> bool) -> Result<Output> {
+struct WaitOptions {
+    cancel_grace: Duration,
+    // Deterministic observation boundary for tests, absent from shipped code.
+    #[cfg(test)]
+    after_observed_exit: Option<Box<dyn FnOnce()>>,
+}
+impl WaitOptions {
+    fn standard() -> Self {
+        Self {
+            cancel_grace: Duration::from_secs(2),
+            #[cfg(test)]
+            after_observed_exit: None,
+        }
+    }
+}
+
+fn wait_with(command: Command, cancelled: &dyn Fn() -> bool) -> Result<Output> {
+    wait_with_options(command, cancelled, WaitOptions::standard())
+}
+
+fn wait_with_options(
+    mut command: Command,
+    cancelled: &dyn Fn() -> bool,
+    options: WaitOptions,
+) -> Result<Output> {
     command.stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = command.spawn().map_err(|_| Refusal::IsolationRequired)?;
     let Some(stdout) = child.stdout.take() else {
@@ -71,7 +95,8 @@ fn wait_with(mut command: Command, cancelled: &dyn Fn() -> bool) -> Result<Outpu
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
-    let mut forwarded = false;
+    let mut forwarded_at = None;
+    let mut escalated = false;
     let mut transport_error = false;
     let status = loop {
         match child.try_wait() {
@@ -84,7 +109,7 @@ fn wait_with(mut command: Command, cancelled: &dyn Fn() -> bool) -> Result<Outpu
                 break child.wait().map_err(|_| Refusal::IsolationRequired)?;
             }
         }
-        if cancelled() && !forwarded {
+        if forwarded_at.is_none() && cancelled() {
             // Sole owner just observed this child unreaped. Its PID cannot be
             // recycled before this loop reaps it; no external PID is accepted.
             #[cfg(unix)]
@@ -100,16 +125,34 @@ fn wait_with(mut command: Command, cancelled: &dyn Fn() -> bool) -> Result<Outpu
                 // ESRCH is harmless. Other errors still require waiting/reaping.
                 transport_error |= result.is_err_and(|e| e != nix::errno::Errno::ESRCH);
             }
-            forwarded = true;
+            forwarded_at = Some(Instant::now());
         }
-        // Cooperative child cancellation cannot preempt stalled SQLite/VFS IO.
+        if !escalated
+            && forwarded_at.is_some_and(|at: Instant| at.elapsed() >= options.cancel_grace)
+        {
+            // This iteration observed try_wait=None: the direct child is still
+            // ours/unreaped, even if it exits before kill. No supplied PID and
+            // no numeric signal after a reap. Snapshot children start no other
+            // process; the caller's existing group is never signalled here.
+            transport_error |= child.kill().is_err();
+            escalated = true;
+        }
+        // Escalation is bounded, but kernel/VFS wait/reaping is not preemptible.
+
         std::thread::sleep(Duration::from_millis(20));
     };
+    #[cfg(test)]
+    if let Some(after_exit) = options.after_observed_exit {
+        after_exit();
+    }
     let stdout = reader
         .join()
         .map_err(|_| Refusal::ReceiptFailed)?
         .map_err(|_| Refusal::ReceiptFailed)?;
-    if cancelled() {
+    // Do not re-read the flag after observing/reaping the exit: a later parent
+    // signal cannot retroactively cancel an already completed child. A request
+    // actually forwarded while it was pending remains cancellation.
+    if forwarded_at.is_some() {
         return Err(Refusal::Cancelled);
     }
     if transport_error {

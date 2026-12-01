@@ -176,8 +176,11 @@ fn run_with(
     )
     .and_then(|()| {
         budget.check(&args, &input, &lifetime, cancelled)?;
-        publish(&args, &work)?;
-        budget.check(&args, &input, &lifetime, cancelled)
+        // This is the final admission/budget check before publication starts.
+        // Once durable publication succeeds, late flags/deadlines cannot revoke
+        // that outcome. Actual publication/fsync failures still refuse through
+        // PublicationUncertain/SealFailed, retaining private incomplete output.
+        publish(&args, &work)
     });
     if let Err(error) = result {
         receipt.phase = "failed".into();

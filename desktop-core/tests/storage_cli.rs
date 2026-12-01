@@ -413,3 +413,7 @@ fn source_bytes_changed_after_admission_are_reported_as_source_changed() {
     assert_eq!(persisted["phase"], "failed");
     assert_eq!(persisted["refusal"], "source_changed");
 }
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[path = "storage_cli/snapshot.rs"]
+mod snapshot;

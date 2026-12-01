@@ -10,6 +10,23 @@ fn owned_child() {
         println!("{}", "x".repeat(17 * 1024));
         return;
     }
+    if mode == "success" {
+        println!("synthetic-transport-success");
+        return;
+    }
+    if let Some(root) = mode.strip_prefix("stubborn:") {
+        let root = PathBuf::from(root);
+        let _signals = Signals::new().unwrap();
+        fs::write(root.join("ready"), b"ready").unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        // Deliberately ignore the cooperative flag, but never outlive this
+        // private synthetic test if the escalation regression is broken.
+        while Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        fs::write(root.join("survived-grace"), b"not-killed").unwrap();
+        return;
+    }
     let root = PathBuf::from(mode);
     let signals = Signals::new().unwrap();
     fs::write(root.join("ready"), b"ready").unwrap();
@@ -78,4 +95,58 @@ fn oversized_child_stdout_cannot_be_a_receipt() {
         wait_with(command(root.path(), "large"), &|| false),
         Err(Refusal::ReceiptFailed)
     ));
+}
+
+#[test]
+fn parent_cancel_after_observed_child_exit_does_not_mask_success() {
+    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("target");
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(target)
+        .unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    let late = flag.clone();
+    let mut options = WaitOptions::standard();
+    options.after_observed_exit = Some(Box::new(move || late.store(true, Ordering::Relaxed)));
+    let output = wait_with_options(
+        command(root.path(), "success"),
+        &|| flag.load(Ordering::Relaxed),
+        options,
+    )
+    .unwrap();
+    assert!(flag.load(Ordering::Relaxed));
+    assert!(output.status.success());
+    assert!(String::from_utf8(output.stdout)
+        .unwrap()
+        .contains("synthetic-transport-success"));
+    assert!(output.stderr.is_empty());
+}
+
+#[test]
+fn uncooperative_owned_child_is_killed_after_grace_and_reaped() {
+    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .unwrap()
+        .join("target");
+    let root = tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(target)
+        .unwrap();
+    let mut options = WaitOptions::standard();
+    options.cancel_grace = Duration::from_millis(50);
+    assert!(matches!(
+        wait_with_options(
+            command(root.path(), &format!("stubborn:{}", root.path().display())),
+            &|| root.path().join("ready").exists(),
+            options
+        ),
+        Err(Refusal::Cancelled)
+    ));
+    assert!(root.path().join("ready").exists());
+    assert!(!root.path().join("survived-grace").exists());
+    // Absence of the fallback witness proves termination before its5s exit;
+    // no timing claim includes runner/binary-launch scheduling delay.
 }

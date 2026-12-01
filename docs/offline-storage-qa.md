@@ -174,11 +174,20 @@ current privacy/canonical acceptance authority. A final newly pinned witness
 must still agree before sealing.
 
 Cancellation, reset intent, file identities, lifecycle metadata, WAL bytes,
-available space and time are checked between backup/hash steps. There is no
+available space and time are checked between backup/hash steps and before
+publication. Identity checks are observations at those boundaries, not a
+continuous generation witness: a temporary auxiliary-file gap can disappear
+before a later check, including through inode reuse. A persistent changed
+identity at a guard check is refused; owner close alone does not prove that
+condition. This prototype does not establish lifecycle/ABA continuity. There is no
 hard preemption of stalled SQLite/VFS/fsync calls, and source WAL growth is
 bounded by observation, not a disk reservation. Parent cancellation signals
-only its own unreaped child and waits for it; no supplied PID or service control
-exists. All lifetime locks remain until source handles close on success/abort.
+only its own unreaped child. After a two-second cooperative grace it attempts
+SIGKILL if that child remains unreaped, then waits; this cannot guarantee
+preemption/reaping of uninterruptible kernel or VFS work. No supplied PID or
+service control exists. A flag arriving after the child exit was observed does
+not revoke that result; a request forwarded while it was pending remains a
+cancellation, even if the child later exits successfully. All lifetime locks remain until source handles close on success/abort.
 
 Copies are normalized to standalone files only at the destination. Source
 SQLite files are never opened as raw files or hashed while SQLite handles are
@@ -191,6 +200,10 @@ there; macOS cannot rename a sealed `0500` directory. The pair is then changed
 to `0500` and synced. Its outer receipt is moved last, followed by directory
 fsyncs. The output container remains private `0700`. Publication can fail partway; an
 existing output or `.incomplete` directory is never reused or cleaned up.
+Once publication and its fsyncs succeed, late budget/cancellation flags do not
+retroactively turn that committed outcome into a refusal. Real publication
+errors still refuse (including `publication_uncertain`) and require a new
+private output path; no failed workspace is repaired or reused.
 
 The on-disk outer receipt remains `prepared` and
 `qualification: unqualified_offline_copy`. Only the successful command result
