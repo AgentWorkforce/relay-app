@@ -396,6 +396,7 @@ final class AppModelTests: XCTestCase {
                 && self.core.allParams("telemetry.record").contains { $0["operation"] as? String == "app_launch" }
         }
         XCTAssertTrue(connected)
+        model.showLocalSessions()
         model.sessionSearch = "private query"
         model.sessionSearch = "private query revised"
         let searched = await eventually {
@@ -453,6 +454,7 @@ final class AppModelTests: XCTestCase {
             self.core.allParams("telemetry.record").contains { $0["operation"] as? String == "app_launch" }
         }
         XCTAssertTrue(launched)
+        model.showLocalSessions()
         model.sessionSearch = "private sessions"
         model.showSettingsWindow(.general)
         model.page = .sessions // Returning must not revive the cancelled debounce.
@@ -474,6 +476,7 @@ final class AppModelTests: XCTestCase {
             self.core.allParams("telemetry.record").contains { $0["operation"] as? String == "app_launch" }
         }
         XCTAssertTrue(launched)
+        model.showLocalSessions()
         let sessionsVisible = await eventually {
             self.core.allParams("telemetry.record").contains {
                 $0["operation"] as? String == "page_view" && $0["surface"] as? String == "sessions"
@@ -932,10 +935,10 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(caughtUp, "closing the transcript shows the current sessions")
     }
 
-    func testAccountReattachmentLandsOnSessions() async {
+    func testAccountReattachmentLandsOnChat() async {
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
-        XCTAssertEqual(model.page, .sessions)
+        XCTAssertEqual(model.page, .chat)
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
         let ready = await eventually { model.phase == .attached }
@@ -948,7 +951,7 @@ final class AppModelTests: XCTestCase {
         core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
         let reattached = await eventually { model.phase == .attached }
         XCTAssertTrue(reattached)
-        XCTAssertEqual(model.page, .sessions)
+        XCTAssertEqual(model.page, .chat)
     }
 
     func testSessionSearchClosesOnNavigationAndAccountReset() async {
@@ -3012,13 +3015,16 @@ final class AppModelTests: XCTestCase {
 
     func testLocalSessionLanding() async throws {
         let model = model()
-        XCTAssertEqual(model.page, .sessions)
+        XCTAssertEqual(model.page, .chat)
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         await model.bootstrapIfNeeded()
         await model.refreshVisibleState()
         let loaded = await eventually { model.sessions.count == 2 && model.relay.sessions.count == 1 }
         XCTAssertTrue(loaded)
         let row = try XCTUnwrap(LocalSessionRow.merge(uploads: model.sessions, sessions: model.relay.sessions).first)
+        model.showChat(for: row)
+        XCTAssertEqual(model.page, .chat)
+        XCTAssertEqual(model.selectedChatAgent, .local(row.id))
         model.selectedLocalSession = row
         model.sessionSearch = "Fix tests"
         model.page = .settings(.account)
@@ -3445,6 +3451,32 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(followed)
         XCTAssertEqual(core.lastParams("roster.get")?["to"] as? String, "sleeper")
         model.shutdown()
+    }
+
+    func testTheMessageSheetTemporarilyOwnsTheActiveChatConversation() async {
+        core.on("roster.get") { _ in Self.recipient("live", message: nil) }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+
+        relay.showChatConversation("chat@mac")
+        await relay.lookUpRecipient("chat@mac")
+        XCTAssertEqual(core.lastParams("roster.get")?["address"] as? String, "chat@mac")
+        relay.openComposer("sheet@mac")
+        await relay.lookUpRecipient("sheet@mac")
+        let calls = core.callCount("roster.get")
+        relay.showChatConversation("new@mac")
+        await relay.lookUpRecipient("new@mac")
+        XCTAssertEqual(core.callCount("roster.get"), calls)
+
+        relay.closeComposer()
+        await relay.lookUpRecipient("new@mac")
+        XCTAssertEqual(core.lastParams("roster.get")?["address"] as? String, "new@mac")
+        relay.showChatConversation(nil)
+        let afterClose = core.callCount("roster.get")
+        await relay.lookUpRecipient("new@mac")
+        XCTAssertEqual(core.callCount("roster.get"), afterClose)
     }
 
     func testAClosedComposerFollowsNothing() async {
@@ -4474,6 +4506,41 @@ final class AppModelTests: XCTestCase {
         let released = await eventually { self.core.callCount("agents.unregister") == 1 }
         XCTAssertTrue(released)
         XCTAssertEqual(core.lastParams("agents.unregister")?["name"] as? String, "acknowledged")
+    }
+
+    func testFirstChatSendUsesTheExactAddressReturnedByRegistration() async throws {
+        let registered = Locked(false)
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        core.on("sessions.list") { _ in
+            let registration: Any = registered.value
+                ? ["name": "core-picked", "address": "core-picked@mac", "added_by_session": false]
+                : NSNull()
+            return ["sessions": [["target": ["kind": "codex", "id": "chat_target"], "title": "Chat target",
+                                  "live": true, "suggested_name": "suggested-chat", "registration": registration]]]
+        }
+        core.on("agents.register") { params in
+            XCTAssertEqual((params["target"] as? [String: Any])?["id"] as? String, "chat_target")
+            registered.value = true
+            return ["name": "core-picked", "address": "core-picked@mac", "already_registered": false]
+        }
+        core.on("messages.send") { _ in
+            ["message_id": "m1", "conversation_id": "c1", "to": "core-picked", "recipient": Self.recipient("live", message: "queued")]
+        }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let listed = await eventually { !model.relay.sessions.isEmpty && model.phase == .attached }
+        XCTAssertTrue(listed)
+        let relay = model.relay
+        let session = try XCTUnwrap(relay.sessions.first)
+        var receipt: MessageState?
+        let result = await relay.sendChatMessage(toLocalSession: session.id, text: "hello", account: relay.sendAccountToken) {
+            receipt = $0
+        }
+        XCTAssertEqual(result, .sent)
+        XCTAssertEqual(receipt, .queued)
+        XCTAssertEqual(core.callCount("agents.register"), 1)
+        XCTAssertEqual(core.lastParams("messages.send")?["address"] as? String, "core-picked@mac")
     }
 
     func testSwitchingAManagedPickerSessionRegistersItsExactTarget() async {

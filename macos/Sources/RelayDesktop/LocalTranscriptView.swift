@@ -18,6 +18,7 @@ final class LocalTranscriptModel {
     private(set) var error: String?
     @ObservationIgnored private let client: CoreClient
     let row: LocalSessionRow
+    fileprivate let followsLocalSession: Bool
     /// The row's session as last read: a spawned agent's changes as it is
     /// taken over.
     private(set) var session: LocalSession?
@@ -35,8 +36,9 @@ final class LocalTranscriptModel {
     @ObservationIgnored private var followTask: Task<Void, Never>?
     @ObservationIgnored private var shown = false
 
-    init(row: LocalSessionRow, client: CoreClient, relay: RelayModel? = nil) {
+    init(row: LocalSessionRow, client: CoreClient, relay: RelayModel? = nil, followsLocalSession: Bool = false) {
         self.row = row
+        self.followsLocalSession = followsLocalSession
         self.client = client
         session = row.relay
         if let relay, let id = row.relay?.id {
@@ -57,7 +59,7 @@ final class LocalTranscriptModel {
     }
 
     private func followSpawnedAgent() {
-        guard shown, SpawnHandover.of(session) != nil else {
+        guard shown, SpawnHandover.of(session) != nil || (followsLocalSession && session?.running != false && session != nil) else {
             followTask?.cancel()
             followTask = nil
             return
@@ -66,7 +68,7 @@ final class LocalTranscriptModel {
         followTask = Task { [weak self] in
             while !Task.isCancelled {
                 do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
-                guard let self else { return }
+                guard let self, self.shown else { return }
                 await self.follow(self.session)
             }
         }
@@ -137,7 +139,7 @@ final class LocalTranscriptModel {
         var next = followFrom
         while let page = try? await page(next, sessionID: sessionID, agent: agent, following: true) {
             // A refresh or take-over read replaced the transcript meanwhile.
-            guard read == reads, !loading else { return }
+            guard read == reads, !loading, !Task.isCancelled else { return }
             let existing = Set(entries.map(\.id))
             entries += page.entries.filter { !existing.contains($0.id) }
             guard let more = page.nextCursor, more != next else {
@@ -153,12 +155,14 @@ struct LocalTranscriptView: View {
     @Environment(AppModel.self) private var model
     @State private var transcript: LocalTranscriptModel
     var relay: RelayModel
+    var chatActivity: ChatActivity?
     @Environment(\.windowIsVisible) private var windowIsVisible
     @State private var onScreen = false
 
-    init(row: LocalSessionRow, client: CoreClient, relay: RelayModel) {
-        _transcript = State(initialValue: LocalTranscriptModel(row: row, client: client, relay: relay))
+    init(row: LocalSessionRow, client: CoreClient, relay: RelayModel, chatActivity: ChatActivity? = nil) {
+        _transcript = State(initialValue: LocalTranscriptModel(row: row, client: client, relay: relay, followsLocalSession: chatActivity != nil))
         self.relay = relay
+        self.chatActivity = chatActivity
     }
 
     /// The row's session as last read.
@@ -168,7 +172,9 @@ struct LocalTranscriptView: View {
         HStack(spacing: 0) {
             VStack(spacing: 0) {
                 TranscriptScroll(transcript: transcript)
-                if SpawnHandover.joins(session), let registration = session?.registration {
+                if let chatActivity {
+                    chatControls(chatActivity)
+                } else if SpawnHandover.joins(session), let registration = session?.registration {
                     Divider().overlay(CloudTheme.border)
                     Text(SpawnHandover.following).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
                         .zoomFrame(maxWidth: 760, alignment: .leading).zoomPadding(.horizontal, 32).zoomPadding(.top, 8)
@@ -189,6 +195,38 @@ struct LocalTranscriptView: View {
         .onAppear { onScreen = true; transcript.setShown(windowIsVisible) }
         .onDisappear { onScreen = false; transcript.setShown(false) }
         .onChange(of: windowIsVisible) { transcript.setShown(onScreen && $1) }
+    }
+
+    @ViewBuilder private func chatControls(_ activity: ChatActivity) -> some View {
+        if activity == .working {
+            Text("Working…").zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+                .zoomFrame(maxWidth: 760, alignment: .leading).zoomPadding(.horizontal, 32)
+                .frame(maxWidth: .infinity)
+        }
+        Divider().overlay(CloudTheme.border)
+        if activity == .ended {
+            Text("This session has ended. Its conversation stays readable here.")
+                .zoomFont(.caption).foregroundStyle(CloudTheme.secondary).zoomPadding(12)
+        } else if let session {
+            let registration = session.registration
+            if registration != nil || (session.live && relay.workspace != nil) {
+                SpawnComposer(relay: relay, name: registration?.alias ?? registration?.name ?? session.suggestedName,
+                              address: registration?.address, localSessionID: session.id,
+                              chatNote: chatNote(session), isChat: true)
+            } else {
+                Text(relay.switchHelp(session, presence: relay.presence(of: session)))
+                    .zoomFont(.caption).foregroundStyle(CloudTheme.secondary).zoomPadding(12)
+            }
+        }
+    }
+
+    private func chatNote(_ session: LocalSession) -> String {
+        if let wait = session.deliveryWait, !wait.isEmpty { return wait }
+        if !session.live { return "This session can’t take a message right now. What you send waits until it can." }
+        if session.registration == nil {
+            return "Sending turns on Receive messages for this session, so it joins the relay under its suggested name."
+        }
+        return "Sent through Agent Relay; it arrives in the session as a message from you."
     }
 }
 
@@ -211,7 +249,10 @@ struct TranscriptScroll: View {
                     }.frame(maxWidth: .infinity).zoomPadding(.vertical, 60)
                 }
                 ForEach(transcript.groups, id: \.first!.id) { entries in
-                    TranscriptGroupView(entries: entries, source: transcript.row.source, tableCellBudgets: transcript.tableBudget.allowances(for: entries))
+                    TranscriptGroupView(entries: entries, source: transcript.row.source,
+                                        tableCellBudgets: transcript.tableBudget.allowances(for: entries),
+                                        inChat: transcript.followsLocalSession,
+                                        throughRelay: SpawnHandover.transcriptAgent(transcript.session) != nil)
                 }
                 if let error = transcript.error {
                     VStack(alignment: .leading, spacing: 10) {
@@ -322,6 +363,8 @@ private struct TranscriptGroupView: View {
     let entries: [LocalTranscriptEntry]
     let source: String
     let tableCellBudgets: [String: Int]
+    let inChat: Bool
+    let throughRelay: Bool
     @State private var expanded = false
 
     var body: some View {
@@ -337,13 +380,15 @@ private struct TranscriptGroupView: View {
                     .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 if expanded {
                     ForEach(entries, id: \.id) { entry in
-                        TranscriptEntryView(entry: entry, source: source, tableCellBudget: tableCellBudgets[entry.id] ?? 0)
+                        TranscriptEntryView(entry: entry, source: source, tableCellBudget: tableCellBudgets[entry.id] ?? 0,
+                                            inChat: inChat, throughRelay: throughRelay)
                     }
                 }
             }
         } else {
             ForEach(entries, id: \.id) { entry in
-                TranscriptEntryView(entry: entry, source: source, tableCellBudget: tableCellBudgets[entry.id] ?? 0)
+                TranscriptEntryView(entry: entry, source: source, tableCellBudget: tableCellBudgets[entry.id] ?? 0,
+                                            inChat: inChat, throughRelay: throughRelay)
             }
         }
     }
@@ -354,12 +399,18 @@ private struct TranscriptEntryView: View {
     let entry: LocalTranscriptEntry
     let source: String
     let tableCellBudget: Int
+    let inChat: Bool
+    let throughRelay: Bool
     @State private var expanded = false
     @State private var hovering = false
     @FocusState private var copyFocused: Bool
     private var context: Bool { isTranscriptContext(entry) }
     private var activity: Bool { context || entry.kind != "text" || entry.role == "tool_result" }
     private var user: Bool { entry.role == "user" && !activity }
+    private var relayMessage: ChatRelayMessage? {
+        guard inChat, user else { return nil }
+        return ChatRelayMessage(entry.text, throughRelay: throughRelay)
+    }
     private var title: String {
         if context { return "System prompt" }
         switch entry.kind {
@@ -426,9 +477,13 @@ private struct TranscriptEntryView: View {
                     Spacer()
                     copyButton.opacity(hovering || copyFocused ? 1 : 0)
                 }
+                if let relayMessage {
+                    Text(relayMessage.label).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+                }
                 if entry.imagePath != nil { attachment }
                 if !entry.text.isEmpty || entry.imagePath == nil {
-                    ChatMarkdownView(entry.text.isEmpty ? "No text recorded." : entry.text, conversation: true, tableCellBudget: tableCellBudget).textSelection(.enabled)
+                    let text = relayMessage?.body ?? entry.text
+                    ChatMarkdownView(text.isEmpty ? "No text recorded." : text, conversation: true, tableCellBudget: tableCellBudget).textSelection(.enabled)
                 }
                 truncation
             }
@@ -461,7 +516,7 @@ private struct TranscriptEntryView: View {
     private var copyButton: some View {
         Button {
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(entry.text, forType: .string)
+            NSPasteboard.general.setString(relayMessage?.body ?? entry.text, forType: .string)
         } label: {
             Image(systemName: "doc.on.doc").zoomFont(size: 10).zoomFrame(width: 26, height: 24)
         }.buttonStyle(NavButtonStyle(kind: .icon)).help("Copy message").accessibilityLabel("Copy message")

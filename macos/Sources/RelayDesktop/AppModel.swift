@@ -280,7 +280,8 @@ final class AppModel {
         DevinSetup.shows(hooks: settings?.devinDirectDelivery, dismissed: devinSetupDismissed)
     }
 
-    var page: DesktopPage = .sessions {
+    var selectedChatAgent: ChatAgent.ID?
+    var page: DesktopPage = .chat {
         didSet {
             if page != .sessions { showsSessionSearch = false }
             if oldValue != page {
@@ -1671,7 +1672,7 @@ final class AppModel {
             Task { await refreshSessionPreview() }
         }
         if (before == .signingIn || before == .waitingForBrowser) && (after == .preparingSessions || after == .attached) {
-            page = .sessions
+            page = .chat
             showMainWindow()
         }
         if after == .attached && before != .attached {
@@ -1764,6 +1765,12 @@ final class AppModel {
 
     /// How often the uploader is read without an event, in nanoseconds.
     static let uploaderSafetyNet: UInt64 = 60_000_000_000
+
+    func showChat(for row: LocalSessionRow? = nil) {
+        if let row { selectedChatAgent = .local(row.id) }
+        selectedLocalSession = nil
+        page = .chat
+    }
 
     func showLocalSessions(search: String? = nil) {
         if let search { sessionSearch = search }

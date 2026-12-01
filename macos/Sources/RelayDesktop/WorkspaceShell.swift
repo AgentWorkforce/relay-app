@@ -24,7 +24,7 @@ struct WorkspaceShell<Content: View>: View {
                     Divider().hidden().overlay(CloudTheme.border)
                 }
                 VStack(spacing: 0) {
-                    if model.page.isSettings || (model.page != .sessions && model.selectedLocalSession == nil) {
+                    if model.page.isSettings {
                         topBar
                         Divider().hidden().overlay(CloudTheme.border)
                     }
@@ -105,7 +105,19 @@ struct WorkspaceShell<Content: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Sessions")
-            if !model.page.isSettings && model.selectedLocalSession == nil {
+            if !model.page.isSettings {
+                Button { model.showChat() } label: {
+                    Label("Chat", systemImage: "bubble.left.and.bubble.right")
+                        .zoomPadding(.horizontal, 8).zoomFrame(height: 44)
+                }
+                .buttonStyle(NavButtonStyle(kind: .tab, isSelected: model.page == .chat))
+                .accessibilityAddTraits(model.page == .chat ? .isSelected : [])
+            }
+            if model.page == .chat {
+                Button("Sessions") { model.showLocalSessions() }
+                    .buttonStyle(CloudControlStyle(flat: true, height: 32))
+                Spacer(minLength: 0)
+            } else if model.page == .sessions && model.selectedLocalSession == nil {
                 SessionHeaderSearch(relay: relay)
             } else if !model.page.isSettings, let row = model.selectedLocalSession {
                 HStack(spacing: 12) {
@@ -131,7 +143,7 @@ struct WorkspaceShell<Content: View>: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 6) {
-                if !model.page.isSettings && model.selectedLocalSession == nil {
+                if model.page == .sessions && model.selectedLocalSession == nil {
                     SavedSessionViewControls()
                     SessionColumnSettings(layout: $model.sessionColumns, grouping: $model.sessionGrouping, showHidden: $model.showHiddenSessions)
                 }

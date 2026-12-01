@@ -80,7 +80,7 @@ struct MessageSheet: View {
                 Divider()
                 ScrollView {
                     LazyVStack(spacing: 8) {
-                        ForEach(history.messages) { directMessage($0) }
+                        ForEach(history.messages) { DirectMessageBubble(message: $0) }
                     }
                 }
                 .zoomFrame(maxHeight: 260)
@@ -150,14 +150,22 @@ struct MessageSheet: View {
         }
     }
 
-    @ViewBuilder
-    private func directMessage(_ message: DirectMessage) -> some View {
+}
+
+struct DirectMessageBubble: View {
+    let message: DirectMessage
+    var markdown = false
+
+    var body: some View {
         HStack {
             if message.mine { Spacer(minLength: 60) }
             VStack(alignment: message.mine ? .trailing : .leading, spacing: 3) {
                 Text((message.threadId == nil ? "" : "↳ Reply · ") + (message.mine ? "You" : "@\(message.sender)"))
                     .zoomFont(.caption2).foregroundStyle(CloudTheme.secondary)
-                Text(message.text)
+                Group {
+                    if markdown { ChatMarkdownView(message.text, conversation: true) }
+                    else { Text(message.text) }
+                }
                     .textSelection(.enabled)
                     .zoomPadding(.horizontal, 10).zoomPadding(.vertical, 7)
                     .background(

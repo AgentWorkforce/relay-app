@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Chat with your agents from one page on macOS.** Chat opens with your local sessions and agents elsewhere. Filter by status, harness, project or machine, follow a local transcript live, or open your direct messages with an agent. Unread direct messages are marked read when displayed in the foreground. A local session opens here from the Sessions table, with its existing transcript details and controls.
+
 - **Sign-in prompts stay visible after Cloud refuses a renewed session.** On macOS, Linux and Windows, a late response to a request sent before the refusal no longer clears the prompt to sign in again.
 
 - **A late message send no longer restores the previous account's status.** On macOS, Linux and Windows, switching accounts while a send is in flight leaves the new account's recipient and delivery notes alone, even when the reply arrives for the same recipient name.

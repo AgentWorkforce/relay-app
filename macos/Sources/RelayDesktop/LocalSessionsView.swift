@@ -171,7 +171,7 @@ struct LocalSessionsView: View {
     private func actions(for row: LocalSessionRow) -> SessionRowActions {
         let id = row.id
         return SessionRowActions(
-            open: { model.selectedLocalSession = row },
+            open: { model.showChat(for: row) },
             toggleSelected: { if selection.contains(id) { selection.remove(id) } else { selection.insert(id) } },
             toggleRelay: {
                 guard let original = row.relay else { return }
