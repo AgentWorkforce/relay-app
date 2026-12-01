@@ -530,6 +530,9 @@ private enum SecureStore {
     /// direct conversation, under the binding that asked for them. A failed,
     /// unavailable or unmatched lookup stores nothing.
     @Published private(set) var outgoingReceipts: [OutgoingReceiptBinding: OutgoingReceipt] = [:]
+    /// Set when a conversation is selected; the first history load after that
+    /// takes it and may recheck a final receipt once.
+    private var firstHistoryLoadPending = false
     /// How many receipt lookups were issued for each binding: only the newest
     /// one's answer is applied.
     private var receiptLookupsIssued: [OutgoingReceiptBinding: Int] = [:]
@@ -2254,6 +2257,8 @@ private enum SecureStore {
         let id = agent?.id
         guard selectedConversation != id else { return }
         selectedConversation = id
+        // The first history load of this opening may recheck a final receipt.
+        firstHistoryLoadPending = id != nil
         messages = []
         loadedHistoryConversation = nil
         historyCheckedConversation = nil
@@ -2270,6 +2275,10 @@ private enum SecureStore {
     /// connection shows nothing the person didn't ask for.
     func loadHistory(for agent: RelayAgent, reportsErrors: Bool = true) async {
         guard selectedConversation == agent.id else { return }
+        // Only the first load since the conversation was selected; taken
+        // before any suspension, so a concurrent or later load never gets it.
+        let firstSinceOpening = firstHistoryLoadPending
+        firstHistoryLoadPending = false
         defer { if selectedConversation == agent.id { historyCheckedConversation = agent.id } }
         let ticket = connectionReports.begin(.history)
         do {
@@ -2302,8 +2311,9 @@ private enum SecureStore {
                 reportConnectionFailure(error, from: ticket, channel: agent.source == .channel)
             }
         }
-        // One lookup per history load, final receipts included.
-        await refreshDelivery(for: agent, rechecksFinal: true)
+        // The first load since opening rechecks a final receipt once; later
+        // reloads (the periodic presence refresh among them) do not.
+        await refreshDelivery(for: agent, rechecksFinal: firstSinceOpening)
     }
     /// What a read of an agent's DM history found.
     enum DirectHistory {
@@ -2408,8 +2418,9 @@ private enum SecureStore {
     ///
     /// `rechecksFinal`: ask even when the stored receipt is final (Read,
     /// failed, or a person's Accepted), so a fresh answer can withdraw it.
-    /// Only a history load passes it, once per load; the post-send poll
-    /// stops at a final receipt.
+    /// Only the first history load after the conversation is selected
+    /// passes it; periodic reloads and the post-send poll stop at a final
+    /// receipt.
     @discardableResult
     func refreshDelivery(for agent: RelayAgent, rechecksFinal: Bool = false) async -> Bool {
         // Without a proven person, or in a channel, nothing can ever be asked.
