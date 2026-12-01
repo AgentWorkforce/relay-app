@@ -509,10 +509,10 @@ pub fn chat_elsewhere_agents(
                 .map(|at| at.min(now_ms)),
             place: ChatPlace::Elsewhere(agent.clone()),
         })
-        .filter(|agent| agent.is_yours() || agent.is_skip_lead() || others(agent))
+        .filter(|agent| agent.is_yours() || others(agent))
         .collect();
     sort_agents(&mut agents);
-    // The Skip lead heads your agents elsewhere.
+    // The Skip lead, when the caller lists it, heads your agents elsewhere.
     agents.sort_by_key(|agent| !agent.is_skip_lead());
     agents
 }

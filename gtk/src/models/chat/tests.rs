@@ -412,3 +412,35 @@ fn a_grok_bot_chat_opens_in_grok_bot() {
     assert_eq!(link("grokbot", "not a bot id"), "grokbot://app/v1/open");
     assert_eq!(link("claude", "0123456789"), "");
 }
+
+#[test]
+fn only_the_cloud_skip_is_the_skip_lead_and_only_chat_admits_it() {
+    let roster: Vec<RosterAgent> = serde_json::from_value(serde_json::json!([
+        {"name": "skip", "address": "skip@cloud", "kind": "agent", "where": "cloud",
+         "status": "active", "liveness": "live", "last_seen_ms": 5, "description": "",
+         "host": null, "owner_hash": "h-skip", "session_id": null, "is_self": false},
+        {"name": "Skip", "address": "Skip@desk.example.test", "kind": "agent",
+         "where": "other_desktop", "status": "active", "liveness": "live",
+         "last_seen_ms": 5, "description": "", "host": null, "owner_hash": "h-other",
+         "session_id": null, "is_self": false},
+        {"name": "ops", "address": "ops@cloud", "kind": "agent", "where": "cloud",
+         "status": "active", "liveness": "live", "last_seen_ms": 9, "description": "",
+         "host": null, "owner_hash": null, "session_id": null, "is_self": true}
+    ]))
+    .unwrap();
+    // Someone else's agents, the lead included, are not listed unasked:
+    // the sessions list shows the lead only as it shows any other agent.
+    let unasked = chat_elsewhere_agents(&roster, &[], i64::MAX, |_| false);
+    let names =
+        |agents: &[ChatAgent]| -> Vec<String> { agents.iter().map(ChatAgent::name).collect() };
+    assert_eq!(names(&unasked), ["ops"]);
+    // Chat admits the lead, and lists it first. A namesake on someone's
+    // computer is not the lead: not admitted, and its replies are not read
+    // for tasks.
+    let chat = chat_elsewhere_agents(&roster, &[], i64::MAX, ChatAgent::is_skip_lead);
+    assert_eq!(names(&chat), ["skip", "ops"]);
+    assert!(chat[0].is_skip_lead());
+    let all = chat_elsewhere_agents(&roster, &[], i64::MAX, |_| true);
+    let namesake = all.iter().find(|agent| agent.name() == "Skip").unwrap();
+    assert!(!namesake.is_skip_lead());
+}
