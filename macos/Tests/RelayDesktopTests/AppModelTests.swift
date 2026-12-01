@@ -4354,9 +4354,18 @@ final class AppModelTests: XCTestCase {
             return Self.recipient("live", message: nil)
         }
         core.on("messages.history") { _ in ["identity": "ada", "messages": []] }
+        // FakeCore starts signed out; attachment requires the signed-in snapshot.
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
+        // Bootstrap starts the subscription asynchronously. The invalidation
+        // below needs an attached subscriber, not just a successful history RPC.
+        let attached = await eventually { model.isCoreConnected && model.phase == .attached }
+        guard attached else {
+            XCTFail("the core must attach before testing invalidation backoff")
+            return
+        }
         let relay = model.relay
         relay.openComposer("@bot")
         await relay.loadConversation("@bot")
