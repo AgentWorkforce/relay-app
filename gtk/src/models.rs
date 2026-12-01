@@ -59,6 +59,7 @@ mod session_search_cache;
 mod session_titles;
 mod question_escalation;
 mod settings;
+mod sharing_disclosure;
 mod sign_in_again;
 mod site;
 mod skip_panel;
@@ -105,6 +106,9 @@ pub use session_search_cache::*;
 pub use session_titles::*;
 pub use question_escalation::*;
 pub use settings::*;
+pub use sharing_disclosure::{
+    copy as sharing_disclosure_copy, settings_disclosure_policy, sign_in_disclosure_policy,
+};
 pub use sign_in_again::*;
 pub use site::*;
 pub use spawn::*;
