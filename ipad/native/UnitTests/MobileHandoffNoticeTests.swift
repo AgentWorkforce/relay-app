@@ -50,9 +50,13 @@ final class MobileHandoffNoticeTests: XCTestCase {
         XCTAssertEqual(generic?.detail, MobileHandoffNotice.unconfirmedDetail, "the published detail is kept as sent")
         XCTAssertEqual(generic?.displayDetail, MobileHandoffNotice.unconfirmedGuidance)
         XCTAssertEqual(generic?.displayHint, MobileHandoffNotice.unconfirmedHint)
-        for label in ["Delivered", "Queued", "Sent"] {
+        XCTAssertEqual(MobileHandoffNotice.unconfirmedGuidance,
+                       "Your last message may not have reached the session. Don't send it again if the status under it shows Accepted or Read; if it shows Queued or Sent, check the session for a reply first and send it again only if nothing shows it arrived.")
+        // Every wording the row can show is named, and the retired one is not.
+        for label in ["Accepted", "Read", "Queued", "Sent"] {
             XCTAssertTrue(MobileHandoffNotice.unconfirmedGuidance.contains(label), label)
         }
+        XCTAssertFalse(MobileHandoffNotice.unconfirmedGuidance.contains("Delivered"))
         XCTAssertTrue(MobileHandoffNotice.unconfirmedHint.contains("/reload-plugins"))
 
         let specific = "Restart or reload Claude to enable mobile control, then send the message again. This message was not submitted."

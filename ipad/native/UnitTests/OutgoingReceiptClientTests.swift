@@ -28,7 +28,8 @@ final class ReceiptNetwork: URLProtocol {
         /// Credential answers in order; the last repeats.
         var credentials: [[String: Any]] = []
         private var credentialIndex = 0
-        var peerType = "human"
+        /// The peer's roster `type`; nil leaves it out.
+        var peerType: String? = "human"
         /// Newest first, as Relaycast returns them.
         var history: [[String: Any]] = []
         var sendAnswer: [String: Any] = [:]
@@ -109,7 +110,9 @@ final class ReceiptNetwork: URLProtocol {
             }
             answer = state.deliveries(token)
         case ("receipts-relay.example", let path) where path.hasPrefix("/agents"):
-            answer = path == "/agents" ? ok([["name": Self.peer, "type": state.peerType, "status": "online"]]) : ok([String: Any]())
+            var entry: [String: Any] = ["name": Self.peer, "status": "online"]
+            if let type = state.peerType { entry["type"] = type }
+            answer = path == "/agents" ? ok([entry]) : ok([String: Any]())
         case ("receipts-relay.example", "/inbox"):
             answer = ok(["unread_channels": [], "mentions": [], "unread_dms": [], "recent_reactions": []])
         case ("receipts-relay.example", _):
@@ -286,23 +289,130 @@ final class OutgoingReceiptClientTests: XCTestCase {
         XCTAssertTrue(client.outgoingReceipts.isEmpty)
     }
 
-    func testReadForAnAgentRecipientOnlyWithMatchingEvidence() async throws {
-        net.peerType = "agent"
+    /// A history row of the person's with fully valid consume evidence.
+    private func consumeAnswer(delivery: String = "d_mine") -> [String: Any] {
         let at = acceptedAt
         let evidence = { (kind: String) -> [String: Any] in
             ["message_id": "m_mine", "evidence_id": "e_\(kind)", "kind": kind, "adapter": "unit-adapter",
              "session_id": "s_unit", "turn_id": NSNull(), "source_at": NSNull(), "source_authority": NSNull(),
-             "observed_at": at, "delivery_id": "d_mine", "recipient_agent_id": ReceiptNetwork.peerID,
+             "observed_at": at, "delivery_id": delivery, "recipient_agent_id": ReceiptNetwork.peerID,
              "recorded_at": at]
         }
-        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
-        let row = acceptedRow(message: "m_mine", delivery: "d_mine", extra: [
+        return acceptedRow(message: "m_mine", delivery: delivery, extra: [
             "settlement": evidence("native_accepted"), "explicit_consume": evidence("explicit_consume")])
+    }
+
+    private func labelWithConsumeEvidence() async throws -> String {
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        let row = consumeAnswer()
         net.deliveries = { _ in (200, ["ok": true, "data": row]) }
         await signIn()
         let agent = try await openConversation()
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
         XCTAssertEqual(lookups.map(\.token), [firstToken])
+        return client.deliveryLabel(to: agent)
+    }
+
+    func testReadOnlyForARecipientTypedAsAnAgent() async throws {
+        net.peerType = "agent"
+        let label = try await labelWithConsumeEvidence()
+        XCTAssertEqual(label, "Read")
+    }
+
+    func testReadIsNotShownForAPerson() async throws {
+        net.peerType = "human"
+        let label = try await labelWithConsumeEvidence()
+        XCTAssertEqual(label, "Accepted")
+    }
+
+    func testReadIsNotShownWhenTheRosterStatesNoType() async throws {
+        net.peerType = nil
+        let label = try await labelWithConsumeEvidence()
+        XCTAssertEqual(label, "Accepted")
+    }
+
+    func testReadIsNotShownWhenTheTypeIsUnrecognised() async throws {
+        net.peerType = "service"
+        let label = try await labelWithConsumeEvidence()
+        XCTAssertEqual(label, "Accepted")
+    }
+
+    // MARK: Which row
+
+    private func rows(_ rows: [(id: String, accepted: Bool)], message: String) -> [String: Any] {
+        ["message_id": message, "deliveries": rows.map { row -> [String: Any] in
+            var entry: [String: Any] = ["id": row.id, "agent_id": ReceiptNetwork.peerID, "agent_name": ReceiptNetwork.peer,
+                                        "status": "delivered", "state": row.accepted ? "delivered" : "queued"]
+            if row.accepted { entry["accepted_at"] = acceptedAt }
+            return entry
+        }]
+    }
+
+    /// A history row of the person's (no delivery named), answered with `answer`.
+    private func historyLabel(_ answer: [String: Any]) async throws -> String {
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        net.deliveries = { _ in (200, ["ok": true, "data": answer]) }
+        await signIn()
+        let agent = try await openConversation()
+        XCTAssertEqual(lookups.count, 1)
+        return client.deliveryLabel(to: agent)
+    }
+
+    func testWithoutANamedDeliveryOneRowIsAccepted() async throws {
+        let label = try await historyLabel(rows([("d_one", true)], message: "m_mine"))
+        XCTAssertEqual(label, "Accepted")
+    }
+
+    func testWithoutANamedDeliveryAnAcceptedAndAQueuedRowAreAmbiguous() async throws {
+        let label = try await historyLabel(rows([("d_one", true), ("d_two", false)], message: "m_mine"))
+        XCTAssertEqual(label, "Sent")
+        XCTAssertTrue(client.outgoingReceipts.isEmpty)
+    }
+
+    func testWithoutANamedDeliveryTwoAcceptedRowsAreAmbiguous() async throws {
+        let label = try await historyLabel(rows([("d_one", true), ("d_two", true)], message: "m_mine"))
+        XCTAssertEqual(label, "Sent")
+        XCTAssertTrue(client.outgoingReceipts.isEmpty)
+    }
+
+    private func sentLabel(_ answer: [String: Any]) async throws -> String {
+        await signIn()
+        net.sendAnswer = ["message": ["id": "m_sent", "agent_id": ReceiptNetwork.personID], "delivery": ["id": "d_sent"]]
+        net.deliveries = { _ in (200, ["ok": true, "data": answer]) }
+        let agent = try await openConversation()
+        _ = await client.send("Invented text", attachments: [], to: agent)
+        await waitUntil { !self.lookups.isEmpty }
+        try? await Task.sleep(for: .milliseconds(100))
+        return client.deliveryLabel(to: agent)
+    }
+
+    func testANamedDeliverySelectsItsAcceptedRow() async throws {
+        let label = try await sentLabel(rows([("d_other", false), ("d_sent", true)], message: "m_sent"))
+        XCTAssertEqual(label, "Accepted")
+    }
+
+    func testANamedDeliveryDecidesEvenWhenAnotherRowIsAccepted() async throws {
+        let label = try await sentLabel(rows([("d_other", true), ("d_sent", false)], message: "m_sent"))
+        XCTAssertEqual(label, "Sent")
+    }
+
+    func testTheRowReadFirstCannotBeReplacedByAnother() async throws {
+        net.peerType = "agent"
+        let label = try await historyLabel(rows([("d_one", true)], message: "m_mine"))
+        XCTAssertEqual(label, "Accepted")
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        // A later answer with a different single row, even one with a
+        // proven consume, does not replace the row read first.
+        let other = consumeAnswer(delivery: "d_two")
+        net.deliveries = { _ in (200, ["ok": true, "data": other]) }
+        let settled = await client.refreshDelivery(for: agent)
+        XCTAssertFalse(settled)
+        XCTAssertEqual(lookups.count, 2)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        // The same row with a proven consume does.
+        let same = consumeAnswer(delivery: "d_one")
+        net.deliveries = { _ in (200, ["ok": true, "data": same]) }
+        _ = await client.refreshDelivery(for: agent)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
     }
 
     // MARK: Rows that are never looked up

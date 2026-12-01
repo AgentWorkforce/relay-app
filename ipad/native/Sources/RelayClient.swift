@@ -91,6 +91,9 @@ struct RelayAgent: Identifiable, Hashable, Sendable {
     let attachable: Bool
     /// A person (Relaycast `type: "human"`) rather than an agent.
     var isHuman = false
+    /// A roster record that states `type: "agent"`. Neither this nor
+    /// `isHuman` is set when the record states no type.
+    var isTypedAgent = false
     /// A person's display name; empty for agents.
     var displayName = ""
     var lastSeen: Date?
@@ -171,6 +174,7 @@ struct RelayAgent: Identifiable, Hashable, Sendable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let host = string(metadata["host"])
         isHuman = PersonIdentity.isHuman(data)
+        isTypedAgent = PersonIdentity.isAgent(data)
         // A person is one identity across devices: no machine, and the
         // persona is their name, not an agent role.
         machine = isHuman ? "" : (host.isEmpty ? machineIn(address) : host)
@@ -2338,7 +2342,7 @@ private enum SecureStore {
             selectedConversation: selectedConversation, agent: agent, threadID: thread,
             recipient: OutgoingRecipient.resolve(threads: latestConversationThreads, threadID: thread,
                                                  name: agent.name, sender: message?.sender ?? ""),
-            recipientIsAgent: conversationAgentMetadata[agent.name].map { !$0.isHuman } ?? false,
+            recipientIsAgent: OutgoingReceiptBinding.isTypedAgent(conversationAgentMetadata[agent.name]),
             messageID: messageID)
     }
     /// The receipt for the latest outgoing message to `agent`, as shown now.
@@ -2371,7 +2375,10 @@ private enum SecureStore {
             return false
         }
         guard OutgoingReceiptBinding.applies(binding, now: outgoingReceiptBinding(for: agent)) else { return false }
-        let receipt = OutgoingReceipt.decode(deliveries: result, for: binding)
+        // A row chosen by an earlier answer stays the row: a later answer
+        // with another one says nothing.
+        let receipt = OutgoingReceipt.decode(deliveries: result, for: binding,
+                                             pinnedDelivery: outgoingReceipts[binding]?.deliveryID)
         guard receipt.settlement != .unknown else { return false }
         outgoingReceipts[binding] = receipt
         return receipt.settled(recipientIsAgent: binding.recipientIsAgent)

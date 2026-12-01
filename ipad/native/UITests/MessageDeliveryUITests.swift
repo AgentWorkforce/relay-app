@@ -3,9 +3,9 @@ import XCTest
 final class MessageDeliveryUITests: XCTestCase {
     /// `proof`: the fixture keeps the person's agent ID, as a Cloud
     /// credential answer would.
-    private func open(_ name: String, proof: Bool = false) -> XCUIApplication {
+    private func open(_ name: String, proof: Bool = false, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset"] + (proof ? ["-RelayUITestPersonProof"] : [])
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset"] + (proof ? ["-RelayUITestPersonProof"] : []) + extra
         app.launch()
         if app.buttons["Messages"].waitForExistence(timeout: 15) { app.buttons["Messages"].firstMatch.tap() }
         let row = app.staticTexts[name].firstMatch
@@ -34,6 +34,30 @@ final class MessageDeliveryUITests: XCTestCase {
             XCTAssertFalse(app.staticTexts[wording].exists, wording)
         }
         attach(app, "accepted")
+    }
+
+    /// The builder's adapter attested an explicit consume, and its roster
+    /// record states it is an agent: the row reads "Read".
+    func testExplicitConsumeForATypedAgentShowsRead() throws {
+        let app = open("builder", proof: true, extra: ["-RelayUITestConsumeEvidence", "-RelayUITestTypedAgent"])
+        let status = app.staticTexts["Delivery status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        let read = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Read'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [read], timeout: 10), .completed, "the status reads \(status.label)")
+        attach(app, "read")
+    }
+
+    /// The same evidence while the builder's record states no type: not
+    /// known to be an agent, so at most "Accepted".
+    func testExplicitConsumeWithoutAnAgentTypeShowsAccepted() throws {
+        let app = open("builder", proof: true, extra: ["-RelayUITestConsumeEvidence"])
+        let status = app.staticTexts["Delivery status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        let accepted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Accepted'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [accepted], timeout: 10), .completed, "the status reads \(status.label)")
+        let read = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Read'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [read], timeout: 4), .timedOut)
+        attach(app, "accepted-untyped")
     }
 
     /// The same row with no proof of the person who sent it is not looked

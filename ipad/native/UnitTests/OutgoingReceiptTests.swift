@@ -335,6 +335,63 @@ final class OutgoingReceiptTests: XCTestCase {
         XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([other]), for: bound), .unknown)
     }
 
+    // MARK: Recipient kind
+
+    func testOnlyAnExplicitAgentTypeIsAnAgent() {
+        XCTAssertTrue(OutgoingReceiptBinding.isTypedAgent(RelayAgent(relay: ["name": "unit-recipient", "type": "agent"])))
+        XCTAssertTrue(OutgoingReceiptBinding.isTypedAgent(RelayAgent(relay: ["name": "unit-recipient", "type": "Agent"])))
+        XCTAssertFalse(OutgoingReceiptBinding.isTypedAgent(RelayAgent(relay: ["name": "unit-recipient"])), "no type")
+        XCTAssertFalse(OutgoingReceiptBinding.isTypedAgent(RelayAgent(relay: ["name": "unit-recipient", "type": ""])))
+        XCTAssertFalse(OutgoingReceiptBinding.isTypedAgent(RelayAgent(relay: ["name": "unit-recipient", "type": "service"])))
+        XCTAssertFalse(OutgoingReceiptBinding.isTypedAgent(RelayAgent(relay: ["name": "unit-recipient", "type": "human"])))
+        XCTAssertFalse(OutgoingReceiptBinding.isTypedAgent(nil), "no record")
+        XCTAssertFalse(OutgoingReceiptBinding.isTypedAgent(RelayAgent(conversation: ["participants": [["agent_name": "unit-recipient"]]])),
+                       "a conversation snapshot states no type")
+    }
+
+    // MARK: Which row
+
+    private func rowWith(id: String, agentID: String = "a_unit_A", accepted: Bool = true) -> [String: Any] {
+        var chosen = row(id: agentID, name: agentID == "a_unit_A" ? "unit-recipient" : "unit-other",
+                         state: accepted ? "delivered" : "queued", accepted: accepted)
+        chosen["id"] = id
+        return chosen
+    }
+
+    func testWithoutANamedDeliveryOnlyASingleRowDecides() throws {
+        let bound = try XCTUnwrap(binding())
+        let one = OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_one")]), for: bound)
+        XCTAssertEqual(one.settlement, .accepted(at: atDate))
+        XCTAssertEqual(one.deliveryID, "d_one", "the row is recorded with the receipt")
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_one"), rowWith(id: "d_two", accepted: false)]),
+                                              for: bound), .unknown, "one accepted, one queued: no row is picked")
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_one"), rowWith(id: "d_two")]),
+                                              for: bound), .unknown, "both accepted: still ambiguous")
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_one"), rowWith(id: "d_two", agentID: "a_unit_other")]),
+                                              for: bound).settlement, .accepted(at: atDate), "another recipient's row is not a candidate")
+    }
+
+    func testANamedDeliverySelectsItsRow() throws {
+        let bound = try XCTUnwrap(binding(sent: OutgoingSendRecord(author: author, session: 1, deliveryID: "d_named")))
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_named"), rowWith(id: "d_two", accepted: false)]),
+                                              for: bound).settlement, .accepted(at: atDate))
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_named", accepted: false), rowWith(id: "d_two")]),
+                                              for: bound).settlement, .pending, "the named row decides, not the accepted one")
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_two")]), for: bound), .unknown, "named row absent")
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_named", agentID: "a_unit_other")]), for: bound),
+                       .unknown, "the named row is another recipient's")
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_named"), rowWith(id: "d_named")]), for: bound),
+                       .unknown, "the named ID twice")
+    }
+
+    func testAPinnedRowCannotFlipToAnother() throws {
+        let bound = try XCTUnwrap(binding())
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_two")]), for: bound, pinnedDelivery: "d_one"),
+                       .unknown)
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_one"), rowWith(id: "d_two")]), for: bound,
+                                              pinnedDelivery: "d_one").deliveryID, "d_one")
+    }
+
     func testStaleAnswersAreDropped() throws {
         let captured = try XCTUnwrap(binding(session: 4))
         XCTAssertTrue(OutgoingReceiptBinding.applies(captured, now: binding(session: 4)))

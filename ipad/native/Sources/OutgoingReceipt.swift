@@ -35,6 +35,8 @@ struct OutgoingReceipt: Equatable, Sendable {
     /// Proven explicit consume evidence for an agent recipient; see
     /// `ExplicitConsume`. Only set together with acceptance.
     var explicitConsume: ExplicitConsume?
+    /// The `id` of the row this receipt was read from.
+    var deliveryID: String?
 
     static let unknown = OutgoingReceipt()
 
@@ -60,8 +62,9 @@ struct OutgoingReceipt: Equatable, Sendable {
     /// Decodes the deliveries answer (`data` of the response) for `binding`.
     /// It counts only when the answer is for exactly `binding.message` and
     /// holds exactly one row whose `agent_id` is the intended recipient's
-    /// immutable ID, and, when the send's answer named a delivery, whose
-    /// `id` is that delivery. A row under the recipient's name with any other or no
+    /// immutable ID: the one whose `id` is the delivery the send's answer
+    /// named (or `pinnedDelivery`), else the recipient's only row. A row
+    /// under the recipient's name with any other or no
     /// ID makes the answer ambiguous; rows for other IDs (the sender, an
     /// echoed identity, other recipients) are not this recipient's.
     /// Acceptance needs both an accepted state (`delivered`, `consumed` or
@@ -69,7 +72,8 @@ struct OutgoingReceipt: Equatable, Sendable {
     /// acceptance, a recipient known to be an agent, and well-formed,
     /// matching `settlement` and `explicit_consume` evidence (Relaycast
     /// delivery settlement v1); anything less is simply not a consume.
-    static func decode(deliveries data: Any, for binding: OutgoingReceiptBinding) -> OutgoingReceipt {
+    static func decode(deliveries data: Any, for binding: OutgoingReceiptBinding,
+                       pinnedDelivery: String? = nil) -> OutgoingReceipt {
         guard let data = data as? [String: Any],
               let messageID = data["message_id"] as? String, messageID == binding.message,
               let rows = data["deliveries"] as? [[String: Any]] else { return .unknown }
@@ -80,10 +84,16 @@ struct OutgoingReceipt: Equatable, Sendable {
             if id == recipient.agentID { mine.append(row); continue }
             if (row["agent_name"] as? String) == recipient.name { return .unknown }
         }
-        guard mine.count == 1, let row = mine.first else { return .unknown }
-        // The send named its delivery: the row must be that one.
-        if let delivery = binding.delivery, (row["id"] as? String) != delivery { return .unknown }
+        // The delivery the send named, or the row an earlier answer was read
+        // from, selects exactly one of the recipient's rows. Without either,
+        // the recipient must have exactly one row: of two or more (a retried
+        // delivery, say) none is picked.
+        let candidates = (binding.delivery ?? pinnedDelivery).map { named in
+            mine.filter { ($0["id"] as? String) == named }
+        } ?? mine
+        guard candidates.count == 1, let row = candidates.first else { return .unknown }
         var receipt = OutgoingReceipt()
+        receipt.deliveryID = row["id"] as? String
         receipt.legacyCursorAt = date(row["read_at"])
         switch row["state"] as? String {
         case "delivered", "consumed", "replied":
@@ -279,9 +289,9 @@ struct OutgoingReceiptBinding: Hashable, Sendable {
     /// The delivery the send's answer named; the row must be this one.
     let delivery: String?
     let recipient: OutgoingRecipient
-    /// The recipient is known to be an agent, not a person. Explicit consume
-    /// is an agent-adapter attestation; a person's or an unknown kind of
-    /// recipient never shows "Read".
+    /// The recipient's roster record states `type: "agent"`. Explicit consume
+    /// is an agent-adapter attestation; a person, a record with no or another
+    /// type, or no record never shows "Read".
     let recipientIsAgent: Bool
 
     /// The binding for the latest outgoing message in `agent`'s open direct
@@ -312,6 +322,12 @@ struct OutgoingReceiptBinding: Hashable, Sendable {
         return OutgoingReceiptBinding(session: session, author: signedIn, conversation: agent.id, thread: threadID,
                                       message: messageID, delivery: sent?.deliveryID, recipient: recipient,
                                       recipientIsAgent: recipientIsAgent)
+    }
+
+    /// Whether a roster record positively marks its agent as an agent
+    /// (`type: "agent"`). No record, no type, another type or a person: no.
+    static func isTypedAgent(_ record: RelayAgent?) -> Bool {
+        record?.isTypedAgent == true && record?.isHuman == false
     }
 
     /// Whether an answer requested under `captured` may be applied now.
