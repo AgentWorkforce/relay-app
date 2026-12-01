@@ -19,14 +19,16 @@ struct MessageSheet: View {
     var relay: RelayModel
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
-    @State private var error: String?
-    @State private var isSending = false
+    @State private var draft = ComposerDraftFlow()
 
     private var endpoint: String { RelayModel.endpoint(model.messageEndpoint) }
+    private var accountScope: RelayModel.SendAccountScope? { relay.sendAccountScope }
+    private var draftText: Binding<String> {
+        Binding(get: { draft.text }, set: { draft.edit($0, at: endpoint, relay: relay) })
+    }
 
     private var canSend: Bool {
-        !isSending && !endpoint.isEmpty && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !endpoint.isEmpty && draft.canSend
     }
 
     /// The history read last, with messages sent since shown as on their way.
@@ -57,7 +59,7 @@ struct MessageSheet: View {
                 .help("Refresh this conversation")
                 .disabled(relay.isLoadingConversation || endpoint.isEmpty)
             }
-            TextField("Message", text: $text, axis: .vertical)
+            TextField("Message", text: draftText, axis: .vertical)
                 .textFieldStyle(.roundedBorder).lineLimit(3...8)
             statusLine
             HStack {
@@ -66,10 +68,7 @@ struct MessageSheet: View {
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(isSending ? "Sending…" : (queues ? "Queue Anyway" : "Send"), action: send)
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(AgentRelayPrimaryButtonStyle())
-                    .disabled(!canSend)
+                sendButton
             }
             // A failed read says so, and when it is tried again, even over
             // the history read before it.
@@ -90,20 +89,32 @@ struct MessageSheet: View {
         .zoomFrame(width: 560)
         .zoomFrame(minHeight: 300)
         .onChange(of: endpoint) { _, endpoint in
-            error = nil
             relay.composerShows(endpoint)
+            draft.recover(at: endpoint, relay: relay)
+        }
+        .onChange(of: accountScope) { _, _ in
+            draft.accountChanged(at: endpoint, relay: relay)
+        }
+        .onChange(of: relay.interruptedDraftRevision) { _, _ in
+            draft.recover(at: endpoint, relay: relay)
         }
         // A new message gives the last send's note way to the recipient's
         // state, so a warning about it is never hidden behind it.
-        .onChange(of: text) { if !$1.isEmpty { relay.forgetLastSend() } }
-        .onAppear { relay.openComposer(endpoint) }
-        .onDisappear { relay.closeComposer() }
+        .onChange(of: draft.text) { if !$1.isEmpty { relay.forgetLastSend() } }
+        .onAppear {
+            relay.openComposer(endpoint)
+            draft.appear(at: endpoint, relay: relay)
+        }
+        .onDisappear {
+            draft.disappear(at: endpoint, relay: relay)
+            relay.closeComposer()
+        }
     }
 
     /// Before a send: whether the recipient runs. After one: what it met,
     /// updated as the recipient comes and goes.
     @ViewBuilder private var statusLine: some View {
-        if let error {
+        if let error = draft.error {
             Text(error).zoomFont(.caption).foregroundStyle(.red)
         } else if let note = relay.deliveryNote(at: endpoint) {
             Text(note.text).zoomFont(.caption).foregroundStyle(color(note.tone))
@@ -125,28 +136,31 @@ struct MessageSheet: View {
         }
     }
 
+    @ViewBuilder private var sendButton: some View {
+        let label = draft.sending ? "Sending…" : (queues ? "Queue Anyway" : "Send")
+        if draft.canSubmitWithReturn {
+            Button(label, action: send)
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(AgentRelayPrimaryButtonStyle())
+                .disabled(!canSend)
+        } else {
+            Button(label, action: send)
+                .buttonStyle(AgentRelayPrimaryButtonStyle())
+                .disabled(!canSend)
+        }
+    }
+
     /// The box clears at once and the message shows as on its way; a failed
     /// send puts the text back unless something else was typed meanwhile.
     private func send() {
-        isSending = true
-        error = nil
         let target = model.messageEndpoint
-        let body = text
-        let account = relay.sendAccountToken
-        text = ""
+        guard let attempt = draft.begin(to: target, relay: relay) else { return }
         Task {
-            let result = await relay.sendMessage(to: target, text: body)
-            guard account == relay.sendAccountToken else {
-                isSending = false
-                return
-            }
-            switch result {
-            case .sent, .accountChanged: break
-            case .failed(let failure):
-                error = failure
-                if text.isEmpty { text = body }
-            }
-            isSending = false
+            let result = await relay.sendMessage(to: target, text: attempt.body,
+                                                 expectedAccount: attempt.account,
+                                                 draftScope: attempt.scope,
+                                                 draftEndpoint: attempt.endpoint)
+            draft.complete(result, attempt: attempt, at: endpoint, relay: relay)
         }
     }
 

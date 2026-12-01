@@ -3429,6 +3429,7 @@ final class AppModelTests: XCTestCase {
 
         let error = await relay.sendMessage(to: "@bot", text: "status?")
         XCTAssertEqual(error, .sent)
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "a confirmed send has no recovery draft")
         // Live, but Relaycast still holds it: never shown as delivered.
         XCTAssertEqual(relay.deliveryNote(at: "bot")?.text, "Queued — not yet handed to the agent")
 
@@ -3615,6 +3616,7 @@ final class AppModelTests: XCTestCase {
         model.relay.openComposer("ghost@box")
         let error = await model.relay.sendMessage(to: "ghost@box", text: "hello")
         XCTAssertEqual(error, .failed("No such agent"))
+        XCTAssertNil(model.relay.takeInterruptedDraft(at: "ghost@box"), "same-account failure stays in the composer")
         XCTAssertEqual(model.relay.recipient(at: "ghost@box").map { MessageDelivery.warning(for: $0) },
                        "No agent has this name or address.")
         XCTAssertEqual(core.lastParams("messages.send")?["address"] as? String, "ghost@box")
@@ -3646,6 +3648,7 @@ final class AppModelTests: XCTestCase {
         gate.signal()
         let sendError = await send.value
         XCTAssertEqual(sendError, .accountChanged)
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "old-account success creates no retryable draft")
         XCTAssertNil(relay.deliveryNote(at: "bot"))
         XCTAssertTrue(relay.pendingMessages.isEmpty)
         XCTAssertEqual(relay.recipient(at: "bot")?.known, false)
@@ -3681,6 +3684,657 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(relay.recipient(at: "bot")?.known, false)
         XCTAssertNil(relay.deliveryNote(at: "bot"))
         XCTAssertTrue(relay.pendingMessages.isEmpty)
+    }
+
+    func testAFailedOldAccountSendKeepsItsDraftOnlyForThatAccount() async {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        core.on("messages.send") { _ in
+            gate.wait()
+            throw FakeCore.Failure(kind: "unavailable", message: "Relaycast is unreachable.")
+        }
+        var original = FakeCore.signedIn
+        original["workspace_id"] = "original-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 2, account: original))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let signedIn = await eventually { model.accountID != nil && model.workspaceID != nil }
+        XCTAssertTrue(signedIn)
+        let originalPerson = model.accountID
+        relay.openComposer("@bot")
+        let send = Task { await relay.sendMessage(to: "@bot", text: "keep this draft") }
+        let started = await eventually { self.core.callCount("messages.send") == 1 }
+        XCTAssertTrue(started)
+
+        var another = original
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        another["workspace_id"] = "other-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
+        relay.saveInterruptedDraft("B's newer text", account: relay.sendAccountScope, endpoint: "@bot")
+        gate.signal()
+        let result = await send.value
+        XCTAssertEqual(result, .accountChanged)
+        XCTAssertEqual(relay.takeInterruptedDraft(at: "@bot")?.text, "B's newer text",
+                       "A's failed send cannot displace B's newer draft")
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "A's draft cannot appear in B")
+
+        core.setStatus(FakeCore.snapshot(revision: 4, account: original))
+        let returned = await eventually { model.accountID == originalPerson }
+        XCTAssertTrue(returned)
+        let recovered = relay.takeInterruptedDraft(at: "@bot")
+        XCTAssertEqual(recovered?.text, "keep this draft")
+        XCTAssertEqual(recovered?.sendUnconfirmed, true)
+        XCTAssertEqual(recovered?.failure, "Relaycast is unreachable.")
+    }
+
+    /// Both endpoint forms drive ComposerDraftFlow. A held synthetic send
+    /// fails after A changes to B; neither entry point may write A's text
+    /// into B's visible composer, and only A can recover it on return.
+    func testMessageSheetEndpointDraftFlowRecoversOnlyItsOwnFailedSend() async {
+        await assertHeldFailedDraftFlow(endpoint: "@bot")
+    }
+
+    func testSpawnComposerEndpointDraftFlowRecoversOnlyItsOwnFailedSend() async {
+        await assertHeldFailedDraftFlow(endpoint: "bot@box")
+    }
+
+    func testDraftFlowSavesBDraftWhenACompletesBeforeAccountOnChange() async {
+        await assertHeldFailedDraftFlow(endpoint: "@bot", order: .completionBeforeChange)
+    }
+
+    func testDraftFlowRecoversAWhenItsComposerRemountsBeforeFailure() async {
+        await assertHeldFailedDraftFlow(endpoint: "@bot", order: .remountBeforeFailure)
+    }
+
+    private enum DraftCompletionOrder: Equatable {
+        case whileB
+        case completionBeforeChange
+        case remountBeforeFailure
+    }
+
+    private func assertHeldFailedDraftFlow(endpoint: String,
+                                           order: DraftCompletionOrder = .whileB) async {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        core.on("messages.send") { _ in
+            gate.wait()
+            throw FakeCore.Failure(kind: "unavailable", message: "Relaycast is unreachable.")
+        }
+        var original = FakeCore.signedIn
+        original["workspace_id"] = "original-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 2, account: original))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let ready = await eventually { model.accountID != nil && model.workspaceID != nil }
+        XCTAssertTrue(ready)
+        let originalPerson = model.accountID
+        relay.openComposer(endpoint)
+        var composer = ComposerDraftFlow()
+        composer.appear(at: endpoint, relay: relay)
+        composer.edit("A's unfinished message", at: endpoint, relay: relay)
+        guard let attempt = composer.begin(to: endpoint, relay: relay) else {
+            XCTFail("The composer should start the send")
+            return
+        }
+        let send = Task {
+            await relay.sendMessage(to: endpoint, text: attempt.body,
+                                    expectedAccount: attempt.account, draftScope: attempt.scope,
+                                    draftEndpoint: attempt.endpoint)
+        }
+        let started = await eventually { self.core.callCount("messages.send") == 1 }
+        XCTAssertTrue(started)
+
+        var another = original
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        another["workspace_id"] = "other-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
+        composer.accountChanged(at: endpoint, relay: relay)
+        composer.edit("B's newer message", at: endpoint, relay: relay)
+        if order != .whileB {
+            core.setStatus(FakeCore.snapshot(revision: 4, account: original))
+            let returned = await eventually { model.accountID == originalPerson }
+            XCTAssertTrue(returned)
+        }
+        if order == .remountBeforeFailure {
+            composer.disappear(at: endpoint, relay: relay)
+            var remounted = ComposerDraftFlow()
+            remounted.appear(at: endpoint, relay: relay)
+            XCTAssertEqual(remounted.text, "", "A remounted before its failed send finished")
+            gate.signal()
+            let result = await send.value
+            XCTAssertEqual(result, .accountChanged)
+            composer.complete(result, attempt: attempt, at: endpoint, relay: relay)
+            remounted.recover(at: endpoint, relay: relay) // the saved-draft revision reached the new view
+            composer = remounted
+        } else {
+            gate.signal()
+            let result = await send.value
+            XCTAssertEqual(result, .accountChanged)
+            composer.complete(result, attempt: attempt, at: endpoint, relay: relay)
+            if order == .whileB {
+                XCTAssertEqual(composer.text, "B's newer message")
+                XCTAssertNil(composer.error)
+                core.setStatus(FakeCore.snapshot(revision: 4, account: original))
+                let returned = await eventually { model.accountID == originalPerson }
+                XCTAssertTrue(returned)
+            }
+            // Even if this SwiftUI callback arrives after completion, it
+            // cannot reassign A's recovered text to B's account.
+            composer.accountChanged(at: endpoint, relay: relay)
+        }
+        XCTAssertEqual(composer.text, "A's unfinished message")
+        XCTAssertEqual(composer.error,
+                       "The earlier send was not confirmed (Relaycast is unreachable). Check the conversation before resending.")
+
+        // B's newer text remains available only under B's account scope.
+        core.setStatus(FakeCore.snapshot(revision: 5, account: another))
+        let backToB = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(backToB)
+        composer.accountChanged(at: endpoint, relay: relay)
+        XCTAssertEqual(composer.text, "B's newer message")
+        XCTAssertEqual(core.callCount("messages.send"), 1, "recovery never resends on its own")
+    }
+
+    func testComposerDraftFlowSameAccountResultsDoNotCreateRetryableDrafts() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let signedIn = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(signedIn)
+        var composer = ComposerDraftFlow()
+        composer.appear(at: "@bot", relay: relay)
+        composer.edit("confirmed", at: "@bot", relay: relay)
+        guard let success = composer.begin(to: "@bot", relay: relay) else {
+            XCTFail("The composer should start the send")
+            return
+        }
+        composer.complete(.sent, attempt: success, at: "@bot", relay: relay)
+        XCTAssertEqual(composer.text, "")
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"))
+
+        composer.edit("retry this", at: "@bot", relay: relay)
+        guard let failed = composer.begin(to: "@bot", relay: relay) else {
+            XCTFail("The composer should start another send")
+            return
+        }
+        composer.complete(.failed("Unavailable"), attempt: failed, at: "@bot", relay: relay)
+        XCTAssertEqual(composer.text, "retry this")
+        XCTAssertEqual(composer.error, "Unavailable")
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "same-account failure stays visible")
+    }
+
+    func testRecoveredUnconfirmedDraftRequiresAnExplicitSend() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let ready = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(ready)
+        relay.saveInterruptedDraft("check before retry", account: relay.sendAccountScope,
+                                   endpoint: "@bot", sendUnconfirmed: true, failure: "Timeout")
+        var composer = ComposerDraftFlow()
+        composer.appear(at: "@bot", relay: relay)
+        XCTAssertEqual(composer.text, "check before retry")
+        XCTAssertTrue(composer.canSend, "the Send button remains available")
+        XCTAssertFalse(composer.canSubmitWithReturn, "Return cannot retry a recovered send")
+        composer.edit("check before retry again", at: "@bot", relay: relay)
+        XCTAssertFalse(composer.canSubmitWithReturn, "editing does not turn Return into an implicit retry")
+        XCTAssertNotNil(composer.begin(to: "@bot", relay: relay), "the explicit Send action can retry")
+        XCTAssertEqual(core.callCount("messages.send"), 0, "recovering text never sends by itself")
+    }
+
+    func testFailedSendKeepsItsDraftWhenNewerRecoveryIsAlreadyVisible() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let ready = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(ready)
+        var composer = ComposerDraftFlow()
+        composer.appear(at: "@bot", relay: relay)
+        composer.edit("m1", at: "@bot", relay: relay)
+        guard let first = composer.begin(to: "@bot", relay: relay) else {
+            XCTFail("m1 should start")
+            return
+        }
+        relay.saveInterruptedDraft("m2", account: first.scope, endpoint: "@bot",
+                                   sendUnconfirmed: true, failure: "m2 timeout")
+        composer.complete(.failed("m1 timeout"), attempt: first, at: "@bot", relay: relay)
+        XCTAssertEqual(composer.text, "m2")
+        XCTAssertFalse(composer.canSubmitWithReturn)
+        let retained = relay.takeInterruptedDraft(at: "@bot")
+        XCTAssertEqual(retained?.text, "m1", "m1 remains available after m2 was recovered first")
+        XCTAssertEqual(retained?.failure, "m1 timeout")
+        XCTAssertTrue(retained?.sendUnconfirmed == true)
+    }
+
+    func testRecoveredSendWarningSurvivesComposerRemount() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let signedIn = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(signedIn)
+        relay.saveInterruptedDraft("check this message", account: relay.sendAccountScope, endpoint: "@bot",
+                                   sendUnconfirmed: true, failure: "Connection lost")
+        var first = ComposerDraftFlow()
+        first.appear(at: "@bot", relay: relay)
+        XCTAssertEqual(first.text, "check this message")
+        XCTAssertNotNil(first.error)
+        first.disappear(at: "@bot", relay: relay)
+
+        var reopened = ComposerDraftFlow()
+        reopened.appear(at: "@bot", relay: relay)
+        XCTAssertEqual(reopened.text, "check this message")
+        XCTAssertEqual(reopened.error,
+                       "The earlier send was not confirmed (Connection lost). Check the conversation before resending.")
+    }
+
+    func testFailedSendForPreviousRecipientCannotFillTheNewRecipient() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let signedIn = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(signedIn)
+        var composer = ComposerDraftFlow()
+        composer.appear(at: "@first", relay: relay)
+        composer.edit("to the first agent", at: "@first", relay: relay)
+        guard let attempt = composer.begin(to: "@first", relay: relay) else {
+            XCTFail("The first send should start")
+            return
+        }
+        composer.recover(at: "@second", relay: relay)
+        composer.complete(.failed("Unavailable"), attempt: attempt, at: "@second", relay: relay)
+        XCTAssertEqual(composer.text, "")
+        XCTAssertNil(composer.error)
+        XCTAssertEqual(relay.takeInterruptedDraft(at: "@first")?.text, "to the first agent")
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@second"))
+    }
+
+    func testFailedSendMarksAnIdenticalSavedDraftAsUnconfirmed() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let signedIn = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(signedIn)
+        let scope = relay.sendAccountScope
+        relay.saveInterruptedDraft("same text", account: scope, endpoint: "@bot")
+        relay.saveInterruptedDraft("same text", account: scope, endpoint: "@bot",
+                                   sendUnconfirmed: true, failure: "Relay unavailable")
+        let saved = relay.takeInterruptedDraft(at: "@bot")
+        XCTAssertEqual(saved?.text, "same text")
+        XCTAssertEqual(saved?.sendUnconfirmed, true)
+        XCTAssertEqual(saved?.failure, "Relay unavailable")
+        XCTAssertNil(relay.takeInterruptedDraft(at: "@bot"), "the same draft is not duplicated")
+    }
+
+    func testUnconfirmedSendRecoversBeforeAnOlderTypedDraft() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let signedIn = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(signedIn)
+        let scope = relay.sendAccountScope
+        relay.saveInterruptedDraft("older typed text", account: scope, endpoint: "@bot")
+        relay.saveInterruptedDraft("later failed send", account: scope, endpoint: "@bot",
+                                   sendUnconfirmed: true, failure: "Unavailable")
+        let failed = relay.takeInterruptedDraft(at: "@bot")
+        XCTAssertEqual(failed?.text, "later failed send")
+        XCTAssertEqual(failed?.failure, "Unavailable")
+        XCTAssertEqual(relay.takeInterruptedDraft(at: "@bot")?.text, "older typed text")
+    }
+
+    func testInterruptedDraftCapacityEvictsTheOldestEndpoint() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let signedIn = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(signedIn)
+        let scope = relay.sendAccountScope
+        for index in 0..<9 {
+            relay.saveInterruptedDraft("draft \(index)", account: scope, endpoint: "bot\(index)@box")
+        }
+        XCTAssertNil(relay.takeInterruptedDraft(at: "bot0@box"))
+        for index in 1..<9 {
+            XCTAssertEqual(relay.takeInterruptedDraft(at: "bot\(index)@box")?.text, "draft \(index)")
+        }
+    }
+
+    func testMessageSheetWiresDraftRecoveryOnAppearAndAccountChange() async {
+        await assertHostedComposerDraft(endpoint: "@bot", placeholder: "Message") { model in
+            AnyView(MessageSheet(relay: model.relay).environment(model))
+        }
+    }
+
+    func testSpawnComposerWiresDraftRecoveryOnAppearAndAccountChange() async {
+        await assertHostedComposerDraft(endpoint: "bot@box",
+                                        placeholder: SpawnHandover.composerPlaceholder("Bot")) { model in
+            AnyView(SpawnComposer(relay: model.relay, name: "Bot", address: "bot@box"))
+        }
+    }
+
+    func testLocalChatComposerWiresStableSessionDraftBeforeAddressExists() async {
+        await assertHostedComposerDraft(endpoint: "local-session:chat_target",
+                                        placeholder: SpawnHandover.composerPlaceholder("Local Bot")) { model in
+            AnyView(SpawnComposer(relay: model.relay, name: "Local Bot", address: nil,
+                                  localSessionID: "chat_target", isChat: true))
+        }
+    }
+
+    func testLocalChatComposerKeepsSessionDraftKeyAfterAddressAppears() async {
+        await assertHostedComposerDraft(endpoint: "local-session:chat_target",
+                                        placeholder: SpawnHandover.composerPlaceholder("Local Bot")) { model in
+            AnyView(SpawnComposer(relay: model.relay, name: "Local Bot", address: "actual@mac",
+                                  localSessionID: "chat_target", isChat: true))
+        }
+    }
+
+    func testHostedTranscriptDraftSurvivesUnmountAndRemount() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let ready = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(ready)
+        func hosted() -> NSHostingView<AnyView> {
+            NSHostingView(rootView: AnyView(SpawnComposer(relay: relay, name: "Bot",
+                                                         address: "bot@box")))
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 420),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        var host = hosted()
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        let mounted = await eventually {
+            self.composerField(in: host, placeholder: SpawnHandover.composerPlaceholder("Bot")) != nil
+        }
+        XCTAssertTrue(mounted)
+        guard let field = composerField(in: host, placeholder: SpawnHandover.composerPlaceholder("Bot")) else {
+            XCTFail("The transcript field must mount")
+            return
+        }
+        XCTAssertTrue(window.makeFirstResponder(field))
+        guard let editor = field.currentEditor() else {
+            XCTFail("The transcript field must accept typing")
+            return
+        }
+        editor.insertText("typed transcript draft")
+        let visible = await eventually { field.stringValue == "typed transcript draft" }
+        XCTAssertTrue(visible)
+        let revision = relay.interruptedDraftRevision
+        window.contentView = NSView()
+        let saved = await eventually { relay.interruptedDraftRevision > revision }
+        XCTAssertTrue(saved, "onDisappear saves the visible typed text")
+        host = hosted()
+        window.contentView = host
+        let restored = await eventually {
+            self.composerField(in: host, placeholder: SpawnHandover.composerPlaceholder("Bot"))?.stringValue
+                == "typed transcript draft"
+        }
+        XCTAssertTrue(restored)
+        XCTAssertEqual(core.callCount("messages.send"), 0)
+    }
+
+    func testHostedLocalChatSendRecoversAfterAccountSwitchAndRemount() async {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        let registered = Locked(false)
+        var original = FakeCore.signedIn
+        original["workspace_id"] = "workspace-a"
+        core.setStatus(FakeCore.snapshot(revision: 2, account: original))
+        core.on("sessions.list") { _ in
+            let registration: Any = registered.value
+                ? ["name": "actual", "address": "actual@mac", "added_by_session": false]
+                : NSNull()
+            return ["sessions": [["target": ["kind": "codex", "id": "chat_target"], "title": "Chat target",
+                                  "live": true, "suggested_name": "local-chat", "registration": registration]]]
+        }
+        core.on("agents.register") { _ in
+            registered.value = true
+            return ["name": "actual", "address": "actual@mac", "already_registered": false]
+        }
+        core.on("messages.send") { params in
+            XCTAssertEqual(params["address"] as? String, "actual@mac")
+            release.wait()
+            throw FakeCore.Failure(kind: "unavailable", message: "Relaycast is unreachable.")
+        }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let ready = await eventually { relay.sendAccountScope != nil && !relay.sessions.isEmpty }
+        XCTAssertTrue(ready)
+        let sessionID = relay.sessions.first?.id ?? "chat_target"
+        let key = "local-session:\(sessionID)"
+        let aScope = relay.sendAccountScope
+        relay.saveInterruptedDraft("A's typed local message", account: aScope, endpoint: key)
+
+        func hosted() -> NSHostingView<AnyView> {
+            NSHostingView(rootView: AnyView(SpawnComposer(relay: relay, name: "Local Bot", address: nil,
+                                                         localSessionID: sessionID, isChat: true)))
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 420),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        var host = hosted()
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        let appeared = await eventually {
+            self.composerField(in: host, placeholder: SpawnHandover.composerPlaceholder("Local Bot"))?.stringValue
+                == "A's typed local message"
+        }
+        XCTAssertTrue(appeared)
+        guard clickHostedSend(in: window, host: host,
+                              placeholder: SpawnHandover.composerPlaceholder("Local Bot")) else {
+            XCTFail("the hosted Send button could not be clicked")
+            return
+        }
+        let held = await eventually { self.core.callCount("messages.send") == 1 }
+        XCTAssertTrue(held)
+
+        var another = original
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        another["workspace_id"] = "workspace-b"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
+        relay.saveInterruptedDraft("B's draft", account: relay.sendAccountScope, endpoint: key)
+        core.setStatus(FakeCore.snapshot(revision: 4, account: original))
+        let returned = await eventually { relay.sendAccountScope == aScope }
+        XCTAssertTrue(returned)
+        window.contentView = NSView()
+        host = hosted()
+        window.contentView = host
+        let remounted = await eventually {
+            self.composerField(in: host, placeholder: SpawnHandover.composerPlaceholder("Local Bot"))?.stringValue == ""
+        }
+        XCTAssertTrue(remounted)
+        release.signal()
+        let recovered = await eventually {
+            self.composerField(in: host, placeholder: SpawnHandover.composerPlaceholder("Local Bot"))?.stringValue
+                == "A's typed local message"
+        }
+        XCTAssertTrue(recovered, "A's remounted local composer observes its failed send")
+        XCTAssertEqual(core.callCount("messages.send"), 1, "recovery needs an explicit resend")
+        core.setStatus(FakeCore.snapshot(revision: 5, account: another))
+        let backToB = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(backToB)
+        let bRecovered = await eventually {
+            self.composerField(in: host, placeholder: SpawnHandover.composerPlaceholder("Local Bot"))?.stringValue
+                == "B's draft"
+        }
+        XCTAssertTrue(bRecovered, "B's mounted composer retains its own draft")
+    }
+
+    func testRemountedMessageSheetObservesItsLateFailedSend() async {
+        await assertHostedLateFailure(endpoint: "@bot", placeholder: "Message") { model in
+            AnyView(MessageSheet(relay: model.relay).environment(model))
+        }
+    }
+
+    func testRemountedSpawnComposerObservesItsLateFailedSend() async {
+        await assertHostedLateFailure(endpoint: "bot@box",
+                                      placeholder: SpawnHandover.composerPlaceholder("Bot")) { model in
+            AnyView(SpawnComposer(relay: model.relay, name: "Bot", address: "bot@box"))
+        }
+    }
+
+    private func assertHostedLateFailure(endpoint: String, placeholder: String,
+                                         view: (AppModel) -> AnyView) async {
+        let gate = DispatchSemaphore(value: 0)
+        defer { gate.signal() }
+        core.on("messages.send") { _ in
+            gate.wait()
+            throw FakeCore.Failure(kind: "unavailable", message: "Relaycast is unreachable.")
+        }
+        var original = FakeCore.signedIn
+        original["workspace_id"] = "original-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 2, account: original))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let ready = await eventually { model.accountID != nil && model.workspaceID != nil }
+        XCTAssertTrue(ready)
+        let originalPerson = model.accountID
+        model.messageEndpoint = endpoint
+        let token = relay.sendAccountToken
+        let scope = relay.sendAccountScope
+        let send = Task {
+            await relay.sendMessage(to: endpoint, text: "recover after remount",
+                                    expectedAccount: token, draftScope: scope, draftEndpoint: endpoint)
+        }
+        let started = await eventually { self.core.callCount("messages.send") == 1 }
+        XCTAssertTrue(started)
+
+        var another = original
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        another["workspace_id"] = "other-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
+        core.setStatus(FakeCore.snapshot(revision: 4, account: original))
+        let returned = await eventually { model.accountID == originalPerson }
+        XCTAssertTrue(returned)
+
+        let host = NSHostingView(rootView: view(model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 420),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        let mounted = await eventually {
+            self.composerField(in: host, placeholder: placeholder)?.stringValue == ""
+        }
+        XCTAssertTrue(mounted, "A's new view appears before the held failure")
+        let before = relay.interruptedDraftRevision
+        gate.signal()
+        let result = await send.value
+        XCTAssertEqual(result, .accountChanged)
+        XCTAssertGreaterThan(relay.interruptedDraftRevision, before)
+        let recovered = await eventually {
+            self.composerField(in: host, placeholder: placeholder)?.stringValue == "recover after remount"
+        }
+        XCTAssertTrue(recovered, "the mounted composer observes the late failed draft")
+        XCTAssertEqual(core.callCount("messages.send"), 1, "recovery does not resend")
+    }
+
+    private func assertHostedComposerDraft(endpoint: String, placeholder: String,
+                                           view: (AppModel) -> AnyView) async {
+        var original = FakeCore.signedIn
+        original["workspace_id"] = "original-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 2, account: original))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let signedIn = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(signedIn)
+        let originalPerson = model.accountID
+        model.messageEndpoint = endpoint
+        relay.saveInterruptedDraft("A's visible draft", account: relay.sendAccountScope, endpoint: endpoint)
+        let host = NSHostingView(rootView: view(model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 420),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        let appeared = await eventually {
+            self.composerField(in: host, placeholder: placeholder)?.stringValue == "A's visible draft"
+        }
+        XCTAssertTrue(appeared, "the hosted view's onAppear recovers A's draft")
+
+        var another = original
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        another["workspace_id"] = "other-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
+        let cleared = await eventually {
+            self.composerField(in: host, placeholder: placeholder)?.stringValue == ""
+        }
+        XCTAssertTrue(cleared, "the hosted view's account onChange removes A's text from B")
+        relay.saveInterruptedDraft("B's visible draft", account: relay.sendAccountScope, endpoint: endpoint)
+        let bRecovered = await eventually {
+            self.composerField(in: host, placeholder: placeholder)?.stringValue == "B's visible draft"
+        }
+        XCTAssertTrue(bRecovered, "the saved-draft revision reaches the mounted view")
+
+        core.setStatus(FakeCore.snapshot(revision: 4, account: original))
+        let returned = await eventually { model.accountID == originalPerson }
+        XCTAssertTrue(returned)
+        let aRecovered = await eventually {
+            self.composerField(in: host, placeholder: placeholder)?.stringValue == "A's visible draft"
+        }
+        XCTAssertTrue(aRecovered, "returning to A restores A's draft in the hosted view")
+    }
+
+    private func composerField(in view: NSView, placeholder: String) -> NSTextField? {
+        if let field = view as? NSTextField, field.placeholderString == placeholder { return field }
+        return view.subviews.lazy.compactMap { self.composerField(in: $0, placeholder: placeholder) }.first
+    }
+
+    private func clickHostedSend(in window: NSWindow, host: NSView, placeholder: String) -> Bool {
+        guard let field = composerField(in: host, placeholder: placeholder) else { return false }
+        // The Send control follows the field in the compact composer shell.
+        let location = field.convert(NSPoint(x: field.bounds.maxX + 35, y: field.bounds.midY), to: nil)
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                                                timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: window.windowNumber, context: nil,
+                                                eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0) else {
+                return false
+            }
+            window.sendEvent(event)
+        }
+        return true
     }
 
     func testCarriesAnOptOutOverOnceAndForgetsTheOldKeys() async {
@@ -4637,21 +5291,186 @@ final class AppModelTests: XCTestCase {
         let relay = model.relay
         let session = try XCTUnwrap(relay.sessions.first)
         let account = relay.sendAccountToken
+        let scope = relay.sendAccountScope
+        let draftEndpoint = "local-session:\(session.id)"
         let send = Task {
-            await relay.sendChatMessage(toLocalSession: session.id, text: "old draft", account: account) { _ in
+            await relay.sendChatMessage(toLocalSession: session.id, text: "old draft", account: account,
+                                        draftScope: scope, draftEndpoint: draftEndpoint) { _ in
                 XCTFail("The old registration must not deliver a receipt.")
             }
         }
         let held = await eventually { self.core.callCount("agents.register") == 1 }
         XCTAssertTrue(held)
 
-        relay.accountChanged()
+        var another = FakeCore.signedIn
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        another["workspace_id"] = "other-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
         release.signal()
         let result = await send.value
         XCTAssertEqual(result, .accountChanged)
         XCTAssertNil(relay.sessions.first { $0.id == session.id }?.registration)
         XCTAssertFalse(relay.busyTargets.contains(session.id))
         XCTAssertEqual(core.callCount("messages.send"), 0)
+        XCTAssertNil(relay.takeInterruptedDraft(at: draftEndpoint), "B cannot see A's first-send draft")
+        core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
+        let returned = await eventually { relay.sendAccountScope == scope }
+        XCTAssertTrue(returned)
+        let recovered = relay.takeInterruptedDraft(at: draftEndpoint)
+        XCTAssertEqual(recovered?.text, "old draft")
+        XCTAssertFalse(recovered?.sendUnconfirmed == true, "registration was never accepted as a send")
+        XCTAssertEqual(recovered?.failure, "Account changed before sending")
+    }
+
+    func testLocalChatFailedSendRecoversAfterARemountWithoutChangingBDraft() async throws {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        var original = FakeCore.signedIn
+        original["workspace_id"] = "workspace-a"
+        core.setStatus(FakeCore.snapshot(revision: 2, account: original))
+        core.on("sessions.list") { _ in
+            ["sessions": [["target": ["kind": "codex", "id": "chat_target"], "title": "Chat target",
+                           "live": true, "suggested_name": "local-chat",
+                           "registration": ["name": "actual", "address": "actual@mac", "added_by_session": false]]]]
+        }
+        core.on("messages.send") { params in
+            XCTAssertEqual(params["address"] as? String, "actual@mac")
+            release.wait()
+            throw FakeCore.Failure(kind: "unavailable", message: "Relaycast is unreachable.")
+        }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let listed = await eventually { !relay.sessions.isEmpty && relay.sendAccountScope != nil }
+        XCTAssertTrue(listed)
+        let session = try XCTUnwrap(relay.sessions.first)
+        let key = "local-session:\(session.id)"
+        let aScope = relay.sendAccountScope
+        let aToken = relay.sendAccountToken
+        let send = Task {
+            await relay.sendChatMessage(toLocalSession: session.id, text: "A's local draft",
+                                        account: aToken, draftScope: aScope, draftEndpoint: key) { _ in
+                XCTFail("A's failed send must not produce a delivery receipt")
+            }
+        }
+        let held = await eventually { self.core.callCount("messages.send") == 1 }
+        XCTAssertTrue(held)
+
+        var another = original
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        another["workspace_id"] = "workspace-b"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
+        relay.saveInterruptedDraft("B's newer text", account: relay.sendAccountScope, endpoint: key)
+        core.setStatus(FakeCore.snapshot(revision: 4, account: original))
+        let returned = await eventually { relay.sendAccountScope == aScope }
+        XCTAssertTrue(returned)
+        var remounted = ComposerDraftFlow()
+        remounted.appear(at: key, relay: relay)
+        XCTAssertEqual(remounted.text, "", "A remounted before its send finished")
+
+        release.signal()
+        let result = await send.value
+        XCTAssertEqual(result, .accountChanged)
+        remounted.recover(at: key, relay: relay)
+        XCTAssertEqual(remounted.text, "A's local draft")
+        XCTAssertEqual(remounted.error,
+                       "The earlier send was not confirmed (Relaycast is unreachable). Check the conversation before resending.")
+        XCTAssertEqual(core.callCount("messages.send"), 1, "recovery does not resend")
+        core.setStatus(FakeCore.snapshot(revision: 5, account: another))
+        let backToB = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(backToB)
+        remounted.accountChanged(at: key, relay: relay)
+        XCTAssertEqual(remounted.text, "B's newer text")
+    }
+
+    func testLocalChatOldSuccessCannotPublishReceiptToNewAccount() async throws {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        var original = FakeCore.signedIn
+        original["workspace_id"] = "workspace-a"
+        core.setStatus(FakeCore.snapshot(revision: 2, account: original))
+        core.on("sessions.list") { _ in
+            ["sessions": [["target": ["kind": "codex", "id": "chat_target"], "title": "Chat target",
+                           "live": true, "suggested_name": "local-chat",
+                           "registration": ["name": "actual", "address": "actual@mac", "added_by_session": false]]]]
+        }
+        core.on("messages.send") { params in
+            release.wait()
+            return ["message_id": "old-message", "conversation_id": "old-conversation",
+                    "to": params["to"] ?? NSNull(), "recipient": Self.recipient("live", message: "queued")]
+        }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let ready = await eventually { relay.sendAccountScope != nil && !relay.sessions.isEmpty }
+        XCTAssertTrue(ready)
+        let session = try XCTUnwrap(relay.sessions.first)
+        let token = relay.sendAccountToken
+        let scope = relay.sendAccountScope
+        var receipt: MessageState?
+        let send = Task {
+            await relay.sendChatMessage(toLocalSession: session.id, text: "old message", account: token,
+                                        draftScope: scope, draftEndpoint: "local-session:\(session.id)") {
+                receipt = $0
+            }
+        }
+        let held = await eventually { self.core.callCount("messages.send") == 1 }
+        XCTAssertTrue(held)
+        var another = original
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        another["workspace_id"] = "workspace-b"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
+        release.signal()
+        let result = await send.value
+        XCTAssertEqual(result, .accountChanged)
+        XCTAssertNil(receipt, "A's late delivery result cannot enter B's local composer")
+        XCTAssertEqual(core.callCount("messages.send"), 1)
+        core.setStatus(FakeCore.snapshot(revision: 4, account: original))
+        let returned = await eventually { relay.sendAccountScope == scope }
+        XCTAssertTrue(returned)
+        XCTAssertNil(relay.takeInterruptedDraft(at: "local-session:\(session.id)"),
+                     "a successful old send creates no retryable draft")
+    }
+
+    func testDirectChatCapturedAccountCannotStartAfterSwitch() async {
+        var original = FakeCore.signedIn
+        original["workspace_id"] = "workspace-a"
+        core.setStatus(FakeCore.snapshot(revision: 2, account: original))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+        let ready = await eventually { relay.sendAccountScope != nil }
+        XCTAssertTrue(ready)
+        let token = relay.sendAccountToken
+        let scope = relay.sendAccountScope
+        var another = original
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        another["workspace_id"] = "workspace-b"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
+
+        let result = await relay.sendMessage(to: "bot@box", text: "A's direct draft",
+                                             expectedAccount: token, draftScope: scope,
+                                             draftEndpoint: "bot@box")
+        XCTAssertEqual(result, .accountChanged)
+        XCTAssertEqual(core.callCount("messages.send"), 0, "an A task cannot send as B")
+        XCTAssertNil(relay.takeInterruptedDraft(at: "bot@box"))
+        core.setStatus(FakeCore.snapshot(revision: 4, account: original))
+        let returned = await eventually { relay.sendAccountScope == scope }
+        XCTAssertTrue(returned)
+        let recovered = relay.takeInterruptedDraft(at: "bot@box")
+        XCTAssertEqual(recovered?.text, "A's direct draft")
+        XCTAssertFalse(recovered?.sendUnconfirmed == true, "the direct send never reached core")
     }
 
     func testSwitchingAManagedPickerSessionRegistersItsExactTarget() async {
