@@ -416,13 +416,15 @@ final class OutgoingReceiptClientTests: XCTestCase {
         XCTAssertEqual(label, "Accepted")
         let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
         // A later answer with a different single row, even one with a
-        // proven consume, does not replace the row read first.
+        // proven consume, does not replace the row read first: the pinned
+        // row is gone from that answer, so the receipt is withdrawn to the
+        // send state, and the other row is never used.
         let other = consumeAnswer(delivery: "d_two")
         net.deliveries = { _ in (200, ["ok": true, "data": other]) }
         let settled = await client.refreshDelivery(for: agent)
         XCTAssertFalse(settled)
         XCTAssertEqual(lookups.count, 2)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
         // The same row with a proven consume does.
         let same = consumeAnswer(delivery: "d_one")
         net.deliveries = { _ in (200, ["ok": true, "data": same]) }
@@ -700,17 +702,24 @@ final class OutgoingReceiptClientTests: XCTestCase {
         XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
     }
 
-    // MARK: Overlapping lookups
+    // MARK: Overlapping and fresh lookups
+
+    private func ok(_ data: [String: Any]) -> (Int, Any)? { (200, ["ok": true, "data": data]) }
+
+    /// The person's row to an agent, opened with `first` as its answer.
+    private func openAgentRow(first: [String: Any]) async throws -> RelayAgent {
+        net.peerType = "agent"
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        let answer = ok(first)
+        net.deliveries = { _ in answer }
+        await signIn()
+        return try await openConversation()
+    }
 
     /// Two lookups for the same row in flight; the newer is answered first,
     /// then the older one. Returns the label after each.
-    private func overlapping(newer: [String: Any], older: [String: Any]) async throws -> (String, String) {
-        net.peerType = "agent"
-        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
-        let queued = rows([("d_mine", false)], message: "m_mine")
-        net.deliveries = { _ in (200, ["ok": true, "data": queued]) }
-        await signIn()
-        let agent = try await openConversation()
+    private func overlapping(newer: (Int, Any)?, older: (Int, Any)?) async throws -> (String, String) {
+        let agent = try await openAgentRow(first: rows([("d_mine", false)], message: "m_mine"))
         XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
         net.holdDeliveries = true
         let first = Task { await client.refreshDelivery(for: agent) }
@@ -718,27 +727,76 @@ final class OutgoingReceiptClientTests: XCTestCase {
         let second = Task { await client.refreshDelivery(for: agent) }
         await waitUntil { self.net.heldCount == 2 }
         XCTAssertEqual(net.heldCount, 2)
-        net.deliveries = { _ in (200, ["ok": true, "data": newer]) }
+        net.deliveries = { _ in newer }
         net.releaseNewest()
         _ = await second.value
         let afterNewer = client.deliveryLabel(to: agent)
-        net.deliveries = { _ in (200, ["ok": true, "data": older]) }
+        net.deliveries = { _ in older }
         net.releaseOldest()
         _ = await first.value
         return (afterNewer, client.deliveryLabel(to: agent))
     }
 
-    func testAStaleAcceptedAnswerDoesNotUndoRead() async throws {
-        let (afterNewer, afterOlder) = try await overlapping(newer: consumeAnswer(delivery: "d_mine"),
-                                                             older: acceptedRow(message: "m_mine", delivery: "d_mine"))
+    func testAnOlderAcceptedAnswerArrivingLastDoesNotUndoRead() async throws {
+        let (afterNewer, afterOlder) = try await overlapping(newer: ok(consumeAnswer(delivery: "d_mine")),
+                                                             older: ok(acceptedRow(message: "m_mine", delivery: "d_mine")))
         XCTAssertEqual(afterNewer, "Read")
         XCTAssertEqual(afterOlder, "Read")
     }
 
-    func testAStalePendingAnswerDoesNotUndoAccepted() async throws {
-        let (afterNewer, afterOlder) = try await overlapping(newer: acceptedRow(message: "m_mine", delivery: "d_mine"),
-                                                             older: rows([("d_mine", false)], message: "m_mine"))
+    func testAnOlderReadAnswerArrivingLastDoesNotReplaceAccepted() async throws {
+        let (afterNewer, afterOlder) = try await overlapping(newer: ok(acceptedRow(message: "m_mine", delivery: "d_mine")),
+                                                             older: ok(consumeAnswer(delivery: "d_mine")))
         XCTAssertEqual(afterNewer, "Accepted")
         XCTAssertEqual(afterOlder, "Accepted")
+    }
+
+    func testAnOlderAcceptedAnswerArrivingLastDoesNotReplaceNotAccepted() async throws {
+        let (afterNewer, afterOlder) = try await overlapping(newer: ok(rows([("d_mine", false)], message: "m_mine")),
+                                                             older: ok(acceptedRow(message: "m_mine", delivery: "d_mine")))
+        XCTAssertEqual(afterNewer, "Sent")
+        XCTAssertEqual(afterOlder, "Sent")
+    }
+
+    func testAFailedLookupAfterReadLeavesRead() async throws {
+        let (afterNewer, afterOlder) = try await overlapping(newer: ok(consumeAnswer(delivery: "d_mine")),
+                                                             older: (503, ["error": ["code": "unavailable"]]))
+        XCTAssertEqual(afterNewer, "Read")
+        XCTAssertEqual(afterOlder, "Read")
+    }
+
+    func testAFreshAnswerWithoutAcceptedAtWithdrawsAccepted() async throws {
+        let agent = try await openAgentRow(first: acceptedRow(message: "m_mine", delivery: "d_mine"))
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        let queued = ok(rows([("d_mine", false)], message: "m_mine"))
+        net.deliveries = { _ in queued }
+        _ = await client.refreshDelivery(for: agent)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+    }
+
+    func testAFreshAnswerWithRedactedConsumeIsAcceptedNotRead() async throws {
+        let agent = try await openAgentRow(first: acceptedRow(message: "m_mine", delivery: "d_mine"))
+        var redacted = consumeAnswer(delivery: "d_mine")
+        var entries = redacted["deliveries"] as! [[String: Any]]
+        entries[0]["explicit_consume"] = NSNull()
+        redacted["deliveries"] = entries
+        let answer = ok(redacted)
+        net.deliveries = { _ in answer }
+        _ = await client.refreshDelivery(for: agent)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+    }
+
+    func testAFreshAnswerWithoutThePinnedRowShowsTheSendStateAndKeepsThePin() async throws {
+        let agent = try await openAgentRow(first: acceptedRow(message: "m_mine", delivery: "d_mine"))
+        let other = ok(acceptedRow(message: "m_mine", delivery: "d_other"))
+        net.deliveries = { _ in other }
+        _ = await client.refreshDelivery(for: agent)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        _ = await client.refreshDelivery(for: agent)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent", "the other row never takes over")
+        let back = ok(acceptedRow(message: "m_mine", delivery: "d_mine"))
+        net.deliveries = { _ in back }
+        _ = await client.refreshDelivery(for: agent)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
     }
 }

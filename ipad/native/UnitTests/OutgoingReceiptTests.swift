@@ -441,25 +441,43 @@ final class OutgoingReceiptTests: XCTestCase {
         XCTAssertNil(binding(selected: channel.id, agent: channel), "a channel has no single recipient")
     }
 
-    // MARK: Proven states do not go back
+    // MARK: A fresh answer replaces the stored receipt
 
-    func testAProvenStateIsNeverLowered() throws {
+    func testAFreshAnswerReplacesTheStoredReceiptDownwardToo() throws {
+        let bound = try XCTUnwrap(binding())
         let proven = try XCTUnwrap(ExplicitConsume(
             settlement: try XCTUnwrap(RecordedDeliveryEvidence(evidence("native_accepted"))),
             consume: try XCTUnwrap(RecordedDeliveryEvidence(evidence("explicit_consume"))),
             messageID: "m_unit_1", recipientAgentID: "a_unit_A", deliveryID: "d_unit"))
         let read = OutgoingReceipt(settlement: .accepted(at: atDate), explicitConsume: proven, deliveryID: "d_unit")
         let accepted = OutgoingReceipt(settlement: .accepted(at: atDate), deliveryID: "d_unit")
-        let pending = OutgoingReceipt(settlement: .pending, deliveryID: "d_unit")
-        let failed = OutgoingReceipt(settlement: .failed, deliveryID: "d_unit")
-        XCTAssertEqual(OutgoingReceipt.keepingProven(read, answer: accepted), read)
-        XCTAssertEqual(OutgoingReceipt.keepingProven(read, answer: pending), read)
-        XCTAssertEqual(OutgoingReceipt.keepingProven(accepted, answer: pending), accepted)
-        XCTAssertEqual(OutgoingReceipt.keepingProven(accepted, answer: failed), accepted)
-        XCTAssertEqual(OutgoingReceipt.keepingProven(accepted, answer: .unknown), accepted)
-        XCTAssertEqual(OutgoingReceipt.keepingProven(accepted, answer: read), read, "more proof replaces less")
-        XCTAssertEqual(OutgoingReceipt.keepingProven(pending, answer: accepted), accepted)
-        XCTAssertEqual(OutgoingReceipt.keepingProven(nil, answer: pending), pending)
+
+        // Consume evidence gone (or redacted to null): Accepted, not Read.
+        var redacted = rowWith(id: "d_unit")
+        redacted["explicit_consume"] = NSNull()
+        let afterRedaction = try XCTUnwrap(OutgoingReceipt.applying(answer([redacted]), for: bound, kept: read))
+        XCTAssertEqual(afterRedaction.label(sendState: "Sent"), "Accepted")
+        // accepted_at gone: the send state.
+        let afterRemoval = try XCTUnwrap(OutgoingReceipt.applying(answer([rowWith(id: "d_unit", accepted: false)]), for: bound, kept: accepted))
+        XCTAssertEqual(afterRemoval.settlement, .pending)
+        XCTAssertEqual(afterRemoval.label(sendState: "Sent"), "Sent")
+        // The pinned row gone, or another single row in its place: unknown,
+        // the pin kept so the other row never takes over.
+        for rows in [[], [rowWith(id: "d_other")], [rowWith(id: "d_unit"), rowWith(id: "d_unit")]] {
+            let withdrawn = try XCTUnwrap(OutgoingReceipt.applying(answer(rows), for: bound, kept: accepted))
+            XCTAssertEqual(withdrawn.settlement, .unknown)
+            XCTAssertEqual(withdrawn.deliveryID, "d_unit")
+            XCTAssertEqual(withdrawn.label(sendState: "Sent"), "Sent")
+            XCTAssertEqual(OutgoingReceipt.applying(answer([rowWith(id: "d_other")]), for: bound, kept: withdrawn)?.settlement,
+                           .unknown, "still pinned")
+        }
+        // Not an answer for this message: nothing changes.
+        XCTAssertEqual(OutgoingReceipt.applying(answer([rowWith(id: "d_unit", accepted: false)], message: "m_unit_2"),
+                                                for: bound, kept: read), read)
+        XCTAssertEqual(OutgoingReceipt.applying("unavailable", for: bound, kept: read), read)
+        XCTAssertEqual(OutgoingReceipt.applying(["message_id": "m_unit_1"], for: bound, kept: read), read)
+        // Nothing stored and nothing usable: nothing to store.
+        XCTAssertNil(OutgoingReceipt.applying(answer([]), for: bound, kept: nil))
     }
 
     // MARK: Hints
