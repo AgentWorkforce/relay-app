@@ -410,6 +410,12 @@ impl<'a> Scheduler<'a> {
         let waited = Some(paced.saturating_duration_since(debounced.max(self.context.last.ended)));
         let started = Instant::now();
         let stop = self.context.cancelled.clone();
+        let hot_ranges = delivery::live_lane::begin_hint(
+            &self.context.directory.join("history.db"),
+            &self.context.store,
+            collector::DESTINATION,
+            collector::INSTANCE,
+        );
         let outcome = self
             .roots
             .extra_claude_roots(&self.context.store)
@@ -433,6 +439,11 @@ impl<'a> Scheduler<'a> {
                     )
                 }
             });
+        delivery::live_lane::complete_hint(
+            &self.context.directory.join("history.db"),
+            &self.context.store,
+            hot_ranges,
+        );
         let completed = Swept {
             ended: Instant::now(),
             took: started.elapsed(),
