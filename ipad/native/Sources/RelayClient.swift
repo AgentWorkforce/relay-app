@@ -530,6 +530,9 @@ private enum SecureStore {
     /// direct conversation, under the binding that asked for them. A failed,
     /// unavailable or unmatched lookup stores nothing.
     @Published private(set) var outgoingReceipts: [OutgoingReceiptBinding: OutgoingReceipt] = [:]
+    /// How many receipt lookups were issued for each binding: only the newest
+    /// one's answer is applied.
+    private var receiptLookupsIssued: [OutgoingReceiptBinding: Int] = [:]
     /// What each direct message sent through this app recorded, by message ID.
     private var outgoingSends: [String: OutgoingSendRecord] = [:]
     @Published var attachedID: String?
@@ -2408,6 +2411,8 @@ private enum SecureStore {
             return signedInAuthor == nil || agent.source == .channel
         }
         if outgoingReceipts[binding]?.settled(recipientIsAgent: binding.recipientIsAgent) == true { return true }
+        let issued = (receiptLookupsIssued[binding] ?? 0) + 1
+        receiptLookupsIssued[binding] = issued
         let result: Any
         do {
             let id = binding.message.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? binding.message
@@ -2420,9 +2425,12 @@ private enum SecureStore {
         // with another one says nothing.
         let receipt = OutgoingReceipt.decode(deliveries: result, for: binding,
                                              pinnedDelivery: outgoingReceipts[binding]?.deliveryID)
-        guard receipt.settlement != .unknown else { return false }
-        outgoingReceipts[binding] = receipt
-        return receipt.settled(recipientIsAgent: binding.recipientIsAgent)
+        // An answer to an older lookup that finishes after a newer one was
+        // issued is dropped, and an applied answer never lowers what is proven.
+        guard receipt.settlement != .unknown, receiptLookupsIssued[binding] == issued else { return false }
+        let kept = OutgoingReceipt.keepingProven(outgoingReceipts[binding], answer: receipt)
+        outgoingReceipts[binding] = kept
+        return kept.settled(recipientIsAgent: binding.recipientIsAgent)
     }
     /// Only server metadata can describe a handoff; viewing has no side effect.
     func handoffNotice(for agent: RelayAgent) -> MobileHandoffNotice? {
