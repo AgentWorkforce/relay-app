@@ -269,10 +269,16 @@ fn a_repaid_background_deadline_wins_over_a_current_hint() {
                 full: false, fs_event: true, priority: vec![fresh.clone()],
                 paths: paths.iter().cloned().chain([fresh]).collect() });
             assert!(scheduler.current_path().is_some());
-            scheduler.hot_ready(scheduler.background_due());
+            let repaid = scheduler.background_due();
+            scheduler.hot_ready(repaid);
+            assert!(scheduler.background_due() < repaid,
+                "a due ordinary turn establishes new cost instead of retaining borrowed archive debt");
+            assert_eq!(scheduler.owed.as_ref().unwrap().paths.len(), 2,
+                "an ordinary turn also yields after one acquisition");
+            for _ in 0..2 { scheduler.hot_ready(scheduler.background_due()); }
             for id in ["first", "second"] {
                 assert_eq!(crate::history::probe::live::tests::events(scheduler.context.store.db_path(), id), 2,
-                    "due background paths must run instead of another borrowed single-path turn");
+                    "due ordinary turns must finish their retained archive paths");
             }
             assert_eq!(state(&scheduler.context.store).0, "full");
             assert!(scheduler.owed.is_none());
