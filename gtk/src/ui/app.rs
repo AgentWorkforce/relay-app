@@ -24,9 +24,8 @@ use crate::models::{
 };
 use crate::prefs::Preferences;
 use crate::service::UserService;
-use agent_relay_desktop_core::contract::account::SignInProvider;
-use agent_relay_desktop_core::history::session_model::SHARING_DISCLOSURE;
 use agent_relay_desktop_core::install::InstallKind;
+use agent_relay_desktop_core::contract::account::SignInProvider;
 use agent_relay_node::relay::contract::account::SignInLink;
 use agent_relay_node::relay::contract::connection::CoreNotification;
 use agent_relay_node::relay::contract::{method, Method, NoParams};
@@ -795,11 +794,6 @@ impl App {
             (account, error, state.starting_sign_in)
         });
         let panel = vbox(28, &[]);
-        let sharing = vbox(8, &[]);
-        for detail in SHARING_DISCLOSURE {
-            sharing.append(&text(detail, &[]).wrapped());
-        }
-        panel.append(&sharing);
         panel.append(&self.sign_in_choices(starting));
         let works = vbox(0, &["signin-works-with"]);
         super::zoom::margins(&works, 12, 0, 0, 0);
