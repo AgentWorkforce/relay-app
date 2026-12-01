@@ -52,6 +52,10 @@ struct SpawnComposer: View {
         .onChange(of: accountScope) { _, _ in
             draft.accountChanged(at: draftEndpoint, relay: relay)
         }
+        .onChange(of: draftEndpoint) { _, endpoint in
+            localReceipt = nil
+            draft.recover(at: endpoint, relay: relay)
+        }
         .onChange(of: relay.interruptedDraftRevision) { _, _ in
             draft.recover(at: draftEndpoint, relay: relay)
         }
@@ -91,17 +95,20 @@ struct SpawnComposer: View {
         localReceipt = nil
         Task {
             let result: RelayModel.SendMessageResult
-            if relay.sendAccountToken != attempt.account {
-                result = .accountChanged
-            } else if let localSessionID {
+            if let localSessionID {
                 result = await relay.sendChatMessage(toLocalSession: localSessionID,
-                                                     text: attempt.body, account: attempt.account) { state in
+                                                     text: attempt.body, account: attempt.account,
+                                                     draftScope: attempt.scope,
+                                                     draftEndpoint: attempt.endpoint) { state in
                     if relay.sendAccountToken == attempt.account && draft.text.isEmpty {
                         localReceipt = state
                     }
                 }
             } else if let address {
-                result = await relay.sendMessage(to: address, text: attempt.body)
+                result = await relay.sendMessage(to: address, text: attempt.body,
+                                                 expectedAccount: attempt.account,
+                                                 draftScope: attempt.scope,
+                                                 draftEndpoint: attempt.endpoint)
             } else {
                 result = .failed("This session has no relay address.")
             }

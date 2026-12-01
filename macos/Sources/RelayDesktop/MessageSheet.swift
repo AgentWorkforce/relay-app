@@ -145,7 +145,10 @@ struct MessageSheet: View {
         let target = model.messageEndpoint
         guard let attempt = draft.begin(to: target, relay: relay) else { return }
         Task {
-            let result = await relay.sendMessage(to: target, text: attempt.body)
+            let result = await relay.sendMessage(to: target, text: attempt.body,
+                                                 expectedAccount: attempt.account,
+                                                 draftScope: attempt.scope,
+                                                 draftEndpoint: attempt.endpoint)
             draft.complete(result, attempt: attempt, at: endpoint, relay: relay)
         }
     }
