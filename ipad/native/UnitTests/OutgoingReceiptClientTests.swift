@@ -338,6 +338,16 @@ final class OutgoingReceiptClientTests: XCTestCase {
 
     // MARK: Which row
 
+    func testARowWithoutAnIDStaysSent() async throws {
+        var answer = rows([("d_one", true)], message: "m_mine")
+        var entries = answer["deliveries"] as! [[String: Any]]
+        entries[0]["id"] = nil
+        answer["deliveries"] = entries
+        let label = try await historyLabel(answer)
+        XCTAssertEqual(label, "Sent")
+        XCTAssertTrue(client.outgoingReceipts.isEmpty)
+    }
+
     private func rows(_ rows: [(id: String, accepted: Bool)], message: String) -> [String: Any] {
         ["message_id": message, "deliveries": rows.map { row -> [String: Any] in
             var entry: [String: Any] = ["id": row.id, "agent_id": ReceiptNetwork.peerID, "agent_name": ReceiptNetwork.peer,

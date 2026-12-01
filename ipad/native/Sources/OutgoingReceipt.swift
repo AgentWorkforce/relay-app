@@ -91,9 +91,12 @@ struct OutgoingReceipt: Equatable, Sendable {
         let candidates = (binding.delivery ?? pinnedDelivery).map { named in
             mine.filter { ($0["id"] as? String) == named }
         } ?? mine
-        guard candidates.count == 1, let row = candidates.first else { return .unknown }
+        // A row without its own non-empty `id` cannot be pinned, so it is not
+        // an authoritative row: it says nothing.
+        guard candidates.count == 1, let row = candidates.first,
+              let deliveryID = row["id"] as? String, !deliveryID.isEmpty else { return .unknown }
         var receipt = OutgoingReceipt()
-        receipt.deliveryID = row["id"] as? String
+        receipt.deliveryID = deliveryID
         receipt.legacyCursorAt = date(row["read_at"])
         switch row["state"] as? String {
         case "delivered", "consumed", "replied":

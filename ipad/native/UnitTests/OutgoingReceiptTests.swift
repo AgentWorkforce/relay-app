@@ -172,7 +172,7 @@ final class OutgoingReceiptTests: XCTestCase {
         }
         var noDeliveryID = consumed()
         noDeliveryID["id"] = nil
-        XCTAssertEqual(try label(noDeliveryID), "Accepted", "the row has no delivery id to match")
+        XCTAssertEqual(try label(noDeliveryID), "Sent", "a row with no id is not authoritative")
     }
 
     func testWrongKindIsNotRead() throws {
@@ -350,6 +350,26 @@ final class OutgoingReceiptTests: XCTestCase {
     }
 
     // MARK: Which row
+
+    func testARowWithoutItsOwnIDSaysNothing() throws {
+        let bound = try XCTUnwrap(binding())
+        var noID = rowWith(id: "d_unit")
+        noID["id"] = nil
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([noID]), for: bound), .unknown, "accepted_at but no id")
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([noID]), for: bound).label(sendState: "Sent"), "Sent")
+        var emptyID = rowWith(id: "")
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([emptyID]), for: bound), .unknown, "an empty id")
+        emptyID["id"] = 7
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([emptyID]), for: bound), .unknown, "a non-text id")
+        // Consume evidence naming an empty delivery, on a row with an empty id.
+        var consumed = rowWith(id: "")
+        consumed["settlement"] = evidence("native_accepted", ["delivery_id": ""])
+        consumed["explicit_consume"] = evidence("explicit_consume", ["delivery_id": ""])
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([consumed]), for: bound).label(sendState: "Sent"), "Sent")
+        // A row with an id, pinned, is unaffected.
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([rowWith(id: "d_one")]), for: bound, pinnedDelivery: "d_one")
+                       .settlement, .accepted(at: atDate))
+    }
 
     private func rowWith(id: String, agentID: String = "a_unit_A", accepted: Bool = true) -> [String: Any] {
         var chosen = row(id: agentID, name: agentID == "a_unit_A" ? "unit-recipient" : "unit-other",
