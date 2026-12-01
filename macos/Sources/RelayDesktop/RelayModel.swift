@@ -1157,6 +1157,10 @@ final class RelayModel {
     }
 
     @ObservationIgnored private var interruptedDrafts: [DraftKey: [InterruptedDraft]] = [:]
+    @ObservationIgnored private var interruptedDraftOrder: [DraftKey] = []
+    /// A composer remounted before an old send fails can recover when its
+    /// account's draft arrives, without polling or exposing another account.
+    private(set) var interruptedDraftRevision = 0
 
     var sendAccountToken: UUID { account }
 
@@ -1173,23 +1177,32 @@ final class RelayModel {
             if sendUnconfirmed && !drafts[index].sendUnconfirmed {
                 drafts[index] = InterruptedDraft(text: text, sendUnconfirmed: true, failure: failure)
                 interruptedDrafts[key] = drafts
+                interruptedDraftRevision &+= 1
             }
             return
         }
-        if interruptedDrafts[key] == nil && interruptedDrafts.count >= 8 {
-            interruptedDrafts.removeValue(forKey: interruptedDrafts.keys.first!)
+        if interruptedDrafts[key] == nil {
+            if interruptedDraftOrder.count >= 8 {
+                interruptedDrafts.removeValue(forKey: interruptedDraftOrder.removeFirst())
+            }
+            interruptedDraftOrder.append(key)
         }
         interruptedDrafts[key, default: []].append(InterruptedDraft(text: text, sendUnconfirmed: sendUnconfirmed,
                                                                     failure: failure))
         if interruptedDrafts[key]!.count > 3 { interruptedDrafts[key]!.removeFirst() }
+        interruptedDraftRevision &+= 1
     }
 
     func takeInterruptedDraft(at raw: String) -> InterruptedDraft? {
         guard let account = sendAccountScope else { return nil }
         let key = DraftKey(account: account, endpoint: Self.endpoint(raw))
         guard var drafts = interruptedDrafts[key], !drafts.isEmpty else { return nil }
-        let draft = drafts.removeFirst()
-        if drafts.isEmpty { interruptedDrafts.removeValue(forKey: key) }
+        let preferred = drafts.firstIndex(where: \.sendUnconfirmed) ?? 0
+        let draft = drafts.remove(at: preferred)
+        if drafts.isEmpty {
+            interruptedDrafts.removeValue(forKey: key)
+            interruptedDraftOrder.removeAll { $0 == key }
+        }
         else { interruptedDrafts[key] = drafts }
         return draft
     }

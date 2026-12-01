@@ -23,6 +23,9 @@ struct MessageSheet: View {
 
     private var endpoint: String { RelayModel.endpoint(model.messageEndpoint) }
     private var accountScope: RelayModel.SendAccountScope? { relay.sendAccountScope }
+    private var draftText: Binding<String> {
+        Binding(get: { draft.text }, set: { draft.edit($0, at: endpoint, relay: relay) })
+    }
 
     private var canSend: Bool {
         !endpoint.isEmpty && draft.canSend
@@ -56,7 +59,7 @@ struct MessageSheet: View {
                 .help("Refresh this conversation")
                 .disabled(relay.isLoadingConversation || endpoint.isEmpty)
             }
-            TextField("Message", text: $draft.text, axis: .vertical)
+            TextField("Message", text: draftText, axis: .vertical)
                 .textFieldStyle(.roundedBorder).lineLimit(3...8)
             statusLine
             HStack {
@@ -89,21 +92,26 @@ struct MessageSheet: View {
         .zoomFrame(width: 560)
         .zoomFrame(minHeight: 300)
         .onChange(of: endpoint) { _, endpoint in
-            draft.error = nil
             relay.composerShows(endpoint)
             draft.recover(at: endpoint, relay: relay)
         }
-        .onChange(of: accountScope) { old, _ in
-            draft.accountChanged(from: old, endpoint: endpoint, relay: relay)
+        .onChange(of: accountScope) { _, _ in
+            draft.accountChanged(at: endpoint, relay: relay)
+        }
+        .onChange(of: relay.interruptedDraftRevision) { _, _ in
+            draft.recover(at: endpoint, relay: relay)
         }
         // A new message gives the last send's note way to the recipient's
         // state, so a warning about it is never hidden behind it.
         .onChange(of: draft.text) { if !$1.isEmpty { relay.forgetLastSend() } }
         .onAppear {
             relay.openComposer(endpoint)
-            draft.recover(at: endpoint, relay: relay)
+            draft.appear(at: endpoint, relay: relay)
         }
-        .onDisappear { relay.closeComposer() }
+        .onDisappear {
+            draft.disappear(at: endpoint, relay: relay)
+            relay.closeComposer()
+        }
     }
 
     /// Before a send: whether the recipient runs. After one: what it met,
@@ -138,7 +146,7 @@ struct MessageSheet: View {
         guard let attempt = draft.begin(to: target, relay: relay) else { return }
         Task {
             let result = await relay.sendMessage(to: target, text: attempt.body)
-            draft.complete(result, attempt: attempt, relay: relay)
+            draft.complete(result, attempt: attempt, at: endpoint, relay: relay)
         }
     }
 

@@ -1,8 +1,8 @@
 import Foundation
 
-/// The two macOS message composers use the same account-bound draft rules.
-/// A failed reply from an old account is recovered only when that account
-/// returns; it never writes into the account currently on screen.
+/// Shared by the message sheet and the transcript composer. The owner of
+/// visible text is recorded when it is entered or recovered, so a late send
+/// completion cannot save A's recovered text as B's draft.
 @MainActor
 struct ComposerDraftFlow {
     struct Attempt {
@@ -12,54 +12,120 @@ struct ComposerDraftFlow {
         let endpoint: String
     }
 
-    var text = ""
-    var error: String?
-    var sending = false
+    private(set) var text = ""
+    private(set) var error: String?
+    private(set) var sending = false
+    private var visibleScope: RelayModel.SendAccountScope?
+    private var visibleEndpoint: String?
+    private var visibleSendUnconfirmed = false
+    private var visibleFailure: String?
+    private var isPresented = false
 
     var canSend: Bool {
         !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    mutating func accountChanged(from previous: RelayModel.SendAccountScope?,
-                                 endpoint: String, relay: RelayModel) {
-        relay.saveInterruptedDraft(text, account: previous, endpoint: endpoint)
+    mutating func appear(at endpoint: String, relay: RelayModel) {
+        isPresented = true
+        recover(at: endpoint, relay: relay)
+    }
+
+    mutating func disappear(at endpoint: String, relay: RelayModel) {
+        saveVisibleDraft(at: endpoint, relay: relay)
+        isPresented = false
         text = ""
         error = nil
+        visibleSendUnconfirmed = false
+        visibleFailure = nil
+    }
+
+    mutating func edit(_ value: String, at endpoint: String, relay: RelayModel) {
+        switchScopeIfNeeded(at: endpoint, relay: relay)
+        text = value
+    }
+
+    mutating func accountChanged(at endpoint: String, relay: RelayModel) {
         recover(at: endpoint, relay: relay)
     }
 
     mutating func recover(at endpoint: String, relay: RelayModel) {
+        guard isPresented else { return }
+        switchScopeIfNeeded(at: endpoint, relay: relay)
         guard text.isEmpty, let draft = relay.takeInterruptedDraft(at: endpoint) else { return }
         text = draft.text
+        visibleSendUnconfirmed = draft.sendUnconfirmed
+        visibleFailure = draft.failure
+        let detail = draft.failure.map {
+            " (\($0.trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))))"
+        } ?? ""
         if draft.sendUnconfirmed {
-            let detail = draft.failure.map {
-                " (\($0.trimmingCharacters(in: CharacterSet(charactersIn: ".!?"))))"
-            } ?? ""
             error = "The earlier send was not confirmed\(detail). Check the conversation before resending."
         }
     }
 
+    private mutating func switchScopeIfNeeded(at raw: String, relay: RelayModel) {
+        let endpoint = RelayModel.endpoint(raw)
+        let scope = relay.sendAccountScope
+        guard visibleScope != scope || visibleEndpoint != endpoint else { return }
+        saveVisibleDraft(at: endpoint, relay: relay)
+        text = ""
+        error = nil
+        visibleSendUnconfirmed = false
+        visibleFailure = nil
+        visibleScope = scope
+        visibleEndpoint = endpoint
+    }
+
+    private func saveVisibleDraft(at endpoint: String, relay: RelayModel) {
+        relay.saveInterruptedDraft(text, account: visibleScope,
+                                   endpoint: visibleEndpoint ?? RelayModel.endpoint(endpoint),
+                                   sendUnconfirmed: visibleSendUnconfirmed, failure: visibleFailure)
+    }
+
     mutating func begin(to endpoint: String, relay: RelayModel) -> Attempt? {
+        guard isPresented else { return nil }
+        recover(at: endpoint, relay: relay)
         guard canSend, !RelayModel.endpoint(endpoint).isEmpty else { return nil }
         sending = true
         error = nil
         let attempt = Attempt(body: text, account: relay.sendAccountToken,
-                              scope: relay.sendAccountScope, endpoint: endpoint)
+                              scope: relay.sendAccountScope, endpoint: RelayModel.endpoint(endpoint))
         text = ""
+        visibleSendUnconfirmed = false
+        visibleFailure = nil
         return attempt
     }
 
-    mutating func complete(_ result: RelayModel.SendMessageResult, attempt: Attempt, relay: RelayModel) {
+    mutating func complete(_ result: RelayModel.SendMessageResult, attempt: Attempt,
+                           at currentEndpoint: String, relay: RelayModel) {
         defer { sending = false }
-        guard attempt.account == relay.sendAccountToken else {
-            if relay.sendAccountScope == attempt.scope { recover(at: attempt.endpoint, relay: relay) }
+        guard isPresented else {
+            if case .failed(let failure) = result {
+                relay.saveInterruptedDraft(attempt.body, account: attempt.scope, endpoint: attempt.endpoint,
+                                          sendUnconfirmed: true, failure: failure)
+            }
+            return
+        }
+        // Status changes may have reached the model before SwiftUI's
+        // onChange callback. Save B's visible text under B before recovering A.
+        recover(at: currentEndpoint, relay: relay)
+        guard attempt.account == relay.sendAccountToken else { return }
+        guard RelayModel.endpoint(currentEndpoint) == attempt.endpoint else {
+            if case .failed(let failure) = result {
+                relay.saveInterruptedDraft(attempt.body, account: attempt.scope, endpoint: attempt.endpoint,
+                                          sendUnconfirmed: true, failure: failure)
+            }
             return
         }
         switch result {
         case .sent, .accountChanged: break
         case .failed(let failure):
             error = failure
-            if text.isEmpty { text = attempt.body }
+            if text.isEmpty {
+                text = attempt.body
+                visibleSendUnconfirmed = true
+                visibleFailure = failure
+            }
         }
     }
 }

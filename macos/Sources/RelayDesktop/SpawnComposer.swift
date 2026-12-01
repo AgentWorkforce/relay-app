@@ -13,12 +13,15 @@ struct SpawnComposer: View {
     @State private var localReceipt: MessageState?
     @FocusState private var focused: Bool
     private var accountScope: RelayModel.SendAccountScope? { relay.sendAccountScope }
-    private var draftEndpoint: String { address ?? "local-session:\(localSessionID ?? "unavailable")" }
+    private var draftEndpoint: String { localSessionID.map { "local-session:\($0)" } ?? address ?? "unavailable" }
+    private var draftText: Binding<String> {
+        Binding(get: { draft.text }, set: { draft.edit($0, at: draftEndpoint, relay: relay) })
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .bottom, spacing: 8) {
-                TextField(SpawnHandover.composerPlaceholder(name), text: $draft.text, axis: .vertical)
+                TextField(SpawnHandover.composerPlaceholder(name), text: draftText, axis: .vertical)
                     .textFieldStyle(.plain).lineLimit(1...8)
                     .focused($focused)
                     .zoomPadding(.vertical, 5)
@@ -40,11 +43,17 @@ struct SpawnComposer: View {
         .frame(maxWidth: .infinity)
         .onAppear {
             if !isChat, let address { relay.openComposer(address, inTranscript: true) }
-            draft.recover(at: draftEndpoint, relay: relay)
+            draft.appear(at: draftEndpoint, relay: relay)
         }
-        .onDisappear { if !isChat { relay.closeComposer(inTranscript: true) } }
-        .onChange(of: accountScope) { old, _ in
-            draft.accountChanged(from: old, endpoint: draftEndpoint, relay: relay)
+        .onDisappear {
+            draft.disappear(at: draftEndpoint, relay: relay)
+            if !isChat { relay.closeComposer(inTranscript: true) }
+        }
+        .onChange(of: accountScope) { _, _ in
+            draft.accountChanged(at: draftEndpoint, relay: relay)
+        }
+        .onChange(of: relay.interruptedDraftRevision) { _, _ in
+            draft.recover(at: draftEndpoint, relay: relay)
         }
         .onChange(of: draft.text) { _, text in
             guard !text.isEmpty else { return }
@@ -96,7 +105,7 @@ struct SpawnComposer: View {
             } else {
                 result = .failed("This session has no relay address.")
             }
-            draft.complete(result, attempt: attempt, relay: relay)
+            draft.complete(result, attempt: attempt, at: draftEndpoint, relay: relay)
         }
     }
 }
