@@ -60,7 +60,8 @@ struct OutgoingReceipt: Equatable, Sendable {
     /// Decodes the deliveries answer (`data` of the response) for `binding`.
     /// It counts only when the answer is for exactly `binding.message` and
     /// holds exactly one row whose `agent_id` is the intended recipient's
-    /// immutable ID. A row under the recipient's name with any other or no
+    /// immutable ID, and, when the send's answer named a delivery, whose
+    /// `id` is that delivery. A row under the recipient's name with any other or no
     /// ID makes the answer ambiguous; rows for other IDs (the sender, an
     /// echoed identity, other recipients) are not this recipient's.
     /// Acceptance needs both an accepted state (`delivered`, `consumed` or
@@ -80,6 +81,8 @@ struct OutgoingReceipt: Equatable, Sendable {
             if (row["agent_name"] as? String) == recipient.name { return .unknown }
         }
         guard mine.count == 1, let row = mine.first else { return .unknown }
+        // The send named its delivery: the row must be that one.
+        if let delivery = binding.delivery, (row["id"] as? String) != delivery { return .unknown }
         var receipt = OutgoingReceipt()
         receipt.legacyCursorAt = date(row["read_at"])
         switch row["state"] as? String {
@@ -216,42 +219,65 @@ struct OutgoingRecipient: Hashable, Sendable {
     }
 }
 
-/// The person who sent a message and the workspace it was sent in, by
-/// immutable IDs: the person's Relaycast agent ID and the Cloud workspace ID.
-/// A name, a token slot or "whoever is signed in now" is not this.
+/// The person a message is sent as, by immutable IDs: the person's
+/// Relaycast agent ID (`identity.agentId` of the Cloud credential), the
+/// Cloud workspace ID and the Relaycast server. A name, a token slot or
+/// "whoever is signed in now" is not this.
 struct OutgoingAuthor: Hashable, Sendable {
     let personID: String
     let workspaceID: String
+    let server: String
 
-    init?(personID: String, workspaceID: String) {
-        guard !personID.isEmpty, !workspaceID.isEmpty else { return nil }
+    init?(personID: String, workspaceID: String, server: String) {
+        guard !personID.isEmpty, !workspaceID.isEmpty, !server.isEmpty else { return nil }
         self.personID = personID
         self.workspaceID = workspaceID
+        self.server = server
     }
+}
 
-    /// A same-person credential refresh keeps a lookup only when the
-    /// refreshed credential is the same person in the same workspace;
-    /// otherwise the lookup is abandoned, never retried under it.
-    static func refreshKeeps(_ proven: OutgoingAuthor, refreshed: OutgoingAuthor?) -> Bool {
-        proven == refreshed
+/// What a send through this app recorded for the message it created: the
+/// person, workspace and server it ran as, the identity generation, and
+/// from the send's answer the delivery ID and recipient agent ID when it
+/// named them.
+struct OutgoingSendRecord: Hashable, Sendable {
+    let author: OutgoingAuthor
+    let session: Int
+    var deliveryID: String?
+    var recipientAgentID: String?
+
+    /// The record for a send's answer, or nil when the answer names another
+    /// sender (`message.agent_id`) than the person the send ran as.
+    static func record(answer: Any, author: OutgoingAuthor, session: Int) -> (messageID: String, record: OutgoingSendRecord)? {
+        guard let messageID = OutgoingMessages.messageID(fromSendResponse: answer),
+              let data = answer as? [String: Any] else { return nil }
+        let message = data["message"] as? [String: Any] ?? data
+        if let sender = message["agent_id"] as? String, sender != author.personID { return nil }
+        let delivery = data["delivery"] as? [String: Any]
+        let text = { (value: Any?) -> String? in (value as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        return (messageID, OutgoingSendRecord(author: author, session: session, deliveryID: text(delivery?["id"]),
+                                              recipientAgentID: text(delivery?["agent_id"])))
     }
 }
 
 /// Everything a receipt lookup answers for, captured when the request is
 /// made. An answer is applied only while the current binding is the same:
-/// one for an earlier identity session, another person or workspace,
-/// conversation, thread, message or recipient says nothing about what is
-/// shown now.
+/// one for an earlier identity session, another person, workspace or
+/// server, conversation, thread, message, delivery or recipient says
+/// nothing about what is shown now.
 struct OutgoingReceiptBinding: Hashable, Sendable {
     /// `RelayClient.sessionGeneration`: changes with the signed-in identity.
     let session: Int
-    /// The person and workspace the message was sent under, still proven now.
+    /// The person, workspace and server the message was sent as, still
+    /// signed in now.
     let author: OutgoingAuthor
     /// The open conversation (`RelayAgent.id`).
     let conversation: String
     /// The relay's direct conversation ID.
     let thread: String
     let message: String
+    /// The delivery the send's answer named; the row must be this one.
+    let delivery: String?
     let recipient: OutgoingRecipient
     /// The recipient is known to be an agent, not a person. Explicit consume
     /// is an agent-adapter attestation; a person's or an unknown kind of
@@ -259,21 +285,33 @@ struct OutgoingReceiptBinding: Hashable, Sendable {
     let recipientIsAgent: Bool
 
     /// The binding for the latest outgoing message in `agent`'s open direct
-    /// conversation, or nil when it may not be looked up: signed out or
-    /// signing out, another conversation open, a channel (no single
-    /// recipient), no server ID or relay conversation yet, no immutable
-    /// recipient ID, or no proof that the person and workspace the message
-    /// was sent under (`sentBy`) are the ones signed in now (`signedIn`).
-    static func current(session: Int, live: Bool, sentBy: OutgoingAuthor?, signedIn: OutgoingAuthor?,
-                        selectedConversation: String?, agent: RelayAgent, threadID: String?,
+    /// conversation, or nil when it may not be looked up. The message's
+    /// original sender must be the signed-in person (`signedIn`), shown by
+    /// either the record of its send through this app in this identity
+    /// generation (`sent`), or the server's own author agent ID on the row
+    /// (`authorID`) being that person's ID. A name never shows it. Also nil
+    /// when signed out or signing out, another conversation is open, for a
+    /// channel (no single recipient), with no server ID or relay
+    /// conversation yet, with no immutable recipient ID, or when the send's
+    /// answer named another recipient.
+    static func current(session: Int, live: Bool, signedIn: OutgoingAuthor?, sent: OutgoingSendRecord?,
+                        authorID: String, selectedConversation: String?, agent: RelayAgent, threadID: String?,
                         recipient: OutgoingRecipient?, recipientIsAgent: Bool,
                         messageID: String?) -> OutgoingReceiptBinding? {
-        guard live, let sentBy, sentBy == signedIn, selectedConversation == agent.id, agent.source != .channel,
+        guard live, let signedIn, selectedConversation == agent.id, agent.source != .channel,
               let threadID, !threadID.isEmpty, let messageID, !messageID.isEmpty,
               let recipient, recipient.name == agent.name, !recipient.agentID.isEmpty,
-              recipient.agentID != sentBy.personID else { return nil }
-        return OutgoingReceiptBinding(session: session, author: sentBy, conversation: agent.id, thread: threadID,
-                                      message: messageID, recipient: recipient, recipientIsAgent: recipientIsAgent)
+              recipient.agentID != signedIn.personID else { return nil }
+        if let sent {
+            guard sent.author == signedIn, sent.session == session,
+                  authorID.isEmpty || authorID == signedIn.personID,
+                  sent.recipientAgentID.map({ $0 == recipient.agentID }) ?? true else { return nil }
+        } else {
+            guard authorID == signedIn.personID else { return nil }
+        }
+        return OutgoingReceiptBinding(session: session, author: signedIn, conversation: agent.id, thread: threadID,
+                                      message: messageID, delivery: sent?.deliveryID, recipient: recipient,
+                                      recipientIsAgent: recipientIsAgent)
     }
 
     /// Whether an answer requested under `captured` may be applied now.

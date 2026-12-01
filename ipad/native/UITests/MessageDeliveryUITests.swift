@@ -1,9 +1,11 @@
 import XCTest
 
 final class MessageDeliveryUITests: XCTestCase {
-    private func open(_ name: String) -> XCUIApplication {
+    /// `proof`: the fixture keeps the person's agent ID, as a Cloud
+    /// credential answer would.
+    private func open(_ name: String, proof: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset"]
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset"] + (proof ? ["-RelayUITestPersonProof"] : [])
         app.launch()
         if app.buttons["Messages"].waitForExistence(timeout: 15) { app.buttons["Messages"].firstMatch.tap() }
         let row = app.staticTexts[name].firstMatch
@@ -20,9 +22,22 @@ final class MessageDeliveryUITests: XCTestCase {
     }
 
     /// The fixture serves an accepted delivery row for the builder's exact
-    /// agent ID. The app holds no proof of the immutable person who sent the
-    /// message, so it does not look it up: the row keeps the confirmed send
-    /// state and never says Delivered or Read.
+    /// agent ID, and the person's last message carries the person's agent ID.
+    func testAcceptedRowForThePersonsMessageShowsAccepted() throws {
+        let app = open("builder", proof: true)
+        XCTAssertTrue(app.staticTexts["Ship it"].waitForExistence(timeout: 10))
+        let status = app.staticTexts["Delivery status"]
+        XCTAssertTrue(status.waitForExistence(timeout: 10))
+        let accepted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Accepted'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [accepted], timeout: 10), .completed, "the status reads \(status.label)")
+        for wording in ["Delivered", "Read"] {
+            XCTAssertFalse(app.staticTexts[wording].exists, wording)
+        }
+        attach(app, "accepted")
+    }
+
+    /// The same row with no proof of the person who sent it is not looked
+    /// up: it keeps the confirmed send state.
     func testAcceptedRowWithoutPersonProofStillShowsSent() throws {
         let app = open("builder")
         XCTAssertTrue(app.staticTexts["Ship it"].waitForExistence(timeout: 10))

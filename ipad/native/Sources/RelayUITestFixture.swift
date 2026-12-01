@@ -15,6 +15,11 @@ enum RelayUITestFixture {
     static let enabled = ProcessInfo.processInfo.arguments.contains("-RelayUITestConversations")
     private static let me = "ui-test-person"
     private static var newer: Bool { ProcessInfo.processInfo.arguments.contains("-RelayUITestNewMessage") }
+    /// The fixture person's immutable agent ID, as a Cloud credential would
+    /// give it, with `-RelayUITestPersonProof`; otherwise none.
+    static var personAgentID: String? {
+        ProcessInfo.processInfo.arguments.contains("-RelayUITestPersonProof") ? "a_\(me)" : nil
+    }
 
     static func prepare() {
         guard enabled else { return }

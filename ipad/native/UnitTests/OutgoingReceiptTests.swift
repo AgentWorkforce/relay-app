@@ -7,16 +7,18 @@ import XCTest
 final class OutgoingReceiptTests: XCTestCase {
     private let at = "2026-10-08T12:55:15.000Z"
     private var atDate: Date { try! Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(at) }
-    private let author = OutgoingAuthor(personID: "a_unit_person", workspaceID: "unit-workspace")!
+    private let author = OutgoingAuthor(personID: "a_unit_person", workspaceID: "unit-workspace", server: "https://unit.example")!
     /// The intended recipient: agent ID A.
     private let recipient = OutgoingRecipient(name: "unit-recipient", agentID: "a_unit_A")
     private let agent = RelayAgent(conversation: ["participants": [["agent_name": "unit-recipient"]]])
 
-    private func binding(session: Int = 1, live: Bool = true, sentBy: OutgoingAuthor?? = .none, signedIn: OutgoingAuthor?? = .none,
+    /// By default a history row whose server author ID is the signed-in person's.
+    private func binding(session: Int = 1, live: Bool = true, signedIn: OutgoingAuthor?? = .none,
+                         sent: OutgoingSendRecord? = nil, authorID: String = "a_unit_person",
                          selected: String? = "conversation:unit-recipient", agent: RelayAgent? = nil,
                          thread: String? = "dm_unit", recipient: OutgoingRecipient?? = .none, isAgent: Bool = true,
                          message: String? = "m_unit_1") -> OutgoingReceiptBinding? {
-        OutgoingReceiptBinding.current(session: session, live: live, sentBy: sentBy ?? author, signedIn: signedIn ?? author,
+        OutgoingReceiptBinding.current(session: session, live: live, signedIn: signedIn ?? author, sent: sent, authorID: authorID,
                                        selectedConversation: selected, agent: agent ?? self.agent, threadID: thread,
                                        recipient: recipient ?? self.recipient, recipientIsAgent: isAgent, messageID: message)
     }
@@ -281,21 +283,56 @@ final class OutgoingReceiptTests: XCTestCase {
 
     // MARK: Binding
 
-    func testBindingNeedsTheProvenSendingPersonAndWorkspace() {
+    func testHistoryRowBindsOnlyByTheServersAuthorID() {
         XCTAssertNotNil(binding())
-        XCTAssertNil(binding(sentBy: .some(nil)), "a history row or one sent before a relaunch has no captured author")
+        XCTAssertNil(binding(authorID: ""), "no author ID: never the name or `mine`")
+        XCTAssertNil(binding(authorID: "a_unit_other_person"), "another or recreated sender agent")
         XCTAssertNil(binding(signedIn: .some(nil)), "no proven person signed in")
-        XCTAssertNil(binding(signedIn: OutgoingAuthor(personID: "a_unit_other_person", workspaceID: "unit-workspace")))
-        XCTAssertNil(binding(signedIn: OutgoingAuthor(personID: "a_unit_person", workspaceID: "unit-workspace-2")))
-        XCTAssertNil(OutgoingAuthor(personID: "", workspaceID: "unit-workspace"))
-        XCTAssertNil(OutgoingAuthor(personID: "a_unit_person", workspaceID: ""))
+        XCTAssertNil(binding(signedIn: OutgoingAuthor(personID: "a_unit_other_person", workspaceID: "unit-workspace",
+                                                      server: "https://unit.example")))
+        XCTAssertNil(OutgoingAuthor(personID: "", workspaceID: "unit-workspace", server: "https://unit.example"))
+        XCTAssertNil(OutgoingAuthor(personID: "a_unit_person", workspaceID: "", server: "https://unit.example"))
+        XCTAssertNil(OutgoingAuthor(personID: "a_unit_person", workspaceID: "unit-workspace", server: ""))
     }
 
-    func testRefreshKeepsOnlyTheSamePersonAndWorkspace() {
-        XCTAssertTrue(OutgoingAuthor.refreshKeeps(author, refreshed: OutgoingAuthor(personID: "a_unit_person", workspaceID: "unit-workspace")))
-        XCTAssertFalse(OutgoingAuthor.refreshKeeps(author, refreshed: OutgoingAuthor(personID: "a_unit_other_person", workspaceID: "unit-workspace")))
-        XCTAssertFalse(OutgoingAuthor.refreshKeeps(author, refreshed: OutgoingAuthor(personID: "a_unit_person", workspaceID: "unit-workspace-2")))
-        XCTAssertFalse(OutgoingAuthor.refreshKeeps(author, refreshed: nil))
+    func testASendRecordBindsInItsOwnIdentityGeneration() throws {
+        let sent = OutgoingSendRecord(author: author, session: 1, deliveryID: "d_unit", recipientAgentID: "a_unit_A")
+        let bound = try XCTUnwrap(binding(sent: sent, authorID: ""))
+        XCTAssertEqual(bound.delivery, "d_unit")
+        XCTAssertNotNil(binding(sent: sent), "the history row's author ID agrees")
+        XCTAssertNil(binding(sent: sent, authorID: "a_unit_other_person"), "the server names another author")
+        XCTAssertNil(binding(session: 2, sent: sent, authorID: ""), "recorded in another generation")
+        let otherServer = OutgoingAuthor(personID: "a_unit_person", workspaceID: "unit-workspace", server: "https://other.example")
+        XCTAssertNil(binding(signedIn: otherServer, sent: sent, authorID: ""), "another server")
+        let otherWorkspace = OutgoingAuthor(personID: "a_unit_person", workspaceID: "unit-workspace-2", server: "https://unit.example")
+        XCTAssertNil(binding(signedIn: otherWorkspace, sent: sent, authorID: ""), "another workspace")
+        var echoed = sent
+        echoed.recipientAgentID = "a_unit_echoed"
+        XCTAssertNil(binding(sent: echoed, authorID: ""), "the send's answer named another recipient")
+    }
+
+    func testTheSendAnswerIsRecordedOnlyForThePersonItRanAs() throws {
+        let answer: [String: Any] = ["message": ["id": "m_unit_1", "agent_id": "a_unit_person"],
+                                     "delivery": ["id": "d_unit", "agent_id": "a_unit_A"]]
+        let recorded = try XCTUnwrap(OutgoingSendRecord.record(answer: answer, author: author, session: 3))
+        XCTAssertEqual(recorded.messageID, "m_unit_1")
+        XCTAssertEqual(recorded.record, OutgoingSendRecord(author: author, session: 3, deliveryID: "d_unit", recipientAgentID: "a_unit_A"))
+        let bare = try XCTUnwrap(OutgoingSendRecord.record(answer: ["message": ["id": "m_unit_1"]], author: author, session: 3))
+        XCTAssertNil(bare.record.deliveryID, "no delivery named: message and recipient must suffice")
+        XCTAssertNil(OutgoingSendRecord.record(answer: ["message": ["id": "m_unit_1", "agent_id": "a_unit_other_person"]],
+                                               author: author, session: 3), "the answer names another sender")
+        XCTAssertNil(OutgoingSendRecord.record(answer: ["delivery": ["id": "d_unit"]], author: author, session: 3), "no message ID")
+    }
+
+    func testTheRowMustBeTheDeliveryTheSendNamed() throws {
+        let sent = OutgoingSendRecord(author: author, session: 1, deliveryID: "d_unit")
+        let bound = try XCTUnwrap(binding(sent: sent))
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([row()]), for: bound).settlement, .accepted(at: atDate))
+        var other = row()
+        other["id"] = "d_unit_other"
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([other]), for: bound), .unknown)
+        other["id"] = nil
+        XCTAssertEqual(OutgoingReceipt.decode(deliveries: answer([other]), for: bound), .unknown)
     }
 
     func testStaleAnswersAreDropped() throws {
@@ -303,15 +340,17 @@ final class OutgoingReceiptTests: XCTestCase {
         XCTAssertTrue(OutgoingReceiptBinding.applies(captured, now: binding(session: 4)))
         XCTAssertFalse(OutgoingReceiptBinding.applies(captured, now: binding(session: 5)), "generation N applied at N+1")
         XCTAssertFalse(OutgoingReceiptBinding.applies(captured, now: binding(session: 4, live: false)), "signed out meanwhile")
-        XCTAssertFalse(OutgoingReceiptBinding.applies(captured, now: binding(
-            session: 4, sentBy: OutgoingAuthor(personID: "a_unit_person", workspaceID: "unit-workspace-2"),
-            signedIn: OutgoingAuthor(personID: "a_unit_person", workspaceID: "unit-workspace-2"))), "another workspace")
+        let otherWorkspace = OutgoingAuthor(personID: "a_unit_person", workspaceID: "unit-workspace-2", server: "https://unit.example")
+        XCTAssertFalse(OutgoingReceiptBinding.applies(captured, now: binding(session: 4, signedIn: otherWorkspace)), "another workspace")
         XCTAssertFalse(OutgoingReceiptBinding.applies(captured, now: binding(session: 4, selected: "conversation:unit-other")),
                        "another conversation open")
         XCTAssertFalse(OutgoingReceiptBinding.applies(captured, now: binding(session: 4, thread: "dm_unit_2")))
         XCTAssertFalse(OutgoingReceiptBinding.applies(captured, now: binding(session: 4, message: "m_unit_2")), "a newer message")
         XCTAssertFalse(OutgoingReceiptBinding.applies(captured, now: binding(
             session: 4, recipient: OutgoingRecipient(name: "unit-recipient", agentID: "a_unit_B"))), "another recipient ID")
+        XCTAssertFalse(OutgoingReceiptBinding.applies(captured, now: binding(
+            session: 4, sent: OutgoingSendRecord(author: author, session: 4, deliveryID: "d_unit"))),
+                       "a delivery ID learned since")
     }
 
     func testNothingToLookUpHasNoBinding() {
