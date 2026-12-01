@@ -53,9 +53,10 @@ extension RelayAgent {
         return "The verified computer owner's messages continue this conversation. \(approvals) Keep it awake and the session running."
     }
 
-    /// A provider name alone does not opt this session into native handoff.
-    func deliveryLabel(delivered: Bool) -> String {
-        if delivered { return "Delivered" }
+    /// The confirmed send state shown under the latest outgoing message. No
+    /// receipt changes it (see `OutgoingReceipt`). A provider name alone does
+    /// not opt this session into native handoff.
+    var sentStateLabel: String {
         if mobileNativeContinuationEnabled && isDesktopRegistration { return "Queued" }
         return mobileHandoffEnabled && isDesktopRegistration && ["claude", "claudecode"].contains(cli)
             ? "Queued" : "Sent"

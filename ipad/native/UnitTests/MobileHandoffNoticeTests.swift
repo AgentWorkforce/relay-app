@@ -19,22 +19,19 @@ final class MobileHandoffNoticeTests: XCTestCase {
         XCTAssertEqual(before.sessionID, after.sessionID)
         XCTAssertNil(before.mobileHandoff)
         XCTAssertEqual(after.mobileHandoff?.state, .ready)
-        XCTAssertFalse(MessageDelivery.delivered(readers: [], sender: "person"))
     }
 
     func testQueuedRequiresExplicitNativeHandoffCapability() {
         var metadata: JSONObject = ["source": "relay-desktop", "session_kind": "claude-terminal", "session_id": "original"]
         let olderCore = RelayAgent(relay: ["name": "reviewer", "metadata": metadata])
         XCTAssertFalse(olderCore.mobileHandoffEnabled)
-        XCTAssertEqual(olderCore.deliveryLabel(delivered: false), "Sent")
+        XCTAssertEqual(olderCore.sentStateLabel, "Sent")
         metadata["mobile_handoff_enabled"] = false
         let disabled = RelayAgent(relay: ["name": "reviewer", "metadata": metadata])
-        XCTAssertEqual(disabled.deliveryLabel(delivered: false), "Sent")
+        XCTAssertEqual(disabled.sentStateLabel, "Sent")
         metadata["mobile_handoff_enabled"] = true
         let enabled = RelayAgent(relay: ["name": "reviewer", "metadata": metadata])
-        XCTAssertEqual(enabled.deliveryLabel(delivered: false), "Queued")
-        XCTAssertEqual(enabled.deliveryLabel(delivered: true), "Delivered")
-        XCTAssertEqual(disabled.deliveryLabel(delivered: true), "Delivered")
+        XCTAssertEqual(enabled.sentStateLabel, "Queued")
     }
 
     func testFailureDetailsOnlyAccompanyFailedTransitionsAndAreBounded() {
@@ -130,18 +127,17 @@ final class MobileHandoffNoticeTests: XCTestCase {
             var metadata: JSONObject = ["source": "relay-desktop", "cli": provider]
             let ordinary = RelayAgent(relay: ["name": "agent", "metadata": metadata])
             XCTAssertFalse(ordinary.mobileNativeContinuationEnabled)
-            XCTAssertEqual(ordinary.deliveryLabel(delivered: false), "Sent")
+            XCTAssertEqual(ordinary.sentStateLabel, "Sent")
             XCTAssertNil(ordinary.nativeContinuationNotice)
             metadata["mobile_native_continuation_enabled"] = true
             let enabled = RelayAgent(relay: ["name": "agent", "metadata": metadata])
             XCTAssertFalse(enabled.mobileHandoffEnabled, "Claude consent is separate")
-            XCTAssertEqual(enabled.deliveryLabel(delivered: false), "Queued")
-            XCTAssertEqual(enabled.deliveryLabel(delivered: true), "Delivered")
+            XCTAssertEqual(enabled.sentStateLabel, "Queued")
             XCTAssertTrue(enabled.nativeContinuationNotice?.contains("Tool approvals stay on the computer.") == true)
             XCTAssertTrue(enabled.nativeContinuationNotice?.contains("verified computer owner") == true)
             metadata["source"] = "other"
             let nonDesktop = RelayAgent(relay: ["name": "agent", "metadata": metadata])
-            XCTAssertEqual(nonDesktop.deliveryLabel(delivered: false), "Sent")
+            XCTAssertEqual(nonDesktop.sentStateLabel, "Sent")
             XCTAssertNil(nonDesktop.nativeContinuationNotice)
         }
     }
@@ -151,12 +147,12 @@ final class MobileHandoffNoticeTests: XCTestCase {
             "desktop_registration": true, "cli": "pi"]
         let older = RelayAgent(conversation: base)
         XCTAssertFalse(older.mobileNativeContinuationEnabled)
-        XCTAssertEqual(older.deliveryLabel(delivered: false), "Sent")
+        XCTAssertEqual(older.sentStateLabel, "Sent")
         var current = base
         current["mobile_native_continuation_enabled"] = true
         let enabled = RelayAgent(conversation: current)
         XCTAssertTrue(enabled.mobileNativeContinuationEnabled)
-        XCTAssertEqual(enabled.deliveryLabel(delivered: false), "Queued")
+        XCTAssertEqual(enabled.sentStateLabel, "Queued")
         XCTAssertNil(enabled.mobileHandoff)
         current["mobile_native_continuation_enabled"] = "true"
         XCTAssertFalse(RelayAgent(conversation: current).mobileNativeContinuationEnabled)

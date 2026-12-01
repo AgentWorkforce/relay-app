@@ -19,15 +19,23 @@ final class MessageDeliveryUITests: XCTestCase {
         add(attachment)
     }
 
-    func testLastMessageShowsDeliveredOnceRead() throws {
+    /// The fixture serves an accepted delivery row for the builder's exact
+    /// agent ID. The app holds no proof of the immutable person who sent the
+    /// message, so it does not look it up: the row keeps the confirmed send
+    /// state and never says Delivered or Read.
+    func testAcceptedRowWithoutPersonProofStillShowsSent() throws {
         let app = open("builder")
         XCTAssertTrue(app.staticTexts["Ship it"].waitForExistence(timeout: 10))
         let status = app.staticTexts["Delivery status"]
         XCTAssertTrue(status.waitForExistence(timeout: 10))
-        let delivered = NSPredicate(format: "label == 'Delivered'")
-        expectation(for: delivered, evaluatedWith: status)
-        waitForExpectations(timeout: 10)
-        attach(app, "delivered")
+        XCTAssertEqual(status.label, "Sent")
+        // Give any lookup after the history load time to land.
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != 'Sent'"), object: status)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 6), .timedOut, "the status changed to \(status.label)")
+        for wording in ["Delivered", "Read", "Accepted"] {
+            XCTAssertFalse(app.staticTexts[wording].exists, wording)
+        }
+        attach(app, "sent-without-person-proof")
     }
 
     func testUnreadMessageShowsSent() throws {
