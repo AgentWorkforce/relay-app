@@ -1889,10 +1889,9 @@ fn receive_messages_retires_reads_before_acknowledgement(runtime: &tokio::runtim
     case.pump(|case| case.app.with_state(|state| state.busy_targets.is_empty()));
 }
 
-/// A screenshot posted over Agent Relay reaches a local agent as a line
-/// naming the file the core saved, and so does one another agent sends it.
-/// Chat draws each picture under its message, not the line, and the
-/// window's pixels show both.
+/// The cloud Skip lead is listed first under Agents elsewhere, even though
+/// it is someone else's agent, and a reply of its that ends with a task's
+/// details draws them as a card.
 fn chat_lists_the_skip_lead_and_draws_its_task_card(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     let mut agents = roster();
@@ -1944,6 +1943,10 @@ fn chat_lists_the_skip_lead_and_draws_its_task_card(runtime: &tokio::runtime::Ru
     );
 }
 
+/// A screenshot posted over Agent Relay reaches a local agent as a line
+/// naming the file the core saved, and so does one another agent sends it.
+/// Chat draws each picture under its message, not the line, and the
+/// window's pixels show both.
 fn chat_draws_an_image_posted_over_relay(runtime: &tokio::runtime::Runtime) {
     let data = tempfile::tempdir().unwrap();
     // Put back the caller's data folder even when an assertion fails.

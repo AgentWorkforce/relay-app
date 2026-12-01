@@ -4,8 +4,12 @@
 
 use super::super::widgets::{hbox, text, vbox, LabelStyle};
 use crate::models::{SkipTask, SkipTaskAgent};
-use gtk::prelude::*;
+use gtk::{glib, prelude::*};
 use gtk4 as gtk;
+use std::time::Duration;
+
+/// How often a live agent's "Active" time is drawn again.
+const ACTIVE_EVERY: Duration = Duration::from_secs(60);
 
 pub fn task_card(task: &SkipTask) -> gtk::Box {
     let card = vbox(8, &["skip-task"]);
@@ -86,7 +90,29 @@ fn agent_row(agent: &SkipTaskAgent, now_ms: i64) -> gtk::Box {
         .or(agent.summary.as_deref())
         .unwrap_or("Assignment unknown");
     row.append(&text(assignment, &[]).wrapped());
-    let facts = format!(
+    let facts = text(&agent_facts(agent, now_ms), &["caption", "secondary"]).wrapped();
+    row.append(&facts);
+    // A live agent's "Active" time keeps counting while the card is shown.
+    if agent.active_for(now_ms).is_some() {
+        let weak = facts.downgrade();
+        let agent = agent.clone();
+        glib::timeout_add_local(ACTIVE_EVERY, move || {
+            let Some(facts) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            facts.set_text(&agent_facts(&agent, chrono::Utc::now().timestamp_millis()));
+            glib::ControlFlow::Continue
+        });
+    }
+    if let Some(evidence) = &agent.evidence {
+        row.append(&text(&format!("Source: {evidence}"), &["caption", "secondary"]).wrapped());
+    }
+    row
+}
+
+/// An agent's machine, model, harness and how long it has been active.
+fn agent_facts(agent: &SkipTaskAgent, now_ms: i64) -> String {
+    format!(
         "{} · {} · {} · {}",
         agent.machine.as_deref().unwrap_or("Machine unknown"),
         agent.model.as_deref().unwrap_or("Model unknown"),
@@ -94,12 +120,7 @@ fn agent_row(agent: &SkipTaskAgent, now_ms: i64) -> gtk::Box {
         agent
             .active_for(now_ms)
             .map_or("Age unknown".into(), |age| format!("Active {age}")),
-    );
-    row.append(&text(&facts, &["caption", "secondary"]).wrapped());
-    if let Some(evidence) = &agent.evidence {
-        row.append(&text(&format!("Source: {evidence}"), &["caption", "secondary"]).wrapped());
-    }
-    row
+    )
 }
 
 /// An ISO time in local time, or as given when it is not one.
