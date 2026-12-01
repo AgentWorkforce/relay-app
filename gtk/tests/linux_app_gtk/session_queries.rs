@@ -138,12 +138,16 @@ fn query_pages_replace_working_set_and_unchanged_replies_keep_rows(
     });
     case.app.show_window();
     case.pump(|case| case.app.window().is_mapped());
+    // The window opens on Chat, which reads the sessions and the roster;
+    // what those change starts the query again from its first page. Paging
+    // starts once they are in and that read is answered.
+    case.settle();
     let shell = case.app.shell().unwrap();
     let next = buttons(&shell.pages.sessions.root, "Next page")
         .into_iter()
         .find(|button| button.label().as_deref() == Some("Next page"))
         .unwrap();
-    case.pump(|_| next.is_visible());
+    case.pump(|case| next.is_visible() && case.app.with_state(|s| !s.refreshing_sessions));
     assert!(next.is_visible());
     case.app.update_state(|s| {
         s.session_selection.insert("codex:first".into());

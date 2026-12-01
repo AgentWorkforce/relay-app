@@ -62,14 +62,33 @@ impl App {
                     link: Some(format!("{CHAT_LINK}{}", notice.peer)),
                 });
             }
-            if let Some((names, _)) = reading {
-                app.mark_chat_read(&names);
+            if reading.is_some() {
+                app.mark_shown_chat_read();
             }
             app.render_chat();
             // The sessions list shows the counts too: redrawn when a message
             // arrived.
             if arrived && app.page() == super::super::state::Page::Sessions {
                 app.render_sessions();
+            }
+        });
+    }
+
+    /// Marks the conversation shown read when you can see it: the window
+    /// is in front, on Chat, with that agent chosen.
+    pub(in crate::ui) fn mark_shown_chat_read(&self) {
+        if let Some((names, _)) = self.shown_peer_unread() {
+            self.mark_chat_read(&names);
+        }
+    }
+
+    /// Coming back to the window marks what it shows read: what arrived
+    /// while it was behind others stayed unread until now.
+    pub(super) fn mark_chat_read_when_active(&self) {
+        let mark = self.on(App::mark_shown_chat_read);
+        self.window().connect_is_active_notify(move |window| {
+            if window.is_active() {
+                mark();
             }
         });
     }

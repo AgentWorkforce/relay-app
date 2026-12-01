@@ -66,7 +66,7 @@ pub fn chat_sorts_before(agent: &ChatAgent, row: &LocalSessionRow, sort: LocalSe
 }
 
 /// Orders agents elsewhere among themselves under `sort`, keeping the
-/// activity order for ties.
+/// activity order they arrive in for ties: the sort is stable.
 pub fn chat_sort_elsewhere(agents: &mut [ChatAgent], sort: LocalSessionSort) {
     agents.sort_by(|a, b| {
         compare(
@@ -74,6 +74,5 @@ pub fn chat_sort_elsewhere(agents: &mut [ChatAgent], sort: LocalSessionSort) {
             agent_key(b, sort.column),
             sort.ascending,
         )
-        .then_with(|| a.name().to_lowercase().cmp(&b.name().to_lowercase()))
     });
 }

@@ -228,6 +228,11 @@ pub const CHAT_NO_MESSAGES: &str = "No messages yet. Say hello.";
 pub const CHAT_LOADING: &str = "Loading conversation…";
 pub const CHAT_SENDING: &str = "Sending…";
 pub const CHAT_JOINING: &str = "Putting this session on the relay…";
+/// An agent with no address on the relay and no session on this computer.
+pub const CHAT_NO_ROUTE: &str = "This agent can’t get messages from here: it isn’t on the relay.";
+/// The connection changed before a send was answered.
+pub const CHAT_SEND_UNCONFIRMED: &str =
+    "Agent Relay reconnected before this send was confirmed. Check the conversation before sending again.";
 pub const CHAT_SEND: &str = "Send";
 pub const CHAT_ATTACH: &str = "Attach files";
 pub const CHAT_ATTACH_TITLE: &str = "Attach files to the message";
@@ -528,15 +533,21 @@ pub fn chat_filter_choices(agents: &[ChatAgent]) -> (Vec<String>, Vec<String>, V
     (harnesses, projects, machines)
 }
 
+/// Whether a user turn's `text` came through Agent Relay (a relayed
+/// message or another agent's native input) rather than from the person.
+pub fn chat_is_relayed(text: &str) -> bool {
+    let trimmed = text.trim_start();
+    ["[via Agent Relay", "[Agent Relay native input"]
+        .iter()
+        .any(|prefix| trimmed.starts_with(prefix))
+}
+
 /// A user turn as the person wrote it: a relay message's attribution,
 /// reply hints and closing line are dropped. Returns the sender's name
 /// when the turn came through the relay.
 pub fn chat_user_text(text: &str) -> (Option<String>, String) {
     let trimmed = text.trim_start();
-    if !["[via Agent Relay", "[Agent Relay native input"]
-        .iter()
-        .any(|prefix| trimmed.starts_with(prefix))
-    {
+    if !chat_is_relayed(text) {
         return (None, text.to_string());
     }
     let mut lines = trimmed.lines();

@@ -112,9 +112,11 @@ impl Shell {
         let page_stack = gtk::Stack::new();
         page_stack.set_transition_type(gtk::StackTransitionType::None);
         page_stack.set_vexpand(true);
-        // Each page is as wide as it needs, not as the widest page: a hidden
-        // page must not hold the window wider than the page shown.
+        // Each page is as wide and as tall as it needs, not as the largest
+        // page: a hidden page, such as Chat with its composer and details,
+        // must not hold the window wider or taller than the page shown.
         page_stack.set_hhomogeneous(false);
+        page_stack.set_vhomogeneous(false);
         let pages = Pages::build();
         for (name, page) in pages.named() {
             page_stack.add_named(&page, Some(name));

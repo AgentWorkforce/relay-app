@@ -232,6 +232,7 @@ impl App {
         page.thread.earlier.connect_clicked(move |_| earlier());
         self.follow_chat_thread();
         self.follow_chat_inbox();
+        self.mark_chat_read_when_active();
     }
 
     pub(super) fn with_chat<T>(&self, read: impl FnOnce(&ChatPage) -> T) -> Option<T> {
@@ -444,11 +445,9 @@ impl App {
                 page.composer.note.set_text(&agent.composer_note());
             }
             self.load_chat_thread(key);
-            // Opening a conversation reads it, here and on your other
-            // devices.
-            if let Some(agent) = self.chat_agent(key) {
-                self.mark_chat_read(&agent.relay_names());
-            }
+            // Opening a conversation you can see reads it, here and on your
+            // other devices; one chosen out of sight is read once seen.
+            self.mark_shown_chat_read();
         }
         self.render_chat();
         page.composer.input.view.grab_focus();
@@ -464,6 +463,7 @@ impl App {
         {
             self.load_chat_thread(&key);
         }
+        self.mark_shown_chat_read();
     }
 
     /// Hides the agent list so the conversation takes the window, or shows
