@@ -111,14 +111,23 @@ impl Options {
     }
 }
 
-/// A short, stable name for the web session, safe to print: never the id.
-fn web_session_hash(id: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let hex: String = Sha256::digest(id.as_bytes())
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
-    format!("sha256:{}", &hex[..12])
+/// `fields` with the binding every device-approval result carries:
+/// `web_session_bound`, whether the core's pending attempt is bound to this
+/// setup's own web session (the core names the session it bound only by its
+/// hash, `web_session`), and that hash when it is. A pending attempt another
+/// setup bound to another session is not this one's. Always present, so a
+/// caller can rely on it; false from a core that names no session.
+fn with_binding(mut fields: Value, report: &Value, options: &Options) -> Value {
+    let own = options
+        .web_session_id
+        .as_deref()
+        .map(cloud_login::web_session_hash);
+    let bound = own.is_some() && report["web_session"].as_str() == own.as_deref();
+    fields["web_session_bound"] = json!(bound);
+    if bound {
+        fields["web_session"] = json!(own);
+    }
+    fields
 }
 
 trait Backend {
@@ -323,15 +332,7 @@ fn approval(report: &Value, options: &Options) -> Value {
     if let Some(seconds) = report["interval"].as_u64() {
         public["poll_after_seconds"] = json!(seconds.clamp(1, 60));
     }
-    // Whether the core's device start named this setup's web session and
-    // Cloud took it: only then may that session approve the code itself.
-    // Always present, so a caller can rely on it; false from an older core.
-    let bound = options.web_session_id.is_some() && report["web_session_bound"] == true;
-    public["web_session_bound"] = json!(bound);
-    if let Some(id) = options.web_session_id.as_deref().filter(|_| bound) {
-        public["web_session"] = json!(web_session_hash(id));
-    }
-    public
+    with_binding(public, report, options)
 }
 fn sign_in(
     core: &mut impl Backend,

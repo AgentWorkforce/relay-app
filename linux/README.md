@@ -719,8 +719,10 @@ session (`--web-session-id`, or `CLAUDE_CODE_REMOTE_SESSION_ID`) and the
 `action_required` result then carry `"web_session_bound": true` and
 `"web_session": "sha256:<12 hex>"` (never the id itself), and that session may
 approve the code itself. `web_session_bound` is always present in them: it is
-`false` when no session was named, the id was not well formed, or the site did
-not take it, and a person approves the code as before.
+`false` when no session was named, the id was not well formed, the site did
+not take it, or the pending sign-in was started for another session, and a
+person approves the code as before. The `setup_in_progress` and
+`setup_timeout` results carry the same fields.
 
 For an unattended install, an administrator can mint a per-employee
 enrollment key in Agent Relay instead. Put only the key in a file and pass

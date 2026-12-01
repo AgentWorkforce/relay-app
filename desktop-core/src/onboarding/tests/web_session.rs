@@ -2,6 +2,7 @@
 //! sign-in names the Claude Code on the web session, and the JSON says
 //! whether it is bound, never printing the id.
 use super::*;
+use agent_relay_node::relay::cloud_login::web_session_hash;
 
 const WEB_SESSION: &str = "cse_01ABCDEFghijkl";
 const WORKSPACE: &str = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b";
@@ -12,10 +13,13 @@ fn no_env(_: &str) -> Option<String> {
 fn web_env(name: &str) -> Option<String> {
     (name == "CLAUDE_CODE_REMOTE_SESSION_ID").then(|| WEB_SESSION.to_string())
 }
-fn bound_pending() -> Value {
+fn pending_bound_to(session: &str) -> Value {
     let mut account = pending_account();
-    account["web_session_bound"] = json!(true);
+    account["web_session"] = json!(web_session_hash(session));
     account
+}
+fn bound_pending() -> Value {
+    pending_bound_to(WEB_SESSION)
 }
 fn fake(sign_in: Value) -> Fake {
     Fake {
@@ -39,6 +43,10 @@ fn the_flag_comes_before_the_environment() {
     let from_env = options(&[]).with_web_session(web_env);
     assert_eq!(from_env.web_session_id.as_deref(), Some(WEB_SESSION));
     assert_eq!(options(&[]).with_web_session(no_env).web_session_id, None);
+    // An explicit flag that is not a session id is not replaced by the
+    // environment's: the sign-in is simply not bound.
+    let bad_flag = options(&["--web-session-id", "not-a-session"]).with_web_session(web_env);
+    assert_eq!(bad_flag.web_session_id, None);
 }
 
 #[test]
@@ -77,20 +85,15 @@ fn a_bound_start_is_reported_without_the_id() {
     assert!(!serde_json::to_string(&ui.events)
         .unwrap()
         .contains(WEB_SESSION));
-    let hash = web_session_hash(WEB_SESSION);
-    assert!(hash.starts_with("sha256:"));
-    assert_eq!(hash.len(), "sha256:".len() + 12);
-    assert_ne!(hash, web_session_hash("cse_ZZZZZZZZ9999"));
     ui.assert_private();
 }
 
 #[test]
 fn an_unbound_start_reports_false() {
-    // An older core reports no `web_session_bound`; one whose Cloud refused
-    // the binding reports false.
-    let mut refused = pending_account();
-    refused["web_session_bound"] = json!(false);
-    for account in [pending_account(), refused] {
+    // An older core, or one whose Cloud refused the binding, names no
+    // session for the attempt; a core naming another session is not bound to
+    // this one either.
+    for account in [pending_account(), pending_bound_to("cse_ZZZZZZZZ9999")] {
         let mut core = fake(account);
         let mut ui = Console::default();
         let opts = options(&["--json"]).with_web_session(web_env);
@@ -125,6 +128,53 @@ fn a_resumed_wait_reports_the_pending_attempts_binding() {
     assert_eq!(setup(&mut core, &mut ui, &opts).unwrap(), 2);
     assert!(sign_in_requests(&core).is_empty());
     assert_eq!(approval_event(&ui)["web_session_bound"], true);
+    // The wait ends with the binding in its result too.
+    assert_eq!(ui.result()["code"], "setup_timeout");
+    assert_eq!(ui.result()["web_session_bound"], true);
+    assert_eq!(ui.result()["web_session"], web_session_hash(WEB_SESSION));
+}
+
+#[test]
+fn resuming_another_sessions_attempt_is_not_bound_to_this_one() {
+    // Another setup started the pending attempt for another web session:
+    // this setup must not claim it, nor print its own session's hash.
+    let other = "cse_ZZZZZZZZ9999";
+    for wait in [false, true] {
+        let mut core = Fake {
+            account: pending_bound_to(other),
+            statuses: VecDeque::from([pending_bound_to(other), pending_bound_to(other)]),
+            ..Fake::default()
+        };
+        let mut ui = Console::default();
+        let args: &[&str] = if wait {
+            &["--json", "--wait", "--timeout", "1"]
+        } else {
+            &["--json"]
+        };
+        let opts = options(args).with_web_session(web_env);
+        assert_eq!(setup(&mut core, &mut ui, &opts).unwrap(), 2);
+        assert!(sign_in_requests(&core).is_empty());
+        for event in [approval_event(&ui), ui.result()] {
+            assert_eq!(event["web_session_bound"], false, "wait {wait}");
+            assert!(event.get("web_session").is_none(), "wait {wait}");
+        }
+        let printed = serde_json::to_string(&ui.events).unwrap();
+        assert!(!printed.contains(&web_session_hash(other)));
+    }
+}
+
+#[test]
+fn a_setup_still_running_says_whether_it_is_bound() {
+    let preparing = json!({"state":"preparing", "phase":"connecting_workspace", "site_url":"https://agentrelay.com"});
+    let mut core = Fake {
+        account: preparing,
+        ..Fake::default()
+    };
+    let mut ui = Console::default();
+    let opts = options(&["--json"]).with_web_session(web_env);
+    assert_eq!(setup(&mut core, &mut ui, &opts).unwrap(), 2);
+    assert_eq!(ui.result()["code"], "setup_in_progress");
+    assert_eq!(ui.result()["web_session_bound"], false);
 }
 
 /// A Cloud on loopback answering each device start with `statuses` in turn;
@@ -198,6 +248,23 @@ fn the_core_sends_the_binding_in_the_device_start() {
     assert_eq!(ui.result()["web_session_bound"], true);
     assert_eq!(ui.result()["web_session"], web_session_hash(WEB_SESSION));
     ui.assert_private();
+}
+
+#[test]
+fn a_renewal_names_no_web_session_or_workspace() {
+    // Cloud does not let a session approve again while the person's earlier
+    // approval for it stands, so a renewal starts unbound.
+    let (site, server) = cloud(vec![201]);
+    let mut core = Running(crate::account::login_start::tests::test_account_at(site));
+    core.0.needing_renewal();
+    let mut ui = Console::default();
+    let opts = options(&["--json", "--workspace", WORKSPACE]).with_web_session(web_env);
+    setup(&mut core, &mut ui, &opts).unwrap();
+    let bodies = server.join().unwrap();
+    assert_eq!(bodies.len(), 1);
+    assert!(bodies[0].get("web_session_id").is_none());
+    assert!(bodies[0].get("workspace_id").is_none());
+    assert_eq!(approval_event(&ui)["web_session_bound"], false);
 }
 
 #[test]

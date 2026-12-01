@@ -36,7 +36,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to the
-# review head e7cce069 of relay#2329 (a device sign-in names its Claude Code on
+# review head b9436edc of relay#2329 (a device sign-in names its Claude Code on
 # the web session; move to its merged rev before landing), over relay main
 # 366cbfd8: #2326 (spawn capabilities advertise subscription usage), over relay
 # main 0f782ce9: #2324 routes managed Copilot and Cursor Dev hooks to Dev,
@@ -72,7 +72,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "e7cce06977ec15793c3e0c32f7b1e2e55b22756a", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "b9436edcd48fef29d78d9ae7296f66dc8e641df8", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:

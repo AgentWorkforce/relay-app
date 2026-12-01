@@ -23,6 +23,6 @@ pub(super) fn approval_link(event: &Value) -> SignInLink {
         user_code: text("user_code"),
         expires_at: text("expires_at"),
         interval: event["interval"].as_u64(),
-        web_session_bound: false,
+        web_session: None,
     }
 }
