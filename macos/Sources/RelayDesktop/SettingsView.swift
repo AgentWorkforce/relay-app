@@ -1030,6 +1030,10 @@ struct RelaySettingsSection: View {
                     codexStopHookRow
                 }
                 if providerID == nil {
+                if AntigravityMessages.shows(setting: model.settings?.antigravityDirectDelivery) {
+                    SettingsDivider()
+                    antigravityMessagesRow
+                }
                 if model.settings?.mobileClaudeHandoff != nil || model.settings?.mobileNativeContinuation != nil {
                     SettingsDivider()
                     mobileContinuationRow
@@ -1406,6 +1410,41 @@ struct RelaySettingsSection: View {
 
     private func setDevinDelivery(_ enabled: Bool) {
         Task { devinDeliveryError = await model.setSetting(SettingsChange(devinDirectDelivery: enabled)) }
+    }
+
+    /// Antigravity has no direct input route. Its lifecycle hooks collect an
+    /// incoming message at the next invocation or when the turn ends. The
+    /// core owns the hook edit and removes only its managed entry.
+    private var antigravityMessagesRow: some View {
+        let connected = model.settings?.antigravityDirectDelivery == true
+        let pending = model.isSettingPending(AntigravityMessages.settingKey)
+        return HStack(alignment: .top, spacing: 14) {
+            SettingsIcon(systemImage: connected ? "checkmark.seal" : "bolt.horizontal.circle")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(AntigravityMessages.title).zoomFont(.body, weight: .medium)
+                Text(connected ? AntigravityMessages.connectedDetail : AntigravityMessages.disconnectedDetail)
+                    .zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let error = model.settingErrors[AntigravityMessages.settingKey] {
+                    notice(error, color: .red)
+                }
+            }
+            Spacer(minLength: 12)
+            if pending {
+                ProgressView().controlSize(.small)
+            } else if connected {
+                Button(AntigravityMessages.disconnectAction) { setAntigravityMessages(false) }
+                    .help(AntigravityMessages.disconnectHelp)
+            } else {
+                Button(AntigravityMessages.connectAction) { setAntigravityMessages(true) }
+                    .help(AntigravityMessages.connectHelp)
+            }
+        }
+        .zoomPadding(16)
+    }
+
+    private func setAntigravityMessages(_ connected: Bool) {
+        Task { await model.setSetting(SettingsChange(antigravityDirectDelivery: connected)) }
     }
 
     /// Agent Relay's Cursor CLI hooks. A Cursor CLI session has no port to

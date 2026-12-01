@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Antigravity can connect incoming messages from Settings.** On macOS, after Antigravity has run, Settings › Messages offers one explicit *Connect* action that adds Agent Relay's managed lifecycle hooks. *Disconnect* removes only those managed hooks. Agent Relay never connects Antigravity because it was detected, launched or upgraded, and a failed hook edit stays visible without claiming it connected.
+
 - **Sign-in prompts stay visible after Cloud refuses a renewed session.** On macOS, Linux and Windows, a late response to a request sent before the refusal no longer clears the prompt to sign in again.
 
 - **A late message send no longer restores the previous account's status.** On macOS, Linux and Windows, switching accounts while a send is in flight leaves the new account's recipient and delivery notes alone, even when the reply arrives for the same recipient name.

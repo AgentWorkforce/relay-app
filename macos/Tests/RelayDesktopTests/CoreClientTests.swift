@@ -395,6 +395,34 @@ final class CoreClientTests: XCTestCase {
         XCTAssertNil(withoutDevin.devinDirectDelivery)
     }
 
+    /// Connecting and disconnecting Antigravity use the one core-owned
+    /// setting. The core remains responsible for preserving user hooks and
+    /// reports the installed managed-hook state back to the row.
+    func testAntigravityMessagesConnectsAndDisconnectsThroughItsOwnSetting() async throws {
+        core.on("settings.get") { _ in
+            ["allow_self_registration": true, "auto_activate": false, "analytics_enabled": true,
+             "antigravity_direct_delivery": false]
+        }
+        core.on("settings.set") { params in
+            let connected = try XCTUnwrap((params as? [String: Bool])?["antigravity_direct_delivery"])
+            XCTAssertEqual(params as? [String: Bool], ["antigravity_direct_delivery": connected])
+            return ["allow_self_registration": true, "auto_activate": false, "analytics_enabled": true,
+                    "antigravity_direct_delivery": connected]
+        }
+        let client = CoreClient(socketPath: core.path)
+        let before = try await client.settingsGet()
+        XCTAssertEqual(before.antigravityDirectDelivery, false)
+        let connected = try await client.settingsSet(SettingsChange(antigravityDirectDelivery: true))
+        XCTAssertEqual(connected.antigravityDirectDelivery, true)
+        let disconnected = try await client.settingsSet(SettingsChange(antigravityDirectDelivery: false))
+        XCTAssertEqual(disconnected.antigravityDirectDelivery, false)
+        core.on("settings.get") { _ in
+            ["allow_self_registration": true, "auto_activate": false, "analytics_enabled": true]
+        }
+        let unsupported = try await client.settingsGet()
+        XCTAssertNil(unsupported.antigravityDirectDelivery)
+    }
+
     func testCodexStopHookSettingDecodesAndSetsOnlyItsOwnKey() async throws {
         core.on("settings.get") { _ in
             ["allow_self_registration": true, "auto_activate": false, "analytics_enabled": true,
