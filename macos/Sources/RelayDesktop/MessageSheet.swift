@@ -68,10 +68,7 @@ struct MessageSheet: View {
                 }
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(draft.sending ? "Sending…" : (queues ? "Queue Anyway" : "Send"), action: send)
-                    .keyboardShortcut(.defaultAction)
-                    .buttonStyle(AgentRelayPrimaryButtonStyle())
-                    .disabled(!canSend)
+                sendButton
             }
             // A failed read says so, and when it is tried again, even over
             // the history read before it.
@@ -136,6 +133,20 @@ struct MessageSheet: View {
         case .waiting: return .orange
         case .failed: return .red
         case .unknown: return .secondary
+        }
+    }
+
+    @ViewBuilder private var sendButton: some View {
+        let label = draft.sending ? "Sending…" : (queues ? "Queue Anyway" : "Send")
+        if draft.canSubmitWithReturn {
+            Button(label, action: send)
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(AgentRelayPrimaryButtonStyle())
+                .disabled(!canSend)
+        } else {
+            Button(label, action: send)
+                .buttonStyle(AgentRelayPrimaryButtonStyle())
+                .disabled(!canSend)
         }
     }
 

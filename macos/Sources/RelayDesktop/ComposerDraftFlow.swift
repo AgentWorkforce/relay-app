@@ -25,6 +25,10 @@ struct ComposerDraftFlow {
         !sending && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
+    // Return may be the event that mounts a recovered draft. Only the Send
+    // button can retry a message whose earlier delivery is uncertain.
+    var canSubmitWithReturn: Bool { canSend && !visibleSendUnconfirmed }
+
     mutating func appear(at endpoint: String, relay: RelayModel) {
         isPresented = true
         recover(at: endpoint, relay: relay)
@@ -60,6 +64,8 @@ struct ComposerDraftFlow {
         } ?? ""
         if draft.sendUnconfirmed {
             error = "The earlier send was not confirmed\(detail). Check the conversation before resending."
+        } else if draft.failure != nil {
+            error = "The earlier send did not start\(detail). Review before sending."
         }
     }
 
@@ -100,9 +106,14 @@ struct ComposerDraftFlow {
                            at currentEndpoint: String, relay: RelayModel) {
         defer { sending = false }
         guard isPresented else {
-            if case .failed(let failure) = result {
+            switch result {
+            case .failed(let failure):
                 relay.saveInterruptedDraft(attempt.body, account: attempt.scope, endpoint: attempt.endpoint,
                                           sendUnconfirmed: true, failure: failure)
+            case .notSubmitted(let failure):
+                relay.saveInterruptedDraft(attempt.body, account: attempt.scope, endpoint: attempt.endpoint,
+                                          failure: failure)
+            case .sent, .accountChanged: break
             }
             return
         }
@@ -111,20 +122,37 @@ struct ComposerDraftFlow {
         recover(at: currentEndpoint, relay: relay)
         guard attempt.account == relay.sendAccountToken else { return }
         guard RelayModel.endpoint(currentEndpoint) == attempt.endpoint else {
-            if case .failed(let failure) = result {
+            switch result {
+            case .failed(let failure):
                 relay.saveInterruptedDraft(attempt.body, account: attempt.scope, endpoint: attempt.endpoint,
                                           sendUnconfirmed: true, failure: failure)
+            case .notSubmitted(let failure):
+                relay.saveInterruptedDraft(attempt.body, account: attempt.scope, endpoint: attempt.endpoint,
+                                          failure: failure)
+            case .sent, .accountChanged: break
             }
             return
         }
         switch result {
         case .sent, .accountChanged: break
         case .failed(let failure):
-            error = failure
             if text.isEmpty {
+                error = failure
                 text = attempt.body
                 visibleSendUnconfirmed = true
                 visibleFailure = failure
+            } else {
+                relay.saveInterruptedDraft(attempt.body, account: attempt.scope, endpoint: attempt.endpoint,
+                                          sendUnconfirmed: true, failure: failure)
+            }
+        case .notSubmitted(let failure):
+            if text.isEmpty {
+                error = failure
+                text = attempt.body
+                visibleFailure = failure
+            } else {
+                relay.saveInterruptedDraft(attempt.body, account: attempt.scope, endpoint: attempt.endpoint,
+                                          failure: failure)
             }
         }
     }

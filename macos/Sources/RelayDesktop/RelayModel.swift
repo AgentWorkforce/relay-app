@@ -1027,26 +1027,30 @@ final class RelayModel {
                          received: (MessageState?) -> Void) async -> SendMessageResult {
         let key = draftEndpoint ?? "local-session:\(id)"
         guard current == account else {
-            saveInterruptedDraft(text, account: draftScope, endpoint: key, sendUnconfirmed: true)
+            saveInterruptedDraft(text, account: draftScope, endpoint: key,
+                                 failure: "Account changed before sending")
             return .accountChanged
         }
         guard let session = sessions.first(where: { $0.id == id }), session.running != false,
               model?.hiddenSessionIDs.contains(session.uploadKey ?? id) != true else {
-            return .failed("This session can’t receive messages.")
+            return .notSubmitted("This session can’t receive messages.")
         }
         if session.registration == nil {
-            guard session.live, workspace != nil else { return .failed(switchHelp(session, presence: presence(of: session))) }
+            guard session.live, workspace != nil else {
+                return .notSubmitted(switchHelp(session, presence: presence(of: session)))
+            }
             requestRelay(true, for: session, account: current)
         }
         await settled(id)
         guard current == account else {
-            saveInterruptedDraft(text, account: draftScope, endpoint: key, sendUnconfirmed: true)
+            saveInterruptedDraft(text, account: draftScope, endpoint: key,
+                                 failure: "Account changed before sending")
             return .accountChanged
         }
         guard let session = sessions.first(where: { $0.id == id }), session.running != false,
               model?.hiddenSessionIDs.contains(session.uploadKey ?? id) != true,
               let address = session.registration?.address, !address.isEmpty else {
-            return .failed(errors[id] ?? "This session is no longer on the relay.")
+            return .notSubmitted(errors[id] ?? "This session is no longer on the relay.")
         }
         return await sendMessage(to: address, text: text, showsEcho: false,
                                  expectedAccount: current, draftScope: draftScope,
@@ -1146,6 +1150,7 @@ final class RelayModel {
     enum SendMessageResult: Equatable {
         case sent
         case failed(String)
+        case notSubmitted(String)
         case accountChanged
     }
 
@@ -1227,11 +1232,11 @@ final class RelayModel {
                      received: (MessageState?) -> Void = { _ in }) async -> SendMessageResult {
         let endpoint = Self.endpoint(raw)
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !body.isEmpty else { return .failed("Type a message first.") }
+        guard !body.isEmpty else { return .notSubmitted("Type a message first.") }
         let interruptedEndpoint = draftEndpoint ?? endpoint
         guard expectedAccount == nil || expectedAccount == account else {
             saveInterruptedDraft(body, account: draftScope, endpoint: interruptedEndpoint,
-                                 sendUnconfirmed: true)
+                                 failure: "Account changed before sending")
             return .accountChanged
         }
         let current = account

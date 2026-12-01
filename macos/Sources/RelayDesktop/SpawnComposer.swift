@@ -26,7 +26,7 @@ struct SpawnComposer: View {
                     .focused($focused)
                     .zoomPadding(.vertical, 5)
                     .accessibilityLabel(SpawnHandover.composerPlaceholder(name))
-                    .onSubmit(send)
+                    .onSubmit { if draft.canSubmitWithReturn { send() } }
                 Button(sendLabel, action: send)
                     .buttonStyle(AgentRelayPrimaryButtonStyle())
                     .disabled(!draft.canSend)
@@ -110,7 +110,7 @@ struct SpawnComposer: View {
                                                  draftScope: attempt.scope,
                                                  draftEndpoint: attempt.endpoint)
             } else {
-                result = .failed("This session has no relay address.")
+                result = .notSubmitted("This session has no relay address.")
             }
             draft.complete(result, attempt: attempt, at: draftEndpoint, relay: relay)
         }
