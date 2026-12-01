@@ -63,11 +63,11 @@ service-callers-dev-attest = []
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
 agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "0f782ce93a1bd545a82020f2b3dfdfe1b2f4982a", default-features = false }
-# RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
-# revision so the provider helpers and Desktop share one ai-hist and SQLite.
-ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
+# This RelayHistory revision recovers the client of a forked Claude session.
+# Desktop and its provider helpers share one ai-hist and SQLite.
+ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "0f4440808b34d353bb925bf925f12ecf524a4347", features = ["opencode-backup", "git-hooks", "fs-events"] }
 # Remote source connectors for session history (`devin-cloud`, `cursor-cloud`).
-history-provider-sources = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b" }
+history-provider-sources = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "0f4440808b34d353bb925bf925f12ecf524a4347" }
 # The watcher ai-hist's own watch is built on, for selected mode's catalog
 # (src/probe/inventory.rs), which ai-hist's sync-driven watch cannot serve.
 notify = "8"
