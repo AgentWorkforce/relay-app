@@ -324,48 +324,23 @@ impl Watching {
 mod admission_tests {
     use super::*;
     #[test]
-    fn recent_priority_is_bounded_and_keeps_a_backlog_turn() {
+    fn recent_priority_membership_is_bounded_and_completion_removes_only_its_paths() {
         let mut pending = Owed {
-            first: Instant::now(),
-            sources: Default::default(),
-            full: false,
-            fs_event: true,
+            first: Instant::now(), sources: Default::default(), full: false, fs_event: true,
             priority: Default::default(),
-            paths: (0..100)
-                .map(|n| PathBuf::from(format!("path-{n}")))
-                .collect(),
+            paths: (0..100).map(|n| PathBuf::from(format!("path-{n}"))).collect(),
         };
-        for n in 0..100 {
-            pending.prioritize(&PathBuf::from(format!("path-{n}")));
-        }
+        for n in 0..100 { pending.prioritize(&PathBuf::from(format!("path-{n}"))); }
         assert_eq!(pending.priority.len(), 32);
-        let turn = pending.paths();
-        assert_eq!(turn.len(), 8);
-        assert_eq!(&turn[..4], &pending.priority[..4]);
-        assert!(turn[4..]
-            .iter()
-            .all(|path| !pending.priority.contains(path)));
-        let recent: Vec<_> = (0..8).map(|n| PathBuf::from(format!("path-{n}"))).collect();
-        let mixed = pending.paths_with_recent(&recent);
-        assert_eq!(mixed.len(), 8);
-        assert_eq!(&mixed[..4], &recent[..4]);
-        assert_eq!(
-            mixed
-                .iter()
-                .filter(|path| pending.priority.contains(path))
-                .count(),
-            2
-        );
-        assert_eq!(
-            mixed
-                .iter()
-                .filter(|path| !recent.contains(path) && !pending.priority.contains(path))
-                .count(),
-            2
-        );
-        pending.completed(&turn);
-        assert_eq!(pending.paths.len(), 92);
+        let newest = pending.priority[0].clone();
+        for _ in 0..100 { pending.prioritize(&newest); }
+        assert_eq!(pending.priority.len(), 32);
+        assert_eq!(pending.priority.iter().filter(|path| **path == newest).count(), 1);
+        let completed = pending.priority[..4].to_vec();
+        pending.completed(&completed);
+        assert_eq!(pending.paths.len(), 96);
         assert_eq!(pending.priority.len(), 28);
+        assert!(completed.iter().all(|path| !pending.paths.contains(path)));
     }
 
     #[test]
