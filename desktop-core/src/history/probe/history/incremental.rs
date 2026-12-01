@@ -206,8 +206,9 @@ pub fn reconciliation(store: &SessionStore, settings: &RootSettings) -> Result<R
     Ok(rounds)
 }
 
-/// Bound metadata to 64 entries and acquisition to eight paths. A single
-/// transcript/database keeps the SDK's existing atomic acquisition boundary.
+/// Bound metadata to 64 entries and acquisition to one path, then return to
+/// the caller so newly owed hot work can run. A single transcript/database
+/// keeps the SDK's existing atomic acquisition boundary.
 pub fn reconcile_step(
     round: &mut Reconciliation,
     stopped: impl Fn() -> bool + Send + 'static,
@@ -218,7 +219,7 @@ pub fn reconcile_step(
     let stop = Stop::follow(stopped);
     let mut options = SyncOptions::default();
     options.stop = Some(stop.token());
-    let step = round.inner.step(64, 8, options).map_err(Into::into);
+    let step = round.inner.step(64, 1, options).map_err(Into::into);
     wsl_capture::tolerate_step(round, step)
 }
 
