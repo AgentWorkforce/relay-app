@@ -2302,7 +2302,8 @@ private enum SecureStore {
                 reportConnectionFailure(error, from: ticket, channel: agent.source == .channel)
             }
         }
-        await refreshDelivery(for: agent)
+        // One lookup per history load, final receipts included.
+        await refreshDelivery(for: agent, rechecksFinal: true)
     }
     /// What a read of an agent's DM history found.
     enum DirectHistory {
@@ -2404,13 +2405,20 @@ private enum SecureStore {
     /// conversation or a newer message is dropped; a failed, unavailable or
     /// unmatched lookup stays unknown. There is no other request, credential
     /// or fallback route.
+    ///
+    /// `rechecksFinal`: ask even when the stored receipt is final (Read,
+    /// failed, or a person's Accepted), so a fresh answer can withdraw it.
+    /// Only a history load passes it, once per load; the post-send poll
+    /// stops at a final receipt.
     @discardableResult
-    func refreshDelivery(for agent: RelayAgent) async -> Bool {
+    func refreshDelivery(for agent: RelayAgent, rechecksFinal: Bool = false) async -> Bool {
         // Without a proven person, or in a channel, nothing can ever be asked.
         guard let binding = outgoingReceiptBinding(for: agent) else {
             return signedInAuthor == nil || agent.source == .channel
         }
-        if outgoingReceipts[binding]?.settled(recipientIsAgent: binding.recipientIsAgent) == true { return true }
+        if !rechecksFinal, outgoingReceipts[binding]?.settled(recipientIsAgent: binding.recipientIsAgent) == true {
+            return true
+        }
         let issued = (receiptLookupsIssued[binding] ?? 0) + 1
         receiptLookupsIssued[binding] = issued
         let result: Any
