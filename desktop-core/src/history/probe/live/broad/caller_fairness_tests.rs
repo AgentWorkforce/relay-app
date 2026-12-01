@@ -258,3 +258,106 @@ fn cold_turns_bound_enumeration_and_acquisition_without_losing_the_round_cursor(
         },
     );
 }
+
+#[test]
+fn ordinary_window_acquires_one_physical_file_once_without_acknowledging_its_other_locator() {
+    scheduling_tests::with_native_scheduler(
+        "history::probe::live::broad::caller_fairness_tests::ordinary_window_acquires_one_physical_file_once_without_acknowledging_its_other_locator",
+        true,
+        |scheduler, home, _| {
+            scheduler.initial = None;
+            let left_dir = home.join(".claude/projects/same-file-left");
+            let right_dir = home.join(".claude/projects/same-file-right");
+            std::fs::create_dir_all(&left_dir).unwrap();
+            std::fs::create_dir_all(&right_dir).unwrap();
+            let id = "aaaaaaaa-2222-4333-8444-555555555555";
+            let left = left_dir.join(format!("{id}.jsonl"));
+            let right = right_dir.join(format!("{id}.jsonl"));
+            native(&left, id);
+            std::fs::hard_link(&left, &right).unwrap();
+            assert!(same_file::is_same_file(&left, &right).unwrap());
+            // Establish that BOTH original locators are admitted by the real
+            // SDK, rather than relying on a refused symlink/malformed source.
+            for path in [&left, &right] {
+                assert!(history::sweep_paths_with_roots(
+                    &scheduler.context.store, true, Some(vec![Source::Claude]),
+                    Some(vec![path.clone()]), vec![], || false,
+                ).unwrap().is_some());
+            }
+            scheduler.owed = Some(Owed {
+                first: Instant::now(), sources: HashSet::from([Source::Claude]),
+                full: false, fs_event: true, priority: vec![],
+                paths: HashSet::from([left.clone(), right.clone()]),
+            });
+            scheduler.hot();
+            let ticks = scheduler.context.shared.state().metrics.ticks_by_trigger
+                .get("fs-event").copied().unwrap_or(0);
+            assert_eq!(ticks, 1, "different locators of one physical file must not bypass the pacing window");
+            let pending = scheduler.owed.as_ref().unwrap();
+            assert_eq!(pending.paths.len(), 1, "selector identity must not acknowledge another SDK locator");
+            assert!(pending.paths.contains(&left) || pending.paths.contains(&right));
+            scheduler.hot();
+            assert!(scheduler.owed.is_none(), "the retained locator receives its own later acquisition");
+            assert!(crate::history::probe::live::tests::events(scheduler.context.store.db_path(), id) > 0);
+        },
+    );
+}
+
+#[test]
+fn a_refused_locator_cannot_permanently_coalesce_its_healthy_alias() {
+    scheduling_tests::with_native_scheduler(
+        "history::probe::live::broad::caller_fairness_tests::a_refused_locator_cannot_permanently_coalesce_its_healthy_alias",
+        true,
+        |scheduler, home, _| {
+            let first = home.join(".claude/projects/alias-a-refused");
+            let second = home.join(".claude/projects/alias-b-healthy");
+            std::fs::create_dir_all(&first).unwrap();
+            std::fs::create_dir_all(&second).unwrap();
+            let id = "bbbbbbbb-2222-4333-8444-555555555555";
+            let bad = first.join(format!("{id}.jsonl"));
+            let good = second.join(format!("{id}.jsonl"));
+            native(&bad, id);
+            std::fs::hard_link(&bad, &good).unwrap();
+            assert!(same_file::is_same_file(&bad, &good).unwrap());
+            let acquire = |path: &Path| history::sweep_paths_with_roots(
+                &scheduler.context.store, true, Some(vec![Source::Claude]),
+                Some(vec![path.to_path_buf()]), vec![], || false,
+            );
+            for path in [&bad, &good] { assert!(acquire(path).unwrap().is_some()); }
+            let sql_path = bad.to_str().unwrap().replace('\'', "''");
+            rusqlite::Connection::open(scheduler.context.store.db_path()).unwrap()
+                .execute_batch(&format!(
+                    "CREATE TRIGGER synthetic_refused_locator BEFORE INSERT ON sessions
+                     WHEN NEW.source='claude' AND NEW.raw_path='{sql_path}'
+                     BEGIN SELECT RAISE(ABORT,'synthetic locator refusal'); END;"
+                )).unwrap();
+            let refused = acquire(&bad).unwrap_err();
+            assert!(refused.downcast_ref::<ai_hist::Error>().is_some());
+            assert!(ordinary::continue_window::<()>(&Err(refused)), "fixture requires a continuable locator refusal");
+            assert!(acquire(&good).unwrap().is_some(), "same physical file has a genuinely healthy locator");
+            let row = json!({"type":"user","sessionId":id,
+                "uuid":"cccccccc-2222-4333-8444-555555555555","parentUuid":id,
+                "isSidechain":false,"cwd":"/synthetic/fairness","version":"2.1.0",
+                "timestamp":chrono::Utc::now().to_rfc3339(),"userType":"external",
+                "message":{"role":"user","content":"Synthetic healthy alias progress"}});
+            crate::history::probe::live::tests::append(&bad, &format!("{row}\n"));
+            scheduler.initial = None;
+            scheduler.selection = Default::default();
+            scheduler.owed = Some(Owed {
+                first: Instant::now(), sources: HashSet::from([Source::Claude]),
+                full: false, fs_event: true, priority: vec![],
+                paths: HashSet::from([bad.clone(), good.clone()]),
+            });
+            // Sorted same-class A,B order repeats across windows when every
+            // selected alias is rotated but failed A claims physical identity.
+            // No new filesystem notice, append or poll rescues healthy B.
+            for _ in 0..3 { scheduler.hot(); }
+            assert!(scheduler.context.shared.state().metrics.ticks_failed > 0);
+            assert_eq!(crate::history::probe::live::tests::events(scheduler.context.store.db_path(), id), 2,
+                "a failed alias must not suppress healthy physical-file progress");
+            let pending = scheduler.owed.as_ref().unwrap();
+            assert!(pending.paths.contains(&bad), "refused locator remains owed");
+            assert!(!pending.paths.contains(&good), "only real healthy acquisition completes its locator");
+        },
+    );
+}
