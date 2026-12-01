@@ -765,11 +765,6 @@ import_signing_certificate() {
   [ -n "$MACOS_SIGNING_IDENTITY" ] || die "CSC_LINK contains no valid Developer ID Application signing identity"
 }
 
-# A hard link, made once the helper is signed (re-signing replaces the file
-# and would leave the link on the old bytes): the session collector the core
-# starts runs as it, so Activity Monitor lists it apart from the core. Not a
-# symlink, which the process would be named after the target of; not a copy,
-# which would add the whole core to the download.
 # Signs each framework in the bundle with `sign`, before the bundle itself:
 # the outer signature seals the nested code.
 sign_frameworks() {
@@ -780,6 +775,11 @@ sign_frameworks() {
   done
 }
 
+# A hard link, made once the helper is signed (re-signing replaces the file
+# and would leave the link on the old bytes): the session collector the core
+# starts runs as it, so Activity Monitor lists it apart from the core. Not a
+# symlink, which the process would be named after the target of; not a copy,
+# which would add the whole core to the download.
 link_sessions_helper() {
   ln "$APP_BUNDLE/Contents/Helpers/$HELPER_NAME" "$APP_BUNDLE/Contents/Helpers/$HELPER_NAME (Sessions)"
 }

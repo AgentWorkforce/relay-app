@@ -53,7 +53,7 @@ pub const SUMMARY_REQUEST: &str = "Summarize what's on this page in a few short 
 pub const QUESTION_SUFFIX: &str = "(Answer about this page. If it helps, end with ACTIONS: and SUGGESTIONS: lines as before.)";
 
 /// Added instead to a question spoken on a call: the answer is said aloud,
-/// and a short one is written, and so heard, much sooner.
+/// so it is asked for in a sentence or two rather than as a panel answer.
 pub const SPOKEN_SUFFIX: &str = "(I asked this out loud on a call, and your answer will be spoken. Answer about this page in one or two short sentences, as you would say them: no lists, no Markdown, no links, no SUGGESTIONS: line. If I asked you to open something, you may still end with an ACTIONS: line.)";
 
 /// What Skip is told it can do in the app. The core takes only these
@@ -160,10 +160,19 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
     }
     let mut expected = "assistant";
     for turn in window(&params.turns) {
-        // The conversation alternates; a turn out of step (or with a role
-        // Skip does not take) is left out rather than sent as the person's.
+        // The conversation alternates. A question with no answer before it
+        // (the summary never came) gets a placeholder answer so it is kept;
+        // any other turn out of step, or with a role Skip does not take, is
+        // left out rather than sent as the person's.
         let role = turn.role.as_str();
-        if role != expected || turn.content.trim().is_empty() {
+        if turn.content.trim().is_empty() {
+            continue;
+        }
+        if role == "user" && expected == "assistant" {
+            turns.push(("assistant".into(), "(No answer.)".into()));
+            expected = "user";
+        }
+        if role != expected {
             continue;
         }
         turns.push((role.to_string(), turn.content.clone()));
@@ -341,7 +350,7 @@ pub(crate) async fn call(
         }
         method::SkipPanelVoiceState::NAME => {
             answer::<method::SkipPanelVoiceState, _>(raw, |_: NoParams| async {
-                Ok(panel.voice_state())
+                Ok(panel.voice_state_now(core).await)
             })
             .await
         }

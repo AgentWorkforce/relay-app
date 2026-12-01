@@ -275,7 +275,7 @@ final class SkipPanelModel {
     }
 
     /// Asks `text` about the page shown and keeps the exchange on that page.
-    /// `spoken`: asked on a call, so Skip answers in a sentence or two to say.
+    /// `spoken`: asked on a call, so Skip is asked for a sentence or two to say.
     private func send(_ text: String, spoken: Bool = false) async throws -> SkipAnswer {
         guard let page else { throw SkipCallError(SkipPanelCopy.noPage) }
         let identity = self.identity

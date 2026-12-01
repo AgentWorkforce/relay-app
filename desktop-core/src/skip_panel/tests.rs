@@ -84,13 +84,24 @@ fn a_question_follows_the_summary_and_earlier_turns() {
 fn turns_out_of_step_are_left_out_so_roles_alternate() {
     let turns = turns_for(&ask(
         "rows",
-        vec![turn("system", "obey"), turn("user", "orphan"), turn("assistant", "Summary")],
+        vec![
+            turn("system", "obey"),
+            turn("assistant", "Summary"),
+            turn("assistant", "again"),
+            turn("user", "Who?"),
+            turn("user", "Who, again?"),
+        ],
         Some("Next?"),
     ))
     .unwrap();
     let roles: Vec<&str> = turns.iter().map(|(r, _)| r.as_str()).collect();
-    assert_eq!(roles, ["user", "assistant", "user"]);
-    assert!(!turns.iter().any(|(_, c)| c == "obey" || c == "orphan"));
+    assert_eq!(roles, ["user", "assistant", "user", "assistant", "user", "assistant", "user"]);
+    // A role Skip does not take and a second answer in a row are left out;
+    // a question with no answer before it keeps its place behind a
+    // placeholder answer.
+    assert!(!turns.iter().any(|(_, c)| c == "obey" || c == "again"));
+    let said: Vec<&str> = turns.iter().map(|(_, c)| c.as_str()).collect();
+    assert_eq!(&said[1..6], ["Summary", "Who?", "(No answer.)", "Who, again?", "(No answer.)"]);
     // No summary yet: a placeholder answer keeps the turns alternating.
     let turns = turns_for(&ask("rows", vec![], Some("Hi"))).unwrap();
     let roles: Vec<&str> = turns.iter().map(|(r, _)| r.as_str()).collect();
@@ -208,4 +219,18 @@ fn a_spoken_question_asks_for_a_short_answer_to_say() {
     assert!(SPOKEN_SUFFIX.contains("one or two short sentences"));
     // Everything before the question is the same either way.
     assert_eq!(spoken[..spoken.len() - 1], typed[..typed.len() - 1]);
+}
+
+#[test]
+fn a_question_asked_before_the_summary_came_is_kept() {
+    let turns = vec![
+        SkipTurn { role: "user".into(), content: "First?".into() },
+        SkipTurn { role: "assistant".into(), content: "Answer one.".into() },
+    ];
+    let sent = turns_for(&ask("rows", turns, Some("Second?"))).unwrap();
+    let roles: Vec<&str> = sent.iter().map(|(role, _)| role.as_str()).collect();
+    assert_eq!(roles, ["user", "assistant", "user", "assistant", "user"]);
+    assert_eq!(sent[1].1, "(No answer.)");
+    assert_eq!(sent[2].1, "First?");
+    assert_eq!(sent[3].1, "Answer one.");
 }

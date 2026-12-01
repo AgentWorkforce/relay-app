@@ -85,6 +85,78 @@ final class SkipPanelModelTests: XCTestCase {
         XCTAssertEqual(model.thread?.turns.map(\.content), ["Why is fix-ci stuck?", "It's waiting on CI."])
         XCTAssertEqual(model.earlierTurns().first?.content, "Summary 1", "a call starts knowing the summary")
     }
+
+    func testASpokenAnswersNavigationRunsOnceThroughTheCheckedPath() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        core.on("skip_panel.state") { _ in ["enabled": true, "enabled_by_environment": false] }
+        core.on("skip_panel.ask") { params in
+            guard params["question"] is String else {
+                return ["message": "Summary", "suggestions": [String](), "actions": [[String: Any]]()]
+            }
+            let open: [String: Any] = ["kind": "search_sessions", "query": "fix-ci", "label": NSNull(),
+                                       "session_id": NSNull(), "pane": NSNull(), "show": NSNull(), "layout": NSNull()]
+            return ["message": "Searching.", "suggestions": [String](), "actions": [open]]
+        }
+        let model = model(core)
+        var performed: [SkipAppAction] = []
+        model.perform = { action in
+            performed.append(action)
+            return true
+        }
+        let running = Task { await model.run(identity: "site|me|ws") }
+        defer { running.cancel() }
+        let enabled = await eventually { model.isEnabled }
+        XCTAssertTrue(enabled)
+        model.show(page)
+        let summarized = await eventually(5) { model.thread?.summary != nil }
+        XCTAssertTrue(summarized)
+        _ = try? await model.askSpoken("Find fix-ci")
+        XCTAssertEqual(performed.map(\.kind), [.searchSessions])
+        XCTAssertEqual(performed.first?.query, "fix-ci")
+        XCTAssertEqual(model.threads[page.key]?.done, ["Skip: Search sessions for “fix-ci”"])
+    }
+
+    func testAnotherAccountOrWorkspaceEndsTheCallAndReportsItOnce() async {
+        let core = core()
+        defer { core.stop() }
+        var events: [String] = []
+        final class Transport: SkipVoiceTransport {
+            var onEvent: (([String: Any]) -> Void)?
+            var onDisconnect: (() -> Void)?
+            let note: (String) -> Void
+            init(note: @escaping (String) -> Void) { self.note = note }
+            func makeOffer() async throws -> String { "offer" }
+            func accept(answer: String) async throws {}
+            func send(_ event: [String: Any]) -> Bool { true }
+            func tearDown() { note("tear down") }
+        }
+        let services = SkipCallServices(
+            state: { SkipVoiceState(available: true) },
+            start: { _ in SkipVoiceCall(sdp: "answer", sessionId: "rtc_1") },
+            report: { params in
+                events.append("report \(params.sessionId)")
+                return SkipVoiceUsage(reported: true)
+            },
+            transport: { Transport(note: { events.append($0) }) },
+            microphone: { true }
+        )
+        let defaults = UserDefaults(suiteName: "skip-panel-\(UUID().uuidString)")!
+        let model = SkipPanelModel(client: CoreClient(socketPath: core.path), defaults: defaults, call: services)
+        let first = Task { await model.run(identity: "site|me|ws") }
+        let enabled = await eventually { model.isEnabled }
+        XCTAssertTrue(enabled)
+        await model.call.start()
+        XCTAssertEqual(model.call.phase, .live)
+        first.cancel()
+
+        let second = Task { await model.run(identity: "site|me|other-ws") }
+        defer { second.cancel() }
+        let ended = await eventually { model.call.phase == .idle }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(events, ["tear down", "report rtc_1"])
+        XCTAssertEqual(model.call.error, SkipVoiceCopy.identityChanged)
+    }
 }
 
 private final class Counter: @unchecked Sendable {

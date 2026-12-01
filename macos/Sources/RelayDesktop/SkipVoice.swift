@@ -20,6 +20,8 @@ enum SkipVoiceCopy {
     static let confirm = "Ask"
     static let cancel = "Don't ask"
     static let confirmCancelled = "I won't ask Skip that."
+    static let asking = "Asking Skip now."
+    static let okay = "Okay."
     /// What Skip says when the answer is longer than a call should speak.
     static let restInPanel = "The rest is in the Skip panel."
     /// Shown under a spoken question in the conversation.
@@ -120,6 +122,24 @@ enum SkipVoiceRisk {
         "terminat", "revok", "rotat", "purchas", "refund", "transfer", "pay", "push", "ship", "wipe", "drop",
     ]
 
+    enum Reply { case yes, no }
+
+    /// A spoken answer to "Ask Skip this?": yes, no, or neither.
+    static func reply(_ text: String) -> Reply? {
+        let words = text.lowercased()
+            .components(separatedBy: CharacterSet.letters.union(.whitespaces).inverted)
+            .joined()
+            .split(separator: " ")
+            .map(String.init)
+        let phrase = words.joined(separator: " ")
+        let yes = ["yes", "yeah", "yep", "sure", "ok", "okay", "go ahead", "do it", "confirm", "please do", "ask it"]
+        let no = ["no", "nope", "cancel", "don't", "dont", "stop", "never mind", "nevermind", "not now"]
+        guard words.count <= 4 else { return nil }
+        if no.contains(where: { phrase == $0 || phrase.hasPrefix($0 + " ") }) { return .no }
+        if yes.contains(where: { phrase == $0 || phrase.hasPrefix($0 + " ") }) { return .yes }
+        return nil
+    }
+
     static func needsConfirmation(_ text: String) -> Bool {
         text.lowercased()
             .components(separatedBy: CharacterSet.letters.inverted)
@@ -138,8 +158,9 @@ struct SkipVoiceTiming {
         case askSent = "ask_sent"
         case answered
         case spoken
-        /// GPT-Live's first words after the answer was handed to it.
-        case firstAudible = "first_audible"
+        /// GPT-Live's first transcribed words after the answer was handed to
+        /// it: close to, but not, the first sound from the speaker.
+        case firstTranscript = "first_output_transcript"
     }
 
     private static let log = Logger(subsystem: "com.agentrelay.desktop", category: "voice-timing")

@@ -45,8 +45,7 @@ pub struct SkipAskParams {
     /// summary.
     pub question: Option<String>,
     /// The question was spoken on a call: Skip answers in a sentence or two
-    /// as it would say them, which it writes much faster than a panel
-    /// answer.
+    /// as it would say them, instead of a full panel answer.
     #[serde(default)]
     pub spoken: bool,
 }

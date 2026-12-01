@@ -92,7 +92,8 @@ pub fn outcome(result: &Result<Value, CloudError>) -> Outcome {
     }
 }
 
-/// The history a call starts with: the latest `HISTORY` turns Cloud takes,
+/// The history a call starts with: the page's summary (the first turn,
+/// Skip's) and the latest turns after it, `HISTORY` in all as Cloud takes,
 /// each cut to `HISTORY_CHARS`.
 pub fn history(turns: &[SkipTurn]) -> Vec<Value> {
     let kept: Vec<Value> = turns
@@ -103,7 +104,13 @@ pub fn history(turns: &[SkipTurn]) -> Vec<Value> {
             (!text.trim().is_empty()).then(|| json!({"role": turn.role, "text": text.trim_end()}))
         })
         .collect();
-    kept[kept.len().saturating_sub(HISTORY)..].to_vec()
+    if kept.len() <= HISTORY {
+        return kept;
+    }
+    let summary = turns.first().is_some_and(|turn| turn.role == "assistant") as usize;
+    let mut sent = kept[..summary].to_vec();
+    sent.extend_from_slice(&kept[kept.len() - (HISTORY - summary)..]);
+    sent
 }
 
 /// Cloud's own words when it said why, else `fallback`.
@@ -247,6 +254,21 @@ async fn report(
     Ok((wanted_outcome, remaining))
 }
 
+/// Ends a call whose start could not be saved: its length (none) is sent
+/// once, since nothing here would send it again.
+async fn end_unsaved(core: &Arc<Core>, workspace: &str, session_id: &str) {
+    let path = format!(
+        "/workspaces/{}/voice/live-sessions/{}/usage",
+        segment(workspace),
+        segment(session_id)
+    );
+    let _ = core
+        .plugins
+        .cloud
+        .request("POST", path, Some(json!({"seconds": 0})))
+        .await;
+}
+
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
@@ -277,6 +299,18 @@ impl SkipPanel {
             available: reason.is_none(),
             reason,
         }
+    }
+
+    /// `voice_state`, after sending any lengths Cloud has not taken yet:
+    /// the app reads it every 30 seconds, so a report kept after a failure
+    /// is not left waiting for the next call.
+    pub(crate) async fn voice_state_now(&self, core: &Arc<Core>) -> SkipVoiceState {
+        let log = self.calls();
+        let pending = log.calls().iter().any(|call| call.seconds.is_some());
+        if let (true, Ok((site, workspace))) = (pending, account(core)) {
+            let _ = report(core, &log, &site, &workspace, None, now_ms()).await;
+        }
+        self.voice_state()
     }
 
     fn voice_allowed(&self) -> Result<(), RpcError> {
@@ -327,17 +361,24 @@ impl SkipPanel {
             .as_str()
             .filter(|id| !id.is_empty())
             .ok_or_else(unreadable)?;
-        let answer_sdp = answer["sdp"]
-            .as_str()
-            .filter(|sdp| !sdp.is_empty())
-            .ok_or_else(unreadable)?;
-        log.started(Call {
+        // From here Cloud holds one of the person's call slots for this
+        // call: any failure ends it at once rather than leaving it to run.
+        let call = Call {
             session_id: session_id.to_string(),
-            site_url: site,
-            workspace_id: workspace,
+            site_url: site.clone(),
+            workspace_id: workspace.clone(),
             started_ms: now_ms(),
             seconds: None,
-        })?;
+        };
+        if let Err(error) = log.started(call) {
+            end_unsaved(core, &workspace, session_id).await;
+            return Err(error);
+        }
+        let Some(answer_sdp) = answer["sdp"].as_str().filter(|sdp| !sdp.is_empty()) else {
+            log.ended(session_id, 0.0)?;
+            report(core, &log, &site, &workspace, Some(session_id), now_ms()).await?;
+            return Err(unreadable());
+        };
         Ok(SkipVoiceCall {
             session_id: session_id.to_string(),
             sdp: answer_sdp.to_string(),

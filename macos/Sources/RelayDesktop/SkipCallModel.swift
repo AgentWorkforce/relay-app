@@ -86,17 +86,22 @@ final class SkipCallModel {
     }
 
     func start() async {
+        // Claimed before anything waits, so a second press while this one
+        // reads availability or asks for the microphone starts nothing.
         guard phase == .idle else { return }
-        await refreshAvailability()
-        if let unavailable {
-            error = unavailable
-            return
-        }
         generation += 1
         let current = generation
         error = nil
         phase = .microphone
         status = SkipVoiceCopy.microphone
+        await refreshAvailability()
+        guard current == generation else { return }
+        if let unavailable {
+            phase = .idle
+            status = nil
+            error = unavailable
+            return
+        }
         guard await services.microphone() else {
             guard current == generation else { return }
             phase = .idle
@@ -113,6 +118,8 @@ final class SkipCallModel {
         awaitingAudio = []
         billedSeconds = 0
         lastSpeech = nil
+        // Never two microphones: anything left from before is closed first.
+        self.transport?.tearDown()
         let transport = services.transport()
         self.transport = transport
         transport.onEvent = { [weak self] event in
@@ -190,10 +197,11 @@ final class SkipCallModel {
             transcript.add(delta, startMs: (event["start_ms"] as? NSNumber)?.intValue ?? 0)
             if !delta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lastSpeech = Date() }
         case "session.output_transcript.delta":
-            // GPT-Live's own words: the first after an answer was handed to
-            // it are that answer being heard, when only one is waiting.
+            // GPT-Live's own words: the first transcribed after an answer
+            // was handed to it, when only one is waiting. A transcript, not
+            // the audio itself: speaker playout is measured on the call.
             if awaitingAudio.count == 1, let id = awaitingAudio.first {
-                mark(.firstAudible, delegation: id)
+                mark(.firstTranscript, delegation: id)
                 awaitingAudio.removeAll()
             } else {
                 awaitingAudio.removeAll()
@@ -209,6 +217,23 @@ final class SkipCallModel {
             guard !request.isEmpty else {
                 speak([SkipVoiceCopy.couldNotHear], delegation: id)
                 return
+            }
+            // A request already waiting for a yes is settled first: a spoken
+            // yes or no answers it; anything else leaves it unasked.
+            if let pending = confirmation {
+                switch SkipVoiceRisk.reply(request) {
+                case .yes:
+                    confirm()
+                    speak([SkipVoiceCopy.asking], delegation: id)
+                    return
+                case .no:
+                    decline()
+                    speak([SkipVoiceCopy.okay], delegation: id)
+                    return
+                case nil:
+                    confirmation = nil
+                    speak([SkipVoiceCopy.confirmCancelled], delegation: pending.delegation)
+                }
             }
             if SkipVoiceRisk.needsConfirmation(request) || delegation["confirm"] as? Bool == true {
                 confirmation = Confirmation(delegation: id, text: request)

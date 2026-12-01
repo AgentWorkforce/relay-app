@@ -135,6 +135,51 @@ final class SkipCallModelTests: XCTestCase {
         XCTAssertTrue(asked)
     }
 
+    func testASpokenYesOrNoSettlesTheRequestWaitingForIt() async {
+        let s = setup()
+        await s.call.start()
+        speak("Merge fix-ci.", at: 100, to: s.call)
+        delegate("d1", at: 200, to: s.call)
+        speak("Yes.", at: 300, to: s.call)
+        delegate("d2", at: 400, to: s.call)
+        let asked = await eventually { s.log.asked == ["Merge fix-ci."] }
+        XCTAssertTrue(asked, "the yes confirms the first request; it is not asked itself")
+        XCTAssertNil(s.call.confirmation)
+        let byDelegation = { (id: String) in
+            s.log.sent.filter { $0["delegation_id"] as? String == id && $0["type"] as? String == "session.commentary.append" }
+                .compactMap { $0["content"] as? String }
+        }
+        XCTAssertEqual(byDelegation("d2"), [SkipVoiceCopy.asking])
+
+        speak("Deploy it.", at: 500, to: s.call)
+        delegate("d3", at: 600, to: s.call)
+        speak("No, cancel.", at: 700, to: s.call)
+        delegate("d4", at: 800, to: s.call)
+        XCTAssertNil(s.call.confirmation)
+        XCTAssertEqual(byDelegation("d3"), [SkipVoiceCopy.confirmCancelled])
+        XCTAssertEqual(byDelegation("d4"), [SkipVoiceCopy.okay])
+
+        // Another question instead: the waiting one is left unasked and
+        // said so, and the new one is asked.
+        speak("Delete the docs branch.", at: 900, to: s.call)
+        delegate("d5", at: 1000, to: s.call)
+        speak("What needs me here?", at: 1100, to: s.call)
+        delegate("d6", at: 1200, to: s.call)
+        XCTAssertEqual(byDelegation("d5"), [SkipVoiceCopy.confirmCancelled])
+        let next = await eventually { s.log.asked.last == "What needs me here?" }
+        XCTAssertTrue(next)
+        XCTAssertFalse(s.log.asked.contains("Delete the docs branch."))
+    }
+
+    func testASecondPressWhileStartingStartsNoSecondCall() async {
+        let s = setup()
+        async let first: Void = s.call.start()
+        async let second: Void = s.call.start()
+        _ = await (first, second)
+        XCTAssertEqual(s.log.lines.filter { $0.hasPrefix("start") }.count, 1)
+        XCTAssertEqual(s.call.phase, .live)
+    }
+
     func testNothingHeardIsSaidAndNotAsked() async {
         let s = setup()
         await s.call.start()

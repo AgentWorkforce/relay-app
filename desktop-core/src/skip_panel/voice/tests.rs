@@ -24,6 +24,7 @@ struct FakeCloud {
     answers: Mutex<HashMap<String, VecDeque<Result<Value, CloudError>>>>,
     calls: Mutex<Vec<(String, Option<Value>)>>,
     workspace: Mutex<Option<String>>,
+    site: Mutex<Option<String>>,
 }
 
 impl FakeCloud {
@@ -59,7 +60,12 @@ impl CloudAccess for FakeCloud {
     fn account(&self) -> Option<CloudAccount> {
         let workspace = self.workspace.lock().unwrap().clone()?;
         Some(CloudAccount {
-            site_url: "https://agentrelay.com".into(),
+            site_url: self
+                .site
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| "https://agentrelay.com".into()),
             workspace_id: workspace,
             user_id: Some("user-1".into()),
         })
@@ -206,7 +212,9 @@ fn a_call_starts_with_the_latest_turns_cut_to_clouds_limits() {
     });
     let sent = history(&turns);
     assert_eq!(sent.len(), HISTORY);
-    assert_eq!(sent[0]["text"], "turn 6");
+    // The first turn is Skip's (the summary): it stays, then the latest.
+    assert_eq!(sent[0]["text"], "turn 0");
+    assert_eq!(sent[1]["text"], "turn 7");
     assert_eq!(
         sent.last().unwrap()["text"]
             .as_str()
@@ -394,4 +402,81 @@ mod on_the_mac {
         assert_eq!(error.data.kind, ErrorKind::InvalidParams);
         assert!(h.end("rtc_unknown", f64::NAN).await.is_err());
     }
+
+    #[tokio::test]
+    async fn a_start_cloud_answers_without_an_offer_answer_is_ended_at_once() {
+        let h = Harness::new();
+        h.panel.set_enabled(true).unwrap();
+        h.cloud.answer(
+            START,
+            Ok(json!({"sessionId": "rtc_1", "remainingSeconds": 60})),
+        );
+        h.cloud.answer(&usage("rtc_1"), Ok(json!({})));
+        let error = h.start().await.unwrap_err();
+        assert_eq!(error.data.kind, ErrorKind::CloudFailed);
+        assert_eq!(
+            h.cloud.bodies(&usage("rtc_1")),
+            vec![json!({"seconds": 0.0})]
+        );
+        assert!(h.panel.calls().calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_report_is_kept_while_signed_out_and_sent_by_the_next_state_read() {
+        let h = Harness::new();
+        h.panel.set_enabled(true).unwrap();
+        h.started("rtc_1");
+        h.start().await.unwrap();
+        h.cloud.answer(&usage("rtc_1"), Err(CloudError::SignedOut));
+        assert!(!h.end("rtc_1", 20.0).await.unwrap().reported);
+        assert_eq!(h.panel.calls().calls().len(), 1);
+        // The app reads the state every 30 seconds; that sends it.
+        h.cloud.answer(&usage("rtc_1"), Ok(json!({})));
+        assert!(h.panel.voice_state_now(&h.core).await.available);
+        assert_eq!(h.cloud.bodies(&usage("rtc_1")).len(), 2);
+        assert!(h.panel.calls().calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn the_same_workspace_on_another_site_is_not_sent_the_report() {
+        let h = Harness::new();
+        h.panel.set_enabled(true).unwrap();
+        h.started("rtc_1");
+        h.start().await.unwrap();
+        *h.cloud.site.lock().unwrap() = Some("https://relay.example.com".into());
+        assert!(!h.end("rtc_1", 5.0).await.unwrap().reported);
+        assert!(h.cloud.bodies(&usage("rtc_1")).is_empty());
+        assert_eq!(h.panel.calls().calls()[0].seconds, Some(5.0));
+    }
+
+    #[tokio::test]
+    async fn a_bad_length_for_a_known_call_is_refused_and_not_sent() {
+        let h = Harness::new();
+        h.panel.set_enabled(true).unwrap();
+        h.started("rtc_1");
+        h.start().await.unwrap();
+        for bad in [f64::NAN, -1.0, f64::INFINITY] {
+            let error = h.end("rtc_1", bad).await.unwrap_err();
+            assert_eq!(error.data.kind, ErrorKind::InvalidParams);
+        }
+        assert!(h.cloud.bodies(&usage("rtc_1")).is_empty());
+        assert_eq!(h.panel.calls().calls()[0].seconds, None);
+    }
+}
+
+#[test]
+fn a_long_conversation_keeps_the_pages_summary_in_the_calls_history() {
+    let mut turns = vec![SkipTurn {
+        role: "assistant".into(),
+        content: "The summary.".into(),
+    }];
+    turns.extend((0..30).map(|n| SkipTurn {
+        role: if n % 2 == 0 { "user" } else { "assistant" }.into(),
+        content: format!("turn {n}"),
+    }));
+    let sent = history(&turns);
+    assert_eq!(sent.len(), HISTORY);
+    assert_eq!(sent[0]["text"], "The summary.");
+    assert_eq!(sent.last().unwrap()["text"], "turn 29");
+    assert_eq!(sent[1]["text"], "turn 11");
 }
