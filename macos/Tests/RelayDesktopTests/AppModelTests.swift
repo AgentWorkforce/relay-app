@@ -230,6 +230,7 @@ final class AppModelTests: XCTestCase {
         defer { model.shutdown() }
         let ready = await eventually { model.phase == .attached && model.queriedLocalSessions != nil && model.status != nil }
         XCTAssertTrue(ready)
+        model.showLocalSessions()
         let projectedRows = Locked<Int?>(nil)
         let host = NSHostingView(rootView: MainWindowView().environment(model)
             .onPreferenceChange(LocalSessionCountPreference.self) { projectedRows.value = $0 })
@@ -259,6 +260,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(live)
         let queried = await eventually(2) { model.queriedLocalSessions?.contains { $0.target.id == "fresh-full-window" } == true }
         XCTAssertTrue(queried, "A completed history query must not hide new relay-only sessions while status is held")
+        XCTAssertTrue(model.chatSessionRows.contains { $0.sessionID == "fresh-full-window" })
         XCTAssertGreaterThan(core.callCount("uploader.sessions.query"), queries)
         let renderDeadline = ProcessInfo.processInfo.systemUptime + 2
         let output = (ProcessInfo.processInfo.environment["REQUEST_RENDER_DIR"] ?? ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_ARTIFACTS"]).map {
@@ -396,6 +398,7 @@ final class AppModelTests: XCTestCase {
                 && self.core.allParams("telemetry.record").contains { $0["operation"] as? String == "app_launch" }
         }
         XCTAssertTrue(connected)
+        model.showLocalSessions()
         model.sessionSearch = "private query"
         model.sessionSearch = "private query revised"
         let searched = await eventually {
@@ -453,6 +456,7 @@ final class AppModelTests: XCTestCase {
             self.core.allParams("telemetry.record").contains { $0["operation"] as? String == "app_launch" }
         }
         XCTAssertTrue(launched)
+        model.showLocalSessions()
         model.sessionSearch = "private sessions"
         model.showSettingsWindow(.general)
         model.page = .sessions // Returning must not revive the cancelled debounce.
@@ -474,6 +478,7 @@ final class AppModelTests: XCTestCase {
             self.core.allParams("telemetry.record").contains { $0["operation"] as? String == "app_launch" }
         }
         XCTAssertTrue(launched)
+        model.showLocalSessions()
         let sessionsVisible = await eventually {
             self.core.allParams("telemetry.record").contains {
                 $0["operation"] as? String == "page_view" && $0["surface"] as? String == "sessions"
@@ -483,14 +488,17 @@ final class AppModelTests: XCTestCase {
         let before = core.allParams("telemetry.record").count
         model.openConnection(URL(string: "agentrelay://message?to=web%40desk")!)
         let messageVisible = await eventually {
-            self.core.allParams("telemetry.record").contains {
+            self.core.allParams("telemetry.record").dropFirst(before).contains {
                 $0["operation"] as? String == "page_view" && $0["surface"] as? String == "messages"
             }
         }
         XCTAssertTrue(messageVisible)
         model.showSettingsWindow(.general)
         let settingsVisible = await eventually {
-            self.core.allParams("telemetry.record").contains { $0["operation"] as? String == "settings" }
+            let events = self.core.allParams("telemetry.record").dropFirst(before)
+            return events.contains { $0["operation"] as? String == "settings" } && events.contains {
+                $0["operation"] as? String == "page_view" && $0["surface"] as? String == "settings_general"
+            }
         }
         XCTAssertTrue(settingsVisible)
         let events = Array(core.allParams("telemetry.record").dropFirst(before))
@@ -932,10 +940,10 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(caughtUp, "closing the transcript shows the current sessions")
     }
 
-    func testAccountReattachmentLandsOnSessions() async {
+    func testAccountReattachmentLandsOnChat() async {
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
-        XCTAssertEqual(model.page, .sessions)
+        XCTAssertEqual(model.page, .chat)
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
         let ready = await eventually { model.phase == .attached }
@@ -948,7 +956,7 @@ final class AppModelTests: XCTestCase {
         core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
         let reattached = await eventually { model.phase == .attached }
         XCTAssertTrue(reattached)
-        XCTAssertEqual(model.page, .sessions)
+        XCTAssertEqual(model.page, .chat)
     }
 
     func testSessionSearchClosesOnNavigationAndAccountReset() async {
@@ -1028,6 +1036,40 @@ final class AppModelTests: XCTestCase {
         model.showDiagnosticsFromMenu()
         XCTAssertEqual(model.page, .settings(.diagnostics))
         XCTAssertEqual(opened, [AppInfo.mainWindowID, AppInfo.mainWindowID, AppInfo.mainWindowID])
+    }
+
+    func testExplicitlyOpeningAHiddenSessionsRowReadsItsTranscriptInChat() async throws {
+        defaults.set(["codex:a"], forKey: "hiddenSessions.v1")
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        core.on("uploader.sessions.exclude") { _ in ["updated": 1] }
+        core.on("sessions.transcript") { _ in
+            ["entries": [["id": "message", "role": "assistant", "kind": "text",
+                          "text": "Hidden transcript", "timestamp_ms": 1, "truncated": false]], "next_cursor": NSNull()]
+        }
+        let model = model()
+        model.showHiddenSessions = true
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.sessions.contains { $0.id == "codex:a" } }
+        XCTAssertTrue(ready)
+        let rows = LocalSessionRow.merge(uploads: model.sessions, sessions: model.relay.sessions)
+        let hidden = try XCTUnwrap(rows.first { $0.id == "codex:a" })
+        XCTAssertTrue(model.hiddenSessionIDs.contains(hidden.id))
+        XCTAssertFalse(model.chatSessionRows.contains { $0.id == hidden.id })
+
+        model.showChat(for: hidden)
+        XCTAssertEqual(model.page, .chat)
+        XCTAssertEqual(model.selectedChatAgent, .local(hidden.id))
+        let opened = try XCTUnwrap(model.chatSessionRows.first { $0.id == hidden.id })
+        let transcript = LocalTranscriptModel(row: opened, client: model.client, relay: model.relay,
+                                             followsLocalSession: true)
+        await transcript.load()
+        XCTAssertEqual(transcript.entries.map(\.text), ["Hidden transcript"])
+        XCTAssertEqual(core.lastParams("sessions.transcript")?["session_id"] as? String, "a")
+        XCTAssertEqual(core.callCount("agents.register"), 0)
+
+        model.selectedChatAgent = .elsewhere("another@desk")
+        XCTAssertFalse(model.chatSessionRows.contains { $0.id == hidden.id })
     }
 
     func testHidingStopsSharingWithoutDeletingAndBlocksReenableUntilUnhidden() async {
@@ -3012,13 +3054,16 @@ final class AppModelTests: XCTestCase {
 
     func testLocalSessionLanding() async throws {
         let model = model()
-        XCTAssertEqual(model.page, .sessions)
+        XCTAssertEqual(model.page, .chat)
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         await model.bootstrapIfNeeded()
         await model.refreshVisibleState()
         let loaded = await eventually { model.sessions.count == 2 && model.relay.sessions.count == 1 }
         XCTAssertTrue(loaded)
         let row = try XCTUnwrap(LocalSessionRow.merge(uploads: model.sessions, sessions: model.relay.sessions).first)
+        model.showChat(for: row)
+        XCTAssertEqual(model.page, .chat)
+        XCTAssertEqual(model.selectedChatAgent, .local(row.id))
         model.selectedLocalSession = row
         model.sessionSearch = "Fix tests"
         model.page = .settings(.account)
@@ -3445,6 +3490,71 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(followed)
         XCTAssertEqual(core.lastParams("roster.get")?["to"] as? String, "sleeper")
         model.shutdown()
+    }
+
+    func testTheMessageSheetTemporarilyOwnsTheActiveChatConversation() async {
+        core.on("roster.get") { _ in Self.recipient("live", message: nil) }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let relay = model.relay
+
+        relay.showChatConversation("chat@mac")
+        await relay.lookUpRecipient("chat@mac")
+        XCTAssertEqual(core.lastParams("roster.get")?["address"] as? String, "chat@mac")
+        relay.openComposer("sheet@mac")
+        await relay.lookUpRecipient("sheet@mac")
+        let calls = core.callCount("roster.get")
+        relay.showChatConversation("new@mac")
+        await relay.lookUpRecipient("new@mac")
+        XCTAssertEqual(core.callCount("roster.get"), calls)
+
+        relay.closeComposer()
+        await relay.lookUpRecipient("new@mac")
+        XCTAssertEqual(core.lastParams("roster.get")?["address"] as? String, "new@mac")
+        relay.showChatConversation(nil)
+        let afterClose = core.callCount("roster.get")
+        await relay.lookUpRecipient("new@mac")
+        XCTAssertEqual(core.callCount("roster.get"), afterClose)
+    }
+
+    func testChatInboxNormalizesPeerNamesAndRetiresThePreviousAccount() async {
+        core.on("messages.inbox") { _ in
+            ["identity": "ada", "unread_channels": [], "unread": [
+                ["conversation_id": "c1", "peer": "BoT", "unread_count": 2],
+                ["conversation_id": "c2", "peer": "bot", "unread_count": 1],
+            ]]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let connected = await eventually { model.isCoreConnected && model.client.offers(CoreMethod.messagesInbox) }
+        XCTAssertTrue(connected)
+        let relay = model.relay
+        await relay.refreshChatInbox()
+        XCTAssertEqual(relay.chatUnread, ["bot": 2])
+        model.selectedChatAgent = .elsewhere("bot@desk")
+
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.on("messages.inbox") { _ in
+            release.wait()
+            return ["identity": "ada", "unread_channels": [], "unread": [
+                ["conversation_id": "c1", "peer": "BoT", "unread_count": 9],
+            ]]
+        }
+        let count = core.callCount("messages.inbox")
+        let pending = Task { await relay.refreshChatInbox() }
+        let held = await eventually { self.core.callCount("messages.inbox") > count }
+        XCTAssertTrue(held)
+
+        relay.accountChanged()
+        XCTAssertNil(model.selectedChatAgent)
+        XCTAssertTrue(relay.chatUnread.isEmpty)
+        release.signal()
+        await pending.value
+        XCTAssertTrue(relay.chatUnread.isEmpty, "A late inbox must not replace the new account’s unread counts.")
     }
 
     func testAClosedComposerFollowsNothing() async {
@@ -4474,6 +4584,74 @@ final class AppModelTests: XCTestCase {
         let released = await eventually { self.core.callCount("agents.unregister") == 1 }
         XCTAssertTrue(released)
         XCTAssertEqual(core.lastParams("agents.unregister")?["name"] as? String, "acknowledged")
+    }
+
+    func testFirstChatSendUsesTheExactAddressReturnedByRegistration() async throws {
+        let registered = Locked(false)
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        core.on("sessions.list") { _ in
+            let registration: Any = registered.value
+                ? ["name": "core-picked", "address": "core-picked@mac", "added_by_session": false]
+                : NSNull()
+            return ["sessions": [["target": ["kind": "codex", "id": "chat_target"], "title": "Chat target",
+                                  "live": true, "suggested_name": "suggested-chat", "registration": registration]]]
+        }
+        core.on("agents.register") { params in
+            XCTAssertEqual((params["target"] as? [String: Any])?["id"] as? String, "chat_target")
+            registered.value = true
+            return ["name": "core-picked", "address": "core-picked@mac", "already_registered": false]
+        }
+        core.on("messages.send") { _ in
+            ["message_id": "m1", "conversation_id": "c1", "to": "core-picked", "recipient": Self.recipient("live", message: "queued")]
+        }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let listed = await eventually { !model.relay.sessions.isEmpty && model.phase == .attached }
+        XCTAssertTrue(listed)
+        let relay = model.relay
+        let session = try XCTUnwrap(relay.sessions.first)
+        var receipt: MessageState?
+        let result = await relay.sendChatMessage(toLocalSession: session.id, text: "hello", account: relay.sendAccountToken) {
+            receipt = $0
+        }
+        XCTAssertEqual(result, .sent)
+        XCTAssertEqual(receipt, .queued)
+        XCTAssertEqual(core.callCount("agents.register"), 1)
+        XCTAssertEqual(core.lastParams("messages.send")?["address"] as? String, "core-picked@mac")
+    }
+
+    func testFirstChatRegistrationFromAPreviousAccountCannotStartTheSend() async throws {
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        core.on("agents.register") { _ in
+            release.wait()
+            return ["name": "old-bot", "address": "old-bot@desk", "already_registered": false]
+        }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.phase == .attached && !model.relay.sessions.isEmpty }
+        XCTAssertTrue(ready)
+        let relay = model.relay
+        let session = try XCTUnwrap(relay.sessions.first)
+        let account = relay.sendAccountToken
+        let send = Task {
+            await relay.sendChatMessage(toLocalSession: session.id, text: "old draft", account: account) { _ in
+                XCTFail("The old registration must not deliver a receipt.")
+            }
+        }
+        let held = await eventually { self.core.callCount("agents.register") == 1 }
+        XCTAssertTrue(held)
+
+        relay.accountChanged()
+        release.signal()
+        let result = await send.value
+        XCTAssertEqual(result, .accountChanged)
+        XCTAssertNil(relay.sessions.first { $0.id == session.id }?.registration)
+        XCTAssertFalse(relay.busyTargets.contains(session.id))
+        XCTAssertEqual(core.callCount("messages.send"), 0)
     }
 
     func testSwitchingAManagedPickerSessionRegistersItsExactTarget() async {

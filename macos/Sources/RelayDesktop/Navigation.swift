@@ -2,10 +2,11 @@ import AppKit
 import RelayDesktopCore
 import SwiftUI
 
-/// The window's content: the sessions on this machine, or a Settings pane.
+/// The window’s Chat, sessions on this machine, or a Settings pane.
 enum DesktopPage: Hashable {
     var telemetrySurface: TelemetrySurface {
         switch self {
+        case .chat: return .messages
         case .sessions: return .sessions
         case .settings(let pane):
             switch pane {
@@ -21,6 +22,7 @@ enum DesktopPage: Hashable {
         }
     }
 
+    case chat
     case sessions
     case settings(SettingsPane)
 
@@ -31,6 +33,7 @@ enum DesktopPage: Hashable {
 
     var title: String {
         switch self {
+        case .chat: return "Chat"
         case .sessions: return "Sessions"
         case .settings(let pane): return pane.title
         }
@@ -38,6 +41,7 @@ enum DesktopPage: Hashable {
 
     var subtitle: String {
         switch self {
+        case .chat: return ""
         case .sessions: return "This machine"
         case .settings(let pane): return pane.subtitle
         }
