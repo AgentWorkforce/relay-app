@@ -509,6 +509,8 @@ final class AppModel {
 
     let client: CoreClient
     let tools: ToolsModel
+    /// Skip on the page shown (`skip_panel.*`).
+    let skipPanel: SkipPanelModel
     private let service: CoreService
     private let loginItem: any LoginItemManaging
     /// The core version this bundle carries; a running core of another
@@ -621,6 +623,7 @@ final class AppModel {
             self.openSignInBrowser = nil
         }
         self.tools = ToolsModel(socketPath: client.socketPath)
+        self.skipPanel = SkipPanelModel(client: client, defaults: defaults)
         self.service = service
         self.loginItem = loginItem
         self.bundledCoreVersion = bundledCoreVersion
@@ -1790,6 +1793,35 @@ final class AppModel {
         }
         selectedLocalSession = nil
         page = .chat
+    }
+
+    /// Runs one of Skip's app actions (`skip_panel.ask`'s checked list):
+    /// navigation only. False when there is nothing to open.
+    func performSkipAction(_ action: SkipAppAction) -> Bool {
+        switch action.kind {
+        case .openSessions:
+            showLocalSessions()
+        case .openSession:
+            guard let id = action.sessionId,
+                  let row = sessionResults.sourceRows.first(where: {
+                      $0.id == id || $0.sessionID == id || "\($0.source):\($0.sessionID)" == id
+                  }) else { return false }
+            page = .sessions
+            selectedLocalSession = row
+        case .searchSessions:
+            guard let query = action.query else { return false }
+            showLocalSessions(search: query)
+        case .openSettings:
+            guard let pane = action.pane.flatMap(SettingsPane.init(rawValue:)) else { return false }
+            page = .settings(pane.destination)
+        case .sessionDetails:
+            guard selectedLocalSession != nil, let show = action.show else { return false }
+            showsSessionDetails = show
+        case .panel:
+            guard let layout = action.layout.flatMap(SkipPanelLayout.init(rawValue:)) else { return false }
+            skipPanel.layout = layout
+        }
+        return true
     }
 
     func showLocalSessions(search: String? = nil) {

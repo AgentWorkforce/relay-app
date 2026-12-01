@@ -1048,6 +1048,24 @@ struct RelaySettingsSection: View {
                         )
                     )
                 }
+                if model.skipPanel.state != nil {
+                    SettingsDivider()
+                    SettingsToggleRow(
+                        title: SkipPanelCopy.settingTitle,
+                        detail: SkipPanelCopy.settingDetail,
+                        systemImage: "sparkles",
+                        notice: model.skipPanel.state?.enabledByEnvironment == true
+                            ? (model.skipPanel.isEnabled ? SkipPanelCopy.environmentOn : SkipPanelCopy.environmentOff)
+                            : model.skipPanel.error,
+                        noticeIsStatus: model.skipPanel.state?.enabledByEnvironment == true,
+                        isPending: model.skipPanel.isSettingPending,
+                        locked: model.skipPanel.isSettingPending || model.skipPanel.state?.enabledByEnvironment == true,
+                        isOn: Binding(
+                            get: { model.skipPanel.isEnabled },
+                            set: { value in Task { await model.skipPanel.setEnabled(value) } }
+                        )
+                    )
+                }
                 if model.coordinationAdvisories != nil {
                     SettingsDivider()
                     SettingsToggleRow(

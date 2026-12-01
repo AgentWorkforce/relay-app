@@ -43,6 +43,7 @@ pub mod workspace_policy;
 pub mod telemetry;
 pub mod session_locations;
 pub mod site_build;
+pub mod skip_panel;
 pub mod service_callers;
 #[cfg(test)]
 mod workspace_recovery_tests;

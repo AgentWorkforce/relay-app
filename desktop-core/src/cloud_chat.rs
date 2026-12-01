@@ -902,21 +902,7 @@ impl Chat {
         })?;
         let user = ChatTurn::new("user", text);
         messages.push(user.clone());
-        let sessions = self.sessions().await;
-        let agents = self
-            .core
-            .store
-            .read(|store| agent_context(&sessions, &store.registrations, store.cloud.as_ref()));
-        let projects = load::<SavedProjects>(&self.projects)
-            .map(|saved| project_context(&saved.report, &agents))
-            .unwrap_or_default();
-        let body = chat_body(&self.timezone(), &messages, &agents, &projects);
-        let answer = self
-            .core
-            .plugins
-            .cloud
-            .request("POST", self.path("chat"), Some(body))
-            .await;
+        let answer = self.post(&messages).await;
         let answered = with_state(&self.conversation, |state| -> Result<bool, RpcError> {
             // A sign-out since started this conversation over; its own
             // question, if any, is still out.
@@ -1510,6 +1496,8 @@ pub async fn call(core: &Arc<Core>, method: &str, raw: Value) -> Option<Result<V
 }
 
 mod history_page;
+mod page_question;
+pub(crate) use page_question::ask_once;
 pub use history_page::HistoryEventsPage;
 
 #[cfg(test)]

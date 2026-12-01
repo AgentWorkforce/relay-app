@@ -118,6 +118,7 @@ impl State {
             login_item_wanted: PendingValue::default(),
             coordination_advisories: None,
             coordination_advisories_wanted: PendingValue::default(),
+            skip: Default::default(),
             coordination_notifications: None,
             coordination_notifications_wanted: PendingValue::default(),
             coordination_notification_status: None,
