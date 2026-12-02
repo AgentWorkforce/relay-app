@@ -146,7 +146,7 @@ fn advance(
         )));
     }
     if account["state"] == "pending_approval" && !wait.announced {
-        let instructions = approval(account);
+        let instructions = approval(account, options);
         ui.event("approval_required", instructions.clone());
         wait.announced = true;
         if !wait.enabled {
@@ -161,14 +161,22 @@ fn advance(
         return Ok(Progress::Finished(pending(
             ui,
             "setup_in_progress",
-            json!({"message":"Account setup is running in the core. Rerun setup --wait to wait for it."}),
+            with_binding(
+                json!({"message":"Account setup is running in the core. Rerun setup --wait to wait for it."}),
+                account,
+                options,
+            ),
         )));
     }
     if core.elapsed() >= Duration::from_secs(options.timeout) {
         return Ok(Progress::Finished(pending(
             ui,
             "setup_timeout",
-            json!({"message":"The setup wait ended. The core keeps its current attempt; rerun setup --wait to resume."}),
+            with_binding(
+                json!({"message":"The setup wait ended. The core keeps its current attempt; rerun setup --wait to resume."}),
+                account,
+                options,
+            ),
         )));
     }
     Ok(Progress::Waiting)

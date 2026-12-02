@@ -85,7 +85,7 @@ fn browser_link(url: String) -> SignInLink {
         expires_at: Some(cloud_session::iso(
             agent_relay_node::relay::state::now_ms() + BROWSER_WAIT.as_millis() as i64,
         )),
-        interval: None,
+        ..SignInLink::default()
     }
 }
 

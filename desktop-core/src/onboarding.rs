@@ -2,7 +2,7 @@
 //! stays in the running core: the wizard receives only public device approval
 //! instructions and drives the same account/provider/settings RPCs as the app.
 use crate::account::login_start::{TLS_ROOTS_REFUSED, TLS_ROOTS_REFUSED_MESSAGE};
-use agent_relay_node::relay::{cli, links::built_in_site_url};
+use agent_relay_node::relay::{cli, cloud_login, links::built_in_site_url};
 use clap::{Parser, ValueEnum};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
@@ -87,6 +87,47 @@ struct Options {
     /// without enrollment keys falls back to device approval.
     #[arg(long, value_name = "PATH|-")]
     enrollment_key_file: Option<PathBuf>,
+    /// The Claude Code on the web session (cse_...) this setup runs in, so
+    /// that session may approve this device's sign-in itself. Defaults to
+    /// $CLAUDE_CODE_REMOTE_SESSION_ID.
+    #[arg(long, value_name = "ID")]
+    web_session_id: Option<String>,
+}
+
+/// Where a Claude Code on the web container names its session.
+const WEB_SESSION_ENV: &str = "CLAUDE_CODE_REMOTE_SESSION_ID";
+
+impl Options {
+    /// `--web-session-id`, else the session the environment names. Only a
+    /// well-formed id is kept: anything else is dropped here, so a sign-in
+    /// is never started (or refused) with it.
+    fn with_web_session(mut self, env: impl Fn(&str) -> Option<String>) -> Self {
+        self.web_session_id = self
+            .web_session_id
+            .take()
+            .or_else(|| env(WEB_SESSION_ENV))
+            .and_then(|id| cloud_login::valid_web_session_id(&id));
+        self
+    }
+}
+
+/// `fields` with the binding every device-approval result carries:
+/// `web_session_bound`, whether the core's pending attempt is bound to this
+/// setup's own web session (the core names the session it bound only by its
+/// hash, `web_session`), and that hash when it is. A pending attempt another
+/// setup bound to another session is not this one's. Always present, so a
+/// caller can rely on it; false from a core that names no session.
+fn with_binding(mut fields: Value, report: &Value, options: &Options) -> Value {
+    let own = options
+        .web_session_id
+        .as_deref()
+        .map(cloud_login::web_session_hash);
+    let bound = own.is_some() && report["web_session"].as_str() == own.as_deref();
+    fields["web_session_bound"] = json!(bound);
+    if bound {
+        fields["web_session"] = json!(own);
+    }
+    fields
 }
 
 trait Backend {
@@ -262,7 +303,7 @@ fn auth_ready(report: &Value) -> bool {
         && report["needs_sign_in"] != true
         && report["auth_health"] != "sign_in_required"
 }
-fn approval(report: &Value) -> Value {
+fn approval(report: &Value, options: &Options) -> Value {
     // The core signs in to the site it was built for; a report names it.
     let site = report["site_url"].as_str().unwrap_or(built_in_site_url());
     let origin = |text: &str| {
@@ -291,7 +332,7 @@ fn approval(report: &Value) -> Value {
     if let Some(seconds) = report["interval"].as_u64() {
         public["poll_after_seconds"] = json!(seconds.clamp(1, 60));
     }
-    public
+    with_binding(public, report, options)
 }
 fn sign_in(
     core: &mut impl Backend,
@@ -300,7 +341,7 @@ fn sign_in(
 ) -> Result<Value, Failure> {
     core.call(
         "account.sign_in",
-        json!({"flow":"device", "workspace":options.workspace, "sharing":"selected", "acknowledge_uninspected_schedules":acknowledge}),
+        json!({"flow":"device", "workspace":options.workspace, "sharing":"selected", "acknowledge_uninspected_schedules":acknowledge, "web_session_id":options.web_session_id}),
     )
     .map_err(|()| sign_in_failure(core))
 }
@@ -360,7 +401,7 @@ pub fn run(arguments: &[String]) -> i32 {
         std::iter::once("agent-relay-probe setup".to_string())
             .chain(arguments.iter().cloned()),
     ) {
-        Ok(options) => options,
+        Ok(options) => options.with_web_session(|name| std::env::var(name).ok()),
         Err(error) => {
             let exit = error.exit_code();
             let _ = error.print();
