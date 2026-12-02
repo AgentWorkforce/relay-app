@@ -3,7 +3,7 @@
 use super::{browser_link, enrollment_key, failed, validation, Account, Flow, Start};
 use crate::browser_login::BrowserLogin;
 use crate::history::uploader::Install;
-use agent_relay_node::relay::cloud_login::{DeviceLogin, LoginError};
+use agent_relay_node::relay::cloud_login::{DeviceLogin, DeviceStartBinding, LoginError};
 use agent_relay_node::relay::contract::account::SignInLink;
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 use agent_relay_node::relay::websocket_tls::platform_root_environment_is_safe;
@@ -94,18 +94,36 @@ pub(super) fn browser_start_link(
         })
 }
 
+/// What a device sign-in for `request` names when it starts: the Claude Code
+/// on the web session it runs in, if any, and the workspace it asks for. The
+/// public core leaves out either one that is not well formed.
+pub(super) fn device_binding(request: &SignInRequest) -> DeviceStartBinding {
+    DeviceStartBinding {
+        web_session_id: request.web_session_id.clone(),
+        workspace_id: request.workspace.clone(),
+    }
+}
+
 impl Account {
     /// Opens `flow`'s sign-in for `attempt`; one that cannot open ends the
-    /// attempt with its reason. An enrollment key is read from `key_file`.
+    /// attempt with its reason. An enrollment key is read from `key_file`;
+    /// a device sign-in names `binding` when it starts.
     pub(super) async fn begin_login(
         &self,
         attempt: u64,
         site: &str,
         flow: Flow,
         key_file: Option<&Path>,
+        binding: &DeviceStartBinding,
     ) -> Result<Start, RpcError> {
         match flow {
-            Flow::Device => match DeviceLogin::begin(site, Some(&self.desktop_host()?)).await {
+            Flow::Device => match DeviceLogin::begin_with(
+                site,
+                Some(&self.desktop_host()?),
+                binding,
+            )
+            .await
+            {
                 Ok(login) => Ok(Start::Device(login)),
                 Err(error) => {
                     self.fail(attempt, &error);
@@ -183,11 +201,14 @@ impl Account {
             Ok(Start::Reused(session))
         } else {
             let file = request.enrollment_key_file.as_deref();
-            self.begin_login(attempt, site, flow, file).await
+            let binding = device_binding(request);
+            self.begin_login(attempt, site, flow, file, &binding).await
         }
     }
 
-    /// The sign-in a renewal of `install` opens, its phase and its link.
+    /// The sign-in a renewal of `install` opens, its phase and its link. A
+    /// renewal names no web session: Cloud does not let a session approve a
+    /// sign-in again while the person's earlier approval for it stands.
     pub(super) async fn renewal_start(
         &self,
         install: &Install,
@@ -255,10 +276,16 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn test_account() -> TestAccount {
-        let dir = tempfile::tempdir().unwrap();
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let site = format!("http://127.0.0.1:{}", closed.local_addr().unwrap().port());
         drop(closed);
+        test_account_at(site)
+    }
+
+    /// A signed-out account on a fresh core whose site is `site`, a local
+    /// Cloud the test runs.
+    pub(crate) fn test_account_at(site: String) -> TestAccount {
+        let dir = tempfile::tempdir().unwrap();
         let account = Arc::new(
             Account::new(
                 &Default::default(),
@@ -341,6 +368,7 @@ pub(crate) mod tests {
                 flow,
                 provider: None,
                 enrollment_key_file: None,
+                web_session_id: None,
             }));
             let status = account.status();
             if mode == "refused" {

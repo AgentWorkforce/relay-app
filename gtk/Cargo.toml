@@ -36,7 +36,13 @@ gtk = ["dep:gtk4", "dep:ksni"]
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main 0f782ce9: #2324 routes managed Copilot and Cursor Dev hooks to Dev,
+# main 93e2c8ab: #2329 (a device sign-in names its Claude Code on the web
+# session), over 80b5281d: #2337 (Antigravity 2.36 receipt envelopes), #2332
+# (socket replies bound to their parent's sender), #2333 (shorter Copilot
+# guidance), #2320 (muse.ai hook inbox, Linux), #2326/#2338 (spawn
+# subscription usage), #2335 (OP sender v3, unwired), #2325/#2327/#2328
+# (receipt-core native settlement) and #2321 (Linux Codex reply hints), over
+# relay main 0f782ce9: #2324 routes managed Copilot and Cursor Dev hooks to Dev,
 # over 87e0e86c: #2322 restores guidance for Claude desktop Code chats,
 # over the 4632ee2d review pin: #2319 restores Copilot 1.5 discovery on macOS.
 # The previous Desktop main pin was 62302f2c. The updates since then include
@@ -69,7 +75,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "0f782ce93a1bd545a82020f2b3dfdfe1b2f4982a", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "93e2c8ab77d52a837dbe43cb567e9e35d3883eba", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:

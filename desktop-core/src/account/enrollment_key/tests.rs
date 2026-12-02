@@ -12,6 +12,7 @@ fn request(flow: Option<Flow>, file: Option<&str>) -> SignInRequest {
         flow,
         provider: None,
         enrollment_key_file: file.map(PathBuf::from),
+        web_session_id: None,
     }
 }
 

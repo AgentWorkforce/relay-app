@@ -59,6 +59,7 @@ impl App {
             flow: Some(Flow::Browser),
             provider: None,
             enrollment_key_file: None,
+            web_session_id: None,
         };
         self.call::<agent_relay_desktop_core::contract::method::AccountSignIn>(params, |app, result| {
             match result {
