@@ -241,6 +241,12 @@ final class OutgoingReceiptClientTests: XCTestCase {
     override func tearDown() async throws {
         RelayClient.clearFailingSecureWrites()
         client?.selectConversation(nil)
+        // Work a test leaves running (a send's history reload, a sign-in's
+        // refresh) finishes against the synthetic network before the saved
+        // keychain and defaults are put back, never against a real one or
+        // after them.
+        net.release()
+        try? await Task.sleep(for: .seconds(1))
         client = nil
         net.release()
         URLProtocol.unregisterClass(ReceiptNetwork.self)
@@ -1292,21 +1298,32 @@ final class OutgoingReceiptClientTests: XCTestCase {
         return try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
     }
 
-    func testAnOlderInstallLearnsItsAgentIDFromARefreshOfARead() async throws {
+    private var credentialRequests: Int { net.seen.filter { $0.path.hasSuffix("/messaging/identity/credential") }.count }
+
+    /// Nothing of the older install's pairing changed, and nothing was asked of Cloud.
+    private func assertLegacyKept(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(credentialRequests, 0, "no credential fetched", file: file, line: line)
+        XCTAssertEqual(readSecure("agentToken"), firstToken, "stored token", file: file, line: line)
+        XCTAssertNil(readSecure("messagingAgentID"), "still no agent ID", file: file, line: line)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "relay.mobileName"), ReceiptNetwork.me, "stored name", file: file, line: line)
+        XCTAssertTrue(underOther.isEmpty, "requests under another token:\n\(trace)", file: file, line: line)
+    }
+
+    func testALegacyInstallWithARefusedReadIsAskedToSignInAgain() async throws {
+        // Cloud would answer with the same name; it is never asked.
         net.credentials = [credential(token: otherToken)]
         let agent = try await olderInstall()
-        XCTAssertNil(readSecure("messagingAgentID"))
         let first = firstToken
         net.refuse = { method, path, token in token == first && path.hasPrefix("/dm/") && method == "GET" }
         client.selectConversation(agent)
         await client.loadHistory(for: agent)
-        XCTAssertTrue(net.seen.contains { $0.path.hasPrefix("/dm/\(ReceiptNetwork.thread)") && $0.token == self.otherToken },
-                      "a read is sent again, as before")
-        XCTAssertEqual(readSecure("agentToken"), otherToken)
-        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
+        let historyReads = net.seen.filter { $0.path == "/dm/\(ReceiptNetwork.thread)/messages" }.map(\.token)
+        XCTAssertEqual(historyReads, [firstToken], "no retry")
+        assertLegacyKept()
+        XCTAssertEqual(client.refreshNotice, UserFacingError.staleMessages, "the refused read shows as it did for any refusal")
     }
 
-    func testAnOlderInstallNeverResendsAChangeUnderAnUnprovenIdentity() async throws {
+    func testALegacyInstallWithARefusedSendIsAskedToSignInAgain() async throws {
         net.credentials = [credential(token: otherToken)]
         net.sendAnswer = ["message": ["id": "m_sent"]]
         let agent = try await olderInstall()
@@ -1315,22 +1332,57 @@ final class OutgoingReceiptClientTests: XCTestCase {
         let first = firstToken
         net.refuse = { method, path, token in token == first && method == "POST" && path == "/dm" }
         let outcome = await client.send("Invented text", attachments: [], to: agent)
-        XCTAssertEqual(outcome, .failed, "the person sends it again themselves")
-        XCTAssertFalse(net.seen.contains { $0.method == "POST" && $0.path == "/dm" && $0.token == self.otherToken })
-        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID, "the ID is still learned")
+        XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(net.seen.filter { $0.method == "POST" && $0.path == "/dm" }.map(\.token), [firstToken], "no retry")
+        XCTAssertEqual(client.error, UserFacingError.signIn)
+        assertLegacyKept()
     }
 
-    func testAnOlderInstallRejectsARefreshNamingSomeoneElse() async throws {
-        var renamed = credential(token: otherToken)
-        renamed["name"] = "unit-receipt-other-name"
-        net.credentials = [renamed]
+    func testALegacyInstallWithARefusedReadReceiptIsNotResent() async throws {
+        net.credentials = [credential(token: otherToken)]
+        net.unreadPeerMessage = true
         let agent = try await olderInstall()
+        client.isAppActive = { true }
         let first = firstToken
-        net.refuse = { method, path, token in token == first && path.hasPrefix("/dm/") && method == "GET" }
+        net.refuse = { method, path, token in token == first && method == "POST" && path.hasSuffix("/read") }
         client.selectConversation(agent)
         await client.loadHistory(for: agent)
-        XCTAssertEqual(readSecure("agentToken"), firstToken)
+        XCTAssertEqual(net.seen.filter { $0.method == "POST" && $0.path == "/messages/m_peer/read" }.map(\.token), [firstToken],
+                       "tried once, as the person, and not again:\n\(trace)")
+        assertLegacyKept()
+    }
+
+    func testALegacyInstallKeepsWorkingWhileItsRequestsSucceed() async throws {
+        net.credentials = [credential(token: otherToken)]
+        net.sendAnswer = ["message": ["id": "m_sent"]]
+        let agent = try await olderInstall()
+        client.selectConversation(agent)
+        await client.loadHistory(for: agent)
+        let outcome = await client.send("Invented text", attachments: [], to: agent)
+        XCTAssertEqual(outcome, .accepted(messageID: "m_sent"))
+        let relaycast = net.seen.filter { !$0.path.hasPrefix("/cloud/") }
+        XCTAssertTrue(relaycast.allSatisfy { $0.token == firstToken || $0.token == ReceiptNetwork.workspaceKey },
+                      "only the stored credentials:\n\(trace)")
+        assertLegacyKept()
+    }
+
+    func testAFreshSignInGivesTheAgentIDAndThenARefusalIsRetriedOnce() async throws {
+        let signedIn = "at_live_receipts_signed_in"
+        net.credentials = [credential(token: signedIn), credential(token: otherToken)]
+        _ = try await olderInstall()
         XCTAssertNil(readSecure("messagingAgentID"))
-        XCTAssertTrue(underOther.isEmpty, "replayed:\n\(trace)")
+        // An explicit sign-in, finished the way the app finishes one.
+        UserDefaults.standard.set("device", forKey: "relay.messagingIdentitySource")
+        await client.resumePendingSignIn()
+        XCTAssertEqual(readSecure("agentToken"), signedIn)
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        net.refuse = { method, path, token in token == signedIn && path.hasPrefix("/dm/") && method == "GET" }
+        client.selectConversation(agent)
+        await client.loadHistory(for: agent)
+        let historyReads = net.seen.filter { $0.path == "/dm/\(ReceiptNetwork.thread)/messages" }.map(\.token)
+        XCTAssertEqual(historyReads, [signedIn, otherToken], "exactly one retry as the same person")
+        XCTAssertEqual(readSecure("agentToken"), otherToken)
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
     }
 }
