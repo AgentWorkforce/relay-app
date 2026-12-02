@@ -346,6 +346,12 @@ enum RelayErrorBody {
 }
 
 private enum SecureStore {
+    #if DEBUG
+    /// Unit tests: keys whose next write fails (see `RelayClient.failNextSecureWrite`).
+    nonisolated(unsafe) static var failingWrites: Set<String> = []
+    /// Unit tests: keys whose next write fails before touching the old value.
+    nonisolated(unsafe) static var failingWritesKeepingOld: Set<String> = []
+    #endif
     static func read(_ key: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
@@ -372,7 +378,18 @@ private enum SecureStore {
             kSecAttrService as String: "com.agentworkforce.relayipad",
             kSecAttrAccount as String: key
         ]
+        #if DEBUG
+        if failingWritesKeepingOld.remove(key) != nil { return }
+        #endif
         SecItemDelete(query as CFDictionary)
+        #if DEBUG
+        // Unit tests: the next write of a listed key removes the old value
+        // and fails to add the new one.
+        if failingWrites.remove(key) != nil {
+            UserDefaults.standard.removeObject(forKey: "relay.simulator.\(key)")
+            return
+        }
+        #endif
         var item = query
         item[kSecValueData as String] = Data(value.utf8)
         item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
@@ -597,9 +614,30 @@ private enum SecureStore {
     /// cleared with it; a token saved by an older build has none, and so no
     /// receipt proof, until the next credential answer.
     private var messagingAgentID: String? = SecureStore.read("messagingAgentID")
-    private func storeMessagingAgentID(_ id: String?) {
-        if let id, !id.isEmpty { SecureStore.write(id, for: "messagingAgentID") } else { SecureStore.remove("messagingAgentID") }
-        messagingAgentID = SecureStore.read("messagingAgentID")
+    #if DEBUG
+    /// Unit tests: the next keychain write of `key` fails.
+    static func failNextSecureWrite(of key: String, keepingOld: Bool = false) {
+        if keepingOld { SecureStore.failingWritesKeepingOld.insert(key) } else { SecureStore.failingWrites.insert(key) }
+    }
+    static func clearFailingSecureWrites() {
+        SecureStore.failingWrites = []
+        SecureStore.failingWritesKeepingOld = []
+    }
+    #endif
+    /// Stores `id` as the person agent ID of the stored token. When it does
+    /// not read back as `id`, nothing is kept (no proof) and it returns false.
+    @discardableResult
+    private func storeMessagingAgentID(_ id: String?) -> Bool {
+        let wanted = id.flatMap { $0.isEmpty ? nil : $0 }
+        if let wanted { SecureStore.write(wanted, for: "messagingAgentID") } else { SecureStore.remove("messagingAgentID") }
+        let saved = SecureStore.read("messagingAgentID")
+        guard saved == wanted else {
+            SecureStore.remove("messagingAgentID")
+            messagingAgentID = nil
+            return false
+        }
+        messagingAgentID = saved
+        return true
     }
     private var unreadStoragePrefix: String {
         let workspace = cloudWorkspaceID ?? "unknown"
@@ -686,15 +724,18 @@ private enum SecureStore {
                 throw RelayAPIError(message: "Cloud returned a different Relaycast server for this workspace")
             }
             SecureStore.write(person.token, for: "agentToken")
-            storeMessagingAgentID(person.agentID)
             guard agentToken == person.token else {
                 throw RelayAPIError(message: "Could not save your messaging credential")
             }
+            // The token changed: its consequences follow whatever happens to the ID.
             UserDefaults.standard.set(person.name, forKey: "relay.mobileName")
             registeredPushToken = nil
+            // The ID follows the token. If it cannot be saved, no ID is kept:
+            // there is no receipt proof, and other requests go on as before.
+            let proven = storeMessagingAgentID(person.agentID)
             // A request bound to the person who sent a message is never sent
-            // as anyone else.
-            if let requiringPerson, requiringPerson != person.agentID { throw failure }
+            // as anyone else, nor without proof of who that is.
+            if let requiringPerson, !proven || requiringPerson != person.agentID { throw failure }
             result = try await resend(request, with: person.token, pausing: readScope)
         } catch let failure as RelayAPIError where !agent && failure.status == 401 {
             // Relaycast answers 401 for a workspace key it no longer knows: a
@@ -1092,9 +1133,9 @@ private enum SecureStore {
             SecureStore.write(key, for: "workspaceKey")
             SecureStore.write(messagingIdentity.baseURL, for: "relaycastURL")
             SecureStore.write(messagingIdentity.token, for: "agentToken")
-            storeMessagingAgentID(messagingIdentity.agentID)
+            // The token and its person ID are saved together or not at all.
             guard workspaceKey == key, agentToken == messagingIdentity.token,
-                  relaycast == messagingIdentity.baseURL else {
+                  relaycast == messagingIdentity.baseURL, storeMessagingAgentID(messagingIdentity.agentID) else {
                 throw RelayAPIError(message: "Could not save the messaging credential")
             }
         } catch {

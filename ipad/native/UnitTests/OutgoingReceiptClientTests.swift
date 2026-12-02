@@ -195,6 +195,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        RelayClient.clearFailingSecureWrites()
         client?.selectConversation(nil)
         client = nil
         net.release()
@@ -545,6 +546,110 @@ final class OutgoingReceiptClientTests: XCTestCase {
         }
         assertUnknown(agent, lookups: [firstToken])
         XCTAssertNil(client.outgoingReceiptBinding(for: agent), "the row is no longer that person's to ask about")
+    }
+
+    // MARK: The stored person ID follows the token
+
+    func testATokenSaveFailureOnRefreshKeepsThePreviousAgentID() async throws {
+        net.credentials = [credential(token: firstToken),
+                           credential(token: "at_live_receipts_other", agentID: "agent-receipt-other-person")]
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        net.deliveries = { _ in (401, ["error": ["code": "unauthorized"]]) }
+        await signIn()
+        RelayClient.failNextSecureWrite(of: "agentToken")
+        let agent = try await openConversation()
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID,
+                       "the new credential's ID is not stored beside a token that was not saved")
+        XCTAssertEqual(lookups.map(\.token), [firstToken], "nothing is asked under the other credential")
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+    }
+
+    func testASignInWhoseIDSaveFailsRestoresThePreviousPair() async throws {
+        net.credentials = [credential(token: firstToken),
+                           credential(token: "at_live_receipts_other", agentID: "agent-receipt-other-person")]
+        await signIn()
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
+        // A saved Cloud sign-in finishing again, as for an older identity.
+        UserDefaults.standard.set("device", forKey: "relay.messagingIdentitySource")
+        RelayClient.failNextSecureWrite(of: "messagingAgentID")
+        await client.resumePendingSignIn()
+        XCTAssertEqual(readSecure("agentToken"), firstToken, "the token and its ID change together or not at all")
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
+    }
+
+    // MARK: An ID save that fails while the old ID survives
+
+    func testAnIDSaveFailingWithTheOldIDSurvivingOnRefreshKeepsNoPair() async throws {
+        let other = "at_live_receipts_other"
+        net.credentials = [credential(token: firstToken), credential(token: other, agentID: "agent-receipt-other-person")]
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        net.deliveries = { _ in (401, ["error": ["code": "unauthorized"]]) }
+        await signIn()
+        RelayClient.failNextSecureWrite(of: "messagingAgentID", keepingOld: true)
+        let agent = try await openConversation()
+        // The other person's token was saved; the first person's ID must not
+        // stay beside it.
+        XCTAssertEqual(readSecure("agentToken"), other)
+        XCTAssertNil(readSecure("messagingAgentID"), "no ID rather than the old one beside the new token")
+        XCTAssertNil(client.outgoingReceiptBinding(for: agent))
+        XCTAssertEqual(lookups.map(\.token), [firstToken])
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+    }
+
+    func testAnIDSaveFailingWithTheOldIDSurvivingOnSignInRestoresThePreviousPair() async throws {
+        net.credentials = [credential(token: firstToken),
+                           credential(token: "at_live_receipts_other", agentID: "agent-receipt-other-person")]
+        await signIn()
+        UserDefaults.standard.set("device", forKey: "relay.messagingIdentitySource")
+        RelayClient.failNextSecureWrite(of: "messagingAgentID", keepingOld: true)
+        await client.resumePendingSignIn()
+        XCTAssertEqual(readSecure("agentToken"), firstToken)
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
+    }
+
+    // MARK: A token saved while its ID is not
+
+    /// A conversation-list read meets a refusal; the refresh saves the other
+    /// person's token, and the ID save fails (`keepingOld`: the old ID survives).
+    private func refreshWithFailedIDSave(keepingOld: Bool) async throws {
+        let other = "at_live_receipts_other"
+        var renamed = credential(token: other, agentID: "agent-receipt-other-person")
+        renamed["name"] = "unit-receipt-renamed"
+        net.credentials = [credential(token: firstToken), renamed]
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        let accepted = acceptedRow(message: "m_mine")
+        net.deliveries = { _ in (200, ["ok": true, "data": accepted]) }
+        await signIn()
+        let agent = try await openConversation()
+        XCTAssertEqual(lookups.count, 1)
+        await client.registerPushToken("unit-push-token")
+        let pushRegistrations = { self.net.seen.filter { $0.method == "PUT" && $0.path == "/mobile/push-device" }.count }
+        XCTAssertEqual(pushRegistrations(), 1)
+
+        net.refuseConversationsFor = firstToken
+        RelayClient.failNextSecureWrite(of: "messagingAgentID", keepingOld: keepingOld)
+        await client.refresh()
+
+        // The token change took effect as it did before IDs were stored.
+        XCTAssertEqual(readSecure("agentToken"), other)
+        XCTAssertTrue(net.seen.contains { $0.path == "/dm/conversations" && $0.token == other },
+                      "the refused request was sent again with the new token")
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "relay.mobileName"), "unit-receipt-renamed")
+        await client.registerPushToken("unit-push-token")
+        XCTAssertEqual(pushRegistrations(), 2, "push registration starts over for the new token")
+        // No ID beside the new token, so no receipt lookup.
+        XCTAssertNil(readSecure("messagingAgentID"))
+        XCTAssertNil(client.outgoingReceiptBinding(for: agent))
+        _ = await client.refreshDelivery(for: agent)
+        XCTAssertEqual(lookups.count, 1, "no lookup without proof")
+    }
+
+    func testATokenSavedWhileItsIDIsNotStillTakesEffect() async throws {
+        try await refreshWithFailedIDSave(keepingOld: false)
+    }
+
+    func testATokenSavedWhileTheOldIDSurvivesStillTakesEffect() async throws {
+        try await refreshWithFailedIDSave(keepingOld: true)
     }
 
     // MARK: Stale answers
