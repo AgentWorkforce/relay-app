@@ -560,8 +560,8 @@ pub struct SignInRequest {
     /// The Claude Code on the web session this core runs in
     /// (`CLAUDE_CODE_REMOTE_SESSION_ID`, `cse_...`). A device sign-in names
     /// it, with `workspace`, when it starts, so that session may approve its
-    /// own code (`approve_relay_device`); the report's `web_session_bound`
-    /// says whether Cloud took it. One that is not well formed is left out.
+    /// own code (`approve_relay_device`); the report's `web_session` (the
+    /// bound session's hash) says whether Cloud took it, and which session. One that is not well formed is left out.
     /// Other flows ignore it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_session_id: Option<String>,

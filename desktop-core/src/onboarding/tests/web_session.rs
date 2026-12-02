@@ -165,16 +165,34 @@ fn resuming_another_sessions_attempt_is_not_bound_to_this_one() {
 
 #[test]
 fn a_setup_still_running_says_whether_it_is_bound() {
-    let preparing = json!({"state":"preparing", "phase":"connecting_workspace", "site_url":"https://agentrelay.com"});
-    let mut core = Fake {
-        account: preparing,
-        ..Fake::default()
+    let preparing = |session: Option<&str>| {
+        let mut account = json!({"state":"preparing", "phase":"connecting_workspace", "site_url":"https://agentrelay.com"});
+        if let Some(session) = session {
+            account["web_session"] = json!(web_session_hash(session));
+        }
+        account
     };
-    let mut ui = Console::default();
-    let opts = options(&["--json"]).with_web_session(web_env);
-    assert_eq!(setup(&mut core, &mut ui, &opts).unwrap(), 2);
-    assert_eq!(ui.result()["code"], "setup_in_progress");
-    assert_eq!(ui.result()["web_session_bound"], false);
+    // Unbound, bound to another session, and bound to this setup's session.
+    for (account, bound) in [
+        (preparing(None), false),
+        (preparing(Some("cse_ZZZZZZZZ9999")), false),
+        (preparing(Some(WEB_SESSION)), true),
+    ] {
+        let mut core = Fake {
+            account,
+            ..Fake::default()
+        };
+        let mut ui = Console::default();
+        let opts = options(&["--json"]).with_web_session(web_env);
+        assert_eq!(setup(&mut core, &mut ui, &opts).unwrap(), 2);
+        assert_eq!(ui.result()["code"], "setup_in_progress");
+        assert_eq!(ui.result()["web_session_bound"], bound);
+        if bound {
+            assert_eq!(ui.result()["web_session"], web_session_hash(WEB_SESSION));
+        } else {
+            assert!(ui.result().get("web_session").is_none());
+        }
+    }
 }
 
 /// A Cloud on loopback answering each device start with `statuses` in turn;

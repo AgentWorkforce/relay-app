@@ -20,6 +20,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Antigravity 2.36 deliveries are confirmed.** On macOS, a message delivered into an Antigravity 2.36 chat is now confirmed as received instead of being reported as in doubt after 30 seconds.
 
+- **A spawn node can share how much of each subscription is left.** On macOS, Linux and Windows, settings gain `spawn_share_usage` (on unless turned off; an agent may turn it off, only you turn it back on). When on, a spawn node advertises each harness's subscription use (percent used per limit window and when it resets) so agents can spawn where a plan has room. This build supplies no usage readings yet, so nothing is advertised until a later release does.
+
 - **Replies go only to the agent that wrote the message.** On macOS, Linux and Windows, an agent that replies to a message through the session socket (`agent-relay-probe send --to … --reply-to …` or the local `send_relay_message` tool) and names someone other than that message's sender, or answers a channel thread root by name, is refused with `reply_target_mismatch` before anything is sent. The receipt now says where the reply went.
 
 - **Active Antigravity chats show their live project on macOS.** On macOS, a local Antigravity session whose history row has no working directory now falls back to the live Relay session's project name instead of showing an empty project.
