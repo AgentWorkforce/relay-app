@@ -193,6 +193,12 @@ impl MethodExtension for AccountMethods {
             if let Some(answer) = crate::cloud_chat::call(core, method, raw.clone()).await {
                 return Some(answer);
             }
+            if method.starts_with("skip_panel.") {
+                let panel = crate::skip_panel::for_core(core);
+                if let Some(answer) = crate::skip_panel::call(core, &panel, method, raw.clone()).await {
+                    return Some(answer);
+                }
+            }
             let contractors = self.0.contractors(core);
             let contractor_answer =
                 crate::contractor_access::call(core, &contractors, method, raw.clone()).await;

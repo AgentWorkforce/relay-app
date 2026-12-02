@@ -195,6 +195,12 @@ struct LocalTranscriptView: View {
         .onAppear { onScreen = true; transcript.setShown(windowIsVisible) }
         .onDisappear { onScreen = false; transcript.setShown(false) }
         .onChange(of: windowIsVisible) { transcript.setShown(onScreen && $1) }
+        // Skip's panel describes the lines shown.
+        .onChange(of: transcript.entries.count, initial: true) {
+            if model.skipPanel.isEnabled {
+                model.skipPanel.transcriptShown(id: transcript.row.id, entries: transcript.entries)
+            }
+        }
     }
 
     @ViewBuilder private func chatControls(_ activity: ChatActivity) -> some View {

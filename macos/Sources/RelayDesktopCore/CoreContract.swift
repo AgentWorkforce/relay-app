@@ -139,6 +139,9 @@ public enum CoreMethod {
     public static let chatProjects = "chat.projects"
     public static let chatProjectsRefresh = "chat.projects.refresh"
     public static let chatPush = "chat.push"
+    public static let skipPanelState = "skip_panel.state"
+    public static let skipPanelSetEnabled = "skip_panel.set_enabled"
+    public static let skipPanelAsk = "skip_panel.ask"
     public static let contractorsStatus = "contractors.status"
     public static let contractorsRefresh = "contractors.refresh"
     public static let contractorsPropose = "contractors.propose"
@@ -10888,6 +10891,155 @@ public enum SignInState: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 
+/// Skip's reply about the page.
+public struct SkipAnswer: Codable, Equatable, Hashable, Sendable {
+    /// Up to three things Skip does in the app, each one the core checked.
+    public let actions: [SkipAppAction]
+    /// Markdown.
+    public let message: String
+    /// Up to three follow-up questions Skip suggests.
+    public let suggestions: [String]
+
+    public init(actions: [SkipAppAction], message: String, suggestions: [String]) {
+        self.actions = actions
+        self.message = message
+        self.suggestions = suggestions
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case actions
+        case message
+        case suggestions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.actions = try c.decode([SkipAppAction].self, forKey: .actions)
+        self.message = try c.decode(String.self, forKey: .message)
+        self.suggestions = try c.decode([String].self, forKey: .suggestions)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.actions, forKey: .actions)
+        try c.encode(self.message, forKey: .message)
+        try c.encode(self.suggestions, forKey: .suggestions)
+    }
+}
+
+public struct SkipAppAction: Codable, Equatable, Hashable, Sendable {
+    public let kind: SkipAppActionKind
+    /// What the button says: Skip's words, else the app's.
+    public let label: String?
+    /// `collapsed`, `expanded` or `full_window`.
+    public let layout: String?
+    /// `general`, `tools`, `opening`, `relay`, `sharing`, `account`,
+    /// `about` or `diagnostics`.
+    public let pane: String?
+    public let query: String?
+    public let sessionId: String?
+    public let show: Bool?
+
+    public init(kind: SkipAppActionKind, label: String? = nil, layout: String? = nil, pane: String? = nil, query: String? = nil, sessionId: String? = nil, show: Bool? = nil) {
+        self.kind = kind
+        self.label = label
+        self.layout = layout
+        self.pane = pane
+        self.query = query
+        self.sessionId = sessionId
+        self.show = show
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case label
+        case layout
+        case pane
+        case query
+        case sessionId = "session_id"
+        case show
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.kind = try c.decode(SkipAppActionKind.self, forKey: .kind)
+        self.label = try c.decodeIfPresent(String.self, forKey: .label)
+        self.layout = try c.decodeIfPresent(String.self, forKey: .layout)
+        self.pane = try c.decodeIfPresent(String.self, forKey: .pane)
+        self.query = try c.decodeIfPresent(String.self, forKey: .query)
+        self.sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
+        self.show = try c.decodeIfPresent(Bool.self, forKey: .show)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.kind, forKey: .kind)
+        try c.encode(self.label, forKey: .label)
+        try c.encode(self.layout, forKey: .layout)
+        try c.encode(self.pane, forKey: .pane)
+        try c.encode(self.query, forKey: .query)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.show, forKey: .show)
+    }
+}
+
+/// Something Skip can do in the app: navigation only, nothing that changes
+/// data or sends anything.
+public enum SkipAppActionKind: String, Codable, CaseIterable, Hashable, Sendable {
+    /// The sessions list.
+    case openSessions = "open_sessions"
+    /// One session's transcript (`session_id`).
+    case openSession = "open_session"
+    /// The sessions list searched for `query`.
+    case searchSessions = "search_sessions"
+    /// A Settings pane (`pane`).
+    case openSettings = "open_settings"
+    /// The open session's details beside it (`show`).
+    case sessionDetails = "session_details"
+    /// The Skip panel collapsed, expanded or filling the window (`layout`).
+    case panel
+
+    /// A value this build does not know reads as `open_sessions`.
+    public init(from decoder: Decoder) throws {
+        self = SkipAppActionKind(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .openSessions
+    }
+}
+
+public struct SkipAskParams: Codable, Equatable, Hashable, Sendable {
+    public let page: SkipPage
+    /// The person's question, 1–2,000 characters; none asks for the page's
+    /// summary.
+    public let question: String?
+    /// Earlier turns about this page, oldest first; the summary is first.
+    public let turns: [SkipTurn]
+
+    public init(page: SkipPage, question: String? = nil, turns: [SkipTurn] = []) {
+        self.page = page
+        self.question = question
+        self.turns = turns
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case page
+        case question
+        case turns
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.page = try c.decode(SkipPage.self, forKey: .page)
+        self.question = try c.decodeIfPresent(String.self, forKey: .question)
+        self.turns = try c.decodeIfPresent([SkipTurn].self, forKey: .turns) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.page, forKey: .page)
+        try c.encodeIfPresent(self.question, forKey: .question)
+        try c.encode(self.turns, forKey: .turns)
+    }
+}
+
 /// Skip's one-paragraph view across projects.
 public struct SkipBriefing: Codable, Equatable, Hashable, Sendable {
     public let headline: String
@@ -10923,6 +11075,117 @@ public struct SkipBriefing: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.moving, forKey: .moving)
         try c.encode(self.ready, forKey: .ready)
         try c.encode(self.stuck, forKey: .stuck)
+    }
+}
+
+public struct SkipEnabledParams: Codable, Equatable, Hashable, Sendable {
+    public let enabled: Bool
+
+    public init(enabled: Bool) {
+        self.enabled = enabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.enabled, forKey: .enabled)
+    }
+}
+
+/// What the window shows, as the app describes it.
+public struct SkipPage: Codable, Equatable, Hashable, Sendable {
+    /// What is on it, as plain text: the listed sessions, or the latest
+    /// part of the open transcript. At most 10,000 characters are used.
+    public let text: String
+    /// The page's name, such as "Sessions" or a session's title.
+    public let title: String
+
+    public init(text: String, title: String) {
+        self.text = text
+        self.title = title
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case text
+        case title
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.text = try c.decode(String.self, forKey: .text)
+        self.title = try c.decode(String.self, forKey: .title)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.text, forKey: .text)
+        try c.encode(self.title, forKey: .title)
+    }
+}
+
+/// Whether the panel is on.
+public struct SkipPanelState: Codable, Equatable, Hashable, Sendable {
+    public let enabled: Bool
+    /// `AGENT_RELAY_SKIP_CHAT` decides, so the setting cannot change it.
+    public let enabledByEnvironment: Bool
+
+    public init(enabled: Bool, enabledByEnvironment: Bool) {
+        self.enabled = enabled
+        self.enabledByEnvironment = enabledByEnvironment
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+        case enabledByEnvironment = "enabled_by_environment"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+        self.enabledByEnvironment = try c.decode(Bool.self, forKey: .enabledByEnvironment)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.enabled, forKey: .enabled)
+        try c.encode(self.enabledByEnvironment, forKey: .enabledByEnvironment)
+    }
+}
+
+/// One earlier turn about the same page: Skip's summary or answer
+/// (`assistant`) or the person's question (`user`).
+public struct SkipTurn: Codable, Equatable, Hashable, Sendable {
+    public let content: String
+    public let role: String
+
+    public init(content: String, role: String) {
+        self.content = content
+        self.role = role
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case content
+        case role
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.content = try c.decode(String.self, forKey: .content)
+        self.role = try c.decode(String.self, forKey: .role)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.content, forKey: .content)
+        try c.encode(self.role, forKey: .role)
     }
 }
 
@@ -14178,6 +14441,24 @@ extension CoreClient {
     @discardableResult
     public func chatPush(_ params: PushParams) async throws -> PushResult {
         try await call(CoreMethod.chatPush, params)
+    }
+
+    /// `skip_panel.state`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelState() async throws -> SkipPanelState {
+        try await call(CoreMethod.skipPanelState, NoParams())
+    }
+
+    /// `skip_panel.set_enabled`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelSetEnabled(_ params: SkipEnabledParams) async throws -> SkipPanelState {
+        try await call(CoreMethod.skipPanelSetEnabled, params)
+    }
+
+    /// `skip_panel.ask`; only a core built with an account answers it.
+    @discardableResult
+    public func skipPanelAsk(_ params: SkipAskParams) async throws -> SkipAnswer {
+        try await call(CoreMethod.skipPanelAsk, params)
     }
 
     /// `contractors.status`; only a core built with an account answers it.

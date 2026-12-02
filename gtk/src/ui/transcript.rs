@@ -19,6 +19,17 @@ use std::cell::{Cell, RefCell};
 mod entry;
 use entry::copy_button;
 pub(super) use entry::entry_view;
+
+/// Selectable Markdown in a box of its own, as the reader draws replies.
+pub(super) fn markdown_box(markdown: &str) -> gtk::Box {
+    let body = vbox(8, &[]);
+    let mut table_cells = MARKDOWN_TABLE_CELLS;
+    markdown::append_markdown(&body, markdown, &mut table_cells);
+    body
+}
+
+/// The most table cells one [`markdown_box`] draws as a table.
+const MARKDOWN_TABLE_CELLS: usize = 400;
 mod markdown;
 use markdown::append_markdown;
 mod receive_feedback;
