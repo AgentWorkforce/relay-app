@@ -28,6 +28,7 @@ mod list;
 pub(in crate::ui) use inbox::with_unread;
 mod send;
 mod sources;
+mod task_card;
 mod thread;
 
 use controls::Controls;
@@ -248,8 +249,11 @@ impl App {
         let (query, shown) = self
             .with_chat(|page| (page.filters.read().query, page.selected.borrow().clone()))
             .unwrap_or_default();
+        // So is the cloud Skip lead, which Chat always lists first; the
+        // sessions list shows it only as it shows any other agent.
         let others = |agent: &ChatAgent| {
-            (!query.trim().is_empty() && agent.matches(&query))
+            agent.is_skip_lead()
+                || (!query.trim().is_empty() && agent.matches(&query))
                 || shown.as_deref() == Some(agent.key().as_str())
                 || self.chat_unread(&agent.relay_names()) > 0
         };
