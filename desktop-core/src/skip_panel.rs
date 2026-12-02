@@ -154,7 +154,16 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
         ));
     }
     let mut expected = "assistant";
-    for turn in window(&params.turns) {
+    let earlier: Vec<&SkipTurn> = window(&params.turns).collect();
+    let unsummarized = params.turns.first().is_some_and(|turn| turn.role == "user");
+    if unsummarized && earlier.first().is_some_and(|turn| turn.role == "user") {
+        // No summary came before the person's first question: a
+        // placeholder stands in for it, so that question and its answer
+        // are sent as the pair they are.
+        turns.push(("assistant".into(), "(No summary.)".into()));
+        expected = "user";
+    }
+    for turn in earlier {
         // The conversation alternates; a turn out of step (or with a role
         // Skip does not take) is left out rather than sent as the person's.
         let role = turn.role.as_str();

@@ -83,11 +83,24 @@ struct SkipPageSnapshot: Equatable {
     let key: String
     let title: String
     let text: String
+    /// What the page shows without the clock: the sessions list's "updated
+    /// 5m ago" ages as absolute times. A summary is asked again only when
+    /// this changes, not as time passes on an idle page.
+    let basis: String
+
+    init(key: String, title: String, text: String, basis: String? = nil) {
+        self.key = key
+        self.title = title
+        self.text = text
+        self.basis = basis ?? text
+    }
 }
 
 /// One page's conversation: Skip's summary, then questions and answers.
 struct SkipPageThread {
     var text: String
+    /// The page's `basis` when it was last asked about.
+    var basis = ""
     var summary: String?
     var summarizedAt: Date?
     var turns: [SkipTurn] = []
@@ -98,6 +111,10 @@ struct SkipPageThread {
     var done: [String] = []
     var asking = false
     var error: String?
+    /// First summaries that failed in a row, and when the last one did:
+    /// a failed first summary is tried again on a backoff.
+    var failures = 0
+    var failedAt: Date?
 }
 
 /// Skip on the page the person is looking at, through the core's
@@ -113,6 +130,13 @@ final class SkipPanelModel {
     static let settle: Duration = .milliseconds(1200)
     /// A page whose contents changed is summarized again after this long.
     static let staleAfter: TimeInterval = 5 * 60
+    /// A failed first summary is tried again after this long, doubling with
+    /// each failure in a row up to `staleAfter`; as on Linux and Windows.
+    static let retryFirst: TimeInterval = 30
+
+    static func retryAfter(failures: Int) -> TimeInterval {
+        min(retryFirst * pow(2, Double(min(max(failures - 1, 0), 8))), staleAfter)
+    }
 
     private(set) var state: SkipPanelState?
     var draft = ""
@@ -135,6 +159,10 @@ final class SkipPanelModel {
     /// Whose pages these are; a change forgets every conversation.
     @ObservationIgnored private var identity = ""
     @ObservationIgnored private var summaryTask: Task<Void, Never>?
+    @ObservationIgnored private var retryTask: Task<Void, Never>?
+    /// Bumped when the core connection changes: an answer to a request from
+    /// before is dropped, and the conversations themselves are kept.
+    @ObservationIgnored private var generation = 0
     /// Runs one of Skip's app actions; false when it could not.
     @ObservationIgnored var perform: (SkipAppAction) -> Bool = { _ in false }
 
@@ -171,6 +199,22 @@ final class SkipPanelModel {
         }
     }
 
+    /// The core connection changed. Conversations and the draft are kept;
+    /// whatever was being asked is let go: a question goes back into the
+    /// draft and the page's summary is asked again.
+    func connectionChanged() {
+        generation += 1
+        summaryTask?.cancel()
+        retryTask?.cancel()
+        for key in threads.keys where threads[key]?.asking == true {
+            threads[key]?.asking = false
+            if threads[key]?.turns.last?.role == "user", let question = threads[key]?.turns.popLast() {
+                if key == page?.key, draft.isEmpty { draft = question.content }
+            }
+        }
+        scheduleSummary()
+    }
+
     /// The window now shows `snapshot`.
     func show(_ snapshot: SkipPageSnapshot) {
         guard snapshot != page else { return }
@@ -191,9 +235,21 @@ final class SkipPanelModel {
         guard isEnabled, layout != .collapsed, let page else { return }
         if let thread = threads[page.key] {
             guard !thread.asking else { return }
-            let stale = thread.summarizedAt.map { Date().timeIntervalSince($0) > Self.staleAfter } ?? false
-            let unsummarized = thread.summary == nil && thread.error == nil
-            guard unsummarized || (stale && thread.text != page.text) else { return }
+            // Time passing alone is no change: only what the page shows counts.
+            let changed = thread.basis != page.basis
+            if thread.summary == nil {
+                if thread.error != nil {
+                    // A failed first summary is tried again when the page
+                    // changes, or once its backoff has passed.
+                    let due = thread.failedAt.map {
+                        Date().timeIntervalSince($0) >= Self.retryAfter(failures: thread.failures)
+                    } ?? false
+                    guard changed || due else { return }
+                }
+            } else {
+                let stale = thread.summarizedAt.map { Date().timeIntervalSince($0) > Self.staleAfter } ?? false
+                guard stale && changed else { return }
+            }
         }
         summaryTask = Task { [weak self] in
             try? await Task.sleep(for: Self.settle)
@@ -206,29 +262,46 @@ final class SkipPanelModel {
     func summarize() async {
         guard let page, isEnabled else { return }
         let identity = self.identity
+        let generation = self.generation
         var thread = threads[page.key] ?? SkipPageThread(text: page.text)
         guard !thread.asking else { return }
         thread.text = page.text
+        thread.basis = page.basis
         thread.asking = true
         thread.error = nil
         threads[page.key] = thread
         do {
             let answer = try await client.skipPanelAsk(SkipAskParams(page: SkipPage(text: page.text, title: page.title)))
-            guard identity == self.identity else { return }
+            guard identity == self.identity, generation == self.generation else { return }
             // A new summary keeps the page's questions and answers below it.
             // A summary only offers to go somewhere: nothing moves unasked.
             var updated = threads[page.key] ?? SkipPageThread(text: page.text)
             updated.text = page.text
+            updated.basis = page.basis
             updated.summary = answer.message
             updated.summarizedAt = Date()
+            updated.failures = 0
+            updated.failedAt = nil
             updated.suggestions = answer.suggestions
             updated.actions = answer.actions
             updated.asking = false
             threads[page.key] = updated
         } catch {
-            guard identity == self.identity else { return }
+            guard identity == self.identity, generation == self.generation else { return }
             threads[page.key]?.asking = false
             threads[page.key]?.error = error.localizedDescription
+            if threads[page.key]?.summary == nil {
+                let failures = (threads[page.key]?.failures ?? 0) + 1
+                threads[page.key]?.failures = failures
+                threads[page.key]?.failedAt = Date()
+                // Tried again on its backoff while the page stays shown.
+                retryTask?.cancel()
+                retryTask = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(Self.retryAfter(failures: failures)))
+                    guard !Task.isCancelled else { return }
+                    self?.scheduleSummary()
+                }
+            }
         }
     }
 
@@ -237,6 +310,7 @@ final class SkipPanelModel {
         let text = (question ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard let page, !text.isEmpty, !isAsking else { return }
         let identity = self.identity
+        let generation = self.generation
         if question == nil { draft = "" }
         var thread = threads[page.key] ?? SkipPageThread(text: page.text)
         let earlier = (thread.summary.map { [SkipTurn(content: $0, role: "assistant")] } ?? []) + thread.turns
@@ -249,7 +323,7 @@ final class SkipPanelModel {
             let answer = try await client.skipPanelAsk(SkipAskParams(
                 page: SkipPage(text: page.text, title: page.title), question: text, turns: earlier
             ))
-            guard identity == self.identity else { return }
+            guard identity == self.identity, generation == self.generation else { return }
             threads[page.key]?.turns.append(SkipTurn(content: answer.message, role: "assistant"))
             threads[page.key]?.suggestions = answer.suggestions
             threads[page.key]?.actions = []
@@ -258,7 +332,7 @@ final class SkipPanelModel {
             // is noted on the page it was asked from.
             for action in answer.actions { run(action, from: page.key) }
         } catch {
-            guard identity == self.identity else { return }
+            guard identity == self.identity, generation == self.generation else { return }
             threads[page.key]?.turns.removeLast()
             threads[page.key]?.asking = false
             threads[page.key]?.error = error.localizedDescription
@@ -299,15 +373,27 @@ enum SkipPageDescriber {
     static func sessions(_ rows: [LocalSessionRow], search: String, now: Date = Date()) -> SkipPageSnapshot {
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         var lines = ["Sessions on this computer\(query.isEmpty ? "" : " matching “\(query)”"): \(rows.count) listed."]
+        var basis = lines
         for row in rows.prefix(sessionRows) {
             var facts = [row.source]
             if !row.project.isEmpty { facts.append("project \(row.project)") }
             if let relay = row.relay { facts.append(relay.live ? "running, on the relay" : "not running") }
-            if let updated = row.updatedAt { facts.append("updated \(relative(updated, now: now))") }
+            var stable = facts
+            if let updated = row.updatedAt {
+                facts.append("updated \(relative(updated, now: now))")
+                stable.append("updated at \(Int64(updated.timeIntervalSince1970 * 1000))")
+            }
             lines.append("- \(clip(row.title)) (\(facts.joined(separator: ", "))) [id: \(row.id)]")
+            basis.append("- \(clip(row.title)) (\(stable.joined(separator: ", "))) [id: \(row.id)]")
         }
-        if rows.count > sessionRows { lines.append("…and \(rows.count - sessionRows) more.") }
-        return SkipPageSnapshot(key: "sessions|\(query)", title: "Sessions", text: lines.joined(separator: "\n"))
+        if rows.count > sessionRows {
+            lines.append("…and \(rows.count - sessionRows) more.")
+            basis.append(lines.last!)
+        }
+        return SkipPageSnapshot(
+            key: "sessions|\(query)", title: "Sessions",
+            text: lines.joined(separator: "\n"), basis: basis.joined(separator: "\n")
+        )
     }
 
     static func session(_ row: LocalSessionRow, entries: [LocalTranscriptEntry]) -> SkipPageSnapshot {
@@ -328,8 +414,19 @@ enum SkipPageDescriber {
     }
 
     /// The Chat page with no session chosen; the same words as on Linux
-    /// and Windows.
+    /// and Windows (`CHAT_TITLE`, `CHAT_SUBTITLE`).
     static let chat = SkipPageSnapshot(key: "chat", title: "Chat", text: "Chat: Every agent on this computer.")
+
+    /// The Chat page: a session chosen there is described as on Sessions,
+    /// with the transcript lines its reader shows; otherwise the page
+    /// itself, as on Linux and Windows.
+    static func chatPage(
+        selected: ChatAgent.ID?, rows: [LocalSessionRow],
+        transcript: (id: String, entries: [LocalTranscriptEntry])?
+    ) -> SkipPageSnapshot {
+        guard case .local(let id)? = selected, let row = rows.first(where: { $0.id == id }) else { return chat }
+        return session(row, entries: transcript?.id == row.id ? transcript?.entries ?? [] : [])
+    }
 
     static func settings(_ pane: SettingsPane) -> SkipPageSnapshot {
         let detail = pane.subtitle.isEmpty ? "" : ": \(pane.subtitle)"

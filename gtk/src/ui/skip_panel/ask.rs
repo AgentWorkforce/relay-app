@@ -162,7 +162,17 @@ impl App {
             })
         });
         self.render_skip_panel();
-        if changed {
+        // A failed first summary is tried again on its backoff, so the
+        // check runs on every tick while one is waiting.
+        let retrying = self.with_state(|state| {
+            state.skip.thread().is_some_and(|thread| {
+                thread.summary.is_none() && thread.error.is_some() && !thread.asking
+            })
+        });
+        let pending = self
+            .shell()
+            .is_some_and(|shell| shell.skip.timer.borrow().is_some());
+        if changed || (retrying && !pending) {
             self.schedule_skip_summary();
         }
     }

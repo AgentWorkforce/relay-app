@@ -154,12 +154,30 @@ pub struct SkipPageSnapshot {
     pub key: String,
     pub title: String,
     pub text: String,
+    /// What the page shows without the clock: the sessions list's "updated
+    /// 5m ago" ages as absolute times. A summary is asked again only when
+    /// this changes, not as time passes on an idle page.
+    pub basis: String,
+}
+
+impl SkipPageSnapshot {
+    /// A page whose text has no clock in it: its basis is its text.
+    pub fn new(key: String, title: String, text: String) -> SkipPageSnapshot {
+        SkipPageSnapshot {
+            key,
+            title,
+            basis: text.clone(),
+            text,
+        }
+    }
 }
 
 /// One page's conversation: Skip's summary, then questions and answers.
 #[derive(Clone, Debug, Default)]
 pub struct SkipPageThread {
     pub text: String,
+    /// The page's [`SkipPageSnapshot::basis`] when it was summarized.
+    pub basis: String,
     pub summary: Option<String>,
     /// When the summary arrived, in milliseconds since the epoch.
     pub summarized_at_ms: Option<i64>,
@@ -171,12 +189,17 @@ pub struct SkipPageThread {
     pub done: Vec<String>,
     pub asking: bool,
     pub error: Option<String>,
+    /// First summaries that failed in a row, and when the last one did:
+    /// a failed first summary is tried again on a backoff.
+    pub failures: u32,
+    pub failed_at_ms: Option<i64>,
 }
 
 impl SkipPageThread {
     pub fn new(text: &str) -> SkipPageThread {
         SkipPageThread {
             text: text.to_string(),
+            basis: text.to_string(),
             ..SkipPageThread::default()
         }
     }
@@ -203,6 +226,17 @@ pub const SKIP_SETTLE_MS: u64 = 1_200;
 /// A page whose contents changed is summarized again after this long.
 pub const SKIP_STALE_AFTER_MS: i64 = 5 * 60 * 1_000;
 
+/// A failed first summary is tried again after this long, doubling with
+/// each failure in a row up to [`SKIP_STALE_AFTER_MS`].
+pub const SKIP_RETRY_FIRST_MS: i64 = 30 * 1_000;
+
+/// How long after `failures` failed first summaries in a row the next try
+/// waits.
+pub fn skip_retry_after_ms(failures: u32) -> i64 {
+    let doublings = failures.saturating_sub(1).min(8);
+    (SKIP_RETRY_FIRST_MS << doublings).min(SKIP_STALE_AFTER_MS)
+}
+
 /// Whether `page` needs a summary now, given its conversation so far.
 pub fn skip_needs_summary(thread: Option<&SkipPageThread>, page: &SkipPageSnapshot, now_ms: i64) -> bool {
     let Some(thread) = thread else {
@@ -211,11 +245,21 @@ pub fn skip_needs_summary(thread: Option<&SkipPageThread>, page: &SkipPageSnapsh
     if thread.asking {
         return false;
     }
-    let unsummarized = thread.summary.is_none() && thread.error.is_none();
+    // Time passing alone is no change: only what the page shows counts.
+    let changed = thread.basis != page.basis;
+    if thread.summary.is_none() {
+        return match (&thread.error, thread.failed_at_ms) {
+            (None, _) => true,
+            // A failed first summary is tried again when the page changes,
+            // or once its backoff has passed.
+            (Some(_), Some(at)) => changed || now_ms - at >= skip_retry_after_ms(thread.failures),
+            (Some(_), None) => changed,
+        };
+    }
     let stale = thread
         .summarized_at_ms
         .is_some_and(|at| now_ms - at > SKIP_STALE_AFTER_MS);
-    unsummarized || (stale && thread.text != page.text)
+    stale && changed
 }
 
 pub const SKIP_SESSION_ROWS: usize = 60;
@@ -234,6 +278,7 @@ pub fn skip_sessions_page(rows: &[LocalSessionRow], search: &str, now_ms: i64) -
         "Sessions on this computer{matching}: {} listed.",
         rows.len()
     )];
+    let mut basis = lines.clone();
     for row in rows.iter().take(SKIP_SESSION_ROWS) {
         let mut facts = vec![row.source().to_string()];
         if let Some(project) = row_project(row) {
@@ -249,23 +294,27 @@ pub fn skip_sessions_page(rows: &[LocalSessionRow], search: &str, now_ms: i64) -
                 .into(),
             );
         }
+        let mut stable = facts.clone();
         if let Some(updated) = row_updated_ms(row) {
             facts.push(format!("updated {}", relative(updated, now_ms)));
+            stable.push(format!("updated at {updated}"));
         }
-        lines.push(format!(
-            "- {} ({}) [id: {}]",
-            clip(&row.title()),
-            facts.join(", "),
-            row.key()
-        ));
+        let row_line = |facts: &[String]| {
+            format!("- {} ({}) [id: {}]", clip(&row.title()), facts.join(", "), row.key())
+        };
+        lines.push(row_line(&facts));
+        basis.push(row_line(&stable));
     }
     if rows.len() > SKIP_SESSION_ROWS {
-        lines.push(format!("…and {} more.", rows.len() - SKIP_SESSION_ROWS));
+        let more = format!("…and {} more.", rows.len() - SKIP_SESSION_ROWS);
+        lines.push(more.clone());
+        basis.push(more);
     }
     SkipPageSnapshot {
         key: format!("sessions|{query}"),
         title: "Sessions".into(),
         text: lines.join("\n"),
+        basis: basis.join("\n"),
     }
 }
 
@@ -291,11 +340,11 @@ pub fn skip_session_page(row: &LocalSessionRow, entries: &[LocalTranscriptEntry]
         );
     }
     append_entries(&mut lines, entries);
-    SkipPageSnapshot {
-        key: format!("session|{}", row.key()),
+    SkipPageSnapshot::new(
+        format!("session|{}", row.key()),
         title,
-        text: lines.join("\n"),
-    }
+        lines.join("\n"),
+    )
 }
 
 /// A conversation with an agent on another computer.
@@ -305,11 +354,11 @@ pub fn skip_agent_page(key: &str, name: &str, meta: &str, entries: &[LocalTransc
         lines.push(format!("About: {}", clip(meta)));
     }
     append_entries(&mut lines, entries);
-    SkipPageSnapshot {
-        key: format!("agent|{key}"),
-        title: name.to_string(),
-        text: lines.join("\n"),
-    }
+    SkipPageSnapshot::new(
+        format!("agent|{key}"),
+        name.to_string(),
+        lines.join("\n"),
+    )
 }
 
 /// A page with nothing to list but its name and purpose: a Settings pane,
@@ -320,11 +369,11 @@ pub fn skip_plain_page(key: &str, title: &str, detail: &str) -> SkipPageSnapshot
     } else {
         format!(": {detail}")
     };
-    SkipPageSnapshot {
-        key: key.to_string(),
-        title: title.to_string(),
-        text: format!("{title}{detail}"),
-    }
+    SkipPageSnapshot::new(
+        key.to_string(),
+        title.to_string(),
+        format!("{title}{detail}"),
+    )
 }
 
 /// A Settings pane, keyed by its `pane` value.

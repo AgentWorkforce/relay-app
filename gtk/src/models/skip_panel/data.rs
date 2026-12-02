@@ -72,6 +72,7 @@ impl SkipPanelData {
     pub fn begin_summary(&mut self) -> Option<SkipAsked> {
         let (page, thread) = self.start()?;
         thread.text = page.text.clone();
+        thread.basis = page.basis.clone();
         Some(SkipAsked { page, turns: Vec::new() })
     }
 
@@ -95,12 +96,22 @@ impl SkipPanelData {
         match answer {
             Ok(answer) => {
                 thread.text = asked.page.text.clone();
+                thread.basis = asked.page.basis.clone();
                 thread.summary = Some(answer.message);
                 thread.summarized_at_ms = Some(now_ms);
                 thread.suggestions = answer.suggestions;
                 thread.actions = answer.actions;
+                thread.failures = 0;
+                thread.failed_at_ms = None;
             }
-            Err(error) => thread.error = Some(error),
+            Err(error) => {
+                thread.basis = asked.page.basis.clone();
+                thread.error = Some(error);
+                if thread.summary.is_none() {
+                    thread.failures = thread.failures.saturating_add(1);
+                    thread.failed_at_ms = Some(now_ms);
+                }
+            }
         }
     }
 

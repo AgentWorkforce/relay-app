@@ -54,6 +54,7 @@ struct MainWindowView: View {
             await model.skipPanel.run(identity: skipIdentity)
         }
         .onChange(of: skipPage, initial: true) { if let page = skipPage { model.skipPanel.show(page) } }
+        .onChange(of: model.isCoreConnected) { model.skipPanel.connectionChanged() }
     }
 
     /// The page shown, as Skip is told about it.
@@ -61,15 +62,9 @@ struct MainWindowView: View {
         guard model.skipPanel.isEnabled else { return nil }
         switch model.page {
         case .chat:
-            // A session chosen in Chat is described as on Sessions, with the
-            // transcript lines its reader shows; otherwise the page itself,
-            // as on Linux and Windows.
-            if case .local(let id)? = model.selectedChatAgent,
-               let row = model.chatSessionRows.first(where: { $0.id == id }) {
-                let shown = model.skipPanel.transcript
-                return SkipPageDescriber.session(row, entries: shown?.id == row.id ? shown?.entries ?? [] : [])
-            }
-            return SkipPageDescriber.chat
+            return SkipPageDescriber.chatPage(
+                selected: model.selectedChatAgent, rows: model.chatSessionRows, transcript: model.skipPanel.transcript
+            )
         case .sessions:
             guard let row = model.selectedLocalSession else {
                 return SkipPageDescriber.sessions(model.sessionResults.rows, search: model.sessionSearch)
@@ -81,8 +76,11 @@ struct MainWindowView: View {
         }
     }
 
+    /// Whose pages these are: another site, person or workspace starts
+    /// over. A core reconnect does not; the panel lets go of what it was
+    /// asking (`connectionChanged`) and keeps the conversations.
     private var skipIdentity: String {
-        "\(model.siteURL)|\(model.accountID ?? "")|\(model.workspaceID ?? "")|\(model.isCoreConnected)"
+        "\(model.siteURL)|\(model.accountID ?? "")|\(model.workspaceID ?? "")"
     }
 
     private var workspace: some View {

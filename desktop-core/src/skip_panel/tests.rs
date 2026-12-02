@@ -192,3 +192,33 @@ fn an_action_needs_its_values() {
     assert!(answer_of("Text\nACTIONS: not json").actions.is_empty());
     assert_eq!(answer_of("Text\nACTIONS: not json").message, "Text");
 }
+
+#[test]
+fn without_a_summary_the_first_question_keeps_its_answer() {
+    let turns = turns_for(&ask(
+        "rows",
+        vec![
+            turn("user", "Who is stuck?"),
+            turn("assistant", "fix-ci is."),
+        ],
+        Some("Why?"),
+    ))
+    .unwrap();
+    let sent: Vec<(&str, &str)> = turns
+        .iter()
+        .map(|(r, c)| (r.as_str(), c.as_str()))
+        .collect();
+    assert_eq!(
+        &sent[1..4],
+        [
+            ("assistant", "(No summary.)"),
+            ("user", "Who is stuck?"),
+            ("assistant", "fix-ci is.")
+        ]
+    );
+    assert_eq!(sent.last().unwrap().0, "user");
+    assert!(
+        sent.windows(2).all(|pair| pair[0].0 != pair[1].0),
+        "{sent:?}"
+    );
+}

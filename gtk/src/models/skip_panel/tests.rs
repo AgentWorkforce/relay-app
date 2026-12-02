@@ -207,11 +207,7 @@ fn other_pages_say_what_they_are() {
 
 #[test]
 fn a_page_is_summarized_once_unless_it_changed_long_after() {
-    let page = SkipPageSnapshot {
-        key: "sessions|".into(),
-        title: "Sessions".into(),
-        text: "now".into(),
-    };
+    let page = SkipPageSnapshot::new("sessions|".into(), "Sessions".into(), "now".into());
     assert!(skip_needs_summary(None, &page, NOW));
     let mut thread = SkipPageThread::new("now");
     thread.asking = true;
@@ -219,16 +215,25 @@ fn a_page_is_summarized_once_unless_it_changed_long_after() {
     thread.asking = false;
     assert!(skip_needs_summary(Some(&thread), &page, NOW));
     thread.error = Some("HTTP 503".into());
-    assert!(!skip_needs_summary(Some(&thread), &page, NOW), "a failure waits for refresh");
+    assert!(
+        !skip_needs_summary(Some(&thread), &page, NOW),
+        "a failure waits for refresh"
+    );
     thread.error = None;
     thread.summary = Some("Summary".into());
     thread.summarized_at_ms = Some(NOW);
     assert!(!skip_needs_summary(Some(&thread), &page, NOW));
     let later = NOW + SKIP_STALE_AFTER_MS + 1;
-    assert!(!skip_needs_summary(Some(&thread), &page, later), "unchanged");
-    thread.text = "before".into();
+    assert!(
+        !skip_needs_summary(Some(&thread), &page, later),
+        "unchanged"
+    );
+    thread.basis = "before".into();
     assert!(skip_needs_summary(Some(&thread), &page, later));
-    assert!(!skip_needs_summary(Some(&thread), &page, NOW + 1_000), "changed, but recently summarized");
+    assert!(
+        !skip_needs_summary(Some(&thread), &page, NOW + 1_000),
+        "changed, but recently summarized"
+    );
 }
 
 #[test]
@@ -258,11 +263,7 @@ fn panel(identity: &str) -> SkipPanelData {
             enabled: true,
             enabled_by_environment: false,
         }),
-        page: Some(SkipPageSnapshot {
-            key: "sessions|".into(),
-            title: "Sessions".into(),
-            text: "rows".into(),
-        }),
+        page: Some(SkipPageSnapshot::new("sessions|".into(), "Sessions".into(), "rows".into())),
         ..SkipPanelData::default()
     };
     panel.follow(identity);
@@ -338,4 +339,54 @@ fn a_failed_question_is_taken_back_and_actions_are_noted() {
     panel.note_action("sessions|", &action, Some(skip_action_done("Open sessions")));
     assert_eq!(panel.thread().unwrap().done[1], "Skip: Open sessions");
     assert!(panel.thread().unwrap().actions.is_empty());
+}
+
+#[test]
+fn an_idle_sessions_page_is_not_summarized_again_as_time_passes() {
+    let rows = vec![row("s0", true), row("s1", false)];
+    let first = skip_sessions_page(&rows, "", NOW);
+    let mut thread = SkipPageThread::new(&first.text);
+    thread.basis = first.basis.clone();
+    thread.summary = Some("Summary".into());
+    thread.summarized_at_ms = Some(NOW);
+    // Ten minutes on, the ages read differently but nothing changed.
+    let later = NOW + 2 * SKIP_STALE_AFTER_MS;
+    let idle = skip_sessions_page(&rows, "", later);
+    assert_ne!(idle.text, first.text, "the ages moved on");
+    assert_eq!(idle.basis, first.basis);
+    assert!(!skip_needs_summary(Some(&thread), &idle, later));
+    // A session that really changed is summarized again.
+    let changed = skip_sessions_page(&[row("s0", false), row("s1", false)], "", later);
+    assert!(skip_needs_summary(Some(&thread), &changed, later));
+}
+
+#[test]
+fn a_failed_first_summary_is_tried_again_on_a_backoff_or_a_change() {
+    let page = SkipPageSnapshot::new("sessions|".into(), "Sessions".into(), "rows".into());
+    let mut thread = SkipPageThread::new("rows");
+    thread.error = Some("HTTP 503".into());
+    thread.failures = 1;
+    thread.failed_at_ms = Some(NOW);
+    assert!(!skip_needs_summary(Some(&thread), &page, NOW + 1_000));
+    assert!(skip_needs_summary(
+        Some(&thread),
+        &page,
+        NOW + SKIP_RETRY_FIRST_MS
+    ));
+    // Each failure in a row doubles the wait, up to the stale period.
+    thread.failures = 3;
+    assert!(!skip_needs_summary(
+        Some(&thread),
+        &page,
+        NOW + 3 * SKIP_RETRY_FIRST_MS
+    ));
+    assert!(skip_needs_summary(
+        Some(&thread),
+        &page,
+        NOW + 4 * SKIP_RETRY_FIRST_MS
+    ));
+    assert_eq!(skip_retry_after_ms(30), SKIP_STALE_AFTER_MS);
+    // A page that changed is tried at once.
+    let changed = SkipPageSnapshot::new("sessions|".into(), "Sessions".into(), "new rows".into());
+    assert!(skip_needs_summary(Some(&thread), &changed, NOW + 1_000));
 }
