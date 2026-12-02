@@ -51,6 +51,35 @@ struct OutgoingReceipt: Equatable, Sendable {
         }
     }
 
+    /// What a binding holds after a fresh answer (the newest-issued lookup,
+    /// binding intact) while it held `kept`; nil for nothing.
+    ///
+    /// The answer replaces the stored receipt, downward too: without
+    /// `accepted_at` the row is no longer Accepted, without matching consume
+    /// evidence (removed, null or redacted) it is no longer Read. An answer
+    /// for this message whose pinned row is gone or ambiguous withdraws the
+    /// receipt to unknown (the send state) and keeps the pin, so another row
+    /// can never take over. An answer that is not one for this message
+    /// (another or no `message_id`, malformed), or whose matched row has an
+    /// absent or unrecognised `state`, changes nothing.
+    static func applying(_ data: Any, for binding: OutgoingReceiptBinding, kept: OutgoingReceipt?) -> OutgoingReceipt? {
+        let decoded = decode(deliveries: data, for: binding, pinnedDelivery: kept?.deliveryID)
+        if decoded.settlement != .unknown { return decoded }
+        // The row was matched but its `state` is absent or not one the
+        // contract defines (queued, delivered, consumed, replied, failed;
+        // or a dead-lettered `status`): it grants nothing and withdraws
+        // nothing. Every recognised state decodes to a settlement.
+        if decoded.deliveryID != nil { return kept }
+        guard let kept, isAnswer(data, for: binding) else { return kept }
+        return OutgoingReceipt(deliveryID: kept.deliveryID)
+    }
+
+    /// Whether `data` is a deliveries answer for exactly `binding.message`.
+    static func isAnswer(_ data: Any, for binding: OutgoingReceiptBinding) -> Bool {
+        guard let data = data as? [String: Any] else { return false }
+        return data["message_id"] as? String == binding.message && data["deliveries"] is [[String: Any]]
+    }
+
     /// The wording under the latest outgoing message: "Read" for a proven
     /// explicit consume on an accepted row, "Accepted" for an accepted row,
     /// otherwise the confirmed send state. Never "Delivered".
