@@ -530,12 +530,20 @@ private enum SecureStore {
     /// direct conversation, under the binding that asked for them. A failed,
     /// unavailable or unmatched lookup stores nothing.
     @Published private(set) var outgoingReceipts: [OutgoingReceiptBinding: OutgoingReceipt] = [:]
-    /// Set when a conversation is selected; the first history load after that
-    /// takes it and may recheck a final receipt once.
-    private var firstHistoryLoadPending = false
-    /// How many receipt lookups were issued for each binding: only the newest
-    /// one's answer is applied.
+    /// Each selection of a conversation is a new opening, the same chat
+    /// left and selected again included.
+    private var opening = 0
+    /// The opening whose one recheck of a final receipt is not spent yet.
+    private var finalRecheckOpening: Int?
+    /// The number of the newest receipt lookup issued for each binding while
+    /// it is in flight; only that lookup's answer is applied. Numbers come
+    /// from a counter that is never reset, so a number is never reused.
     private var receiptLookupsIssued: [OutgoingReceiptBinding: Int] = [:]
+    private var receiptLookupCounter = 0
+    #if DEBUG
+    /// Tests only: receipt lookups whose bookkeeping is still held.
+    var receiptLookupsInFlight: Int { receiptLookupsIssued.count }
+    #endif
     /// What each direct message sent through this app recorded, by message ID.
     private var outgoingSends: [String: OutgoingSendRecord] = [:]
     @Published var attachedID: String?
@@ -1204,6 +1212,7 @@ private enum SecureStore {
             selectedConversation = nil
             outgoingReceipts = [:]
             outgoingSends = [:]
+            receiptLookupsIssued = [:]
         }
         UserDefaults.standard.set(id, forKey: "relay.workspaceID")
         cloudWorkspaceID = id
@@ -1271,6 +1280,7 @@ private enum SecureStore {
         conversationsInitialized = false
         outgoingReceipts = [:]
         outgoingSends = [:]
+        receiptLookupsIssued = [:]
         summaries = [:]
         goals = [:]
         resetRowSummaries()
@@ -2257,8 +2267,9 @@ private enum SecureStore {
         let id = agent?.id
         guard selectedConversation != id else { return }
         selectedConversation = id
-        // The first history load of this opening may recheck a final receipt.
-        firstHistoryLoadPending = id != nil
+        // A new opening, whose history loads may recheck a final receipt once.
+        opening += 1
+        finalRecheckOpening = id == nil ? nil : opening
         messages = []
         loadedHistoryConversation = nil
         historyCheckedConversation = nil
@@ -2275,10 +2286,8 @@ private enum SecureStore {
     /// connection shows nothing the person didn't ask for.
     func loadHistory(for agent: RelayAgent, reportsErrors: Bool = true) async {
         guard selectedConversation == agent.id else { return }
-        // Only the first load since the conversation was selected; taken
-        // before any suspension, so a concurrent or later load never gets it.
-        let firstSinceOpening = firstHistoryLoadPending
-        firstHistoryLoadPending = false
+        // The opening this load belongs to, before any suspension.
+        let startedIn = opening
         defer { if selectedConversation == agent.id { historyCheckedConversation = agent.id } }
         let ticket = connectionReports.begin(.history)
         do {
@@ -2311,9 +2320,10 @@ private enum SecureStore {
                 reportConnectionFailure(error, from: ticket, channel: agent.source == .channel)
             }
         }
-        // The first load since opening rechecks a final receipt once; later
-        // reloads (the periodic presence refresh among them) do not.
-        await refreshDelivery(for: agent, rechecksFinal: firstSinceOpening)
+        // A load of the current opening may recheck a final receipt, once per
+        // opening (see `refreshDelivery`); the periodic reloads after that
+        // recheck do not.
+        await refreshDelivery(for: agent, recheckingIn: startedIn)
     }
     /// What a read of an agent's DM history found.
     enum DirectHistory {
@@ -2416,34 +2426,43 @@ private enum SecureStore {
     /// unmatched lookup stays unknown. There is no other request, credential
     /// or fallback route.
     ///
-    /// `rechecksFinal`: ask even when the stored receipt is final (Read,
-    /// failed, or a person's Accepted), so a fresh answer can withdraw it.
-    /// Only the first history load after the conversation is selected
-    /// passes it; periodic reloads and the post-send poll stop at a final
-    /// receipt.
+    /// `recheckingIn`: the opening of the history load asking. A final
+    /// receipt (Read, failed, or a person's Accepted) is asked again, so a
+    /// fresh answer can withdraw it, only by a load of the opening that is
+    /// still current and only once per opening: the mark is spent when that
+    /// lookup is issued, whatever its answer. A load that never gets to a
+    /// lookup leaves it; a load from an earlier opening neither spends nor
+    /// uses it. The post-send poll passes nothing and stops at a final receipt.
     @discardableResult
-    func refreshDelivery(for agent: RelayAgent, rechecksFinal: Bool = false) async -> Bool {
+    func refreshDelivery(for agent: RelayAgent, recheckingIn loadOpening: Int? = nil) async -> Bool {
         // Without a proven person, or in a channel, nothing can ever be asked.
         guard let binding = outgoingReceiptBinding(for: agent) else {
             return signedInAuthor == nil || agent.source == .channel
         }
-        if !rechecksFinal, outgoingReceipts[binding]?.settled(recipientIsAgent: binding.recipientIsAgent) == true {
-            return true
+        if outgoingReceipts[binding]?.settled(recipientIsAgent: binding.recipientIsAgent) == true {
+            guard let loadOpening, loadOpening == opening, finalRecheckOpening == opening else { return true }
+            // Spent now, before the request, so no other load gets a second one.
+            finalRecheckOpening = nil
         }
-        let issued = (receiptLookupsIssued[binding] ?? 0) + 1
+        receiptLookupCounter += 1
+        let issued = receiptLookupCounter
         receiptLookupsIssued[binding] = issued
         let result: Any
         do {
             let id = binding.message.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? binding.message
             result = try await api("/messages/\(id)/deliveries", agent: true, requiringPerson: binding.author.personID)
         } catch {
+            // Only the still-current lookup clears its own bookkeeping.
+            if receiptLookupsIssued[binding] == issued { receiptLookupsIssued[binding] = nil }
             return false
         }
-        guard OutgoingReceiptBinding.applies(binding, now: outgoingReceiptBinding(for: agent)) else { return false }
         // An answer to an older lookup that finishes after a newer one was
-        // issued is dropped. The newest answer replaces what is stored, for
-        // the row pinned by the first answer (see `OutgoingReceipt.applying`).
-        guard receiptLookupsIssued[binding] == issued,
+        // issued is dropped, and so is one that outlived a reset. The newest
+        // answer replaces what is stored, for the row pinned by the first
+        // answer (see `OutgoingReceipt.applying`).
+        guard receiptLookupsIssued[binding] == issued else { return false }
+        receiptLookupsIssued[binding] = nil
+        guard OutgoingReceiptBinding.applies(binding, now: outgoingReceiptBinding(for: agent)),
               let receipt = OutgoingReceipt.applying(result, for: binding, kept: outgoingReceipts[binding]) else { return false }
         outgoingReceipts[binding] = receipt
         return receipt.settled(recipientIsAgent: binding.recipientIsAgent)

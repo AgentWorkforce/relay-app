@@ -60,10 +60,16 @@ struct OutgoingReceipt: Equatable, Sendable {
     /// for this message whose pinned row is gone or ambiguous withdraws the
     /// receipt to unknown (the send state) and keeps the pin, so another row
     /// can never take over. An answer that is not one for this message
-    /// (another or no `message_id`, malformed) changes nothing.
+    /// (another or no `message_id`, malformed), or whose matched row has an
+    /// absent or unrecognised `state`, changes nothing.
     static func applying(_ data: Any, for binding: OutgoingReceiptBinding, kept: OutgoingReceipt?) -> OutgoingReceipt? {
         let decoded = decode(deliveries: data, for: binding, pinnedDelivery: kept?.deliveryID)
         if decoded.settlement != .unknown { return decoded }
+        // The row was matched but its `state` is absent or not one the
+        // contract defines (queued, delivered, consumed, replied, failed;
+        // or a dead-lettered `status`): it grants nothing and withdraws
+        // nothing. Every recognised state decodes to a settlement.
+        if decoded.deliveryID != nil { return kept }
         guard let kept, isAnswer(data, for: binding) else { return kept }
         return OutgoingReceipt(deliveryID: kept.deliveryID)
     }

@@ -480,6 +480,54 @@ final class OutgoingReceiptTests: XCTestCase {
         XCTAssertNil(OutgoingReceipt.applying(answer([]), for: bound, kept: nil))
     }
 
+    // MARK: An absent or unrecognised state
+
+    func testAnAbsentOrUnrecognisedStateNeitherGrantsNorWithdraws() throws {
+        let bound = try XCTUnwrap(binding())
+        let proven = try XCTUnwrap(ExplicitConsume(
+            settlement: try XCTUnwrap(RecordedDeliveryEvidence(evidence("native_accepted"))),
+            consume: try XCTUnwrap(RecordedDeliveryEvidence(evidence("explicit_consume"))),
+            messageID: "m_unit_1", recipientAgentID: "a_unit_A", deliveryID: "d_unit"))
+        let read = OutgoingReceipt(settlement: .accepted(at: atDate), explicitConsume: proven, deliveryID: "d_unit")
+        let accepted = OutgoingReceipt(settlement: .accepted(at: atDate), deliveryID: "d_unit")
+        var stateless = rowWith(id: "d_unit")
+        stateless["state"] = nil
+        var mystery = rowWith(id: "d_unit")
+        mystery["state"] = "mystery"
+        let label = { (receipt: OutgoingReceipt?) in receipt?.label(sendState: "Sent") ?? "Sent" }
+
+        XCTAssertEqual(label(OutgoingReceipt.applying(answer([stateless]), for: bound, kept: accepted)), "Accepted")
+        XCTAssertEqual(label(OutgoingReceipt.applying(answer([mystery]), for: bound, kept: read)), "Read")
+        // A recognised update still withdraws.
+        XCTAssertEqual(label(OutgoingReceipt.applying(answer([rowWith(id: "d_unit", accepted: false)]), for: bound, kept: accepted)), "Sent")
+        var consumeRemoved = rowWith(id: "d_unit")
+        consumeRemoved["explicit_consume"] = NSNull()
+        XCTAssertEqual(label(OutgoingReceipt.applying(answer([consumeRemoved]), for: bound, kept: read)), "Accepted")
+        // A first answer is never granted by it, accepted_at or not.
+        XCTAssertNil(OutgoingReceipt.applying(answer([mystery]), for: bound, kept: nil))
+        XCTAssertNil(OutgoingReceipt.applying(answer([stateless]), for: bound, kept: nil))
+        XCTAssertEqual(label(OutgoingReceipt.applying(answer([mystery]), for: bound, kept: nil)), "Sent")
+        // A row without its own id is never the matched row (C): on a first
+        // answer it grants nothing; with a pin it cannot stand in for the
+        // pinned row, so the answer reads as the pinned row missing, which
+        // withdraws to the send state and keeps the pin.
+        var noID = mystery
+        noID["id"] = nil
+        XCTAssertNil(OutgoingReceipt.applying(answer([noID]), for: bound, kept: nil))
+        var acceptedNoID = rowWith(id: "d_unit")
+        acceptedNoID["id"] = nil
+        XCTAssertNil(OutgoingReceipt.applying(answer([acceptedNoID]), for: bound, kept: nil))
+        let withdrawn = OutgoingReceipt.applying(answer([noID]), for: bound, kept: accepted)
+        XCTAssertEqual(withdrawn?.settlement, .unknown)
+        XCTAssertEqual(withdrawn?.deliveryID, "d_unit")
+        XCTAssertEqual(label(withdrawn), "Sent")
+        // A dead-lettered status is recognised whatever the state says.
+        var dead = rowWith(id: "d_unit", accepted: false)
+        dead["state"] = nil
+        dead["status"] = "dead_lettered"
+        XCTAssertEqual(OutgoingReceipt.applying(answer([dead]), for: bound, kept: accepted)?.settlement, .failed)
+    }
+
     // MARK: Hints
 
     func testADeliveryEventIsOnlyARequeryHint() throws {
