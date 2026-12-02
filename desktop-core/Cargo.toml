@@ -62,7 +62,7 @@ service-callers-dev-attest = []
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "0f782ce93a1bd545a82020f2b3dfdfe1b2f4982a", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "5105021a8874766981dcf2f0b044b7cffdfb8f9f", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
