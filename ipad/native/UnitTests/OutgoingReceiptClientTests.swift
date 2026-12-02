@@ -39,6 +39,13 @@ final class ReceiptNetwork: URLProtocol {
         private var held: [DispatchSemaphore] = []
         /// Conversation list reads answered 401 for this token.
         var refuseConversationsFor: String?
+        /// Relaycast requests answered 401, by method, path and token.
+        var refuse: @Sendable (_ method: String, _ path: String, _ token: String) -> Bool = { _, _, _ in false }
+        /// Holds Cloud credential answers until released.
+        var holdCredentials = false
+        /// The conversation record names the peer's message as its last one,
+        /// unread in /inbox.
+        var unreadPeerMessage = false
 
         var seen: [Seen] { lock.withLock { _seen } }
         var heldCount: Int { lock.withLock { held.count } }
@@ -77,6 +84,10 @@ final class ReceiptNetwork: URLProtocol {
         let path = host == "receipts-relay.example" ? String(url.path.dropFirst("/v1".count)) : url.path
         state.record(Seen(method: method, path: path, token: token))
         let ok = { (data: Any) -> (Int, Any)? in (200, ["ok": true, "data": data]) }
+        if host == "receipts-relay.example", state.refuse(method, path, token) {
+            respond((401, ["error": ["code": "unauthorized"]]))
+            return
+        }
         let answer: (Int, Any)?
         switch (host, path) {
         case ("agentrelay.com", "/cloud/api/v1/auth/whoami"):
@@ -85,14 +96,26 @@ final class ReceiptNetwork: URLProtocol {
             answer = (200, ["relaycastApiKey": Self.workspaceKey, "name": "Unit Workspace",
                             "urls": ["relaycastUrl": Self.relaycast]])
         case ("agentrelay.com", "/cloud/api/v1/workspaces/\(Self.workspaceID)/messaging/identity/credential"):
+            if state.holdCredentials {
+                let gate = state.hold()
+                DispatchQueue.global().async { [self] in
+                    gate.wait()
+                    self.respond((200, ["identity": state.nextCredential()]))
+                }
+                return
+            }
             answer = (200, ["identity": state.nextCredential()])
         case ("receipts-relay.example", "/dm/conversations"):
             if let refused = state.refuseConversationsFor, refused == token {
                 answer = (401, ["error": ["code": "unauthorized"]])
             } else {
-                answer = ok([["id": Self.thread,
-                              "participants": [["agent_name": Self.me, "agent_id": Self.personID],
-                                               ["agent_name": Self.peer, "agent_id": Self.peerID]]]])
+                var thread: [String: Any] = ["id": Self.thread,
+                                             "participants": [["agent_name": Self.me, "agent_id": Self.personID],
+                                                              ["agent_name": Self.peer, "agent_id": Self.peerID]]]
+                if state.unreadPeerMessage {
+                    thread["last_message"] = ["id": "m_peer", "agent_id": Self.peerID, "agent_name": Self.peer, "text": "Invented"]
+                }
+                answer = ok([thread])
             }
         case ("receipts-relay.example", "/dm/\(Self.thread)/messages"):
             answer = ok(state.history)
@@ -118,7 +141,10 @@ final class ReceiptNetwork: URLProtocol {
             if let type = state.peerType { entry["type"] = type }
             answer = path == "/agents" ? ok([entry]) : ok([String: Any]())
         case ("receipts-relay.example", "/inbox"):
-            answer = ok(["unread_channels": [], "mentions": [], "unread_dms": [], "recent_reactions": []])
+            let unread: [[String: Any]] = state.unreadPeerMessage
+                ? [["conversation_id": Self.thread, "from": Self.peer, "unread_count": 1,
+                    "last_message": ["id": "m_peer", "text": "Invented"]]] : []
+            answer = ok(["unread_channels": [], "mentions": [], "unread_dms": unread, "recent_reactions": []])
         case ("receipts-relay.example", _):
             answer = ok([Any]())
         default:
@@ -551,7 +577,10 @@ final class OutgoingReceiptClientTests: XCTestCase {
             token == other ? (200, ["ok": true, "data": row]) : (401, [:])
         }
         assertUnknown(agent, lookups: [firstToken])
-        XCTAssertNil(client.outgoingReceiptBinding(for: agent), "the row is no longer that person's to ask about")
+        // The other person's credential is not stored: the row is still the
+        // first person's, under the first token.
+        XCTAssertEqual(readSecure("agentToken"), firstToken)
+        XCTAssertEqual(client.outgoingReceiptBinding(for: agent)?.author.personID, ReceiptNetwork.personID)
     }
 
     // MARK: The stored person ID follows the token
@@ -593,11 +622,11 @@ final class OutgoingReceiptClientTests: XCTestCase {
         await signIn()
         RelayClient.failNextSecureWrite(of: "messagingAgentID", keepingOld: true)
         let agent = try await openConversation()
-        // The other person's token was saved; the first person's ID must not
-        // stay beside it.
-        XCTAssertEqual(readSecure("agentToken"), other)
-        XCTAssertNil(readSecure("messagingAgentID"), "no ID rather than the old one beside the new token")
-        XCTAssertNil(client.outgoingReceiptBinding(for: agent))
+        // Another person's credential is rejected before anything is saved,
+        // so the first person's token and ID stay together.
+        XCTAssertEqual(readSecure("agentToken"), firstToken)
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
+        XCTAssertTrue(net.seen.allSatisfy { $0.token != other })
         XCTAssertEqual(lookups.map(\.token), [firstToken])
         XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
     }
@@ -619,7 +648,8 @@ final class OutgoingReceiptClientTests: XCTestCase {
     /// person's token, and the ID save fails (`keepingOld`: the old ID survives).
     private func refreshWithFailedIDSave(keepingOld: Bool) async throws {
         let other = "at_live_receipts_other"
-        var renamed = credential(token: other, agentID: "agent-receipt-other-person")
+        // The same person with a new token and a new name.
+        var renamed = credential(token: other)
         renamed["name"] = "unit-receipt-renamed"
         net.credentials = [credential(token: firstToken), renamed]
         net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
@@ -643,11 +673,16 @@ final class OutgoingReceiptClientTests: XCTestCase {
         XCTAssertEqual(UserDefaults.standard.string(forKey: "relay.mobileName"), "unit-receipt-renamed")
         await client.registerPushToken("unit-push-token")
         XCTAssertEqual(pushRegistrations(), 2, "push registration starts over for the new token")
-        // No ID beside the new token, so no receipt lookup.
-        XCTAssertNil(readSecure("messagingAgentID"))
-        XCTAssertNil(client.outgoingReceiptBinding(for: agent))
-        _ = await client.refreshDelivery(for: agent)
-        XCTAssertEqual(lookups.count, 1, "no lookup without proof")
+        if keepingOld {
+            // The surviving ID is this same person's: the pair is right.
+            XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
+        } else {
+            // No ID beside the new token, so no receipt lookup.
+            XCTAssertNil(readSecure("messagingAgentID"))
+            XCTAssertNil(client.outgoingReceiptBinding(for: agent))
+            _ = await client.refreshDelivery(for: agent)
+            XCTAssertEqual(lookups.count, 1, "no lookup without proof")
+        }
     }
 
     func testATokenSavedWhileItsIDIsNotStillTakesEffect() async throws {
@@ -691,13 +726,14 @@ final class OutgoingReceiptClientTests: XCTestCase {
         _ = try await heldLookup { client.selectConversation(nil) }
     }
 
-    func testAnAnswerAfterThePersonChangedOnARefreshIsDropped() async throws {
-        net.credentials = [credential(token: firstToken), credential(token: "at_live_receipts_other",
-                                                                      agentID: "agent-receipt-other-person")]
+    func testAnAnswerAfterAnotherPersonSignedInIsDropped() async throws {
+        var other = credential(token: "at_live_receipts_other", agentID: "agent-receipt-other-person")
+        other["name"] = "unit-receipt-other-name"
+        net.credentials = [credential(token: firstToken), other]
         let agent = try await heldLookup {
-            // Another request meets a refusal; its refresh returns another person.
-            net.refuseConversationsFor = firstToken
-            await client.refresh()
+            // A saved Cloud sign-in finishes as another person meanwhile.
+            UserDefaults.standard.set("device", forKey: "relay.messagingIdentitySource")
+            await client.resumePendingSignIn()
         }
         XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
     }
@@ -882,5 +918,249 @@ final class OutgoingReceiptClientTests: XCTestCase {
         net.releaseOldest()
         await older.value
         XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted", "the older answer arriving last is dropped")
+    }
+
+    // MARK: A refused request is never replayed as another person
+
+    private let otherToken = "at_live_receipts_other"
+    private func otherPerson() -> [String: Any] {
+        var other = credential(token: otherToken, agentID: "agent-receipt-other-person")
+        other["name"] = "unit-receipt-other-name"
+        return other
+    }
+    private var underOther: [ReceiptNetwork.Seen] { net.seen.filter { $0.token == otherToken } }
+    private var trace: String { net.seen.map { "\($0.method) \($0.path) \($0.token)" }.joined(separator: "\n") }
+
+    /// Nothing of the first person's sign-in changed.
+    private func assertFirstPersonKept(file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertEqual(readSecure("agentToken"), firstToken, "stored token", file: file, line: line)
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID, "stored agent ID", file: file, line: line)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "relay.mobileName"), ReceiptNetwork.me, "stored name", file: file, line: line)
+        XCTAssertTrue(underOther.isEmpty, "requests under the other person's token:\n\(trace)", file: file, line: line)
+    }
+
+    func testARefusedReadIsNotReplayedAsAnotherPerson() async throws {
+        net.credentials = [credential(token: firstToken), otherPerson()]
+        await signIn()
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        let first = firstToken
+        net.refuse = { method, path, token in token == first && path.hasPrefix("/dm/") && method == "GET" }
+        client.selectConversation(agent)
+        await client.loadHistory(for: agent)
+        assertFirstPersonKept()
+    }
+
+    func testARefusedSendIsNotReplayedAsAnotherPerson() async throws {
+        net.credentials = [credential(token: firstToken), otherPerson()]
+        net.sendAnswer = ["message": ["id": "m_sent", "agent_id": "agent-receipt-other-person"]]
+        await signIn()
+        let agent = try await openConversation()
+        let first = firstToken
+        net.refuse = { method, path, token in token == first && method == "POST" && path == "/dm" }
+        let outcome = await client.send("Invented text", attachments: [], to: agent)
+        XCTAssertEqual(outcome, .failed, "the send is not applied as another person")
+        assertFirstPersonKept()
+    }
+
+    func testARefusedReadReceiptIsNotReplayedAsAnotherPerson() async throws {
+        net.credentials = [credential(token: firstToken), otherPerson()]
+        net.unreadPeerMessage = true
+        await signIn()
+        client.isAppActive = { true }
+        let first = firstToken
+        net.refuse = { method, path, token in token == first && method == "POST" && path.hasSuffix("/read") }
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        client.selectConversation(agent)
+        await client.loadHistory(for: agent)
+        XCTAssertTrue(net.seen.contains { $0.method == "POST" && $0.path == "/messages/m_peer/read" && $0.token == first },
+                      "the read receipt was tried as the person:\n\(trace)")
+        assertFirstPersonKept()
+    }
+
+    /// A refused read whose credential refresh is held while `change` runs.
+    private func refreshHeld(during change: () async -> Void) async throws {
+        net.credentials = [credential(token: firstToken), credential(token: otherToken)]
+        await signIn()
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        let first = firstToken
+        net.refuse = { method, path, token in token == first && path.hasPrefix("/dm/") && method == "GET" }
+        net.holdCredentials = true
+        client.selectConversation(agent)
+        let load = Task { await client.loadHistory(for: agent) }
+        await waitUntil { self.net.heldCount == 1 }
+        XCTAssertEqual(net.heldCount, 1, "the credential refresh is in flight")
+        await change()
+        net.release()
+        await load.value
+    }
+
+    func testARefreshCompletingAfterAnIdentitySwitchStoresAndReplaysNothing() async throws {
+        try await refreshHeld { client.advanceSessionGeneration() }
+        XCTAssertEqual(readSecure("agentToken"), firstToken)
+        XCTAssertTrue(underOther.isEmpty, "replayed after the switch:\n\(trace)")
+    }
+
+    func testARefreshCompletingAfterAWorkspaceSwitchStoresAndReplaysNothing() async throws {
+        try await refreshHeld { client.cloudWorkspaceID = "2b3c4d5e-6f7a-4b8c-9d0e-1f2a3b4c5d6e" }
+        XCTAssertEqual(readSecure("agentToken"), firstToken)
+        XCTAssertTrue(underOther.isEmpty, "replayed after the switch:\n\(trace)")
+    }
+
+    func testACredentialForAnotherServerIsRejected() async throws {
+        var elsewhere = credential(token: otherToken)
+        elsewhere["relaycastUrl"] = "https://another-relay.example"
+        net.credentials = [credential(token: firstToken), elsewhere]
+        await signIn()
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        let first = firstToken
+        net.refuse = { method, path, token in token == first && path.hasPrefix("/dm/") && method == "GET" }
+        client.selectConversation(agent)
+        await client.loadHistory(for: agent)
+        assertFirstPersonKept()
+    }
+
+    // MARK: Accepted and rejected refreshes
+
+    private func pushRegistrations() -> Int {
+        net.seen.filter { $0.method == "PUT" && $0.path == "/mobile/push-device" }.count
+    }
+
+    func testASamePersonRefreshRetriesOnceAndUpdatesTheCredential() async throws {
+        var renamed = credential(token: otherToken)
+        renamed["name"] = "unit-receipt-renamed"
+        net.credentials = [credential(token: firstToken), renamed]
+        await signIn()
+        await client.registerPushToken("unit-push-token")
+        XCTAssertEqual(pushRegistrations(), 1)
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        let first = firstToken
+        net.refuse = { method, path, token in token == first && path.hasPrefix("/dm/") && method == "GET" }
+        client.selectConversation(agent)
+        await client.loadHistory(for: agent)
+        let historyReads = net.seen.filter { $0.path == "/dm/\(ReceiptNetwork.thread)/messages" }.map(\.token)
+        XCTAssertEqual(historyReads, [firstToken, otherToken], "one retry, as the same person")
+        XCTAssertEqual(readSecure("agentToken"), otherToken)
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: "relay.mobileName"), "unit-receipt-renamed")
+        await client.registerPushToken("unit-push-token")
+        XCTAssertEqual(pushRegistrations(), 2, "push registration starts over")
+    }
+
+    func testARejectedRefreshLeavesEverythingAsItWas() async throws {
+        net.credentials = [credential(token: firstToken), otherPerson()]
+        net.history.insert(message("m_mine", from: ReceiptNetwork.me, id: ReceiptNetwork.personID), at: 0)
+        let row = acceptedRow(message: "m_mine")
+        net.deliveries = { _ in (200, ["ok": true, "data": row]) }
+        await signIn()
+        await client.registerPushToken("unit-push-token")
+        let agent = try await openConversation()
+        let conversations = client.conversations.map(\.id)
+        let messages = client.messages.map(\.id)
+        let unread = client.unreadConversationIDs
+        let receipts = client.outgoingReceipts
+        let session = client.sessionGeneration
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+
+        let first = firstToken
+        net.refuse = { _, _, token in token == first }
+        await client.loadHistory(for: agent)
+        await client.refresh()
+
+        assertFirstPersonKept()
+        XCTAssertEqual(client.conversations.map(\.id), conversations)
+        XCTAssertEqual(client.messages.map(\.id), messages)
+        XCTAssertEqual(client.unreadConversationIDs, unread)
+        XCTAssertEqual(client.outgoingReceipts, receipts)
+        XCTAssertEqual(client.sessionGeneration, session)
+        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        await client.registerPushToken("unit-push-token")
+        XCTAssertEqual(pushRegistrations(), 1, "push registration kept for the first person")
+    }
+
+    func testConcurrentRefusedRequestsShareOneRefresh() async throws {
+        net.credentials = [credential(token: firstToken), credential(token: otherToken)]
+        await signIn()
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        client.selectConversation(agent)
+        let first = firstToken
+        net.refuse = { method, path, token in token == first && method == "GET" && (path.hasPrefix("/dm/") || path == "/inbox") }
+        net.holdCredentials = true
+        let credentialRequests = { self.net.seen.filter { $0.path.hasSuffix("/messaging/identity/credential") }.count }
+        XCTAssertEqual(credentialRequests(), 1, "the sign-in's")
+        let loads = Task {
+            async let a: Void = client.loadHistory(for: agent)
+            async let b: Void = client.pollMessages()
+            async let c: Void = client.loadHistory(for: agent)
+            _ = await (a, b, c)
+        }
+        await waitUntil { self.net.heldCount == 1 && self.net.seen.filter { $0.token == first && ($0.path.hasPrefix("/dm/") || $0.path == "/inbox") }.count >= 3 }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(credentialRequests(), 2, "one refresh in flight for the refused requests")
+        net.release()
+        await loads.value
+        XCTAssertEqual(credentialRequests(), 2)
+        XCTAssertEqual(readSecure("agentToken"), otherToken)
+    }
+
+    // MARK: A token saved before agent IDs were kept
+
+    /// Paired as an older build left it: a token with no agent ID.
+    private func olderInstall() async throws -> RelayAgent {
+        writeSecure(ReceiptNetwork.workspaceKey, for: "workspaceKey")
+        writeSecure(firstToken, for: "agentToken")
+        writeSecure(ReceiptNetwork.relaycast, for: "relaycastURL")
+        writeSecure("refresh-receipts", for: "cloudRefreshToken")
+        writeSecure("access-receipts", for: "cloudAccessToken")
+        writeSecure(ISO8601DateFormatter().string(from: Date().addingTimeInterval(3_600)), for: "cloudAccessExpiresAt")
+        UserDefaults.standard.set("cloud", forKey: "relay.messagingIdentitySource")
+        UserDefaults.standard.set(ReceiptNetwork.workspaceID, forKey: "relay.workspaceID")
+        UserDefaults.standard.set(ReceiptNetwork.me, forKey: "relay.mobileName")
+        client = RelayClient()
+        client.isAppActive = { false }
+        client.notificationCenter = RelayNotificationCenter(delivered: { [] }, remove: { _ in }, post: { _ in })
+        await client.refresh()
+        return try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+    }
+
+    func testAnOlderInstallLearnsItsAgentIDFromARefreshOfARead() async throws {
+        net.credentials = [credential(token: otherToken)]
+        let agent = try await olderInstall()
+        XCTAssertNil(readSecure("messagingAgentID"))
+        let first = firstToken
+        net.refuse = { method, path, token in token == first && path.hasPrefix("/dm/") && method == "GET" }
+        client.selectConversation(agent)
+        await client.loadHistory(for: agent)
+        XCTAssertTrue(net.seen.contains { $0.path.hasPrefix("/dm/\(ReceiptNetwork.thread)") && $0.token == self.otherToken },
+                      "a read is sent again, as before")
+        XCTAssertEqual(readSecure("agentToken"), otherToken)
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
+    }
+
+    func testAnOlderInstallNeverResendsAChangeUnderAnUnprovenIdentity() async throws {
+        net.credentials = [credential(token: otherToken)]
+        net.sendAnswer = ["message": ["id": "m_sent"]]
+        let agent = try await olderInstall()
+        client.selectConversation(agent)
+        await client.loadHistory(for: agent)
+        let first = firstToken
+        net.refuse = { method, path, token in token == first && method == "POST" && path == "/dm" }
+        let outcome = await client.send("Invented text", attachments: [], to: agent)
+        XCTAssertEqual(outcome, .failed, "the person sends it again themselves")
+        XCTAssertFalse(net.seen.contains { $0.method == "POST" && $0.path == "/dm" && $0.token == self.otherToken })
+        XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID, "the ID is still learned")
+    }
+
+    func testAnOlderInstallRejectsARefreshNamingSomeoneElse() async throws {
+        var renamed = credential(token: otherToken)
+        renamed["name"] = "unit-receipt-other-name"
+        net.credentials = [renamed]
+        let agent = try await olderInstall()
+        let first = firstToken
+        net.refuse = { method, path, token in token == first && path.hasPrefix("/dm/") && method == "GET" }
+        client.selectConversation(agent)
+        await client.loadHistory(for: agent)
+        XCTAssertEqual(readSecure("agentToken"), firstToken)
+        XCTAssertNil(readSecure("messagingAgentID"))
+        XCTAssertTrue(underOther.isEmpty, "replayed:\n\(trace)")
     }
 }
