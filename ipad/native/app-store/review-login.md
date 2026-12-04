@@ -12,14 +12,18 @@ on a staff device does not verify the reviewer's path.
 ## Account and environment
 
 Use the dedicated hosted App Review password sign-in, with a new Apple
-review identity owning only an isolated `App Review` organization and workspace.
+review identity owning only the isolated `Apple App Review` organization and
+`App Review` workspace.
 Do not reuse the Google account or the OpenAI plugin reviewer identity. The
-production identity owner must first confirm that the browser sign-in serving
-the mobile device grant supports passwords and preserves its return path.
+owner selected the current hosted browser sign-in serving the mobile device
+grant. Its branch implementation preserves the return path; production
+activation and real-device verification are still pending.
 Do not point mobile production requests at a local or unrelated identity site.
 
-Provision through the identity service's documented administrative API. Do not
-write identity or membership tables directly. If provisioning uses a temporary
+Provision through the fixed-account operator script documented in
+[Cloud PR #6915](https://github.com/AgentWorkforce/cloud/pull/6915) and
+`docs/runbooks/apple-app-review-login.md`, after owner approval. Do not perform
+ad-hoc identity or membership table edits. If provisioning uses a temporary
 password, complete its required password change before giving access to Apple;
 the reviewer must receive the final password, not an expiring setup credential.
 Preserve the ordinary explicit device-approval step and workspace isolation.
