@@ -1,8 +1,8 @@
 # App Review password sign-in
 
-Status: preparation only. The password account, isolated workspace and demo
-machine have not been provisioned or verified. Do not submit the proposed
-notes until both clean-device runs below pass.
+Status: the hosted implementation is on a separate review branch. The password
+account, isolated workspace and demo machine have not been provisioned or
+verified. Do not submit these notes until both clean-device runs below pass.
 
 Build 1.1 (56) was reported rejected under guideline 2.1.0 because Google's
 phone verification stopped the reviewer before device approval. The complete
@@ -11,7 +11,7 @@ on a staff device does not verify the reviewer's path.
 
 ## Account and environment
 
-Use the identity service's supported email/password sign-in, with a new Apple
+Use the dedicated hosted App Review password sign-in, with a new Apple
 review identity owning only an isolated `App Review` organization and workspace.
 Do not reuse the Google account or the OpenAI plugin reviewer identity. The
 production identity owner must first confirm that the browser sign-in serving
@@ -26,7 +26,7 @@ Preserve the ordinary explicit device-approval step and workspace isolation.
 
 Store the final login in a 1Password Login item named
 `Agent Relay — Apple App Review demo`. Include the verified sign-in URL and
-review email in that item. Never commit its password, device codes, tokens or
+account label in that item. Never commit its password, device codes, tokens or
 cookies, or send them through Relay. Supply only the item name to coordinating
 agents; a human transfers the credentials to App Review Information separately.
 
@@ -44,7 +44,7 @@ cookies used by ASWebAuthenticationSession. Do not use development conversation
 fixtures or a pre-existing signed-in browser session.
 
 1. Record app version/build, source SHA, device/OS, environment and UTC time.
-2. Tap Sign in and Continue sign-in. Use only the final review email/password;
+2. Tap Sign in and Continue sign-in. Choose App Review sign-in and use only the final review password;
    no Google/Microsoft sign-in, staff phone code, email link or mailbox access.
 3. Confirm the approval page names Agent Relay Mobile and only the isolated
    App Review workspace. Explicitly approve and confirm the page closes and
