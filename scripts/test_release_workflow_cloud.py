@@ -407,36 +407,15 @@ class CloudWorkflowTests(unittest.TestCase):
         self.assertLess(order.index('Check pull repository access'), cloud)
         for name in names[1:]:
             self.assertGreater(order.index(name), cloud, name)
-        self.assertIn('--request-out publish-request.json', parts['Publish prepared assets to the cloud feed'])
-        # The receipt is looked for before the cloud publish and kept right
-        # after it, before anything else in the pull bundle can fail.
-        self.assertIn(gate, parts['Find the pull receipt'])
-        self.assertLess(order.index('Find the pull receipt'), cloud)
-        self.assertEqual(order.index('Keep the pull receipt'), cloud + 1)
-        self.assertIn(gate + " && steps.pull-receipt.outputs.resume != 'true'", parts['Keep the pull receipt'])
+        publish = parts['Publish prepared assets to the cloud feed']
+        self.assertIn('--dry-run --request-out publish-request.json', publish)
+        self.assertIn('if [ -n "${PULL_RELEASES_REPOSITORY:-}" ]', publish)
+        self.assertNotIn('pull-receipt', self.promote_job)
 
-    def test_pull_receipt_is_found_with_the_job_token_and_kept_by_a_pinned_action(self):
-        parts = {part.split('\n', 1)[0]: part for part in steps(self.promote_job)}
-        find = parts['Find the pull receipt']
-        self.assertIn('id: pull-receipt', find)
-        self.assertIn('GH_TOKEN: ${{ github.token }}', find)
-        self.assertIn('python3 scripts/pull-receipt.py find --repository "$GITHUB_REPOSITORY"', find)
-        self.assertIn('--candidate-run-id "$CANDIDATE_RUN_ID"', find)
-        self.assertIn('--source-sha "$SOURCE_SHA"', find)
-        keep = parts['Keep the pull receipt']
-        self.assertRegex(keep, r'uses: actions/upload-artifact@[0-9a-f]{40} # v\d')
-        self.assertIn('name: pull-receipt-${{ inputs.profile }}-v${{ inputs.version }}', keep)
-        self.assertIn('if-no-files-found: error', keep)
-        self.assertIn('overwrite: true', keep)
-        self.assertIn('PULL_RESUME: ${{ steps.pull-receipt.outputs.resume }}',
-                      parts['Publish prepared assets to the cloud feed'])
-
-    def run_cloud_publish(self, root, resume):
+    def run_cloud_publish(self, root, pull_repository):
         step = block(self.promote_job, '- name: Publish prepared assets to the cloud feed', 6)
         (root / 'candidate').mkdir(exist_ok=True)
         (root / 'candidate' / 'release-candidate.json').write_text(json.dumps({'feed': 'cloud', 'unlisted': True}))
-        (root / 'pull-receipt').mkdir(exist_ok=True)
-        (root / 'pull-receipt' / 'publish-request.json').write_text('{"kept": true}\n')
         python = root / 'python3'
         python.write_text('#!/bin/sh\necho "$*" >> "$CALLS"\n')
         python.chmod(0o755)
@@ -446,37 +425,28 @@ class CloudWorkflowTests(unittest.TestCase):
                    VERSION='2026.3.1', CHANNEL='stable', SITE_URL='https://feed.invalid',
                    ASSET_PREFIX='Desktop-x7k2q', SOURCE_SHA='a' * 40, CANDIDATE_RUN_ID='7',
                    GITHUB_REPOSITORY='AgentWorkforce/relay-app', GITHUB_RUN_ID='99',
-                   PULL_RELEASES_REPOSITORY='example-org/desktop-pull', PULL_RESUME=resume)
+                   PULL_RELEASES_REPOSITORY=pull_repository)
         result = subprocess.run(['bash', '-c', run_block(step)], cwd=root, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return (root / 'calls').read_text().splitlines()
 
-    def test_a_resumed_promote_never_publishes_the_unlisted_version_again(self):
+    def test_a_pull_promote_prepares_the_request_without_contacting_the_feed(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            calls = self.run_cloud_publish(root, 'true')
-            self.assertFalse([call for call in calls if ' publish ' in call], calls)
-            self.assertFalse([call for call in calls if 'pull-receipt.py write' in call], calls)
-            check = [call for call in calls if 'pull-receipt.py check' in call]
-            self.assertEqual(len(check), 1, calls)
-            self.assertIn('--receipt pull-receipt --assets cloud-assets.txt --directory candidate/assets', check[0])
-            self.assertEqual((root / 'publish-request.json').read_text(), '{"kept": true}\n')
-
-    def test_a_first_promote_publishes_then_writes_the_receipt(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            root = Path(temporary)
-            calls = self.run_cloud_publish(root, 'false')
-            publish = [index for index, call in enumerate(calls) if ' publish ' in call]
-            write = [index for index, call in enumerate(calls) if 'pull-receipt.py write' in call]
+            calls = self.run_cloud_publish(root, 'example-org/desktop-pull')
+            publish = [call for call in calls if 'desktop-feed-publish.py publish' in call]
             self.assertEqual(len(publish), 1, calls)
-            self.assertIn('--request-out publish-request.json', calls[publish[0]])
-            self.assertTrue(calls[publish[0]].endswith(' --unlisted'), calls)
-            self.assertEqual(len(write), 1, calls)
-            self.assertGreater(write[0], publish[0])
-            for argument in ('--candidate-run-id 7', f'--source-sha {"a" * 40}', '--run-id 99',
-                             '--profile x7k2q', '--version 2026.3.1', '--channel stable'):
-                self.assertIn(argument, calls[write[0]])
-            self.assertFalse([call for call in calls if 'pull-receipt.py check' in call], calls)
+            self.assertIn('--dry-run --request-out publish-request.json', publish[0])
+            self.assertNotIn('--unlisted', publish[0])
+
+    def test_a_direct_promote_still_publishes_the_unlisted_version(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            calls = self.run_cloud_publish(root, '')
+            publish = [call for call in calls if 'desktop-feed-publish.py publish' in call]
+            self.assertEqual(len(publish), 1, calls)
+            self.assertNotIn('--dry-run', publish[0])
+            self.assertTrue(publish[0].endswith(' --unlisted'), calls)
 
     def test_pull_bundle_lists_its_profile_binding(self):
         prepare = block(self.promote_job, '- name: Prepare the pull bundle', 6)

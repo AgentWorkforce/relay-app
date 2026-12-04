@@ -334,7 +334,23 @@ class FeedTest(FeedHarness):
         self.assertIn('"latest": true', out)
         self.assertIn('"os_floor": 15', out)
         self.assertIn('"kind": "install-script"', out)
-        self.assertEqual(out.count("X-Content-SHA256: "), 19)
+        self.assertEqual(out.count("X-Content-SHA256: "), 16)
+        self.assertNotIn(f"/assets/install-macos.sh", out)
+        self.assertNotIn(f"/assets/{PREFIX}-{STABLE}-macOS-arm64-probe.tar.gz", out)
+
+    def test_dry_run_request_out_is_the_offline_kms_create_body(self):
+        request = self.temp / "publish-request.json"
+        status, out, _ = self.publish(STABLE, "stable", "--dry-run", "--request-out", str(request))
+        self.assertEqual(status, 0)
+        self.assertEqual(self.feed.requests, [])
+        self.assertIn(f"Wrote the create request body to {request}.", out)
+        body = json.loads(request.read_bytes())
+        self.assertEqual((body["version"], body["channel"]), (STABLE, "stable"))
+        self.assertEqual([asset["name"] for asset in body["expected_assets"]],
+                         without_macos_headless(package_names(STABLE)))
+        self.assertLessEqual(feed.canonical_size(PROFILE, STABLE, "stable", body["notes"],
+                                                 body["expected_assets"]),
+                             feed.DEFAULT_MAX_CANONICAL_BYTES)
 
     def test_the_installers_declare_their_platform_as_install_scripts(self):
         # None carries a version; each declares x64, as install.sh did.
@@ -1314,11 +1330,14 @@ class ManifestCapTests(FeedHarness):
         status, out, _ = self.publish(STABLE, "stable", "--dry-run")
         self.assertEqual(status, 0)
         self.assertEqual(self.feed.requests, [])
-        # A dry run reads no limit and fits under the 4096 default, which
-        # the 19 assets leave no room under: it plans the notes cut to none.
-        self.assertRegex(out, r"Release notes: kept 0 of 3[0-9]{2} canonical bytes \(0 of [0-9]+ whole lines\),"
-                              r" capped at 0 \(the room 19 assets leave under the signer limit of 4096")
+        # A dry run reads no limit and applies the 4096 KMS default. The
+        # macOS headless assets are omitted, leaving the normal 300-byte
+        # notes budget for the request the operator will send.
+        self.assertRegex(out, r"Release notes: kept [1-9][0-9]* of 3[0-9]{2} canonical bytes"
+                              r" \([1-9][0-9]* of [0-9]+ whole lines and a link to the full notes\),"
+                              r" capped at 300 \(the fixed cap of 300\)")
         assets = feed.expected_assets(self.temp / STABLE, package_names(STABLE), PREFIX, STABLE)
+        assets = feed.fit_assets(PROFILE, STABLE, "stable", assets, feed.DEFAULT_MAX_CANONICAL_BYTES)[0]
         cut = feed.fit_notes(lambda _: None, PROFILE, STABLE, "stable", raw, assets, feed.DEFAULT_MAX_CANONICAL_BYTES,
                              feed.full_notes_line(SITE, STABLE))[0]
         self.assertNotEqual(cut, raw)

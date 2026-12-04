@@ -308,45 +308,17 @@ jobs:
         if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == ''
         run: echo "::notice::PULL_RELEASES_REPOSITORY is unset; no pull bundle is published."
 
-      # The pull model's retry (scripts/pull-receipt.py): a promote that
-      # published to the cloud feed keeps a receipt binding that publication
-      # to its candidate (Keep the pull receipt). A later run of the same
-      # candidate, after the attestation or the pull release failed, resumes
-      # after the cloud publish instead of repeating it, which an unlisted
-      # candidate's version would refuse. Only a receipt kept by Desktop
-      # Promote on main counts; one of any other candidate is refused, and
-      # without one this is a first publication with the feed's collision
-      # check.
-      - name: Find the pull receipt
-        id: pull-receipt
-        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
-        run: |
-          set -euo pipefail
-          rm -rf pull-receipt
-          python3 scripts/pull-receipt.py find --repository "$GITHUB_REPOSITORY" --profile "$PROFILE" \
-            --version "$VERSION" --channel "$CHANNEL" --candidate-run-id "$CANDIDATE_RUN_ID" \
-            --source-sha "$SOURCE_SHA" --output pull-receipt
-
       # The verified candidate's versioned packages, install.sh and
-      # install.ps1 (not install-macos.sh) go to the cloud feed through the publisher bridge (proposed Cloud contract,
-      # relay-control docs/desktop-feed.md): declared, uploaded,
-      # then published, as latest for a stable and not for a beta. A failed
-      # upload leaves the draft unpublished and this job red; a rerun
-      # resumes it. The token reaches this step's environment only. A
-      # candidate whose version was taken as given ("unlisted": true) is
-      # checked against the feed listing first and refused if the feed
-      # already holds its version, published or not. A run resuming from the
-      # pull receipt of this same candidate publishes nothing: it checks the
-      # kept create body against the candidate and hands it to the pull
-      # bundle.
+      # install.ps1 go either straight to a reachable cloud feed or into the
+      # pull bundle's create request. A pull profile is deliberately offline:
+      # this runner fits the request under the KMS default and sends no feed
+      # request. The customer operator verifies the attested bundle and sends
+      # it from inside the customer's network. A direct profile is declared,
+      # uploaded and published here as before.
       - name: Publish prepared assets to the cloud feed
         if: env.RELEASE_FEED == 'cloud'
         env:
           SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
-          PULL_RESUME: ${{ steps.pull-receipt.outputs.resume }}
           DESKTOP_FEED_PUBLISHER_TOKEN: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN }}
         run: |
           set -euo pipefail
@@ -354,19 +326,17 @@ jobs:
             --source-sha "$SOURCE_SHA" --version "$VERSION" --channel "$CHANNEL" \
             --repository "$GITHUB_REPOSITORY" --run-id "$CANDIDATE_RUN_ID" --profile "$PROFILE" \
             --output cloud-assets.txt
-          if [ -n "${PULL_RELEASES_REPOSITORY:-}" ] && [ "${PULL_RESUME:-}" = true ]; then
-            python3 scripts/pull-receipt.py check --receipt pull-receipt --assets cloud-assets.txt \
-              --directory candidate/assets --version "$VERSION" --channel "$CHANNEL"
-            cp pull-receipt/publish-request.json publish-request.json
-            echo "Candidate run $CANDIDATE_RUN_ID was already published to the cloud feed by an earlier promote; resumed its pull bundle." >> "$GITHUB_STEP_SUMMARY"
+          publish_args=()
+          if [ -n "${PULL_RELEASES_REPOSITORY:-}" ]; then
+            python3 scripts/desktop-feed-publish.py publish --site "$SITE_URL" --profile "$PROFILE" \
+              --feed "$RELEASE_FEED" --asset-prefix "$ASSET_PREFIX" --version "$VERSION" \
+              --channel "$CHANNEL" --notes candidate/release-notes.md --directory candidate/assets \
+              --assets cloud-assets.txt --dry-run --request-out publish-request.json
+            echo "Prepared the pull bundle's create request without contacting the customer feed." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
           # The signed envelope the feed returned (Keep the published envelope).
           publish_args=(--envelope-out feed-envelope.json)
-          # The pull model's publish-request.json: the exact create body sent.
-          if [ -n "${PULL_RELEASES_REPOSITORY:-}" ]; then
-            publish_args+=(--request-out publish-request.json)
-          fi
           if [ "$(jq -r '.unlisted == true' candidate/release-candidate.json)" = true ]; then
             publish_args+=(--unlisted)
           fi
@@ -375,36 +345,17 @@ jobs:
             --channel "$CHANNEL" --notes candidate/release-notes.md --directory candidate/assets \
             --assets cloud-assets.txt ${publish_args[@]+"${publish_args[@]}"}
           echo "Published unchanged candidate from source run $CANDIDATE_RUN_ID to the cloud feed." >> "$GITHUB_STEP_SUMMARY"
-          if [ -n "${PULL_RELEASES_REPOSITORY:-}" ]; then
-            python3 scripts/pull-receipt.py write --request publish-request.json --output pull-receipt \
-              --profile "$PROFILE" --version "$VERSION" --channel "$CHANNEL" \
-              --candidate-run-id "$CANDIDATE_RUN_ID" --source-sha "$SOURCE_SHA" --run-id "$GITHUB_RUN_ID"
-          fi
-          # Last, and never fatal: the receipt above is written whatever this does.
           if [ -f feed-envelope.json ] && key_id="$(jq -r '.key_id' feed-envelope.json)" \
             && digest="$(python3 -c 'import importlib.util, json, sys; spec = importlib.util.spec_from_file_location("desktop_feed", "scripts/desktop_feed.py"); feed = importlib.util.module_from_spec(spec); spec.loader.exec_module(feed); print(feed.manifest_digest(json.load(open(sys.argv[1], encoding="utf-8"))["manifest"]))' feed-envelope.json)"; then
             echo "Signed by key_id $key_id; signed manifest canonical SHA-256 $digest." >> "$GITHUB_STEP_SUMMARY"
           fi
-
-      # Kept before anything else can fail, so a retry of this candidate
-      # finds it (Find the pull receipt). A re-run attempt of this run
-      # replaces its own.
-      - name: Keep the pull receipt
-        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != '' && steps.pull-receipt.outputs.resume != 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: pull-receipt-${{ inputs.profile }}-v${{ inputs.version }}
-          path: pull-receipt
-          if-no-files-found: error
-          retention-days: 90
-          overwrite: true
 
       # The signed envelope (manifest, signature, key_id) the feed returned
       # above, so an observer can compare it with what the installed app
       # verifies. A re-run attempt of this run replaces its own. A replay
       # (an earlier attempt's publish reply was lost) has no envelope to keep.
       - name: Keep the published envelope
-        if: env.RELEASE_FEED == 'cloud' && steps.pull-receipt.outputs.resume != 'true' && hashFiles('feed-envelope.json') != ''
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == '' && hashFiles('feed-envelope.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: feed-envelope-${{ inputs.profile }}-v${{ inputs.version }}

@@ -23,15 +23,16 @@ manifest needs and that the feed must raise its limit; no other asset is
 ever dropped to fit. Leaving out the macOS headless assets is reported, not
 hidden: a ::warning line on stdout and, when GITHUB_STEP_SUMMARY is set, a
 line in the workflow summary, each quoting the feed's max_canonical_bytes
-and the bytes the full set needs. A dry run fits the notes, link included,
-under the 4096 default, since it reads nothing, and plans the cut notes for
-every listed asset.
+and the bytes the full set needs. A dry run reads no limit, applies the 4096
+KMS default (including the same macOS-headless omission), and sends nothing.
 
 With --request-out, publish writes the exact bytes of its POST /releases
 body (the declaration, notes already fitted) to that file before sending
-it, on a rerun of a published version too: the pull model attaches it as
-publish-request.json, which the customer's operator sends unchanged to the
-customer's own site (scripts/agent-relay-desktop-update.sh).
+it, on a rerun of a published version too. With --dry-run it prepares the
+same body under the offline KMS default and sends nothing: the pull model
+attaches it as publish-request.json, which the customer's operator sends
+unchanged to the customer's own site
+(scripts/agent-relay-desktop-update.sh).
 
 A publish prints the envelope's key_id, the SHA-256 of the manifest's
 canonical bytes (what the Control signed and the app verifies) and the
@@ -154,13 +155,36 @@ def run(args, environ, open_url, out):
         raise feed.Refusal(f"the release notes exceed {feed.MAX_NOTES} characters")
     assets = feed.expected_assets(args.directory, read_names(args.assets), args.asset_prefix, args.version)
     if args.dry_run:
+        # A pull bundle has to carry the exact create body without contacting
+        # the deployment. Prepare it at the KMS default cap, including the
+        # normal macOS-headless omission when all assets do not fit. The
+        # customer-side publisher sends these bytes unchanged.
+        limit = feed.DEFAULT_MAX_CANONICAL_BYTES
+        everything = assets
+        assets, omitted, full, reduced = feed.fit_assets(
+            args.profile, args.version, args.channel, assets, limit)
+        if omitted:
+            client.report("macOS assets omitted from the cloud feed", (
+                f"Profile {args.profile} v{args.version}: the macOS assets ({', '.join(omitted)}) were omitted"
+                f" because the offline KMS max_canonical_bytes of {limit} is too small for the"
+                f" {len(everything)}-asset manifest, which needs at least {full} canonical bytes with empty"
+                f" release notes. The other {len(assets)} assets ({reduced} bytes with empty notes) are in"
+                " the pull request."))
+        notes, size = feed.fit_notes(client.say, args.profile, args.version, args.channel, notes, assets, limit,
+                                     feed.full_notes_line(args.site, args.version))
+        if size > limit:
+            raise feed.Refusal(
+                f"the signed manifest would be up to {size} canonical bytes, over the offline KMS"
+                f" max_canonical_bytes of {limit}; no request was prepared")
+        steps = feed.plan(args.version, args.channel, notes, assets)
+        if args.request_out:
+            args.request_out.write_bytes(feed.request_bytes(steps[0][2]))
+            client.say(f"Wrote the create request body to {args.request_out}.")
         client.say(f"Dry run: nothing is sent. v{args.version} ({args.channel}) declares {len(assets)} assets.")
-        notes, size = feed.fit_notes(client.say, args.profile, args.version, args.channel, notes, assets,
-                                     feed.DEFAULT_MAX_CANONICAL_BYTES, feed.full_notes_line(args.site, args.version))
         client.say(f"Manifest canonical size: at most {size} bytes; signer limit: not read in a dry run"
                    f" (notes fitted under the default of {feed.DEFAULT_MAX_CANONICAL_BYTES}).")
         listing = [("GET", "/releases?include_drafts=true", None, {}, None)] if args.unlisted else []
-        feed.show_plan(client, listing + feed.plan(args.version, args.channel, notes, assets))
+        feed.show_plan(client, listing + steps)
         return 0
     on_request = None
     if args.request_out:

@@ -530,13 +530,15 @@ relay-control main b503eaad (docs/desktop-feed.md, openapi.yaml).
 
 **The bundle.** When the profile's environment sets
 `PULL_RELEASES_REPOSITORY`, Desktop Promote creates the release `v<version>`
-in that repository after the cloud-feed publish (a prerelease for a beta):
+in that repository without contacting the profile's site (a prerelease for
+a beta). It prepares the create request under the AWS KMS 4096-byte signer
+limit; the customer operator is the only caller that reaches the feed:
 
 | Asset | What it is |
 |---|---|
 | `pull-bundle.json` | `{"profile", "version", "channel"}`: the profile, version and channel the bundle was promoted for |
-| `publish-request.json` | The exact body of `POST /releases`, written by `desktop-feed-publish.py --request-out` (notes already fitted, `expected_assets` with each name, sha256 and size); written on a rerun too |
-| every asset in `cloud-assets.txt` | The profile's 16 packages and install scripts |
+| `publish-request.json` | The exact body of `POST /releases`, written by `desktop-feed-publish.py --dry-run --request-out` (notes already fitted under the KMS limit, `expected_assets` with each name, sha256 and size); deterministically rewritten on a rerun |
+| every asset in `cloud-assets.txt` | The candidate's cloud packages and install scripts; under the KMS limit `publish-request.json` declares the 16 that fit and leaves out the three macOS headless assets |
 | `release-notes.md` | The candidate's release notes |
 | `agent-relay-desktop-update.sh` | The operator script |
 | `SHA256SUMS` | sha256 of every file above, bare names |
@@ -589,30 +591,20 @@ exits 2 with that said and nothing further sent. A run stopped after the
 create leaves the draft; running the same command again with the same bundle
 resumes it.
 
-**Rerunning Desktop Promote.** The cloud-feed publish of an unlisted
-candidate's version happens once: the feed refuses a second create of that
-version. So that a failure after it (the attestation, the pull release) can
-be retried, the promote job keeps the workflow artifact
-`pull-receipt-<profile>-v<version>` right after the cloud publish (90 days):
-the create body sent and a receipt binding it to the profile, version,
-channel, candidate run id, source commit and promote run. A later Desktop
-Promote run of the same version first looks for that artifact, trusting only
-one kept by Desktop Promote dispatched on `main` of this repository:
-
-- none: a first publication, and the feed's collision check applies;
-- the same candidate's: the run checks the kept body against the candidate's
-  assets, skips the cloud publish and goes on to the pull bundle with that
-  body;
-- another candidate's: the run stops before the feed with "v<version> was
-  already published to the cloud feed by Desktop Promote run <run> from
-  candidate run <run>"; promote that candidate under a new version.
+**Rerunning Desktop Promote.** Preparing the request is offline and
+deterministic, so a failed attestation or pull-repository upload can rerun
+without a feed receipt. The pull release accepts a rerun only when its
+`SHA256SUMS` is identical. The operator-side publisher is separately
+idempotent: an identical create resumes its draft, while a different release
+already using the version is refused.
 
 **What was signed.** A cloud publish prints the envelope's `key_id`, the
 SHA-256 of the signed manifest's canonical (RFC 8785) bytes, which are what
 the Control signed and the installed app verifies, and the base64 signature;
 the job also keeps the signed envelope as the workflow artifact
 `feed-envelope-<profile>-v<version>` (90 days; not on a replay of a lost
-publish reply or a run that resumed from a pull receipt). For a cloud feed
+publish reply). Pull profiles get the envelope from their operator-side
+publish instead of a workflow artifact. For a cloud feed
 the site-profile action prints a notice, `Feed public key SHA-256
 fingerprint: <hex>`: the SHA-256 of the decoded 32-byte Ed25519 key the
 build or promote was configured with, never the key itself. An observer compares these with what the installed app verifies.
