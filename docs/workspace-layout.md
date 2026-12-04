@@ -1121,9 +1121,9 @@ names the size the feed must report (and what the 16 would need); a
 malformed limit exits 1. A cloud profile publishes all 19 once the feed
 reports a larger `limits.max_canonical_bytes`, for example 65536; at least
 4846 takes the longest version with the full 300 bytes of notes. The dry run
-reads no limit and plans every listed asset. A resumed Desktop Promote
-accepts a kept request that leaves out all three macOS headless assets
-(`pull-receipt.py check`). If the feed still answers 422
+reads no limit and applies the 4096 default, including the same omission of
+all three macOS headless assets; this is how Desktop Promote prepares a pull
+bundle without reaching the deployment. If the feed still answers 422
 `manifest_too_large`, `publish` exits 2 quoting the feed's `canonical_bytes`
 and `max_canonical_bytes`; it is never retried and never read as a replay.
 At create nothing was created. At publish the draft stays with every asset

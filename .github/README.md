@@ -475,32 +475,29 @@ The profile's release feed is fixed in the apps when they are built
 
 `PULL_RELEASES_REPOSITORY`, when a `cloud` profile's environment sets it,
 names a GitHub repository for the profile's pull bundle
-([Pull model](../docs/enterprise-distribution.md#pull-model)). After the
-cloud-feed publish, Desktop Promote creates the release `v<version>` there (a
-draft first, then published; a prerelease for a beta) holding
+([Pull model](../docs/enterprise-distribution.md#pull-model)). Without
+contacting the profile's site, Desktop Promote creates the release
+`v<version>` there (a draft first, then published; a prerelease for a beta)
+holding
 `pull-bundle.json` (the profile, version and channel it is for),
-`publish-request.json` (the exact body of the feed's create call),
+`publish-request.json` (the exact body the customer operator will send to the
+feed's create call, fitted under the KMS signer limit),
 every asset in `cloud-assets.txt`, `release-notes.md`,
 `agent-relay-desktop-update.sh`, `SHA256SUMS` (bare names) and
 `SHA256SUMS.sigstore.json`, the build-provenance attestation of `SHA256SUMS`
 made by the promote job (`id-token: write`, `attestations: write`). It writes
 with the profile's releases App when the App is installed on that repository,
 else with `RELEASES_TOKEN`, and checks access with `gh api repos/<repo>`
-before the cloud publish, failing when neither can write. A rerun after the
+before preparing the bundle, failing when neither can write. A rerun after the
 release exists passes when its `SHA256SUMS` is the same and fails otherwise.
-Right after the cloud publish the job keeps the artifact
-`pull-receipt-<profile>-v<version>` (the create body and the candidate it
-came from, found with the job's own token and `actions: read`), so a rerun of
-the same candidate skips the cloud publish it already made and one of another
-candidate is refused.
 Unset, the promote prints a notice and skips the bundle. The action exports
 and masks it.
 
 The `site-profile` action refuses any other combination. A profile with an
 unset `RELEASE_FEED` builds and publishes as before. For a `cloud` feed the
-version job lists the feed to allocate the version, and a publishing Desktop
-Release run and Desktop Promote publish to it, as the paragraph above
-describes.
+version job lists the feed to allocate the version. A publishing Desktop
+Release run and a direct Desktop Promote publish to it; a pull Desktop
+Promote only prepares the attested operator bundle described above.
 
 A prepare-only run (and an automatic preparation) neither mints a releases
 token nor checks publishing access. For a `github:` feed it needs
