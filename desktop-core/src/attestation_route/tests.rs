@@ -636,6 +636,37 @@ async fn a_failed_or_slow_handoff_is_an_error_never_a_rewrite() {
         .unwrap_err();
     assert_eq!(refused.code, "handoff_failed");
 
+    // A refusal that a retry would meet again names its cause instead.
+    let status = |status| CloudError::Status {
+        status,
+        message: Some("cloud text".into()),
+    };
+    for (failure, code) in [
+        (status(500), "handoff_failed"),
+        (status(429), "handoff_failed"),
+        (status(409), "handoff_failed"),
+        (status(403), "handoff_refused"),
+        (status(400), "handoff_refused"),
+        (CloudError::Rejected, "handoff_refused"),
+        (CloudError::SignedOut, "handoff_refused"),
+    ] {
+        *f.cloud.failure.lock().unwrap() = Some(failure.clone());
+        let refused = f
+            .ask(
+                IN_REGISTERED,
+                call(REGISTERED, "mcp__agent-relay__send_relay_message"),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(refused.code, code, "{failure:?}");
+        if code == "handoff_refused" {
+            assert_eq!(refused.status, 409);
+            // The hook prints this message, so it never carries Cloud's text.
+            let message = &refused.message;
+            assert!(!message.contains("cloud text"), "{message}");
+        }
+    }
+
     *f.cloud.failure.lock().unwrap() = None;
     f.cloud
         .post_delay_ms

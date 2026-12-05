@@ -51,7 +51,11 @@ fn denied(reason: impl Into<String>) -> Value {
     }})
 }
 
-const RETRY: &str = "Agent Relay could not verify this chat's desktop identity. Keep the Agent Relay desktop app open and retry this join. Do not substitute a hosted account identity or report that this chat has joined.";
+/// The core could not reach Cloud in time, or Cloud failed: a later call
+/// usually gets through.
+const HANDOFF_RETRY: &str = "Agent Relay could not deliver this chat's proof to the hosted service: it did not answer in time or failed. Wait a moment and retry this tool call. If it keeps failing, tell the person that Agent Relay's hosted service is not answering in time.";
+
+const RETRY: &str ="Agent Relay could not verify this chat's desktop identity. Keep the Agent Relay desktop app open and retry this join. Do not substitute a hosted account identity or report that this chat has joined.";
 
 /// A local Claude Code chat must not register or act on the relay through a
 /// cloud Agent Relay connector (`mcp__claude_ai_Agent_Relay__*`) or the
@@ -119,9 +123,19 @@ fn signed_output(
     let response: Value = serde_json::from_slice(&body).ok()?;
     match status {
         503 if response["ok"] == false && response["error"]["code"] == "handoff_failed" => {
-            return Some(Outcome::Output(denied(
-                "Agent Relay could not deliver this chat's proof to the hosted service. Wait a moment and retry this tool call.",
-            )));
+            return Some(Outcome::Output(denied(HANDOFF_RETRY)));
+        }
+        409 if response["ok"] == false && response["error"]["code"] == "handoff_refused" => {
+            // The core's message is one of a fixed set naming the lasting
+            // cause; retrying the same call would only be refused again.
+            let cause = response["error"]["message"]
+                .as_str()
+                .map(str::trim)
+                .filter(|message| !message.is_empty() && message.len() <= 600)
+                .unwrap_or("The hosted service refused this chat's proof.");
+            return Some(Outcome::Output(denied(format!(
+                "{cause} Do not retry this tool call until that is done; tell the person what is needed."
+            ))));
         }
         409 if response["ok"] == false && response["error"]["code"] == "claude_identity_stale" => {
             return Some(Outcome::Output(denied(

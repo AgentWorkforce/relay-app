@@ -115,8 +115,16 @@ How the proof reaches Cloud depends on Cloud:
   as Claude made it. Cloud matches the stored proof to the call by
   `params._meta["claudecode/toolUseId"]`, which Claude Code sets and the model
   cannot. A native `join_relay` keeps the name the model passed; Cloud accepts
-  it when it is the chat's verified desktop name. When the core reports HTTP 503
-  with `handoff_failed`, the hook denies the call and asks Claude to retry. Claude
+  it when it is the chat's verified desktop name. When Cloud is unreachable,
+  too slow, answers 5xx or 429, or reports a 409 for a tool use id it already
+  holds, the core reports HTTP 503 with `handoff_failed`, and the hook denies
+  the call and asks Claude to retry. When Cloud refuses in a way the next call
+  would meet again (signed out, a rejected sign-in, 400, 403, 404, or a
+  gate-only workspace), the core reports HTTP 409 with `handoff_refused` and a
+  message from a fixed set naming what to do. It never passes on Cloud's own text.
+  The hook denies the call with that message and tells Claude not to retry.
+  The diagnostics log records `Claude proof handoff for <tool>` with the
+  timeout or the status Cloud answered, never the body or the proof. Claude
   Code's auto mode refuses any call whose input a hook changed, so with the
   handoff every hosted tool works in auto mode.
 - **In the arguments** (an older Cloud without the handoff): the hook returns

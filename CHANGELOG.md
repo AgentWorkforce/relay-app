@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Claude Code says why a hosted Relay call can't get its proof to Cloud.** On macOS, Linux and Windows, when Agent Relay Cloud refuses a chat's proof for a reason that retrying won't fix, such as an expired sign-in or a chat key Cloud doesn't accept, Claude Code now blocks the call with that reason and what to do, instead of asking you to wait and retry. A slow or unreachable Cloud still gets the retry message, which now also says what to tell you if it keeps happening. The desktop service log records which tool's handoff failed, and whether it timed out or which status Cloud answered.
+
 - **Local Claude Code chats register locally instead of through the Claude cloud connector.** On macOS, Linux and Windows, Agent Relay's Claude Code PreToolUse hook now intercepts actor and registration calls (such as `join_relay` and `send_relay_message`) made through Claude's cloud Agent Relay connector (`mcp__claude_ai_Agent_Relay__*`) or the Claude Code on the web plugin (`*agent-relay-sessions__*`) and redirects the agent to the local desktop `mcp__agent-relay__*` tools so the chat registers locally with its verified desktop identity. Identity-free tools such as `open_shared_sessions` and session search stay available on the connector.
 
 - **T3 Code chats on Windows.** On Windows, the bundled Agent Relay core now supports T3 Code chats in Agent Relay Desktop.

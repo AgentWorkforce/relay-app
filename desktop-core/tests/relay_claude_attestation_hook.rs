@@ -157,6 +157,31 @@ fn handoff_retry_guidance_requires_both_status_and_error_code() {
 }
 
 #[test]
+fn a_lasting_handoff_refusal_names_its_cause_and_says_not_to_retry() {
+    let cause = "Sign in to Agent Relay again, then retry.";
+    let (output, _) = run(
+        409,
+        json!({"ok": false, "error": {"code": "handoff_refused", "message": cause}}),
+    );
+    assert!(output.status.success());
+    let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let decision = &printed["hookSpecificOutput"];
+    assert_eq!(decision["permissionDecision"], "deny");
+    assert!(decision.get("updatedInput").is_none());
+    let reason = decision["permissionDecisionReason"].as_str().unwrap();
+    assert!(reason.starts_with(cause), "{reason}");
+    assert!(reason.contains("Do not retry this tool call"), "{reason}");
+
+    // Only the core's 409 carries a cause the hook repeats.
+    let (output, _) = run(
+        503,
+        json!({"ok": false, "error": {"code": "handoff_refused", "message": cause}}),
+    );
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+}
+
+#[test]
 fn stale_desktop_identity_denies_the_call_without_a_proof() {
     let (output, _) = run(
         409,

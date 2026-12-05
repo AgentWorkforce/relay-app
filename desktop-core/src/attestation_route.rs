@@ -16,7 +16,7 @@
 
 use crate::claude_attestation::{self as attestation, Claims};
 use crate::desktop_identity::{claude::ClaudeIdentity, Identities};
-use agent_relay_node::relay::cloud_session::CloudAccount;
+use agent_relay_node::relay::cloud_session::{CloudAccount, CloudError};
 use agent_relay_node::relay::outbound::{payload, Outbound, OutboundError, Purpose, Request};
 use agent_relay_node::relay::store::{SessionKind, Target};
 use serde_json::{json, Map, Value};
@@ -54,6 +54,36 @@ fn handoff_failed() -> OutboundError {
         "handoff_failed",
         "Agent Relay could not hand this chat's proof to the hosted service. Retry the call.",
     )
+}
+
+/// Why Cloud took no proof, when trying the next call the same way would
+/// fail the same way: a 409 `handoff_refused` whose message (one of a fixed
+/// set, never Cloud's own text) says what to do instead. Everything else
+/// (unreachable, too slow, a 5xx, a 429, or a 409 for a tool call id already
+/// handed off) stays a retryable [`handoff_failed`].
+fn handoff_refused(error: &CloudError) -> Option<OutboundError> {
+    let message = match error {
+        CloudError::SignedOut => "Agent Relay is signed out, so the hosted service cannot take this chat's proof. Sign in to Agent Relay, then retry.",
+        CloudError::Rejected | CloudError::Status { status: 401, .. } => "The hosted service no longer accepts Agent Relay's sign-in. Sign in to Agent Relay again, then retry.",
+        CloudError::GateOnly { .. } => "This workspace is gate-only, so hosted Agent Relay tools are not available to this chat.",
+        CloudError::Status { status: 400, .. } => "The hosted service refused this chat's proof as unusable (HTTP 400). Sign out of Agent Relay and sign in again, then retry. Retrying without that will not help.",
+        CloudError::Status { status: 403, .. } => "The hosted service does not accept this computer's chat key (HTTP 403). Keep Agent Relay open for about a minute so it syncs the key again, then retry. If it keeps happening, sign out of Agent Relay and sign in again.",
+        CloudError::Status { status: 404, .. } => "The hosted service does not take Claude chat proofs for this workspace (HTTP 404). Check that Agent Relay is signed in to the workspace this chat uses.",
+        CloudError::Status { .. } | CloudError::Unreachable => return None,
+    };
+    Some(OutboundError::new(409, "handoff_refused", message))
+}
+
+/// What the diagnostics log records for a failed handoff: the status Cloud
+/// answered, never its body or the proof.
+fn handoff_failure(error: &CloudError) -> String {
+    match error {
+        CloudError::SignedOut => "failed: signed out".into(),
+        CloudError::Rejected => "failed: sign-in rejected".into(),
+        CloudError::Status { status, .. } => format!("failed: HTTP {status}"),
+        CloudError::Unreachable => "failed: Cloud unreachable".into(),
+        CloudError::GateOnly { .. } => "failed: gate-only workspace".into(),
+    }
 }
 
 fn now_secs() -> u64 {
@@ -175,7 +205,12 @@ impl Binding {
         .ok_or_else(|| unavailable("The proof could not be signed."))
     }
 
-    async fn dispatch(&self, proof: &str, deadline: Instant) -> Result<(), OutboundError> {
+    async fn dispatch(
+        &self,
+        tool: &str,
+        proof: &str,
+        deadline: Instant,
+    ) -> Result<(), OutboundError> {
         if Instant::now() >= deadline || !self.current() {
             return Err(identity_stale());
         }
@@ -187,10 +222,11 @@ impl Binding {
             agent_relay_node::relay::cloud_session::segment(&self.account.workspace_id),
             attestation::HANDOFF_PATH
         );
+        let budget = deadline
+            .saturating_duration_since(Instant::now())
+            .min(HANDOFF_TIMEOUT);
         let sent = tokio::time::timeout(
-            deadline
-                .saturating_duration_since(Instant::now())
-                .min(HANDOFF_TIMEOUT),
+            budget,
             self.identities.plugins.cloud.request(
                 "POST",
                 path,
@@ -198,18 +234,15 @@ impl Binding {
             ),
         )
         .await;
-        let failure = match sent {
-            Ok(Ok(_)) => None,
-            Ok(Err(_)) => Some("failed"),
-            Err(_) => Some("timed out"),
+        let (failure, refusal) = match sent {
+            Ok(Ok(_)) => return self.current().then_some(()).ok_or_else(identity_stale),
+            Ok(Err(error)) => (handoff_failure(&error), handoff_refused(&error)),
+            Err(_) => (format!("timed out after {} ms", budget.as_millis()), None),
         };
-        if let Some(failure) = failure {
-            agent_relay_node::relay::diagnostics::write(format_args!(
-                "Claude proof handoff {failure}"
-            ));
-            return Err(handoff_failed());
-        }
-        self.current().then_some(()).ok_or_else(identity_stale)
+        agent_relay_node::relay::diagnostics::write(format_args!(
+            "Claude proof handoff for {tool} {failure}"
+        ));
+        Err(refusal.unwrap_or_else(handoff_failed))
     }
 }
 
@@ -270,7 +303,7 @@ pub(crate) async fn route(
         handoff,
     };
     let proof = binding.proof(&key, tool, tool_use_id, deadline).await?;
-    binding.dispatch(&proof, deadline).await?;
+    binding.dispatch(tool, &proof, deadline).await?;
     Ok(json!({ "attestation": proof, "native_join": native_join, "handoff": handoff }))
 }
 
