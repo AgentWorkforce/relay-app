@@ -114,6 +114,7 @@ impl State {
             settings_write_token: 0,
             settings_error: None,
             spawn_cap: Default::default(),
+            spawn_node_name: Default::default(),
             login_item: None,
             login_item_wanted: PendingValue::default(),
             coordination_advisories: None,
