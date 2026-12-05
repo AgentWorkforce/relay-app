@@ -36,6 +36,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Linux and Windows: sign-in and Settings explain sharing before you choose.** The sign-in screen and Settings › Session sharing show the same explanation as macOS, and the sign-in column scrolls when the window is short. `agent-relay-probe setup` and a first command-line install show it before asking for an upload policy.
 
+- **Hosted Relay tools no longer fail when Agent Relay Cloud is slow.** On macOS, Linux and Windows, with a compatible Agent Relay Cloud, a Claude Code chat's calls that act as its own agent, such as sending a message or `relay_status`, no longer stop with "could not deliver this chat's proof" when Cloud takes more than a few seconds to answer. Agent Relay now sends the chat's proof alongside the call instead of holding the call until Cloud confirms it, and Cloud waits briefly for the proof. A slow Cloud now makes the call slower instead of making it fail. `join_relay` still waits until Cloud has the chat's proof, and is refused without one, so a chat never joins without its own identity. If a call's proof cannot be made or Cloud refuses it, the call fails instead of running without the chat's identity. Calls still go out as the chat's own agent and never as another identity. With an older Cloud, calls work as before.
+
 ## v2026.12.3
 
 - **An idle Antigravity chat wakes up for relayed messages.** On macOS, Linux (x64) and Windows, a message relayed to an Antigravity 2.38 or later chat that finished its turn and sits open is now delivered to it and starts its next turn, as it was meant to, instead of waiting there until you type in that chat again.
