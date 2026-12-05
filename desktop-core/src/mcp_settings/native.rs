@@ -418,6 +418,9 @@ impl Installer {
         if Self::credential_provider(id) || id == "copilot" {
             return self.native_detected(id);
         }
+        if id == super::antigravity::ID {
+            return self.antigravity_detected();
+        }
         match id {
             "codex" => self.codex.executable.is_some() || self.codex.home.is_dir(),
             "claude" => self.claude.executable.is_some() || self.claude.home.is_dir(),

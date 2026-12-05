@@ -3,6 +3,7 @@ use crate::contract::tool_integrations::ToolsReport;
 use agent_relay_node::relay::protocol::RpcError;
 
 pub(super) const TOOLS: &[(&str, &str)] = &[
+    (antigravity::ID, "Antigravity"),
     ("codex", "Codex"),
     ("claude", "Claude Code"),
     ("conductor", "Conductor"),
@@ -207,6 +208,15 @@ impl Installer {
             .remove(id);
         if id == "cursor" && !matches!(action, "disable" | "uninstall") {
             self.request_cursor_hooks();
+        }
+        // Adding Antigravity is turning its hooks on; deselecting takes them out.
+        if id == antigravity::ID && cfg!(target_os = "macos") {
+            if let Err(error) = self.set_antigravity_delivery(action == "enable") {
+                self.failures
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(id.into(), error);
+            }
         }
         if action == "uninstall" {
             if id == "codex" {

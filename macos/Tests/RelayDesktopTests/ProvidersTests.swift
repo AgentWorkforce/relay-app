@@ -410,10 +410,10 @@ final class ProvidersTests: XCTestCase {
         XCTAssertEqual(Set(model.availableProviders.map(\.id)), ["amp", "copilot"])
         XCTAssertTrue(model.actions(for: copilot).contains("enable"))
         XCTAssertTrue(model.actions(for: amp).contains("enable"))
-        XCTAssertEqual(ToolsModel.addedExplicitly, ["copilot"])
+        XCTAssertEqual(ToolsModel.addedExplicitly, ["copilot", "antigravity"])
         XCTAssertEqual(ToolsModel.cloudConfigured, ["capy", "grok-bot", "dot", "amp", "factory"])
         XCTAssertEqual(ProviderEnablePanel.detail,
-                       "Installed providers appear in the sidebar automatically. Add others here, including GitHub Copilot and Amp.")
+                       "Installed providers appear in the sidebar automatically. Add others here, including Antigravity, GitHub Copilot and Amp.")
         await model.manage("copilot", action: "enable")
         XCTAssertEqual(core.lastParams("tools.manage")?["tool_id"] as? String, "copilot")
         XCTAssertEqual(model.sidebarProviders.map(\.id), ["codex", "copilot"])
@@ -423,6 +423,31 @@ final class ProvidersTests: XCTestCase {
         await model.refresh()
         XCTAssertEqual(model.sidebarProviders.map(\.id), ["amp", "codex", "copilot"])
         XCTAssertTrue(model.availableProviders.isEmpty)
+    }
+
+    /// Antigravity found on this Mac stays under Available providers until
+    /// it is added: adding it is what turns its messaging hooks on. Hooks
+    /// that are on report it selected, which keeps it in the sidebar.
+    func testAntigravityIsAddedExplicitlyAndOpensWhenAdded() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let codex = provider("codex", selected: false)
+        let found = provider("antigravity", selected: false, state: "not_installed", supported: false)
+        let added = provider("antigravity", selected: true, state: "configured", supported: false, label: "Connected")
+        core.on("tools.status") { _ in try self.fixture([codex, found]) }
+        core.on("tools.manage") { _ in try self.fixture([codex, added]) }
+        let model = ToolsModel(socketPath: core.path, requestTimeout: 0.5)
+        await model.refresh()
+        XCTAssertEqual(model.sidebarProviders.map(\.id), ["codex"])
+        XCTAssertEqual(model.availableProviders.map(\.id), ["antigravity"])
+        XCTAssertTrue(model.actions(for: found).contains("enable"))
+        await model.manage("antigravity", action: "enable")
+        XCTAssertEqual(core.lastParams("tools.manage")?["action"] as? String, "enable")
+        XCTAssertEqual(model.sidebarProviders.map(\.id), ["antigravity", "codex"])
+        XCTAssertEqual(model.displayedProvider?.id, "antigravity")
+        XCTAssertTrue(model.actions(for: added).contains("disable"))
+        XCTAssertEqual(AgentIconView.name(for: "antigravity"), "Antigravity")
+        XCTAssertNotNil(AgentIconView.artwork(for: "antigravity"))
     }
 
     func testManualEnablePersistsNavigationAndRemovalReturnsToOverview() async throws {

@@ -965,6 +965,7 @@ struct RelaySettingsSection: View {
     @State private var hermesError: String?
     @State private var devinDeliveryError: String?
     @State private var cursorDeliveryError: String?
+    @State private var antigravityDeliveryError: String?
     @State private var codexStopHookError: String?
     @State private var showRelayMessagesError: String?
     @State private var autoJoinGeneralError: String?
@@ -977,6 +978,7 @@ struct RelaySettingsSection: View {
         case "openclaw": return model.settings?.openclawGateway != nil
         case "hermes": return model.settings?.hermesAgent != nil
         case "devin": return model.settings?.devinDirectDelivery != nil
+        case "antigravity": return true // Explains why when its hooks are unavailable.
         case "codex": return model.settings?.codexStopHook != nil
         default: return false
         }
@@ -1022,6 +1024,15 @@ struct RelaySettingsSection: View {
                         cursorDeliveryRow
                     } else {
                         Text("Start a Cursor Agent chat once, then return here to connect its messages.")
+                            .zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
+                            .fixedSize(horizontal: false, vertical: true).zoomPadding(16)
+                    }
+                }
+                if providerID == "antigravity" {
+                    if model.settings?.antigravityDirectDelivery != nil {
+                        antigravityDeliveryRow
+                    } else {
+                        Text(AntigravityHooks.unavailable)
                             .zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
                             .fixedSize(horizontal: false, vertical: true).zoomPadding(16)
                     }
@@ -1458,6 +1469,37 @@ struct RelaySettingsSection: View {
 
     private func setCursorDelivery(_ enabled: Bool) {
         Task { cursorDeliveryError = await model.setSetting(SettingsChange(cursorDirectDelivery: enabled)) }
+    }
+
+    /// Agent Relay's Antigravity lifecycle hooks. An Antigravity
+    /// conversation has no port to write into; with the hooks in
+    /// ~/.gemini/config/hooks.json, a staged message reaches it at its next
+    /// step or when its turn ends. Adding the provider turns them on.
+    private var antigravityDeliveryRow: some View {
+        let enabled = model.settings?.antigravityDirectDelivery == true
+        return HStack(alignment: .top, spacing: 14) {
+            SettingsIcon(systemImage: enabled ? "checkmark.seal" : "bolt.horizontal.circle")
+            VStack(alignment: .leading, spacing: 4) {
+                Text(AntigravityHooks.title).zoomFont(.body, weight: .medium)
+                Text(enabled ? AntigravityHooks.onExplanation : AntigravityHooks.offExplanation)
+                    .zoomFont(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let antigravityDeliveryError { notice(antigravityDeliveryError, color: .red) }
+            }
+            Spacer(minLength: 12)
+            if enabled {
+                Button("Turn Off") { setAntigravityDelivery(false) }
+                    .help(AntigravityHooks.turnOffHelp)
+            } else {
+                Button("Turn On") { setAntigravityDelivery(true) }
+                    .help(AntigravityHooks.turnOnHelp)
+            }
+        }
+        .zoomPadding(16)
+    }
+
+    private func setAntigravityDelivery(_ enabled: Bool) {
+        Task { antigravityDeliveryError = await model.setSetting(SettingsChange(antigravityDirectDelivery: enabled)) }
     }
 
     private var codexStopHookRow: some View {

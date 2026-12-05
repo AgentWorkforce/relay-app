@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Antigravity is a provider you can add.** On macOS, Antigravity now appears under Providers › Available providers. Adding it puts Agent Relay's hooks in Antigravity's `~/.gemini/config/hooks.json`, so an Antigravity conversation gets its messages at its next step or when its turn ends. Its provider page has a Turn On/Off control for the hooks, and removing the provider takes them out. If you already turned on Antigravity's hooks, it appears in the sidebar without being added again. On Linux and Windows, Antigravity is listed under Available providers too, and its page says that messaging Antigravity conversations is available only on macOS; its sessions are still listed and uploaded.
+
 - **Local Claude Code chats register locally instead of through the Claude cloud connector.** On macOS, Linux and Windows, Agent Relay's Claude Code PreToolUse hook now intercepts actor and registration calls (such as `join_relay` and `send_relay_message`) made through Claude's cloud Agent Relay connector (`mcp__claude_ai_Agent_Relay__*`) or the Claude Code on the web plugin (`*agent-relay-sessions__*`) and redirects the agent to the local desktop `mcp__agent-relay__*` tools so the chat registers locally with its verified desktop identity. Identity-free tools such as `open_shared_sessions` and session search stay available on the connector.
 
 - **T3 Code chats on Windows.** On Windows, the bundled Agent Relay core now supports T3 Code chats in Agent Relay Desktop.

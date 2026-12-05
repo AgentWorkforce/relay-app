@@ -2127,7 +2127,13 @@ Add provider is a full-width sidebar button with hover, focus, selection and a p
 detected on this machine or explicitly enabled appear in alphabetical order, and so
 do Capy, Grok Bot, Dot and Amp once Agent Relay Cloud reports their connection.
 GitHub Copilot is the exception to detection: it is added explicitly (from **Add
-provider** or onboarding) and never appears only because VS Code was found. **Add
+provider** or onboarding) and never appears only because VS Code was found.
+Antigravity is added explicitly too (`desktop-core/src/mcp_settings/antigravity.rs`):
+it has no hosted MCP entry, and adding it turns on the core's Antigravity hooks
+(`antigravity_direct_delivery`, `~/.gemini/config/hooks.json`) while removing it
+turns them off. Hooks that are already on report it selected, so it stays in
+the sidebar. The core has the hooks only on macOS; on Linux and Windows the
+provider page says so. **Add
 provider** opens a separate panel for enabling the remaining providers; enabling one
 saves the choice and opens its settings. Manually added providers without local MCP
 support can be removed with **More options → Remove from sidebar**. Enabling a provider

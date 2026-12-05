@@ -839,7 +839,7 @@ pub(super) fn providers_sidebar_tracks_verified_state_and_keeps_navigation(
     buttons(&sidebar, "Providers")[0].emit_clicked();
     case.pump(|case| {
         case.settings_labels().contains(
-            &"Installed providers appear in the sidebar automatically. Add others here, including GitHub Copilot and Amp.".into(),
+            &"Installed providers appear in the sidebar automatically. Add others here, including Antigravity, GitHub Copilot and Amp.".into(),
         ) && !case.app.with_state(|state| state.tools.loading)
     });
     assert!(!case

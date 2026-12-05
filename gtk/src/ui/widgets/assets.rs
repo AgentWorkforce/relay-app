@@ -22,7 +22,11 @@ pub const MARK: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/mark.svg"));
 pub const SYMBOLIC: &[u8] = include_bytes!("../../../resources/linux/agent-relay-symbolic.svg");
 pub const WORDMARK: &[u8] = include_bytes!("../../../../assets/agent-relay-wordmark.svg");
 /// The harness marks the Mac app bundles, by file name.
-pub const AGENT_MARKS: [(&str, &[u8]); 20] = [
+pub const AGENT_MARKS: [(&str, &[u8]); 21] = [
+    (
+        "antigravity",
+        include_bytes!("../../../resources/linux/agents/antigravity.svg"),
+    ),
     (
         "copilot",
         include_bytes!("../../../resources/linux/agents/copilot.svg"),
@@ -175,6 +179,7 @@ pub const GLYPHS: [(&str, &[u8]); 15] = [
 /// The bundled mark for a harness or source name.
 pub fn mark_file(source: &str) -> Option<&'static str> {
     Some(match source.to_lowercase().as_str() {
+        "antigravity" => "antigravity",
         "capy" => "capy",
         "muse-assistant" => "muse-assistant",
         "conductor" => "conductor",
@@ -260,6 +265,7 @@ pub fn mark_brand(source: &str) -> Option<MarkBrand> {
 
 pub(super) fn mark_label(mark: &str) -> &'static str {
     match mark {
+        "antigravity" => "Antigravity",
         "capy" => "Capy",
         "muse-assistant" => "Muse",
         "conductor" => "Conductor",

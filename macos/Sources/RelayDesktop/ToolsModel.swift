@@ -51,11 +51,12 @@ final class ToolsModel {
     var sidebarProviders: [ToolIntegration] { orderedProviders.filter { Self.isVisible($0) } }
     var availableProviders: [ToolIntegration] { orderedProviders.filter { !Self.isVisible($0) } }
     /// Providers that are added explicitly and never auto-shown. Detection on
-    /// this computer (VS Code for GitHub Copilot) does not put them in the
-    /// sidebar: they stay under Available providers until the person adds
-    /// them there or chooses them during onboarding.
+    /// this computer (VS Code for GitHub Copilot, Antigravity's data folder)
+    /// does not put them in the sidebar: they stay under Available providers
+    /// until the person adds them there or chooses them during onboarding.
+    /// Adding Antigravity is what turns its messaging hooks on.
     /// GTK applies the same list in `gtk/src/ui/tools.rs`.
-    static let addedExplicitly: Set<String> = ["copilot"]
+    static let addedExplicitly: Set<String> = ["copilot", "antigravity"]
 
     /// Cloud providers the sidebar shows once Agent Relay Cloud reports their
     /// connection configured. Amp is one of them: the core never reports Amp

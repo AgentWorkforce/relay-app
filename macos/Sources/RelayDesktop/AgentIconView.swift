@@ -39,6 +39,7 @@ struct AgentIconView: View {
         case "pi": return "Pi"
         case "omp": return "Oh My Pi"
         case "amp": return "Amp"
+        case "antigravity": return "Antigravity"
         default: return source.capitalized
         }
     }
@@ -82,7 +83,7 @@ struct AgentIconView: View {
         // amp.svg: Amp's official logo (ampcode.com/logo-light.svg, from its press
         // kit), square-framed in currentColor; see assets/agent-icons-LICENSE.txt.
         let templateImages = Set(["copilot", "devin", "grok", "cursor", "opencode", "openai", "muse", "pi", "replicas", "amp"])
-        for name in ["copilot", "capy", "codex", "claude", "devin", "grok", "cursor", "opencode", "openai", "claudecode", "muse", "openclaw", "hermes", "pi", "replicas", "amp"] {
+        for name in ["antigravity", "copilot", "capy", "codex", "claude", "devin", "grok", "cursor", "opencode", "openai", "claudecode", "muse", "openclaw", "hermes", "pi", "replicas", "amp"] {
             if let url = resources.url(forResource: name, withExtension: "svg"),
                let image = NSImage(contentsOf: url) {
                 image.isTemplate = templateImages.contains(name)

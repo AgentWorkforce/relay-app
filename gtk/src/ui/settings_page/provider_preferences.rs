@@ -218,6 +218,21 @@ impl App {
                     .0,
                 );
                 column.append(&section);
+            } else if id == "antigravity" {
+                // The core has Antigravity's hooks only on macOS: say so
+                // instead of the Mac's Turn On/Off row.
+                let (section, group) = settings_section("Messages", None);
+                group.append(
+                    &settings_row(
+                        crate::models::ANTIGRAVITY_HOOKS_TITLE,
+                        crate::models::ANTIGRAVITY_HOOKS_UNAVAILABLE,
+                        "dialog-information-symbolic",
+                        None,
+                        &[],
+                    )
+                    .0,
+                );
+                column.append(&section);
             }
             if matches!(id, "openclaw" | "hermes") {
                 let (section, group) = settings_section("Messages", None);
