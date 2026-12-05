@@ -116,6 +116,9 @@ impl App {
                     SettingRow::Hermes => state.hermes_error = error.clone(),
                     SettingRow::DevinDelivery => state.hook_errors.devin = error.clone(),
                     SettingRow::CursorDelivery => state.hook_errors.cursor = error.clone(),
+                    SettingRow::AntigravityDelivery => {
+                        state.hook_errors.antigravity = error.clone()
+                    }
                     SettingRow::ClaudeFolders => state.claude_folders_error = error.clone(),
                     SettingRow::ClaudeSessionHook => {
                         state.hook_errors.claude_session = error.clone()
@@ -130,6 +133,10 @@ impl App {
                     SettingRow::Pane => state.settings_error = None,
                 }
             });
+            // Antigravity's hooks are also its provider row's state.
+            if row == SettingRow::AntigravityDelivery && error.is_none() {
+                app.refresh_tools();
+            }
             app.settings_changed();
         });
     }

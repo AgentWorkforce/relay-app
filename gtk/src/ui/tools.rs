@@ -418,15 +418,22 @@ impl App {
         }
         let identity = self.with_state(|state| state.request_identity_revision);
         let enabled_id = (action == "enable").then(|| id.to_owned());
+        let is_antigravity = id == "antigravity";
         self.view_call::<agent_relay_desktop_core::contract::method::ToolsManage>(
             ToolsManageParams {
                 tool_id: id.into(),
                 action: action.into(),
             },
             move |app, result| {
+                let result_ok = result.is_ok();
                 let enabled = result.is_ok()
                     && app.with_state(|state| state.request_identity_revision) == identity;
                 app.finish_tools_action(result, false, identity);
+                // Adding or removing Antigravity writes its hooks, which its
+                // Messages row reads from the settings.
+                if result_ok && is_antigravity {
+                    app.load_settings();
+                }
                 if enabled {
                     if let Some(id) = enabled_id {
                         app.open_provider(&id);

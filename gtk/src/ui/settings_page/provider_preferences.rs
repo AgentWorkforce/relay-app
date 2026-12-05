@@ -193,6 +193,9 @@ impl App {
                 "cursor" if settings.cursor_direct_delivery.is_some() => {
                     Some(self.cursor_delivery_row())
                 }
+                "antigravity" if settings.antigravity_direct_delivery.is_some() => {
+                    Some(self.antigravity_delivery_row())
+                }
                 "codex" if settings.codex_stop_hook.is_some() => Some(self.codex_hook_row()),
                 _ => None,
             };
@@ -219,8 +222,8 @@ impl App {
                 );
                 column.append(&section);
             } else if id == "antigravity" {
-                // The core has Antigravity's hooks only on macOS: say so
-                // instead of the Mac's Turn On/Off row.
+                // No hooks setting yet: Antigravity has not run here, or the
+                // core has no hooks on this platform (Linux on arm64).
                 let (section, group) = settings_section("Messages", None);
                 group.append(
                     &settings_row(

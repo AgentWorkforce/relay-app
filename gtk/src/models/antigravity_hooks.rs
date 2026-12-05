@@ -1,13 +1,14 @@
 //! The Antigravity provider page's Messages wording: Agent Relay's hooks in
-//! `~/.gemini/config/hooks.json`, which the core has only on macOS, so Linux
-//! and Windows show `ANTIGRAVITY_HOOKS_UNAVAILABLE` where the Mac has its
+//! `~/.gemini/config/hooks.json`, which the core has on macOS, Linux (x64)
+//! and Windows. Before Antigravity has run here, or where the core has no
+//! hooks, the page shows `ANTIGRAVITY_HOOKS_UNAVAILABLE` instead of its
 //! Turn On/Off row. The Mac's `AntigravityHooks` is the reference, word for
 //! word.
 
 pub const ANTIGRAVITY_HOOKS_TITLE: &str = "Antigravity conversations";
 pub const ANTIGRAVITY_HOOKS_ON_DETAIL: &str = "Agent Relay's hooks are in ~/.gemini/config/hooks.json. An Antigravity conversation gets its messages at its next step or when its turn ends.";
 pub const ANTIGRAVITY_HOOKS_OFF_DETAIL: &str = "Without Agent Relay's hooks, messages for an Antigravity conversation wait in its inbox, unheard. Turn this on to add them to ~/.gemini/config/hooks.json, so an Antigravity conversation gets its messages at its next step or when its turn ends.";
-pub const ANTIGRAVITY_HOOKS_UNAVAILABLE: &str = "Messaging Antigravity conversations is available only on macOS, once Antigravity has run on this computer. Antigravity sessions are still listed and uploaded.";
+pub const ANTIGRAVITY_HOOKS_UNAVAILABLE: &str = "Open Antigravity once on this computer, then return here to connect its messages. Messaging Antigravity conversations is available on macOS, Linux (x64) and Windows; Antigravity sessions are listed and uploaded everywhere.";
 pub const ANTIGRAVITY_HOOKS_TURN_ON_HELP: &str = "Add Agent Relay's hooks to Antigravity";
 pub const ANTIGRAVITY_HOOKS_TURN_OFF_HELP: &str = "Remove Agent Relay's hooks from Antigravity";
 

@@ -1,5 +1,5 @@
 //! Provider message rows and Settings → Relay rows for how relay messages reach agents: Devin's
-//! lifecycle hooks, Cursor CLI's hooks and `show_relay_messages`, which shows relay messages in
+//! lifecycle hooks, Cursor CLI's hooks, Antigravity's hooks and `show_relay_messages`, which shows relay messages in
 //! agent chats (hidden unless turned on). The Mac's `devinDeliveryRow`,
 //! `cursorDeliveryRow` and
 //! `showRelayMessagesRow` match them.
@@ -8,10 +8,12 @@ use super::app::App;
 use super::settings_page::SettingRow;
 use super::widgets::{button, notice, settings_divider, settings_row, text, LabelStyle, Tone};
 use crate::models::{
-    CURSOR_HOOKS_LOCAL_ONLY_NOTE, CURSOR_HOOKS_OFF_DETAIL, CURSOR_HOOKS_ON_DETAIL,
-    CURSOR_HOOKS_TITLE, CURSOR_HOOKS_TURN_OFF_HELP, CURSOR_HOOKS_TURN_ON_HELP,
-    SHOW_RELAY_MESSAGES_DETAIL, SHOW_RELAY_MESSAGES_SHOWN_DETAIL, SHOW_RELAY_MESSAGES_TITLE,
-    SHOW_RELAY_MESSAGES_TURN_OFF_HELP, SHOW_RELAY_MESSAGES_TURN_ON_HELP,
+    ANTIGRAVITY_HOOKS_OFF_DETAIL, ANTIGRAVITY_HOOKS_ON_DETAIL, ANTIGRAVITY_HOOKS_TITLE,
+    ANTIGRAVITY_HOOKS_TURN_OFF_HELP, ANTIGRAVITY_HOOKS_TURN_ON_HELP, CURSOR_HOOKS_LOCAL_ONLY_NOTE,
+    CURSOR_HOOKS_OFF_DETAIL, CURSOR_HOOKS_ON_DETAIL, CURSOR_HOOKS_TITLE,
+    CURSOR_HOOKS_TURN_OFF_HELP, CURSOR_HOOKS_TURN_ON_HELP, SHOW_RELAY_MESSAGES_DETAIL,
+    SHOW_RELAY_MESSAGES_SHOWN_DETAIL, SHOW_RELAY_MESSAGES_TITLE, SHOW_RELAY_MESSAGES_TURN_OFF_HELP,
+    SHOW_RELAY_MESSAGES_TURN_ON_HELP,
 };
 use agent_relay_node::relay::contract::agents::SettingsChange;
 use gtk::prelude::*;
@@ -112,6 +114,59 @@ impl App {
             .collect();
         settings_row(
             CURSOR_HOOKS_TITLE,
+            detail,
+            if enabled {
+                "emblem-ok-symbolic"
+            } else {
+                "network-transmit-receive-symbolic"
+            },
+            Some(accessory.upcast_ref()),
+            &extra,
+        )
+        .0
+    }
+
+    /// Agent Relay's Antigravity hooks in ~/.gemini/config/hooks.json: a
+    /// staged message reaches an Antigravity conversation at its next step
+    /// or when its turn ends. Adding the provider turns them on. The Mac's
+    /// `antigravityDeliveryRow` matches it.
+    pub(super) fn antigravity_delivery_row(&self) -> gtk::Box {
+        let (enabled, error) = self.with_state(|state| {
+            (
+                state
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.antigravity_direct_delivery)
+                    == Some(true),
+                state.hook_errors.antigravity.clone(),
+            )
+        });
+        let set = |enabled: bool| {
+            self.on(move |app| {
+                app.set_setting(
+                    SettingsChange {
+                        antigravity_direct_delivery: Some(enabled),
+                        ..SettingsChange::default()
+                    },
+                    SettingRow::AntigravityDelivery,
+                )
+            })
+        };
+        let (detail, accessory) = if enabled {
+            let off = button("Turn Off", &[], set(false));
+            off.set_tooltip_text(Some(ANTIGRAVITY_HOOKS_TURN_OFF_HELP));
+            (ANTIGRAVITY_HOOKS_ON_DETAIL, off)
+        } else {
+            let on = button("Turn On", &[], set(true));
+            on.set_tooltip_text(Some(ANTIGRAVITY_HOOKS_TURN_ON_HELP));
+            (ANTIGRAVITY_HOOKS_OFF_DETAIL, on)
+        };
+        let extra: Vec<gtk::Widget> = error
+            .iter()
+            .map(|error| notice(error, Tone::Error))
+            .collect();
+        settings_row(
+            ANTIGRAVITY_HOOKS_TITLE,
             detail,
             if enabled {
                 "emblem-ok-symbolic"

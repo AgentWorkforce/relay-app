@@ -3,13 +3,16 @@
 //! (`antigravity_direct_delivery`, `relay::antigravity`). Adding the provider
 //! turns them on, and deselecting it takes them out. The hooks run the core
 //! executable itself, the same file the core checks a hook caller against.
+//! Where the core has them follows the core (`proof::SUPPORTED`): macOS,
+//! Linux (x64) and Windows.
 use super::*;
-use agent_relay_node::relay::antigravity::{AntigravityConfig, AntigravitySettings};
+use agent_relay_node::relay::antigravity::{proof, AntigravityConfig, AntigravitySettings};
 
 pub(super) const ID: &str = "antigravity";
 
-/// Shown on Linux and Windows, where the core has no Antigravity hooks.
-pub(super) const UNAVAILABLE: &str = "Antigravity sessions are listed and uploaded on this computer. Messaging Antigravity conversations is available only on macOS.";
+/// Where the core has no Antigravity hooks (`proof::UNSUPPORTED`), such as
+/// Linux on arm64.
+pub(super) const SUPPORTED: bool = proof::SUPPORTED;
 const NEVER_RUN: &str =
     "Antigravity has never run on this computer. Open Antigravity once, then add it again.";
 
@@ -37,20 +40,20 @@ impl Installer {
     /// Antigravity has run here (its data folder exists) on a platform the
     /// core's hooks support.
     pub(super) fn antigravity_detected(&self) -> bool {
-        cfg!(target_os = "macos") && self.antigravity_settings().installed()
+        SUPPORTED && self.antigravity_settings().installed()
     }
 
     /// Agent Relay's Antigravity hooks are in place for this build.
     pub(super) fn antigravity_delivery_on(&self) -> bool {
-        cfg!(target_os = "macos") && self.antigravity_settings().enabled()
+        SUPPORTED && self.antigravity_settings().enabled()
     }
 
     /// Turns the hooks on for `enable` and off for `disable`. The failure
     /// is what the provider row shows.
     pub(super) fn set_antigravity_delivery(&self, enabled: bool) -> Result<(), String> {
-        if !cfg!(target_os = "macos") {
+        if !SUPPORTED {
             return if enabled {
-                Err(UNAVAILABLE.into())
+                Err(proof::UNSUPPORTED.into())
             } else {
                 Ok(())
             };
@@ -69,11 +72,11 @@ impl Installer {
         let detected = self.antigravity_detected();
         let delivery = self.antigravity_delivery_on();
         let selected = selected || delivery;
-        let (state, label, detail) = if !cfg!(target_os = "macos") {
+        let (state, label, detail) = if !SUPPORTED {
             (
                 "unavailable",
                 "Not available on this platform",
-                UNAVAILABLE.to_string(),
+                unavailable(),
             )
         } else if let Some(failure) = failure {
             ("action_required", "Action needed", failure.to_string())
@@ -92,6 +95,14 @@ impl Installer {
             selected,
         }
     }
+}
+
+/// The unsupported platform's row: the core's reason, and what still works.
+fn unavailable() -> String {
+    format!(
+        "{} Antigravity sessions are still listed and uploaded.",
+        proof::UNSUPPORTED
+    )
 }
 
 #[cfg(test)]
@@ -125,9 +136,11 @@ mod tests {
         assert!(!row.can_install && !row.can_repair && !row.can_uninstall);
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn adding_antigravity_turns_its_hooks_on_and_deselecting_takes_them_out() {
+        if !SUPPORTED {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         let app = fixture(home);
@@ -164,9 +177,11 @@ mod tests {
         assert!(hooks.get("agent-relay").is_none());
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn hooks_turned_on_elsewhere_keep_antigravity_selected() {
+        if !SUPPORTED {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
@@ -176,17 +191,20 @@ mod tests {
         assert_eq!((tool.state.as_str(), tool.selected), ("configured", true));
     }
 
-    #[cfg(not(target_os = "macos"))]
     #[test]
-    fn antigravity_messaging_is_reported_unavailable_off_macos() {
+    fn antigravity_follows_the_cores_platform_support() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
         let app = fixture(home);
-        let report = app.manage(ID, "enable", None, None).unwrap();
-        let tool = report.tools.iter().find(|tool| tool.id == ID).unwrap();
-        assert_eq!(tool.state, "unavailable");
-        assert_eq!(tool.detail, UNAVAILABLE);
-        assert!(!home.join(".gemini/config/hooks.json").exists());
+        let tool = row(&app);
+        assert_eq!(tool.detected, SUPPORTED);
+        if !SUPPORTED {
+            let report = app.manage(ID, "enable", None, None).unwrap();
+            let tool = report.tools.iter().find(|tool| tool.id == ID).unwrap();
+            assert_eq!(tool.state, "unavailable");
+            assert_eq!(tool.detail, unavailable());
+            assert!(!home.join(".gemini/config/hooks.json").exists());
+        }
     }
 }

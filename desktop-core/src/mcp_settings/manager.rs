@@ -210,7 +210,7 @@ impl Installer {
             self.request_cursor_hooks();
         }
         // Adding Antigravity is turning its hooks on; deselecting takes them out.
-        if id == antigravity::ID && cfg!(target_os = "macos") {
+        if id == antigravity::ID && antigravity::SUPPORTED {
             if let Err(error) = self.set_antigravity_delivery(action == "enable") {
                 self.failures
                     .lock()

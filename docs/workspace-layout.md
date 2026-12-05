@@ -2132,8 +2132,9 @@ Antigravity is added explicitly too (`desktop-core/src/mcp_settings/antigravity.
 it has no hosted MCP entry, and adding it turns on the core's Antigravity hooks
 (`antigravity_direct_delivery`, `~/.gemini/config/hooks.json`) while removing it
 turns them off. Hooks that are already on report it selected, so it stays in
-the sidebar. The core has the hooks only on macOS; on Linux and Windows the
-provider page says so. **Add
+the sidebar. Where it applies follows the core's `antigravity::proof::SUPPORTED`
+(macOS, Linux x64 and Windows); elsewhere, and before Antigravity has run here,
+the provider page says so instead of showing its Turn On/Off row. **Add
 provider** opens a separate panel for enabling the remaining providers; enabling one
 saves the choice and opens its settings. Manually added providers without local MCP
 support can be removed with **More options → Remove from sidebar**. Enabling a provider
