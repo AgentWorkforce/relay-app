@@ -1840,11 +1840,26 @@ final class AppModel {
 
     var workTopics: [WorkTopic] { WorkTopic.list(projects?.report) }
 
-    /// The pipeline's work groups as Topics, read as the signed-in person;
-    /// nil while none were read, which is always until desktop-core has a
-    /// work-groups reader. An unavailable or refused read stays nil and
-    /// never widens to other data.
+    /// The pipeline's work groups as Topics, read as the signed-in person
+    /// through `work_groups.read`; nil while none were read. An unavailable
+    /// or refused read is nil and never widens to other data.
     private(set) var workGroupTopics: [WorkGroupTopic]?
+    /// Whose work groups these are; another person or workspace drops them.
+    @ObservationIgnored private var workGroupsIdentity = ""
+
+    /// Reads the work groups again. An outage keeps what is shown; an
+    /// unavailable or refused read, or pages that do not agree, show Skip's
+    /// projects instead.
+    func refreshWorkGroups() async {
+        let identity = "\(siteURL)|\(accountID ?? "")|\(workspaceID ?? "")"
+        if identity != workGroupsIdentity {
+            workGroupsIdentity = identity
+            workGroupTopics = nil
+        }
+        guard let workspace = workspaceID, !workspace.isEmpty else { return }
+        guard let answer = try? await client.workGroupsRead(), identity == workGroupsIdentity else { return }
+        workGroupTopics = WorkGroupTopic.topics(answer, workspace: workspace)
+    }
 
     /// What Topics lists: work groups when read, else Skip's projects.
     var topicsSource: TopicsSource { TopicsSource(workGroups: workGroupTopics) }

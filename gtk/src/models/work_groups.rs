@@ -4,6 +4,7 @@
 //! Mac's `macos/Sources/RelayDesktopCore/WorkGroups.swift` is the reference;
 //! the words and the nesting match it.
 
+use agent_relay_desktop_core::contract::work_groups::{WorkGroupsAnswer, WorkGroupsOutcome};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -343,6 +344,24 @@ impl WorkGroupTopic {
                 .pull_requests
                 .iter()
                 .any(|pull| pull.text().to_lowercase().contains(&search))
+    }
+
+    /// The topics a `work_groups.read` answer gives for `workspace`, or
+    /// `None` when Topics should show Skip's projects: the read was
+    /// unavailable or denied, or its pages are not one consistent traversal.
+    pub fn from_answer(answer: &WorkGroupsAnswer, workspace: &str) -> Option<Vec<Self>> {
+        if answer.outcome != WorkGroupsOutcome::Ok {
+            return None;
+        }
+        let pages = answer
+            .pages
+            .iter()
+            .map(|page| serde_json::from_value::<WorkGroupsPage>(page.clone()))
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        work_groups_traversal(&pages, workspace)
+            .ok()
+            .map(|groups| Self::list(&groups))
     }
 
     /// Open requests first, then open and unknown work, finished work last;

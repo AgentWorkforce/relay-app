@@ -274,3 +274,32 @@ fn copy_matches_the_mac() {
         assert!(mac.contains(text), "the Mac does not say {text:?}");
     }
 }
+
+#[test]
+fn a_core_answer_becomes_topics_only_when_it_is_one_traversal() {
+    let raw = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    let one = raw(include_str!("../../../../shared/work-groups/page-one.json"));
+    let two = raw(include_str!("../../../../shared/work-groups/page-two.json"));
+    let reduced = raw(include_str!(
+        "../../../../shared/work-groups/after-revocation.json"
+    ));
+    let answer = |outcome, pages: Vec<serde_json::Value>| WorkGroupsAnswer {
+        outcome,
+        pages,
+        reason: None,
+    };
+    let both = answer(WorkGroupsOutcome::Ok, vec![one.clone(), two.clone()]);
+    let ids: Vec<_> = WorkGroupTopic::from_answer(&both, "example-workspace")
+        .unwrap()
+        .into_iter()
+        .map(|topic| topic.id)
+        .collect();
+    assert_eq!(ids, ["explicit.example-task", "suggested.example-anchor"]);
+    assert!(WorkGroupTopic::from_answer(&both, "another-workspace").is_none());
+    let mixed = answer(WorkGroupsOutcome::Ok, vec![one, reduced]);
+    assert!(WorkGroupTopic::from_answer(&mixed, "example-workspace").is_none());
+    let denied = answer(WorkGroupsOutcome::Denied, vec![two]);
+    assert!(WorkGroupTopic::from_answer(&denied, "example-workspace").is_none());
+    let unreadable = answer(WorkGroupsOutcome::Ok, vec![serde_json::json!("page")]);
+    assert!(WorkGroupTopic::from_answer(&unreadable, "example-workspace").is_none());
+}

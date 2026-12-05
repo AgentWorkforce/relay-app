@@ -89,7 +89,11 @@ struct AgentChatsPanel: View {
         .zoomFrame(width: 380)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(CloudTheme.sidebar)
-        .task(id: model.workspaceID) { if model.projects == nil { await model.refreshProjects() } }
+        .task(id: model.workspaceID) {
+            async let groups: Void = model.refreshWorkGroups()
+            if model.projects == nil { await model.refreshProjects() }
+            await groups
+        }
     }
 
     private func chip(_ value: Filter, count: Int) -> some View {

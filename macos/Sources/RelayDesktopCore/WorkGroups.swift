@@ -298,6 +298,19 @@ public struct WorkGroupTopic: Identifiable, Equatable, Sendable {
     }
 }
 
+extension WorkGroupTopic {
+    /// The topics a `work_groups.read` answer gives for `workspace`, or nil
+    /// when Topics should show Skip's projects: the read was unavailable or
+    /// denied, or its pages are not one consistent traversal.
+    public static func topics(_ answer: WorkGroupsAnswer, workspace: String) -> [WorkGroupTopic]? {
+        guard answer.outcome == .ok else { return nil }
+        let encoder = JSONEncoder()
+        guard let pages = try? answer.pages.map({ try WorkGroupsPage.decode(encoder.encode($0)) }),
+              let groups = try? WorkGroupsTraversal.groups(pages, workspace: workspace) else { return nil }
+        return list(groups)
+    }
+}
+
 /// Where the Topics list reads from: the pipeline's work groups when they
 /// can be read for this person, else Skip's projects, labeled as Skip's.
 public enum TopicsSource: Equatable, Sendable {

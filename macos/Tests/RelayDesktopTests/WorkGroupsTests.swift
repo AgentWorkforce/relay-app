@@ -159,6 +159,27 @@ final class WorkGroupsTests: XCTestCase {
         }
     }
 
+    static func json(_ name: String) throws -> JSONValue {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("shared/work-groups/\(name).json")
+        return try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: file))
+    }
+
+    func testACoreAnswerBecomesTopicsOnlyWhenItIsOneTraversal() throws {
+        let both = WorkGroupsAnswer(outcome: .ok, pages: [try Self.json("page-one"), try Self.json("page-two")])
+        XCTAssertEqual(WorkGroupTopic.topics(both, workspace: "example-workspace")?.map(\.id),
+                       ["explicit.example-task", "suggested.example-anchor"])
+        XCTAssertNil(WorkGroupTopic.topics(both, workspace: "another-workspace"))
+        let mixed = WorkGroupsAnswer(outcome: .ok, pages: [try Self.json("page-one"), try Self.json("after-revocation")])
+        XCTAssertNil(WorkGroupTopic.topics(mixed, workspace: "example-workspace"))
+        XCTAssertNil(WorkGroupTopic.topics(WorkGroupsAnswer(outcome: .unavailable, pages: []), workspace: "example-workspace"))
+        XCTAssertNil(WorkGroupTopic.topics(WorkGroupsAnswer(outcome: .denied, pages: [try Self.json("page-two")]),
+                                           workspace: "example-workspace"))
+        XCTAssertNil(WorkGroupTopic.topics(WorkGroupsAnswer(outcome: .ok, pages: [.string("page")]),
+                                           workspace: "example-workspace"))
+    }
+
     func testTopicsComeFromWorkGroupsOnlyWhenTheyWereRead() throws {
         let topics = WorkGroupTopic.list(try Self.page("page-one").groups)
         XCTAssertEqual(TopicsSource(workGroups: topics), .workGroups(topics))

@@ -139,6 +139,7 @@ public enum CoreMethod {
     public static let chatProjects = "chat.projects"
     public static let chatProjectsRefresh = "chat.projects.refresh"
     public static let chatPush = "chat.push"
+    public static let workGroupsRead = "work_groups.read"
     public static let skipPanelState = "skip_panel.state"
     public static let skipPanelSetEnabled = "skip_panel.set_enabled"
     public static let skipPanelAsk = "skip_panel.ask"
@@ -13317,6 +13318,59 @@ public struct WorkEvidence: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// `work_groups.read`'s result: one whole traversal, or why there is none.
+public struct WorkGroupsAnswer: Codable, Equatable, Hashable, Sendable {
+    public let outcome: WorkGroupsOutcome
+    /// Every page of the traversal, verbatim (contract
+    /// `session-intel-work-groups/1`), when the outcome is `ok`; else empty.
+    /// The apps check the pages as one consistent answer before showing any.
+    public let pages: [JSONValue]
+    /// The control plane's own words when the outcome is not `ok`.
+    public let reason: String?
+
+    public init(outcome: WorkGroupsOutcome, pages: [JSONValue], reason: String? = nil) {
+        self.outcome = outcome
+        self.pages = pages
+        self.reason = reason
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case outcome
+        case pages
+        case reason
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.outcome = try c.decode(WorkGroupsOutcome.self, forKey: .outcome)
+        self.pages = try c.decode([JSONValue].self, forKey: .pages)
+        self.reason = try c.decodeIfPresent(String.self, forKey: .reason)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.outcome, forKey: .outcome)
+        try c.encode(self.pages, forKey: .pages)
+        try c.encode(self.reason, forKey: .reason)
+    }
+}
+
+/// Whether work groups could be read for this person.
+public enum WorkGroupsOutcome: String, Codable, CaseIterable, Hashable, Sendable {
+    case ok
+    /// Not served here: no route, switched off, no viewer grant, or the
+    /// traversal could not be completed. Topics shows Skip's projects.
+    case unavailable
+    /// Refused for this person or workspace. Topics shows Skip's projects;
+    /// nothing wider is read.
+    case denied
+
+    /// A value this build does not know reads as `unavailable`.
+    public init(from decoder: Decoder) throws {
+        self = WorkGroupsOutcome(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unavailable
+    }
+}
+
 /// What a spawned agent's harness is doing.
 public enum WorkState: String, Codable, CaseIterable, Hashable, Sendable {
     case unknown
@@ -14477,6 +14531,12 @@ extension CoreClient {
     @discardableResult
     public func chatPush(_ params: PushParams) async throws -> PushResult {
         try await call(CoreMethod.chatPush, params)
+    }
+
+    /// `work_groups.read`; only a core built with an account answers it.
+    @discardableResult
+    public func workGroupsRead() async throws -> WorkGroupsAnswer {
+        try await call(CoreMethod.workGroupsRead, NoParams())
     }
 
     /// `skip_panel.state`; only a core built with an account answers it.
