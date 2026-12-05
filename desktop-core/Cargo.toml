@@ -29,7 +29,7 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to
-# 669c240a (fix/copilot-windows-proof-app-pin): #2351 (VS Code Copilot chats
+# 0bcd0f90 (fix/copilot-windows-proof-app-pin): #2351 (VS Code Copilot chats
 # prove their identity on Windows) on relay main 7d9ed98b: #2339 (Cloud-attested native Skip voice turns select Fast),
 # over 93e2c8ab: #2329 (a device sign-in names its Claude Code on the web
 # session), over 80b5281d: #2337 (Antigravity 2.36 receipt envelopes), #2332
@@ -70,7 +70,7 @@ service-callers-dev-attest = []
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "669c240a5591d0464c7cf0ab3687869eafc01179", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "0bcd0f90336c82293656a67131a1b957998ea180", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }

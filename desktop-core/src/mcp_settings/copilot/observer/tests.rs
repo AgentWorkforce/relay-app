@@ -182,3 +182,21 @@ fn rollback_after_no_change_does_not_claim_a_prior_installation() {
     fs::remove_file(&settings.path).unwrap();
     assert!(backup.restore().is_err());
 }
+#[cfg(windows)]
+#[test]
+fn powershell_quoting_doubles_every_single_quote_character() {
+    for mark in ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'] {
+        let helper = PathBuf::from(format!(r"C:\Users\o{mark}brien\agent-relay-probe.exe"));
+        let quoted = quote(&helper);
+        assert!(
+            quoted.contains(&format!("o{mark}{mark}brien")),
+            "{quoted}"
+        );
+        let inner = quoted
+            .strip_prefix('\'')
+            .unwrap()
+            .strip_suffix('\'')
+            .unwrap();
+        assert_eq!(unquote(inner), helper.to_string_lossy());
+    }
+}

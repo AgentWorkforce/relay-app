@@ -122,19 +122,38 @@ const FIELD: &str = if cfg!(windows) {
     "command"
 };
 const RUN: &str = if cfg!(windows) { "& " } else { "exec " };
+/// The characters PowerShell treats as a single quote: the ASCII one and the
+/// typographic ones (U+2018, U+2019, U+201A, U+201B).
+const POWERSHELL_QUOTES: [char; 5] = ['\'', '\u{2018}', '\u{2019}', '\u{201A}', '\u{201B}'];
 /// A single-quoted path: POSIX shell closes and reopens the quote around a
-/// `'`; PowerShell writes it twice.
+/// `'`; PowerShell writes any of its single-quote characters twice.
 fn quote(path: &Path) -> String {
     let path = path.to_string_lossy();
     if cfg!(windows) {
-        format!("'{}'", path.replace('\'', "''"))
+        let mut quoted = String::from("'");
+        for c in path.chars() {
+            if POWERSHELL_QUOTES.contains(&c) {
+                quoted.push(c);
+            }
+            quoted.push(c);
+        }
+        quoted.push('\'');
+        quoted
     } else {
         format!("'{}'", path.replace('\'', "'\"'\"'"))
     }
 }
 fn unquote(inner: &str) -> String {
     if cfg!(windows) {
-        inner.replace("''", "'")
+        let mut plain = String::new();
+        let mut chars = inner.chars().peekable();
+        while let Some(c) = chars.next() {
+            if POWERSHELL_QUOTES.contains(&c) && chars.peek() == Some(&c) {
+                chars.next();
+            }
+            plain.push(c);
+        }
+        plain
     } else {
         inner.replace("'\"'\"'", "'")
     }
