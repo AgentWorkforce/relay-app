@@ -39,7 +39,7 @@ struct LocalSessionsView: View {
     private func clearSearch() { model.sessionSearch = "" }
 
     private func reportTableVisibility() {
-        model.sessionTableVisibilityChanged(onScreen && windowIsVisible && model.selectedLocalSession == nil)
+        model.sessionTableVisibilityChanged(onScreen && windowIsVisible)
     }
 
     private var groups: [SessionTableGroup] { results.groups }
@@ -55,16 +55,23 @@ struct LocalSessionsView: View {
 
     var body: some View {
         let _ = BodyEvaluations.record("LocalSessionsView")
-        ZStack {
-            table.opacity(model.selectedLocalSession == nil ? 1 : 0)
-                .allowsHitTesting(model.selectedLocalSession == nil).disabled(model.selectedLocalSession != nil)
-                .accessibilityElement(children: .contain).accessibilityHidden(model.selectedLocalSession != nil)
+        // Sessions reads like Topics: the agent chats beside the one open.
+        HStack(spacing: 0) {
+            AgentChatsPanel()
+            Divider().hidden().overlay(CloudTheme.border)
             if let row = model.selectedLocalSession {
                 LocalTranscriptView(row: row, client: model.client, relay: relay)
                     .id(row.id)
+            } else {
+                VStack(spacing: 8) {
+                    Image(systemName: "bubble.left.and.bubble.right").zoomFont(size: 28)
+                    Text("Pick a chat to read it.").zoomFont(size: 13)
+                }
+                .foregroundStyle(CloudTheme.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .preference(key: LocalSessionCountPreference.self, value: model.selectedLocalSession == nil ? rows.count : nil)
+        .preference(key: LocalSessionCountPreference.self, value: rows.count)
         // A selected session that no longer exists, or was hidden, leaves
         // the selection.
         .onChange(of: results.generation) { selection.formIntersection(Set(results.sourceRows.map(\.id))) }

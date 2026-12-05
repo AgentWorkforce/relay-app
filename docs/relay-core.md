@@ -747,7 +747,7 @@ The conversation and project view are kept per account in
 `<app data>/Conversations/<sha256(site/workspace)>.json` and
 `.projects.json` (the macOS app's format); sign-out deletes them.
 
-**Skip panel** — off unless `AGENT_RELAY_SKIP_CHAT` (`1`/`true`, `0`/`false`) or the setting in `<app data>/skip-panel.json` turns it on; macOS, Linux and Windows show it
+**Skip panel** — on unless `AGENT_RELAY_SKIP_CHAT` (`1`/`true`, `0`/`false`) or the setting in `<app data>/skip-panel.json` turns it off (no saved setting is on: Skip is Home's chat); macOS, Linux and Windows show it
 
 | Method | Params | Result | Lands in |
 |---|---|---|---|

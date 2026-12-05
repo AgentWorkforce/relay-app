@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import OSLog
 import RelayDesktopCore
+import SystemConfiguration
 import UserNotifications
 
 /// The app's state: a client of the relay core that keeps only what the
@@ -298,7 +299,7 @@ final class AppModel {
               !visible.contains(where: { $0.id == opened.id }) else { return visible }
         return visible + [rows.first(where: { $0.id == opened.id }) ?? opened]
     }
-    var page: DesktopPage = .chat {
+    var page: DesktopPage = .home {
         didSet {
             if page != .sessions { showsSessionSearch = false }
             if oldValue != page {
@@ -721,6 +722,8 @@ final class AppModel {
     var workspaceUsage: WorkspaceUsage? { core?.workspace.usage }
     /// The full indexed history, independent of loaded rows, filters and hidden sessions.
     private(set) var localSessionCountText = "Counting sessions…"
+    /// Sessions on this machine, as Your machines counts them; nil while counting.
+    private(set) var localSessionTotal: Int?
     /// The uploader's status as the window and panel show it.
     private(set) var statusViewModel: StatusViewModel? { didSet { updateRelayProblem() } }
     /// What a session's upload state reads from the status.
@@ -743,8 +746,10 @@ final class AppModel {
         if let status, !status.upgrading, phase != .preparingSessions {
             let count = status.sessions.total
             text = "\(count) \(count == 1 ? "session" : "sessions") on this machine"
+            if localSessionTotal != count { localSessionTotal = count }
         } else {
             text = "Counting sessions…"
+            if localSessionTotal != nil { localSessionTotal = nil }
         }
         if localSessionCountText != text { localSessionCountText = text }
         let shown = status.map(StatusViewModel.init(status:))
@@ -1822,6 +1827,102 @@ final class AppModel {
             skipPanel.layout = layout
         }
         return true
+    }
+
+    // MARK: Home and Your machines
+
+    /// Skip's projects for Home, from `chat.projects`; nil until read.
+    private(set) var projects: ProjectsState?
+    /// Why the projects could not be read; the core's sentence.
+    private(set) var projectsError: String?
+    /// Whose projects these are; another person or workspace drops them.
+    @ObservationIgnored private var projectsIdentity = ""
+
+    var workTopics: [WorkTopic] { WorkTopic.list(projects?.report) }
+
+    /// The sessions Skip says need the person, by session id.
+    var needsYouSessionIDs: Set<String> {
+        Set((projects?.report?.projects ?? []).flatMap(\.sessions).filter { $0.state == .needsYou }.map(\.sessionId))
+    }
+
+    /// This computer, then every other computer with agents on the relay.
+    var machines: [WorkspaceMachine] {
+        WorkspaceMachine.list(computerName: Self.computerName, hostNames: Self.hostNames,
+                              localSessions: localSessionTotal ?? 0, roster: relay.roster)
+    }
+
+    /// This Mac's name, as Sharing in System Settings shows it.
+    static let computerName = Host.current().localizedName ?? ""
+    /// This Mac's host names (`Example-MacBook-Pro.local`), which other
+    /// apps' agents here are registered under.
+    static let hostNames = [SCDynamicStoreCopyLocalHostName(nil) as String?, SCDynamicStoreCopyComputerName(nil, nil) as String?]
+        .compactMap { $0 }
+
+    /// Whether this workspace's projects were asked for once already, so a
+    /// Cloud with no report builds one by itself only the first time.
+    @ObservationIgnored private var projectsRequested = false
+
+    /// Reads Skip's projects; `refresh` asks Cloud to work them out again.
+    /// A Cloud that keeps reports (`durable`) but has none yet is asked to
+    /// build one, once; while it builds, the report is read again every few
+    /// seconds for up to two minutes.
+    func refreshProjects(refresh: Bool = false) async {
+        let identity = "\(siteURL)|\(accountID ?? "")|\(workspaceID ?? "")"
+        if identity != projectsIdentity {
+            projectsIdentity = identity
+            projects = nil
+            projectsError = nil
+            projectsRequested = false
+        }
+        do {
+            var read = refresh ? try await client.chatProjectsRefresh() : try await client.chatProjects()
+            guard identity == projectsIdentity else { return }
+            projects = read
+            projectsError = read.error
+            if !refresh, !projectsRequested, read.report == nil, read.durable == true, !read.refreshing {
+                projectsRequested = true
+                read = try await client.chatProjectsRefresh()
+                guard identity == projectsIdentity else { return }
+                projects = read
+                projectsError = read.error
+            }
+            projectsRequested = true
+            var polls = 0
+            while read.refreshing, polls < 24, !Task.isCancelled {
+                polls += 1
+                try await Task.sleep(for: .seconds(5))
+                read = try await client.chatProjects()
+                guard identity == projectsIdentity else { return }
+                projects = read
+                projectsError = read.error
+            }
+        } catch is CancellationError {
+        } catch {
+            guard identity == projectsIdentity else { return }
+            projectsError = error.localizedDescription
+        }
+    }
+
+    func showHome() {
+        selectedLocalSession = nil
+        page = .home
+    }
+
+    func showMachine(_ machine: WorkspaceMachine) {
+        if machine.kind == .thisComputer {
+            showLocalSessions(search: "")
+        } else {
+            selectedLocalSession = nil
+            page = .machine(machine.id)
+        }
+    }
+
+    /// Opens one of a project's chats in Sessions; false when this computer
+    /// does not have it.
+    @discardableResult
+    func openProjectSession(_ session: ProjectSession) -> Bool {
+        performSkipAction(SkipAppAction(kind: .openSession, sessionId: "\(session.source):\(session.sessionId)"))
+            || performSkipAction(SkipAppAction(kind: .openSession, sessionId: session.sessionId))
     }
 
     func showLocalSessions(search: String? = nil) {

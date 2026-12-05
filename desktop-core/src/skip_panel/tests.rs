@@ -24,7 +24,7 @@ fn ask(text: &str, turns: Vec<SkipTurn>, question: Option<&str>) -> SkipAskParam
 }
 
 #[test]
-fn the_panel_is_off_by_default_and_the_environment_wins() {
+fn the_panel_is_on_by_default_and_the_environment_wins() {
     assert!(!enabled(None, false));
     assert!(enabled(None, true));
     assert!(enabled(Some("1"), false));
@@ -33,9 +33,14 @@ fn the_panel_is_off_by_default_and_the_environment_wins() {
     assert!(enabled(Some("maybe"), true));
     let dir = tempfile::tempdir().unwrap();
     let panel = SkipPanel::new(dir.path(), None);
+    assert!(panel.state().enabled);
+    assert!(!panel.set_enabled(false).unwrap().enabled);
     assert!(!panel.state().enabled);
     assert!(panel.set_enabled(true).unwrap().enabled);
     assert!(!panel.state().enabled_by_environment);
+    // A setting saved without its value is on too.
+    std::fs::write(dir.path().join(SETTING_FILE), b"{}").unwrap();
+    assert!(panel.state().enabled);
     let forced = SkipPanel::new(dir.path(), Some("0".into()));
     let state = forced.state();
     assert!(!state.enabled && state.enabled_by_environment);
