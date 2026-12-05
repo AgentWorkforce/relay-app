@@ -86,6 +86,26 @@ final class WorkGroupsTests: XCTestCase {
         XCTAssertEqual(topic.members[0].name, "Session r1")
     }
 
+    func testTheOutlineIndentsEachSessionUnderItsSpawner() throws {
+        let page = try Self.page("hierarchy-cases")
+        let topic = WorkGroupTopic(try XCTUnwrap(page.groups.first { $0.id == "explicit.hierarchy-cases" }))
+        XCTAssertEqual(topic.outline.map { "\($0.depth):\($0.node.session.sessionId)" },
+                       ["0:r1", "1:c1", "1:c2", "0:r2", "0:x", "1:y"])
+        XCTAssertEqual(Set(topic.outline.map(\.id)).count, topic.outline.count)
+    }
+
+    func testATopicsSearchReadsTheLabelAndPullRequests() throws {
+        let topic = WorkGroupTopic(try Self.page("page-one").groups[0])
+        XCTAssertTrue(topic.matches(""))
+        XCTAssertTrue(topic.matches("  export "))
+        XCTAssertTrue(topic.matches("DEMO#11"))
+        XCTAssertFalse(topic.matches("demo#12"))
+        // Session names are not searched: the list shows topics, not sessions.
+        XCTAssertFalse(topic.matches("example-a"))
+        XCTAssertEqual(WorkGroupsCopy.active(1), "1 active")
+        XCTAssertEqual(WorkGroupsCopy.active(2), "2 active")
+    }
+
     func testHierarchyCountsDistinctOpenRequestsAndPullRequests() throws {
         let page = try Self.page("hierarchy-cases")
         let topic = WorkGroupTopic(try XCTUnwrap(page.groups.first { $0.id == "explicit.hierarchy-cases" }))

@@ -135,6 +135,29 @@ fn hierarchy_allows_several_roots_and_suppresses_cycles_and_repeats() {
 }
 
 #[test]
+fn the_outline_indents_each_session_under_its_spawner() {
+    let (_, topic) = hierarchy();
+    let rows: Vec<_> = topic
+        .outline()
+        .iter()
+        .map(|(depth, node)| format!("{depth}:{}", node.session.session_id))
+        .collect();
+    assert_eq!(rows, ["0:r1", "1:c1", "1:c2", "0:r2", "0:x", "1:y"]);
+}
+
+#[test]
+fn a_topics_search_reads_the_label_and_pull_requests() {
+    let topic = WorkGroupTopic::new(&page("page-one").groups[0]);
+    assert!(topic.matches(""));
+    assert!(topic.matches("  export "));
+    assert!(topic.matches("DEMO#11"));
+    assert!(!topic.matches("demo#12"));
+    assert!(!topic.matches("example-a"));
+    assert_eq!(work_group_active(1), "1 active");
+    assert_eq!(work_group_active(2), "2 active");
+}
+
+#[test]
 fn hierarchy_counts_distinct_open_requests_and_pull_requests() {
     let (_, topic) = hierarchy();
     assert_eq!(topic.label, WORK_GROUP_UNTITLED);
@@ -238,7 +261,11 @@ fn copy_matches_the_mac() {
         WORK_GROUP_SUGGESTED,
         TOPICS_FROM_PIPELINE,
         TOPICS_FROM_SKIP,
+        WORK_GROUP_COMPLETED,
+        TOPICS_FROM_PIPELINE_EMPTY,
+        TOPICS_NO_MATCH,
         "1 open request",
+        " active\"",
         "1 session",
         "open requests\"",
         "sessions\"",

@@ -1840,6 +1840,15 @@ final class AppModel {
 
     var workTopics: [WorkTopic] { WorkTopic.list(projects?.report) }
 
+    /// The pipeline's work groups as Topics, read as the signed-in person;
+    /// nil while none were read, which is always until desktop-core has a
+    /// work-groups reader. An unavailable or refused read stays nil and
+    /// never widens to other data.
+    private(set) var workGroupTopics: [WorkGroupTopic]?
+
+    /// What Topics lists: work groups when read, else Skip's projects.
+    var topicsSource: TopicsSource { TopicsSource(workGroups: workGroupTopics) }
+
     /// The sessions Skip says need the person, by session id.
     var needsYouSessionIDs: Set<String> {
         Set((projects?.report?.projects ?? []).flatMap(\.sessions).filter { $0.state == .needsYou }.map(\.sessionId))
@@ -1921,8 +1930,14 @@ final class AppModel {
     /// does not have it.
     @discardableResult
     func openProjectSession(_ session: ProjectSession) -> Bool {
-        performSkipAction(SkipAppAction(kind: .openSession, sessionId: "\(session.source):\(session.sessionId)"))
-            || performSkipAction(SkipAppAction(kind: .openSession, sessionId: session.sessionId))
+        openSession(source: session.source, sessionId: session.sessionId)
+    }
+
+    /// Opens a session named by its harness and id, if it is on this
+    /// computer.
+    func openSession(source: String, sessionId: String) -> Bool {
+        performSkipAction(SkipAppAction(kind: .openSession, sessionId: "\(source):\(sessionId)"))
+            || performSkipAction(SkipAppAction(kind: .openSession, sessionId: sessionId))
     }
 
     func showLocalSessions(search: String? = nil) {

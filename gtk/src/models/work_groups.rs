@@ -16,6 +16,12 @@ pub const WORK_GROUP_SUGGESTED: &str = "Suggested";
 pub const TOPICS_FROM_PIPELINE: &str = "From your sessions";
 /// Under Topics when work groups are unavailable and Skip's projects show.
 pub const TOPICS_FROM_SKIP: &str = "Skip's projects";
+/// A group the evidence shows finished.
+pub const WORK_GROUP_COMPLETED: &str = "Completed";
+/// Topics from the pipeline when it has no work groups for this person.
+pub const TOPICS_FROM_PIPELINE_EMPTY: &str = "No topics from your sessions yet.";
+/// A search that matches no topic.
+pub const TOPICS_NO_MATCH: &str = "No topics match.";
 
 /// `1 open request`, `3 open requests`.
 pub fn work_group_open_requests(count: usize) -> String {
@@ -33,6 +39,11 @@ pub fn work_group_sessions(count: usize) -> String {
     } else {
         format!("{count} sessions")
     }
+}
+
+/// `1 active`, `2 active`: sessions whose presence has not expired.
+pub fn work_group_active(count: usize) -> String {
+    format!("{count} active")
 }
 
 /// A session without a display name: `codex session`.
@@ -299,6 +310,39 @@ impl WorkGroupTopic {
             .flat_map(WorkGroupNode::flattened)
             .filter(|node| node.is_present(now))
             .count()
+    }
+
+    /// Every session, parents before the sessions they spawned, with how
+    /// deep each sits, for a list that indents instead of nesting widgets.
+    pub fn outline(&self) -> Vec<(usize, &WorkGroupNode)> {
+        fn rows<'a>(
+            node: &'a WorkGroupNode,
+            depth: usize,
+            out: &mut Vec<(usize, &'a WorkGroupNode)>,
+        ) {
+            out.push((depth, node));
+            for child in &node.children {
+                rows(child, depth + 1, out);
+            }
+        }
+        let mut out = Vec::new();
+        for member in &self.members {
+            rows(member, 0, &mut out);
+        }
+        out
+    }
+
+    /// Whether a Topics search shows this topic: its label or one of its
+    /// pull requests contains `search`, ignoring case; an empty search
+    /// shows every topic.
+    pub fn matches(&self, search: &str) -> bool {
+        let search = search.trim().to_lowercase();
+        search.is_empty()
+            || self.label.to_lowercase().contains(&search)
+            || self
+                .pull_requests
+                .iter()
+                .any(|pull| pull.text().to_lowercase().contains(&search))
     }
 
     /// Open requests first, then open and unknown work, finished work last;

@@ -2,7 +2,8 @@ import RelayDesktopCore
 import SwiftUI
 
 /// Sessions' list of agent chats beside an open chat: Chats, filtered to
-/// all, needing the person or active, or Topics, Skip's projects. As the
+/// all, needing the person or active, or Topics: the pipeline's work groups
+/// when they could be read, else Skip's projects, labeled as Skip's. As the
 /// dashboard's Agent chats; `gtk/src/ui/agent_chats.rs` on Linux and
 /// Windows.
 struct AgentChatsPanel: View {
@@ -49,17 +50,36 @@ struct AgentChatsPanel: View {
                     }
                 }
             } else {
-                let topics = model.workTopics.filter {
-                    search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.summary.localizedCaseInsensitiveContains(search)
-                }
-                if topics.isEmpty {
-                    TopicsEmptyState(searching: !search.isEmpty)
-                }
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(topics) { topic in
-                            WorkTopicRow(topic: topic)
-                            Divider().overlay(CloudTheme.border)
+                let source = model.topicsSource
+                Text(source.label).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
+                switch source {
+                case let .workGroups(all):
+                    let topics = all.filter { $0.matches(search) }
+                    if topics.isEmpty {
+                        Text(search.isEmpty ? WorkGroupsCopy.empty : WorkGroupsCopy.noMatch)
+                            .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(.vertical, 8)
+                    }
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(topics) { topic in
+                                WorkGroupTopicRow(topic: topic)
+                                Divider().overlay(CloudTheme.border)
+                            }
+                        }
+                    }
+                case .skipProjects:
+                    let topics = model.workTopics.filter {
+                        search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) || $0.summary.localizedCaseInsensitiveContains(search)
+                    }
+                    if topics.isEmpty {
+                        TopicsEmptyState(searching: !search.isEmpty)
+                    }
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            ForEach(topics) { topic in
+                                WorkTopicRow(topic: topic)
+                                Divider().overlay(CloudTheme.border)
+                            }
                         }
                     }
                 }
@@ -140,7 +160,7 @@ private struct TopicsEmptyState: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if searching {
-                Text("No topics match.")
+                Text(WorkGroupsCopy.noMatch)
             } else if asking || model.projects?.refreshing == true {
                 HStack(spacing: 6) { ProgressView().controlSize(.mini); Text("Skip is grouping your chats into topics…") }
             } else if let error = model.projectsError {

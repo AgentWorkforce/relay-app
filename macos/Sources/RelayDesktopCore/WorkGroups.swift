@@ -17,6 +17,12 @@ public enum WorkGroupsCopy {
     public static let pipelineSource = "From your sessions"
     /// Under Topics when work groups are unavailable and Skip's projects show.
     public static let skipSource = "Skip's projects"
+    /// A group the evidence shows finished.
+    public static let completed = "Completed"
+    /// Topics from the pipeline when it has no work groups for this person.
+    public static let empty = "No topics from your sessions yet."
+    /// A search that matches no topic.
+    public static let noMatch = "No topics match."
 
     /// `1 open request`, `3 open requests`.
     public static func openRequests(_ count: Int) -> String {
@@ -27,6 +33,9 @@ public enum WorkGroupsCopy {
     public static func sessions(_ count: Int) -> String {
         count == 1 ? "1 session" : "\(count) sessions"
     }
+
+    /// `1 active`, `2 active`: sessions whose presence has not expired.
+    public static func active(_ count: Int) -> String { "\(count) active" }
 
     /// A session without a display name: `codex session`.
     public static func unnamed(source: String) -> String { "\(source) session" }
@@ -158,6 +167,14 @@ public struct WorkGroupNode: Identifiable, Equatable, Sendable {
     public var flattened: [WorkGroupNode] { [self] + children.flatMap(\.flattened) }
 }
 
+/// One session in a topic's outline.
+public struct WorkGroupOutlineRow: Identifiable, Equatable, Sendable {
+    public let depth: Int
+    public let node: WorkGroupNode
+
+    public var id: String { node.id }
+}
+
 /// When a session was last seen and when that sighting lapses.
 public struct WorkGroupPresence: Equatable, Sendable {
     public let observedAt: Date
@@ -209,6 +226,25 @@ public struct WorkGroupTopic: Identifiable, Equatable, Sendable {
     /// Sessions present at `now`.
     public func present(at now: Date) -> Int {
         members.flatMap(\.flattened).filter { $0.isPresent(at: now) }.count
+    }
+
+    /// Every session, parents before the sessions they spawned, with how
+    /// deep each sits, for a list that indents instead of nesting views.
+    public var outline: [WorkGroupOutlineRow] {
+        func rows(_ node: WorkGroupNode, _ depth: Int) -> [WorkGroupOutlineRow] {
+            [WorkGroupOutlineRow(depth: depth, node: node)] + node.children.flatMap { rows($0, depth + 1) }
+        }
+        return members.flatMap { rows($0, 0) }
+    }
+
+    /// Whether a Topics search shows this topic: its label or one of its
+    /// pull requests contains `search`, ignoring case; an empty search
+    /// shows every topic.
+    public func matches(_ search: String) -> Bool {
+        let search = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !search.isEmpty else { return true }
+        return label.localizedCaseInsensitiveContains(search)
+            || pullRequests.contains { $0.text.localizedCaseInsensitiveContains(search) }
     }
 
     /// Open requests first, then open and unknown work, finished work last;
