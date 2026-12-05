@@ -66,6 +66,7 @@ mod coordination_advisories;
 mod time;
 mod transcript_presentation;
 mod work_groups;
+mod workspace_sidebar;
 
 pub use agent_relay_desktop_core::history::session_model::*;
 pub use agent_settings::*;
@@ -107,3 +108,4 @@ pub use coordination_advisories::*;
 pub use time::*;
 pub use transcript_presentation::*;
 pub use work_groups::*;
+pub use workspace_sidebar::*;

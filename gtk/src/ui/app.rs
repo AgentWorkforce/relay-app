@@ -468,8 +468,9 @@ impl App {
         self.sync_tools_account();
         self.render();
         if self.with_state(|state| state.connected()) {
+            // A sign-in lands on Home, as the Mac's window opens there.
             if landed {
-                self.go(Page::Sessions);
+                self.go(Page::Home);
             }
             self.render_chrome();
             if matches!(self.page(), Page::Settings(_)) && !self.inner.updating.get() {
@@ -914,7 +915,9 @@ impl App {
         shell.page_error.set_tooltip_text(error.as_deref());
         shell.page_error.set_visible(error.is_some());
         match page {
+            Page::Home => self.render_home(),
             Page::Sessions => self.render_sessions(),
+            Page::Machine => self.render_machine_page(),
             Page::Chat => self.render_chat(),
             Page::Messages => self.render_messages(),
             Page::Settings(_) => self.render_settings(),
@@ -923,10 +926,15 @@ impl App {
 
     pub fn refresh_page(&self) {
         match self.page() {
+            Page::Home => self.refresh_projects(false),
             Page::Sessions => {
                 self.refresh_uploader(true);
                 self.refresh_local();
+                if self.with_state(|state| state.workspace.projects.is_none()) {
+                    self.refresh_projects(false);
+                }
             }
+            Page::Machine => self.refresh_roster(),
             Page::Chat => self.refresh_chat_page(),
             Page::Messages => {
                 if let Some(shown) = self.shown_chat() {

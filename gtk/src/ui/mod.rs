@@ -41,6 +41,7 @@
 //! (`gio::spawn_blocking`) and is awaited the same way. Answers therefore
 //! always land on the main thread, between GTK events.
 
+mod agent_chats;
 mod agent_names;
 mod agent_settings_rows;
 pub mod app;
@@ -49,7 +50,9 @@ mod appearance_preview;
 mod core_settings;
 pub mod desktop;
 mod google_glyph;
+mod home;
 mod launch;
+mod machine_page;
 pub mod messages;
 mod mobile_native_continuation;
 pub mod pages;
@@ -58,7 +61,6 @@ mod relay_rows;
 pub mod rows;
 mod saved_session_views;
 pub mod session_avatar;
-mod session_columns;
 mod session_controls;
 mod session_links;
 mod session_open;

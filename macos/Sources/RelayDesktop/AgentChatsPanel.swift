@@ -38,6 +38,11 @@ struct AgentChatsPanel: View {
                     chip(.active, count: active.count)
                 }
                 let shown = filter == .all ? matching : filter == .needsYou ? needing : active
+                // Under All, the last row, or an empty list, reads older
+                // history; once per results update, so a read that added no
+                // match goes on. Needing you and active chats are recent.
+                let end = filter == .all && shown.count <= 300 ? shown.last?.id : nil
+                let generation = model.sessionResults.generation
                 ScrollView {
                     LazyVStack(spacing: 0) {
                         ForEach(shown.prefix(300), id: \.id) { row in
@@ -45,7 +50,12 @@ struct AgentChatsPanel: View {
                                          selected: model.selectedLocalSession?.id == row.id) {
                                 model.selectedLocalSession = row
                             }
+                            .task(id: row.id == end ? generation : nil) { if row.id == end { loadMoreIfNeeded() } }
                             Divider().overlay(CloudTheme.border)
+                        }
+                        if filter == .all && shown.isEmpty {
+                            Color.clear.zoomFrame(height: 1).accessibilityHidden(true)
+                                .task(id: generation) { loadMoreIfNeeded() }
                         }
                     }
                 }
@@ -94,6 +104,17 @@ struct AgentChatsPanel: View {
             if model.projects == nil { await model.refreshProjects() }
             await groups
         }
+    }
+
+    /// The end of the list coming into view reads older history. A core
+    /// that pages its query replaces the page rather than growing it, so
+    /// only the growing legacy list loads here.
+    private func loadMoreIfNeeded() {
+        guard !model.client.offers(CoreMethod.uploaderSessionsQuery), model.sessionResults.generation > 0,
+              !model.sessionResults.isPending, model.canLoadMoreSessions else { return }
+        // Not cancelled with the row's task: a results update mid-read must
+        // not abort the read.
+        Task { await model.loadMoreSessions() }
     }
 
     private func chip(_ value: Filter, count: Int) -> some View {

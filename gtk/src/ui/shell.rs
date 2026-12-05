@@ -1,5 +1,6 @@
-//! One global header with workspace, session search, and account menus.
-//! Settings alone has contextual navigation below the header.
+//! One global header with workspace, session search, and account menus,
+//! over the left panel: Settings' panes in Settings, else Home, Sessions,
+//! Your machines and Saved views (`navigation.rs`).
 
 use super::app::{Action, App};
 use super::pages::Pages;
@@ -15,6 +16,7 @@ use gtk4 as gtk;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+mod navigation;
 mod notices;
 mod providers;
 mod status_bar;
@@ -23,17 +25,18 @@ mod upgrade_notice;
 
 /// The shell's widgets that change after it is built.
 pub struct Shell {
-    /// The window's content: the workspace (`root`), then Skip's panel.
+    /// The window's content: the workspace (`root`).
     pub frame: gtk::Box,
     /// The workspace: header, pages and status bar.
     pub root: gtk::Box,
     pub sessions_button: gtk::Button,
+    /// Home's and a machine's title, in the header beside the brand.
+    pub header_title: gtk::Label,
     pub header: gtk::Box,
     pub header_search: gtk::Box,
     pub settings_back: gtk::Button,
     pub account_button: gtk::Button,
     pub sidebar: gtk::Box,
-    pub header_grouping: gtk::Box,
     pub sidebar_rows: gtk::Box,
     pub topbar: gtk::Box,
     pub topbar_separator: gtk::Separator,
@@ -49,7 +52,12 @@ pub struct Shell {
     pub relay_count_text: gtk::Label,
     pub settings: SettingsPage,
     pub pages: Pages,
+    /// Skip's conversation, at the head of Home.
     pub skip: super::skip_panel::SkipPanel,
+    pub home: super::home::HomePage,
+    pub machine: super::machine_page::MachinePage,
+    /// Sessions: the agent chats beside the one to pick.
+    pub agent_chats: super::agent_chats::AgentChatsPanel,
 }
 
 impl Shell {
@@ -69,10 +77,15 @@ impl Shell {
         super::zoom::size(&sessions_button, -1, 44);
         super::zoom::margins(&sessions_button, 0, 14, 0, 0);
         sessions_button.set_valign(gtk::Align::Center);
-        widgets::name(&sessions_button, "Sessions");
-        let home = app.on(|app| app.open_section(Section::Mine));
+        widgets::name(&sessions_button, crate::models::SIDEBAR_HOME);
+        let home = app.on(|app| app.go(Page::Home));
         sessions_button.connect_clicked(move |_| home());
         header.append(&sessions_button);
+        let header_title = text("", &["header-title"]).ellipsized();
+        header_title.set_valign(gtk::Align::Center);
+        header_title.set_hexpand(true);
+        header_title.set_visible(false);
+        header.append(&header_title);
         let header_search = hbox(0, &[]);
         header_search.set_hexpand(true);
         header_search.set_valign(gtk::Align::Center);
@@ -81,9 +94,6 @@ impl Shell {
         let back_home = app.on(|app| app.open_section(Section::Mine));
         settings_back.connect_clicked(move |_| back_home());
         header.insert_child_after(&settings_back, Some(&sessions_button));
-        let header_grouping = hbox(0, &[]);
-        header_grouping.set_valign(gtk::Align::Center);
-        header.append(&header_grouping);
         let account_button = gtk::Button::new();
         account_button.add_css_class("flat");
         account_button.add_css_class("header-account");
@@ -125,6 +135,14 @@ impl Shell {
         for (name, page) in pages.named() {
             page_stack.add_named(&page, Some(name));
         }
+        let skip = super::skip_panel::SkipPanel::build(app);
+        let home = super::home::HomePage::build(app, &skip.root);
+        page_stack.add_named(&home.root, Some(Page::Home.stack_name()));
+        let agent_chats = super::agent_chats::AgentChatsPanel::build();
+        page_stack.add_named(&agent_chats.root, Some(Page::Sessions.stack_name()));
+        app.connect_agent_chats(&agent_chats);
+        let machine = super::machine_page::MachinePage::build();
+        page_stack.add_named(&machine.root, Some(Page::Machine.stack_name()));
         app.connect_sessions_page(&pages.sessions, &root);
         app.connect_messages_page(&pages.messages);
         app.connect_chat_page(&pages.chat);
@@ -160,20 +178,18 @@ impl Shell {
         main.insert_child_after(&page_error, Some(&topbar_separator));
         root.append(&bar);
         root.set_hexpand(true);
-        let skip = super::skip_panel::SkipPanel::build(app);
         let frame = hbox(0, &[]);
         frame.append(&root);
-        frame.append(&skip.root);
         Rc::new(Shell {
             frame,
             root,
             sessions_button,
+            header_title,
             header,
             header_search,
             settings_back,
             account_button,
             sidebar,
-            header_grouping,
             sidebar_rows,
             topbar,
             topbar_separator,
@@ -188,6 +204,9 @@ impl Shell {
             settings,
             pages,
             skip,
+            home,
+            machine,
+            agent_chats,
         })
     }
 }
@@ -240,6 +259,20 @@ impl App {
         self.refresh_page();
     }
 
+    /// The machine page's machine, by name.
+    fn shown_machine_name(&self) -> String {
+        let id = self.with_state(|state| state.workspace.machine.clone());
+        let machines = self.workspace_machines();
+        id.map(|id| {
+            machines
+                .iter()
+                .find(|machine| machine.id == id)
+                .map(|machine| machine.name.clone())
+                .unwrap_or(id)
+        })
+        .unwrap_or_default()
+    }
+
     pub fn toggle_source(&self, source: &str) {
         let query = self.update_state(|state| {
             let query = LocalSessionQuery::new(&state.session_search);
@@ -264,18 +297,24 @@ impl App {
         let Some(shell) = self.shell() else {
             return;
         };
-        let section = self.page().section();
-        shell.sidebar.set_visible(section == Section::Settings);
+        let page = self.page();
+        let section = page.section();
         shell
             .settings_back
             .set_visible(section == Section::Settings);
-
+        // Home and a machine's page show their title where the search is.
+        let titled = matches!(page, Page::Home | Page::Machine);
         if let Some(search) = shell.header_search.first_child() {
-            search.set_visible(section != Section::Settings);
+            search.set_visible(section != Section::Settings && !titled);
         }
-        shell
-            .header_grouping
-            .set_visible(section != Section::Settings);
+        shell.header_title.set_visible(titled);
+        if titled {
+            let title = match page {
+                Page::Machine => self.shown_machine_name(),
+                _ => page.title().to_string(),
+            };
+            shell.header_title.set_text(&title);
+        }
         self.render_sidebar();
         self.render_topbar();
         self.render_status_bar();
@@ -288,9 +327,10 @@ impl App {
             return;
         };
         let page = self.page();
-        shell.header_search.set_visible(page != Page::Chat); // The table's search.
-        shell.topbar.set_visible(!matches!(page, Page::Sessions | Page::Chat));
-        shell.topbar_separator.set_visible(!matches!(page, Page::Sessions | Page::Chat));
+        shell.header_search.set_visible(page != Page::Chat); // The sessions' search.
+        let headed = !matches!(page, Page::Home | Page::Sessions | Page::Machine | Page::Chat);
+        shell.topbar.set_visible(headed);
+        shell.topbar_separator.set_visible(headed);
         // A status refresh must not take the search field from someone
         // typing; only the same page's search keeps it, since another page
         // has its own query.

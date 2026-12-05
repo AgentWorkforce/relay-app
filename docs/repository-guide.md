@@ -139,9 +139,9 @@ Open the image, drag **Agent Relay** to Applications, and launch it.
 
 ### Welcome and uploads
 
-The window is the sessions table: every session on this computer with its
-upload state, its switch onto the relay and the controls to choose which
-upload. **Settings** and your account sit in the header; Settings › General
+The window opens on Home, with Sessions (every session on this computer as
+an agent chat; the open session's sidebar has its upload state, its switch
+onto the relay and the upload controls) and Your machines in the left panel. **Settings** and your account sit in the header; Settings › General
 chooses Match system, Light or Dark. On Linux and Windows a Messages page holds
 your open conversations. The layout is documented in
 [`docs/workspace-layout.md`](workspace-layout.md).

@@ -271,19 +271,6 @@ final class RelayModel {
             : "Agent Relay can't see this session running. Open it and try again."
     }
 
-    /// A press on a session's Messages switch: flips it, or, when the session
-    /// is not seen running, says so on its row and looks for it again.
-    func pressRelay(for session: LocalSession) {
-        let current = presence(of: session)
-        guard !canToggle(session, presence: current),
-              let reason = notRunningReason(session, presence: current) else {
-            requestRelay(!current.isOn, for: session)
-            return
-        }
-        errors[session.id] = reason
-        Task { await refresh(.sessions) }
-    }
-
     func switchHelp(_ session: LocalSession, presence: RelayPresence) -> String {
         if SpawnHandover.canEnd(session) { return "Use End Agent to stop this spawned agent" }
         if presence.isOn { return "Take off the relay" }

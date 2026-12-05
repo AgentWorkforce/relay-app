@@ -216,6 +216,23 @@ button.skip-suggestion { background-color: $card; border: 1px solid $border; bor
 button.skip-suggestion:hover { background-color: $hover; }
 button.skip-link { padding: 2px 4px; color: $accent; }
 button.skip-link label, button.skip-link image { color: $accent; }
+/* Home, Sessions' agent chats and Your machines (ui/home.rs, ui/agent_chats.rs, ui/machine_page.rs), as the Mac's HomePage, AgentChatsPanel and WorkspaceNavigation. */
+.home-page { background-color: $window; }
+.home-heading { font-size: 24px; font-weight: 600; }
+.home-composer { background-color: $card; border: 1px solid $input_border; border-radius: 12px; }
+.home-composer:focus-within { border-color: $accent; }
+.home-composer entry.flat, .home-composer entry.flat:focus { background: transparent; border: 0; box-shadow: none; outline: none; font-size: 14px; }
+.home-section-title { font-size: 15px; font-weight: 600; }
+.home-card { background-color: $card; border: 1px solid $border; border-radius: 10px; }
+button.topic-header, button.topic-chat { background: transparent; border: 0; border-radius: 7px; box-shadow: none; padding: 0; }
+button.topic-header:hover:not(:disabled), button.topic-chat:hover:not(:disabled) { background-color: $hover; }
+.header-title { font-size: 15px; font-weight: 600; }
+button.sidebar-disclosure { background: transparent; border: 0; box-shadow: none; padding: 6px 10px 4px 10px; min-height: 0; }
+button.sidebar-disclosure image { color: $secondary; }
+.machine-page button.sidebar-row { background: transparent; border: 0; border-radius: 7px; box-shadow: none; }
+.machine-page button.sidebar-row:hover:not(:disabled) { background-color: $hover; }
+.agent-chats button.sidebar-row { padding: 0 6px; }
+.warn label, .warn image, image.warn { color: $orange; }
 .settings-section-title { font-size: 13px; font-weight: 600; }
 .settings-section-description { font-size: 12px; color: $secondary; }
 .settings-group { background-color: $card; border: 1px solid $border; border-radius: 8px; }
@@ -237,33 +254,17 @@ button.skip-link label, button.skip-link image { color: $accent; }
 .person-card { background-color: $card; border: 1px solid $border; border-radius: 10px; }
 .presence-count { background-color: alpha($green, 0.15); border-radius: 9px; padding: 0 7px; font-size: 11px; }
 .avatar { background-color: $accent_soft; color: $accent; border-radius: 50%; font-weight: 600; }
-.progress-card { background-color: $card; border-radius: 10px; padding: 16px; }
 .headline { font-size: 16px; font-weight: 600; }
 .pill { background-color: $panel_alt; border-radius: 12px; padding: 2px 10px; font-size: 12px; }
-/* A quiet card, not a band: the Mac's muted bar with a hairline border. */
-.selection-bar { background-color: $panel_alt; border: 1px solid $border; border-radius: 8px; padding: 4px 6px 4px 12px; min-height: 32px; }
-.selection-bar label { font-size: 12px; }
-.selection-bar button.selection-action { min-height: 24px; padding: 0 10px; border-radius: 6px; }
 image.accent { color: $accent; }
-list.sessions, list.conversations { background-color: transparent; }
-list.sessions > row { border-radius: 0; }
-list.sessions > row.striped { background-color: $panel_alt; }
-.local-session-group { padding: 12px 16px; margin-top: 22px; margin-bottom: 4px; background-color: mix($window, $accent, 0.07); border: 1px solid $border; border-left: 3px solid mix($border, $accent, 0.55); border-radius: 6px; }
+list.conversations { background-color: transparent; }
 list.conversations > row { border-radius: 8px; }
-.local-session-group button.session-group-collapse:hover:not(:disabled) { background-color: $accent_soft; }
-.local-session-group button.session-group-collapse:focus-visible { outline: 2px solid $accent; }
 .title-action { min-width: 16px; min-height: 18px; padding: 2px; color: $secondary; }
 .session-title-cell .title-action { min-height: 20px; padding: 0 3px; }
 .session-header-title, entry.session-title-entry, entry.session-title-entry text { font-size: 13px; font-weight: 500; }
 entry.session-title-entry, entry.session-title-entry:focus, entry.session-title-entry:focus-within { min-height: 0; padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; outline: none; }
 entry.session-title-entry text { margin: 0; padding: 0; background: transparent; }
-button.session-open { background: transparent; border: 0; box-shadow: none; padding: 0; border-radius: 4px; }
 .session-activity label { font-size: 10px; }
-button.session-open .row-title { font-weight: 500; }
-button.session-open .agent-name { color: $text; font-weight: 500; }
-button.session-open:hover:not(:disabled) { background: transparent; color: $text; }
-button.session-open:active:not(:disabled) { background: transparent; }
-button.session-open:focus-visible { outline: 2px solid $accent; }
 .transcript-user { padding: 12px 20px; background-color: alpha($panel_alt, 0.6); border-radius: 16px; }
 .transcript-author { font-size: 12px; font-weight: 600; color: $secondary; }
 .transcript-tool-group > title { padding: 8px 0; font-size: 12px; color: $secondary; }
@@ -278,7 +279,6 @@ label.chat-status { font-size: 10px; font-weight: 600; border-radius: 9px; paddi
 label.chat-status.working, .presence-badge.working { color: $green; background-color: alpha($green, 0.16); }
 label.chat-status.offline { color: $tertiary; background-color: transparent; }
 label.chat-glance { font-size: 12px; color: $secondary; }
-label.elsewhere-tag { font-size: 11px; font-weight: 600; color: $accent; background-color: alpha($accent, 0.12); border-radius: 9px; padding: 1px 8px; }
 .chat-header { background-color: $panel; }
 .chat-dock { background-color: $window; }
 .chat-pending { opacity: 0.7; }
@@ -317,29 +317,11 @@ textview.chat-input { padding-top: 5px; padding-bottom: 5px; }
 .transcript-heading-two { font-size: 18px; }
 .transcript-quote { border-left: 3px solid $accent; padding-left: 10px; color: $secondary; }
 
-list.sessions > row:hover:not(:disabled), list.conversations > row:hover:not(:disabled) { background-color: $hover; }
-list.sessions > row:selected, list.conversations > row:selected { background-color: $selection; color: $text; }
+list.conversations > row:hover:not(:disabled) { background-color: $hover; }
+list.conversations > row:selected { background-color: $selection; color: $text; }
 .table-header { border-bottom: 1px solid $border; padding: 0 10px 5px 10px; }
-.session-column-resize { border-right: 2px solid $border; margin-top: 8px; margin-bottom: 8px; }
-.session-column-resize:hover, .session-column-resize:focus { border-color: $accent; }
-.session-sort-header { min-width: 0; min-height: 0; padding: 0; border: none; box-shadow: none; }
-.table-header-title { font-size: 12px; font-weight: 500; color: $secondary; }
 .table-divider { background-color: $border; min-width: 1px; margin-top: 2px; margin-bottom: 0; }
-list.sessions > row.session-row { min-height: 52px; padding: 0; margin: 0 0; }
-.session-row.session-hidden { opacity: 0.5; }
-.session-row .agent-icon { min-width: 0; min-height: 0; }
-list.sessions > row.session-row:hover:not(:disabled) { background-color: $hover; }
-/* Selected rows keep their stripe and hover underneath a light accent tint (the Mac's 18% primary, a little lighter), so rows stay separate and text keeps its colors. */
-list.sessions > row.session-row:selected { background-color: transparent; background-image: linear-gradient(alpha($accent, 0.14), alpha($accent, 0.14)); color: $text; }
-list.sessions > row.session-row.striped:selected { background-color: $panel_alt; }
-list.sessions > row.session-row:selected:hover:not(:disabled) { background-color: $hover; background-image: linear-gradient(alpha($accent, 0.1), alpha($accent, 0.1)); }
-button.select-all-check { min-width: 16px; min-height: 16px; padding: 0; border-radius: 4px; background: alpha($text, 0.1); border: 1px solid alpha($text, 0.12); box-shadow: none; font-size: 10px; font-weight: 700; }
-button.select-all-check label { color: transparent; }
-button.select-all-check:hover:not(:disabled) { background: alpha($text, 0.16); }
-button.select-all-check.checked, button.select-all-check.checked:hover:not(:disabled) { background: #2d6a9c; border-color: #2d6a9c; }
-button.select-all-check.checked label { color: #ffffff; }
-button.select-all-check:focus:not(:focus-visible), checkbutton:focus:not(:focus-visible), checkbutton:focus:not(:focus-visible) check { outline: none; }
-button.select-all-check:focus-visible { outline: 2px solid $ring; outline-offset: 1px; }
+checkbutton:focus:not(:focus-visible), checkbutton:focus:not(:focus-visible) check { outline: none; }
 .agent-tile { background-color: alpha($text, 0.045); border-radius: 8px; min-width: 32px; min-height: 32px; font-size: 11px; font-weight: 700; color: $secondary; }
 .agent-icon.brand-muse, .agent-tile.brand-muse { background-color: #4091ff; color: #ffffff; }
 .agent-icon.brand-grok, .agent-tile.brand-grok { background-color: #000000; color: #ffffff; border: 1px solid alpha($text, 0.14); }
@@ -379,12 +361,6 @@ tooltip, tooltip.background { background-color: $panel_alt; color: $text; border
 tooltip label { color: $text; }
 progressbar trough { background-color: $panel_alt; border: 0; border-radius: 3px; min-height: 4px; }
 progressbar progress { background-color: $accent; border: 0; border-radius: 3px; min-height: 4px; margin: 0; }
-button.message-control { border-radius: 6px; padding: 6px 8px; min-height: 16px; border: 1px solid alpha($secondary, 0.3); background: alpha($secondary, 0.04); }
-button.message-control.online { border-color: alpha($green, 0.3); background: alpha($green, 0.08); }
-button.message-control.connecting { border-color: alpha($message_connecting, 0.3); background: alpha($message_connecting, 0.08); }
-button.message-control .online { color: $green; }
-button.message-control .connecting { color: $message_connecting; }
-button.message-control .offline { color: $secondary; }
 switch { background-color: $switch_off; border: 0; border-radius: 14px; box-shadow: none; }
 switch:checked { background-color: #245580; }
 switch:hover:not(:disabled), switch:focus-visible { outline: 2px solid $ring; outline-offset: 2px; }
@@ -407,17 +383,9 @@ button.session-filter-remove:hover { background-color: $hover; }
 .session-popover > contents { background-color: $card; }
 .animated-search > contents { transform-origin: 50% 0%; transform: scale(1); opacity: 1; transition: transform 200ms cubic-bezier(0.2, 0.8, 0.2, 1), opacity 200ms ease-out; }
 .animated-search.search-collapsed > contents { transform: scale(0.98, 0.08); opacity: 0; }
-.column-setting { min-height: 38px; padding: 0 8px; border: 1px solid $border; border-radius: 8px; background: $panel_alt; }
-.column-setting.column-dragging { opacity: 0.3; }
-.column-setting.column-drop-before { box-shadow: 0 -3px 0 $accent; }
-.column-setting.column-drop-after { box-shadow: 0 3px 0 $accent; }
 .cloud-select.flat > button { background: transparent; border-color: transparent; }
 .cloud-select.flat > button:hover:not(:disabled) { background-color: $hover; }
 .cloud-option { background: transparent; border: none; border-radius: 4px; box-shadow: none; padding: 2px 10px; min-height: 24px; font-size: 12px; }
-.local-session-group .row-title { font-size: 14px; font-weight: 600; }
-.group-count { background-color: $window; border: 1px solid $border; border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 500; color: $secondary; }
-list.sessions > row.session-group-holder { background: transparent; }
-list.sessions > row.session-group-holder:first-child .local-session-group { margin-top: 4px; }
 check, radio { background-image: none; background-color: $input; border: 1px solid $tertiary; color: $accent_text; box-shadow: none; }
 check { border-radius: 4px; }
 /* Checked marks take the brand blue with a white tick in both themes, like the Mac's session checkboxes. */
@@ -474,7 +442,7 @@ button.header-brand, button.header-brand:hover, button.header-brand:hover:not(:d
 .session-search-bar menubutton.search-icon > button { padding: 0; min-width: 20px; min-height: 26px; color: $secondary; }
 .session-search-bar button.search-query { padding: 0 4px; min-height: 26px; font-size: 13px; }
 .session-search-bar .search-shortcut { font-family: monospace; font-size: 11px; color: $secondary; border: 1px solid $border; border-radius: 4px; padding: 0 5px; }
-/* The header's icon controls (saved views, Table display): 32-point squares, borderless until hovered. */
+/* The header's icon controls (saved views): 32-point squares, borderless until hovered. */
 menubutton.header-icon > button { background: transparent; border: none; box-shadow: none; border-radius: 7px; padding: 0; min-width: 32px; min-height: 32px; }
 menubutton.header-icon > button:hover:not(:disabled), menubutton.header-icon > button:checked { background-color: $hover; }
 "#;
@@ -962,22 +930,9 @@ mod tests {
     }
 
     #[test]
-    fn selection_tints_rows_and_the_bar_is_a_quiet_card() {
+    fn checkboxes_take_the_brand_blue_without_a_click_ring() {
         for theme in [Theme::Light, Theme::Dark] {
             let css = css(theme);
-            let selected = rules_for(&css, "list.sessions > row.session-row:selected");
-            assert_eq!(selected.len(), 1);
-            // A translucent tint over the stripe, never a solid fill.
-            assert!(selected[0].contains("background-color: transparent;"));
-            assert!(selected[0].contains(", 0.14)"));
-            assert!(
-                !rules_for(&css, "list.sessions > row.session-row.striped:selected").is_empty()
-            );
-            let bar = rules_for(&css, ".selection-bar");
-            assert_eq!(bar.len(), 1);
-            assert!(bar[0].contains("border-radius: 8px;"));
-            assert!(bar[0].contains("border: 1px solid"));
-            assert!(!bar[0].contains("#e7eff7") && !bar[0].contains("#223e58"));
             let checked = rules_for(&css, "check:checked");
             assert!(checked[0].contains("background-color: #2d6a9c;"));
             let unfocused = rules_for(&css, "checkbutton:focus:not(:focus-visible) check");

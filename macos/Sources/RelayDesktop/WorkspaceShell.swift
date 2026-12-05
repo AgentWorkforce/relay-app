@@ -143,7 +143,6 @@ struct WorkspaceShell<Content: View>: View {
             HStack(spacing: 6) {
                 if model.page == .sessions && model.selectedLocalSession == nil {
                     SavedSessionViewControls()
-                    SessionColumnSettings(layout: $model.sessionColumns, grouping: $model.sessionGrouping, showHidden: $model.showHiddenSessions)
                 }
                 HeaderAccountButton(relay: relay, updater: updater)
             }

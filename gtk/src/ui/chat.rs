@@ -20,12 +20,10 @@ use std::cell::{Cell, RefCell};
 
 mod composer;
 mod controls;
-mod elsewhere;
 mod filters;
 mod images;
 mod inbox;
 mod list;
-pub(in crate::ui) use inbox::with_unread;
 mod send;
 mod sources;
 mod task_card;
@@ -72,9 +70,6 @@ pub struct ChatPage {
     pub sending: Cell<bool>,
     /// The last send dropped its files (see `send.rs`).
     pub unsent_files: Cell<bool>,
-    /// Your agents elsewhere as drawn at the head of the sessions list.
-    elsewhere_rows: RefCell<Vec<gtk::ListBoxRow>>,
-    elsewhere_drawn: RefCell<Vec<String>>,
     /// Your unread messages from agents (`inbox.rs`).
     pub inbox: RefCell<crate::models::ChatInbox>,
 }
@@ -209,8 +204,6 @@ impl ChatPage {
             drawn: RefCell::default(),
             sending: Cell::new(false),
             unsent_files: Cell::new(false),
-            elsewhere_rows: RefCell::default(),
-            elsewhere_drawn: RefCell::default(),
             inbox: RefCell::default(),
         }
     }

@@ -575,12 +575,12 @@ final class AppModel {
     @ObservationIgnored private var menuSummaryCache: (key: MenuSummaryKey, summary: MenuSummary)?
     /// The request log's reader: runs while a window or the panel shows.
     @ObservationIgnored private var requestLogTask: Task<Void, Never>?
-    /// The Sessions table's results: searched, sorted and grouped off the
-    /// main thread, while the table is on screen.
+    /// The Sessions chat list's results: searched, sorted and grouped off
+    /// the main thread, while the list is on screen.
     let sessionResults = SessionSearchProjection()
     @ObservationIgnored private var sessionResultsFeed: ModelReaction<SessionResultsInput>?
     @ObservationIgnored private var appliedSessionResultsInput: SessionResultsInput?
-    @ObservationIgnored private var sessionTableShown = false
+    @ObservationIgnored private var sessionListShown = false
     @ObservationIgnored private var hasBootstrapped = false
     @ObservationIgnored private var migratedSettings = false
     /// Bumped whenever the uploader's connection changes, so answers to
@@ -975,15 +975,15 @@ final class AppModel {
                             hidden: hiddenSessionIDs, showHidden: showHiddenSessions)
     }
 
-    /// The Sessions table came on screen or left it, its window included.
-    func sessionTableVisibilityChanged(_ shown: Bool) {
-        guard sessionTableShown != shown else { return }
-        sessionTableShown = shown
+    /// The Sessions chat list came on screen or left it, its window included.
+    func sessionListVisibilityChanged(_ shown: Bool) {
+        guard sessionListShown != shown else { return }
+        sessionListShown = shown
         feedSessionResults()
     }
 
     private func feedSessionResults() {
-        if sessionTableShown {
+        if sessionListShown {
             sessionResultsFeed?.start()
         } else {
             sessionResultsFeed?.stop()
@@ -1697,7 +1697,7 @@ final class AppModel {
             Task { await refreshSessionPreview() }
         }
         if (before == .signingIn || before == .waitingForBrowser) && (after == .preparingSessions || after == .attached) {
-            page = .chat
+            page = .home
             showMainWindow()
         }
         if after == .attached && before != .attached {

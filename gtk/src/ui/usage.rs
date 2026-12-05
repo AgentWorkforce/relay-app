@@ -149,7 +149,9 @@ impl Page {
     pub fn telemetry_surface(self) -> agent_relay_desktop_core::telemetry::TelemetrySurface {
         use agent_relay_desktop_core::telemetry::TelemetrySurface as Surface;
         match self {
+            Self::Home => Surface::Projects,
             Self::Sessions => Surface::Sessions,
+            Self::Machine => Surface::Agents,
             Self::Chat | Self::Messages => Surface::Messages,
             Self::Settings(pane) => match pane {
                 Pane::General => Surface::SettingsGeneral,

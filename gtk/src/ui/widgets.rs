@@ -618,6 +618,8 @@ pub struct RowExtras {
     pub count: Option<usize>,
     pub live: bool,
     pub badge: Option<&'static str>,
+    /// A word after the title, such as Default or This computer.
+    pub tag: Option<String>,
 }
 
 pub fn sidebar_row(title: &str, extras: RowExtras, on: impl Fn() + 'static) -> gtk::Button {
@@ -636,6 +638,9 @@ pub fn sidebar_row(title: &str, extras: RowExtras, on: impl Fn() + 'static) -> g
     let title_label = text(title, &["row-title"]).ellipsized();
     title_label.set_hexpand(true);
     content.append(&title_label);
+    if let Some(tag) = &extras.tag {
+        content.append(&text(tag, &["caption", "secondary"]));
+    }
     if let Some(badge) = extras.badge {
         let indicator = Dot::colored(6, Color::Accent).widget;
         indicator.set_tooltip_text(Some(&format!("{badge} available")));

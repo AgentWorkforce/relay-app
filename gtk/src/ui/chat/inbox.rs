@@ -162,18 +162,6 @@ impl App {
     }
 }
 
-/// `title` with the unread count beside it, when there is one.
-pub(in crate::ui) fn with_unread(title: &gtk::Label, unread: u64) -> gtk::Widget {
-    if unread == 0 {
-        return title.clone().upcast();
-    }
-    let line = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    title.set_hexpand(false);
-    line.append(title);
-    line.append(&unread_count(unread));
-    line.upcast()
-}
-
 /// An unread count, as on a Chat row.
 pub(super) fn unread_count(unread: u64) -> gtk::Label {
     let count = gtk::Label::new(Some(&unread.min(99).to_string()));

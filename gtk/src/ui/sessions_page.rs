@@ -1,159 +1,48 @@
-//! Local sessions: a grouped, searchable table with selection, bulk actions,
-//! and read-only upload status. Opening a row reads its local conversation.
+//! Sessions' state beside the agent chats (`super::agent_chats`): the
+//! header's search and saved view, the order and filters the chats are
+//! read in, the open session's sidebar, and the session upload actions
+//! that sidebar and Settings use.
 
 use super::app::App;
 use super::desktop::Confirmation;
-use super::rows::{menu, on_press, within_control, MenuItems};
 use super::session_controls::SessionControls;
-use super::session_links;
-use super::widgets::{
-    self, agent_badge, button, clear, grouped, hbox, icon, text, vbox, Callback, LabelStyle,
-};
+use super::widgets::{self, hbox, icon, text, vbox, LabelStyle};
 use crate::models::{
-    capture_is_active, exact_ms, local_session_week, merge_local_sessions,
-    relative_ms, session_key, source_name, upload_stages, LocalSessionQuery, LocalSessionRow,
-    LocalSessionSearchCache, LocalSessionSort, Presence, SessionActivityIndex, SessionColumn,
-    SessionColumnLayout, SessionUploadState, StageState, UploadSummary,
+    capture_is_active, merge_local_sessions, session_key, upload_stages, LocalSessionQuery, LocalSessionRow,
+    LocalSessionSearchCache, LocalSessionSort, SessionActivityIndex, SessionUploadState,
+    StageState, UploadSummary,
 };
-use agent_relay_desktop_core::contract::account::{SessionKeysParams, UploadSession};
+use agent_relay_desktop_core::contract::account::SessionKeysParams;
 use gtk::{glib, prelude::*};
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
 use std::time::Duration;
 
-mod column_resize;
-mod empty;
 mod glyphs;
-mod message_controls;
 mod paging;
 mod policy;
-mod query;
 mod titles;
 use glyphs::{stage_glyph, state_color};
 
-/// The page's parts that are redrawn in place.
+/// Sessions' parts that outlive a redraw.
 pub struct SessionsPage {
-    pub root: gtk::Box,
-    pub table: gtk::Box,
+    /// The open session's sidebar, shown in Chat's details.
     pub transcript: super::transcript::TranscriptPage,
-    collapsed: RefCell<BTreeSet<String>>,
-    pub progress: gtk::Box,
-    pub controls: gtk::Box,
     toolbar: RefCell<Option<SessionControls>>,
     search_results: RefCell<Option<glib::SourceId>>,
     search_data: RefCell<LocalSessionSearchCache>,
+    /// The search editor, in the header's search popover.
     pub search: gtk::SearchEntry,
     pub syncing_search: Cell<bool>,
-    pub search_error: gtk::Label,
+    /// A saved view's grouping, kept so saving a view stores it unchanged.
     pub(super) grouping: Cell<u32>,
+    /// The order the sessions are read in.
     pub(super) sort: Cell<LocalSessionSort>,
-    sort_headers: Vec<(SessionColumn, gtk::Button, gtk::Label)>,
-    column_frames: Vec<(SessionColumn, gtk::Overlay, gtk::Box)>,
-    resizing: RefCell<Option<(SessionColumn, i32, SessionColumnLayout)>>,
-    header: gtk::Box,
-    horizontal_content: gtk::Box,
-    column_controls: RefCell<Option<super::session_columns::SessionColumnControls>>,
-    pub selection_bar: gtk::Box,
-    selection_revealer: gtk::Revealer,
-    group_checks: RefCell<Vec<(gtk::CheckButton, Vec<String>)>>,
-    pub list: gtk::ListBox,
-    pub(super) scroller: gtk::ScrolledWindow,
-    /// The `SOURCE:ID` of each row of `list`, in order.
-    pub(in crate::ui) keys: RefCell<Vec<String>>,
-    /// What each row of `list` was drawn from.
-    pub(in crate::ui) drawn: RefCell<Vec<DrawnRow>>,
-    /// Each row's last active time, with the moment it reads from: kept
-    /// current on every redraw.
-    active: RefCell<Vec<(gtk::Label, Option<i64>)>>,
-    pub empty: gtk::Box,
-    pub error: gtk::Label,
+    /// "N sessions on this machine", in the status bar.
     pub count: gtk::Label,
-    next_page: gtk::Button,
-    first_page: gtk::Button,
-    /// Set while the list is rebuilt: its selection changing then is not
-    /// the person's.
-    pub(in crate::ui) drawing: Cell<bool>,
-}
-
-/// Hover previews the next click, while the resting arrow records current order.
-fn update_sort_indicator(
-    sort: LocalSessionSort,
-    column: crate::models::LocalSessionSortColumn,
-    button: &gtk::Button,
-    arrow: &gtk::Label,
-) {
-    let selected = sort.column == column;
-    let hovering = button.state_flags().contains(gtk::StateFlags::PRELIGHT);
-    let ascending = if hovering {
-        if selected {
-            !sort.ascending
-        } else {
-            column.starts_ascending()
-        }
-    } else {
-        sort.ascending
-    };
-    arrow.set_text(if selected || hovering {
-        if ascending {
-            "↑"
-        } else {
-            "↓"
-        }
-    } else {
-        ""
-    });
-}
-
-/// Overlays do not contribute their content's natural width. Long titles and
-/// controls therefore cannot force a resized column wider than its header.
-pub(in crate::ui) fn session_column_frame(child: &impl IsA<gtk::Widget>, width: i32) -> gtk::Overlay {
-    let frame = gtk::Overlay::new();
-    frame.set_child(Some(&gtk::DrawingArea::new()));
-    frame.set_size_request(width, -1);
-    frame.set_overflow(gtk::Overflow::Hidden);
-    frame.add_overlay(child);
-    frame
 }
 
 impl SessionsPage {
-    fn apply_column_widths(&self, layout: &SessionColumnLayout) {
-        let visible = layout.visible();
-        for (column, frame, _) in &self.column_frames {
-            frame.set_size_request(layout.width(*column), 36);
-            frame.set_hexpand(layout.expanding_column() == Some(*column));
-        }
-        self.horizontal_content.set_halign(gtk::Align::Fill);
-        self.horizontal_content.set_size_request(
-            100 + visible.iter().map(|c| layout.width(*c)).sum::<i32>()
-                + visible.len().saturating_sub(1) as i32 * 16,
-            -1,
-        );
-        let mut index = 0;
-        while let Some(row) = self.list.row_at_index(index) {
-            if let Some(content) = row.child() {
-                let mut child = content.first_child();
-                while let Some(cell) = child {
-                    let name = cell.widget_name();
-                    for column in &visible {
-                        if name.starts_with(&format!("session-cell {} ", column.id()))
-                            || (*column == SessionColumn::Session
-                                && name.starts_with("open-session "))
-                        {
-                            cell.set_size_request(layout.width(*column), -1);
-                            cell.set_hexpand(layout.expanding_column() == Some(*column));
-                        }
-                    }
-                    child = cell.next_sibling();
-                }
-            }
-            index += 1;
-        }
-    }
-    pub(super) fn invalidate_columns(&self) {
-        self.drawn.borrow_mut().clear();
-    }
-
     pub(super) fn open_search(&self) {
         if let Some(toolbar) = self.toolbar.borrow().as_ref() {
             toolbar.open_search();
@@ -178,194 +67,27 @@ impl SessionsPage {
     }
 
     pub fn build() -> SessionsPage {
-        let root = vbox(0, &[]);
-        let table = vbox(0, &[]);
         let transcript = super::transcript::TranscriptPage::build();
-        widgets::pad(&table, 0, Some(24), None);
-        let progress = vbox(12, &["progress-card"]);
-        progress.set_visible(false);
         let search = gtk::SearchEntry::new();
         search.set_placeholder_text(Some("Search sessions… title:Foo, is:active"));
         // This editor lives in the search popover. Its trigger fills the
-        // shared header beside Group by, as on macOS.
+        // shared header, as on macOS.
         search.set_hexpand(false);
         search.set_width_chars(36);
         search.set_max_width_chars(60);
         widgets::name(&search, "Search sessions");
-
-        let controls = hbox(8, &["session-controls"]);
-        controls.set_halign(gtk::Align::End);
-        let search_error = text("", &["caption", "warn"]).wrapped();
-        search_error.set_visible(false);
-        super::zoom::margins(&search_error, 0, 0, 10, 0);
-        table.append(&search_error);
-        let selection_bar = hbox(12, &["selection-bar"]);
-        selection_bar.set_visible(false);
-        widgets::pad(&selection_bar, 8, Some(0), None);
-        let selection_revealer = gtk::Revealer::new();
-        selection_revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
-        selection_revealer.set_transition_duration(180);
-        selection_revealer.set_child(Some(&selection_bar));
-        table.append(&selection_revealer);
-        let header = hbox(16, &[]);
-        widgets::pad(&header, 0, Some(12), None);
-        super::zoom::size(&header, -1, 36);
-        let mut sort_headers = Vec::new();
-        let mut column_frames = Vec::new();
-        for column in SessionColumn::ALL {
-            let button = gtk::Button::new();
-            crate::ui::widgets::action_cursor(&button);
-            button.add_css_class("flat");
-            button.add_css_class("session-sort-header");
-            button.set_widget_name(&format!("sort-session-{}", column.title()));
-            let content = hbox(4, &[]);
-            if matches!(column, SessionColumn::Relay | SessionColumn::Upload) {
-                let balance = gtk::DrawingArea::new();
-                super::zoom::size(&balance, 10, -1);
-                content.append(&balance);
-            }
-            content.append(&text(column.title(), &["table-header-title"]));
-            let arrow = text("", &["table-header-title"]);
-            super::zoom::size(&arrow, 10, -1);
-            content.append(&arrow);
-            button.set_hexpand(true);
-            content.set_halign(
-                if matches!(column, SessionColumn::Relay | SessionColumn::Upload) {
-                    gtk::Align::Center
-                } else {
-                    gtk::Align::Start
-                },
-            );
-            button.set_child(Some(&content));
-            let frame = session_column_frame(&button, column.width());
-            frame.set_widget_name(&format!("session-header {}", column.id()));
-            let resize = hbox(0, &["session-column-resize"]);
-            resize.set_widget_name(&format!("resize-column {}", column.id()));
-            super::zoom::size(&resize, 10, 20);
-            resize.set_halign(gtk::Align::End);
-            resize.set_focusable(true);
-            resize.set_cursor_from_name(Some("col-resize"));
-            resize.set_tooltip_text(Some("Drag to resize; double-click to reset"));
-            widgets::name(&resize, &format!("Resize {} column", column.title()));
-            frame.add_overlay(&resize);
-            header.append(&frame);
-            column_frames.push((column, frame, resize));
-            sort_headers.push((column, button, arrow));
-        }
-        let horizontal_content = vbox(0, &[]);
-        horizontal_content.append(&header);
-        horizontal_content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let list = gtk::ListBox::new();
-        list.set_selection_mode(gtk::SelectionMode::Multiple);
-        list.set_activate_on_single_click(false);
-        list.add_css_class("sessions");
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        scroller.set_min_content_height(120);
-        scroller.set_vexpand(true);
-        scroller.set_child(Some(&list));
-        horizontal_content.append(&scroller);
-        let horizontal = gtk::ScrolledWindow::new();
-        horizontal.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
-        horizontal.set_vexpand(true);
-        horizontal.set_child(Some(&horizontal_content));
-        table.append(&horizontal);
-        let (first_page, next_page) = paging::build(&table);
-        let empty = vbox(10, &[]);
-        empty.set_halign(gtk::Align::Center);
-        empty.set_visible(false);
-        widgets::pad(&empty, 50, Some(0), None);
-        list.set_placeholder(Some(&empty));
-        let error = text("", &["warn", "caption"]);
-        error.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        error.set_max_width_chars(60);
-        error.set_visible(false);
         let count = text("", &["caption"]);
-        count.set_tooltip_text(Some(
-            "Search covers local history. Next page continues the search with a bounded page.",
-        ));
-
-        root.append(&table);
         SessionsPage {
-            root,
-            table,
             transcript,
-            collapsed: RefCell::default(),
-            progress,
-            controls,
             toolbar: RefCell::default(),
             search_results: RefCell::default(),
             search_data: RefCell::default(),
             search,
             syncing_search: Cell::new(false),
-            search_error,
             grouping: Cell::new(0),
             sort: Cell::new(LocalSessionSort::default()),
-            sort_headers,
-            column_frames,
-            resizing: RefCell::default(),
-            header,
-            horizontal_content,
-            column_controls: RefCell::default(),
-            selection_bar,
-            selection_revealer,
-            group_checks: RefCell::default(),
-            list,
-            scroller,
-            keys: RefCell::default(),
-            drawn: RefCell::default(),
-            active: RefCell::default(),
-            empty,
-            error,
             count,
-            next_page,
-            first_page,
-            drawing: Cell::new(false),
         }
-    }
-
-    /// The rows shown, by `SOURCE:ID`.
-    pub fn row_keys(&self) -> Vec<String> {
-        self.keys
-            .borrow()
-            .iter()
-            .filter(|key| !key.is_empty())
-            .cloned()
-            .collect()
-    }
-
-    /// The row showing `key`.
-    pub fn row(&self, key: &str) -> Option<gtk::ListBoxRow> {
-        let index = self.keys.borrow().iter().position(|shown| shown == key)?;
-        self.list.row_at_index(index as i32)
-    }
-}
-
-/// What one row of the list is drawn from.
-#[derive(Clone, PartialEq)]
-pub(in crate::ui) struct DrawnRow {
-    activity: &'static str,
-    pub(in crate::ui) session: LocalSessionRow,
-    state: Option<SessionUploadState>,
-    presence: Option<Presence>,
-    relay_error: Option<String>,
-    can_relay: bool,
-    /// Why an off switch can't turn on: the session is not seen running.
-    not_running: Option<&'static str>,
-    hidden: bool,
-    requesting: bool,
-    stopping: bool,
-    read_only: bool,
-    unread: u64,
-    /// The theme's text color: the marks and glyphs are drawn in the theme.
-    theme: &'static str,
-}
-
-fn sessions_noun(count: usize) -> String {
-    if count == 1 {
-        "session".into()
-    } else {
-        format!("{count} sessions")
     }
 }
 
@@ -444,37 +166,6 @@ impl App {
             glib::Propagation::Stop
         });
         shortcut_root.add_controller(shortcut);
-        self.bind_column_resizing(page);
-        for (column, button, arrow) in &page.sort_headers {
-            let Some(column) = column.sort_column() else {
-                continue;
-            };
-            let weak = self.downgrade();
-            let indicator = arrow.clone();
-            button.connect_state_flags_changed(move |button, _| {
-                if let Some(shell) = weak.upgrade().and_then(|app| app.shell()) {
-                    update_sort_indicator(
-                        shell.pages.sessions.sort.get(),
-                        column,
-                        button,
-                        &indicator,
-                    );
-                }
-            });
-            let weak = self.downgrade();
-            button.connect_clicked(move |_| {
-                if let Some(app) = weak.upgrade() {
-                    if let Some(shell) = app.shell() {
-                        let mut sort = shell.pages.sessions.sort.get();
-                        sort.select(column);
-                        shell.pages.sessions.sort.set(sort);
-                    }
-                    app.session_query_changed();
-                    app.refresh_uploader(true);
-                    app.render_sessions();
-                }
-            });
-        }
         let weak = self.downgrade();
         page.search.connect_changed(move |entry| {
             if let Some(app) = weak.upgrade() {
@@ -486,120 +177,21 @@ impl App {
                 }
             }
         });
-        let weak = self.downgrade();
-        page.list.connect_selected_rows_changed(move |_| {
-            if let Some(app) = weak.upgrade() {
-                app.session_selection_changed();
-            }
-        });
-        let weak = self.downgrade();
-        page.list.connect_row_activated(move |_, row| {
-            if let Some(app) = weak.upgrade() {
-                app.session_activated(row.index());
-            }
-        });
-        self.connect_query_paging(page);
-
-        message_controls::connect(&page.list);
-        self.connect_session_pagination(&page.scroller.vadjustment());
     }
 
-    pub fn render_sessions(&self) {
-        self.render_session_extras();
+    /// The local sessions the search, the hidden sessions and the order
+    /// leave, as the agent chats list them: this computer's sessions merged
+    /// with what Cloud knows of them, or the core's query page.
+    pub fn session_rows(&self) -> Vec<LocalSessionRow> {
         let Some(shell) = self.shell() else {
-            return;
+            return Vec::new();
         };
         let page = &shell.pages.sessions;
-        page.update_query_paging(self);
-        self.render_session_controls(page);
-        let layout = self.live_session_columns();
-        let visible = layout.visible();
-        if page
-            .header
-            .first_child()
-            .is_none_or(|child| child.widget_name() != "session-selection-header")
-        {
-            let leading = hbox(16, &[]);
-            leading.set_widget_name("session-selection-header");
-            super::zoom::size(&leading, 60, -1);
-            let weak = self.downgrade();
-            let select = button("✓", &["flat"], move || {
-                if let Some(app) = weak.upgrade() {
-                    if let Some(shell) = app.shell() {
-                        let page = &shell.pages.sessions;
-                        if page.list.selected_rows().len() == page.row_keys().len() {
-                            app.clear_session_selection();
-                        } else {
-                            page.list.select_all();
-                        }
-                    }
-                }
-            });
-            widgets::name(&select, "Select all visible sessions");
-            // The Mac's 16-point checkbox mark, filled when every shown row
-            // is selected; a click does not leave a focus ring on it.
-            select.add_css_class("select-all-check");
-            select.set_focus_on_click(false);
-            select.set_valign(gtk::Align::Center);
-            select.set_halign(gtk::Align::Center);
-            leading.append(&select);
-            page.header.prepend(&leading);
-        }
-        let mut previous: Option<gtk::Widget> = page.header.first_child();
-        for column in &layout.order {
-            let (_, frame, _) = page
-                .column_frames
-                .iter()
-                .find(|(id, ..)| id == column)
-                .unwrap();
-            frame.set_visible(visible.contains(column));
-            page.header.reorder_child_after(frame, previous.as_ref());
-            previous = Some(frame.clone().upcast());
-        }
-        page.apply_column_widths(&layout);
-        let sort = page.sort.get();
-        for (column, button, arrow) in &page.sort_headers {
-            let Some(column) = column.sort_column() else {
-                continue;
-            };
-            let selected = sort.column == column;
-            update_sort_indicator(sort, column, button, arrow);
-            let next = if selected {
-                !sort.ascending
-            } else {
-                column.starts_ascending()
-            };
-            paging::configure_sort(
-                button,
-                column,
-                next,
-                self.bridge().offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME),
-            );
-            widgets::name(
-                button,
-                &format!(
-                    "Sort by {}, {}",
-                    column.title(),
-                    if selected {
-                        if sort.ascending {
-                            "Ascending"
-                        } else {
-                            "Descending"
-                        }
-                    } else {
-                        "Not sorted"
-                    }
-                ),
-            );
-        }
         let hidden_sessions = self.hidden_sessions();
         let show_hidden = self.show_hidden_sessions();
-        let activity = self.with_state(|state| {
-            SessionActivityIndex::new(&state.archived_agents, &state.roster)
-                .with_archive_snapshot(state.session_query.archived_keys.as_ref())
-        });
-        self.reconcile_native_session_titles();
-        let rows = self.with_state(|state| {
+        self.with_state(|state| {
+            let activity = SessionActivityIndex::new(&state.archived_agents, &state.roster)
+                .with_archive_snapshot(state.session_query.archived_keys.as_ref());
             let query = LocalSessionQuery::new(&state.session_search);
             let data = page.search_data.borrow_mut().get(
                 &state.sessions,
@@ -636,256 +228,27 @@ impl App {
                 },
             );
             rows
-        });
-        let (selection, read_only, requesting, stopping, status) = self.with_state(|state| {
-            (
-                state.session_selection.clone(),
-                state.sessions_read_only(),
-                state.requesting.clone(),
-                state.stopping.clone(),
-                state.status.clone(),
-            )
-        });
-        let drawn: Vec<DrawnRow> = rows
-            .iter()
-            .map(|session| {
-                let key = session.key();
-                let (presence, relay_error, can_relay, not_running) = self.with_state(|state| {
-                    let presence = session.relay.as_ref().map(|s| state.presence_of(s));
-                    let error = session
-                        .relay
-                        .as_ref()
-                        .and_then(|s| state.relay_error_of(s))
-                        .or_else(|| state.upload_errors.get(&key).cloned());
-                    let can = session
-                        .relay
-                        .as_ref()
-                        .is_some_and(|s| state.can_toggle(s, state.presence_of(s)));
-                    (presence, error, can, state.relay_not_running(session.relay.as_ref()))
-                });
-                DrawnRow {
-                    unread: self.chat_unread(&crate::models::chat_row_names(session)),
-                    activity: activity.activity(session),
-                    state: session
-                        .upload
-                        .as_ref()
-                        .map(|s| SessionUploadState::of(s, status.as_ref())),
-                    presence,
-                    relay_error,
-                    can_relay: can_relay && !hidden_sessions.contains(&key),
-                    not_running: not_running.filter(|_| !hidden_sessions.contains(&key)),
-                    hidden: hidden_sessions.contains(&key),
-                    requesting: requesting.contains(&key),
-                    stopping: stopping.contains(&key),
-                    read_only,
-                    theme: widgets::color("text"),
-                    session: session.clone(),
-                }
-            })
-            .collect();
-        // The list is rebuilt only when a row changed: a status poll leaves
-        // its scroll position, focus and an open menu alone.
-        if *page.drawn.borrow() != drawn {
-            let adjustment = page.scroller.vadjustment();
-            let position = adjustment.value();
-            page.drawing.set(true);
-            while let Some(row) = page.list.row_at_index(0) {
-                page.list.remove(&row);
-            }
-            let mut groups: Vec<(String, Vec<&DrawnRow>)> = Vec::new();
-            for row in &drawn {
-                let label = match page.grouping.get() {
-                    1 => source_name(row.session.source()),
-                    2 => {
-                        let project = row.session.project();
-                        if project.is_empty() {
-                            "No project".into()
-                        } else {
-                            project
-                        }
-                    }
-                    3 => row
-                        .state
-                        .map(|s| s.title())
-                        .unwrap_or(SessionUploadState::Discovering.title())
-                        .into(),
-                    4 => local_session_week(row.session.updated()),
-                    _ => String::new(),
-                };
-                if let Some(group) = groups.iter_mut().find(|(key, _)| *key == label) {
-                    group.1.push(row);
-                } else {
-                    groups.push((label, vec![row]));
-                }
-            }
-            page.group_checks.borrow_mut().clear();
-            let mut keys = Vec::new();
-            let mut active = Vec::new();
-            for (label, rows) in groups {
-                if page.grouping.get() != 0 {
-                    let group_key = format!("{}:{label}", page.grouping.get());
-                    let collapsed = page.collapsed.borrow().contains(&group_key);
-                    let header = hbox(10, &[]);
-                    header.append(&icon(
-                        if collapsed {
-                            "pan-end-symbolic"
-                        } else {
-                            "pan-down-symbolic"
-                        },
-                        12,
-                    ));
-                    if page.grouping.get() == 1 {
-                        header.append(&agent_badge(&rows[0].session.icon_source(), 24));
-                    } else {
-                        header.append(&icon(
-                            if page.grouping.get() == 4 {
-                                "x-office-calendar-symbolic"
-                            } else if page.grouping.get() == 2 {
-                                "folder-symbolic"
-                            } else {
-                                "view-list-symbolic"
-                            },
-                            24,
-                        ));
-                    }
-                    header.append(&text(&label, &["row-title"]));
-                    header.append(&widgets::spacer());
-                    header.append(&text(
-                        &format!(
-                            "{} {}",
-                            rows.len(),
-                            if rows.len() == 1 {
-                                "session"
-                            } else {
-                                "sessions"
-                            }
-                        ),
-                        &["group-count"],
-                    ));
-                    let holder = gtk::ListBoxRow::new();
-                    holder.add_css_class("session-group-holder");
-                    holder.set_selectable(false);
-                    holder.set_activatable(false);
-                    let weak = self.downgrade();
-                    let toggle = button("", &["flat", "session-group-collapse"], move || {
-                        if let Some(app) = weak.upgrade() {
-                            if let Some(shell) = app.shell() {
-                                let page = &shell.pages.sessions;
-                                let mut groups = page.collapsed.borrow_mut();
-                                if !groups.remove(&group_key) {
-                                    groups.insert(group_key.clone());
-                                }
-                                page.drawn.borrow_mut().clear();
-                            }
-                            app.render_sessions();
-                        }
-                    });
-                    toggle.set_child(Some(&header));
-                    toggle.set_widget_name(&format!("session-group {label}"));
-                    toggle.set_tooltip_text(Some(&format!(
-                        "{} {label}",
-                        if collapsed { "Expand" } else { "Collapse" }
-                    )));
-                    widgets::name(
-                        &toggle,
-                        &format!(
-                            "{label}, {} sessions, {}",
-                            rows.len(),
-                            if collapsed { "collapsed" } else { "expanded" }
-                        ),
-                    );
-                    toggle.set_hexpand(true);
-                    let group_keys: Vec<String> =
-                        rows.iter().map(|row| row.session.key()).collect();
-                    let check = gtk::CheckButton::new();
-                    check.set_widget_name(&format!("select-session-group {label}"));
-                    widgets::name(&check, &format!("Select sessions in {label}"));
-                    check.set_active(group_keys.iter().all(|key| selection.contains(key)));
-                    check.set_valign(gtk::Align::Center);
-                    widgets::action_cursor(&check);
-                    let selected_keys = group_keys.clone();
-                    let weak = self.downgrade();
-                    check.connect_toggled(move |check| {
-                        let Some(app) = weak.upgrade() else {
-                            return;
-                        };
-                        let Some(shell) = app.shell() else {
-                            return;
-                        };
-                        let page = &shell.pages.sessions;
-                        if page.drawing.get() {
-                            return;
-                        }
-                        let on = check.is_active();
-                        app.update_state(|state| {
-                            for key in &selected_keys {
-                                if on {
-                                    state.session_selection.insert(key.clone());
-                                } else {
-                                    state.session_selection.remove(key);
-                                }
-                            }
-                        });
-                        page.drawing.set(true);
-                        for (index, key) in page.keys.borrow().iter().enumerate() {
-                            if selected_keys.contains(key) {
-                                if let Some(row) = page.list.row_at_index(index as i32) {
-                                    if on {
-                                        page.list.select_row(Some(&row));
-                                    } else {
-                                        page.list.unselect_row(&row);
-                                    }
-                                }
-                            }
-                        }
-                        page.drawing.set(false);
-                        app.render_selection_bar();
-                    });
-                    page.group_checks
-                        .borrow_mut()
-                        .push((check.clone(), group_keys));
-                    let group_header = hbox(10, &["local-session-group"]);
-                    group_header.append(&check);
-                    group_header.append(&toggle);
-                    holder.set_child(Some(&group_header));
-                    page.list.append(&holder);
-                    keys.push(String::new());
-                    if collapsed {
-                        continue;
-                    }
-                }
-                for (index, row) in rows.into_iter().enumerate() {
-                    let key = row.session.key();
-                    let (widget, times) = self.session_list_row(row);
-                    active.extend(times);
-                    if index % 2 == 0 {
-                        widget.add_css_class("striped");
-                    }
-                    page.list.append(&widget);
-                    if selection.contains(&key) {
-                        page.list.select_row(Some(&widget));
-                    }
-                    keys.push(key);
-                }
-            }
-            *page.keys.borrow_mut() = keys;
-            *page.active.borrow_mut() = active;
-            *page.drawn.borrow_mut() = drawn;
-            page.drawing.set(false);
-            glib::idle_add_local_once(move || adjustment.set_value(position));
-        }
-        self.refresh_session_title_cells();
-        let now = super::now_ms();
-        for (label, moment) in page.active.borrow().iter() {
-            let age = relative_ms(*moment, now);
-            label.set_text(&age);
-            label.set_tooltip_text(Some(&exact_ms(*moment)));
-        }
+        })
+    }
 
-        self.render_session_summary(page, rows.len());
-        self.render_selection_bar();
-        // Re-check after layout, including when filtering leaves too few rows
-        // to scroll or a background refresh was in flight at the end of the list.
+    /// Redraws what shows the sessions: the open session's sidebar, the
+    /// header's search, the status bar's count and the agent chats.
+    pub fn render_sessions(&self) {
+        self.render_transcript_controls();
+        let Some(shell) = self.shell() else {
+            return;
+        };
+        let page = &shell.pages.sessions;
+        self.render_session_controls(page);
+        self.reconcile_native_session_titles();
+        self.refresh_session_title_cells();
+        page.count
+            .set_text(&self.with_state(|state| state.local_session_count_text()));
+        if self.page() == super::state::Page::Sessions {
+            self.render_agent_chats();
+        }
+        // Re-check after layout, including when the search leaves too few
+        // chats to scroll or a refresh was in flight at the end of the list.
         let weak = self.downgrade();
         glib::idle_add_local_once(move || {
             if let Some(app) = weak.upgrade() {
@@ -900,14 +263,6 @@ impl App {
                 toolbar.update_saved_view(self);
             }
         }
-    }
-
-    pub fn set_session_grouping(&self, index: u32) {
-        if let Some(shell) = self.shell() {
-            shell.pages.sessions.grouping.set(index);
-            shell.pages.sessions.drawn.borrow_mut().clear();
-        }
-        self.render_sessions();
     }
 
     pub(super) fn set_session_query_filter(&self, field: &str, value: &str) {
@@ -938,688 +293,29 @@ impl App {
             page.syncing_search.set(false);
         }
         let query = LocalSessionQuery::new(&search);
-        let error = query.error();
-        page.search_error
-            .set_text(error.as_deref().unwrap_or_default());
-        page.search_error.set_visible(error.is_some());
         if page.toolbar.borrow().is_none() {
             let toolbar = SessionControls::build(self, &page.search);
             if let Some(shell) = self.shell() {
                 shell.header_search.append(&toolbar.root);
-                shell.header_grouping.append(&page.controls);
             }
-            let columns =
-                super::session_columns::SessionColumnControls::build(self, &toolbar.display);
-            page.controls.append(&columns.button);
-            *page.column_controls.borrow_mut() = Some(columns);
             *page.toolbar.borrow_mut() = Some(toolbar);
         }
-        if let Some(columns) = page.column_controls.borrow().as_ref() {
-            columns.update(&self.session_columns(), self.show_hidden_sessions());
-        }
+        let core_query = self
+            .bridge()
+            .offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME);
         if let Some(toolbar) = page.toolbar.borrow().as_ref() {
             toolbar.update(
                 self,
                 &query,
-                facets.as_ref().map(|f| f.harnesses.as_slice()).unwrap_or(
-                    if self.bridge().offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME) {
-                        &[]
-                    } else {
-                        &data.sources
-                    },
-                ),
-                facets.as_ref().map(|f| f.projects.as_slice()).unwrap_or(
-                    if self.bridge().offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME) {
-                        &[]
-                    } else {
-                        &data.projects
-                    },
-                ),
-                page.grouping.get(),
+                facets
+                    .as_ref()
+                    .map(|f| f.harnesses.as_slice())
+                    .unwrap_or(if core_query { &[] } else { &data.sources }),
+                facets
+                    .as_ref()
+                    .map(|f| f.projects.as_slice())
+                    .unwrap_or(if core_query { &[] } else { &data.projects }),
             );
-        }
-    }
-
-    fn session_list_row(
-        &self,
-        drawn: &DrawnRow,
-    ) -> (gtk::ListBoxRow, Vec<(gtk::Label, Option<i64>)>) {
-        let session = &drawn.session;
-        let key = session.key();
-        let title = session.title();
-        let directory = session
-            .upload
-            .as_ref()
-            .and_then(|s| s.cwd.clone())
-            .or_else(|| session.relay.as_ref().and_then(|s| s.directory.clone()))
-            .unwrap_or_default();
-        let content = hbox(16, &[]);
-        widgets::pad(&content, 0, Some(12), None);
-        super::zoom::size(&content, -1, 64);
-        let details = hbox(16, &[]);
-        details.set_hexpand(true);
-        let words = vbox(3, &[]);
-        words.set_hexpand(true);
-        let title_label = text(&title, &["row-title"]).ellipsized();
-        words.append(&super::chat::with_unread(&title_label, drawn.unread));
-        let metadata = session.execution_details();
-        let subtitle = text(&metadata, &["caption", "secondary"]).ellipsized();
-        subtitle.set_tooltip_text(Some(&metadata));
-        words.append(&super::agent_names::subtitle(session, &key, subtitle));
-        if let Some(error) = &drawn.relay_error {
-            words.append(&text(error, &["warn", "caption"]).ellipsized());
-        }
-        details.append(&words);
-        let project = session.project();
-        let project = text(
-            if project.is_empty() { "—" } else { &project },
-            &["caption"],
-        )
-        .ellipsized();
-
-        let active = text(
-            &relative_ms(session.updated(), super::now_ms()),
-            &["caption"],
-        );
-
-        let created = text(
-            &relative_ms(session.created_at(), super::now_ms()),
-            &["caption"],
-        );
-        let weak = self.downgrade();
-        let selected = session.clone();
-        let open = button("", &["session-open"], move || {
-            if let Some(app) = weak.upgrade() {
-                app.open_session_conversation(&selected);
-            }
-        });
-        open.set_child(Some(&details));
-        open.set_hexpand(true);
-        open.set_tooltip_text(Some("Open session"));
-        let upload_status = policy::row_upload_status(drawn);
-        widgets::name(
-            &open,
-            &format!("Open session: {title}, upload status: {upload_status}"),
-        );
-        open.set_widget_name(&format!("open-session {key}"));
-
-        let presence = drawn.presence.unwrap_or(Presence::Off);
-        let weak = self.downgrade();
-        let local = session.relay.clone();
-        let relay = button("", &["flat", "message-control"], move || {
-            if let (Some(app), Some(local)) = (weak.upgrade(), &local) {
-                app.press_relay(local);
-            }
-        });
-        // GtkListBox selects a row when a child takes focus. A mouse click
-        // on the message action must not enter bulk-selection mode.
-        relay.set_focus_on_click(false);
-        relay.set_valign(gtk::Align::Center);
-        relay.set_halign(gtk::Align::Center);
-        relay.set_sensitive(drawn.can_relay || drawn.not_running.is_some());
-        message_controls::set_cursor(&relay, presence);
-        relay.set_widget_name(&format!("receive-messages {key}"));
-        relay.add_css_class(presence.message_class());
-        let status = hbox(6, &[]);
-        status.append(&widgets::glyph(
-            presence.message_symbol(),
-            14,
-            presence.message_class(),
-        ));
-        status.append(&text(presence.message_status(), &["caption"]));
-        relay.set_child(Some(&status));
-        widgets::name(
-            &relay,
-            &format!("Receive messages: {title}, {}", presence.message_status()),
-        );
-        let help = super::state::view::message_switch_help(
-            drawn.can_relay,
-            drawn.not_running,
-            presence,
-            session.relay.as_ref(),
-        );
-        relay.set_tooltip_text(Some(help));
-        let relay_holder = gtk::CenterBox::new();
-        relay_holder.add_css_class("session-message-column");
-        relay_holder.set_center_widget(Some(&relay));
-        let holder = gtk::CenterBox::new();
-        let upload_control = vbox(2, &[]);
-        upload_control.set_halign(gtk::Align::Center);
-        upload_control.set_valign(gtk::Align::Center);
-        upload_control.append(&status_cell(
-            drawn.state.unwrap_or(SessionUploadState::Discovering),
-            drawn.requesting,
-            drawn.stopping,
-        ));
-        upload_control.append(&text(&upload_status, &["caption"]));
-        holder.set_center_widget(Some(&upload_control));
-        let checkbox = gtk::CheckButton::new();
-        widgets::action_cursor(&checkbox);
-        checkbox.set_focus_on_click(false);
-        checkbox.set_widget_name(&format!("select-session {key}"));
-        super::zoom::size(&checkbox, 20, -1);
-        checkbox.set_active(self.with_state(|state| state.session_selection.contains(&key)));
-        widgets::name(&checkbox, &format!("Select {title}"));
-        content.append(&checkbox);
-        content.append(&super::session_avatar::row_badge(session, 24));
-        let layout = self.live_session_columns();
-        for column in layout.visible() {
-            let widget: gtk::Widget = match column {
-                SessionColumn::Session => open.clone().upcast(),
-                SessionColumn::Relay => relay_holder.clone().upcast(),
-                SessionColumn::Upload => holder.clone().upcast(),
-                _ => {
-                    let label = match column {
-                        SessionColumn::Project => project.clone(),
-                        SessionColumn::Updated => active.clone(),
-                        SessionColumn::Harness => {
-                            text(&source_name(session.source()), &["caption"])
-                        }
-                        SessionColumn::Directory => text(
-                            if directory.is_empty() {
-                                "—"
-                            } else {
-                                &directory
-                            },
-                            &["caption"],
-                        )
-                        .ellipsized(),
-                        SessionColumn::SessionID => text(
-                            &session
-                                .upload
-                                .as_ref()
-                                .map(|s| s.session_id.clone())
-                                .unwrap_or_else(|| {
-                                    session.relay.as_ref().unwrap().target.id.clone()
-                                }),
-                            &["caption", "mono"],
-                        )
-                        .ellipsized(),
-                        SessionColumn::Status => text(drawn.activity, &["caption"]),
-                        SessionColumn::Model => {
-                            text(&session.model_name(), &["caption"]).ellipsized()
-                        }
-                        SessionColumn::Reasoning => {
-                            text(session.reasoning(), &["caption"]).ellipsized()
-                        }
-                        SessionColumn::Created => created.clone(),
-                        _ => unreachable!(),
-                    };
-                    label.set_tooltip_text(Some(&match column {
-                        SessionColumn::Updated => exact_ms(session.updated()),
-                        SessionColumn::Created => exact_ms(session.created_at()),
-                        _ => label.text().to_string(),
-                    }));
-                    let weak = self.downgrade();
-                    let selected = session.clone();
-                    let cell = button("", &["session-open"], move || {
-                        if let Some(app) = weak.upgrade() {
-                            app.open_session_conversation(&selected);
-                        }
-                    });
-                    widgets::name(&cell, &format!("Open session: {title}"));
-                    if column == SessionColumn::Harness {
-                        let identity = hbox(8, &[]);
-                        identity.append(&agent_badge(&session.icon_source(), 20));
-                        identity.append(&label);
-                        cell.set_child(Some(&identity));
-                    } else {
-                        cell.set_child(Some(&label));
-                    }
-                    cell.upcast()
-                }
-            };
-            widget.set_widget_name(&format!("session-cell {} {key}", column.id()));
-            // Keep existing control names used by automation and accessibility.
-            if column == SessionColumn::Session {
-                widget.set_widget_name(&format!("open-session {key}"));
-            }
-            widget.set_hexpand(true);
-            let frame = session_column_frame(&widget, layout.width(column));
-            frame.set_widget_name(&widget.widget_name());
-            frame.set_hexpand(layout.expanding_column() == Some(column));
-            content.append(&frame);
-        }
-        let row = gtk::ListBoxRow::new();
-        crate::ui::widgets::action_cursor(&row);
-        row.add_css_class("session-row");
-        if drawn.hidden {
-            row.add_css_class("session-hidden");
-        }
-        row.set_child(Some(&content));
-        let weak_row = row.downgrade();
-        checkbox.connect_toggled(move |check| {
-            if let Some(row) = weak_row.upgrade() {
-                if let Some(list) = row.parent().and_downcast::<gtk::ListBox>() {
-                    if check.is_active() {
-                        list.select_row(Some(&row));
-                    } else {
-                        list.unselect_row(&row);
-                    }
-                }
-            }
-        });
-        let weak_check = checkbox.downgrade();
-        row.connect_state_flags_changed(move |row, _| {
-            if let Some(check) = weak_check.upgrade() {
-                check.set_active(row.is_selected());
-            }
-        });
-        // Claim only the row's non-control surface before GtkListBox can treat
-        // a click in a cell gap as a selection change. Controls keep their events.
-        let click = gtk::GestureClick::new();
-        click.set_name(Some("session-row-open"));
-        click.set_button(1);
-        click.set_propagation_phase(gtk::PropagationPhase::Capture);
-        let pending = std::rc::Rc::new(Cell::new(None));
-        let hit_row = row.downgrade();
-        let hit_check = checkbox.downgrade();
-        let pressed_action = pending.clone();
-        click.connect_pressed(move |gesture, presses, x, y| {
-            pressed_action.set(None);
-            if presses != 1 {
-                return;
-            }
-            if let (Some(row), Some(check)) = (hit_row.upgrade(), hit_check.upgrade()) {
-                if within_control(
-                    row.pick(x, y, gtk::PickFlags::INSENSITIVE),
-                    row.upcast_ref(),
-                ) {
-                    return;
-                }
-                let selection_lane = check
-                    .compute_bounds(&row)
-                    .is_some_and(|bounds| x <= f64::from(bounds.x() + bounds.width()) + 8.0);
-                pressed_action.set(Some(selection_lane));
-                gesture.set_state(gtk::EventSequenceState::Claimed);
-            }
-        });
-        let weak = self.downgrade();
-        let click_check = checkbox.downgrade();
-        let clicked_session = session.clone();
-        let released_action = pending.clone();
-        click.connect_released(move |_, presses, _, _| {
-            if presses != 1 {
-                return;
-            }
-            match released_action.take() {
-                Some(true) => {
-                    if let Some(check) = click_check.upgrade() {
-                        check.set_active(!check.is_active());
-                    }
-                }
-                Some(false) => {
-                    if let Some(app) = weak.upgrade() {
-                        app.open_session_conversation(&clicked_session);
-                    }
-                }
-                None => {}
-            }
-        });
-        click.connect_stopped(move |_| pending.set(None));
-        row.add_controller(click);
-        let weak = self.downgrade();
-        let pressed = row.downgrade();
-        on_press(&row, move |button, x, y| {
-            if let (3, Some(app), Some(row)) = (button, weak.upgrade(), pressed.upgrade()) {
-                app.session_menu(&row, x, y);
-            }
-        });
-        (
-            row,
-            vec![(active, session.updated()), (created, session.created_at())],
-        )
-    }
-
-    fn session_selection_changed(&self) {
-        let Some(shell) = self.shell() else {
-            return;
-        };
-        let page = &shell.pages.sessions;
-        if page.drawing.get() {
-            return;
-        }
-        let keys = page.keys.borrow().clone();
-        let selected: BTreeSet<String> = page
-            .list
-            .selected_rows()
-            .iter()
-            .filter_map(|row| keys.get(row.index() as usize).cloned())
-            .collect();
-        // Rows a filter hides stay selected.
-        self.update_state(|state| {
-            state.session_selection.retain(|key| !keys.contains(key));
-            state.session_selection.extend(selected);
-        });
-        self.render_selection_bar();
-    }
-
-    /// The selected sessions, those a filter hides included.
-    fn selected_sessions(&self) -> Vec<UploadSession> {
-        self.with_state(|state| {
-            state
-                .sessions
-                .iter()
-                .filter(|session| state.session_selection.contains(&session_key(session)))
-                .cloned()
-                .collect()
-        })
-    }
-
-    pub fn clear_session_selection(&self) {
-        self.update_state(|state| state.session_selection.clear());
-        if let Some(shell) = self.shell() {
-            let page = &shell.pages.sessions;
-            page.drawing.set(true);
-            page.list.unselect_all();
-            page.drawing.set(false);
-        }
-        self.render_selection_bar();
-    }
-
-    fn render_selection_bar(&self) {
-        let Some(shell) = self.shell() else {
-            return;
-        };
-        let page = &shell.pages.sessions;
-        page.drawing.set(true);
-        for (check, keys) in page.group_checks.borrow().iter() {
-            check.set_active(
-                self.with_state(|state| {
-                    keys.iter().all(|key| state.session_selection.contains(key))
-                }),
-            );
-        }
-        page.drawing.set(false);
-        if let Some(select) = page
-            .header
-            .first_child()
-            .filter(|leading| leading.widget_name() == "session-selection-header")
-            .and_then(|leading| leading.first_child())
-        {
-            // Group headings have an empty key and cannot be selected.
-            let shown = page
-                .keys
-                .borrow()
-                .iter()
-                .filter(|key| !key.is_empty())
-                .count();
-            if shown > 0 && page.list.selected_rows().len() == shown {
-                select.add_css_class("checked");
-            } else {
-                select.remove_css_class("checked");
-            }
-        }
-        let bar = &page.selection_bar;
-        clear(bar);
-        let rows = self.selected_sessions();
-        let (requesting, read_only, preparing, busy) = self.with_state(|state| {
-            (
-                state.requesting.len(),
-                state.sessions_read_only(),
-                state.account().phase.as_deref() == Some("preparing_local_sessions"),
-                state.busy,
-            )
-        });
-        let message_sessions = self.with_state(|state| {
-            state
-                .local_sessions
-                .iter()
-                .filter(|session| {
-                    let key = session.upload_key().unwrap_or_else(|| session.target.key());
-                    state.session_selection.contains(&key)
-                        && !self.session_hidden(&key)
-                        && state.can_toggle(session, state.presence_of(session))
-                })
-                .cloned()
-                .collect::<Vec<_>>()
-        });
-        let selected_count = self.with_state(|state| state.session_selection.len());
-        if selected_count == 0 && requesting == 0 {
-            page.selection_revealer.set_reveal_child(false);
-            return;
-        }
-        let selected_keys =
-            self.with_state(|state| state.session_selection.iter().cloned().collect::<Vec<_>>());
-        let shown = page.keys.borrow().clone();
-        let hidden = rows
-            .iter()
-            .filter(|session| !shown.contains(&session_key(session)))
-            .count();
-        let uploadable: Vec<String> = rows
-            .iter()
-            .filter(|session| {
-                (!session.included
-                    || self.with_state(|state| state.stopping.contains(&session_key(session))))
-                    && !self.session_hidden(&session_key(session))
-            })
-            .map(session_key)
-            .collect();
-        let included: Vec<String> = rows
-            .iter()
-            .filter(|session| {
-                session.included
-                    || self.with_state(|state| state.requesting.contains(&session_key(session)))
-            })
-            .map(session_key)
-            .collect();
-        let description = if requesting > 0 {
-            "Upload requested · Follow progress in the Upload column.".to_string()
-        } else if preparing {
-            "Uploads unlock when indexing finishes.".to_string()
-        } else if read_only && !busy {
-            "All sessions upload automatically.".to_string()
-        } else {
-            let mut line = format!("{} selected", grouped(selected_count));
-            if hidden > 0 {
-                line.push_str(&format!(" · {hidden} hidden by filters"));
-            }
-            line
-        };
-        let words = text(&description, &["secondary"]);
-        words.set_hexpand(true);
-        bar.append(&words);
-        let messaging_on = !message_sessions.is_empty()
-            && self.with_state(|state| {
-                message_sessions
-                    .iter()
-                    .all(|session| state.presence_of(session).is_on())
-            });
-        let messaging = gtk::Switch::new();
-        messaging.set_widget_name("bulk-messaging");
-        widgets::name(&messaging, "Messaging");
-        messaging.set_active(messaging_on);
-        messaging.set_sensitive(!message_sessions.is_empty());
-        messaging.set_valign(gtk::Align::Center);
-        let action = self.on(move |app| {
-            for session in &message_sessions {
-                app.toggle_relay(session, !messaging_on);
-            }
-        });
-        messaging.connect_state_set(move |_, _| {
-            action();
-            glib::Propagation::Stop
-        });
-        bar.append(&text("Messaging", &[]));
-        bar.append(&messaging);
-
-        self.append_bulk_upload(bar, &rows, &selected_keys, included, uploadable, read_only);
-        for (title, hide) in [("Hide", true), ("Unhide", false)] {
-            let keys: Vec<_> = selected_keys
-                .iter()
-                .filter(|key| {
-                    self.session_hidden(key) != hide
-                        && !self.with_state(|state| state.hiding_sessions.contains(*key))
-                })
-                .cloned()
-                .collect();
-            if !keys.is_empty() {
-                let action = button(
-                    title,
-                    &["flat", "selection-action"],
-                    self.on(move |app| app.set_sessions_hidden(keys.clone(), hide)),
-                );
-                let content = hbox(6, &[]);
-                content.append(&text(title, &[]));
-                content.append(&icon(
-                    if hide {
-                        "view-conceal-symbolic"
-                    } else {
-                        "view-reveal-symbolic"
-                    },
-                    14,
-                ));
-                action.set_child(Some(&content));
-                bar.append(&action);
-            }
-        }
-        bar.set_visible(true);
-        page.selection_revealer.set_reveal_child(true);
-    }
-
-    fn session_menu(&self, row: &gtk::ListBoxRow, x: f64, y: f64) {
-        let items = self.session_menu_items(row);
-        if !items.is_empty() {
-            menu(row, Some((x, y)), items);
-        }
-    }
-
-    /// A right-click's menu. Inside the selection it acts on the whole
-    /// selection, rows hidden by filters included; on a row outside it, it
-    /// acts on that row alone and leaves the selection as it is.
-    pub fn session_menu_items(&self, row: &gtk::ListBoxRow) -> MenuItems {
-        let rows = if row.is_selected() {
-            self.selected_sessions()
-        } else {
-            let Some(shell) = self.shell() else {
-                return Vec::new();
-            };
-            let Some(key) = shell
-                .pages
-                .sessions
-                .keys
-                .borrow()
-                .get(row.index() as usize)
-                .cloned()
-            else {
-                return Vec::new();
-            };
-            self.with_state(|state| {
-                state
-                    .sessions
-                    .iter()
-                    .filter(|session| session_key(session) == key)
-                    .cloned()
-                    .collect()
-            })
-        };
-        let read_only = self.with_state(|state| state.sessions_read_only());
-        let uploadable: Vec<String> = rows
-            .iter()
-            .filter(|session| !session.included && !self.session_hidden(&session_key(session)))
-            .map(session_key)
-            .collect();
-        let included: Vec<String> = rows
-            .iter()
-            .filter(|session| session.included)
-            .map(session_key)
-            .collect();
-        let mut items: MenuItems = Vec::new();
-        let visibility_keys = if row.is_selected() {
-            self.with_state(|state| state.session_selection.iter().cloned().collect::<Vec<_>>())
-        } else {
-            self.shell()
-                .and_then(|shell| {
-                    shell
-                        .pages
-                        .sessions
-                        .keys
-                        .borrow()
-                        .get(row.index() as usize)
-                        .cloned()
-                })
-                .into_iter()
-                .collect()
-        };
-        for (title, hide) in [("Hide session", true), ("Unhide session", false)] {
-            let keys: Vec<_> = visibility_keys
-                .iter()
-                .filter(|key| {
-                    self.session_hidden(key) != hide
-                        && !self.with_state(|state| state.hiding_sessions.contains(*key))
-                })
-                .cloned()
-                .collect();
-            if !keys.is_empty() {
-                items.push((
-                    title.into(),
-                    Some(Box::new(
-                        self.on(move |app| app.set_sessions_hidden(keys.clone(), hide)),
-                    )),
-                ));
-            }
-        }
-
-        if !uploadable.is_empty() {
-            let keys = uploadable.clone();
-            items.push((
-                format!("Upload {}", sessions_noun(uploadable.len())),
-                (!read_only).then(|| {
-                    Box::new(self.on(move |app| app.change_uploads(keys.clone(), true))) as Callback
-                }),
-            ));
-        }
-        if !included.is_empty() && self.with_state(|state| state.can_delete_from_cloud()) {
-            let keys = included.clone();
-            items.push((
-                format!("Delete cloud copies for {}", sessions_noun(included.len())),
-                (!read_only).then(|| {
-                    Box::new(self.on(move |app| app.request_upload_change(keys.clone(), false)))
-                        as Callback
-                }),
-            ));
-        }
-        if let [session] = rows.as_slice() {
-            if SessionUploadState::of(session, None) == SessionUploadState::Uploaded {
-                if !items.is_empty() {
-                    items.push(("-".into(), None));
-                }
-                let session = session.clone();
-                items.push((
-                    "Open in Cloud".into(),
-                    Some(Box::new(self.on(move |app| app.open_cloud(&session)))),
-                ));
-            }
-        }
-        items
-    }
-
-    fn session_activated(&self, index: i32) {
-        let Some(key) = self.shell().and_then(|shell| {
-            shell
-                .pages
-                .sessions
-                .keys
-                .borrow()
-                .get(index as usize)
-                .cloned()
-        }) else {
-            return;
-        };
-        let session = self.with_state(|state| {
-            merge_local_sessions(
-                &state.sessions,
-                state
-                    .session_query
-                    .local_sessions
-                    .as_deref()
-                    .unwrap_or(&state.local_sessions),
-            )
-            .into_iter()
-            .find(|row| row.key() == key)
-        });
-        if let Some(session) = session {
-            self.open_session_conversation(&session);
         }
     }
 
@@ -1746,13 +442,6 @@ impl App {
             self.view_call::<agent_relay_desktop_core::contract::method::UploaderSessionsDelete>(params, move |app, result| {
                 finished(app, result.err())
             });
-        }
-    }
-
-    /// An uploaded session's page in Agent Relay Cloud.
-    pub fn open_cloud(&self, session: &UploadSession) {
-        if let Some(url) = self.with_state(|state| session_links::cloud_page(state, session)) {
-            self.inner.desktop.open_uri(&url);
         }
     }
 

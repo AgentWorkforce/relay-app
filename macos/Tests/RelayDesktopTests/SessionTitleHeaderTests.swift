@@ -58,32 +58,6 @@ import Vision
 }
 
 @MainActor final class SessionTitleHeaderTests: XCTestCase {
-    func testTableHasNoRenameControlsAndDoesNotPreloadTitles() async throws {
-        let core = FakeCore()
-        defer { core.stop() }
-        let client = CoreClient(socketPath: core.path)
-        let defaults = UserDefaults(suiteName: "title-table-\(UUID())")!
-        let app = AppModel(client: client, manageSystemServices: false, defaults: defaults)
-        let relay = RelayModel(client: client)
-        let row = LocalSessionRow.merge(uploads: [Fixture.uploadSession(sessionId: "table", title: "Read this session", status: .uploaded)], sessions: [])[0]
-        let host = NSHostingView(rootView: SessionRowHost(model: app, relay: relay, row: row,
-            selected: .constant(false), open: {}))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 64),
-            styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        window.contentView = host
-        window.makeKeyAndOrderFront(nil)
-        defer { window.close() }
-        try await Task.sleep(for: .milliseconds(200))
-        host.layoutSubtreeIfNeeded()
-        let labels = try titleText(in: host)
-        for label in ["Rename title", "Done", "Cancel"] {
-            XCTAssertNil(labels[label], "Table must not contain \(label)")
-        }
-        XCTAssertEqual(core.callCount("sessions.title.capability"), 0)
-        XCTAssertEqual(core.callCount("sessions.overview.get"), 0)
-    }
-
     func testActualHeaderRendersSeamlesslyAndReloadsCapabilityAfterReconnect() async throws {
         let core = FakeCore()
         defer { core.stop() }
