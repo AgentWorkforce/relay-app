@@ -176,21 +176,30 @@ pub const GLYPHS: [(&str, &[u8]); 15] = [
     ),
 ];
 
+/// Providers whose mark file is named after the provider itself.
+const SAME_NAMED_MARKS: &[&str] = &[
+    "antigravity",
+    "capy",
+    "muse-assistant",
+    "conductor",
+    "paseo",
+    "replicas",
+    "copilot",
+    "codex",
+    "devin",
+    "openclaw",
+    "hermes",
+    "pi",
+    "amp",
+];
+
 /// The bundled mark for a harness or source name.
 pub fn mark_file(source: &str) -> Option<&'static str> {
-    Some(match source.to_lowercase().as_str() {
-        "antigravity" => "antigravity",
-        "capy" => "capy",
-        "muse-assistant" => "muse-assistant",
-        "conductor" => "conductor",
-        "paseo" => "paseo",
-        "replicas" => "replicas",
-        "copilot" => "copilot",
-        "codex" => "codex",
-        "devin" => "devin",
-        "openclaw" => "openclaw",
-        "hermes" => "hermes",
-        "pi" => "pi",
+    let source = source.to_lowercase();
+    if let Some(mark) = SAME_NAMED_MARKS.iter().find(|mark| **mark == source) {
+        return Some(mark);
+    }
+    Some(match source.as_str() {
         "claude" | "claude-cloud" => "claude",
         "claude-code" | "claude_code" | "claudecode" => "claudecode",
         "grok" | "xai" => "grok",
@@ -200,7 +209,6 @@ pub fn mark_file(source: &str) -> Option<&'static str> {
         "dot" | "openai" | "open-ai" | "open_ai" => "openai",
         "muse" | "muse-open" => "muse",
         "opencode-open" => "opencode",
-        "amp" => "amp",
         _ => return None,
     })
 }
