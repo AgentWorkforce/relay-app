@@ -192,6 +192,15 @@ private struct SpawnSettingsSection: View {
                         )
                     )
                     SettingsDivider()
+                    SpawnNodeNameRow(
+                        value: model.settings?.spawnNodeName ?? "",
+                        placeholder: SpawnCopy.nodeNamePlaceholder(model.spawn),
+                        note: SpawnCopy.nodeNameNote(model.spawn),
+                        organization: OrganizationPolicyCopy.note(policy, "spawn_node_name"),
+                        locked: OrganizationPolicyCopy.isLocked(policy, "spawn_node_name"),
+                        set: { name in await model.setSetting(SettingsChange(spawnNodeName: name)) }
+                    )
+                    SettingsDivider()
                     SettingsToggleRow(
                         title: SpawnCopy.nativeInputTitle,
                         detail: SpawnCopy.nativeInputDetail,
@@ -286,6 +295,80 @@ final class SpawnCapEditor {
         error = await set(next)
         if error != nil { confirm(confirmed) }
         saving = false
+    }
+}
+
+/// The name Agent Relay lists this computer's spawn node under. The field
+/// returns to the last confirmed name after a refused or failed write.
+private struct SpawnNodeNameRow: View {
+    let value: String
+    let placeholder: String
+    let note: String?
+    var organization: String? = nil
+    var locked = false
+    let set: (String) async -> String?
+    @State private var draft = ""
+    @State private var error: String?
+    @State private var saving = false
+
+    private func commit() {
+        guard !saving else { return }
+        guard let name = SpawnCopy.nodeNameInput(draft) else {
+            error = SpawnCopy.nodeNameInvalid
+            return
+        }
+        guard name != value else {
+            error = nil
+            draft = value
+            return
+        }
+        saving = true
+        Task {
+            error = await set(name)
+            if error != nil { draft = value }
+            saving = false
+        }
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 14) {
+            SettingsIcon(systemImage: "desktopcomputer")
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(SpawnCopy.nodeNameTitle)
+                    .zoomFont(.body, weight: .medium)
+                Text(SpawnCopy.nodeNameDetail)
+                    .zoomFont(.footnote)
+                    .foregroundStyle(CloudTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let message = error ?? note {
+                    Label(message, systemImage: "exclamationmark.circle.fill")
+                        .zoomFont(.footnote)
+                        .foregroundStyle(CloudTheme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let organization {
+                    OrganizationNote(text: organization)
+                }
+            }
+
+            Spacer(minLength: 20)
+
+            TextField(placeholder, text: $draft)
+                .textFieldStyle(.roundedBorder)
+                .zoomFrame(width: 200)
+                .onSubmit { commit() }
+                .onAppear { draft = value }
+                .onChange(of: value) { _, next in draft = next }
+                .disabled(saving || locked)
+                .accessibilityLabel(SpawnCopy.nodeNameTitle)
+            Button(SpawnCopy.nodeNameSave, action: commit)
+                .buttonStyle(AgentRelayPrimaryButtonStyle())
+                .controlSize(.small)
+                .disabled(saving || locked)
+        }
+        .zoomPadding(16)
+        .accessibilityElement(children: .contain)
     }
 }
 

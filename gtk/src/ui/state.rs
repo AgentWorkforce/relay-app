@@ -342,6 +342,8 @@ pub struct State {
     pub settings_error: Option<String>,
     /// Unsaved cap text survives status-driven Settings rebuilds.
     pub spawn_cap: view::SpawnCapEdit,
+    /// Unsaved node name text survives status-driven Settings rebuilds.
+    pub spawn_node_name: view::SpawnNodeNameEdit,
     /// Starting at login as the system last reported it, and as asked for
     /// while the system answers.
     pub login_item: Option<bool>,
@@ -883,6 +885,7 @@ mod tests {
         state.requesting.insert("codex:a".into());
         state.reading_requests = true;
         state.spawn_cap.draft = Some("12".into());
+        state.spawn_node_name.draft = Some("studio-mac".into());
         let edit = state.session_titles.entry("codex:a".into()).or_default();
         edit.supported = Some(true);
         edit.begin("Private title draft");
@@ -908,5 +911,6 @@ mod tests {
         assert!(state.requesting.is_empty());
         assert!(!state.reading_requests);
         assert_eq!(state.spawn_cap, Default::default());
+        assert_eq!(state.spawn_node_name, Default::default());
     }
 }

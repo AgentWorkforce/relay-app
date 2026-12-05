@@ -86,6 +86,10 @@ impl App {
             .spawn_max_agents
             .is_some()
             .then(|| self.with_state(|state| state.spawn_cap.draft.clone()));
+        let submitted_name = change
+            .spawn_node_name
+            .is_some()
+            .then(|| self.with_state(|state| state.spawn_node_name.draft.clone()));
         let token = self.update_state(|state| state.begin_setting(change.clone()));
         // The switch that asked is drawn again with its spinner once its
         // signal has run, not from inside it.
@@ -94,6 +98,13 @@ impl App {
             let error = result.as_ref().err().map(|error| error.message.clone());
             app.update_state(|state| {
                 state.finish_setting(token, result.as_ref().ok().cloned());
+                if let Some(submitted) = &submitted_name {
+                    state.spawn_node_name.saving = false;
+                    state.spawn_node_name.error = error.clone();
+                    if error.is_some() || *submitted == state.spawn_node_name.draft {
+                        state.spawn_node_name.draft = None;
+                    }
+                }
                 if let Some(submitted) = &submitted_cap {
                     state.spawn_cap.saving = false;
                     if *submitted == state.spawn_cap.draft {
