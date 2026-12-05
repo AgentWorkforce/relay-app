@@ -49,7 +49,10 @@ impl Account {
     /// which a workspace with nothing cached waits for, and answers the
     /// setup's arguments with the sharing mode the operator enforces. With
     /// the policy unknown, the setup withholds uploads until a read
-    /// succeeds.
+    /// succeeds. With a mode enforced it withholds them too, until the
+    /// enforced mode is applied: setup keeps an install's saved mode
+    /// (`--keep-saved-sharing`), which may be another, and its collector
+    /// would otherwise upload under that mode until the switch.
     pub(super) async fn operator_policy_install(
         &self,
         target: &Target,
@@ -66,7 +69,7 @@ impl Account {
             enforced.unwrap_or(request.sharing),
             request.acknowledge_uninspected_schedules,
         );
-        if policy.withholds(Some(workspace)) {
+        if policy.withholds(Some(workspace)) || enforced.is_some() {
             install.push("--withhold-uploads".into());
         }
         // No sign-in surface lets the person pick a mode, so the requested
@@ -211,6 +214,10 @@ impl Account {
     /// replaces the person's, which is kept and given back when the operator
     /// lifts it; uploads withheld at sign-in resume once the policy is read,
     /// and uploads the operator runs resume from the person's earlier pause.
+    /// The mode is applied first, and uploads resume only once the install
+    /// has it: resuming a withheld job set up under another mode (`all`,
+    /// say, under an enforced `new`) would upload under that mode until the
+    /// switch replaced it.
     pub(super) async fn enforce_operator_policy(&self) {
         self.apply_workspace_settings();
         let Some(install) = self.uploader.install() else {
@@ -223,10 +230,13 @@ impl Account {
             return;
         }
         let mut applied = Applied::default();
-        self.resume_withheld_uploads(&workspace, &mut applied).await;
-        self.resume_operator_uploads(&workspace, &mut applied).await;
-        self.apply_operator_sharing(&workspace, &install, &mut applied)
-            .await;
+        if self
+            .apply_operator_sharing(&workspace, &install, &mut applied)
+            .await
+        {
+            self.resume_withheld_uploads(&workspace, &mut applied).await;
+            self.resume_operator_uploads(&workspace, &mut applied).await;
+        }
         if let Some(core) = self.core() {
             if applied.changed {
                 core.hub.invalidated(Listing::Uploader);
@@ -268,13 +278,14 @@ impl Account {
     /// current one, or gives the remembered mode back once none is enforced.
     /// An install still on the app's default is set even to the mode it
     /// already has, so it counts as chosen and no suggestion returns once
-    /// the lock is lifted.
+    /// the lock is lifted. Answers whether uploads may resume: not while
+    /// an enforced mode failed to apply.
     async fn apply_operator_sharing(
         &self,
         workspace: &str,
         install: &Install,
         applied: &mut Applied,
-    ) {
+    ) -> bool {
         let policy = &self.operator_policy;
         let current = install.sharing_mode;
         match policy.enforced_sharing(Some(workspace)) {
@@ -282,10 +293,16 @@ impl Account {
                 if let Some(current) = current.filter(|current| *current != mode) {
                     policy.remember(workspace, SHARING_MODE, json!(current));
                 }
-                applied.record(self.uploader.sharing_set_unchecked(mode).await);
+                let set = applied.record(self.uploader.sharing_set_unchecked(mode).await);
+                // Only a switch to another mode holds uploads back: an
+                // install already on the enforced mode shares nothing else.
+                set || current == Some(mode)
             }
-            Some(_) => {}
-            None => self.give_back_sharing(workspace, current, applied).await,
+            Some(_) => true,
+            None => {
+                self.give_back_sharing(workspace, current, applied).await;
+                true
+            }
         }
     }
 
