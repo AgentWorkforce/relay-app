@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **One chat joins Agent Relay once, even with several Agent Relay builds installed.** On macOS, Linux and Windows, when Agent Relay Desktop and a site profile build such as the Skip or Panel preview run on the same computer, only the first build to claim a chat puts it on the relay by itself, so your workspace sees one agent for the chat instead of one per build. The other builds leave it alone, and their Claude Code start-of-session note no longer says the chat joins through them too. A chat that two builds already put on the relay keeps the first build's agent; the other build's automatic agent leaves after five minutes. Agents you added yourself stay. If the build that holds a chat stops running, another build takes the chat over after five minutes.
+
 - **Local Claude Code chats register locally instead of through the Claude cloud connector.** On macOS, Linux and Windows, Agent Relay's Claude Code PreToolUse hook now intercepts actor and registration calls (such as `join_relay` and `send_relay_message`) made through Claude's cloud Agent Relay connector (`mcp__claude_ai_Agent_Relay__*`) or the Claude Code on the web plugin (`*agent-relay-sessions__*`) and redirects the agent to the local desktop `mcp__agent-relay__*` tools so the chat registers locally with its verified desktop identity. Identity-free tools such as `open_shared_sessions` and session search stay available on the connector.
 
 - **T3 Code chats on Windows.** On Windows, the bundled Agent Relay core now supports T3 Code chats in Agent Relay Desktop.
