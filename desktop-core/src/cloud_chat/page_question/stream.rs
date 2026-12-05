@@ -23,6 +23,11 @@ use std::time::Instant;
 /// The largest answer read, stream or body.
 pub(crate) const MAX_ANSWER: u64 = 4 * 1024 * 1024;
 
+/// Marks a question asked on a call. Cloud then answers from what it was
+/// given, without looking anything up first, or says a short line before it
+/// does, so the call is not silent. A Cloud without it ignores the header.
+pub(crate) const SPOKEN_HEADER: &str = "X-Skip-Spoken";
+
 /// Something Skip did while answering.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Progress {
@@ -46,10 +51,11 @@ pub(crate) enum StreamError {
 impl Chat {
     /// Posts `messages` as [`Chat::post`] does and reads the answer as it is
     /// written: the `response` of `done`, or a Cloud without the stream's
-    /// whole body.
+    /// whole body. `spoken` marks a question asked on a call.
     pub(super) async fn post_streaming(
         &self,
         messages: &[ChatTurn],
+        spoken: bool,
         cancel: Arc<AtomicBool>,
         progress: OnProgress,
     ) -> Result<Value, StreamError> {
@@ -69,7 +75,7 @@ impl Chat {
                     .ok_or(StreamError::Cloud(CloudError::SignedOut))?;
                 let sent = bearer.clone();
                 let answer = tokio::task::spawn_blocking(move || {
-                    post_blocking(&at, &sent, &path, &body, &cancel, &*progress)
+                    post_blocking(&at, &sent, &path, &body, spoken, &cancel, &*progress)
                 })
                 .await
                 .unwrap_or(Err(StreamError::Cloud(CloudError::Unreachable)));
@@ -90,12 +96,14 @@ impl Chat {
     }
 }
 
-/// `POST <site>/cloud/api/v1<path>` with `bearer`, asking for the stream.
+/// `POST <site>/cloud/api/v1<path>` with `bearer`, asking for the stream;
+/// `spoken` adds [`SPOKEN_HEADER`].
 pub(crate) fn post_blocking(
     site: &str,
     bearer: &Secret,
     path: &str,
     body: &Value,
+    spoken: bool,
     cancel: &AtomicBool,
     progress: &(dyn Fn(Progress) + Send + Sync),
 ) -> Result<Value, StreamError> {
@@ -105,7 +113,7 @@ pub(crate) fn post_blocking(
         started: Instant::now(),
         ..Reading::default()
     };
-    let result = send(&url, bearer, body, cancel, progress, &mut reading);
+    let result = send(&url, bearer, body, spoken, cancel, progress, &mut reading);
     // How the answer arrived, for latency: when its first words came, and
     // how long the whole took.
     let summary = |response: Value| {
@@ -156,6 +164,7 @@ fn send(
     url: &str,
     bearer: &Secret,
     body: &Value,
+    spoken: bool,
     cancel: &AtomicBool,
     progress: &(dyn Fn(Progress) + Send + Sync),
     reading: &mut Reading,
@@ -173,8 +182,11 @@ fn send(
         .timeout(SKIP_TIMEOUT)
         .build();
     let encoded = serde_json::to_vec(body).unwrap_or_default();
-    let response = agent
-        .post(url)
+    let mut request = agent.post(url);
+    if spoken {
+        request = request.set(SPOKEN_HEADER, "1");
+    }
+    let response = request
         .set("Accept", "text/event-stream")
         // Each event as it is sent, not held back for compression.
         .set("Accept-Encoding", "identity")
