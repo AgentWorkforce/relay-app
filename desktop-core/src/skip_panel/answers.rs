@@ -87,17 +87,33 @@ impl SkipPanel {
     ) -> Result<SkipAskStream, RpcError> {
         let turns = self.turns_for(params)?;
         let core = core.clone();
-        open(move |cancel, progress| async move {
-            crate::cloud_chat::ask_streaming(&core, turns, cancel, progress).await
-        })
+        let spoken = params.spoken;
+        let page = params.page.text.clone();
+        open_with(
+            move |cancel, progress| async move {
+                crate::cloud_chat::ask_streaming(&core, turns, spoken, cancel, progress).await
+            },
+            move |reply| shown_only(answer_of(reply), &page),
+        )
     }
 }
 
 /// Starts `ask`, told of its progress, as a named question.
+#[cfg(test)]
 pub(crate) fn open<F, A>(ask: F) -> Result<SkipAskStream, RpcError>
 where
     F: FnOnce(Arc<AtomicBool>, Arc<dyn Fn(Progress) + Send + Sync>) -> A,
     A: Future<Output = Result<ChatReply, RpcError>> + Send + 'static,
+{
+    open_with(ask, answer_of)
+}
+
+/// [`open`], with the whole answer read from Skip's reply by `finish`.
+pub(crate) fn open_with<F, A, R>(ask: F, finish: R) -> Result<SkipAskStream, RpcError>
+where
+    F: FnOnce(Arc<AtomicBool>, Arc<dyn Fn(Progress) + Send + Sync>) -> A,
+    A: Future<Output = Result<ChatReply, RpcError>> + Send + 'static,
+    R: FnOnce(&str) -> SkipAnswer + Send + 'static,
 {
     sweep();
     let question = Arc::new(Question {
@@ -128,7 +144,7 @@ where
     });
     let asked = ask(question.cancel.clone(), progress);
     tokio::spawn(async move {
-        let end = asked.await.map(|reply| answer_of(&reply.message));
+        let end = asked.await.map(|reply| finish(&reply.message));
         question.state.send_modify(|state| state.end = Some(end));
     });
     Ok(SkipAskStream { id })

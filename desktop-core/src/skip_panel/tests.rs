@@ -189,6 +189,30 @@ fn actions_the_app_takes_come_off_the_end_and_others_are_dropped() {
 }
 
 #[test]
+fn skip_opens_only_a_session_the_page_names() {
+    let answer = answer_of(concat!(
+        "Opening it.\n",
+        "ACTIONS: [{\"do\":\"open_session\",\"session_id\":\"claude:abc\"},",
+        "{\"do\":\"open_sessions\"},",
+        "{\"do\":\"open_session\",\"session_id\":\"claude:abcd\"}]",
+    ));
+    let page = "Sessions\n- fix-ci [id: claude:abc]";
+    let kept = shown_only(answer.clone(), page);
+    let ids: Vec<_> = kept.actions.iter().map(|a| a.session_id.as_deref()).collect();
+    assert_eq!(ids, [Some("claude:abc"), None]);
+    // Nor a shorter id inside one the page names.
+    let short = shown_only(
+        answer_of("Opening it.\nACTIONS: [{\"do\":\"open_session\",\"session_id\":\"abc\"}]"),
+        page,
+    );
+    assert!(short.actions.is_empty());
+    // A page that names no session lets Skip open none, but not the rest.
+    let none = shown_only(answer, "Settings › Account");
+    assert_eq!(none.actions.len(), 1);
+    assert_eq!(none.actions[0].kind, SkipAppActionKind::OpenSessions);
+}
+
+#[test]
 fn an_action_needs_its_values() {
     for bad in [
         json!({"do": "open_session"}),

@@ -204,6 +204,28 @@ fn window(turns: &[SkipTurn]) -> impl Iterator<Item = &SkipTurn> {
     summary.into_iter().chain(&rest[start..])
 }
 
+/// `answer` without an `open_session` for a session the page Skip was shown
+/// (`page`, as [`turns_for`] sends it) does not name: Skip may name another
+/// session it looked up, or make one up.
+pub fn shown_only(mut answer: SkipAnswer, page: &str) -> SkipAnswer {
+    let page = tail(page.trim(), PAGE_CHARS);
+    answer.actions.retain(|action| match (&action.kind, &action.session_id) {
+        (SkipAppActionKind::OpenSession, Some(id)) => names(&page, id),
+        _ => true,
+    });
+    answer
+}
+
+/// Whether `text` has `id` on its own, not as part of a longer id.
+fn names(text: &str, id: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | ':' | '.');
+    text.match_indices(id).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        let after = text[at + id.len()..].chars().next();
+        !before.is_some_and(part) && !after.is_some_and(part)
+    })
+}
+
 /// A reply without its trailing `ACTIONS:` and `SUGGESTIONS:` lines, and
 /// what they listed: suggestions as questions, actions only those the app
 /// takes, each checked.
@@ -345,7 +367,7 @@ pub(crate) async fn call(
             answer::<method::SkipPanelAsk, _>(raw, |p: SkipAskParams| async move {
                 let turns = panel.turns_for(&p)?;
                 let reply = crate::cloud_chat::ask_once(core, turns).await?;
-                Ok(answer_of(&reply.message))
+                Ok(shown_only(answer_of(&reply.message), &p.page.text))
             })
             .await
         }

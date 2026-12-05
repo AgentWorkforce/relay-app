@@ -204,17 +204,21 @@ impl Harness {
     }
 
     fn ask(&self) -> SkipAskStream {
+        self.ask_about("- fix-ci (claude)", true)
+    }
+
+    fn ask_about(&self, page: &str, spoken: bool) -> SkipAskStream {
         self.panel
             .ask_stream(
                 &self.core,
                 &SkipAskParams {
                     page: SkipPage {
                         title: "Sessions".into(),
-                        text: "- fix-ci (claude)".into(),
+                        text: page.into(),
                     },
                     question: Some("Why is fix-ci stuck?".into()),
                     turns: vec![],
-                    spoken: true,
+                    spoken,
                 },
             )
             .unwrap()
@@ -297,6 +301,8 @@ async fn a_spoken_question_is_read_as_skip_writes_it() {
     assert!(sent.head.starts_with("POST /cloud/api/v1/workspaces/workspace/skip/chat "));
     assert!(sent.head.contains("Accept: text/event-stream"));
     assert!(sent.head.contains("Authorization: Bearer kept"));
+    // Asked on a call, so Cloud answers without looking anything up first.
+    assert!(sent.head.contains("X-Skip-Spoken: 1"));
     let asked = sent.body["messages"].as_array().unwrap().last().unwrap()["content"]
         .as_str()
         .unwrap()
@@ -324,6 +330,31 @@ async fn a_spoken_question_is_read_as_skip_writes_it() {
     .await
     .unwrap_err();
     assert_eq!(gone.data.kind, ErrorKind::NotFound);
+}
+
+#[tokio::test]
+async fn a_typed_question_is_not_marked_spoken_and_opens_only_sessions_on_the_page() {
+    let _turn = serial();
+    let reply = concat!(
+        "Both are stuck.\n",
+        "ACTIONS: [{\"do\":\"open_session\",\"session_id\":\"claude:abc\"},",
+        "{\"do\":\"open_session\",\"session_id\":\"claude:ab\"},",
+        "{\"do\":\"open_session\",\"session_id\":\"be3ec813-f069\"}]",
+    );
+    let h = Harness::new(vec![vec![
+        head(200, "text/event-stream"),
+        stream(&[delta(reply), done(reply)]),
+    ]]);
+    let question = h.ask_about("Session: fix-ci [id: claude:abc]", false);
+    let reads = h.read_all(&question.id).await.unwrap();
+    let answer = reads.last().unwrap().answer.clone().unwrap();
+    assert_eq!(answer.message, "Both are stuck.");
+    // Only the session the page names: not a shorter id inside it, nor one
+    // Skip made up or looked up elsewhere.
+    let opened: Vec<_> = answer.actions.iter().map(|a| a.session_id.as_deref()).collect();
+    assert_eq!(opened, [Some("claude:abc")]);
+    let sent = h.cloud.received.recv().unwrap();
+    assert!(!sent.head.to_ascii_lowercase().contains("x-skip-spoken"));
 }
 
 #[tokio::test]
