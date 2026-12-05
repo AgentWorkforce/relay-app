@@ -46,7 +46,12 @@ pub use panes::Pane;
 /// A signed-in page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
+    /// Skip's chat about the person's agents and their current work.
+    Home,
     Sessions,
+    /// Your machines' row for another computer: its agents on the relay
+    /// (`State::machine` names which).
+    Machine,
     Chat,
     Messages,
     Settings(Pane),
@@ -55,7 +60,9 @@ pub enum Page {
 impl Page {
     pub fn section(self) -> Section {
         match self {
-            Page::Sessions | Page::Chat | Page::Messages => Section::Mine,
+            Page::Home | Page::Sessions | Page::Machine | Page::Chat | Page::Messages => {
+                Section::Mine
+            }
             Page::Settings(_) => Section::Settings,
         }
     }
@@ -63,7 +70,9 @@ impl Page {
     /// The page stack's child for this page.
     pub fn stack_name(self) -> &'static str {
         match self {
+            Page::Home => "home",
             Page::Sessions => "sessions",
+            Page::Machine => "machine",
             Page::Chat => "chat",
             Page::Messages => "messages",
             Page::Settings(_) => "settings",
@@ -72,7 +81,10 @@ impl Page {
 
     pub fn title(self) -> &'static str {
         match self {
-            Page::Sessions => "Sessions",
+            Page::Home => crate::models::SIDEBAR_HOME,
+            Page::Sessions => crate::models::SIDEBAR_SESSIONS,
+            // The machine's own name heads its page.
+            Page::Machine => "",
             Page::Chat => crate::models::CHAT_TITLE,
             Page::Messages => "Messages",
             Page::Settings(pane) => pane.title(),
@@ -81,7 +93,9 @@ impl Page {
 
     pub fn subtitle(self) -> &'static str {
         match self {
+            Page::Home => "",
             Page::Sessions => "This machine",
+            Page::Machine => crate::models::MACHINE_SUBTITLE,
             Page::Chat => crate::models::CHAT_SUBTITLE,
             Page::Messages => "Message an agent by name or exact address.",
             Page::Settings(pane) => pane.subtitle(),
@@ -95,6 +109,75 @@ pub fn session_filter_icon(filter: SessionFilter) -> &'static str {
         SessionFilter::Pending => "view-refresh-symbolic",
         SessionFilter::Uploaded => "emblem-ok-symbolic",
         SessionFilter::Local => "drive-harddisk-symbolic",
+    }
+}
+
+/// Skip's projects as Home and Topics read them, and what Your machines
+/// shows.
+#[derive(Clone, Debug, Default)]
+pub struct WorkspaceData {
+    /// `chat.projects` as last answered.
+    pub projects: Option<agent_relay_desktop_core::contract::chat::ProjectsState>,
+    pub projects_error: Option<String>,
+    /// Whose projects these are: another person or workspace starts over.
+    pub projects_identity: String,
+    /// A rebuild was asked for once this identity, because there was none.
+    pub projects_requested: bool,
+    /// A read or a rebuild is on its way.
+    pub projects_loading: bool,
+    /// The machine page's machine, by `WorkspaceMachine::id`.
+    pub machine: Option<String>,
+    /// The session opened from the machine page.
+    pub remote: Option<RemoteSession>,
+    /// The topics opened to their chats, by project id.
+    pub open_topics: HashSet<String>,
+    /// Topics' chats found not to be on this computer, by `SOURCE:ID`.
+    pub missing: HashSet<String>,
+}
+
+impl WorkspaceData {
+    /// Skip's projects, the ones that need the person first.
+    pub fn topics(&self) -> Vec<crate::models::WorkTopic> {
+        crate::models::WorkTopic::list(self.projects.as_ref().and_then(|state| state.report.as_ref()))
+    }
+
+    /// The sessions Skip says need the person, by session id.
+    pub fn needs_you(&self) -> HashSet<String> {
+        use agent_relay_desktop_core::cloud_chat::SkipWorkState;
+        self.projects
+            .iter()
+            .flat_map(|state| state.report.iter())
+            .flat_map(|report| report.projects.iter())
+            .flat_map(|project| project.sessions.iter())
+            .filter(|session| session.state == SkipWorkState::NeedsYou)
+            .map(|session| session.session_id.clone())
+            .collect()
+    }
+}
+
+/// Another computer's agent's session, read from Agent Relay's history:
+/// oldest to newest, older pages on request.
+#[derive(Clone, Debug)]
+pub struct RemoteSession {
+    pub agent: RosterAgent,
+    pub events: Vec<agent_relay_desktop_core::contract::chat::SessionEvent>,
+    /// The next older page, when there is one.
+    pub cursor: Option<String>,
+    pub loading: bool,
+    pub loaded: bool,
+    pub error: Option<String>,
+}
+
+impl RemoteSession {
+    pub fn new(agent: RosterAgent) -> RemoteSession {
+        RemoteSession {
+            agent,
+            events: Vec::new(),
+            cursor: None,
+            loading: false,
+            loaded: false,
+            error: None,
+        }
     }
 }
 
@@ -357,6 +440,10 @@ pub struct State {
     /// The Skip panel: whether it is on, the page shown and its
     /// conversations (`ui/skip_panel.rs`).
     pub skip: crate::models::SkipPanelData,
+    /// Home and Your machines (`ui/home.rs`, `ui/machine_page.rs`): Skip's
+    /// projects as last read, the machine shown, and the session of one
+    /// of its agents opened there.
+    pub workspace: WorkspaceData,
     /// The shown statuses: the core's last answer under the changes on their way.
     pub claude_delivery: Option<ClaudeDeliveryStatus>,
     pub claude_delivery_pending: PendingStatuses<ClaudeDeliveryStatus>,
@@ -871,7 +958,7 @@ mod tests {
             true,
             serde_json::Value::Null
         )]));
-        assert_eq!(state.page, Page::Sessions);
+        assert_eq!(state.page, Page::Home);
         state.page = Page::Settings(Pane::About);
         state.hiding_sessions.insert("codex:a".into());
         state
@@ -896,7 +983,7 @@ mod tests {
         state.title_overview_reads.insert("codex:a".into(), 123);
         state.loading_title_overviews.insert("codex:a".into());
         state.forget_account_view();
-        assert_eq!(state.page, Page::Sessions);
+        assert_eq!(state.page, Page::Home);
         assert!(state.hiding_sessions.is_empty());
         assert!(state.session_query.hidden_confirmed.is_empty());
         assert!(!state.session_query.hidden_retry_scheduled);

@@ -84,6 +84,7 @@ struct WorkspaceNavigation: View {
         case .thisComputer: return "laptopcomputer"
         case .desktop: return "desktopcomputer"
         case .cloud: return "cloud"
+        case .servers: return "server.rack"
         }
     }
 }
@@ -170,7 +171,8 @@ struct MachinePage: View {
 
     var body: some View {
         let machine = model.machines.first { $0.id == machineID }
-        let agents = machine?.agents(in: model.relay.roster) ?? []
+        let groups = machine?.agentGroups(in: model.relay.roster) ?? []
+        let agents = groups.flatMap(\.agents)
         Group {
             if let open {
                 RemoteSessionView(agent: open) { self.open = nil }
@@ -193,9 +195,18 @@ struct MachinePage: View {
                     } else {
                         ScrollView {
                             LazyVStack(spacing: 0) {
-                                ForEach(agents, id: \.name) { agent in
-                                    MachineAgentRow(agent: agent) { open = agent }
-                                    Divider().overlay(CloudTheme.border)
+                                ForEach(groups.indices, id: \.self) { index in
+                                    // Cloud servers lists its agents server by server.
+                                    if let title = groups[index].title {
+                                        Text(title).zoomFont(size: 12, weight: .semibold)
+                                            .foregroundStyle(CloudTheme.secondary)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .zoomPadding(.horizontal, 24).zoomPadding(.top, 14).zoomPadding(.bottom, 6)
+                                    }
+                                    ForEach(groups[index].agents, id: \.name) { agent in
+                                        MachineAgentRow(agent: agent) { open = agent }
+                                        Divider().overlay(CloudTheme.border)
+                                    }
                                 }
                             }
                         }

@@ -10,11 +10,16 @@ public enum WorkspaceSidebarCopy {
     public static let savedViews = "Saved views"
     public static let noSavedViews = "Save a search on Sessions to keep it here."
     public static let thisComputer = "This computer"
+    /// The one row for every cloud server (an AWS private host name such as
+    /// `ip-192-0-2-4`) with agents on the relay.
+    public static let cloudServers = "Cloud servers"
+    /// One cloud server's heading under Cloud servers: `Server 192.0.2.4`.
+    public static func server(_ address: String) -> String { "Server \(address)" }
 }
 
 /// A computer with agents on the relay, as Your machines lists it.
 public struct WorkspaceMachine: Identifiable, Equatable, Hashable, Sendable {
-    public enum Kind: Equatable, Hashable, Sendable { case thisComputer, desktop, cloud }
+    public enum Kind: Equatable, Hashable, Sendable { case thisComputer, desktop, cloud, servers }
 
     /// `this` for this computer, else the roster's host name.
     public let id: String
@@ -24,6 +29,7 @@ public struct WorkspaceMachine: Identifiable, Equatable, Hashable, Sendable {
     public let count: Int
 
     public static let thisComputerID = "this"
+    public static let cloudServersID = "cloud-servers"
 
     public init(id: String, name: String, kind: Kind, count: Int) {
         self.id = id
@@ -34,10 +40,11 @@ public struct WorkspaceMachine: Identifiable, Equatable, Hashable, Sendable {
 
     /// This computer first, with its session count, then every other
     /// machine in the roster by name with how many of its agents are on the
-    /// relay. Spellings of one machine (`Studio-Mac-Mini`,
-    /// `studio-mac-mini-desktop`) are one row under the most readable;
+    /// relay. Spellings of one machine (`Ada-Mac-Mini`,
+    /// `ada-mac-mini-desktop`) are one row under the most readable;
     /// `computerNames` are this computer's own (its name and host name), and
-    /// agents there count as this computer.
+    /// agents there count as this computer. Every cloud server (see
+    /// `serverAddress`) is one Cloud servers row.
     public static func list(computerName: String, hostNames: [String] = [], localSessions: Int,
                             roster: [RosterAgent]) -> [Self] {
         let own = Set(([computerName] + hostNames).map(key).filter { !$0.isEmpty })
@@ -46,6 +53,12 @@ public struct WorkspaceMachine: Identifiable, Equatable, Hashable, Sendable {
             let name = hostName(agent)
             let id = key(name)
             guard !own.contains(id) else { continue }
+            if serverAddress(name) != nil {
+                var entry = machines[cloudServersID] ?? ([WorkspaceSidebarCopy.cloudServers], .servers, 0)
+                entry.count += 1
+                machines[cloudServersID] = entry
+                continue
+            }
             var entry = machines[id] ?? ([], agent.where == .cloud || name == "Cloud" ? .cloud : .desktop, 0)
             entry.names.append(name)
             entry.count += 1
@@ -60,7 +73,8 @@ public struct WorkspaceMachine: Identifiable, Equatable, Hashable, Sendable {
     }
 
     /// One machine's key, whatever the spelling: lower case, letters and
-    /// digits only, without `.local`, `-desktop` or a trailing id.
+    /// digits only, without `.local`, `-desktop`, `-desktop-<number>` or a
+    /// trailing id.
     public static func key(_ name: String) -> String {
         var name = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         for suffix in [".local", ".lan"] where name.hasSuffix(suffix) { name.removeLast(suffix.count) }
@@ -68,19 +82,28 @@ public struct WorkspaceMachine: Identifiable, Equatable, Hashable, Sendable {
            name[name.index(after: dash)...].allSatisfy(\.isNumber) {
             name = String(name[..<dash])
         }
-        if name.hasSuffix("-desktop") { name.removeLast("-desktop".count) }
-        return name.filter { $0.isLetter || $0.isNumber }
+        return withoutDesktop(name).filter { $0.isLetter || $0.isNumber }
+    }
+
+    /// A name without a trailing `-desktop` or `-desktop-<number>`
+    /// (`bobs-macbook-pro-desktop-8735`), as the desktop app names its
+    /// own computer.
+    static func withoutDesktop(_ name: String) -> String {
+        var name = Substring(name)
+        if let dash = name.lastIndex(of: "-"), name.index(after: dash) < name.endIndex,
+           name[name.index(after: dash)...].allSatisfy(\.isNumber),
+           name[..<dash].lowercased().hasSuffix("-desktop") {
+            name = name[..<dash]
+        }
+        if name.lowercased().hasSuffix("-desktop") { name.removeLast("-desktop".count) }
+        return String(name)
     }
 
     /// The spelling a row shows: the one with capitals (a computer's own
-    /// name, like `Studio-Mac-Mini`) with spaces for dashes, else the
-    /// shortest, without `-desktop`.
+    /// name, like `Ada-Mac-Mini`) with spaces for dashes, else the
+    /// shortest, without `-desktop` or `-desktop-<number>`.
     static func readable(_ names: [String]) -> String {
-        let trimmed = names.map { name -> String in
-            var name = name
-            if name.lowercased().hasSuffix("-desktop") { name.removeLast("-desktop".count) }
-            return name
-        }
+        let trimmed = names.map(withoutDesktop)
         if let cased = trimmed.filter({ $0.contains(where: \.isUppercase) })
             .max(by: { $0.filter(\.isUppercase).count < $1.filter(\.isUppercase).count }) {
             return cased.contains(" ") ? cased : cased.replacingOccurrences(of: "-", with: " ")
@@ -96,8 +119,8 @@ public struct WorkspaceMachine: Identifiable, Equatable, Hashable, Sendable {
         return addressHost(agent.address) ?? "Another computer"
     }
 
-    /// The machine in an address `name@<machine>-<id>`: `studio-mac-mini` from
-    /// `alex@studio-mac-mini-100000000000000001`; Cloud for `cloud-<id>`.
+    /// The machine in an address `name@<machine>-<id>`: `ada-mac-mini` from
+    /// `ada@ada-mac-mini-229221621257396224`; Cloud for `cloud-<id>`.
     public static func addressHost(_ address: String?) -> String? {
         guard let address, let at = address.lastIndex(of: "@") else { return nil }
         var machine = String(address[address.index(after: at)...])
@@ -110,15 +133,51 @@ public struct WorkspaceMachine: Identifiable, Equatable, Hashable, Sendable {
         return machine.isEmpty ? nil : machine
     }
 
-    /// The roster agents this row stands for, working first, then by name.
+    /// The dotted address of a cloud server's host name: `192.0.2.4` for an
+    /// AWS private host name `ip-192-0-2-4`, also with a domain
+    /// (`.ec2.internal`), `-desktop` or a trailing id; nil for anything else.
+    public static func serverAddress(_ name: String) -> String? {
+        var host = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let dot = host.firstIndex(of: ".") { host = String(host[..<dot]) }
+        if let dash = host.lastIndex(of: "-"), host[host.index(after: dash)...].count >= 6,
+           host[host.index(after: dash)...].allSatisfy(\.isNumber) {
+            host = String(host[..<dash])
+        }
+        let parts = withoutDesktop(host).split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 5, parts[0] == "ip" else { return nil }
+        let octets = parts.dropFirst()
+        guard octets.allSatisfy({ !$0.isEmpty && $0.count <= 3 && $0.allSatisfy(\.isNumber) && Int($0)! <= 255 }) else { return nil }
+        return octets.joined(separator: ".")
+    }
+
+    /// The roster agents this row stands for, working first, then by name;
+    /// under Cloud servers, server by server.
     public func agents(in roster: [RosterAgent]) -> [RosterAgent] {
+        agentGroups(in: roster).flatMap(\.agents)
+    }
+
+    /// The roster agents this row stands for, in groups: one untitled group,
+    /// or under Cloud servers one group per server titled `Server <address>`,
+    /// in address order.
+    public func agentGroups(in roster: [RosterAgent]) -> [(title: String?, agents: [RosterAgent])] {
         guard kind != .thisComputer else { return [] }
-        return roster.filter { $0.where != .thisComputer && Self.key(Self.hostName($0)) == id }
-            .sorted { lhs, rhs in
-                let left = ChatActivity(agent: lhs), right = ChatActivity(agent: rhs)
-                if left != right { return left < right }
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
+        let order: (RosterAgent, RosterAgent) -> Bool = { lhs, rhs in
+            let left = ChatActivity(agent: lhs), right = ChatActivity(agent: rhs)
+            if left != right { return left < right }
+            return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+        }
+        let elsewhere = roster.filter { $0.where != .thisComputer }
+        guard kind == .servers else {
+            let agents = elsewhere.filter { Self.key(Self.hostName($0)) == id }.sorted(by: order)
+            return agents.isEmpty ? [] : [(nil, agents)]
+        }
+        var servers: [String: [RosterAgent]] = [:]
+        for agent in elsewhere {
+            if let address = Self.serverAddress(Self.hostName(agent)) { servers[address, default: []].append(agent) }
+        }
+        let numeric = { (address: String) in address.split(separator: ".").map { Int($0) ?? 0 } }
+        return servers.keys.sorted { numeric($0).lexicographicallyPrecedes(numeric($1)) }
+            .map { (WorkspaceSidebarCopy.server($0), servers[$0]!.sorted(by: order)) }
     }
 }
 

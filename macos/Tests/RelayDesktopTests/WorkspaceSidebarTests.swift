@@ -10,30 +10,56 @@ final class WorkspaceSidebarTests: XCTestCase {
 
     func testOneMachineIsOneRowWhateverItsSpelling() {
         let roster = [
-            agent("a", address: "a@studio-mac-mini-desktop"),
-            agent("b", address: "b@studio-mac-mini-100000000000000001"),
-            agent("c", address: nil, host: "Studio-Mac-Mini"),
-            agent("d", address: "d@cloud-100000000000000002"),
+            agent("a", address: "a@ada-mac-mini-desktop"),
+            agent("b", address: "b@ada-mac-mini-229221621257396224"),
+            agent("c", address: nil, host: "Ada-Mac-Mini"),
+            agent("d", address: "d@cloud-246859805091516416"),
             agent("e", address: "e@lab-mini-desktop"),
-            agent("f", address: "f@example-macbook-pro-100000000000000003"),
+            agent("h", address: "h@ada-mac-mini-desktop-8735"),
+            agent("f", address: "f@build-macbook-pro-254860309853634560"),
             agent("g", address: nil),
             agent("mine", address: "mine@here", where: .thisComputer),
         ]
-        let machines = WorkspaceMachine.list(computerName: "Example’s MacBook Pro",
-                                             hostNames: ["Example-MacBook-Pro"], localSessions: 202, roster: roster)
-        XCTAssertEqual(machines.map(\.name), ["Example’s MacBook Pro", "Another computer", "Cloud", "lab-mini", "Studio Mac Mini"])
-        XCTAssertEqual(machines.map(\.count), [202, 1, 1, 1, 3])
+        let machines = WorkspaceMachine.list(computerName: "Agent’s MacBook Pro",
+                                             hostNames: ["Build-MacBook-Pro"], localSessions: 202, roster: roster)
+        XCTAssertEqual(machines.map(\.name), ["Agent’s MacBook Pro", "Ada Mac Mini", "Another computer", "Cloud", "lab-mini"])
+        XCTAssertEqual(machines.map(\.count), [202, 4, 1, 1, 1])
         XCTAssertEqual(machines.first { $0.name == "Cloud" }?.kind, .cloud)
-        let studio = machines.first { $0.name == "Studio Mac Mini" }!
-        XCTAssertEqual(studio.agents(in: roster).map(\.name), ["a", "b", "c"])
+        let ada = machines.first { $0.name == "Ada Mac Mini" }!
+        XCTAssertEqual(ada.agents(in: roster).map(\.name), ["a", "b", "c", "h"])
+    }
+
+    func testCloudServersAreOneRowListedServerByServer() {
+        let roster = [
+            agent("lead", address: "lead@ip-192-0-2-8-desktop"),
+            agent("worker", address: "worker@ip-192-0-2-22-100000000000000001"),
+            agent("helper", address: "helper@ip-192-0-2-8-100000000000000002"),
+            agent("named", address: nil, host: "ip-192-0-2-4.ec2.internal"),
+            agent("ada", address: "ada@ada-mac-mini-desktop"),
+            agent("skip", address: "skip@cloud-100000000000000003"),
+        ]
+        let machines = WorkspaceMachine.list(computerName: "Agent’s MacBook Pro", localSessions: 3, roster: roster)
+        XCTAssertEqual(machines.map(\.name), ["Agent’s MacBook Pro", "ada-mac-mini", "Cloud", "Cloud servers"])
+        let servers = try! XCTUnwrap(machines.first { $0.kind == .servers })
+        XCTAssertEqual(servers.id, WorkspaceMachine.cloudServersID)
+        XCTAssertEqual(servers.count, 4)
+        let groups = servers.agentGroups(in: roster)
+        XCTAssertEqual(groups.map(\.title), ["Server 192.0.2.4", "Server 192.0.2.8", "Server 192.0.2.22"])
+        XCTAssertEqual(groups.map { $0.agents.map(\.name) }, [["named"], ["helper", "lead"], ["worker"]])
+        XCTAssertEqual(servers.agents(in: roster).count, 4)
+        XCTAssertNil(WorkspaceMachine.serverAddress("ip-192-0-2-999"))
+        XCTAssertNil(WorkspaceMachine.serverAddress("ipad-mini"))
+        XCTAssertEqual(WorkspaceMachine.serverAddress("IP-192-0-2-4"), "192.0.2.4")
     }
 
     func testMachineKeysIgnoreCaseIdsAndDesktopSuffixes() {
-        XCTAssertEqual(WorkspaceMachine.key("Studio-Mac-Mini"), "studiomacmini")
-        XCTAssertEqual(WorkspaceMachine.key("studio-mac-mini-desktop"), "studiomacmini")
-        XCTAssertEqual(WorkspaceMachine.key("Workshop.local"), "workshop")
-        XCTAssertEqual(WorkspaceMachine.key("build-7-12-3"), "build7123")
-        XCTAssertEqual(WorkspaceMachine.addressHost("x@build-7-12-27-desktop"), "build-7-12-27-desktop")
+        XCTAssertEqual(WorkspaceMachine.key("Ada-Mac-Mini"), "adamacmini")
+        XCTAssertEqual(WorkspaceMachine.key("ada-mac-mini-desktop"), "adamacmini")
+        XCTAssertEqual(WorkspaceMachine.key("bobs-macbook-pro-desktop-8735"), "bobsmacbookpro")
+        XCTAssertEqual(WorkspaceMachine.key("Bobs MacBook Pro"), "bobsmacbookpro")
+        XCTAssertEqual(WorkspaceMachine.key("Studio.local"), "studio")
+        XCTAssertEqual(WorkspaceMachine.key("box-10-0-0-4"), "box10004")
+        XCTAssertEqual(WorkspaceMachine.addressHost("x@box-10-0-0-27-desktop"), "box-10-0-0-27-desktop")
         XCTAssertNil(WorkspaceMachine.addressHost("no-at-sign"))
     }
 

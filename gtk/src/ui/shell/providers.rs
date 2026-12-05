@@ -20,6 +20,7 @@ impl App {
         clear(rows);
         let page = self.page();
         if page.section() != Section::Settings {
+            self.render_navigation(rows);
             return;
         }
         self.start_tools_poll();

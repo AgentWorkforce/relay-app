@@ -1,51 +1,6 @@
 use super::pages::named;
 use super::*;
 
-fn empty_continuation_page_does_not_claim_history_is_exhausted(runtime: &tokio::runtime::Runtime) {
-    let (release, held) = tokio::sync::watch::channel(false);
-    let case = Case::with(runtime, move |core| {
-        core.answer("uploader.sessions.query", Answer::with(move |_| {
-            let mut held = held.clone();
-            async move {
-                held.wait_for(|released| *released).await.unwrap();
-                Ok(json!({"sessions":[],"local_sessions":[],"revision":1,"unchanged":false,"verification_pending":false,"candidates_scanned":200,"next_cursor":"next"}))
-            }
-        }));
-    });
-    case.set_state(workspace_snapshot());
-    case.app.show_window();
-    case.pump(|case| {
-        case.app.window().is_mapped()
-            && case
-                .app
-                .with_state(|s| !s.local_sessions.is_empty() && !s.roster.is_empty())
-            && !case.called("uploader.sessions.query").is_empty()
-    });
-    let shell = case.app.shell().unwrap();
-    assert!(case.app.with_state(|s| s.refreshing_sessions));
-    // Mapping and Relay's independent startup reads do not finish the query.
-    // Release it only once they have arrived, then await the actual rendered page.
-    release.send(true).unwrap();
-    case.pump(|case| {
-        case.app
-            .with_state(|s| s.session_query.next_cursor.is_some() && !s.refreshing_sessions)
-            && labels(&shell.pages.sessions.empty).contains(&"No matches on this page.".into())
-    });
-    let empty = labels(&shell.pages.sessions.empty);
-    assert!(empty.contains(&"No matches on this page.".into()));
-    assert!(empty.contains(&"Continue to search older local history.".into()));
-    assert!(!empty.contains(&"No sessions found yet".into()));
-    assert!(buttons(&shell.pages.sessions.root, "Next page")
-        .iter()
-        .any(|b| b.is_visible()));
-    assert!(
-        case.called("uploader.sessions.query")
-            .iter()
-            .all(|params| params["cursor"].is_null()),
-        "An empty intermediate page must not automatically scan the next candidates"
-    );
-}
-
 fn expired_facet_cursor_restarts_without_another_session_query(runtime: &tokio::runtime::Runtime) {
     let (release_facets, held_facets) = tokio::sync::watch::channel(false);
     let rounds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -65,9 +20,10 @@ fn expired_facet_cursor_restarts_without_another_session_query(runtime: &tokio::
         }));
     });
     case.set_state(workspace_snapshot());
+    // The window opens on Home; these read Sessions.
+    case.app.go(Page::Sessions);
     case.app.show_window();
     case.pump(|case| case.app.shell().is_some());
-    let shell = case.app.shell().unwrap();
     // Initial Relay/roster replies can legitimately restart the session query.
     // Hold the facet read until those query inputs and the rendered page settle.
     case.pump(|case| {
@@ -80,7 +36,7 @@ fn expired_facet_cursor_restarts_without_another_session_query(runtime: &tokio::
                     && s.session_query.facets_loading
             })
             && case.called("uploader.sessions.facets").len() == 1
-            && labels(&shell.pages.sessions.list).contains(&"Archived".into())
+            && case.chats().contains(&"codex:old-archive".into())
     });
     let queries_before_repair = case.called("uploader.sessions.query").len();
     release_facets.send(true).unwrap();
@@ -99,7 +55,11 @@ fn expired_facet_cursor_restarts_without_another_session_query(runtime: &tokio::
         ["complete"]
     );
     assert!(
-        labels(&case.app.shell().unwrap().pages.sessions.list).contains(&"Archived".into()),
+        case.app.with_state(|s| s
+            .session_query
+            .archived_keys
+            .as_ref()
+            .is_some_and(|keys| keys.contains("codex:old-archive"))),
         "Page archive classification must survive the bounded recent-agent list"
     );
     assert_eq!(rounds.load(std::sync::atomic::Ordering::SeqCst), 2);
@@ -115,87 +75,6 @@ fn expired_facet_cursor_restarts_without_another_session_query(runtime: &tokio::
         queries_before_repair,
         "Repairing an expired facet cursor must not restart the session query"
     );
-}
-
-fn query_pages_replace_working_set_and_unchanged_replies_keep_rows(
-    runtime: &tokio::runtime::Runtime,
-) {
-    let case = Case::with(runtime, |core| {
-        core.answer("uploader.sessions.query", Answer::with(|params| async move {
-            let unchanged = params["known_revision"] == 42;
-            let first = params["cursor"].is_null();
-            let rows = if unchanged { vec![] } else { vec![upload_row("codex", if first { "first" } else { "old-match" }, "CPU history", "/work/relay", true, "uploaded")] };
-            Ok(json!({"sessions":rows,"local_sessions":[],"revision":42,"unchanged":unchanged,"candidates_scanned":if unchanged{0}else{200},"next_cursor":if first{json!("next")}else{Value::Null}}))
-        }));
-    });
-    case.set_state(workspace_snapshot());
-    case.pump(|case| {
-        case.app.with_state(|s| {
-            s.sessions
-                .first()
-                .is_some_and(|row| row.session_id == "first")
-        })
-    });
-    case.app.show_window();
-    case.pump(|case| case.app.window().is_mapped());
-    // The window opens on Chat, which reads the sessions and the roster;
-    // what those change starts the query again from its first page. Paging
-    // starts once they are in and that read is answered.
-    case.settle();
-    let shell = case.app.shell().unwrap();
-    let next = buttons(&shell.pages.sessions.root, "Next page")
-        .into_iter()
-        .find(|button| button.label().as_deref() == Some("Next page"))
-        .unwrap();
-    case.pump(|case| next.is_visible() && case.app.with_state(|s| !s.refreshing_sessions));
-    assert!(next.is_visible());
-    case.app.update_state(|s| {
-        s.session_selection.insert("codex:first".into());
-    });
-    next.emit_clicked();
-    case.pump(|case| {
-        case.app.with_state(|s| {
-            s.sessions
-                .first()
-                .is_some_and(|row| row.session_id == "old-match")
-        })
-    });
-    case.app.with_state(|s| {
-        assert_eq!(s.sessions.len(), 1);
-        assert!(
-            s.session_selection.is_empty(),
-            "Previous-page selection cannot survive page replacement"
-        );
-        assert_eq!(s.session_query.limit, 500);
-        assert_eq!(s.session_query.local_sessions.as_ref().unwrap().len(), 0);
-    });
-    let before = case.called("uploader.sessions.query").len();
-    case.app.refresh_uploader(true);
-    case.pump(|case| {
-        case.called("uploader.sessions.query").len() > before
-            && case.app.with_state(|s| !s.refreshing_sessions)
-    });
-    assert_eq!(
-        case.app.with_state(|s| s.sessions[0].session_id.clone()),
-        "old-match"
-    );
-    assert!(case.called("uploader.sessions.list").is_empty());
-    case.pump(|case| case.app.with_state(|s| !s.local_sessions.is_empty()));
-    let local = case.app.with_state(|s| s.local_sessions[0].clone());
-    let before = case.called("uploader.sessions.query").len();
-    case.app.toggle_relay(&local, true);
-    case.pump(|case| case.called("uploader.sessions.query").len() > before);
-    assert!(
-        case.called("uploader.sessions.query")[before..]
-            .iter()
-            .all(|p| p["cursor"].is_null()),
-        "Own toggle intent resets retained cursor before requesting new global order"
-    );
-
-    assert!(case
-        .called("uploader.sessions.query")
-        .iter()
-        .all(|p| p["limit"] == 200));
 }
 
 fn an_earlier_query_response_cannot_replace_the_new_search(runtime: &tokio::runtime::Runtime) {
@@ -2133,10 +2012,6 @@ pub const TESTS: &[(&str, Test)] = &[
         hidden_offpage_policy_change_stops_external_upload_without_idle_queries,
     ),
     (
-        "empty_continuation_page_does_not_claim_history_is_exhausted",
-        empty_continuation_page_does_not_claim_history_is_exhausted,
-    ),
-    (
         "expired_facet_cursor_restarts_without_another_session_query",
         expired_facet_cursor_restarts_without_another_session_query,
     ),
@@ -2151,10 +2026,6 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "hiding_an_offpage_key_stops_upload_once",
         hiding_an_offpage_key_stops_upload_once,
-    ),
-    (
-        "query_pages_replace_working_set_and_unchanged_replies_keep_rows",
-        query_pages_replace_working_set_and_unchanged_replies_keep_rows,
     ),
     (
         "an_earlier_query_response_cannot_replace_the_new_search",

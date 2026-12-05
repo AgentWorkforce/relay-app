@@ -1,11 +1,7 @@
 //! Following the page shown and asking Skip about it.
 
-use super::{LAYOUT_KEY, STATE_TICKS, TICK};
-use crate::models::{
-    skip_agent_page, skip_needs_summary, skip_plain_page, skip_sessions_page, skip_session_page,
-    SkipAsked, SkipPageSnapshot, SkipPanelLayout, CHAT_SUBTITLE, CHAT_TITLE, SKIP_SETTLE_MS,
-    SKIP_TRANSCRIPT_LINES,
-};
+use super::{STATE_TICKS, TICK};
+use crate::models::{home_page, skip_needs_summary, SkipAsked, SkipPageSnapshot, SKIP_SETTLE_MS};
 use crate::ui::app::App;
 use crate::ui::state::Page;
 use agent_relay_desktop_core::contract::method;
@@ -56,32 +52,6 @@ impl App {
         identity
     }
 
-    pub fn skip_layout(&self) -> SkipPanelLayout {
-        self.prefs()
-            .get(LAYOUT_KEY)
-            .and_then(|value| value.as_str())
-            .and_then(SkipPanelLayout::from_name)
-            .unwrap_or_default()
-    }
-
-    pub fn set_skip_layout(&self, layout: SkipPanelLayout) {
-        if self.skip_layout() == layout {
-            return;
-        }
-        let saved = self
-            .inner
-            .prefs
-            .borrow_mut()
-            .set(LAYOUT_KEY, serde_json::Value::String(layout.as_str().into()));
-        if let Err(error) = saved {
-            eprintln!("Agent Relay could not save the Skip panel's layout: {error}");
-        }
-        self.render_skip_panel();
-        if layout != SkipPanelLayout::Collapsed {
-            self.schedule_skip_summary();
-        }
-    }
-
     pub fn skip_enabled(&self) -> bool {
         self.with_state(|state| state.skip.enabled())
     }
@@ -121,32 +91,20 @@ impl App {
 
     // The page shown.
 
-    /// The page the window shows, as Skip is told about it.
+    /// Home, as Skip is told about it. Only Home talks to Skip.
     fn skip_page_now(&self) -> Option<SkipPageSnapshot> {
-        let shell = self.shell()?;
-        Some(match self.page() {
-            Page::Sessions => {
-                let drawn = shell.pages.sessions.drawn.borrow();
-                let rows: Vec<_> = drawn.iter().map(|row| row.session.clone()).collect();
-                let search = self.with_state(|state| state.session_search.clone());
-                skip_sessions_page(&rows, &search, chrono::Utc::now().timestamp_millis())
-            }
-            Page::Chat => {
-                let key = shell.pages.chat.selected.borrow().clone();
-                let Some(agent) = key.and_then(|key| self.chat_agent(&key)) else {
-                    return Some(skip_plain_page("chat", CHAT_TITLE, CHAT_SUBTITLE));
-                };
-                let entries = shell.pages.chat.thread.latest_entries(SKIP_TRANSCRIPT_LINES * 2);
-                match agent.row() {
-                    Some(row) => skip_session_page(row, &entries),
-                    None => skip_agent_page(&agent.key(), &agent.name(), &agent.meta(), &entries),
-                }
-            }
-            Page::Messages => {
-                skip_plain_page("messages", Page::Messages.title(), Page::Messages.subtitle())
-            }
-            Page::Settings(pane) => super::actions::settings_page(pane),
-        })
+        if self.page() != Page::Home {
+            return None;
+        }
+        let machines = self.workspace_machines();
+        Some(self.with_state(|state| {
+            let live = state
+                .local_sessions
+                .iter()
+                .filter(|session| session.live && session.registration.is_some())
+                .count();
+            home_page(&state.workspace.topics(), &machines, live)
+        }))
     }
 
     /// Notes the page shown, and draws the panel; a new page is summarized
@@ -187,7 +145,7 @@ impl App {
         if let Some(timer) = shell.skip.timer.borrow_mut().take() {
             timer.remove();
         }
-        let wanted = self.skip_layout() != SkipPanelLayout::Collapsed
+        let wanted = self.page() == Page::Home
             && self.with_state(|state| {
                 let skip = &state.skip;
                 skip.enabled()

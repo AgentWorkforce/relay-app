@@ -49,7 +49,8 @@ impl ChatActivity {
         }
     }
 
-    fn rank(self) -> u8 {
+    /// Working first, ended last.
+    pub fn rank(self) -> u8 {
         match self {
             ChatActivity::Working => 0,
             ChatActivity::Idle => 1,
@@ -455,7 +456,7 @@ fn listed(agent: &RosterAgent, rows: &[LocalSessionRow]) -> bool {
 
 /// What an agent elsewhere is doing: the turn its desktop reports when it
 /// reports one (working only while a turn runs), else its liveness.
-fn elsewhere_activity(agent: &RosterAgent) -> ChatActivity {
+pub fn elsewhere_activity(agent: &RosterAgent) -> ChatActivity {
     if agent.liveness == Liveness::Offline {
         return ChatActivity::Offline;
     }

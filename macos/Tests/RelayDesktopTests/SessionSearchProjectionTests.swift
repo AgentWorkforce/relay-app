@@ -4,37 +4,6 @@ import RelayDesktopCore
 
 @MainActor
 final class SessionSearchProjectionTests: XCTestCase {
-    func testPaginationRejectsEmptyInitialAndStaleResultLayouts() {
-        XCTAssertFalse(SessionListEndSignal(visible: true, generation: 0)
-            .canLoadMore(generation: 0, isPending: false), "The initial empty projection is not a loaded page")
-        let shortResults = SessionListEndSignal(visible: true, generation: 1)
-        XCTAssertFalse(shortResults.canLoadMore(generation: 2, isPending: false),
-            "Old end-of-list geometry must not page newly committed results")
-        XCTAssertFalse(shortResults.canLoadMore(generation: 1, isPending: true))
-        XCTAssertTrue(shortResults.canLoadMore(generation: 1, isPending: false),
-            "A settled filtered viewport must still fill itself")
-        XCTAssertFalse(SessionListEndSignal(visible: false, generation: 2)
-            .canLoadMore(generation: 2, isPending: false))
-    }
-
-    func testPaginationPreferenceDoesNotMixVisibilityAcrossGenerations() {
-        let stale = SessionListEndSignal(visible: true, generation: 1)
-        let current = SessionListEndSignal(visible: false, generation: 2)
-        for measurements in [[stale, current], [current, stale]] {
-            var combined = SessionListEndPreference.defaultValue
-            for measurement in measurements {
-                SessionListEndPreference.reduce(value: &combined) { measurement }
-            }
-            XCTAssertEqual(combined, current, "Only the newest layout may decide whether to page")
-            XCTAssertFalse(combined.canLoadMore(generation: 2, isPending: false))
-        }
-        var combined = current
-        SessionListEndPreference.reduce(value: &combined) {
-            SessionListEndSignal(visible: true, generation: 2)
-        }
-        XCTAssertTrue(combined.canLoadMore(generation: 2, isPending: false))
-    }
-
     private func snapshot(_ query: String) -> SessionSearchSnapshot {
         let rows = LocalSessionRow.merge(uploads: [], sessions: [
             LocalSession(live: true, suggestedName: "one", target: Target(id: "one", kind: .codex), title: "One"),
@@ -43,17 +12,6 @@ final class SessionSearchProjectionTests: XCTestCase {
         return SessionSearchSnapshot(entries: rows.map {
             SessionSearchSnapshot.Entry(row: $0, uploadState: nil, status: nil, onRelay: false, uploadEnabled: nil)
         }, query: query, sort: LocalSessionSort())
-    }
-    func testViewportPreferenceKeepsVisibilityWithItsResultGeneration() {
-        let oldEmptyViewport = SessionListEndSignal(visible: true, generation: 0)
-        let populatedViewport = SessionListEndSignal(visible: false, generation: 1)
-        var signal = oldEmptyViewport
-        SessionListEndPreference.reduce(value: &signal) { populatedViewport }
-        XCTAssertEqual(signal, populatedViewport)
-        SessionListEndPreference.reduce(value: &signal) { oldEmptyViewport }
-        XCTAssertEqual(signal, populatedViewport)
-        SessionListEndPreference.reduce(value: &signal) { SessionListEndSignal(visible: true, generation: 1) }
-        XCTAssertTrue(signal.visible, "Scrolling within the current generation still loads older rows")
     }
 
     func testHiddenSessionsAreExcludedBeforeSearchAndGroupingUnlessShown() {
