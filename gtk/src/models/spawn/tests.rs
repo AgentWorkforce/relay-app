@@ -24,6 +24,7 @@ fn status(state: SpawnState, node: Option<&str>, error: Option<&str>) -> SpawnSt
         harness_descriptors: Some(core_descriptors()),
         claim: None,
         credential_refused: None,
+        name_note: None,
         plan_limit: None,
         name_note: None,
     }
@@ -365,4 +366,30 @@ fn optional_cap_input_and_unlimited_copy() {
         }),
         "42 places in use. No limit."
     );
+}
+
+#[test]
+fn node_name_input_matches_the_core_and_mac() {
+    for text in ["", "   "] {
+        assert_eq!(spawn_node_name_input(text).as_deref(), Some(""));
+    }
+    assert_eq!(spawn_node_name_input(" studio-mac ").as_deref(), Some("studio-mac"));
+    assert_eq!(spawn_node_name_input("mac2").as_deref(), Some("mac2"));
+    let longest = "a".repeat(63);
+    assert_eq!(spawn_node_name_input(&longest), Some(longest.clone()));
+    for text in [
+        "Studio-Mac", "studio mac", "-studio", "studio-", "studio--mac", "studio@mac", "studio_mac", "é",
+    ] {
+        assert_eq!(spawn_node_name_input(text), None, "{text}");
+    }
+    assert_eq!(spawn_node_name_input(&"a".repeat(64)), None);
+    assert_eq!(spawn_node_name_placeholder(None), "This computer's name");
+    let spawn = SpawnStatus {
+        node_name: Some("mac-desktop".into()),
+        name_note: Some("taken".into()),
+        ..SpawnStatus::default()
+    };
+    assert_eq!(spawn_node_name_placeholder(Some(&spawn)), "mac-desktop");
+    assert_eq!(spawn_node_name_note(Some(&spawn)).as_deref(), Some("taken"));
+    assert_eq!(SPAWN_NODE_NAME_TITLE, "Name on Agent Relay");
 }
