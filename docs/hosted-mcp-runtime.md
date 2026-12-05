@@ -63,14 +63,22 @@ cannot name the chat. Agent Relay installs a PreToolUse hook beside the hosted
 entry in each shared Claude login's `settings.json`:
 
 ```json
-{"matcher": "^(mcp__agent-relay__.+|mcp__plugin_.+_agent-relay__.+)$",
+{"matcher": "^(mcp__agent-relay(-sessions)?__.+|mcp__plugin_.+_agent-relay(-sessions)?__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+)$",
  "hooks": [{"type": "command", "command": "<probe> claude-attestation-hook", "timeout": 5}]}
 ```
 
-The matcher covers the user-scope `agent-relay` server and the same server
-bundled in a plugin. Install, repair and uninstall add and remove only this
-group's Agent Relay command; other hooks and settings stay. Claude Code's setup
-reports **Setup needed** until both the MCP entry and the hook are present.
+The matcher covers the user-scope `agent-relay` server, the same server
+bundled in a plugin, and cloud Agent Relay connectors/web-plugin servers
+(`mcp__claude_ai_Agent_Relay__*`, `mcp__agent-relay-sessions__*`, and
+`mcp__plugin_<plugin>_agent-relay-sessions__*`). For cloud connectors and
+web-plugin servers in a local Claude Code chat, actor-dependent calls
+(including `join_relay` and messaging tools) are denied and redirected to the
+local desktop `mcp__agent-relay__*` server so the chat registers locally and
+uses its verified desktop identity; identity-free tools (such as
+`open_shared_sessions` and shared-session reads) remain allowed. Install,
+repair and uninstall add and remove only this group's Agent Relay command;
+other hooks and settings stay. Claude Code's setup reports **Setup needed**
+until both the MCP entry and the hook are present.
 
 For each call to a tool that acts as the chat, the hook reads Claude's
 `session_id`, `tool_name` and `tool_use_id`, and asks the core over the session

@@ -167,3 +167,37 @@ fn stale_desktop_identity_denies_the_call_without_a_proof() {
     assert_eq!(printed["hookSpecificOutput"]["permissionDecision"], "deny");
     assert!(printed["hookSpecificOutput"].get("updatedInput").is_none());
 }
+
+#[test]
+fn cloud_connector_actor_calls_are_denied_and_identity_free_tools_stay_allowed() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("missing.sock");
+
+    for (full, local) in [
+        (
+            "mcp__claude_ai_Agent_Relay__join_relay",
+            "mcp__agent-relay__join_relay",
+        ),
+        (
+            "mcp__plugin_agent-relay_agent-relay-sessions__send_relay_message",
+            "mcp__agent-relay__send_relay_message",
+        ),
+    ] {
+        let mut input = hook_input();
+        input["tool_name"] = json!(full);
+        let output = invoke(&missing, &input);
+        assert!(output.status.success(), "{full}: {output:?}");
+        let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let decision = &printed["hookSpecificOutput"];
+        assert_eq!(decision["permissionDecision"], "deny", "{full}");
+        assert!(decision.get("updatedInput").is_none(), "{full}");
+        let reason = decision["permissionDecisionReason"].as_str().unwrap();
+        assert!(reason.contains(local), "{full}: {reason}");
+    }
+
+    let mut allowed = hook_input();
+    allowed["tool_name"] = json!("mcp__claude_ai_Agent_Relay__open_shared_sessions");
+    let output = invoke(&missing, &allowed);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty());
+}

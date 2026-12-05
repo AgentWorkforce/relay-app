@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Local Claude Code chats register locally instead of through the Claude cloud connector.** On macOS, Linux and Windows, Agent Relay's Claude Code PreToolUse hook now intercepts actor and registration calls (such as `join_relay` and `send_relay_message`) made through Claude's cloud Agent Relay connector (`mcp__claude_ai_Agent_Relay__*`) or the Claude Code on the web plugin (`*agent-relay-sessions__*`) and redirects the agent to the local desktop `mcp__agent-relay__*` tools so the chat registers locally with its verified desktop identity. Identity-free tools such as `open_shared_sessions` and session search stay available on the connector.
+
 - **T3 Code chats on Windows.** On Windows, the bundled Agent Relay core now supports T3 Code chats in Agent Relay Desktop.
 
 - **Faster Skip voice turns for native Codex sessions.** On macOS, Linux and Windows, a Skip voice message delivered to a native Codex session requests the Fast service tier when Agent Relay Cloud verifies the exact message, recipient and session. If that check fails or expires, the turn uses the usual service tier. Ordinary messages are unchanged.
