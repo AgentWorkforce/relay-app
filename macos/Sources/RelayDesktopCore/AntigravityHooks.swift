@@ -1,0 +1,19 @@
+import Foundation
+
+/// The `antigravity_direct_delivery` setting's wording on the Antigravity
+/// provider page, shared with Linux and Windows
+/// (`agent_relay_app::models::ANTIGRAVITY_HOOKS_*`). Agent Relay's hooks in
+/// `~/.gemini/config/hooks.json` hand an Antigravity conversation its
+/// messages at its next step or when its turn ends. Adding Antigravity as a
+/// provider turns them on. The core has them on macOS, Linux (x64) and
+/// Windows (`antigravity::proof::SUPPORTED`).
+public enum AntigravityHooks {
+    public static let title = "Antigravity conversations"
+    public static let onExplanation = "Agent Relay's hooks are in ~/.gemini/config/hooks.json. An Antigravity conversation gets its messages at its next step or when its turn ends."
+    public static let offExplanation = "Without Agent Relay's hooks, messages for an Antigravity conversation wait in its inbox, unheard. Turn this on to add them to ~/.gemini/config/hooks.json, so an Antigravity conversation gets its messages at its next step or when its turn ends."
+    /// Shown when the core reports no hooks setting: before Antigravity has
+    /// run here, or where the core has no hooks (Linux on arm64).
+    public static let unavailable = "Open Antigravity once on this computer, then return here to connect its messages. Messaging Antigravity conversations is available on macOS, Linux (x64) and Windows; Antigravity sessions are listed and uploaded everywhere."
+    public static let turnOnHelp = "Add Agent Relay's hooks to Antigravity"
+    public static let turnOffHelp = "Remove Agent Relay's hooks from Antigravity"
+}

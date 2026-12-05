@@ -25,6 +25,7 @@ fn status(state: SpawnState, node: Option<&str>, error: Option<&str>) -> SpawnSt
         claim: None,
         credential_refused: None,
         plan_limit: None,
+        name_note: None,
     }
 }
 

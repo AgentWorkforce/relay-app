@@ -47,6 +47,9 @@ impl Installer {
         endpoint: Option<&str>,
         helper: Option<&str>,
     ) -> ToolIntegration {
+        if id == antigravity::ID {
+            return self.antigravity_report(name, choices);
+        }
         let supported = Self::supported_provider(id);
         let external = external::setup(id, &self.home);
         let (detected, copilot) = self.row_detection(id);
@@ -140,6 +143,41 @@ impl Installer {
             can_install,
             can_repair,
             can_uninstall,
+        }
+    }
+
+    /// Antigravity's row: its hooks, never a hosted MCP entry, so it has
+    /// nothing to install, repair or uninstall.
+    fn antigravity_report(
+        &self,
+        name: &str,
+        choices: &Result<Option<Vec<String>>, String>,
+    ) -> ToolIntegration {
+        let selected = choices
+            .as_ref()
+            .ok()
+            .and_then(Option::as_ref)
+            .is_some_and(|ids| ids.iter().any(|i| i == antigravity::ID));
+        let failure = self
+            .failures
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(antigravity::ID)
+            .cloned();
+        let row = self.antigravity_row(selected, failure.as_deref());
+        ToolIntegration {
+            id: antigravity::ID.into(),
+            name: name.into(),
+            detected: row.detected,
+            onboarding_available: None,
+            supported: false,
+            selected: row.selected,
+            state: row.state.into(),
+            status_label: row.label.into(),
+            detail: self.development_detail(antigravity::ID, row.detail),
+            can_install: false,
+            can_repair: false,
+            can_uninstall: false,
         }
     }
 

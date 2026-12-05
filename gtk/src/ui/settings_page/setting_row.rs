@@ -11,6 +11,7 @@ pub enum SettingRow {
     Hermes,
     DevinDelivery,
     CursorDelivery,
+    AntigravityDelivery,
     ClaudeFolders,
     ClaudeSessionHook,
     QuestionEscalation,

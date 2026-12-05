@@ -4,7 +4,7 @@ import SwiftUI
 /// added explicitly, see `ToolsModel.addedExplicitly`), added by hand.
 struct ProviderEnablePanel: View {
     static let title = "Add provider"
-    static let detail = "Installed providers appear in the sidebar automatically. Add others here, including GitHub Copilot and Amp."
+    static let detail = "Installed providers appear in the sidebar automatically. Add others here, including Antigravity, GitHub Copilot and Amp."
 
     var tools: ToolsModel
 

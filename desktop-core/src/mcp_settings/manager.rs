@@ -3,6 +3,7 @@ use crate::contract::tool_integrations::ToolsReport;
 use agent_relay_node::relay::protocol::RpcError;
 
 pub(super) const TOOLS: &[(&str, &str)] = &[
+    (antigravity::ID, "Antigravity"),
     ("codex", "Codex"),
     ("claude", "Claude Code"),
     ("conductor", "Conductor"),
@@ -99,12 +100,16 @@ impl Installer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let saved = self.replaced_selection()?;
+        let previously = |id: &String| saved.as_ref().is_some_and(|previous| previous.contains(id));
         if ids.iter().any(|id| {
             !Self::supported_provider(id) && external::host_providers(id).is_empty()
                 // A reopened chooser may retain an existing external sidebar
                 // choice, but cannot request a new unsupported installation.
-                && !(external::setup(id, &self.home).is_some()
-                    && saved.as_ref().is_some_and(|previous| previous.contains(id)))
+                && !(external::setup(id, &self.home).is_some() && previously(id))
+                // Antigravity has no MCP to install: a chooser keeps it once
+                // it was added or its hooks are on (both apps retain it).
+                && !(id == antigravity::ID
+                    && (previously(id) || self.antigravity_delivery_on()))
         }) {
             return Err(RpcError::invalid_params(
                 "Agent Relay has not added automatic MCP setup for this provider yet.",
@@ -207,6 +212,15 @@ impl Installer {
             .remove(id);
         if id == "cursor" && !matches!(action, "disable" | "uninstall") {
             self.request_cursor_hooks();
+        }
+        // Adding Antigravity is turning its hooks on; deselecting takes them out.
+        if id == antigravity::ID && antigravity::SUPPORTED {
+            if let Err(error) = self.set_antigravity_delivery(action == "enable") {
+                self.failures
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .insert(id.into(), error);
+            }
         }
         if action == "uninstall" {
             if id == "codex" {
