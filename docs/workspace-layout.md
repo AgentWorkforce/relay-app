@@ -2369,16 +2369,19 @@ extension under `~/.vscode/extensions`, chosen by its version. A bundled
 `extensions/copilot` is also recognized when its manifest identifies GitHub's
 `copilot-chat`. Its page lists what Copilot needs and the detection result.
 Setup uses a revocable provider grant from the current Agent Relay account.
-On macOS the native harness's `~/.copilot/mcp-config.json` (`COPILOT_HOME`
+On macOS and Windows the native harness's `~/.copilot/mcp-config.json` (`COPILOT_HOME`
 replaces `~/.copilot`) selects the app-owned stdio MCP bridge; Core keeps the
 grant and signs native calls at dispatch after the editor's normal approval.
 The legacy configuration retains an http server under `servers` in VS Code's user
 `mcp.json` (`~/Library/Application Support/Code/User` on macOS,
 `$XDG_CONFIG_HOME/Code/User` on Linux, `%APPDATA%\Code\User` on Windows;
-`VSCODE_PORTABLE` selects its `user-data/User`). On macOS the same choice
+`VSCODE_PORTABLE` selects its `user-data/User`). On macOS and Windows the same choice
 installs the owned native session/tool/stop hooks plus a separate no-op
 pre-MCP observer, preserving the public four-hook schema and user hooks.
-Linux and Windows retain HTTP in both configurations. The native Copilot server
+Copilot runs a hook's `command` with a Unix shell but, on Windows, only its
+`powershell` field, as `powershell.exe -nop -nol -c <command>`, so the Windows
+hooks are written there and the helper runs under that PowerShell. Linux
+retains HTTP in both configurations. The native Copilot server
 uses `agentrelay`; legacy VS Code uses `relayhistory`. VS Code keys root MCP
 enablement by name and can forward its global configuration into the native
 harness, so separate names prevent a legacy HTTP import from replacing native
@@ -2388,7 +2391,7 @@ foreign `relayhistory` entries or an unowned legacy `agentrelay` shadow. Failed 
 reporting the error; uninstall cleans each owned file even if a sibling fails.
 Verified messaging requires
 Cloud's Copilot attestation capability for the exact signed-in account and
-identity-sync generation; Linux and Windows report messaging unavailable.
+identity-sync generation; Linux reports messaging unavailable.
 History uses RelayHistory's native `copilot` reader and the existing automatic
 upload and sharing policy. The older Local harness has no history or wake
 adapter. The native runtime probes and the still-pending packaged end-to-end

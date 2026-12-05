@@ -113,17 +113,40 @@ impl Backup {
         Ok(())
     }
 }
+/// Copilot runs a hook's `command` with a Unix shell, which `exec`s the
+/// helper. On Windows it runs only the `powershell` field, as
+/// `powershell.exe -nop -nol -c <command>`, which calls it with `&`.
+const FIELD: &str = if cfg!(windows) {
+    "powershell"
+} else {
+    "command"
+};
+const RUN: &str = if cfg!(windows) { "& " } else { "exec " };
+/// A single-quoted path: POSIX shell closes and reopens the quote around a
+/// `'`; PowerShell writes it twice.
 fn quote(path: &Path) -> String {
-    format!("'{}'", path.to_string_lossy().replace('\'', "'\"'\"'"))
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        format!("'{}'", path.replace('\'', "''"))
+    } else {
+        format!("'{}'", path.replace('\'', "'\"'\"'"))
+    }
+}
+fn unquote(inner: &str) -> String {
+    if cfg!(windows) {
+        inner.replace("''", "'")
+    } else {
+        inner.replace("'\"'\"'", "'")
+    }
 }
 fn value(helper: &Path, development: bool) -> Value {
     let command = format!(
-        "exec {} copilot-mcp-observe{}",
+        "{RUN}{} copilot-mcp-observe{}",
         quote(helper),
         if development { " --dev" } else { "" }
     );
     json!({"version":1,"agentRelayManagedBy":"agent-relay-desktop","hooks":{
-        "preMcpToolCall":[{"type":"command","command":command,"timeoutSec":5}]}})
+        "preMcpToolCall":[{"type":"command",FIELD:command,"timeoutSec":5}]}})
 }
 fn valid_path(path: &Path) -> bool {
     path.is_absolute()
@@ -169,12 +192,12 @@ fn hook_helper(document: &Value, development: bool) -> Option<PathBuf> {
     } else {
         " copilot-mcp-observe"
     };
-    let encoded = document["hooks"]["preMcpToolCall"][0]["command"]
+    let encoded = document["hooks"]["preMcpToolCall"][0][FIELD]
         .as_str()?
-        .strip_prefix("exec ")?
+        .strip_prefix(RUN)?
         .strip_suffix(suffix)?;
     let inner = encoded.strip_prefix('\'')?.strip_suffix('\'')?;
-    Some(PathBuf::from(inner.replace("'\"'\"'", "'")))
+    Some(PathBuf::from(unquote(inner)))
 }
 fn read(path: &Path) -> Result<Bytes, String> {
     providers::safe_parent(path)?;

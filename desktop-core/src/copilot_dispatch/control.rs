@@ -11,14 +11,69 @@ use std::time::UNIX_EPOCH;
 
 const TAIL: u64 = 8 << 20;
 
-pub(super) fn identity(metadata: &Metadata) -> Option<FileIdentity> {
+/// The open file's identity. Unix names it by device and inode, Windows by
+/// volume serial and file index: NTFS tunneling gives a file created in a
+/// replaced one's place the old creation time, so that alone is no identity.
+pub(super) fn file_identity(file: &File) -> Option<FileIdentity> {
+    let metadata = file.metadata().ok()?;
     #[cfg(unix)]
     let (device, inode) = {
         use std::os::unix::fs::MetadataExt;
         (metadata.dev(), metadata.ino())
     };
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    let (device, inode) = windows_index(file)?;
+    #[cfg(not(any(unix, windows)))]
     let (device, inode) = (0, 0);
+    with_birth(&metadata, device, inode)
+}
+
+/// The identity of what is at `path` now, never following a final link.
+pub(super) fn path_identity(path: &Path) -> Option<FileIdentity> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::symlink_metadata(path).ok()?;
+        with_birth(&metadata, metadata.dev(), metadata.ino())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_READ_ATTRIBUTES is not subject to sharing, so a file another
+        // process holds open is still named. FILE_FLAG_OPEN_REPARSE_POINT.
+        let file = OpenOptions::new()
+            .access_mode(0x80)
+            .share_mode(0x7)
+            .custom_flags(0x0020_0000)
+            .open(path)
+            .ok()?;
+        file_identity(&file)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let metadata = std::fs::symlink_metadata(path).ok()?;
+        with_birth(&metadata, 0, 0)
+    }
+}
+
+#[cfg(windows)]
+fn windows_index(file: &File) -> Option<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
+    };
+    // SAFETY: the handle is live for this borrow; the structure is plain data.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle() as _, &mut info) } == 0 {
+        return None;
+    }
+    Some((
+        u64::from(info.dwVolumeSerialNumber),
+        (u64::from(info.nFileIndexHigh) << 32) | u64::from(info.nFileIndexLow),
+    ))
+}
+
+fn with_birth(metadata: &Metadata, device: u64, inode: u64) -> Option<FileIdentity> {
     Some(FileIdentity {
         device,
         inode,
@@ -53,9 +108,6 @@ fn open(path: &Path) -> Result<File, &'static str> {
         .open(path)
         .map_err(|_| "native_control_unavailable")?;
     unchanged(path, &file)?;
-    if identity(&before) != identity(&file.metadata().map_err(|_| "native_control_unavailable")?) {
-        return Err("native_control_replaced");
-    }
     Ok(file)
 }
 
@@ -71,7 +123,8 @@ fn unchanged(path: &Path, file: &File) -> Result<(), &'static str> {
     }
     if !current.is_file()
         || !held.is_file()
-        || identity(&current) != identity(&held)
+        || path_identity(path).is_none()
+        || path_identity(path) != file_identity(file)
         || !agent_relay_node::platform::fs::owned_by_current_user(&held)
         || !agent_relay_node::platform::fs::private_to_owner(&held, 0o022)
     {
@@ -99,7 +152,7 @@ pub(super) fn anchor(path: &Path) -> Result<Anchor, &'static str> {
     }
     unchanged(path, &file)?;
     Ok(Anchor {
-        file: identity(&metadata).ok_or("native_control_unavailable")?,
+        file: file_identity(&file).ok_or("native_control_unavailable")?,
         offset,
     })
 }
@@ -107,7 +160,7 @@ pub(super) fn anchor(path: &Path) -> Result<Anchor, &'static str> {
 fn tail(path: &Path, anchor: &Anchor) -> Result<Vec<u8>, &'static str> {
     let mut file = open(path)?;
     let metadata = file.metadata().map_err(|_| "native_control_unavailable")?;
-    if identity(&metadata).as_ref() != Some(&anchor.file) || metadata.len() < anchor.offset {
+    if file_identity(&file).as_ref() != Some(&anchor.file) || metadata.len() < anchor.offset {
         return Err("native_control_replaced");
     }
     if metadata.len() - anchor.offset > TAIL {

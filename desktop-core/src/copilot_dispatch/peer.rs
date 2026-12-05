@@ -144,10 +144,7 @@ pub(super) fn held(
         .sessions()
         .join(sid)
         .join(format!("inuse.{}.hold", runtime.pid));
-    let stamp = std::fs::metadata(hold)
-        .ok()
-        .and_then(|m| control::identity(&m))
-        .ok_or("native_chat_unavailable")?;
+    let stamp = control::path_identity(&hold).ok_or("native_chat_unavailable")?;
     if table.process(runtime.pid) != Some(runtime) {
         return Err("native_peer_changed");
     }
@@ -166,12 +163,14 @@ pub(super) fn hook(
     // The caller already passed SessionDirectory::copilot_hook, which verifies
     // the managed command, signature and direct ancestry. Snapshot that same
     // incarnation for later redemption; do not infer SID from this parent.
+    // On Windows the hook runs under the PowerShell Copilot starts it with.
     let table = SystemProcesses::default();
     let hook = table
         .process(pid)
         .filter(|p| p.uid == uid)
         .ok_or("native_peer_unavailable")?;
-    let runtime = proof::runtime(&table, hook.parent, uid).ok_or("native_peer_unavailable")?;
+    let launcher = proof::hook_launcher(&table, &hook).ok_or("native_peer_unavailable")?;
+    let runtime = proof::runtime(&table, launcher, uid).ok_or("native_peer_unavailable")?;
     let peer = held(installer, runtime, sid)?;
     if table.process(pid) != Some(hook) {
         return Err("native_peer_changed");

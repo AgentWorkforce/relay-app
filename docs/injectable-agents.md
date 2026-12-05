@@ -17,7 +17,7 @@ Agents on this machine come two ways:
    (desktop app and terminal), every live Claude Code terminal session, every
    Claude desktop-app session, every live Devin CLI session, every live Cursor
    CLI session, every live Cursor editor conversation, and verified native
-   Copilot harness chats in VS Code on macOS.
+   Copilot harness chats in VS Code on macOS and Windows.
 2. Pick a name (a default like `codex-relay-3f72` is suggested) and click the
    radio button. The app registers a Relaycast agent with that name.
 3. Anyone in the workspace can now `DM @codex-relay-3f72` or @mention it. The

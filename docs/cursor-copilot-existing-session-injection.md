@@ -15,7 +15,7 @@ hook waits for the next message and starts a turn with it
 Cloud agents are a different route ([Cursor Cloud](cursor-cloud.md)).
 
 The current VS Code **Copilot harness** has a verified native hook route on
-macOS ([Copilot in VS Code](#copilot-in-vs-code)). Standalone Copilot CLI and
+macOS and Windows ([Copilot in VS Code](#copilot-in-vs-code)). Standalone Copilot CLI and
 the older VS Code Local harness remain separate, unsupported delivery routes.
 
 ## Connect a Cursor CLI session
@@ -363,6 +363,24 @@ The earlier CLI 1.0.7 findings below do not describe this editor runtime:
   chat's registered desktop address instead. Independent editor chats were
   verified to keep separate MCP connections across an A → B → A switch.
 
+On Windows the same proof was checked live against VS Code's bundled
+`copilot-sdk-win32-arm64` 2.0.3 runtime. The process chain is
+`Code.exe` → `Code.exe --type=utility` →
+`copilot-runtime.exe --headless --stdio`, the runtime under the install's
+`[<commit>\]resources\app\node_modules.asar.unpacked\@microsoft\copilot-sdk-win32-<arch>\prebuilds\win32-<arch>\`
+(earlier SDKs used `@github`). Authenticode checks replace the macOS code-signing checks:
+`Code.exe` must be signed by Microsoft, the runtime by GitHub or Microsoft,
+and the helper must be the running core's own file. Copilot runs only a hook's
+`powershell` field on Windows, as `powershell.exe -nop -nol -c <command>`,
+so the managed hooks are written there and the helper is the shell's child,
+not the runtime's. The proof then requires that shell to be Windows
+PowerShell in `System32` (or Microsoft-signed `pwsh`), to be the runtime's
+child, and to have been given exactly this event's managed command. Copilot's
+journal and hold files are identified by volume serial and file index, because
+NTFS keeps a replaced file's creation time. Windows does not isolate one of a
+person's processes from another, so this proof does not defend against other
+code already running as that person.
+
 The live probes above establish native hook behavior and chat affinity. Full
 integration acceptance additionally requires the reviewed desktop build and
 hosted service: a disposable chat appears on Relay, receives a workspace DM,
@@ -385,15 +403,17 @@ single-use nonce. The proof does not establish cryptographic endpoint identity
 from a field the hook does not provide.
 
 Choose **GitHub Copilot** in provider setup and start a new chat
-with the **Copilot** harness. On macOS the native `~/.copilot/mcp-config.json`
+with the **Copilot** harness. On macOS and Windows the native `~/.copilot/mcp-config.json`
 uses the running app's `copilot-mcp` stdio bridge, pinned to the selected site,
 account and workspace. The legacy VS Code global user configuration retains
 HTTP for ordinary workspace tools under the distinct `relayhistory` server name.
 VS Code can forward its global MCP configuration into the native harness and
 stores root enablement by name, so using `agentrelay` for both would collide.
-Linux and Windows retain HTTP in both
-formats and report native messaging unavailable. Setup also installs the owned
-native hook file and a separate no-op `preMcpToolCall` observer file on macOS;
+Linux retains HTTP in both
+formats and reports native messaging unavailable. Setup also installs the owned
+native hook file and a separate no-op `preMcpToolCall` observer file on macOS
+and Windows (in Copilot's `powershell` hook field there, which is the only one
+it runs on Windows);
 the observer enables the SDK's control journal without changing tool arguments
 or permission decisions. Existing user hooks and other
 MCP servers stay intact. History uses RelayHistory's existing `copilot` reader;

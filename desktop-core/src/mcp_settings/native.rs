@@ -247,7 +247,7 @@ impl Installer {
             bearer_token_file: (id == "grok").then(|| self.grok_credentials_path()),
             endpoint: pinned.endpoint()?,
             headers,
-            copilot_stdio: (id == "copilot" && cfg!(target_os = "macos")).then(|| {
+            copilot_stdio: (id == "copilot" && super::copilot::NATIVE).then(|| {
                 providers::CopilotStdio {
                     command: self.copilot_helper(),
                     args: crate::copilot_dispatch::peer::arguments(

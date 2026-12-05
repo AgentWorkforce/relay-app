@@ -6,6 +6,12 @@ use providers::{HostedConfig, Inspection, Provider, ProviderFile};
 mod hooks;
 mod observer;
 
+/// Where Copilot chats can prove their identity natively (VS Code on macOS
+/// and Windows): there the managed MCP entry is the app-owned stdio helper,
+/// and the wake hooks and MCP observer are installed. Elsewhere Copilot gets
+/// hosted MCP setup only, and verified messaging is reported unavailable.
+pub(crate) const NATIVE: bool = agent_relay_node::relay::copilot::proof::SUPPORTED;
+
 impl Installer {
     pub(crate) fn copilot_epoch(&self) -> u64 {
         self.copilot_epoch.load(std::sync::atomic::Ordering::SeqCst)
@@ -33,7 +39,7 @@ impl Installer {
     /// equal to anything, so it always counts as a change.
     fn copilot_snapshot(&self) -> Result<Vec<Option<Vec<u8>>>, ()> {
         let mut paths: Vec<PathBuf> = self.copilot_files().into_iter().map(|f| f.path).collect();
-        if cfg!(target_os = "macos") {
+        if NATIVE {
             paths.push(self.copilot_config().hooks_file());
             paths.push(self.copilot_observer_path());
         }
@@ -54,11 +60,11 @@ impl Installer {
     }
 
     pub(super) fn copilot_configuration_connected(&self, id: &str, configured: bool) -> bool {
-        id == "copilot" && configured && !cfg!(target_os = "macos")
+        id == "copilot" && configured && !NATIVE
     }
 
     pub(super) fn copilot_messaging_unavailable(&self, id: &str) -> bool {
-        id == "copilot" && cfg!(target_os = "macos") && !self.copilot_attestation()
+        id == "copilot" && NATIVE && !self.copilot_attestation()
     }
 
     pub fn set_copilot_attestation_source(&self, verified: super::claude_hook::Verified) {
@@ -129,13 +135,13 @@ impl Installer {
         )
     }
     pub(super) fn copilot_hooks_ready(&self) -> bool {
-        !cfg!(target_os = "macos")
+        !NATIVE
             || (self.helper.copilot_usable()
                 && self.copilot_settings().enabled()
                 && self.copilot_observer().enabled())
     }
     pub(super) fn set_copilot_hooks(&self, enabled: bool) -> Result<(), String> {
-        if !cfg!(target_os = "macos") {
+        if !NATIVE {
             return Ok(());
         }
         let directory = self
@@ -223,12 +229,12 @@ impl Installer {
         write: impl Fn(&ProviderFile) -> Result<(), String>,
         install_hooks: impl FnOnce() -> Result<(), String>,
     ) -> Result<(), String> {
-        let hooks = cfg!(target_os = "macos")
+        let hooks = NATIVE
             .then(|| {
                 hooks::Backup::capture(self.copilot_config().hooks_file(), self.copilot_settings())
             })
             .transpose()?;
-        let observer = cfg!(target_os = "macos").then(|| self.copilot_observer());
+        let observer = NATIVE.then(|| self.copilot_observer());
         let observer_backup = observer
             .as_ref()
             .map(observer::Settings::snapshot)
@@ -316,7 +322,10 @@ impl Installer {
         if id != "copilot" {
             return detail;
         }
-        let guidance = if cfg!(target_os = "macos") {
+        // The Copilot desktop app is proven on macOS only; Windows proves VS Code.
+        let guidance = if NATIVE && cfg!(windows) {
+            "Start a new VS Code chat with the Copilot harness and approve the Agent Relay MCP connection if asked. Incoming messages can resume the chat while its stop hook waits; VS Code and the chat must remain running. History uploads follow your sharing settings automatically. The legacy Local harness cannot verify its Relay identity and has no wake or history support."
+        } else if NATIVE {
             "Start a new chat in GitHub Copilot desktop or VS Code with the Copilot harness and approve the Agent Relay MCP connection if asked. Incoming messages can resume the chat while its stop hook waits; the app and chat must remain running. History uploads follow your sharing settings automatically. The legacy Local harness cannot verify its Relay identity and has no wake or history support."
         } else {
             "Copilot MCP configuration and native Copilot harness history are available. Verified messaging and waking local VS Code Copilot chats are currently unavailable on this platform. Start a new chat to load the MCP connection. The legacy Local harness cannot verify its Relay identity and has no history support."

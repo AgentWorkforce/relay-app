@@ -119,6 +119,18 @@ thread with the setup skill prompt prefilled. Session messaging controls live
 on each provider's page, including Cursor (detected through `%USERPROFILE%\.cursor`).
 **Ask Claude chats to join** is on by default once after sign-in; an explicit
 saved Off choice stays off.
+
+**GitHub Copilot (VS Code)** works as on macOS: setup points the native
+Copilot harness at the core's own `copilot-mcp` helper and installs Agent
+Relay's Copilot hooks, so a new chat with the **Copilot** harness appears on
+Relay, can send and read as its own agent, and is woken by incoming messages
+while VS Code stays open. Copilot runs hooks on Windows only through their
+`powershell` field (`powershell.exe -nop -nol -c <command>`); the core checks
+the Authenticode signatures of VS Code (Microsoft) and its bundled Copilot
+runtime (GitHub), the process chain, and that Windows PowerShell ran exactly
+the managed hook command. An existing Copilot setup is rewritten in that field
+by itself after updating. See [Copilot in
+VS Code](../docs/cursor-copilot-existing-session-injection.md#copilot-in-vs-code).
 Windows toast notifications need no
 permission prompt.
 It is a thin client of the relay core, `agent-relay-probe serve`,

@@ -46,7 +46,7 @@ fn repair_migrates_shipped_http_lineage_and_both_imported_configs_keep_native_di
     let mut effective = user.clone();
     effective.extend(forwarded.clone());
     assert_eq!(effective["agentrelay"], user["agentrelay"]);
-    if cfg!(target_os = "macos") {
+    if crate::mcp_settings::copilot::NATIVE {
         assert_eq!(effective["agentrelay"]["type"], "stdio");
         assert_eq!(
             effective["agentrelay"]["command"],
@@ -86,7 +86,7 @@ fn repair_migrates_shipped_http_lineage_and_both_imported_configs_keep_native_di
     assert!(row.selected);
     assert_eq!(
         row.state,
-        if cfg!(target_os = "macos") {
+        if crate::mcp_settings::copilot::NATIVE {
             "installed"
         } else {
             "configured"
@@ -122,7 +122,7 @@ fn foreign_new_namespace_or_native_shadow_refuses_setup_without_mutation() {
         assert!(result.is_err(), "{name}");
         assert_eq!(fs::read_to_string(path).unwrap(), original);
         assert!(!app.native.locations.copilot_harness.exists());
-        if cfg!(target_os = "macos") {
+        if crate::mcp_settings::copilot::NATIVE {
             assert!(!app.copilot_hooks_ready());
         }
     }

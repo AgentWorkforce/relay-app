@@ -140,11 +140,11 @@ fn recognized_legacy_helper_repairs_but_arbitrary_absolute_command_does_not() {
 fn shell_metacharacters_cannot_extend_the_hook_command() {
     let (_dir, settings) = fixture(false);
     let mut document = value(&settings.helper, false);
-    let command = document["hooks"]["preMcpToolCall"][0]["command"]
+    let command = document["hooks"]["preMcpToolCall"][0][FIELD]
         .as_str()
         .unwrap()
         .to_owned();
-    document["hooks"]["preMcpToolCall"][0]["command"] = json!(format!("{command}; echo foreign"));
+    document["hooks"]["preMcpToolCall"][0][FIELD] = json!(format!("{command}; echo foreign"));
     assert!(!owned(
         &serde_json::to_vec(&document).unwrap(),
         &settings.helper

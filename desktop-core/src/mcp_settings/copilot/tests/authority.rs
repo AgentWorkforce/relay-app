@@ -43,7 +43,7 @@ fn every_authoritative_change_revokes_pending_calls() {
         "uninstall",
         "signout",
     ];
-    if cfg!(target_os = "macos") {
+    if crate::mcp_settings::copilot::NATIVE {
         cases.extend(["hooks", "observer"]);
     }
     for change in cases {
