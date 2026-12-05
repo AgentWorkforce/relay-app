@@ -13,9 +13,21 @@
 //! proof is handed to Cloud before this answers, and `handoff` tells the hook
 //! to leave the call unchanged. A failed handoff is an error, never a
 //! fallback to the arguments: Claude's auto mode refuses a rewritten call.
+//!
+//! When Cloud also waits for a proof that arrives after its call
+//! (`claude_attestation_async_handoff`, declared by this login in
+//! [`crate::desktop_identity::async_handoff`]), the route answers at once
+//! with `pending` and hands the proof off in the background. A slow Cloud
+//! then delays the call instead of failing the hook. A call from this chat
+//! that the route refuses before answering gets a marker instead, so Cloud
+//! stops waiting for it. A call answered `pending` never gets one: if its
+//! proof cannot be made or Cloud refuses it, Cloud's wait ends the call
+//! (the owner's decision, 2026-11-28).
+//! `join_relay` keeps the synchronous handoff: it is denied without a proof.
+//! A background attempt is dropped once the account or its generation changes.
 
 use crate::claude_attestation::{self as attestation, Claims};
-use crate::desktop_identity::{claude::ClaudeIdentity, Identities};
+use crate::desktop_identity::{async_handoff::handoff_path, claude::ClaudeIdentity, Identities};
 use agent_relay_node::relay::cloud_session::{CloudAccount, CloudError};
 use agent_relay_node::relay::outbound::{payload, Outbound, OutboundError, Purpose, Request};
 use agent_relay_node::relay::store::{SessionKind, Target};
@@ -39,6 +51,13 @@ fn unavailable(message: &str) -> OutboundError {
 const HANDOFF_TIMEOUT: Duration = Duration::from_secs(3);
 const HANDOFF_RESERVE: Duration = Duration::from_secs(1);
 const ROUTE_BUDGET: Duration = Duration::from_millis(3_750);
+/// A background handoff (proof or marker) keeps retrying for this long:
+/// less than the 10 seconds Cloud waits for it.
+const BACKGROUND_BUDGET: Duration = Duration::from_secs(9);
+/// One background request waits at most this long before it is retried.
+const BACKGROUND_ATTEMPT: Duration = Duration::from_secs(5);
+/// The pause before a background request is retried.
+const BACKGROUND_RETRY: Duration = Duration::from_millis(250);
 
 fn identity_stale() -> OutboundError {
     OutboundError::new(
@@ -76,7 +95,7 @@ fn handoff_refused(error: &CloudError) -> Option<OutboundError> {
 
 /// What the diagnostics log records for a failed handoff: the status Cloud
 /// answered, never its body or the proof.
-fn handoff_failure(error: &CloudError) -> String {
+pub(crate) fn handoff_failure(error: &CloudError) -> String {
     match error {
         CloudError::SignedOut => "failed: signed out".into(),
         CloudError::Rejected => "failed: sign-in rejected".into(),
@@ -217,11 +236,6 @@ impl Binding {
         if !self.handoff {
             return Ok(());
         }
-        let path = format!(
-            "/workspaces/{}/{}",
-            agent_relay_node::relay::cloud_session::segment(&self.account.workspace_id),
-            attestation::HANDOFF_PATH
-        );
         let budget = deadline
             .saturating_duration_since(Instant::now())
             .min(HANDOFF_TIMEOUT);
@@ -229,7 +243,7 @@ impl Binding {
             budget,
             self.identities.plugins.cloud.request(
                 "POST",
-                path,
+                handoff_path(&self.account),
                 Some(json!({ "attestation": proof })),
             ),
         )
@@ -244,6 +258,138 @@ impl Binding {
         ));
         Err(refusal.unwrap_or_else(handoff_failed))
     }
+
+    /// What a proof needs that no identity sync can supply, checked before
+    /// the hook is answered `pending`: this key is the one the identity
+    /// registered, and a proof bound to the chat's credential has a user.
+    fn signable(&self, key: &attestation::Key) -> bool {
+        self.identity.key_matches(&key.registration())
+            && (!self.identity.sender().binds_credential || self.account.user_id.is_some())
+    }
+
+    /// Answers the hook `pending` and hands off in the background, or gives
+    /// the identities back when this key cannot sign the chat's proof.
+    fn answer_pending(
+        self,
+        key: Arc<attestation::Key>,
+        tool: &str,
+        tool_use_id: &str,
+        native_join: bool,
+    ) -> Result<Value, Identities> {
+        if !self.signable(&key) {
+            return Err(self.identities);
+        }
+        tokio::spawn(self.hand_off_in_background(key, tool.into(), tool_use_id.into()));
+        Ok(json!({
+            "attestation": null, "native_join": native_join, "handoff": true, "pending": true,
+        }))
+    }
+
+    /// The async handoff, after the hook was answered: the proof once it is
+    /// signed (syncing this chat's identity first if Cloud lacks it), and
+    /// nothing when it cannot be. Every outcome is one diagnostics line
+    /// naming the tool, never the proof or the tool call id.
+    async fn hand_off_in_background(
+        self,
+        key: Arc<attestation::Key>,
+        tool: String,
+        tool_use_id: String,
+    ) {
+        let started = Instant::now();
+        let deadline = started + BACKGROUND_BUDGET;
+        // The call already left needing this chat's identity. Whether its
+        // proof cannot be made or Cloud refuses it, no marker follows, so
+        // Cloud's wait ends the call and it never runs without that identity
+        // (the owner's decision, 2026-11-28).
+        let outcome = match self.proof(&key, &tool, &tool_use_id, deadline).await {
+            Ok(proof) => match self.deposit(json!({ "attestation": proof }), deadline).await {
+                Ok(()) => "handed off".to_string(),
+                Err(failure) => failure,
+            },
+            Err(_) => "could not sign".to_string(),
+        };
+        agent_relay_node::relay::diagnostics::write(format_args!(
+            "Claude proof background handoff for {tool} {outcome} after {} ms",
+            started.elapsed().as_millis()
+        ));
+    }
+
+    async fn deposit(&self, body: Value, deadline: Instant) -> Result<(), String> {
+        deposit(&self.identities, &self.account, self.generation, body, deadline).await
+    }
+}
+
+/// POSTs one handoff body until Cloud answers, a refusal, or `deadline`.
+/// Returns why it gave up, if it did: `dropped`, `refused: …`, `failed: …`
+/// or `timed out`, with the status Cloud last answered and never its body.
+/// Each attempt is for the account generation the call was made in: after a
+/// sign-out, an account switch or a new generation, the body is dropped
+/// instead of sent.
+async fn deposit(
+    identities: &Identities,
+    account: &CloudAccount,
+    generation: u64,
+    body: Value,
+    deadline: Instant,
+) -> Result<(), String> {
+    let mut failure = "timed out".to_string();
+    while Instant::now() < deadline {
+        let cloud = &identities.plugins.cloud;
+        if cloud.account().as_ref() != Some(account) || cloud.identity_sync_generation() != generation
+        {
+            return Err("dropped".into());
+        }
+        let wait = deadline
+            .saturating_duration_since(Instant::now())
+            .min(BACKGROUND_ATTEMPT);
+        let sent = tokio::time::timeout(
+            wait,
+            identities
+                .plugins
+                .cloud
+                .request("POST", handoff_path(account), Some(body.clone())),
+        )
+        .await;
+        match sent {
+            Ok(Ok(_)) => return Ok(()),
+            // A refusal comes again: the proof, or a marker, is not wanted.
+            Ok(Err(error @ CloudError::Status { status, .. }))
+                if !matches!(status, 408 | 429 | 500..=599) =>
+            {
+                return Err(handoff_failure(&error).replacen("failed", "refused", 1));
+            }
+            Ok(Err(
+                error @ (CloudError::Rejected | CloudError::SignedOut | CloudError::GateOnly { .. }),
+            )) => {
+                return Err(handoff_failure(&error).replacen("failed", "refused", 1));
+            }
+            Ok(Err(error)) => failure = handoff_failure(&error),
+            Err(_) => failure = "timed out".into(),
+        }
+        tokio::time::sleep(
+            BACKGROUND_RETRY.min(deadline.saturating_duration_since(Instant::now())),
+        )
+        .await;
+    }
+    Err(failure)
+}
+
+/// In the background, tells Cloud that no proof is coming for this call.
+fn spawn_marker(
+    identities: Identities,
+    account: CloudAccount,
+    generation: u64,
+    tool_use_id: String,
+) {
+    tokio::spawn(async move {
+        let deadline = Instant::now() + BACKGROUND_BUDGET;
+        let body = json!({ "unattested": tool_use_id });
+        if let Err(failure) = deposit(&identities, &account, generation, body, deadline).await {
+            agent_relay_node::relay::diagnostics::write(format_args!(
+                "Claude proof marker {failure}"
+            ));
+        }
+    });
 }
 
 /// Signs a proof for the hook in chat `pid`, for a tool on `server`: the
@@ -286,25 +432,57 @@ pub(crate) async fn route(
     if caller.target.kind != target.kind || !caller.target.id.eq_ignore_ascii_case(&target.id) {
         return Err(OutboundError::not_a_session());
     }
-    let requested_name = requested_name(&fields, tool)?;
-    check_registration(outbound, &target, requested_name.as_deref())?;
-    let identity = identities
-        .current_claude_identity(&account, generation, &target)
-        .ok_or_else(identity_stale)?;
-    let native_join = check_join(&identity, &fields, tool, requested_name.as_deref())?;
-    let key = key.ok_or_else(|| unavailable("The attestation key is unavailable."))?;
+    // From here the caller is this chat. While Cloud may wait on this
+    // login's calls, a call of this chat that gets no proof gets a marker.
+    let markers = identities.claude_markers_expected();
+    let marked = |error: OutboundError, identities: Identities| {
+        if markers {
+            spawn_marker(identities, account.clone(), generation, tool_use_id.to_string());
+        }
+        error
+    };
+    let prepared = (|| {
+        let requested_name = requested_name(&fields, tool)?;
+        check_registration(outbound, &target, requested_name.as_deref())?;
+        let identity = identities
+            .current_claude_identity(&account, generation, &target)
+            .ok_or_else(identity_stale)?;
+        let native_join = check_join(&identity, &fields, tool, requested_name.as_deref())?;
+        let key = key.ok_or_else(|| unavailable("The attestation key is unavailable."))?;
+        Ok((identity, native_join, key))
+    })();
+    let (identity, native_join, key) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => return Err(marked(error, identities)),
+    };
     let handoff = identities.claude_attestation_handoff();
+    // A join stays synchronous: it registers this chat's identity at Cloud,
+    // so it never goes out before its proof is in, and a proof that fails
+    // denies it rather than letting it run without the chat's identity.
+    let background = handoff && tool != "join_relay" && identities.claude_async_handoff();
     let binding = Binding {
         identities,
-        account,
+        account: account.clone(),
         generation,
         target,
         identity,
         handoff,
     };
-    let proof = binding.proof(&key, tool, tool_use_id, deadline).await?;
-    binding.dispatch(tool, &proof, deadline).await?;
-    Ok(json!({ "attestation": proof, "native_join": native_join, "handoff": handoff }))
+    if background {
+        return binding
+            .answer_pending(key, tool, tool_use_id, native_join)
+            .map_err(|identities| marked(identity_stale(), identities));
+    }
+    let signed = match binding.proof(&key, tool, tool_use_id, deadline).await {
+        Ok(proof) => binding.dispatch(tool, &proof, deadline).await.map(|()| proof),
+        Err(error) => Err(error),
+    };
+    match signed {
+        Ok(proof) => {
+            Ok(json!({ "attestation": proof, "native_join": native_join, "handoff": handoff }))
+        }
+        Err(error) => Err(marked(error, binding.identities)),
+    }
 }
 
 fn check_registration(

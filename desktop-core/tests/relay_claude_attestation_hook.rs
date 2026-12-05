@@ -126,6 +126,43 @@ fn a_signed_call_replaces_the_arguments_with_the_proof_added() {
 }
 
 #[test]
+fn a_pending_async_handoff_leaves_the_call_unchanged_at_once() {
+    // The core answers before Cloud has the proof and hands it off in the
+    // background; the hook neither waits nor rewrites the call.
+    let pending = json!({"ok": true, "data": {
+        "attestation": null, "native_join": false, "handoff": true, "pending": true,
+    }});
+    let started = std::time::Instant::now();
+    let (output, sent) = run(200, pending);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stdout.is_empty());
+    assert!(output.stderr.is_empty());
+    assert!(started.elapsed() < std::time::Duration::from_secs(3));
+    assert_eq!(sent["tool_use_id"], "toolu_01ABC");
+}
+
+#[test]
+fn a_pending_join_is_denied_because_a_join_waits_for_its_proof() {
+    let mut input = hook_input();
+    input["tool_name"] = json!("mcp__agent-relay__join_relay");
+    input["tool_input"] = json!({"registration": {"name": "claude-assistant"}});
+    for native_join in [false, true] {
+        let (output, _) = run_with_input(
+            200,
+            json!({"ok": true, "data": {
+                "attestation": null, "native_join": native_join, "handoff": true, "pending": true,
+            }}),
+            &input,
+        );
+        assert!(output.status.success());
+        let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let decision = &printed["hookSpecificOutput"];
+        assert_eq!(decision["permissionDecision"], "deny", "native_join {native_join}");
+        assert!(decision.get("updatedInput").is_none());
+    }
+}
+
+#[test]
 fn a_refusal_prints_nothing_and_exits_cleanly() {
     let (output, _) = run(
         403,
