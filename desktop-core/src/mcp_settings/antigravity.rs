@@ -191,6 +191,53 @@ mod tests {
         assert_eq!((tool.state.as_str(), tool.selected), ("configured", true));
     }
 
+    /// A reopened provider chooser submits the providers it retains, and
+    /// both apps retain an added Antigravity: saving that choice keeps it,
+    /// and installs no MCP for it.
+    #[test]
+    fn choosing_providers_again_keeps_an_added_antigravity() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        let app = fixture(home);
+        app.manage(ID, "enable", None, None).unwrap();
+        let report = app
+            .select(vec![ID.into()], None, None)
+            .expect("an added Antigravity is kept");
+        let tool = report.tools.iter().find(|tool| tool.id == ID).unwrap();
+        assert!(tool.selected);
+        assert!(!tool.can_install && !tool.can_uninstall);
+        assert_eq!(app.selection().unwrap(), Some(vec![ID.to_string()]));
+    }
+
+    /// Hooks already on (from Settings, or an earlier build) report
+    /// Antigravity selected, so a chooser retains it before any save.
+    #[test]
+    fn choosing_providers_keeps_antigravity_whose_hooks_are_on() {
+        if !SUPPORTED {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        let app = fixture(home);
+        app.set_antigravity_delivery(true).unwrap();
+        assert!(app.select(vec![ID.into()], None, None).is_ok());
+        assert!(app.antigravity_delivery_on());
+    }
+
+    /// Choosing it is not how it is added: never added and hooks off, the
+    /// chooser still refuses it, as any provider without setup.
+    #[test]
+    fn choosing_providers_cannot_add_antigravity() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        let app = fixture(home);
+        assert!(app.select(vec![ID.into()], None, None).is_err());
+        assert!(!home.join(".gemini/config/hooks.json").exists());
+    }
+
     #[test]
     fn antigravity_follows_the_cores_platform_support() {
         let root = tempfile::tempdir().unwrap();
