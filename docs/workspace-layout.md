@@ -2232,7 +2232,11 @@ signing out keeps.
   means the person chooses. A failed read keeps whatever is cached, so an
   enforced value never relaxes offline. Only a sign-in with nothing cached and
   a failed read sets the install up with uploads withheld (paused, nothing
-  deleted) until a read succeeds. Pausing uploads yourself while they are
+  deleted) until a read succeeds. A sign-in under an enforced sharing mode
+  also sets up withheld, because setup keeps an install's saved mode, and
+  resumes as soon as the enforced mode is applied. Uploads withheld either way
+  resume only after the enforced mode is applied, never under the mode setup
+  used. Pausing uploads yourself while they are
   withheld clears the withheld mark and keeps them paused. Installs from before
   this read stay in the person's mode until their first read.
 - `RELAY_DESKTOP_OPERATOR_POLICY` stands in for Cloud in test and debug

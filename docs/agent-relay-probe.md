@@ -504,8 +504,10 @@ flag after the user has checked their older schedules. Arbitrarily named/manual 
 `cloud install --withhold-uploads` sets the install up paused, so nothing
 uploads until the desktop core has read the workspace operator's upload policy
 (see [Operator upload policy](workspace-layout.md#operator-upload-policy)); the
-core resumes it after its first successful read. Without the desktop core
-nothing resumes it, so do not pass it by hand.
+core resumes it after its first successful read. The core also passes it when
+the policy enforces a sharing mode, since setup keeps an install's saved mode,
+and resumes uploads only once the enforced mode is applied. Without the desktop
+core nothing resumes it, so do not pass it by hand.
 
 ## Live capture
 
