@@ -1,0 +1,689 @@
+{
+  "contract": "session-intel-work-groups/1",
+  "workspace": "example-workspace",
+  "snapshotId": "example-hierarchy-snapshot",
+  "asOf": "2000-01-01T00:01:00Z",
+  "sourceCoverage": [
+    {
+      "source": "synthetic",
+      "status": "partial",
+      "through": "2000-01-01T00:01:00Z"
+    }
+  ],
+  "groups": [
+    {
+      "id": "explicit.a-completed",
+      "kind": "explicit",
+      "evidence": [
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "z"
+          },
+          "eventId": "z-declaration",
+          "observedAt": "1999-12-01T00:00:00Z",
+          "kind": "declaration"
+        }
+      ],
+      "summary": "Ship the finished change",
+      "outcome": {
+        "state": "succeeded",
+        "reason": null,
+        "evidence": [
+          {
+            "session": {
+              "source": "synthetic",
+              "sessionId": "z"
+            },
+            "eventId": "z-terminal",
+            "observedAt": "1999-12-01T00:00:00Z",
+            "kind": "terminal"
+          }
+        ]
+      },
+      "decisions": [],
+      "ownerSessions": [],
+      "state": "completed",
+      "memberCount": 1,
+      "members": [
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "z"
+          },
+          "displayName": "Session z",
+          "registrationRef": null,
+          "membershipEvidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "z"
+              },
+              "eventId": "z-declaration",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "declaration"
+            }
+          ],
+          "role": "contributor",
+          "presence": null,
+          "lifecycle": "running",
+          "outcome": "unknown",
+          "humanDecision": "unknown"
+        }
+      ],
+      "edges": [],
+      "pullRequests": []
+    },
+    {
+      "id": "explicit.hierarchy-cases",
+      "kind": "explicit",
+      "evidence": [
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "r1"
+          },
+          "eventId": "r1-declaration",
+          "observedAt": "1999-12-01T00:00:00Z",
+          "kind": "declaration"
+        }
+      ],
+      "summary": null,
+      "outcome": {
+        "state": "unknown",
+        "reason": null,
+        "evidence": []
+      },
+      "decisions": [
+        {
+          "id": "d1",
+          "owner": null,
+          "action": "Approve the change",
+          "status": "pending",
+          "resolution": null,
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r1"
+              },
+              "eventId": "d1-pending",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "request"
+            }
+          ]
+        },
+        {
+          "id": "d1",
+          "owner": null,
+          "action": "Approve the change",
+          "status": "reopened",
+          "resolution": null,
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r1"
+              },
+              "eventId": "d1-reopened",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "request"
+            }
+          ]
+        },
+        {
+          "id": "d2",
+          "owner": null,
+          "action": "Approve the change",
+          "status": "resolved",
+          "resolution": "Approved",
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r1"
+              },
+              "eventId": "d2-resolved",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "request"
+            }
+          ]
+        },
+        {
+          "id": "d3",
+          "owner": null,
+          "action": "Approve the change",
+          "status": "pending",
+          "resolution": null,
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r1"
+              },
+              "eventId": "d3-pending",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "request"
+            }
+          ]
+        }
+      ],
+      "ownerSessions": [],
+      "state": "unknown",
+      "memberCount": 6,
+      "members": [
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "r1"
+          },
+          "displayName": "Session r1",
+          "registrationRef": null,
+          "membershipEvidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r1"
+              },
+              "eventId": "r1-declaration",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "declaration"
+            }
+          ],
+          "role": "contributor",
+          "presence": {
+            "observedAt": "2000-01-01T00:00:00Z",
+            "expiresAt": "2000-01-01T00:01:00Z",
+            "evidence": [
+              {
+                "session": {
+                  "source": "synthetic",
+                  "sessionId": "r1"
+                },
+                "eventId": "r1-presence",
+                "observedAt": "2000-01-01T00:00:00Z",
+                "kind": "presence"
+              }
+            ]
+          },
+          "lifecycle": "running",
+          "outcome": "unknown",
+          "humanDecision": "unknown"
+        },
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "c1"
+          },
+          "displayName": "Session c1",
+          "registrationRef": null,
+          "membershipEvidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "c1"
+              },
+              "eventId": "c1-declaration",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "declaration"
+            }
+          ],
+          "role": "contributor",
+          "presence": {
+            "observedAt": "2000-01-01T00:02:00Z",
+            "expiresAt": "2000-01-01T00:03:00Z",
+            "evidence": [
+              {
+                "session": {
+                  "source": "synthetic",
+                  "sessionId": "c1"
+                },
+                "eventId": "c1-presence",
+                "observedAt": "2000-01-01T00:02:00Z",
+                "kind": "presence"
+              }
+            ]
+          },
+          "lifecycle": "running",
+          "outcome": "unknown",
+          "humanDecision": "unknown"
+        },
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "c2"
+          },
+          "displayName": "Session c2",
+          "registrationRef": null,
+          "membershipEvidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "c2"
+              },
+              "eventId": "c2-declaration",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "declaration"
+            }
+          ],
+          "role": "contributor",
+          "presence": null,
+          "lifecycle": "running",
+          "outcome": "unknown",
+          "humanDecision": "unknown"
+        },
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "r2"
+          },
+          "displayName": "Session r2",
+          "registrationRef": null,
+          "membershipEvidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r2"
+              },
+              "eventId": "r2-declaration",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "declaration"
+            }
+          ],
+          "role": "contributor",
+          "presence": {
+            "observedAt": "2000-01-01T00:00:30Z",
+            "expiresAt": "2000-01-01T00:05:00Z",
+            "evidence": [
+              {
+                "session": {
+                  "source": "synthetic",
+                  "sessionId": "r2"
+                },
+                "eventId": "r2-presence",
+                "observedAt": "2000-01-01T00:00:30Z",
+                "kind": "presence"
+              }
+            ]
+          },
+          "lifecycle": "running",
+          "outcome": "unknown",
+          "humanDecision": "unknown"
+        },
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "x"
+          },
+          "displayName": null,
+          "registrationRef": null,
+          "membershipEvidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "x"
+              },
+              "eventId": "x-declaration",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "declaration"
+            }
+          ],
+          "role": "contributor",
+          "presence": null,
+          "lifecycle": "running",
+          "outcome": "unknown",
+          "humanDecision": "unknown"
+        },
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "y"
+          },
+          "displayName": "Session y",
+          "registrationRef": null,
+          "membershipEvidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "y"
+              },
+              "eventId": "y-declaration",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "declaration"
+            }
+          ],
+          "role": "contributor",
+          "presence": null,
+          "lifecycle": "running",
+          "outcome": "unknown",
+          "humanDecision": "unknown"
+        }
+      ],
+      "edges": [
+        {
+          "kind": "spawn",
+          "from": {
+            "source": "synthetic",
+            "sessionId": "r1"
+          },
+          "to": {
+            "source": "synthetic",
+            "sessionId": "c1"
+          },
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r1"
+              },
+              "eventId": "r1-spawn",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "spawn"
+            }
+          ]
+        },
+        {
+          "kind": "spawn",
+          "from": {
+            "source": "synthetic",
+            "sessionId": "r1"
+          },
+          "to": {
+            "source": "synthetic",
+            "sessionId": "c2"
+          },
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r1"
+              },
+              "eventId": "r1-spawn",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "spawn"
+            }
+          ]
+        },
+        {
+          "kind": "spawn",
+          "from": {
+            "source": "synthetic",
+            "sessionId": "r2"
+          },
+          "to": {
+            "source": "synthetic",
+            "sessionId": "c2"
+          },
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r2"
+              },
+              "eventId": "r2-spawn",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "spawn"
+            }
+          ]
+        },
+        {
+          "kind": "spawn",
+          "from": {
+            "source": "synthetic",
+            "sessionId": "x"
+          },
+          "to": {
+            "source": "synthetic",
+            "sessionId": "y"
+          },
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "x"
+              },
+              "eventId": "x-spawn",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "spawn"
+            }
+          ]
+        },
+        {
+          "kind": "spawn",
+          "from": {
+            "source": "synthetic",
+            "sessionId": "y"
+          },
+          "to": {
+            "source": "synthetic",
+            "sessionId": "x"
+          },
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "y"
+              },
+              "eventId": "y-spawn",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "spawn"
+            }
+          ]
+        },
+        {
+          "kind": "spawn",
+          "from": {
+            "source": "synthetic",
+            "sessionId": "c1"
+          },
+          "to": {
+            "source": "synthetic",
+            "sessionId": "c1"
+          },
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "c1"
+              },
+              "eventId": "c1-spawn",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "spawn"
+            }
+          ]
+        },
+        {
+          "kind": "spawn",
+          "from": {
+            "source": "synthetic",
+            "sessionId": "r1"
+          },
+          "to": null,
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r1"
+              },
+              "eventId": "r1-spawn",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "spawn"
+            }
+          ]
+        },
+        {
+          "kind": "delegation",
+          "from": {
+            "source": "synthetic",
+            "sessionId": "r2"
+          },
+          "to": {
+            "source": "synthetic",
+            "sessionId": "r1"
+          },
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r2"
+              },
+              "eventId": "r2-delegation",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "delegation"
+            }
+          ]
+        },
+        {
+          "kind": "reports_to",
+          "from": {
+            "source": "synthetic",
+            "sessionId": "c2"
+          },
+          "to": {
+            "source": "synthetic",
+            "sessionId": "r2"
+          },
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "c2"
+              },
+              "eventId": "c2-reports_to",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "reports_to"
+            }
+          ]
+        }
+      ],
+      "pullRequests": [
+        {
+          "repository": "Example/Demo",
+          "number": 3,
+          "relations": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r1"
+              },
+              "relation": "mention",
+              "evidence": [
+                {
+                  "session": {
+                    "source": "synthetic",
+                    "sessionId": "r1"
+                  },
+                  "eventId": "r1-mention",
+                  "observedAt": "1999-12-01T00:00:00Z",
+                  "kind": "mention"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "repository": "example/demo",
+          "number": 3,
+          "relations": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r1"
+              },
+              "relation": "mention",
+              "evidence": [
+                {
+                  "session": {
+                    "source": "synthetic",
+                    "sessionId": "r1"
+                  },
+                  "eventId": "r1-mention",
+                  "observedAt": "1999-12-01T00:00:00Z",
+                  "kind": "mention"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "repository": "example/demo",
+          "number": 4,
+          "relations": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "r1"
+              },
+              "relation": "mention",
+              "evidence": [
+                {
+                  "session": {
+                    "source": "synthetic",
+                    "sessionId": "r1"
+                  },
+                  "eventId": "r1-mention",
+                  "observedAt": "1999-12-01T00:00:00Z",
+                  "kind": "mention"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "suggested.b-open",
+      "kind": "suggested",
+      "evidence": [
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "w"
+          },
+          "eventId": "w-inference",
+          "observedAt": "1999-12-01T00:00:00Z",
+          "kind": "inference"
+        }
+      ],
+      "summary": "Tidy the export docs",
+      "outcome": {
+        "state": "unknown",
+        "reason": null,
+        "evidence": []
+      },
+      "decisions": [],
+      "ownerSessions": [],
+      "state": "open",
+      "memberCount": 1,
+      "members": [
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "w"
+          },
+          "displayName": "Session w",
+          "registrationRef": null,
+          "membershipEvidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "w"
+              },
+              "eventId": "w-declaration",
+              "observedAt": "1999-12-01T00:00:00Z",
+              "kind": "declaration"
+            }
+          ],
+          "role": "unknown",
+          "presence": null,
+          "lifecycle": "running",
+          "outcome": "unknown",
+          "humanDecision": "unknown"
+        }
+      ],
+      "edges": [],
+      "pullRequests": []
+    }
+  ],
+  "nextCursor": null
+}

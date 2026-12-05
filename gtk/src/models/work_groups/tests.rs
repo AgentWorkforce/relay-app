@@ -1,0 +1,249 @@
+//! The same goldens and cases as the Mac's `WorkGroupsTests.swift`.
+
+use super::*;
+
+fn page(name: &str) -> WorkGroupsPage {
+    let text = match name {
+        "page-one" => include_str!("../../../../shared/work-groups/page-one.json"),
+        "page-two" => include_str!("../../../../shared/work-groups/page-two.json"),
+        "after-revocation" => include_str!("../../../../shared/work-groups/after-revocation.json"),
+        "hierarchy-cases" => include_str!("../../../../shared/work-groups/hierarchy-cases.json"),
+        other => panic!("no fixture {other}"),
+    };
+    serde_json::from_str(text).unwrap()
+}
+
+fn at(text: &str) -> DateTime<Utc> {
+    parse_time(text).unwrap()
+}
+
+fn ids(nodes: &[WorkGroupNode]) -> Vec<&str> {
+    nodes
+        .iter()
+        .map(|n| n.session.session_id.as_str())
+        .collect()
+}
+
+fn hierarchy() -> (WorkGroupsPage, WorkGroupTopic) {
+    let page = page("hierarchy-cases");
+    let group = page
+        .groups
+        .iter()
+        .find(|g| g.id == "explicit.hierarchy-cases")
+        .unwrap()
+        .clone();
+    (page, WorkGroupTopic::new(&group))
+}
+
+#[test]
+fn page_one_is_a_topic_with_its_summary_state_pull_requests_and_open_request() {
+    let groups = work_groups_traversal(&[page("page-one")], "example-workspace").unwrap();
+    let topic = &WorkGroupTopic::list(&groups)[0];
+    assert_eq!(topic.id, "explicit.example-task");
+    assert_eq!(topic.label, "Review the export changes");
+    assert!(!topic.suggested);
+    assert_eq!(topic.state, WorkGroupState::Open);
+    let pulls: Vec<_> = topic
+        .pull_requests
+        .iter()
+        .map(WorkGroupPullRequest::text)
+        .collect();
+    assert_eq!(pulls, ["example/demo#7", "example/demo#11"]);
+    assert_eq!(topic.open_requests, 1);
+    assert_eq!(
+        work_group_open_requests(topic.open_requests),
+        "1 open request"
+    );
+    assert_eq!(work_group_sessions(topic.member_count), "3 sessions");
+}
+
+#[test]
+fn page_one_nests_only_the_spawn_and_leaves_the_other_sessions_as_roots() {
+    let topic = WorkGroupTopic::new(&page("page-one").groups[0]);
+    assert_eq!(ids(&topic.members), ["example-a", "example-b"]);
+    assert_eq!(ids(&topic.members[0].children), ["example-child"]);
+    assert!(topic.members[1].children.is_empty());
+    let all: usize = topic.members.iter().map(|n| n.flattened().len()).sum();
+    assert_eq!(all, 3);
+}
+
+#[test]
+fn presence_shows_only_until_it_expires() {
+    let topic = WorkGroupTopic::new(&page("page-one").groups[0]);
+    let b = &topic.members[1];
+    assert!(b.is_present(at("2000-01-01T00:01:00Z")));
+    assert!(!b.is_present(at("2000-01-01T00:02:00Z")));
+    assert!(!b.is_present(at("1999-12-31T23:59:59Z")));
+    assert!(!topic.members[0].is_present(at("2000-01-01T00:01:00Z")));
+    assert_eq!(topic.present(at("2000-01-01T00:01:00Z")), 1);
+    assert_eq!(topic.present(at("2000-01-01T00:02:00Z")), 0);
+}
+
+#[test]
+fn both_pages_are_one_traversal_and_finished_work_sorts_last() {
+    let groups =
+        work_groups_traversal(&[page("page-one"), page("page-two")], "example-workspace").unwrap();
+    let topics = WorkGroupTopic::list(&groups);
+    let order: Vec<_> = topics.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(order, ["explicit.example-task", "suggested.example-anchor"]);
+    let suggested = &topics[1];
+    assert!(suggested.suggested);
+    assert_eq!(suggested.label, "Document export behavior");
+    assert_eq!(suggested.state, WorkGroupState::Completed);
+    assert_eq!(suggested.open_requests, 1);
+    assert!(suggested.pull_requests.is_empty());
+}
+
+#[test]
+fn after_revocation_the_hidden_sessions_and_their_links_are_gone() {
+    let groups = work_groups_traversal(&[page("after-revocation")], "example-workspace").unwrap();
+    let topic = WorkGroupTopic::new(&groups[0]);
+    assert_eq!(topic.id, "explicit.example-task");
+    let all: Vec<_> = topic
+        .members
+        .iter()
+        .flat_map(WorkGroupNode::flattened)
+        .map(|n| n.session.session_id.as_str())
+        .collect();
+    assert_eq!(all, ["example-a"]);
+    let pulls: Vec<_> = topic
+        .pull_requests
+        .iter()
+        .map(WorkGroupPullRequest::text)
+        .collect();
+    assert_eq!(pulls, ["example/demo#7"]);
+    assert_eq!(work_group_sessions(topic.member_count), "1 session");
+}
+
+#[test]
+fn hierarchy_allows_several_roots_and_suppresses_cycles_and_repeats() {
+    fn shape(node: &WorkGroupNode) -> String {
+        if node.children.is_empty() {
+            node.session.session_id.clone()
+        } else {
+            let kids: Vec<_> = node.children.iter().map(shape).collect();
+            format!("{}({})", node.session.session_id, kids.join(","))
+        }
+    }
+    let (_, topic) = hierarchy();
+    let shapes: Vec<_> = topic.members.iter().map(shape).collect();
+    assert_eq!(shapes, ["r1(c1,c2)", "r2", "x(y)"]);
+    let all: usize = topic.members.iter().map(|n| n.flattened().len()).sum();
+    assert_eq!(all, 6);
+    assert_eq!(topic.members[2].name, "synthetic session");
+    assert_eq!(topic.members[0].name, "Session r1");
+}
+
+#[test]
+fn hierarchy_counts_distinct_open_requests_and_pull_requests() {
+    let (_, topic) = hierarchy();
+    assert_eq!(topic.label, WORK_GROUP_UNTITLED);
+    assert_eq!(topic.state, WorkGroupState::Unknown);
+    assert_eq!(topic.open_requests, 2);
+    let pulls: Vec<_> = topic
+        .pull_requests
+        .iter()
+        .map(WorkGroupPullRequest::text)
+        .collect();
+    assert_eq!(pulls, ["Example/Demo#3", "example/demo#4"]);
+}
+
+#[test]
+fn hierarchy_presence_is_half_open() {
+    let (page, topic) = hierarchy();
+    let as_of = at(&page.as_of);
+    let nodes: HashMap<_, _> = topic
+        .members
+        .iter()
+        .flat_map(WorkGroupNode::flattened)
+        .map(|n| (n.session.session_id.as_str(), n))
+        .collect();
+    assert!(!nodes["r1"].is_present(as_of), "expires at asOf");
+    assert!(!nodes["c1"].is_present(as_of), "observed after asOf");
+    assert!(nodes["r2"].is_present(as_of));
+    assert_eq!(topic.present(as_of), 1);
+}
+
+#[test]
+fn open_requests_first_then_open_then_finished() {
+    let topics = WorkGroupTopic::list(&page("hierarchy-cases").groups);
+    let order: Vec<_> = topics.iter().map(|t| t.id.as_str()).collect();
+    assert_eq!(
+        order,
+        [
+            "explicit.hierarchy-cases",
+            "suggested.b-open",
+            "explicit.a-completed"
+        ]
+    );
+}
+
+#[test]
+fn a_traversal_that_breaks_the_contract_is_refused_whole() {
+    let one = page("page-one");
+    let two = page("page-two");
+    let reduced = page("after-revocation");
+    let ws = "example-workspace";
+    assert_eq!(
+        work_groups_traversal(std::slice::from_ref(&one), "other"),
+        Err(WorkGroupsInvalid::Workspace)
+    );
+    assert_eq!(
+        work_groups_traversal(&[one.clone(), reduced], ws),
+        Err(WorkGroupsInvalid::Snapshot)
+    );
+    assert_eq!(
+        work_groups_traversal(&[one.clone(), one.clone()], ws),
+        Err(WorkGroupsInvalid::RepeatedGroup)
+    );
+    assert_eq!(
+        work_groups_traversal(&[], ws),
+        Err(WorkGroupsInvalid::Empty)
+    );
+    assert!(work_groups_traversal(&[one, two], ws).is_ok());
+}
+
+#[test]
+fn a_member_count_that_does_not_match_is_refused() {
+    let text = include_str!("../../../../shared/work-groups/page-one.json")
+        .replace("\"memberCount\": 3", "\"memberCount\": 4");
+    let page: WorkGroupsPage = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        work_groups_traversal(&[page], "example-workspace"),
+        Err(WorkGroupsInvalid::MemberCount)
+    );
+}
+
+#[test]
+fn topics_come_from_work_groups_only_when_they_were_read() {
+    let topics = WorkGroupTopic::list(&page("page-one").groups);
+    let source = TopicsSource::new(Some(topics.clone()));
+    assert_eq!(source, TopicsSource::WorkGroups(topics));
+    assert_eq!(source.label(), "From your sessions");
+    assert_eq!(TopicsSource::new(None), TopicsSource::SkipProjects);
+    assert_eq!(TopicsSource::new(None).label(), "Skip's projects");
+    // An empty traversal is an answer: no topics, not Skip's projects.
+    assert_eq!(
+        TopicsSource::new(Some(vec![])),
+        TopicsSource::WorkGroups(vec![])
+    );
+}
+
+/// The words match the Mac's, character for character.
+#[test]
+fn copy_matches_the_mac() {
+    let mac = include_str!("../../../../macos/Sources/RelayDesktopCore/WorkGroups.swift");
+    for text in [
+        WORK_GROUP_UNTITLED,
+        WORK_GROUP_SUGGESTED,
+        TOPICS_FROM_PIPELINE,
+        TOPICS_FROM_SKIP,
+        "1 open request",
+        "1 session",
+        "open requests\"",
+        "sessions\"",
+        " session\"",
+    ] {
+        assert!(mac.contains(text), "the Mac does not say {text:?}");
+    }
+}

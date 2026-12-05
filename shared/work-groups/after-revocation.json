@@ -1,0 +1,136 @@
+{
+  "contract": "session-intel-work-groups/1",
+  "workspace": "example-workspace",
+  "snapshotId": "example-reduced-snapshot",
+  "asOf": "2000-01-01T00:01:00Z",
+  "groups": [
+    {
+      "id": "explicit.example-task",
+      "kind": "explicit",
+      "evidence": [
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "example-a"
+          },
+          "eventId": "example-declaration",
+          "kind": "declaration",
+          "observedAt": "1999-12-01T00:00:00Z"
+        }
+      ],
+      "memberCount": 1,
+      "members": [
+        {
+          "session": {
+            "source": "synthetic",
+            "sessionId": "example-a"
+          },
+          "presence": null,
+          "lifecycle": "running",
+          "outcome": "unknown",
+          "humanDecision": "pending",
+          "role": "owner",
+          "displayName": "Example contributor",
+          "registrationRef": null,
+          "membershipEvidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "example-a"
+              },
+              "eventId": "example-declaration",
+              "kind": "declaration",
+              "observedAt": "1999-12-01T00:00:00Z"
+            }
+          ]
+        }
+      ],
+      "edges": [],
+      "pullRequests": [
+        {
+          "repository": "example/demo",
+          "number": 7,
+          "relations": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "example-a"
+              },
+              "relation": "owner",
+              "evidence": [
+                {
+                  "session": {
+                    "source": "synthetic",
+                    "sessionId": "example-a"
+                  },
+                  "eventId": "example-ownership",
+                  "kind": "ownership",
+                  "observedAt": "1999-12-01T00:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "state": "open",
+      "ownerSessions": [
+        {
+          "source": "synthetic",
+          "sessionId": "example-a"
+        }
+      ],
+      "summary": "Review the export changes",
+      "decisions": [
+        {
+          "id": "example-request",
+          "owner": "example-reviewer",
+          "action": "Review proposed change",
+          "status": "reopened",
+          "resolution": null,
+          "evidence": [
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "example-a"
+              },
+              "eventId": "example-request",
+              "kind": "request",
+              "observedAt": "1999-12-01T00:00:00Z"
+            },
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "example-a"
+              },
+              "eventId": "example-resolved",
+              "kind": "resolved",
+              "observedAt": "1999-12-02T00:00:00Z"
+            },
+            {
+              "session": {
+                "source": "synthetic",
+                "sessionId": "example-a"
+              },
+              "eventId": "example-reopened",
+              "kind": "reopened",
+              "observedAt": "1999-12-03T00:00:00Z"
+            }
+          ]
+        }
+      ],
+      "outcome": {
+        "state": "unknown",
+        "reason": null,
+        "evidence": []
+      }
+    }
+  ],
+  "nextCursor": "synthetic-reduced-continuation",
+  "sourceCoverage": [
+    {
+      "source": "synthetic",
+      "status": "partial",
+      "through": "2000-01-01T00:01:00Z"
+    }
+  ]
+}

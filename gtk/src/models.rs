@@ -23,6 +23,7 @@
 //! | `settings` | Sign-in wording, Claude Code direct delivery, the SessionStart hook, workspace labels, diagnostics |
 //! | `spawn` | Spawned agents: the spawn node's status line and each harness's full-access row, from the core's descriptors |
 //! | `spawn_handover` | Joining a spawned agent (its live transcript and message box) and taking it over |
+//! | `work_groups` | The Topics list's pipeline source: work groups as topics, spawn nesting, open requests, presence |
 
 mod agent_settings;
 mod agents;
@@ -64,6 +65,7 @@ mod teammate_native_input;
 mod coordination_advisories;
 mod time;
 mod transcript_presentation;
+mod work_groups;
 
 pub use agent_relay_desktop_core::history::session_model::*;
 pub use agent_settings::*;
@@ -104,3 +106,4 @@ pub use teammate_native_input::*;
 pub use coordination_advisories::*;
 pub use time::*;
 pub use transcript_presentation::*;
+pub use work_groups::*;
