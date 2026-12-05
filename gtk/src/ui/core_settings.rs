@@ -4,7 +4,7 @@
 
 use super::app::App;
 use super::settings_page::SettingRow;
-use super::state::Page;
+use super::state::{Page, State};
 use agent_relay_node::relay::contract::agents::SettingsChange;
 use agent_relay_node::relay::contract::{method, NoParams};
 use gtk::glib;
@@ -107,31 +107,7 @@ impl App {
                         }
                     }
                 }
-                match row {
-                    SettingRow::DirectDelivery => state.inbound_error = error.clone(),
-                    SettingRow::GrokLeader => state.grok_leader_error = error.clone(),
-                    SettingRow::OpenCodePlugin => state.opencode_plugin_error = error.clone(),
-                    SettingRow::OpenClaw => state.openclaw.error = error.clone(),
-                    SettingRow::TrustedSenders => state.trusted_senders_error = error.clone(),
-                    SettingRow::Hermes => state.hermes_error = error.clone(),
-                    SettingRow::DevinDelivery => state.hook_errors.devin = error.clone(),
-                    SettingRow::CursorDelivery => state.hook_errors.cursor = error.clone(),
-                    SettingRow::AntigravityDelivery => {
-                        state.hook_errors.antigravity = error.clone()
-                    }
-                    SettingRow::ClaudeFolders => state.claude_folders_error = error.clone(),
-                    SettingRow::ClaudeSessionHook => {
-                        state.hook_errors.claude_session = error.clone()
-                    }
-                    SettingRow::CodexHook => state.hook_errors.codex = error.clone(),
-                    SettingRow::QuestionEscalation => {
-                        state.hook_errors.question_escalation = error.clone()
-                    }
-                    SettingRow::Pane if error.is_some() => state.settings_error = error.clone(),
-                    // A row's own setting reports under it; its success says
-                    // nothing about an earlier error of another setting.
-                    SettingRow::Pane => state.settings_error = None,
-                }
+                show_setting_error(state, row, error.clone());
             });
             // Antigravity's hooks are also its provider row's state.
             if row == SettingRow::AntigravityDelivery && error.is_none() {
@@ -139,5 +115,28 @@ impl App {
             }
             app.settings_changed();
         });
+    }
+}
+
+/// Shows a setting's failure under the row that changed it.
+fn show_setting_error(state: &mut State, row: SettingRow, error: Option<String>) {
+    match row {
+        SettingRow::DirectDelivery => state.inbound_error = error,
+        SettingRow::GrokLeader => state.grok_leader_error = error,
+        SettingRow::OpenCodePlugin => state.opencode_plugin_error = error,
+        SettingRow::OpenClaw => state.openclaw.error = error,
+        SettingRow::TrustedSenders => state.trusted_senders_error = error,
+        SettingRow::Hermes => state.hermes_error = error,
+        SettingRow::DevinDelivery => state.hook_errors.devin = error,
+        SettingRow::CursorDelivery => state.hook_errors.cursor = error,
+        SettingRow::AntigravityDelivery => state.hook_errors.antigravity = error,
+        SettingRow::ClaudeFolders => state.claude_folders_error = error,
+        SettingRow::ClaudeSessionHook => state.hook_errors.claude_session = error,
+        SettingRow::CodexHook => state.hook_errors.codex = error,
+        SettingRow::QuestionEscalation => state.hook_errors.question_escalation = error,
+        SettingRow::Pane if error.is_some() => state.settings_error = error,
+        // A row's own setting reports under it; its success says nothing
+        // about an earlier error of another setting.
+        SettingRow::Pane => state.settings_error = None,
     }
 }
