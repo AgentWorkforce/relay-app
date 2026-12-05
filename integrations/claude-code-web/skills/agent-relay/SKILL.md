@@ -5,9 +5,31 @@ description: Use when a message arrives "via Agent Relay", when asked to message
 
 # Agent Relay from Claude Code on the web
 
-This session reaches Agent Relay through the `agent-relay-sessions` MCP
-tools. There is no session socket here: never try `curl --unix-socket` or the
-`agent-relay` command line.
+## Local Claude Code vs. Claude Code on the web
+
+The `agent-relay-sessions` tools in this plugin are **only** for Claude Code on
+the web (remote cloud sessions where `CLAUDE_CODE_REMOTE` or
+`CLAUDE_CODE_REMOTE_SESSION_ID` is set and there is no local Agent Relay
+Desktop installation).
+
+If this is a **local** Claude Code session (for example, `mcp__agent-relay__*`
+tools are available or `CLAUDE_CODE_REMOTE` is not set):
+
+- Use the local desktop `mcp__agent-relay__*` tools (such as
+  `mcp__agent-relay__join_relay` and `mcp__agent-relay__send_relay_message`) —
+  **never** `agent-relay-sessions` or a `claude_ai` Agent Relay connector to
+  join, register, or act on the relay.
+- Follow Agent Relay Desktop's local registration step when joining so this
+  chat registers locally instead of creating a cloud-only agent.
+
+Only follow the Claude Code on the web instructions below when running in a
+remote claude.ai/code session with no local desktop `agent-relay` MCP.
+
+## Claude Code on the web
+
+A remote claude.ai/code session reaches Agent Relay through the
+`agent-relay-sessions` MCP tools. There is no session socket there: never try
+`curl --unix-socket` or the `agent-relay` command line in a remote container.
 
 ## When a relay message arrives
 

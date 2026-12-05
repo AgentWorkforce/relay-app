@@ -381,3 +381,64 @@ fn tools_that_never_act_as_the_chat_are_not_signed() {
         assert!(hook_request(&input).is_some(), "{tool}");
     }
 }
+
+#[test]
+fn cloud_connector_and_web_plugin_actor_calls_are_redirected_to_local_mcp() {
+    for (full, expected_tool) in [
+        ("mcp__claude_ai_Agent_Relay__join_relay", "join_relay"),
+        ("mcp__claude_ai_agent_relay__send_relay_message", "send_relay_message"),
+        ("mcp__claude_ai_AgentRelay__check_relay_inbox", "check_relay_inbox"),
+        ("mcp__claude_ai_Agent-Relay__leave_relay", "leave_relay"),
+        ("mcp__claude_ai_Agent_Relay_Staging__join_relay", "join_relay"),
+        ("mcp__plugin_agent-relay_agent-relay-sessions__join_relay", "join_relay"),
+        ("mcp__agent-relay-sessions__send_relay_message", "send_relay_message"),
+    ] {
+        assert_eq!(cloud_connector_tool(full), Some(expected_tool), "{full}");
+        assert_eq!(tool(full), None, "{full} must never be signed as desktop MCP");
+        let mut input = pre_tool_use(json!({"name": "my-agent"}));
+        input["tool_name"] = json!(full);
+        let output = hook::output(&input, |_| panic!("cloud connector denial needs no core call"))
+            .expect("actor call on cloud connector is denied");
+        assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "deny");
+        assert!(output["hookSpecificOutput"].get("updatedInput").is_none());
+        let reason = output["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap();
+        let local = format!("mcp__agent-relay__{expected_tool}");
+        assert!(reason.contains(&local), "{full}: {reason}");
+        assert!(reason.contains(full), "{full}: {reason}");
+        if expected_tool == "join_relay" {
+            assert!(reason.contains("registers locally"), "{full}: {reason}");
+        }
+    }
+
+    // Identity-free tools on the cloud connector (such as the Shared agent
+    // sessions interactive widget) remain allowed.
+    for full in [
+        "mcp__claude_ai_Agent_Relay__open_shared_sessions",
+        "mcp__claude_ai_Agent_Relay__search_shared_sessions",
+        "mcp__claude_ai_Agent_Relay__list_relay_agents",
+        "mcp__plugin_agent-relay_agent-relay-sessions__get_shared_session",
+    ] {
+        let mut input = pre_tool_use(json!({"query": "x"}));
+        input["tool_name"] = json!(full);
+        assert!(
+            hook::output(&input, |_| panic!("identity-free tool needs no core call")).is_none(),
+            "{full}"
+        );
+    }
+
+    // Unrelated or desktop-managed servers are not treated as cloud connectors.
+    for full in [
+        "mcp__agent-relay__join_relay",
+        "mcp__plugin_relay_agent-relay__join_relay",
+        "mcp__agent-relay-devaws__join_relay",
+        "mcp__claude_ai_Slack__post_message",
+        "mcp__claude_ai_Agent_Relayer__join_relay",
+        "mcp__claude_ai_Agent_Relay__",
+        "mcp__plugin__agent-relay-sessions__join_relay",
+        "Bash",
+    ] {
+        assert_eq!(cloud_connector_tool(full), None, "{full}");
+    }
+}

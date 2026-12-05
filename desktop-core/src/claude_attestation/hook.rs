@@ -53,6 +53,32 @@ fn denied(reason: impl Into<String>) -> Value {
 
 const RETRY: &str = "Agent Relay could not verify this chat's desktop identity. Keep the Agent Relay desktop app open and retry this join. Do not substitute a hosted account identity or report that this chat has joined.";
 
+/// A local Claude Code chat must not register or act on the relay through a
+/// cloud Agent Relay connector (`mcp__claude_ai_Agent_Relay__*`) or the
+/// Claude Code on the web plugin (`*agent-relay-sessions__*`). Identity-free
+/// tools (such as `open_shared_sessions` and session search) are left alone.
+fn denied_cloud_connector(input: &Value) -> Option<Value> {
+    if input["hook_event_name"] != "PreToolUse" {
+        return None;
+    }
+    let full = input["tool_name"].as_str()?;
+    let tool = super::cloud_connector_tool(full)?;
+    if !super::needs_proof(tool) {
+        return None;
+    }
+    let local = format!("mcp__{}__{tool}", super::SERVER);
+    let reason = if tool == "join_relay" {
+        format!(
+            "Do not use the cloud Agent Relay connector ({full}) to join or register on the relay from a local Claude Code chat. Call {local} with the same arguments instead so this chat registers locally with Agent Relay Desktop and uses its verified local identity. If {local} is not available in this session, reload MCP or start a new Claude session after connecting Claude Code in Agent Relay Settings; do not register through the cloud connector or report that this chat has joined."
+        )
+    } else {
+        format!(
+            "Do not use the cloud Agent Relay connector ({full}) to act on the relay from a local Claude Code chat. Call {local} instead so Agent Relay Desktop can verify this chat's local identity. If {local} is not available in this session, reload MCP or start a new Claude session after connecting Claude Code in Agent Relay Settings; do not fall back to the cloud connector."
+        )
+    };
+    Some(denied(reason))
+}
+
 #[cfg(test)]
 pub(crate) fn output(input: &Value, ask: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Option<Value> {
     output_at(input, None, |body| ask(body).map(|reply| (200, reply)))
@@ -63,6 +89,9 @@ pub(crate) fn output_at(
     socket: Option<&Path>,
     ask: impl FnOnce(&[u8]) -> Option<(u16, Vec<u8>)>,
 ) -> Option<Value> {
+    if let Some(denial) = denied_cloud_connector(input) {
+        return Some(denial);
+    }
     match signed_output(input, socket, ask).unwrap_or(Outcome::Unsigned) {
         Outcome::HandedOff => None,
         Outcome::Output(output) => Some(output),

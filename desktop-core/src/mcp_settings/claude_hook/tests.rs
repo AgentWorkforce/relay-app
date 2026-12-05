@@ -38,32 +38,36 @@ fn the_hook_matches_both_server_forms_and_keeps_other_hooks() {
     for name in [
         "mcp__agent-relay__send_message",
         "mcp__plugin_relay_agent-relay__join_relay",
+        "mcp__agent-relay-sessions__send_relay_message",
+        "mcp__plugin_agent-relay_agent-relay-sessions__join_relay",
+        "mcp__claude_ai_Agent_Relay__join_relay",
+        "mcp__claude_ai_agent_relay__send_relay_message",
+        "mcp__claude_ai_AgentRelay__join_relay",
+        "mcp__claude_ai_Agent_Relay_Staging__join_relay",
     ] {
         assert!(matcher(name), "{name}");
     }
     for name in [
         "Bash",
         "mcp__github__create_issue",
-        "mcp__agent-relay-sessions__send_relay_message",
+        "mcp__agent-relay-devaws__join_relay",
+        "mcp__claude_ai_Slack__post_message",
+        "mcp__claude_ai_Agent_Relayer__join_relay",
         "xmcp__agent-relay__send_message",
     ] {
         assert!(!matcher(name), "{name}");
     }
 }
 
-/// The matcher's two anchored forms, checked without a regex engine.
+/// The matcher's anchored forms, checked without a regex engine.
 fn regex_lite(matcher: &str) -> impl Fn(&str) -> bool {
     assert_eq!(
         matcher,
-        "^(mcp__agent-relay__.+|mcp__plugin_.+_agent-relay__.+)$"
+        "^(mcp__agent-relay(-sessions)?__.+|mcp__plugin_.+_agent-relay(-sessions)?__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+)$"
     );
     |name: &str| {
-        name.strip_prefix("mcp__agent-relay__")
-            .is_some_and(|tool| !tool.is_empty())
-            || name
-                .strip_prefix("mcp__plugin_")
-                .and_then(|rest| rest.split_once("_agent-relay__"))
-                .is_some_and(|(plugin, tool)| !plugin.is_empty() && !tool.is_empty())
+        crate::claude_attestation::tool(name).is_some()
+            || crate::claude_attestation::cloud_connector_tool(name).is_some()
     }
 }
 
