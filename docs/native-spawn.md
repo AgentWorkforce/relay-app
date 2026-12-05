@@ -403,6 +403,28 @@ at once, whatever the backoff). The status line under **Accept spawns** reads
 "Connected to Agent Relay as <node>. No agent can be spawned on this computer
 through Agent Relay Cloud until its spawn node is claimed." until it is.
 
+## What the computer is called
+
+Cloud lists the spawn node, and addresses its spawned agents, by the node's
+name: the computer's own (`<machine prefix>-desktop`, or an alternate of it,
+above) unless one is chosen. **Settings → Messages → Spawned agents → Name on
+Agent Relay** (`spawn_node_name`) chooses one: lowercase letters, digits and
+single dashes, at most 63 characters; empty goes back to the computer's own.
+Agents can set it too (`agent-relay-probe settings spawn_node_name=<name>`,
+or the session socket's `PATCH /settings`), so an agent can give a computer
+the name people already call it by.
+
+The node is renamed under its own id, by a rotation its token proves, so it
+keeps its claim and its spawned agents, which are addressed
+`name@<new name>`. A chosen name takes no alternate: when another node in
+the workspace holds it (often a stale node nobody claimed), the node keeps
+its name and `spawn.name_note` says why, shown under the field on both apps.
+Release the other node in Agent Relay, or choose another name. A rename
+whose answer was lost is replayed under its key before the node registers
+again, so it never registers under a name Relaycast may not have. A
+gate-only install's node credential is bound to its name: its node is not
+renamed, and the note says so.
+
 ## Where Codex can be spawned
 
 A spawned Codex thread runs on Codex's app-server daemon. `daemon start`

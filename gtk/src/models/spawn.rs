@@ -30,6 +30,46 @@ pub const SPAWN_TEAMMATES_TITLE: &str = "Allow teammates to spawn here";
 pub const SPAWN_TEAMMATES_DETAIL: &str =
     "Off: only you can start agents on this computer. On: workspace owners and admins can too.";
 
+pub const SPAWN_NODE_NAME_TITLE: &str = "Name on Agent Relay";
+pub const SPAWN_NODE_NAME_DETAIL: &str = "What Agent Relay calls this computer when agents spawn here; spawned agents are addressed name@this name. Leave empty to use the computer's own name. Agents can change it too.";
+pub const SPAWN_NODE_NAME_SAVE: &str = "Save";
+pub const SPAWN_NODE_NAME_INVALID: &str = "Use lowercase letters, digits and single dashes, starting and ending with a letter or digit, at most 63 characters.";
+/// The longest name the core accepts (a DNS label).
+pub const SPAWN_NODE_NAME_MAX_LENGTH: usize = 63;
+
+/// The name typed, trimmed, when the core would accept it: lowercase
+/// letters, digits and single dashes, starting and ending with a letter or
+/// digit. An empty field (`""`) goes back to the computer's own name. `None`
+/// for anything else (the core's `valid_node_name`; macOS's
+/// `SpawnCopy.nodeNameInput`).
+pub fn spawn_node_name_input(text: &str) -> Option<String> {
+    let name = text.trim();
+    if name.is_empty() {
+        return Some(String::new());
+    }
+    let valid = name.len() <= SPAWN_NODE_NAME_MAX_LENGTH
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--");
+    valid.then(|| name.to_string())
+}
+
+/// The field's placeholder: the name the node goes by now, which is the
+/// computer's own while no name is chosen.
+pub fn spawn_node_name_placeholder(spawn: Option<&SpawnStatus>) -> String {
+    spawn
+        .and_then(|spawn| spawn.node_name.clone())
+        .unwrap_or_else(|| "This computer's name".into())
+}
+
+/// Why the node is not under the chosen name, when the core says.
+pub fn spawn_node_name_note(spawn: Option<&SpawnStatus>) -> Option<String> {
+    spawn.and_then(|spawn| spawn.name_note.clone())
+}
+
 pub const SPAWN_MAX_AGENTS_TITLE: &str = "Max spawned agents";
 pub const SPAWN_MAX_AGENTS_DETAIL: &str = "Leave empty for no limit. An optional cap limits how many spawned agents may run here at once. An idle agent keeps its place until it is released; a spawn beyond the cap is refused, never queued.";
 /// The range the field accepts when filled in; the empty default (0) means no limit.
