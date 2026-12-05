@@ -56,9 +56,14 @@ pub const LIFETIME_SECS: u64 = 60;
 pub const SUBCOMMAND: &str = "claude-attestation-hook";
 /// The hosted MCP server name Agent Relay writes into Claude's config.
 pub const SERVER: &str = "agent-relay";
-/// The PreToolUse matcher: the user-scope server and the same server
-/// bundled in a plugin (`mcp__plugin_<plugin>_agent-relay__<tool>`).
-pub const MATCHER: &str = "^(mcp__agent-relay__.+|mcp__plugin_.+_agent-relay__.+)$";
+/// The PreToolUse matcher: the user-scope server, the same server bundled in a
+/// plugin (`mcp__plugin_<plugin>_agent-relay__<tool>`), and cloud Agent Relay
+/// connectors/web-plugin servers (`mcp__claude_ai_Agent_Relay__<tool>`,
+/// `mcp__agent-relay-sessions__<tool>`, and
+/// `mcp__plugin_<plugin>_agent-relay-sessions__<tool>`) so local chats cannot
+/// register or act on the relay through a cloud connector instead of the local
+/// desktop MCP.
+pub const MATCHER: &str = "^(mcp__agent-relay(-sessions)?__.+|mcp__plugin_.+_agent-relay(-sessions)?__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+)$";
 /// Longest profile id kept readable in a server name. Claude tool names are
 /// at most 64 characters, and `mcp__agent-relay-<id>__list_relay_spawn_targets`
 /// stays within that.
@@ -335,6 +340,13 @@ pub fn hook_tool(full: &str) -> Option<&str> {
     }
 }
 
+fn valid_tool_name(tool: &str) -> bool {
+    !tool.is_empty()
+        && tool
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
 /// The tool's own name from a call to `server`; only Agent Relay's own
 /// server comes bundled in a plugin.
 pub fn tool_on<'a>(full: &'a str, server: &str) -> Option<&'a str> {
@@ -355,11 +367,55 @@ pub fn tool_on<'a>(full: &'a str, server: &str) -> Option<&'a str> {
             tool
         }
     };
-    (!tool.is_empty()
-        && tool
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-'))
-    .then_some(tool)
+    valid_tool_name(tool).then_some(tool)
+}
+
+/// The tool's own name when `full` calls a cloud Agent Relay connector or
+/// Claude Code on the web plugin (`mcp__claude_ai_Agent_Relay__<tool>`,
+/// `mcp__agent-relay-sessions__<tool>`, or
+/// `mcp__plugin_<plugin>_agent-relay-sessions__<tool>`).
+///
+/// Local Claude Code sessions must use the desktop-managed `agent-relay`
+/// server (`mcp__agent-relay__<tool>`) so the chat registers locally and its
+/// actor calls carry desktop attestation.
+pub fn cloud_connector_tool(full: &str) -> Option<&str> {
+    let rest = full.strip_prefix("mcp__")?;
+    let (server, tool) = rest.split_once("__")?;
+    if !valid_tool_name(tool) {
+        return None;
+    }
+    is_cloud_connector_server(server).then_some(tool)
+}
+
+fn is_cloud_connector_server(server: &str) -> bool {
+    if server == "agent-relay-sessions" {
+        return true;
+    }
+    if let Some(plugin) = server
+        .strip_prefix("plugin_")
+        .and_then(|rest| rest.strip_suffix("_agent-relay-sessions"))
+    {
+        return !plugin.is_empty();
+    }
+    server
+        .strip_prefix("claude_ai_")
+        .is_some_and(is_agent_relay_connector_name)
+}
+
+fn is_agent_relay_connector_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    let Some(rest) = lower.strip_prefix("agent") else {
+        return false;
+    };
+    let rest = rest
+        .strip_prefix('_')
+        .or_else(|| rest.strip_prefix('-'))
+        .unwrap_or(rest);
+    let Some(suffix) = rest.strip_prefix("relay") else {
+        return false;
+    };
+    suffix.is_empty()
+        || ((suffix.starts_with('_') || suffix.starts_with('-')) && suffix.len() > 1)
 }
 
 /// A `tool_use_id` the core signs: bounded, printable ASCII.
