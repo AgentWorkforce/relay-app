@@ -40,6 +40,10 @@ struct FakeSite {
     /// Signs in as this once a request has been received, before it answers.
     switch_during_request: Mutex<Option<Option<CloudAccount>>>,
     truncated: Mutex<bool>,
+    /// Changes on every new sign-in (`identity_sync_generation`).
+    generation: std::sync::atomic::AtomicU64,
+    /// The next listing's answer waits for this.
+    hold_listing: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
 }
 
 fn account(workspace: &str, user: &str) -> CloudAccount {
@@ -65,11 +69,26 @@ impl FakeSite {
             fail_next: Mutex::new(VecDeque::new()),
             switch_during_request: Mutex::new(None),
             truncated: Mutex::new(false),
+            generation: std::sync::atomic::AtomicU64::new(1),
+            hold_listing: Mutex::new(None),
         })
     }
 
     fn sign_in(&self, next: Option<CloudAccount>) {
         *self.account.lock().unwrap() = next;
+    }
+
+    /// The same person signs in again: a new session, a new generation.
+    fn sign_in_again(&self) {
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Holds the next listing's answer until the sender is used or dropped.
+    fn hold_next_listing(&self) -> tokio::sync::oneshot::Sender<()> {
+        let (release, held) = tokio::sync::oneshot::channel();
+        *self.hold_listing.lock().unwrap() = Some(held);
+        release
     }
 
     fn hold(&self, workspace: &str, owner: &str, row: Value) {
@@ -279,6 +298,10 @@ impl CloudAccess for FakeSite {
         None
     }
 
+    fn identity_sync_generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn request(
         &self,
         method: &'static str,
@@ -297,7 +320,17 @@ impl CloudAccess for FakeSite {
             Some(error) => Err(error),
             None => self.route(method, &path, body.as_ref(), &caller),
         };
-        Box::pin(async move { result })
+        let held = if method == "GET" {
+            self.hold_listing.lock().unwrap().take()
+        } else {
+            None
+        };
+        Box::pin(async move {
+            if let Some(held) = held {
+                let _ = held.await;
+            }
+            result
+        })
     }
 }
 
@@ -723,9 +756,10 @@ async fn a3_blocking_and_urgent_notify_once_normal_only_counts_most_severe_first
         assert_eq!(state.count, 5);
         let alerted: Vec<bool> = state.items.iter().map(|i| i.alerted).collect();
         assert_eq!(alerted, [true, true, true, false, false]);
+        // One notification per item, each with the same fixed text.
         assert_eq!(
             rig.delivery.sent(),
-            vec![(TITLE.to_string(), "3 requests from your agents".to_string())]
+            vec![(TITLE.to_string(), BODY.to_string()); 3]
         );
     }
 }
@@ -926,6 +960,11 @@ async fn a5_a_refused_sign_in_asks_for_sign_in_and_is_not_used_again() {
             assert!(rig.tick().await > Duration::ZERO);
             assert_eq!(rig.site.list_paths().len(), listings);
             assert_eq!(rig.site.posts().len(), 1);
+            // Not after the pause either: only a new sign-in lists again.
+            rig.now += ROUTE_OFF_BACKOFF * 2;
+            rig.tick().await;
+            assert_eq!(rig.site.list_paths().len(), listings);
+            assert_eq!(rig.state().status, "sign_in_again");
 
             // Another person signing in starts afresh and never acts on
             // Alice's item.
@@ -1131,14 +1170,20 @@ async fn privacy_notifications_and_the_journal_carry_no_item_content() {
             s.approval(P1, "urgent", "2026-12-01T00:00:01Z", "deployer"),
         );
         rig.tick().await;
+        // Fixed text only: no agent's name, question, action or note.
         let sent = rig.delivery.sent();
-        assert_eq!(
-            sent,
-            vec![
-                (TITLE.to_string(), "builder".to_string()),
-                (TITLE.to_string(), "deployer".to_string()),
-            ]
-        );
+        assert_eq!(sent, vec![(TITLE.to_string(), BODY.to_string()); 2]);
+        for (title, body) in &sent {
+            for leaked in [
+                SECRET_QUESTION,
+                SECRET_NOTE,
+                SECRET_ACTION,
+                "builder",
+                "deployer",
+            ] {
+                assert!(!title.contains(leaked) && !body.contains(leaked));
+            }
+        }
         // The journal holds ids only: no content and no agent names.
         let journal = rig.journal_text();
         for leaked in [
@@ -1160,20 +1205,11 @@ async fn privacy_notifications_and_the_journal_carry_no_item_content() {
 }
 
 #[test]
-fn privacy_a_notification_names_at_most_one_agent_on_one_short_line() {
-    let site = FakeSite::new(Flavor::Cloud);
-    let long = format!("evil\nname {}", "x".repeat(200));
-    let row = site.question(Q1, "blocking", "2026-12-01T00:00:00Z", &long);
-    let item = client::listing(&json!({ "items": [row] }))
-        .unwrap()
-        .items
-        .remove(0);
-    let body = alerts::body(&[&item]);
-    assert!(!body.contains('\n'));
-    assert!(body.chars().count() <= 65);
-    let mut nameless = item.clone();
-    nameless.requester_name = None;
-    assert_eq!(alerts::body(&[&nameless]), "An agent");
+fn privacy_the_notification_text_is_fixed_and_generic() {
+    assert_eq!(TITLE, "Needs your input");
+    for text in [TITLE, BODY] {
+        assert!(!text.contains('\n') && !text.chars().any(char::is_numeric));
+    }
 }
 
 // Pacing and refusals.
@@ -1226,10 +1262,17 @@ async fn listing_refused_sign_in_or_route_clears_the_items() {
         (CloudError::Rejected, "sign_in_again"),
         (
             CloudError::Status {
+                status: 401,
+                message: None,
+            },
+            "sign_in_again",
+        ),
+        (
+            CloudError::Status {
                 status: 403,
                 message: None,
             },
-            "unavailable",
+            "sign_in_again",
         ),
         (
             CloudError::Status {
@@ -1258,6 +1301,19 @@ async fn listing_refused_sign_in_or_route_clears_the_items() {
         let state = rig.state();
         assert_eq!((state.status.as_str(), state.count), (status, 0));
         assert_eq!(state.withdrawn, vec![Q1.to_string()]);
+        // A refused sign-in is not listed with again, however long after;
+        // a site without the route is asked again after the pause.
+        let listings = rig.site.list_paths().len();
+        rig.now += ROUTE_OFF_BACKOFF;
+        rig.tick().await;
+        let again = usize::from(status != "sign_in_again");
+        assert_eq!(rig.site.list_paths().len(), listings + again, "{status}");
+        if status == "sign_in_again" {
+            rig.site.sign_in_again();
+            rig.tick().await;
+            assert_eq!(rig.site.list_paths().len(), listings + 1);
+            assert_eq!(rig.state().status, "ready");
+        }
     }
 }
 
@@ -1265,17 +1321,67 @@ async fn listing_refused_sign_in_or_route_clears_the_items() {
 async fn polling_waits_between_listings_unless_asked() {
     let mut rig = Rig::new(Flavor::Cloud);
     rig.tick().await;
-    let now = rig.now + Duration::from_secs(1);
-    assert_eq!(
-        rig.inbox.tick(&rig.delivery, now, true).await,
-        MIN_INTERVAL - Duration::from_secs(1)
-    );
     let now = rig.now + Duration::from_secs(10);
     assert_eq!(
         rig.inbox.tick(&rig.delivery, now, false).await,
         POLL_EVERY - Duration::from_secs(10)
     );
+    let now = rig.now + Duration::from_secs(1);
+    assert_eq!(
+        rig.inbox.tick(&rig.delivery, now, true).await,
+        MIN_INTERVAL - Duration::from_secs(1)
+    );
     assert_eq!(rig.site.list_paths().len(), 1);
+}
+
+#[tokio::test]
+async fn a_listing_asked_for_too_soon_runs_once_the_interval_passes() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    rig.tick().await;
+    let soon = rig.now + Duration::from_secs(1);
+    assert_eq!(
+        rig.inbox.tick(&rig.delivery, soon, true).await,
+        MIN_INTERVAL - Duration::from_secs(1)
+    );
+    // The poller wakes from the short sleep, not asked again: still due.
+    let later = rig.now + MIN_INTERVAL;
+    assert_eq!(
+        rig.inbox.tick(&rig.delivery, later, false).await,
+        POLL_EVERY
+    );
+    assert_eq!(rig.site.list_paths().len(), 2);
+    // And only once.
+    let after = later + MIN_INTERVAL;
+    assert_eq!(
+        rig.inbox.tick(&rig.delivery, after, false).await,
+        POLL_EVERY - MIN_INTERVAL
+    );
+    assert_eq!(rig.site.list_paths().len(), 2);
+}
+
+/// The poller never renews a session that is not fresh; a listing asked for
+/// meanwhile runs once it is.
+#[tokio::test]
+async fn a_listing_waits_for_a_fresh_session_and_never_renews_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = FakeSite::new(Flavor::Cloud);
+    let fresh = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let weak: Weak<FakeSite> = Arc::downgrade(&site);
+    let gate = fresh.clone();
+    let inbox = Inbox::listing_when(
+        dir.path(),
+        weak,
+        Box::new(move || gate.load(std::sync::atomic::Ordering::SeqCst)),
+    );
+    let delivery = FakeDelivery::default();
+    let now = Instant::now();
+    assert_eq!(inbox.tick(&delivery, now, true).await, MIN_INTERVAL);
+    assert!(site.list_paths().is_empty());
+    assert_eq!(inbox.status_at(now).status, "loading");
+    fresh.store(true, std::sync::atomic::Ordering::SeqCst);
+    let later = now + MIN_INTERVAL;
+    assert_eq!(inbox.tick(&delivery, later, false).await, POLL_EVERY);
+    assert_eq!(site.list_paths().len(), 1);
 }
 
 // Reading the routes' answers.
@@ -1318,12 +1424,12 @@ async fn the_methods_answer_over_the_contract() {
         s.question(Q1, "normal", "2026-12-01T00:00:00Z", "builder"),
     );
     rig.tick().await;
-    let status = call(Some(rig.inbox.clone()), "owner_inbox.status", json!({}))
+    let status = methods::dispatch(Some(rig.inbox.clone()), "owner_inbox.status", json!({}))
         .await
         .unwrap()
         .unwrap();
     assert_eq!(status["count"], 1);
-    let answered = call(
+    let answered = methods::dispatch(
         Some(rig.inbox.clone()),
         "owner_inbox.answer",
         json!({ "request_id": Q1, "answer": "ok" }),
@@ -1332,9 +1438,248 @@ async fn the_methods_answer_over_the_contract() {
     .unwrap()
     .unwrap();
     assert_eq!(answered["count"], 0);
-    let missing = call(None, "owner_inbox.status", json!({})).await.unwrap();
-    assert_eq!(missing.unwrap_err().data.kind, ErrorKind::Refused);
-    assert!(call(None, "coordination_advisories.status", json!({}))
+    let missing = methods::dispatch(None, "owner_inbox.status", json!({}))
         .await
-        .is_none());
+        .unwrap();
+    assert_eq!(missing.unwrap_err().data.kind, ErrorKind::Refused);
+    assert!(
+        methods::dispatch(None, "coordination_advisories.status", json!({}))
+            .await
+            .is_none()
+    );
+}
+
+/// Places every caller with a pid under an agent process whose session
+/// cannot be named: the person guard treats it as an agent session.
+struct EveryCallerAnAgent;
+
+impl agent_relay_node::relay::sessions::SessionDirectory for EveryCallerAnAgent {
+    fn sessions(&self) -> Vec<agent_relay_node::relay::sessions::DiscoveredSession> {
+        Vec::new()
+    }
+
+    fn caller(
+        &self,
+        _pid: i32,
+    ) -> Result<
+        agent_relay_node::relay::sessions::DiscoveredSession,
+        agent_relay_node::relay::sessions::CallerMiss,
+    > {
+        Err(agent_relay_node::relay::sessions::CallerMiss::Unattributed)
+    }
+}
+
+fn guarded_core(dir: &Path) -> Arc<Core> {
+    use agent_relay_node::relay::daemon::{Config, Plugins};
+    use agent_relay_node::relay::paths::CorePaths;
+    let config = Config {
+        paths: CorePaths::for_socket(dir.join("core.sock")).unwrap(),
+        home: dir.to_path_buf(),
+        app_data_dir: dir.join("app-data"),
+        env: Default::default(),
+        version: "0.0.0-test".into(),
+        host_name: "Test Desk.local".into(),
+        rediscover_every: Duration::from_secs(3600),
+        push_timing: Default::default(),
+        delivery_timing: Default::default(),
+    };
+    let plugins = Plugins {
+        sessions: Arc::new(EveryCallerAnAgent),
+        ..Plugins::default()
+    };
+    Core::with_plugins(config, plugins).0
+}
+
+#[tokio::test]
+async fn an_agent_session_is_refused_every_owner_inbox_method() {
+    use agent_relay_node::relay::daemon::CallContext;
+    let mut rig = Rig::new(Flavor::Cloud);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.approval(P1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+    );
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "blocking", "2026-12-01T00:00:01Z", "builder"),
+    );
+    rig.tick().await;
+    let home = tempfile::tempdir().unwrap();
+    let core = guarded_core(home.path());
+    let agent = CallContext {
+        peer_pid: Some(4105),
+        connection_id: Some(1),
+    };
+    for (name, params) in [
+        ("owner_inbox.status", json!({})),
+        (
+            "owner_inbox.decide",
+            json!({ "request_id": P1, "decision": "approve" }),
+        ),
+        (
+            "owner_inbox.answer",
+            json!({ "request_id": Q1, "answer": "yes" }),
+        ),
+    ] {
+        let refused = call(&core, &agent, Some(rig.inbox.clone()), name, params)
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.data.kind, ErrorKind::Refused, "{name}");
+        assert!(!refused.message.contains(SECRET_QUESTION));
+    }
+    assert!(rig.site.posts().is_empty(), "nothing was sent");
+    assert_eq!(rig.state().count, 2);
+    // The person's own app (no agent above it) is served.
+    let person = CallContext {
+        peer_pid: None,
+        connection_id: Some(2),
+    };
+    let decided = call(
+        &core,
+        &person,
+        Some(rig.inbox.clone()),
+        "owner_inbox.decide",
+        json!({ "request_id": P1, "decision": "approve" }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(decided["status"], "approved");
+    assert!(call(
+        &core,
+        &agent,
+        None,
+        "coordination_advisories.status",
+        json!({})
+    )
+    .await
+    .is_none());
+}
+
+// Races between a listing and an action, and new sign-ins.
+
+#[tokio::test]
+async fn a_listing_under_way_when_an_item_is_settled_does_not_bring_it_back() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        rig.tick().await;
+        assert_eq!(rig.delivery.sent().len(), 1);
+
+        // A listing asked for before the answer, answered after it.
+        let release = rig.site.hold_next_listing();
+        rig.now += MIN_INTERVAL + Duration::from_millis(1);
+        let now = rig.now;
+        let (wait, answered) = tokio::join!(rig.inbox.tick(&rig.delivery, now, true), async {
+            let answered = rig.inbox.answer(Q1, "yes").await;
+            release.send(()).unwrap();
+            answered
+        });
+        answered.unwrap();
+        assert_eq!(wait, MIN_INTERVAL);
+        let state = rig.state();
+        assert_eq!(state.count, 0);
+        assert_eq!(state.withdrawn, vec![Q1.to_string()]);
+        assert_eq!(rig.delivery.sent().len(), 1, "not notified again");
+        assert!(!rig.journal_text().contains(Q1));
+        // The next listing is the site's answer after the settle.
+        rig.tick().await;
+        assert_eq!(rig.state().count, 0);
+        assert_eq!(rig.delivery.sent().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a_listing_under_way_when_the_sign_in_is_refused_keeps_sign_in_again() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.tick().await;
+    let release = rig.site.hold_next_listing();
+    rig.now += MIN_INTERVAL + Duration::from_millis(1);
+    let now = rig.now;
+    let (_, answered) = tokio::join!(rig.inbox.tick(&rig.delivery, now, true), async {
+        // The listing has taken its answer; the action is refused.
+        rig.site.fail(CloudError::Rejected);
+        let answered = rig.inbox.answer(Q1, "yes").await;
+        release.send(()).unwrap();
+        answered
+    });
+    assert_eq!(answered.unwrap_err().data.kind, ErrorKind::Unauthorized);
+    let state = rig.state();
+    assert_eq!((state.status.as_str(), state.count), ("sign_in_again", 0));
+    assert_eq!(rig.delivery.sent().len(), 1);
+}
+
+#[tokio::test]
+async fn a_listing_or_failure_for_another_principal_is_not_taken() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "normal", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.tick().await;
+    let alice = rig.inbox.current().unwrap().1;
+    let bob = Principal {
+        user_id: Some(BOB.into()),
+        ..alice.clone()
+    };
+    let epoch = rig.inbox.state().epoch;
+    let before = rig.state();
+    // Neither a listing nor a failure of Bob's touches Alice's inbox.
+    let listing = client::Listing {
+        items: Vec::new(),
+        truncated: false,
+    };
+    assert!(!rig.inbox.listed(&bob, epoch, listing, rig.now));
+    assert_eq!(
+        rig.inbox
+            .failed(&bob, epoch, &CloudError::Rejected, rig.now),
+        MIN_INTERVAL
+    );
+    assert_eq!(rig.state(), before);
+    assert_eq!(rig.inbox.state().principal.as_ref(), Some(&alice));
+}
+
+#[tokio::test]
+async fn signing_in_again_as_the_same_person_keeps_the_items_and_their_notifications() {
+    let mut rig = Rig::new(Flavor::Control);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.tick().await;
+    assert_eq!(rig.delivery.sent().len(), 1);
+    rig.site.sign_in_again();
+    let state = rig.state();
+    assert_eq!(state.count, 1);
+    assert!(state.items[0].alerted);
+    assert!(state.withdrawn.is_empty());
+    rig.tick().await;
+    let state = rig.state();
+    assert_eq!((state.status.as_str(), state.count), ("ready", 1));
+    assert!(state.items[0].alerted && state.withdrawn.is_empty());
+    assert_eq!(rig.delivery.sent().len(), 1, "not notified again");
+
+    // Another workspace is another scope: cleared and withdrawn.
+    rig.site.sign_in(Some(account(WS_B, ALICE)));
+    let state = rig.state();
+    assert_eq!(state.count, 0);
+    assert_eq!(state.withdrawn, vec![Q1.to_string()]);
 }

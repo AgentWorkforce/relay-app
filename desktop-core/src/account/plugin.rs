@@ -50,7 +50,22 @@ impl Account {
         let advisories = crate::coordination_advisories::for_account(config, cloud.clone());
         plugins.turn_end_advisories = Some(advisories.clone());
         let _ = self.coordination.advisories.set(advisories);
-        let inbox = crate::owner_inbox::for_account(config, cloud);
+        // Like the operator policy read, the inbox never renews the session
+        // itself: it lists once supervision has a fresh one.
+        let account = Arc::downgrade(self);
+        let fresh = Box::new(move || {
+            account.upgrade().is_some_and(|account| {
+                account.env_token.is_some()
+                    || account.load_session().is_some_and(|session| {
+                        access_is_fresh(
+                            &session,
+                            FRESH_MARGIN,
+                            agent_relay_node::relay::state::now_ms(),
+                        )
+                    })
+            })
+        });
+        let inbox = crate::owner_inbox::for_account(config, cloud, fresh);
         let _ = self.coordination.owner_inbox.set(inbox);
     }
 }
@@ -228,7 +243,9 @@ impl MethodExtension for AccountMethods {
                 return Some(answer);
             }
             let inbox = self.0.coordination.owner_inbox.get().cloned();
-            if let Some(answer) = crate::owner_inbox::call(inbox, method, raw.clone()).await {
+            if let Some(answer) =
+                crate::owner_inbox::call(core, context, inbox, method, raw.clone()).await
+            {
                 return Some(answer);
             }
             crate::account_methods::account_call(core, &self.0, method, raw).await
