@@ -1,10 +1,14 @@
 //! `Account` as the daemon's `CloudAccess`: every Cloud call made as the
 //! person goes through `request`, which refreshes the kept session and
 //! retries once when Cloud refuses it. The node's `relay_node_credential`
-//! hook answers from memory (`relay_node_credential`).
+//! hook answers from memory (`relay_node_credential`). Owner-bot input is
+//! attested through `request` too (`owner_input`).
 
 use super::*;
 use crate::client_telemetry;
+use agent_relay_node::relay::cloud_session::{OwnerInputAttestation, OwnerInputBinding};
+
+mod owner_input;
 
 impl CloudAccess for Account {
     fn may_sync_identities(&self) -> bool {
@@ -50,6 +54,13 @@ impl CloudAccess for Account {
             workspace_id: workspace,
             user_id: identity.map(|i| i.user_id),
         })
+    }
+
+    fn attest_owner_input(
+        &self,
+        binding: OwnerInputBinding,
+    ) -> BoxFuture<'_, Option<OwnerInputAttestation>> {
+        Box::pin(owner_input::attest(self, binding))
     }
 
     fn credential(&self, refused: Option<Secret>) -> BoxFuture<'_, Option<(String, Secret)>> {
