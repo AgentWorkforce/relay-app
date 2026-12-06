@@ -708,13 +708,25 @@ private enum SecureStore {
                             code: "database_overloaded")
     }
     /// `requiringPerson`: the immutable person agent ID this request must
-    /// run as. A credential refresh that returns another person is stored as
-    /// for any request, but this request is not sent again under it.
+    /// run as; it is never sent again without proof that it still does.
+    ///
+    /// A refused messaging request (401/403) refreshes the person
+    /// credential and is sent again once, only when the refreshed credential
+    /// is the same immutable person, in the same workspace and on the same
+    /// server, and the identity session the request was made in is still the
+    /// current one. Otherwise nothing is stored, nothing is sent again, and
+    /// the request fails with its refusal. Without a stored person ID (a
+    /// token saved before IDs were kept) no credential is fetched at all: the
+    /// refusal asks the person to sign in again.
     private func api(_ path: String, agent: Bool = false, method: String = "GET", body: JSONObject? = nil,
                      idempotencyKey: String? = nil, requiringPerson: String? = nil) async throws -> Any {
         #if DEBUG
         if let fixture = RelayUITestFixture.response(path, method: method, body: body) { return fixture }
         #endif
+        // Who the request is made as, before anything can change it.
+        let issuedSession = sessionGeneration
+        let issuedWorkspace = cloudWorkspaceID
+        let issuedPerson = messagingAgentID
         guard let token = agent ? agentToken : workspaceKey else {
             throw RelayAPIError(message: "Sign in to Agent Relay")
         }
@@ -732,11 +744,21 @@ private enum SecureStore {
         do {
             result = try await call(request)
         } catch let failure as RelayAPIError where agent && (failure.status == 401 || failure.status == 403) {
-            guard let workspaceID = cloudWorkspaceID else { throw failure }
-            let person = try await cloudPersonCredential(workspaceID: workspaceID)
-            guard person.baseURL == relaycast.trimmingCharacters(in: CharacterSet(charactersIn: "/")) else {
+            // Without a stored person ID nothing can show the refreshed
+            // credential is the same person (a token saved before IDs were
+            // kept): no credential is fetched, and the refusal asks the
+            // person to sign in again.
+            guard let issuedPerson, let workspaceID = issuedWorkspace, workspaceID == cloudWorkspaceID else { throw failure }
+            let person = try await sharedPersonCredential(workspaceID: workspaceID, session: issuedSession)
+            guard person.baseURL == base else {
                 throw RelayAPIError(message: "Cloud returned a different Relaycast server for this workspace")
             }
+            // Still the account, workspace, server and person the request was made as.
+            guard !signingOut, paired, sessionGeneration == issuedSession, cloudWorkspaceID == workspaceID,
+                  relaycast.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == base,
+                  messagingAgentID == issuedPerson else { throw failure }
+            // Another person's credential is never stored or used here.
+            guard person.agentID == issuedPerson else { throw failure }
             SecureStore.write(person.token, for: "agentToken")
             guard agentToken == person.token else {
                 throw RelayAPIError(message: "Could not save your messaging credential")
@@ -936,7 +958,21 @@ private enum SecureStore {
             return false
         }
     }
-    private func cloudPersonCredential(workspaceID: String) async throws -> (name: String, token: String, baseURL: String, agentID: String) {
+    typealias PersonCredential = (name: String, token: String, baseURL: String, agentID: String)
+    /// The credential refresh in flight for an identity session and
+    /// workspace; concurrent refused requests wait for the same one.
+    private var personCredentialRefresh: (id: UUID, session: Int, workspace: String, task: Task<PersonCredential, Error>)?
+    private func sharedPersonCredential(workspaceID: String, session: Int) async throws -> PersonCredential {
+        if let running = personCredentialRefresh, running.session == session, running.workspace == workspaceID {
+            return try await running.task.value
+        }
+        let id = UUID()
+        let task = Task { try await self.cloudPersonCredential(workspaceID: workspaceID) }
+        personCredentialRefresh = (id, session, workspaceID, task)
+        defer { if personCredentialRefresh?.id == id { personCredentialRefresh = nil } }
+        return try await task.value
+    }
+    private func cloudPersonCredential(workspaceID: String) async throws -> PersonCredential {
         guard UUID(uuidString: workspaceID) != nil else {
             throw RelayAPIError(message: "No Agent Relay workspace is selected")
         }
@@ -1213,6 +1249,7 @@ private enum SecureStore {
             outgoingReceipts = [:]
             outgoingSends = [:]
             receiptLookupsIssued = [:]
+            personCredentialRefresh = nil
         }
         UserDefaults.standard.set(id, forKey: "relay.workspaceID")
         cloudWorkspaceID = id
@@ -1281,6 +1318,7 @@ private enum SecureStore {
         outgoingReceipts = [:]
         outgoingSends = [:]
         receiptLookupsIssued = [:]
+        personCredentialRefresh = nil
         summaries = [:]
         goals = [:]
         resetRowSummaries()
