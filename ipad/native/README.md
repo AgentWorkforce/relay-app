@@ -44,7 +44,7 @@ For development, open `AgentRelayiPad.xcodeproj` in Xcode and run the `AgentRela
 
 ### Internal staging build
 
-Desktop Alpha's `s7g4alpha` profile is built for `https://app.public-staging.agentrelay.com`. The mobile `AgentRelayiPadStaging` scheme uses the same site and the Relaycast origin `https://cast.public-staging.agentrelay.com`. The ordinary `AgentRelayiPad` scheme still builds for production. The staging app is named **Agent Relay Alpha** and has bundle ID `com.agentworkforce.relayipad.alpha`, so it installs beside the production app. Its app data, Keychain service and APNs topic are separate. The Cloud credential response supplies the Relaycast origin; the compiled staging origin is the fallback if the response omits one.
+Desktop Alpha's `s7g4alpha` profile is built for `https://app.public-staging.agentrelay.com`. The mobile `AgentRelayiPadStaging` scheme uses the same site. Staging Cloud supplies the Relaycast origin with the person's messaging credential; the app does not compile a staging Relaycast fallback. The ordinary `AgentRelayiPad` scheme still builds for production. The staging app is named **Agent Relay Alpha** and has bundle ID `com.agentworkforce.relayipad.alpha`, so it installs beside the production app. Its app data, Keychain service and APNs topic are separate.
 
 To use a local development build on an iPad or iPhone:
 
