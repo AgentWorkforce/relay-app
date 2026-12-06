@@ -8,6 +8,7 @@ import XCTest
 final class RepairCloudURLProtocol: URLProtocol {
     static let workspaceID = "0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e"
     static let relaycast = "https://relaycast.example"
+    static var resolutionRelaycastURL: String? = relaycast
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -19,8 +20,12 @@ final class RepairCloudURLProtocol: URLProtocol {
         case "/cloud/api/v1/auth/whoami":
             body = ["user": ["name": "Fixture Person"], "currentWorkspace": ["id": Self.workspaceID]]
         case "/cloud/api/v1/workspaces/\(Self.workspaceID)/resolve":
-            body = ["relaycastApiKey": "rk_live_fixturefixturefixture01", "name": "Fixture Workspace",
-                    "urls": ["relaycastUrl": Self.relaycast]]
+            var resolution: [String: Any] = ["relaycastApiKey": "rk_live_fixturefixturefixture01",
+                                             "name": "Fixture Workspace"]
+            if let origin = Self.resolutionRelaycastURL {
+                resolution["urls"] = ["relaycastUrl": origin]
+            }
+            body = resolution
         case "/cloud/api/v1/workspaces/\(Self.workspaceID)/messaging/identity/credential":
             body = ["identity": ["name": "fixture-person", "token": "at_live_fixture_new", "agentId": "agent-fixture",
                                  "relaycastUrl": Self.relaycast]]
@@ -45,6 +50,7 @@ final class RepairCloudURLProtocol: URLProtocol {
 final class MessagingIdentityRepairTests: XCTestCase {
     private static var service: String { Bundle.main.bundleIdentifier! }
     private static let secureKeys = ["cloudRefreshToken", "cloudAccessToken", "cloudAccessExpiresAt", "agentToken",
+                                     "messagingAgentID",
                                      "workspaceKey", "relaycastURL", "cloudPendingDeviceCode", "cloudPendingExpiresAt",
                                      "cloudPendingUserCode", "cloudPendingURL"]
     private static let defaultsKeys = ["relay.messagingIdentitySource", "relay.workspaceID", "relay.mobileName",
@@ -83,6 +89,7 @@ final class MessagingIdentityRepairTests: XCTestCase {
     }
 
     override func setUp() async throws {
+        RepairCloudURLProtocol.resolutionRelaycastURL = RepairCloudURLProtocol.relaycast
         for key in Self.secureKeys { savedSecure.updateValue(readSecure(key), forKey: key) }
         for key in Self.defaultsKeys { savedDefaults.updateValue(UserDefaults.standard.object(forKey: key), forKey: key) }
         for key in Self.secureKeys { writeSecure(nil, for: key) }
@@ -91,6 +98,7 @@ final class MessagingIdentityRepairTests: XCTestCase {
 
     override func tearDown() async throws {
         URLProtocol.unregisterClass(RepairCloudURLProtocol.self)
+        RepairCloudURLProtocol.resolutionRelaycastURL = RepairCloudURLProtocol.relaycast
         for (key, value) in savedSecure { writeSecure(value, for: key) }
         for (key, value) in savedDefaults {
             if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
@@ -129,5 +137,49 @@ final class MessagingIdentityRepairTests: XCTestCase {
         XCTAssertEqual(client.cloudWorkspaceID, RepairCloudURLProtocol.workspaceID)
         XCTAssertTrue(client.sessionEvents.isEmpty, "the old identity's events left memory")
         XCTAssertEqual(spy.removeAllCount, clearsBefore + 1, "and the disk")
+    }
+
+    func testStagingUsesCredentialOriginWhenResolutionOmitsIt() async throws {
+        guard RelaySite.current == .staging else { throw XCTSkip("Staging build only") }
+        RepairCloudURLProtocol.resolutionRelaycastURL = nil
+        let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3_600))
+        writeSecure("refresh-fixture", for: "cloudRefreshToken")
+        writeSecure("access-fixture", for: "cloudAccessToken")
+        writeSecure(expires, for: "cloudAccessExpiresAt")
+
+        let client = RelayClient()
+        await client.resumePendingSignIn()
+
+        XCTAssertEqual(client.signInFailures, 0)
+        XCTAssertTrue(client.paired)
+        XCTAssertEqual(readSecure("relaycastURL"), RepairCloudURLProtocol.relaycast)
+    }
+
+    func testProductionRejectsCredentialOnDifferentServerWhenResolutionOmitsOrigin() async throws {
+        guard RelaySite.current == .production else { throw XCTSkip("Production build only") }
+        RepairCloudURLProtocol.resolutionRelaycastURL = nil
+        let expires = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3_600))
+        writeSecure("refresh-fixture", for: "cloudRefreshToken")
+        writeSecure("access-fixture", for: "cloudAccessToken")
+        writeSecure(expires, for: "cloudAccessExpiresAt")
+
+        let client = RelayClient()
+        await client.resumePendingSignIn()
+
+        XCTAssertEqual(client.signInFailures, 1)
+        XCTAssertFalse(client.paired)
+        XCTAssertNil(readSecure("relaycastURL"))
+    }
+
+    func testStagingRequiresSavedRelaycastOriginToResumePairing() throws {
+        guard RelaySite.current == .staging else { throw XCTSkip("Staging build only") }
+        writeSecure("rk_live_fixturefixturefixture01", for: "workspaceKey")
+        XCTAssertFalse(RelayClient().paired)
+
+        writeSecure("http://relaycast.example", for: "relaycastURL")
+        XCTAssertFalse(RelayClient().paired)
+
+        writeSecure(RepairCloudURLProtocol.relaycast, for: "relaycastURL")
+        XCTAssertTrue(RelayClient().paired)
     }
 }
