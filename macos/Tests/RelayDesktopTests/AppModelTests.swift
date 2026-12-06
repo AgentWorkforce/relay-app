@@ -291,7 +291,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(core.callCount("uploader.sessions.query"), stable, "Timestamp/push-only activity must not reset a query page")
     }
 
-    func testCoreQueryPagesReplaceWorkingSetAndUnchangedRepliesKeepIt() async throws {
+    func testCoreQueryOlderPagesStayBelowTheFirstAndUnchangedRepliesKeepThem() async throws {
         let initialRead = DispatchSemaphore(value: 0)
         let backgroundRead = DispatchSemaphore(value: 0)
         defer { initialRead.signal(); backgroundRead.signal() }
@@ -328,7 +328,9 @@ final class AppModelTests: XCTestCase {
         let beforePaging = core.callCount("uploader.sessions.query")
         await model.loadMoreSessions()
         XCTAssertEqual(core.allParams("uploader.sessions.query").dropFirst(beforePaging).first?["cursor"] as? String, "next")
-        XCTAssertEqual(model.sessions.map(\.sessionId), ["old-match"])
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first", "old-match"])
+        XCTAssertEqual(model.sessionOlderPages, 1)
+        XCTAssertFalse(model.canLoadMoreSessions, "The last page has no continuation")
         XCTAssertEqual(model.sessionLimit, 500)
         let rowsRevision = model.sessionRowsRevision
         let beforeUnchanged = core.callCount("uploader.sessions.query")
@@ -339,10 +341,97 @@ final class AppModelTests: XCTestCase {
                 && !model.isLoadingSessions
         }
         XCTAssertTrue(unchanged)
-        XCTAssertEqual(model.sessions.map(\.sessionId), ["old-match"])
+        XCTAssertNil(core.lastParams("uploader.sessions.query")?["cursor"] as? String, "After an older page, the first page is the one read again")
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first", "old-match"])
         XCTAssertEqual(model.sessionRowsRevision, rowsRevision)
         XCTAssertTrue(core.calls.filter { $0.method == "uploader.sessions.query" }.allSatisfy { $0.params["limit"] as? Int == 200 })
         XCTAssertFalse(core.calls.contains { $0.method == "uploader.sessions.list" })
+    }
+
+    func testOlderQueryPagesSurviveAFirstPageReadAgainAndEndWithTheQuery() async throws {
+        let title = Locked("Garden plan")
+        let staleCursors = Locked(false)
+        core.on("uploader.sessions.query") { params in
+            let cursor = params["cursor"] as? String
+            if cursor != nil, staleCursors.value {
+                throw FakeCore.Failure(kind: "busy", message: "Sessions changed. Refresh this page to continue.")
+            }
+            let row: (String, String) -> [String: Any] = { id, title in
+                ["source": "codex", "session_id": id, "title": title, "is_agent": false, "included": false, "status": "not_shared"]
+            }
+            let rows: [[String: Any]], next: Any
+            switch cursor {
+            case nil: rows = [row("first", title.value)]; next = "middle"
+            case "middle": rows = []; next = "last"   // A page can add nothing and still continue.
+            default: rows = [row("oldest", "Orchard notes")]; next = NSNull()
+            }
+            return ["sessions": rows, "local_sessions": [], "verification_pending": false, "revision": title.value.count,
+                    "unchanged": false, "candidates_scanned": 200, "next_cursor": next]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.canLoadMoreSessions && model.sessions.count == 1 }; XCTAssertTrue(ready)
+        await model.loadMoreSessions()
+        let empty = await eventually { model.sessionOlderPages == 1 && model.canLoadMoreSessions }; XCTAssertTrue(empty)
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first"])
+        await model.loadMoreSessions()
+        let all = await eventually { model.sessionOlderPages == 2 && !model.isLoadingSessions }; XCTAssertTrue(all)
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first", "oldest"])
+        XCTAssertFalse(model.canLoadMoreSessions)
+
+        // What a row shows changed: the first page is read again, alone.
+        title.value = "Garden plan, revised"
+        let before = core.callCount("uploader.sessions.query")
+        model.sessionPresentationChanged()
+        let renamed = await eventually { model.sessions.first?.title == "Garden plan, revised" }; XCTAssertTrue(renamed)
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first", "oldest"])
+        XCTAssertEqual(model.sessionOlderPages, 2)
+        XCTAssertTrue(core.allParams("uploader.sessions.query").dropFirst(before).allSatisfy { $0["cursor"] as? String == nil })
+
+        // A new search asks for other rows: the pages start over.
+        model.sessionSearch = "garden"
+        let restarted = await eventually { model.sessionOlderPages == 0 && model.sessions.map(\.sessionId) == ["first"] && model.canLoadMoreSessions }
+        XCTAssertTrue(restarted)
+
+        // A cursor whose snapshot is gone starts over rather than failing.
+        await model.loadMoreSessions()
+        let again = await eventually { model.sessionOlderPages == 1 && model.canLoadMoreSessions }; XCTAssertTrue(again)
+        staleCursors.value = true
+        await model.loadMoreSessions()
+        let recovered = await eventually { model.sessionOlderPages == 0 && model.sessions.map(\.sessionId) == ["first"] && !model.isLoadingSessions }
+        XCTAssertTrue(recovered)
+        XCTAssertNil(model.sessionsError)
+    }
+
+    func testUnhidingWhileHiddenSessionsShowKeepsTheOlderPages() async throws {
+        defaults.set(["codex:oldest"], forKey: "hiddenSessions.v1")
+        defaults.set(true, forKey: "showHiddenSessions.v1")
+        core.on("uploader.sessions.exclude") { _ in ["updated": 1] }
+        core.on("uploader.sessions.query") { params in
+            let older = params["cursor"] as? String != nil
+            return ["sessions": [["source": "codex", "session_id": older ? "oldest" : "first", "title": older ? "Orchard notes" : "Garden plan",
+                                  "is_agent": false, "included": false, "status": "not_shared"]],
+                    "local_sessions": [], "verification_pending": false, "revision": 7, "unchanged": false, "candidates_scanned": 200,
+                    "next_cursor": older ? NSNull() : "older" as Any]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.canLoadMoreSessions && model.sessions.count == 1 }; XCTAssertTrue(ready)
+        XCTAssertEqual(core.lastParams("uploader.sessions.query")?["hidden"] as? [String], [], "Shown hidden sessions are not left out of the query")
+        await model.loadMoreSessions()
+        let all = await eventually { model.sessions.map(\.sessionId) == ["first", "oldest"] }; XCTAssertTrue(all)
+        XCTAssertTrue(model.hiddenSessionIDs.contains("codex:oldest"))
+        await model.setSessionsHidden(keys: ["codex:oldest"], hidden: false)
+        XCTAssertFalse(model.hiddenSessionIDs.contains("codex:oldest"))
+        XCTAssertEqual(defaults.stringArray(forKey: "hiddenSessions.v1"), [])
+        let settled = await eventually { !model.isLoadingSessions }; XCTAssertTrue(settled)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first", "oldest"], "Unhiding one chat must not drop the pages read")
+        XCTAssertEqual(model.sessionOlderPages, 1)
     }
 
     func testCoreQueryFencesResponseFromAnEarlierSearch() async throws {

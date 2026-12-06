@@ -189,7 +189,7 @@ impl State {
         self.session_query.facets_loading = false;
         self.session_query.verification_pending = false;
         self.session_query.hidden_confirmed.clear();
-        self.session_query.next_cursor = None;
+        self.session_query.forget_older_pages();
         self.session_query.revision += 1;
         self.sessions_refreshed = None;
         self.upload_errors.clear();
@@ -210,6 +210,10 @@ impl State {
         self.connect_requested = false;
         self.renew_requested = false;
         self.workspace_connect_error = None;
+        // Skip's projects, the work groups, the chosen machine and any
+        // session opened from it belonged to the account that left.
+        self.workspace = Default::default();
+        self.work_groups = Default::default();
         // Rebuilding the signed-in shell lands where a fresh launch does.
         self.page = Page::Home;
         self.page_error = None;

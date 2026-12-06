@@ -52,6 +52,18 @@ pub fn signed_in() -> Value {
     }))
 }
 
+/// A `work_groups.read` answer that read `pages` (contract
+/// `session-intel-work-groups/1`) as one whole traversal.
+pub fn work_groups(pages: &[Value]) -> Value {
+    json!({"outcome": "ok", "pages": pages, "reason": null})
+}
+
+/// A `work_groups.read` answer with no pages: `outcome` is `unavailable` or
+/// `denied`, and `reason` the control plane's own words.
+pub fn no_work_groups(outcome: &str, reason: &str) -> Value {
+    json!({"outcome": outcome, "pages": [], "reason": reason})
+}
+
 type Reply = Pin<Box<dyn Future<Output = Result<Value, RpcError>> + Send>>;
 
 /// How the fake answers one method.
@@ -490,6 +502,24 @@ mod tests {
     fn the_snapshots_are_status_values() {
         for state in [snapshot(json!({})), signed_in()] {
             reader::result::<method::StatusGet>(state).unwrap();
+        }
+    }
+
+    #[test]
+    fn the_work_groups_answers_fit_the_contract() {
+        use agent_relay_desktop_core::contract::method::WorkGroupsRead;
+        use agent_relay_desktop_core::contract::work_groups::WorkGroupsOutcome;
+        let read = reader::result::<WorkGroupsRead>(work_groups(&[json!({"groups": []})])).unwrap();
+        assert_eq!((read.outcome, read.pages.len()), (WorkGroupsOutcome::Ok, 1));
+        for (outcome, expected) in [
+            ("unavailable", WorkGroupsOutcome::Unavailable),
+            ("denied", WorkGroupsOutcome::Denied),
+        ] {
+            let refused =
+                reader::result::<WorkGroupsRead>(no_work_groups(outcome, "Not for you.")).unwrap();
+            assert_eq!(refused.outcome, expected);
+            assert!(refused.pages.is_empty());
+            assert_eq!(refused.reason.as_deref(), Some("Not for you."));
         }
     }
 }

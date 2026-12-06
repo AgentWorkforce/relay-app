@@ -184,6 +184,13 @@ final class AppModel {
     private(set) var queryArchivedSessionKeys: Set<String>? { didSet { if oldValue != queryArchivedSessionKeys { sessionSearchMetadataRevision &+= 1 } } }
     private(set) var queriedLocalSessions: [LocalSession]? { didSet { if oldValue != queriedLocalSessions { sessionRowsRevision &+= 1 } } }
     private(set) var sessionNextCursor: String?
+    /// How many older query pages are kept below the first, which is read
+    /// again after every change. Read by the chat list's end, so each page
+    /// read lets it ask for the next.
+    private(set) var sessionOlderPages = 0
+    /// An older page that waits for upload verification added nothing; the
+    /// next read of the first page lets the list ask again.
+    @ObservationIgnored private var sessionOlderPageWaiting = false
     private(set) var sessionFacets: SessionFacetsPage? { didSet { if oldValue != sessionFacets { sessionRowsRevision &+= 1 } } }
     @ObservationIgnored private var sessionFacetsTask: Task<Void, Never>?
     private(set) var sessionCursor: String?
@@ -200,18 +207,23 @@ final class AppModel {
     @ObservationIgnored private var sessionQueryRevision = 0
     private(set) var sessionVerificationPending = false
     @ObservationIgnored private var sessionKnownRevision: Int?
-    func sessionPresentationChanged() { sessionQueryChanged() }
+    func sessionPresentationChanged() { sessionFirstPageChanged() }
     func localSessionPresentationChanged() {
         // Let an in-flight first page publish, then coalesce one current read.
-        // Completed pages reset so a new live row is not hidden off-page.
+        // Completed pages read the first again so a new live row is not
+        // hidden off-page.
         if queriedLocalSessions == nil { Task { await refreshSessions() } }
-        else { sessionQueryChanged() }
+        else { sessionFirstPageChanged() }
     }
-    private func sessionQueryChanged() {
+    /// What the rows show changed, not which rows the query asks for: the
+    /// first page is read again and the older pages below it are kept.
+    private func sessionFirstPageChanged() { sessionQueryChanged(keepingOlderPages: true) }
+    /// The query itself changed: its pages start over from the first.
+    private func sessionQueryChanged(keepingOlderPages: Bool = false) {
         sessionQueryRevision += 1
         sessionKnownRevision = nil
         sessionCursor = nil
-        sessionNextCursor = nil
+        if !keepingOlderPages || sessionOlderPages == 0 { forgetOlderSessionPages() }
         sessionQueryTask?.cancel()
         guard phase == .attached else { return }
         sessionQueryTask = Task { [weak self] in
@@ -219,6 +231,11 @@ final class AppModel {
             guard !Task.isCancelled, let self else { return }
             await self.refreshSessions()
         }
+    }
+    private func forgetOlderSessionPages() {
+        sessionNextCursor = nil
+        sessionOlderPageWaiting = false
+        if sessionOlderPages != 0 { sessionOlderPages = 0 }
     }
     func firstSessionPage() async { sessionQueryChanged(); sessionQueryTask?.cancel(); await refreshSessions() }
 
@@ -252,7 +269,9 @@ final class AppModel {
             // A retired hide still waiting for its exclusion keeps its old id.
             let saved = defaults.stringArray(forKey: "hiddenSessions.v1") ?? []
             defaults.set(LocalSessionRow.savedHiddenIDs(hiddenSessionIDs, saved: saved), forKey: "hiddenSessions.v1")
-            if oldValue != hiddenSessionIDs { sessionQueryChanged() }
+            // While hidden sessions show, the query leaves none out, so the
+            // same pages stand and only the first is read again.
+            if oldValue != hiddenSessionIDs { sessionQueryChanged(keepingOlderPages: showHiddenSessions) }
         }
     }
     private(set) var hidingSessionIDs: Set<String> = []
@@ -2036,7 +2055,7 @@ final class AppModel {
         sessionKnownRevision = nil
         sessionVerificationPending = false
         sessionCursor = nil
-        sessionNextCursor = nil
+        forgetOlderSessionPages()
         sessionQueryRevision += 1
         selectedLocalSession = nil
         showsSessionSearch = false
@@ -2121,10 +2140,14 @@ final class AppModel {
         do {
             let response: UploadSessions
             var queriedPage: SessionQueryPage?
+            // An older page is read once, below the pages kept; the first is
+            // read again after every change, so only it sends the revision.
+            let olderCursor = sessionCursor
             if client.offers(CoreMethod.uploaderSessionsQuery) {
                 let page = try await client.uploaderSessionsQuery(SessionQueryParams(
-                    ascending: sessionSort.ascending, cursor: sessionCursor,
-                    hidden: showHiddenSessions ? [] : Array(hiddenSessionIDs).sorted(), knownRevision: sessionKnownRevision, limit: 200,
+                    ascending: sessionSort.ascending, cursor: olderCursor,
+                    hidden: showHiddenSessions ? [] : Array(hiddenSessionIDs).sorted(),
+                    knownRevision: olderCursor == nil ? sessionKnownRevision : nil, limit: 200,
                     presentation: SessionQueryPresentation(
                         idleNames: relay.roster.filter { $0.liveness == .idle }.map(\.name).sorted(),
                         preparing: Array(requestingUploads).sorted(),
@@ -2133,8 +2156,11 @@ final class AppModel {
                     query: sessionSearch, sort: Self.querySort(sessionSort.column)))
                 guard queryRevision == sessionQueryRevision else { sessionsReadAgain = true; return }
                 guard revision == connectionRevision, selection == selectionRevision, titleRevision == relay.titleWriteRevision else { sessionsReadAgain = true; return }
-                sessionKnownRevision = page.verificationPending ? nil : page.revision
-                if sessionVerificationPending != page.verificationPending { sessionVerificationPending = page.verificationPending }
+                if olderCursor == nil {
+                    sessionKnownRevision = page.verificationPending ? nil : page.revision
+                    if sessionVerificationPending != page.verificationPending { sessionVerificationPending = page.verificationPending }
+                    sessionOlderPageWaiting = false
+                }
                 if page.unchanged {
                     // Nothing on screen changes: publish nothing.
                     sessionsRefreshed()
@@ -2143,7 +2169,20 @@ final class AppModel {
                     return
                 }
                 queriedPage = page
-                response = UploadSessions(sessions: page.sessions, sharingMode: sharingMode)
+                // Older pages stay below the first; every row is sorted and
+                // searched again here, so a row both hold shows once.
+                if olderCursor != nil {
+                    sessionCursor = nil
+                    let joined = SessionQueryPages.extended(uploads: page.sessions, local: page.localSessions, archived: page.archivedKeys,
+                        keptUploads: sessions, keptLocal: queriedLocalSessions ?? [], keptArchived: queryArchivedSessionKeys)
+                    queriedPage = page.joined(joined, nextCursor: page.nextCursor)
+                    sessionOlderPageWaiting = page.verificationPending && page.sessions.isEmpty && page.localSessions.isEmpty
+                } else if sessionOlderPages > 0 {
+                    let joined = SessionQueryPages.refreshed(uploads: page.sessions, local: page.localSessions, archived: page.archivedKeys,
+                        keptUploads: sessions, keptLocal: queriedLocalSessions ?? [], keptArchived: queryArchivedSessionKeys)
+                    queriedPage = page.joined(joined, nextCursor: sessionNextCursor)
+                }
+                response = UploadSessions(sessions: queriedPage?.sessions ?? page.sessions, sharingMode: sharingMode)
             } else {
                 response = try await client.uploaderSessionsList(LimitParams(limit: sessionLimit))
             }
@@ -2159,6 +2198,7 @@ final class AppModel {
                 if queryArchivedSessionKeys != archived { queryArchivedSessionKeys = archived }
             } else if queryArchivedSessionKeys != nil { queryArchivedSessionKeys = nil }
             if sessions != response.sessions { sessions = response.sessions }
+            if olderCursor != nil, queriedPage != nil { sessionOlderPages += 1 }
             refreshSessionFacets()
             relay.reconcileTitleEdits()
             reconcileHiddenSessions()
@@ -2168,10 +2208,16 @@ final class AppModel {
         } catch {
             guard revision == connectionRevision, queryRevision == sessionQueryRevision else { return }
             if let core = error as? CoreError, core.kind == ErrorKind.busy.rawValue, sessionCursor != nil {
+                // The pages' snapshot is gone: start over from the first.
                 sessionCursor = nil
+                sessionKnownRevision = nil
+                forgetOlderSessionPages()
                 sessionsReadAgain = true
                 return
             }
+            // A failed older page is not asked for again until the first
+            // page has been read.
+            if sessionCursor != nil { sessionCursor = nil; sessionOlderPageWaiting = true }
             if sessionsError != error.localizedDescription { sessionsError = error.localizedDescription }
         }
     }
@@ -2255,12 +2301,12 @@ final class AppModel {
 
     var canLoadMoreSessions: Bool {
         phase == .attached && !isLoadingSessions && previewSessionIDs.isEmpty
-            && (client.offers(CoreMethod.uploaderSessionsQuery) ? sessionNextCursor != nil : sessions.count >= sessionLimit && sessionLimit < 10_000)
+            && (client.offers(CoreMethod.uploaderSessionsQuery) ? sessionNextCursor != nil && !sessionOlderPageWaiting : sessions.count >= sessionLimit && sessionLimit < 10_000)
     }
 
     func loadMoreSessions() async {
         guard canLoadMoreSessions else { return }
-        if client.offers(CoreMethod.uploaderSessionsQuery) { sessionCursor = sessionNextCursor; sessionKnownRevision = nil }
+        if client.offers(CoreMethod.uploaderSessionsQuery) { sessionCursor = sessionNextCursor }
         else { sessionLimit = min(10_000, sessionLimit + Self.sessionPage) }
         await refreshSessions()
     }

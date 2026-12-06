@@ -914,7 +914,10 @@ other in the same commit:
 | `WorkspaceNavigation.swift` (left panel, `MachinePage`, `RemoteSessionView`) | `gtk/src/ui/shell/navigation.rs`, `gtk/src/ui/machine_page.rs` |
 | `HomePage.swift`, Skip in `SkipPanelModel.swift` | `gtk/src/ui/home.rs`, `gtk/src/ui/skip_panel.rs` |
 | `AgentChatsPanel.swift` | `gtk/src/ui/agent_chats.rs` |
+| `WorkGroupTopicRow.swift`, work groups in `AppModel.swift` (`refreshWorkGroups`, `topicsSource`) | `gtk/src/ui/work_group_topics.rs` |
+| `RelayDesktopCore/WorkGroups.swift` | `gtk/src/models/work_groups.rs` |
 | `RelayDesktopCore/WorkspaceSidebar.swift` | `gtk/src/models/workspace_sidebar.rs` |
+| `RelayDesktopCore/SessionQueryPages.swift` | `gtk/src/models/session_query_pages.rs` |
 | `RelayModel.swift` | `gtk/src/ui/relay.rs` |
 | `LocalSessionsView.swift` (Sessions), `SessionsTable.swift` (status cells), `UploadStagesView.swift` | `gtk/src/ui/sessions_page.rs` |
 | `MessageSheet.swift` | `gtk/src/ui/messages.rs` |
@@ -1770,10 +1773,30 @@ Sessions lists the agent chats on this computer beside the one opened
 (**Pick a chat to read it.** until one is): **Chats** with **All**, **Needs
 you** and **Active**, or **Topics** grouped by Skip's projects. The list reads
 the same session query and search as before; the header search and saved
-views filter it, and a saved view's sort orders it. On cores without the paged
-`uploader.sessions.query`, scrolling to the end of **All** loads older
-sessions. The macOS list is 380 points wide; the GTK list keeps 380 when there
+views filter it, and a saved view's sort orders it. The list draws 300 chats
+and, when its end is reached, the next 300 already read. Once every chat read
+is drawn, reaching the end of **All** reads older sessions: the next page of
+the core's paged `uploader.sessions.query`, kept below the pages already read,
+or a longer list from a core without that query. The first page is read again
+after every change and the older pages stay below it; a new search, sort or
+**Show hidden** choice starts again from the first page, and so does a page
+the core can no longer continue from. The macOS list is 380 points wide; the GTK list keeps 380 when there
 is room and scrolls sideways in a narrow or zoomed window.
+
+**Topics** says where it reads from under the picker. When the core's
+`work_groups.read` succeeds for the signed-in person and its pages are one
+snapshot for the account's workspace, it lists the pipeline's work groups
+under **From your sessions**: summary (or **Untitled work**), **Suggested**
+and **Completed** tags, pull requests, session count, how many are active now
+(rechecked every 30 seconds, so presence lapses at its expiry without another
+read) and an open-requests count. A topic opens to its sessions, indented
+under the session that spawned them; a session opens here or says **Not on
+this computer**. A core without the method, an unavailable or refused read, or
+pages that do not agree show Skip's projects under **Skip's projects**; an
+outage keeps what is shown. The groups are read on entering Topics, whenever
+Sessions is shown or refreshed with Topics chosen, and every minute while
+Topics stays open; they are dropped at once for another person or workspace. macOS and GTK behave the same
+(`WorkGroupTopicRow.swift`, `gtk/src/ui/work_group_topics.rs`).
 
 The sessions table is gone on macOS, Linux and Windows, with its column
 headers, sorting by header, column choice, order and widths, grouping, row and
@@ -1783,7 +1806,13 @@ Upload, Delete cloud copies, Open in Cloud), the paging buttons and the
 keeps **Receive messages**, **Upload session** (with the cloud-copy deletion
 confirmation) and **Don't upload**. Saved views still store and restore their
 column layout and grouping unchanged, so views saved by earlier releases keep
-working. Sessions hidden by an earlier release stay omitted from the list.
+working. Sessions hidden by an earlier release stay omitted from the list
+until **Show hidden** is ticked. That checkbox sits under the **All**, **Needs
+you** and **Active** filters while any session is hidden or hidden sessions
+are shown, and is the same setting a saved view stores. With it ticked, a
+hidden session's row is marked **Hidden** and carries **Unhide**, which shows
+the session again without turning its sharing back on; the pages already read
+stay in the list.
 
 Search expands from and collapses into its toolbar anchor with a 200 ms eased
 transition. Reduced-motion preferences skip the animated close.

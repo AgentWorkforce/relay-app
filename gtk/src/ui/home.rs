@@ -5,7 +5,8 @@
 //!
 //! The projects are desktop-core's `chat.projects`; `chat.projects.refresh`
 //! asks Cloud to group the sessions again. Topics on Sessions
-//! (`agent_chats.rs`) lists the same projects with [`topic_row`].
+//! (`agent_chats.rs`) lists the same projects with [`topic_row`] when the
+//! pipeline's work groups (`work_group_topics.rs`) could not be read.
 
 use super::app::App;
 use super::state::Page;
@@ -42,7 +43,7 @@ pub struct HomePage {
 
 impl HomePage {
     /// Home around Skip's conversation (`conversation`).
-    pub fn build(app: &App, conversation: &gtk::Box) -> HomePage {
+    pub fn build(app: &App, conversation: &impl IsA<gtk::Widget>) -> HomePage {
         let column = vbox(28, &[]);
         widgets::pad(&column, 36, Some(28), None);
         super::zoom::size(&column, COLUMN_WIDTH, -1);
@@ -75,7 +76,7 @@ impl App {
 
     /// Whose projects these are: another person, workspace or site starts
     /// over.
-    fn projects_identity(&self) -> String {
+    pub(in crate::ui) fn projects_identity(&self) -> String {
         self.with_state(|state| {
             let account = state.account();
             format!(
@@ -101,58 +102,68 @@ impl App {
             if workspace.projects_identity != identity {
                 *workspace = super::state::WorkspaceData {
                     projects_identity: identity.clone(),
+                    // The machine row stays chosen; a session opened for
+                    // the last person or workspace does not.
                     machine: workspace.machine.take(),
-                    remote: workspace.remote.take(),
                     ..Default::default()
                 };
             }
             workspace.projects_loading = true;
         });
-        let done = move |app: &App, result: Result<_, crate::bridge::CoreError>| {
-            if app.projects_identity() != identity {
-                return;
-            }
-            let (ask, again) = app.update_state(|state| {
-                let workspace = &mut state.workspace;
-                workspace.projects_loading = false;
-                match result {
-                    Ok(projects) => {
-                        let projects: agent_relay_desktop_core::contract::chat::ProjectsState = projects;
-                        let ask = projects.report.is_none()
-                            && projects.durable == Some(true)
-                            && !projects.refreshing
-                            && !workspace.projects_requested;
-                        if ask {
-                            workspace.projects_requested = true;
-                        }
-                        let again = projects.refreshing && reads < BUILDING_READS;
-                        workspace.projects_error = None;
-                        workspace.projects = Some(projects);
-                        (ask, again)
-                    }
-                    Err(error) => {
-                        workspace.projects_error = Some(error.message);
-                        (false, false)
-                    }
-                }
-            });
-            app.projects_changed();
-            if ask {
-                app.read_projects(true, 0);
-            } else if again {
-                let weak = app.downgrade();
-                glib::timeout_add_local_once(BUILDING_EVERY, move || {
-                    if let Some(app) = weak.upgrade() {
-                        app.read_projects(false, reads + 1);
-                    }
-                });
-            }
-        };
+        let done = move |app: &App, result| app.projects_answered(&identity, reads, result);
         self.render_home();
         if refresh {
             self.call::<method::ChatProjectsRefresh>(NoParams {}, done);
         } else {
             self.call::<method::ChatProjects>(NoParams {}, done);
+        }
+    }
+
+    /// A projects read answered: kept while the same person and workspace
+    /// are signed in; a missing report is asked for once, and one being
+    /// built is read again shortly.
+    fn projects_answered(
+        &self,
+        identity: &str,
+        reads: u32,
+        result: Result<agent_relay_desktop_core::contract::chat::ProjectsState, crate::bridge::CoreError>,
+    ) {
+        if self.projects_identity() != identity {
+            return;
+        }
+        let (ask, again) = self.update_state(|state| {
+            let workspace = &mut state.workspace;
+            workspace.projects_loading = false;
+            match result {
+                Ok(projects) => {
+                    let ask = projects.report.is_none()
+                        && projects.durable == Some(true)
+                        && !projects.refreshing
+                        && !workspace.projects_requested;
+                    if ask {
+                        workspace.projects_requested = true;
+                    }
+                    let again = projects.refreshing && reads < BUILDING_READS;
+                    workspace.projects_error = None;
+                    workspace.projects = Some(projects);
+                    (ask, again)
+                }
+                Err(error) => {
+                    workspace.projects_error = Some(error.message);
+                    (false, false)
+                }
+            }
+        });
+        self.projects_changed();
+        if ask {
+            self.read_projects(true, 0);
+        } else if again {
+            let weak = self.downgrade();
+            glib::timeout_add_local_once(BUILDING_EVERY, move || {
+                if let Some(app) = weak.upgrade() {
+                    app.read_projects(false, reads + 1);
+                }
+            });
         }
     }
 

@@ -80,7 +80,10 @@ struct MainWindowView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     switch model.page {
                     case .home: HomePage()
-                    case .machine(let id): MachinePage(machineID: id)
+                    case .machine(let id):
+                        // Another person or workspace starts the page over:
+                        // no session opened for the last one stays on screen.
+                        MachinePage(machineID: id).id("\(model.readIdentity)|\(id)")
                     case .chat: ChatPage(relay: model.relay).id(model.relay.sendAccountToken)
                     case .sessions: LocalSessionsView(relay: model.relay)
                     case .settings(let pane): SettingsPaneView(pane: pane)

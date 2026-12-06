@@ -1,16 +1,20 @@
 //! Sessions' list of agent chats beside "Pick a chat to read it.": Chats,
-//! filtered to all, needing the person or active, or Topics, Skip's
-//! projects. A chat opens in Chat. The header's search and a saved view
-//! narrow the chats, and scrolling near the end reads older history. The
-//! Mac's `AgentChatsPanel.swift` is the reference, word for word.
+//! filtered to all, needing the person or active, or Topics: the pipeline's
+//! work groups when they could be read (`work_group_topics.rs`), else
+//! Skip's projects, labeled as Skip's. A chat opens in Chat. The header's
+//! search and a saved view narrow the chats, and scrolling near the end
+//! draws the next chats read, then reads older history. **Show hidden**
+//! lists the hidden chats, each with **Unhide**. The Mac's
+//! `AgentChatsPanel.swift` is the reference, word for word.
 
 use super::app::App;
 use super::home::{reading, topic_row};
 use super::widgets::{self, clear, hbox, text, vbox, Dot, LabelStyle};
 use crate::models::{
-    chat_key, session_is_active, topic_age, LocalSessionRow, AGENT_CHATS_ACTIVE, AGENT_CHATS_ALL,
-    AGENT_CHATS_CHATS, AGENT_CHATS_NEEDS_YOU, AGENT_CHATS_PICK, AGENT_CHATS_SEARCH_TOPICS,
-    AGENT_CHATS_TOPICS, HOME_READING, TOPICS_EMPTY, TOPICS_GROUP, TOPICS_GROUPING,
+    chat_key, session_is_active, topic_age, LocalSessionRow, TopicsSource, AGENT_CHATS_ACTIVE,
+    AGENT_CHATS_ALL, AGENT_CHATS_CHATS, AGENT_CHATS_HIDDEN, AGENT_CHATS_NEEDS_YOU,
+    AGENT_CHATS_PICK, AGENT_CHATS_SEARCH_TOPICS, AGENT_CHATS_SHOW_HIDDEN, AGENT_CHATS_TOPICS,
+    AGENT_CHATS_UNHIDE, HOME_READING, TOPICS_EMPTY, TOPICS_GROUP, TOPICS_GROUPING,
     TOPICS_NO_MATCH,
 };
 use gtk::prelude::*;
@@ -21,8 +25,9 @@ use std::collections::HashSet;
 /// Where the list's mode is kept between launches, as the Mac's
 /// `agentChats.mode`.
 const MODE_KEY: &str = "agentChats.mode";
-/// The most chats drawn at once.
-const SHOWN: usize = 300;
+/// The most chats drawn at first, and how many more each time the end of
+/// the list is reached; the Mac's `drawnStep`.
+const DRAWN_STEP: usize = 300;
 const WIDTH: i32 = 380;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,10 +45,20 @@ pub struct AgentChatsPanel {
     topics_mode: gtk::ToggleButton,
     search: gtk::SearchEntry,
     chips: gtk::Box,
+    /// Where the topics come from, under the picker while Topics shows.
+    topics_source: gtk::Label,
     list: gtk::Box,
     /// The list's scrolling, which reads older history near its end.
     pub scroller: gtk::ScrolledWindow,
     filter: Cell<Filter>,
+    /// The most chats drawn; it grows as the end of the list is reached.
+    drawn_limit: Cell<usize>,
+    /// How many chats the filter left when the list was last drawn.
+    available: Cell<usize>,
+    /// The scrolling's length when more chats were drawn into a list that
+    /// already overflowed: until the layout lengthens it, its end is not
+    /// the list's end.
+    stale_length: Cell<Option<f64>>,
     /// What the list was last drawn from.
     drawn: RefCell<String>,
     /// The `SOURCE:ID` of each chat drawn, in order.
@@ -70,8 +85,11 @@ impl AgentChatsPanel {
         search.set_placeholder_text(Some(AGENT_CHATS_SEARCH_TOPICS));
         widgets::name(&search, AGENT_CHATS_SEARCH_TOPICS);
         side.append(&search);
-        let chips = hbox(4, &[]);
+        // The filter chips, and under them Show hidden when a chat is hidden.
+        let chips = vbox(10, &[]);
         side.append(&chips);
+        let topics_source = super::work_group_topics::source_label();
+        side.append(&topics_source);
         let list = vbox(0, &[]);
         let scroller = widgets::scrolled(&list);
         side.append(&scroller);
@@ -101,9 +119,13 @@ impl AgentChatsPanel {
             topics_mode,
             search,
             chips,
+            topics_source,
             list,
             scroller,
             filter: Cell::new(Filter::All),
+            drawn_limit: Cell::new(DRAWN_STEP),
+            available: Cell::new(0),
+            stale_length: Cell::new(None),
             drawn: RefCell::default(),
             keys: RefCell::default(),
         }
@@ -114,10 +136,41 @@ impl AgentChatsPanel {
         self.keys.borrow().clone()
     }
 
+    /// Whether the list shows Chats, not Topics.
+    pub fn shows_chats(&self) -> bool {
+        !self.topics_mode.is_active()
+    }
+
     /// Whether reaching the list's end reads older history: under All
     /// chats only, as on the Mac; needing you and active chats are recent.
     pub fn reads_older_history(&self) -> bool {
-        !self.topics_mode.is_active() && self.filter.get() == Filter::All
+        self.shows_chats() && self.filter.get() == Filter::All
+    }
+
+    /// Draws the next chats already read, when the filter left more than
+    /// are drawn; whether it did.
+    pub fn draw_more(&self) -> bool {
+        let more = self.available.get() > self.drawn_limit.get();
+        if more {
+            self.drawn_limit.set(self.drawn_limit.get() + DRAWN_STEP);
+        }
+        more
+    }
+
+    /// Whether the scrolling has been laid out since more chats were drawn,
+    /// so that its end is the list's end.
+    pub fn laid_out(&self) -> bool {
+        let adjustment = self.scroller.vadjustment();
+        if self.stale_length.get() == Some(adjustment.upper()) {
+            return false;
+        }
+        self.stale_length.set(None);
+        true
+    }
+
+    /// A new query or filter draws from the first chats again.
+    pub fn draw_from_the_start(&self) {
+        self.drawn_limit.set(DRAWN_STEP);
     }
 }
 
@@ -140,15 +193,17 @@ impl App {
                     eprintln!("Agent Relay could not save the agent chats' mode: {error}");
                 }
                 app.render_agent_chats();
+                app.refresh_work_groups();
             }
         });
         let render = self.on(App::render_agent_chats);
         panel.search.connect_search_changed(move |_| render());
         self.connect_session_pagination(&panel.scroller.vadjustment());
+        self.watch_work_groups(&panel.root);
     }
 
     /// Whether the list shows Topics.
-    fn agent_chats_topics(&self) -> bool {
+    pub(in crate::ui) fn agent_chats_topics(&self) -> bool {
         self.prefs().get(MODE_KEY).and_then(|value| value.as_str()) == Some("Topics")
     }
 
@@ -161,6 +216,7 @@ impl App {
         let topics = self.agent_chats_topics();
         panel.search.set_visible(topics);
         panel.chips.set_visible(!topics);
+        panel.topics_source.set_visible(topics);
         if topics {
             self.render_agent_topics(panel);
         } else {
@@ -181,9 +237,18 @@ impl App {
         let needing = rows.iter().filter(|row| needs.contains(&row.session_id())).count();
         let running = rows.iter().filter(|row| active(row)).count();
         let filter = panel.filter.get();
+        let hidden_sessions = self.hidden_sessions();
+        let show_hidden = self.show_hidden_sessions();
+        let offers_hidden = !hidden_sessions.is_empty() || show_hidden;
+        let drawn_limit = panel.drawn_limit.get();
         let selected = self
             .with_chat(|page| page.selected.borrow().clone())
             .flatten();
+        panel.available.set(match filter {
+            Filter::All => rows.len(),
+            Filter::NeedsYou => needing,
+            Filter::Active => running,
+        });
         let shown: Vec<&LocalSessionRow> = rows
             .iter()
             .filter(|row| match filter {
@@ -191,30 +256,54 @@ impl App {
                 Filter::NeedsYou => needs.contains(&row.session_id()),
                 Filter::Active => active(row),
             })
-            .take(SHOWN)
+            .take(drawn_limit)
             .collect();
         let ages: Vec<String> = shown
             .iter()
             .map(|row| topic_age(row.updated().and_then(chrono::DateTime::from_timestamp_millis), now))
             .collect();
         let signature = format!(
-            "chats|{filter:?}|{}|{needing}|{running}|{selected:?}|{ages:?}|{:?}",
+            "chats|{filter:?}|{}|{needing}|{running}|{selected:?}|{ages:?}|{offers_hidden}|{show_hidden}|{:?}",
             rows.len(),
-            shown.iter().map(|row| (row.key(), row.title(), active(row), needs.contains(&row.session_id()))).collect::<Vec<_>>()
+            shown.iter().map(|row| (row.key(), row.title(), active(row), needs.contains(&row.session_id()), hidden_sessions.contains(&row.key()))).collect::<Vec<_>>()
         );
         if *panel.drawn.borrow() == signature {
             return;
         }
         *panel.drawn.borrow_mut() = signature;
         clear(&panel.chips);
+        let chips = hbox(4, &[]);
         for (value, label, count) in [
             (Filter::All, AGENT_CHATS_ALL, rows.len()),
             (Filter::NeedsYou, AGENT_CHATS_NEEDS_YOU, needing),
             (Filter::Active, AGENT_CHATS_ACTIVE, running),
         ] {
-            panel.chips.append(&self.chip(value, label, count, filter == value));
+            chips.append(&self.chip(value, label, count, filter == value));
+        }
+        panel.chips.append(&chips);
+        if offers_hidden {
+            let show = gtk::CheckButton::with_label(AGENT_CHATS_SHOW_HIDDEN);
+            show.add_css_class("caption");
+            show.add_css_class("secondary");
+            show.set_active(show_hidden);
+            // After the click: the list, this check included, is drawn again.
+            let weak = self.downgrade();
+            show.connect_toggled(move |show| {
+                let (weak, shown) = (weak.clone(), show.is_active());
+                gtk::glib::idle_add_local_once(move || {
+                    if let Some(app) = weak.upgrade() {
+                        app.set_show_hidden_sessions(shown);
+                    }
+                });
+            });
+            panel.chips.append(&show);
         }
         clear(&panel.list);
+        let adjustment = panel.scroller.vadjustment();
+        let grew = shown.len() > panel.keys.borrow().len();
+        panel.stale_length.set(
+            (grew && adjustment.upper() > adjustment.page_size()).then(|| adjustment.upper()),
+        );
         *panel.keys.borrow_mut() = shown.iter().map(|row| row.key()).collect();
         for (row, age) in shown.iter().zip(&ages) {
             let key = chat_key(row);
@@ -224,6 +313,7 @@ impl App {
                 needs.contains(&row.session_id()),
                 active(row),
                 selected.as_deref() == Some(key.as_str()),
+                hidden_sessions.contains(&row.key()),
             ));
             panel.list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
@@ -244,6 +334,7 @@ impl App {
         let choose = self.on(move |app| {
             if let Some(shell) = app.shell() {
                 shell.agent_chats.filter.set(value);
+                shell.agent_chats.draw_from_the_start();
             }
             app.render_agent_chats();
         });
@@ -251,7 +342,8 @@ impl App {
         button
     }
 
-    fn agent_chat_row(&self, row: &LocalSessionRow, age: &str, needs: bool, active: bool, selected: bool) -> gtk::Button {
+    /// A chat's row; a hidden chat's says so and carries Unhide beside it.
+    fn agent_chat_row(&self, row: &LocalSessionRow, age: &str, needs: bool, active: bool, selected: bool, hidden: bool) -> gtk::Box {
         let button = gtk::Button::new();
         button.add_css_class("sidebar-row");
         if selected {
@@ -285,6 +377,12 @@ impl App {
             warning.append(&text(AGENT_CHATS_NEEDS_YOU, &["caption", "warn"]));
             line.append(&warning);
         }
+        if hidden {
+            let mark = hbox(4, &["secondary"]);
+            mark.append(&widgets::icon("view-conceal-symbolic", 11));
+            mark.append(&text(AGENT_CHATS_HIDDEN, &["caption", "secondary"]));
+            line.append(&mark);
+        }
         let registration = row.relay.as_ref().and_then(|session| session.registration.as_ref());
         let agent = registration.map(|registration| registration.alias.clone().unwrap_or_else(|| registration.name.clone()));
         let project = row.project();
@@ -295,13 +393,33 @@ impl App {
         button.set_child(Some(&content));
         widgets::name(&button, &row.title());
         button.set_widget_name(&format!("agent-chat {}", row.key()));
+        button.set_hexpand(true);
+        let whole = hbox(4, &[]);
+        whole.append(&button);
+        if hidden {
+            let key = row.key();
+            let unhide = widgets::button(AGENT_CHATS_UNHIDE, &["flat"], {
+                let unhide = self.on(move |app| app.set_sessions_hidden(vec![key.clone()], false));
+                move || unhide()
+            });
+            unhide.set_valign(gtk::Align::Center);
+            widgets::name(&unhide, &format!("{AGENT_CHATS_UNHIDE} {}", row.title()));
+            whole.append(&unhide);
+        }
         let row = row.clone();
         let open = self.on(move |app| app.open_session_conversation(&row));
         button.connect_clicked(move |_| open());
-        button
+        whole
     }
 
     fn render_agent_topics(&self, panel: &AgentChatsPanel) {
+        let source = self.topics_source();
+        panel.topics_source.set_label(source.label());
+        if let TopicsSource::WorkGroups(groups) = &source {
+            panel.keys.borrow_mut().clear();
+            self.render_work_group_topics(groups, &panel.search.text(), &panel.list, &panel.drawn);
+            return;
+        }
         let search = panel.search.text().trim().to_lowercase();
         let (topics, projects, error, loading, open, missing) = self.with_state(|state| {
             let workspace = &state.workspace;

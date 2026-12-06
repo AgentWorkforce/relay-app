@@ -59,6 +59,8 @@ mod skip_panel;
 mod take_over;
 #[path = "linux_app_gtk/tools.rs"]
 mod tools;
+#[path = "linux_app_gtk/work_group_topics.rs"]
+mod work_group_topics;
 #[path = "linux_app_gtk/zoom.rs"]
 mod zoom;
 
@@ -6515,6 +6517,7 @@ fn main() -> ExitCode {
         .chain(cobrand::TESTS)
         .chain(session_queries::TESTS)
         .chain(skip_panel::TESTS)
+        .chain(work_group_topics::TESTS)
         .chain(zoom::TESTS)
         .chain(native_tests)
         .filter(|(name, _)| arguments.selects(name))

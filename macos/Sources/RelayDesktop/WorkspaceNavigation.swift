@@ -339,15 +339,19 @@ struct RemoteSessionView: View {
 
     private func load() async {
         guard let id = agent.sessionId, !id.isEmpty, !loading else { return }
+        let identity = model.readIdentity
         loading = true
         defer { loading = false; loaded = true }
         do {
             let page = try await model.client.chatHistory(ChatHistoryParams(cursor: cursor, sessionId: id, source: agent.provider))
+            // An answer read for another person or workspace lands nowhere.
+            guard identity == model.readIdentity else { return }
             // Pages come newest first; the view reads oldest to newest.
             events = page.events.sorted { ($0.ts ?? "") < ($1.ts ?? "") } + events
             cursor = page.nextCursor
             error = nil
         } catch {
+            guard identity == model.readIdentity else { return }
             self.error = error.localizedDescription
         }
     }

@@ -12,6 +12,8 @@ mod diagnostics;
 mod initialization;
 mod pending;
 pub mod view;
+mod workspace;
+pub use workspace::{RemoteSession, WorkGroupTopicsData, WorkspaceData};
 use crate::models::{
     apply_settings_change, Overview, PendingStatuses, PendingValue, Presence, SessionFilter,
     SessionUploadState, StatusView,
@@ -109,75 +111,6 @@ pub fn session_filter_icon(filter: SessionFilter) -> &'static str {
         SessionFilter::Pending => "view-refresh-symbolic",
         SessionFilter::Uploaded => "emblem-ok-symbolic",
         SessionFilter::Local => "drive-harddisk-symbolic",
-    }
-}
-
-/// Skip's projects as Home and Topics read them, and what Your machines
-/// shows.
-#[derive(Clone, Debug, Default)]
-pub struct WorkspaceData {
-    /// `chat.projects` as last answered.
-    pub projects: Option<agent_relay_desktop_core::contract::chat::ProjectsState>,
-    pub projects_error: Option<String>,
-    /// Whose projects these are: another person or workspace starts over.
-    pub projects_identity: String,
-    /// A rebuild was asked for once this identity, because there was none.
-    pub projects_requested: bool,
-    /// A read or a rebuild is on its way.
-    pub projects_loading: bool,
-    /// The machine page's machine, by `WorkspaceMachine::id`.
-    pub machine: Option<String>,
-    /// The session opened from the machine page.
-    pub remote: Option<RemoteSession>,
-    /// The topics opened to their chats, by project id.
-    pub open_topics: HashSet<String>,
-    /// Topics' chats found not to be on this computer, by `SOURCE:ID`.
-    pub missing: HashSet<String>,
-}
-
-impl WorkspaceData {
-    /// Skip's projects, the ones that need the person first.
-    pub fn topics(&self) -> Vec<crate::models::WorkTopic> {
-        crate::models::WorkTopic::list(self.projects.as_ref().and_then(|state| state.report.as_ref()))
-    }
-
-    /// The sessions Skip says need the person, by session id.
-    pub fn needs_you(&self) -> HashSet<String> {
-        use agent_relay_desktop_core::cloud_chat::SkipWorkState;
-        self.projects
-            .iter()
-            .flat_map(|state| state.report.iter())
-            .flat_map(|report| report.projects.iter())
-            .flat_map(|project| project.sessions.iter())
-            .filter(|session| session.state == SkipWorkState::NeedsYou)
-            .map(|session| session.session_id.clone())
-            .collect()
-    }
-}
-
-/// Another computer's agent's session, read from Agent Relay's history:
-/// oldest to newest, older pages on request.
-#[derive(Clone, Debug)]
-pub struct RemoteSession {
-    pub agent: RosterAgent,
-    pub events: Vec<agent_relay_desktop_core::contract::chat::SessionEvent>,
-    /// The next older page, when there is one.
-    pub cursor: Option<String>,
-    pub loading: bool,
-    pub loaded: bool,
-    pub error: Option<String>,
-}
-
-impl RemoteSession {
-    pub fn new(agent: RosterAgent) -> RemoteSession {
-        RemoteSession {
-            agent,
-            events: Vec::new(),
-            cursor: None,
-            loading: false,
-            loaded: false,
-            error: None,
-        }
     }
 }
 
@@ -444,6 +377,8 @@ pub struct State {
     /// projects as last read, the machine shown, and the session of one
     /// of its agents opened there.
     pub workspace: WorkspaceData,
+    /// Topics' pipeline source: the work groups as last read.
+    pub work_groups: WorkGroupTopicsData,
     /// The shown statuses: the core's last answer under the changes on their way.
     pub claude_delivery: Option<ClaudeDeliveryStatus>,
     pub claude_delivery_pending: PendingStatuses<ClaudeDeliveryStatus>,
@@ -982,7 +917,21 @@ mod tests {
         );
         state.title_overview_reads.insert("codex:a".into(), 123);
         state.loading_title_overviews.insert("codex:a".into());
+        state.workspace.machine = Some("laptop".into());
+        let agent = serde_json::from_value(json!({"name": "remote", "address": "remote@laptop",
+            "kind": "agent", "where": "other_desktop", "status": "active", "liveness": "live",
+            "last_seen_ms": null, "description": "", "host": "laptop", "owner_hash": null,
+            "session_id": "s1", "is_self": false}))
+        .unwrap();
+        state.workspace.remote = Some(RemoteSession::new(agent, "old".into()));
+        state.workspace.projects_identity = "old".into();
+        state.work_groups.identity = "old".into();
+        state.work_groups.topics = Some(Vec::new());
+        state.work_groups.open.insert("g1".into());
         state.forget_account_view();
+        assert!(state.work_groups.topics.is_none());
+        assert!(state.work_groups.identity.is_empty());
+        assert!(state.work_groups.open.is_empty());
         assert_eq!(state.page, Page::Home);
         assert!(state.hiding_sessions.is_empty());
         assert!(state.session_query.hidden_confirmed.is_empty());
@@ -995,5 +944,8 @@ mod tests {
         assert!(state.requesting.is_empty());
         assert!(!state.reading_requests);
         assert_eq!(state.spawn_cap, Default::default());
+        assert!(state.workspace.machine.is_none());
+        assert!(state.workspace.remote.is_none());
+        assert!(state.workspace.projects_identity.is_empty());
     }
 }

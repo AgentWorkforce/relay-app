@@ -5,7 +5,9 @@ import SwiftUI
 /// all, needing the person or active, or Topics: the pipeline's work groups
 /// when they could be read, else Skip's projects, labeled as Skip's. As the
 /// dashboard's Agent chats; `gtk/src/ui/agent_chats.rs` on Linux and
-/// Windows.
+/// Windows. The end of the chats coming into view draws the next chats
+/// read, then reads older ones; **Show hidden** lists the hidden chats,
+/// each with **Unhide**.
 struct AgentChatsPanel: View {
     enum Mode: String, CaseIterable { case chats = "Chats", topics = "Topics" }
     enum Filter: String, CaseIterable { case all = "All", needsYou = "Needs you", active = "Active" }
@@ -15,6 +17,22 @@ struct AgentChatsPanel: View {
     @AppStorage("agentChats.mode") private var mode = Mode.chats
     @State private var filter = Filter.all
     @State private var search = ""
+    /// The most chats drawn; it grows as the end of the list is reached.
+    @State private var drawnLimit = AgentChatsPanel.drawnStep
+
+    static let drawnStep = 300
+    static let showHidden = "Show hidden"
+    static let hidden = "Hidden"
+    static let unhide = "Unhide"
+
+    /// What the end of the list waits on: a results update, an older page
+    /// read, a read finishing, or more chats drawn.
+    private struct EndKey: Equatable {
+        let generation: Int
+        let olderPages: Int
+        let loading: Bool
+        let drawn: Int
+    }
 
     /// How often open Topics reads the work groups again.
     static let workGroupsRefresh: Duration = .seconds(60)
@@ -47,28 +65,40 @@ struct AgentChatsPanel: View {
                     chip(.needsYou, count: needing.count)
                     chip(.active, count: active.count)
                 }
+                if !model.hiddenSessionIDs.isEmpty || model.showHiddenSessions {
+                    Toggle(Self.showHidden, isOn: Binding { model.showHiddenSessions } set: { model.showHiddenSessions = $0 })
+                        .toggleStyle(.checkbox).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                }
                 let shown = filter == .all ? matching : filter == .needsYou ? needing : active
-                // Under All, the last row, or an empty list, reads older
-                // history; once per results update, so a read that added no
+                // The last row drawn, or an empty list, draws the next chats
+                // read and then, under All, reads older history: again after
+                // each results update and each read, so a page that added no
                 // match goes on. Needing you and active chats are recent.
-                let end = filter == .all && shown.count <= 300 ? shown.last?.id : nil
-                let generation = model.sessionResults.generation
+                let drawn = shown.prefix(drawnLimit)
+                let end = drawn.last?.id
+                let more = shown.count > drawnLimit
+                let key = EndKey(generation: model.sessionResults.generation, olderPages: model.sessionOlderPages,
+                                 loading: model.isLoadingSessions, drawn: drawnLimit)
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(shown.prefix(300), id: \.id) { row in
+                        ForEach(drawn, id: \.id) { row in
+                            let hidden = model.hiddenSessionIDs.contains(row.id)
                             AgentChatRow(row: row, needsYou: needs.contains(row.sessionID), active: row.relay?.isActive(nowMs: now) == true,
-                                         selected: model.selectedLocalSession?.id == row.id) {
+                                         selected: model.selectedLocalSession?.id == row.id,
+                                         unhide: hidden ? { Task { await model.setSessionsHidden(keys: [row.id], hidden: false) } } : nil) {
                                 model.selectedLocalSession = row
                             }
-                            .task(id: row.id == end ? generation : nil) { if row.id == end { loadMoreIfNeeded() } }
+                            .task(id: row.id == end ? key : nil) { if row.id == end { reachedEnd(more: more) } }
                             Divider().overlay(CloudTheme.border)
                         }
                         if filter == .all && shown.isEmpty {
                             Color.clear.zoomFrame(height: 1).accessibilityHidden(true)
-                                .task(id: generation) { loadMoreIfNeeded() }
+                                .task(id: key) { loadMoreIfNeeded() }
                         }
                     }
                 }
+                .onChange(of: filter) { drawnLimit = Self.drawnStep }
+                .onChange(of: model.sessionSearch) { drawnLimit = Self.drawnStep }
             } else {
                 let source = model.topicsSource
                 Text(source.label).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
@@ -126,12 +156,16 @@ struct AgentChatsPanel: View {
         }
     }
 
-    /// The end of the list coming into view reads older history. A core
-    /// that pages its query replaces the page rather than growing it, so
-    /// only the growing legacy list loads here.
+    /// The end of the chats drawn came into view: draw the next ones already
+    /// read, or under All read older history.
+    private func reachedEnd(more: Bool) {
+        if more { drawnLimit += Self.drawnStep } else if filter == .all { loadMoreIfNeeded() }
+    }
+
+    /// Reads older history: the core's next query page, kept below the
+    /// pages already read, or a longer list from a core that does not page.
     private func loadMoreIfNeeded() {
-        guard !model.client.offers(CoreMethod.uploaderSessionsQuery), model.sessionResults.generation > 0,
-              !model.sessionResults.isPending, model.canLoadMoreSessions else { return }
+        guard model.sessionResults.generation > 0, !model.sessionResults.isPending, model.canLoadMoreSessions else { return }
         // Not cancelled with the row's task: a results update mid-read must
         // not abort the read.
         Task { await model.loadMoreSessions() }
@@ -155,9 +189,22 @@ private struct AgentChatRow: View {
     let needsYou: Bool
     let active: Bool
     let selected: Bool
+    /// Shows the chat again; set on a hidden chat only.
+    var unhide: (() -> Void)?
     let action: () -> Void
 
     var body: some View {
+        HStack(spacing: 4) {
+            open
+            if let unhide {
+                Button(AgentChatsPanel.unhide, action: unhide)
+                    .buttonStyle(CloudControlStyle(flat: true, height: 24, horizontalPadding: 8)).zoomFont(size: 11)
+                    .accessibilityLabel("\(AgentChatsPanel.unhide) \(row.title)")
+            }
+        }
+    }
+
+    private var open: some View {
         Button(action: action) {
             HStack(alignment: .top, spacing: 10) {
                 AgentIconView(source: row.iconSource, size: 28)
@@ -177,6 +224,9 @@ private struct AgentChatRow: View {
                         if needsYou {
                             Label("Needs you", systemImage: "exclamationmark.triangle")
                                 .foregroundStyle(CloudTheme.warning)
+                        }
+                        if unhide != nil {
+                            Label(AgentChatsPanel.hidden, systemImage: "eye.slash").foregroundStyle(CloudTheme.secondary)
                         }
                         Text(subtitle).foregroundStyle(CloudTheme.secondary).lineLimit(1)
                     }

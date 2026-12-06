@@ -949,9 +949,15 @@ fn chat_list_pages_older_history_on_scroll(runtime: &tokio::runtime::Runtime) {
     // The sign-in preview count remains populated; it must not prevent
     // pagination once the authoritative session list has arrived.
     assert!(case.app.with_state(|s| s.preview_count) > 0);
+    // The core lists as many as the limit asks for, so a read that is not a
+    // longer one keeps the 500.
     case.answer(
         "uploader.sessions.list",
-        json!({"sharing_mode": "selected", "sessions": rows}),
+        Answer::with(move |params| {
+            let limit = params["limit"].as_u64().unwrap_or(500) as usize;
+            let listed = json!({"sharing_mode": "selected", "sessions": &rows[..limit.min(rows.len())]});
+            async move { Ok(listed) }
+        }),
     );
     let scroller = &shell.agent_chats.scroller;
     let adjustment = scroller.vadjustment();
@@ -969,9 +975,19 @@ fn chat_list_pages_older_history_on_scroll(runtime: &tokio::runtime::Runtime) {
         500,
         "The first laid-out viewport must not load older history before scrolling"
     );
+    // The end of the list first draws the chats already read, without
+    // reading more.
     adjustment.set_value(adjustment.upper() - adjustment.page_size());
     case.settle();
+    // Every chat read: the 500 listed and the chats only the relay knows.
+    let read = case.app.session_rows().len();
+    assert!(read > 500);
+    case.pump(|case| case.chats().len() > 300);
+    assert_eq!(case.chats().len(), read);
+    assert_eq!(case.app.with_state(|s| (s.sessions.len(), s.session_query.limit)), (500, 500));
+    // With every chat read drawn, the end reads older history.
     case.pump(|case| {
+        adjustment.set_value(adjustment.upper() - adjustment.page_size());
         case.app
             .with_state(|s| s.sessions.len() == 503 && !s.refreshing_uploader)
     });
@@ -2578,6 +2594,10 @@ fn pi_setup_error_is_visible_in_relay_settings_and_clears_after_recovery(
 
 pub const TESTS: &[(&str, Test)] = &[
     (
+        "a_remote_session_never_shows_for_another_workspace",
+        a_remote_session_never_shows_for_another_workspace,
+    ),
+    (
         "claude_delivery_refusal_survives_a_failed_reconciliation_read",
         claude_delivery_refusal_survives_a_failed_reconciliation_read,
     ),
@@ -4029,4 +4049,47 @@ fn claude_delivery_refusal_survives_a_failed_reconciliation_read(
     assert!(case
         .app
         .with_state(|state| state.claude_delivery_error.is_none()));
+}
+
+/// A session opened from Your machines belongs to the person and workspace
+/// it was opened for: after switching workspace, the same machine row shows
+/// its agents, never the last workspace's transcript. The Mac's
+/// `MachinePage` starts over the same way.
+fn a_remote_session_never_shows_for_another_workspace(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::{MACHINE_OPEN_SESSION, REMOTE_BACK};
+    // The machine page's button that opens `remote`'s session.
+    let opens = |root: &gtk::Box| -> Vec<gtk::Button> {
+        widgets::<gtk::Button>(root)
+            .into_iter()
+            .filter(|button| {
+                button.tooltip_text().as_deref() == Some(MACHINE_OPEN_SESSION)
+                    && labels(button).iter().any(|label| label == "remote")
+            })
+            .collect()
+    };
+    let case = Case::new(runtime);
+    case.sign_in_home();
+    case.pump(|case| case.app.with_state(|state| !state.roster.is_empty()));
+    case.app.update_state(|state| state.workspace.machine = Some("laptop".into()));
+    case.app.go(Page::Machine);
+    case.settle();
+    let root = case.app.shell().unwrap().machine.root.clone();
+    let open = opens(&root);
+    assert_eq!(open.len(), 1, "{:?}", labels(&root));
+    open[0].emit_clicked();
+    case.settle();
+    assert_eq!(buttons(&root, REMOTE_BACK).len(), 1, "{:?}", labels(&root));
+
+    let mut other = workspace_snapshot();
+    other["workspace"]["workspace_id"] = json!("rw-other");
+    other["account"]["workspace_id"] = json!("rw-other");
+    case.set_state(other);
+    case.pump(|case| case.app.with_state(|state| state.account().workspace_id.as_deref() == Some("rw-other")));
+    case.app.go(Page::Home);
+    case.app.update_state(|state| state.workspace.machine = Some("laptop".into()));
+    case.app.go(Page::Machine);
+    case.settle();
+    let root = case.app.shell().unwrap().machine.root.clone();
+    assert!(buttons(&root, REMOTE_BACK).is_empty(), "{:?}", labels(&root));
+    assert_eq!(opens(&root).len(), 1);
 }

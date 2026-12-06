@@ -47,8 +47,10 @@ impl App {
             self.set_session_search("");
             return;
         }
+        let identity = self.projects_identity();
         self.update_state(|state| {
-            if state.workspace.machine.as_deref() != Some(machine.id.as_str()) {
+            let other = state.workspace.remote.as_ref().is_some_and(|remote| remote.identity != identity);
+            if other || state.workspace.machine.as_deref() != Some(machine.id.as_str()) {
                 state.workspace.remote = None;
             }
             state.workspace.machine = Some(machine.id.clone());
@@ -63,7 +65,8 @@ impl App {
 
     /// Opens an agent's session on the machine page.
     fn open_remote_session(&self, agent: &RosterAgent) {
-        self.update_state(|state| state.workspace.remote = Some(RemoteSession::new(agent.clone())));
+        let identity = self.projects_identity();
+        self.update_state(|state| state.workspace.remote = Some(RemoteSession::new(agent.clone(), identity)));
         self.render_machine_page();
         self.read_remote_session();
     }
@@ -93,15 +96,16 @@ impl App {
             return;
         };
         let session = params.session_id.clone();
+        let identity = self.projects_identity();
         self.render_machine_page();
         self.call::<method::ChatHistory>(params, move |app, result| {
+            // An answer read for another person or workspace lands nowhere.
+            let current = app.projects_identity() == identity;
             app.update_state(|state| {
-                // An answer for a session no longer open lands nowhere.
-                let Some(remote) = state
-                    .workspace
-                    .remote
-                    .as_mut()
-                    .filter(|remote| remote.agent.session_id.as_deref() == Some(session.as_str()))
+                // Nor does one for a session no longer open.
+                let Some(remote) = state.workspace.remote.as_mut().filter(|remote| {
+                    current && remote.identity == identity && remote.agent.session_id.as_deref() == Some(session.as_str())
+                })
                 else {
                     return;
                 };
@@ -131,8 +135,11 @@ impl App {
         };
         let page = &shell.machine;
         let machines = self.workspace_machines();
+        let identity = self.projects_identity();
         let (id, remote, roster) = self.with_state(|state| {
-            (state.workspace.machine.clone(), state.workspace.remote.clone(), state.roster.clone())
+            // A session opened for another person or workspace never shows.
+            let remote = state.workspace.remote.clone().filter(|remote| remote.identity == identity);
+            (state.workspace.machine.clone(), remote, state.roster.clone())
         });
         let machine = id.as_ref().and_then(|id| machines.iter().find(|machine| &machine.id == id));
         let groups: Vec<(Option<String>, Vec<RosterAgent>)> = machine
@@ -269,40 +276,46 @@ impl App {
         } else if remote.events.is_empty() {
             root.append(&note(REMOTE_EMPTY));
         } else {
-            let column = vbox(14, &[]);
-            widgets::pad(&column, 24, None, None);
-            super::zoom::size(&column, 820, -1);
-            column.set_halign(gtk::Align::Center);
-            if remote.cursor.is_some() {
-                let earlier = widgets::button(
-                    if remote.loading { REMOTE_READING } else { REMOTE_EARLIER },
-                    &["flat"],
-                    {
-                        let earlier = self.on(App::read_remote_session);
-                        move || earlier()
-                    },
-                );
-                earlier.set_sensitive(!remote.loading);
-                earlier.set_halign(gtk::Align::Start);
-                column.append(&earlier);
+            self.render_remote_events(root, remote);
+        }
+    }
+
+    /// The session's events, oldest to newest, with Show earlier above
+    /// them while there are older pages.
+    fn render_remote_events(&self, root: &gtk::Box, remote: &RemoteSession) {
+        let column = vbox(14, &[]);
+        widgets::pad(&column, 24, None, None);
+        super::zoom::size(&column, 820, -1);
+        column.set_halign(gtk::Align::Center);
+        if remote.cursor.is_some() {
+            let earlier = widgets::button(
+                if remote.loading { REMOTE_READING } else { REMOTE_EARLIER },
+                &["flat"],
+                {
+                    let earlier = self.on(App::read_remote_session);
+                    move || earlier()
+                },
+            );
+            earlier.set_sensitive(!remote.loading);
+            earlier.set_halign(gtk::Align::Start);
+            column.append(&earlier);
+        }
+        for event in &remote.events {
+            if let Some(row) = event_row(event) {
+                column.append(&row);
             }
-            for event in &remote.events {
-                if let Some(row) = event_row(event) {
-                    column.append(&row);
+        }
+        let scroll = widgets::scrolled(&column);
+        root.append(&scroll);
+        // The newest is at the bottom, as the Mac's scroll anchor.
+        if remote.events.len() > 0 && !remote.loading {
+            let scroll = scroll.downgrade();
+            gtk::glib::idle_add_local_once(move || {
+                if let Some(scroll) = scroll.upgrade() {
+                    let adjustment = scroll.vadjustment();
+                    adjustment.set_value(adjustment.upper());
                 }
-            }
-            let scroll = widgets::scrolled(&column);
-            root.append(&scroll);
-            // The newest is at the bottom, as the Mac's scroll anchor.
-            if remote.events.len() > 0 && !remote.loading {
-                let scroll = scroll.downgrade();
-                gtk::glib::idle_add_local_once(move || {
-                    if let Some(scroll) = scroll.upgrade() {
-                        let adjustment = scroll.vadjustment();
-                        adjustment.set_value(adjustment.upper());
-                    }
-                });
-            }
+            });
         }
     }
 }

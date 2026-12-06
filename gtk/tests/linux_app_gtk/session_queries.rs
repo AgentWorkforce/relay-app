@@ -129,6 +129,125 @@ fn an_earlier_query_response_cannot_replace_the_new_search(runtime: &tokio::runt
         .any(|p| p["query"] == "new" && p["sort"] == "updated"));
 }
 
+/// A paged core: 200 newer chats, 200 older ones and 3 oldest, each page
+/// ending on the cursor of the next.
+fn three_query_pages(core: &FakeCore) {
+    core.answer(
+        "uploader.sessions.query",
+        Answer::with(|params| async move {
+            let (name, count, next) = match params["cursor"].as_str() {
+                None => ("newer", 200, json!("older")),
+                Some("older") => ("older", 200, json!("oldest")),
+                Some(_) => ("oldest", 3, Value::Null),
+            };
+            let rows: Vec<Value> = (0..count)
+                .map(|i| {
+                    upload_row(
+                        "codex",
+                        &format!("{name}-{i}"),
+                        &format!("Chat {name} {i}"),
+                        "/work/relay",
+                        false,
+                        "not_shared",
+                    )
+                })
+                .collect();
+            Ok(json!({"sessions":rows,"local_sessions":[],"revision":1,"unchanged":false,"verification_pending":false,"candidates_scanned":count,"next_cursor":next}))
+        }),
+    );
+}
+
+fn the_chat_list_reads_older_query_pages_and_unhides(runtime: &tokio::runtime::Runtime) {
+    let hidden = "codex:older-5";
+    let case = Case::seeded(
+        runtime,
+        three_query_pages,
+        Arc::new(FakeService::default()),
+        |prefs| prefs.set("hiddenSessions.v1", json!([hidden])).unwrap(),
+    );
+    case.set_state(workspace_snapshot());
+    case.app.go(Page::Sessions);
+    case.app.show_window();
+    case.app.window().present();
+    case.pump(|case| case.app.shell().is_some());
+    let shell = case.app.shell().unwrap();
+    let adjustment = shell.agent_chats.scroller.vadjustment();
+    case.pump(|case| {
+        shell.agent_chats.scroller.is_mapped()
+            && case.chats().len() == 200
+            && adjustment.upper() > adjustment.page_size() * 2.0
+            && case.app.with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
+    });
+    assert_eq!(
+        case.app.with_state(|s| s.session_query.older_pages),
+        0,
+        "The first laid-out viewport must not read older pages before scrolling"
+    );
+    // Scrolling to the end draws the next chats read and reads the next
+    // page, until the last one; the hidden chat is left out.
+    let to_the_end = |shown: usize| {
+        case.pump(|case| {
+            adjustment.set_value(adjustment.upper() - adjustment.page_size());
+            case.chats().len() == shown && case.app.with_state(|s| !s.refreshing_sessions)
+        });
+    };
+    to_the_end(402);
+    assert!(!case.chats().contains(&hidden.to_string()));
+    assert_eq!(case.app.with_state(|s| s.session_query.older_pages), 2);
+    let cursors: Vec<Value> = case
+        .called("uploader.sessions.query")
+        .iter()
+        .map(|params| params["cursor"].clone())
+        .filter(|cursor| !cursor.is_null())
+        .collect();
+    assert_eq!(cursors, [json!("older"), json!("oldest")]);
+    assert!(case
+        .called("uploader.sessions.query")
+        .iter()
+        .all(|params| params["hidden"] == json!([hidden]) && params["limit"] == 200));
+    // A first page read again keeps the older pages below it.
+    case.app.refresh_uploader(true);
+    case.pump(|case| case.app.with_state(|s| !s.refreshing_sessions && !s.stale_sessions));
+    case.settle();
+    assert_eq!(case.chats().len(), 402);
+    assert_eq!(case.app.with_state(|s| s.session_query.older_pages), 2);
+
+    // Show hidden asks again from the first page, with no chat left out.
+    assert!(buttons(&shell.agent_chats.root, "Unhide").is_empty());
+    let mut checks = Vec::new();
+    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
+        if let Some(check) = widget.downcast_ref::<gtk::CheckButton>() {
+            if check.label().as_deref() == Some("Show hidden") {
+                checks.push(check.clone());
+            }
+        }
+    });
+    let show = checks.pop().expect("Show hidden");
+    assert!(!show.is_active());
+    show.set_active(true);
+    to_the_end(403);
+    assert!(case.app.show_hidden_sessions());
+    assert!(case
+        .called("uploader.sessions.query")
+        .iter()
+        .any(|params| params["hidden"] == json!([]) && params["cursor"].is_null()));
+    assert!(labels(&shell.agent_chats.root).contains(&"Hidden".into()));
+    let unhide = buttons(&shell.agent_chats.root, "Unhide");
+    assert_eq!(unhide.len(), 1);
+
+    // Unhide shows the chat again and keeps the pages read.
+    unhide[0].emit_clicked();
+    assert!(case.app.hidden_sessions().is_empty());
+    assert_eq!(saved_hidden(&case), Some(json!([])));
+    case.pump(|case| {
+        buttons(&shell.agent_chats.root, "Unhide").is_empty()
+            && case.app.with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
+    });
+    assert!(!labels(&shell.agent_chats.root).contains(&"Hidden".into()));
+    assert_eq!(case.chats().len(), 403);
+    assert_eq!(case.app.with_state(|s| s.session_query.older_pages), 2);
+}
+
 fn hiding_an_offpage_key_stops_upload_once(runtime: &tokio::runtime::Runtime) {
     let case = Case::with(runtime, |core| {
         core.answer("uploader.sessions.query",Answer::Value(json!({"sessions":[],"local_sessions":[],"revision":42,"unchanged":false,"verification_pending":false,"candidates_scanned":0,"next_cursor":null})));
@@ -1887,6 +2006,10 @@ fn agent_prefix_refusals_show_unavailable_without_text_fallback(_: &tokio::runti
 }
 
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "the_chat_list_reads_older_query_pages_and_unhides",
+        the_chat_list_reads_older_query_pages_and_unhides,
+    ),
     (
         "an_old_cursor_hide_turns_sharing_off_once_then_shows_and_sharing_can_be_turned_on",
         an_old_cursor_hide_turns_sharing_off_once_then_shows_and_sharing_can_be_turned_on,
