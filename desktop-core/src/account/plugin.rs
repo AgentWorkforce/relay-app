@@ -552,22 +552,28 @@ impl AccountPlugin for Plugin {
 mod tests {
     use super::*;
 
-    /// The app and its profile builds name one folder, so they agree which
-    /// of them puts a chat on the relay; it is not inside any build's own
-    /// data folder.
+    /// The app and its profile builds, each with its own data folder, name
+    /// one claims folder, so they agree which of them puts a chat on the relay.
     #[test]
     fn every_build_shares_one_auto_activation_claims_folder() {
-        let home = PathBuf::from("/Users/person");
-        let dir = claims_dir(&home);
-        assert_eq!(
-            dir,
-            home.join(".agentworkforce")
-                .join("desktop")
-                .join("auto-activation-claims")
-        );
-        for build in ["com.agentrelay.desktop", "com.agentrelay.desktop.skip"] {
-            assert!(!dir.starts_with(home.join("Library/Application Support").join(build)));
-        }
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("person");
+        let claims = |build: &str| {
+            let account = Arc::new(Account::new(
+                &Default::default(),
+                &root.path().join(build),
+                Arc::new(crate::history::uploader::Uploader::new(Arc::new(
+                    crate::history::uploader::ProcessRunner::new(root.path().join("no-probe")),
+                ))),
+            ));
+            account.into_plugin().auto_activation_claims_dir(&home)
+        };
+        let shared = home
+            .join(".agentworkforce")
+            .join("desktop")
+            .join("auto-activation-claims");
+        assert_eq!(claims("com.agentrelay.desktop"), Some(shared.clone()));
+        assert_eq!(claims("com.agentrelay.desktop.skip"), Some(shared));
     }
     use agent_relay_node::relay::{daemon::Config, paths::CorePaths, sessions::NoSessions};
 
