@@ -196,15 +196,6 @@ fn pass_window_in(app_data_dir: &Path, workspace_id: &str) -> Option<Option<i64>
         UploadHold::Blocked => None,
     }
 }
-/// The workspace policy's periodic publish gap
-/// (`capture.locked.periodic_publish_seconds`), read from the cache after
-/// each pass so a change applies from the next one. `None` is off.
-pub(super) fn periodic_publish(config: &Config) -> Option<Duration> {
-    crate::workspace_policy::periodic_publish(
-        &crate::history::retention::app_data_dir(),
-        &config.workspace_id,
-    )
-}
 /// A delivery pass under the operator policy cached in `app_data_dir`, as
 /// the collector makes one: `None` when the policy lets the pass send nothing.
 #[cfg(test)]

@@ -389,6 +389,24 @@ fn two_destinations_bootstrap_independently_while_one_is_offline() {
 }
 
 #[test]
+fn a_delete_waiting_after_the_jobs_position_is_seen_until_it_is_sent() {
+    let conn = db();
+    event(&conn, "a", "content");
+    let job = create_job(&conn, &config("one"), 0).unwrap();
+    assert!(!delete_waiting(&conn, &job.job_id).unwrap());
+    drain(&conn, &job.job_id);
+    event(&conn, "b", "later");
+    assert!(!delete_waiting(&conn, &job.job_id).unwrap(), "an upsert");
+    conn.evidence
+        .execute("DELETE FROM session_events WHERE session_id='a'", [])
+        .unwrap();
+    assert!(delete_waiting(&conn, &job.job_id).unwrap());
+    let sent = drain(&conn, &job.job_id);
+    assert!(sent.iter().any(|record| record.operation == "delete"));
+    assert!(!delete_waiting(&conn, &job.job_id).unwrap());
+}
+
+#[test]
 fn changing_logical_identity_emits_old_tombstone_then_new_revision() {
     let conn = db();
     event(&conn, "a", "content");

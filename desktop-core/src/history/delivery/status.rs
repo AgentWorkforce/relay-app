@@ -47,6 +47,39 @@ pub struct DeliveryStatus {
     pub held_records: i64,
 }
 
+/// Whether a delete (a tombstone) waits in the feed after `job_id`'s
+/// position, among the first changes `unqueued` would examine; not in a
+/// replaced database, whose job the next pass restarts. The collector asks
+/// this while it waits out a periodic publish gap, so a delete never waits
+/// for it.
+pub fn delete_waiting(conn: &Connection, job_id: &str) -> Result<bool> {
+    let (job, _) = current_job(conn, job_id)?;
+    let Some(origin) = origin(conn)? else {
+        return Ok(false);
+    };
+    let store = feed::store(conn)?;
+    let head = checked_head(conn, &store)?;
+    if !feed::same_feed(conn, &store, origin.feed_epoch, head)? {
+        return Ok(false);
+    }
+    let from = ai_hist::Watermark {
+        revision: job.cursor.max(0) as u64,
+        epoch: head.epoch,
+    };
+    if from.revision >= head.revision {
+        return Ok(false);
+    }
+    for change in store
+        .changes_since(from, feed::query(&job.config.selection)?.batch(256))?
+        .take(256)
+    {
+        if matches!(change?.op, ai_hist::ChangeOp::Delete) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn origin(conn: &Connection) -> Result<Option<feed::Origin>> {
     match feed::Origin::read(conn) {
         Ok(origin) => Ok(Some(origin)),

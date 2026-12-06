@@ -263,7 +263,7 @@ pub(super) fn positions_continue(
 
 /// Whether positions read in `feed_epoch` are positions in `store`'s feed at
 /// `head`: the same epoch, none adopted yet, or [`positions_continue`].
-fn same_feed(
+pub(super) fn same_feed(
     conn: &Connection,
     store: &SessionStore,
     feed_epoch: u64,

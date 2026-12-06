@@ -86,7 +86,7 @@ pub use sessions::{
     job_delegated_sessions, job_selected_sessions, job_session_included, job_sessions,
     native_grok_subagent, set_job_session, sync_delegated_members,
 };
-pub use status::{progress_status, status, DeliveryStatus};
+pub use status::{delete_waiting, progress_status, status, DeliveryStatus};
 
 mod filling;
 mod retry;
