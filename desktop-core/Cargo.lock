@@ -1671,9 +1671,9 @@ dependencies = [
 
 [[package]]
 name = "relayscrubber"
-version = "0.5.0-alpha.10"
+version = "0.5.0-alpha.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9850b39b2fe427a096974d36ea0180535d97b2a0fa3e990fc5ebb8cc16acea2f"
+checksum = "f58eb1552dbe4534b80cd9838119bef96e79c83d4d44349c2e3897e34030c111"
 dependencies = [
  "aho-corasick",
  "base64 0.22.1",

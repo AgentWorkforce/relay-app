@@ -229,7 +229,7 @@ fn withhold_engine_panics() {
 /// copy is scrubbed again on release only when the engine that scrubbed it has
 /// a different name, so every version bump must change this name too. A test
 /// checks it against the pin in desktop-core/Cargo.toml and gtk/Cargo.toml.
-pub const DEFAULT_ENGINE: &str = "relayscrubber-0.5.0-alpha.10";
+pub const DEFAULT_ENGINE: &str = "relayscrubber-0.5.0-alpha.11";
 
 /// The `relayscrubber` crate's Secrets policy.
 ///
@@ -488,9 +488,9 @@ mod tests {
         assert_eq!(scrubbed["deta_project_key"], "[REDACTED]");
     }
 
-    // alpha.10 redacts a password told in a sentence, however short the
-    // value, in a JSON string as in plain text. A sentence about passwords
-    // that discloses nothing is unchanged.
+    // The default engine (since alpha.10) redacts a password told in a
+    // sentence, however short the value, in a JSON string as in plain text.
+    // A sentence about passwords that discloses nothing is unchanged.
     #[test]
     fn the_default_engine_redacts_a_password_told_in_a_sentence() {
         let engine = ScrubEngine::default_engine();
