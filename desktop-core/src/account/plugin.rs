@@ -28,6 +28,14 @@ pub(super) fn mcp_installer(
     installer
 }
 
+/// What the account hands out about the person's agents: turn-end
+/// advisories and the owner inbox, both made once at startup.
+#[derive(Default)]
+pub(crate) struct Coordination {
+    pub advisories: std::sync::OnceLock<Arc<crate::coordination_advisories::Advisories>>,
+    pub owner_inbox: std::sync::OnceLock<Arc<crate::owner_inbox::Inbox>>,
+}
+
 impl Account {
     /// The core's turn-end advisories: always registered (plugins are fixed at
     /// startup), handing out nothing while the setting is off. The account
@@ -39,9 +47,11 @@ impl Account {
     ) {
         let cloud: std::sync::Weak<dyn agent_relay_node::relay::cloud_session::CloudAccess> =
             Arc::downgrade(self) as _;
-        let advisories = crate::coordination_advisories::for_account(config, cloud);
+        let advisories = crate::coordination_advisories::for_account(config, cloud.clone());
         plugins.turn_end_advisories = Some(advisories.clone());
-        let _ = self.coordination_advisories.set(advisories);
+        let _ = self.coordination.advisories.set(advisories);
+        let inbox = crate::owner_inbox::for_account(config, cloud);
+        let _ = self.coordination.owner_inbox.set(inbox);
     }
 }
 
@@ -232,6 +242,10 @@ impl MethodExtension for AccountMethods {
             if let Some(answer) = coordination_call(&self.0, method, raw.clone()).await {
                 return Some(answer);
             }
+            let inbox = self.0.coordination.owner_inbox.get().cloned();
+            if let Some(answer) = crate::owner_inbox::call(inbox, method, raw.clone()).await {
+                return Some(answer);
+            }
             crate::account_methods::account_call(core, &self.0, method, raw).await
         })
     }
@@ -306,7 +320,7 @@ async fn coordination_call(
     raw: Value,
 ) -> Option<Result<Value, RpcError>> {
     use agent_relay_node::relay::protocol::ErrorKind;
-    let advisories = account.coordination_advisories.get().cloned();
+    let advisories = account.coordination.advisories.get().cloned();
     let unavailable = || {
         RpcError::new(
             ErrorKind::Refused,
@@ -353,6 +367,10 @@ async fn coordination_call(
         ),
         method::CoordinationNotificationsDisplay::NAME => Some(
             answer::<method::CoordinationNotificationsDisplay, _>(raw, |request| async move {
+                // The owner inbox's notifications go to the same apps.
+                if let Some(inbox) = account.coordination.owner_inbox.get() {
+                    inbox.report_display(request.permission);
+                }
                 let advisories = advisories.ok_or_else(unavailable)?;
                 advisories.report_display(request.permission);
                 Ok(advisories.report())
