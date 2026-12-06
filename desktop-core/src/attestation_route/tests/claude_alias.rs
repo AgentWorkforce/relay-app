@@ -44,6 +44,7 @@ fn rename(f: &Fixture) {
             token: Secret::new(ALIAS_TOKEN),
             registered_at: iso8601_from_seconds(2.0),
             gate: None,
+            owner_input_generation: None,
         };
         r.retired_aliases = Some(vec![RetiredAlias {
             alias: AgentAlias {
