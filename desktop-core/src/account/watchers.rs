@@ -1,6 +1,6 @@
 //! The account's background watchers, started once the daemon runs: relay
 //! uploads and their snapshots, session locations, service callers, session
-//! naming and turn-end coordination advisories.
+//! naming, turn-end coordination advisories and the owner inbox.
 
 use super::Account;
 use agent_relay_node::relay::daemon::Core;
@@ -21,8 +21,11 @@ impl Account {
             tokio::spawn(crate::session_locations::watch(core.clone(), locations));
         }
         self.service_callers.watch();
-        if let Some(advisories) = self.coordination_advisories.get().cloned() {
+        if let Some(advisories) = self.coordination.advisories.get().cloned() {
             tokio::spawn(crate::coordination_advisories::watch(core.clone(), advisories));
+        }
+        if let Some(inbox) = self.coordination.owner_inbox.get().cloned() {
+            tokio::spawn(crate::owner_inbox::watch(core.clone(), inbox));
         }
         tokio::spawn(crate::history::session_naming::watch(
             core,

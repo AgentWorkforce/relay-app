@@ -33,6 +33,7 @@ pub mod login_item;
 pub mod mcp_headers;
 pub mod mcp_settings;
 pub mod onboarding;
+pub mod owner_inbox;
 pub mod probe_copy;
 pub mod storage_format;
 mod provider_methods;
