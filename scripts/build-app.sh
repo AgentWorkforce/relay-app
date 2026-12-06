@@ -558,6 +558,13 @@ for resource_bundle in "$BIN_PATH"/*.bundle; do
   [ -e "$resource_bundle" ] || continue
   cp -R "$resource_bundle" "$APP_BUNDLE/Contents/Resources/"
 done
+# And binary frameworks (WebRTC, for calls with Skip): the executable finds
+# them through its @executable_path/../Frameworks rpath (macos/Package.swift).
+for framework in "$BIN_PATH"/*.framework; do
+  [ -e "$framework" ] || continue
+  mkdir -p "$APP_BUNDLE/Contents/Frameworks"
+  ditto "$framework" "$APP_BUNDLE/Contents/Frameworks/$(basename "$framework")"
+done
 
 # --- 3. Info.plist -----------------------------------------------------------
 
@@ -775,6 +782,16 @@ import_signing_certificate() {
   [ -n "$MACOS_SIGNING_IDENTITY" ] || die "CSC_LINK contains no valid Developer ID Application signing identity"
 }
 
+# Signs each framework in the bundle with `sign`, before the bundle itself:
+# the outer signature seals the nested code.
+sign_frameworks() {
+  local framework
+  for framework in "$APP_BUNDLE/Contents/Frameworks"/*.framework; do
+    [ -e "$framework" ] || continue
+    "$@" "$framework"
+  done
+}
+
 # A hard link, made once the helper is signed (re-signing replaces the file
 # and would leave the link on the old bytes): the session collector the core
 # starts runs as it, so Activity Monitor lists it apart from the core. Not a
@@ -895,6 +912,7 @@ if [ "$SIGNING_MODE" = "developer-id" ]; then
   note "signing with the Developer ID identity from CSC_LINK"
   # Nested code first: the outer signature seals whatever is inside it.
   codesign_with_identity "$APP_BUNDLE/Contents/Helpers/$HELPER_NAME" --identifier "$PROBE_NAME"
+  sign_frameworks codesign_with_identity
   link_sessions_helper
   codesign_with_identity "$APP_BUNDLE"
   codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
@@ -908,12 +926,14 @@ elif [ "$SIGNING_MODE" = "development" ]; then
   note "signing with the keychain's Apple Development identity"
   # Not --deep, which would name the helper's signature after its file.
   codesign --force --identifier "$PROBE_NAME" --sign "$DEVELOPMENT_IDENTITY" "$APP_BUNDLE/Contents/Helpers/$HELPER_NAME"
+  sign_frameworks codesign --force --sign "$DEVELOPMENT_IDENTITY"
   link_sessions_helper
   codesign --force --sign "$DEVELOPMENT_IDENTITY" "$APP_BUNDLE"
   codesign --verify --deep --strict "$APP_BUNDLE"
 else
   note "ad-hoc signing (no Developer ID credentials in the environment)"
   codesign --force --identifier "$PROBE_NAME" --sign - "$APP_BUNDLE/Contents/Helpers/$HELPER_NAME"
+  sign_frameworks codesign --force --sign -
   link_sessions_helper
   codesign --force --sign - "$APP_BUNDLE"
   codesign --verify --deep --strict "$APP_BUNDLE"

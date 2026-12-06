@@ -155,6 +155,15 @@ if [ -n "$AUTHORITY" ]; then
 fi
 
 install -m 0755 "$BIN_PATH/$EXECUTABLE_NAME" "$TARGET"
+# Binary frameworks (WebRTC) the new executable links, signed before the
+# bundle.
+for framework in "$BIN_PATH"/*.framework; do
+  [ -e "$framework" ] || continue
+  mkdir -p "$APP_BUNDLE/Contents/Frameworks"
+  rm -rf "$APP_BUNDLE/Contents/Frameworks/$(basename "$framework")"
+  ditto "$framework" "$APP_BUNDLE/Contents/Frameworks/$(basename "$framework")"
+  codesign --force --sign "$IDENTITY" "$APP_BUNDLE/Contents/Frameworks/$(basename "$framework")"
+done
 for resource_bundle in "$BIN_PATH"/*.bundle; do
   [ -e "$resource_bundle" ] || continue
   rm -rf "$APP_BUNDLE/Contents/Resources/$(basename "$resource_bundle")"
