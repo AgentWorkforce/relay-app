@@ -9,10 +9,16 @@
 //! the core refuses before answering the hook gets a marker, so Cloud stops
 //! waiting for it. A call answered `pending` gets none, even when its proof
 //! then cannot be made (the owner's decision, 2026-11-28).
+//!
+//! Declarations live only in memory, so markers are sent conservatively:
+//! from each declaration sent, even one whose answer was lost, and, before
+//! this run has sent its first, whenever Cloud offers the async handoff,
+//! since an earlier run of the core may have declared for the same login.
 
 use super::{DesktopIdentitySync, Identities};
 use agent_relay_node::relay::cloud_session::{segment, CloudAccount};
 use serde_json::json;
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 /// How often a declaration is renewed.
@@ -51,58 +57,79 @@ impl Declared {
     }
 }
 
+fn recent(
+    slot: &Mutex<Option<Declared>>,
+    account: &CloudAccount,
+    generation: u64,
+    within: Duration,
+) -> bool {
+    slot.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .is_some_and(|declared| {
+            declared.account == *account
+                && declared.generation == generation
+                && declared.age() < within
+        })
+}
+
+fn record(slot: &Mutex<Option<Declared>>, account: CloudAccount, generation: u64) {
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some(Declared {
+        account,
+        generation,
+        at: Instant::now(),
+        wall: SystemTime::now(),
+        #[cfg(test)]
+        aged: Duration::ZERO,
+    });
+}
+
 impl DesktopIdentitySync {
     fn declared_within(&self, account: &CloudAccount, generation: u64, within: Duration) -> bool {
-        self.async_declared
+        recent(&self.async_declared, account, generation, within)
+    }
+
+    fn attempted_within(&self, account: &CloudAccount, generation: u64, within: Duration) -> bool {
+        recent(&self.async_attempted, account, generation, within)
+    }
+
+    /// This run has sent a declaration for this account generation.
+    fn attempted(&self, account: &CloudAccount, generation: u64) -> bool {
+        self.async_attempted
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
-            .is_some_and(|declared| {
-                declared.account == *account
-                    && declared.generation == generation
-                    && declared.age() < within
-            })
+            .is_some_and(|declared| declared.account == *account && declared.generation == generation)
     }
 
     fn record_declared(&self, account: CloudAccount, generation: u64) {
-        *self
-            .async_declared
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(Declared {
-            account,
-            generation,
-            at: Instant::now(),
-            wall: SystemTime::now(),
-            #[cfg(test)]
-            aged: Duration::ZERO,
-        });
+        record(&self.async_declared, account, generation);
     }
 
+    fn record_attempted(&self, account: CloudAccount, generation: u64) {
+        record(&self.async_attempted, account, generation);
+    }
+
+    /// Makes the declarations recorded, taken and sent, `by` older.
     #[cfg(test)]
     fn age_declaration(&self, by: Duration) {
-        if let Some(declared) = self
-            .async_declared
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-        {
-            declared.aged = declared.aged.saturating_add(by);
+        for slot in [&self.async_declared, &self.async_attempted] {
+            if let Some(declared) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                declared.aged = declared.aged.saturating_add(by);
+            }
         }
     }
 
     /// As a suspend of `by`: the wall clock moves on, the `Instant` does not.
     #[cfg(test)]
     fn suspend_declaration(&self, by: Duration) {
-        if let Some(declared) = self
-            .async_declared
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .as_mut()
-        {
-            declared.wall = declared
-                .wall
-                .checked_sub(by)
-                .unwrap_or(SystemTime::UNIX_EPOCH);
+        for slot in [&self.async_declared, &self.async_attempted] {
+            if let Some(declared) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                declared.wall = declared
+                    .wall
+                    .checked_sub(by)
+                    .unwrap_or(SystemTime::UNIX_EPOCH);
+            }
         }
     }
 }
@@ -133,12 +160,19 @@ impl Identities {
     }
 
     /// Cloud may wait on this login's calls, so a call the core refuses
-    /// before answering the hook needs a marker.
+    /// before answering the hook needs a marker: a declaration was taken or
+    /// sent within the last 135 minutes, or this run has sent none yet while
+    /// Cloud offers the async handoff, so an earlier run's may still hold.
     pub fn claude_markers_expected(&self) -> bool {
         let cloud = &self.plugins.cloud;
         cloud.account().is_some_and(|account| {
-            self.state
-                .declared_within(&account, cloud.identity_sync_generation(), MARKERS_FOR)
+            let generation = cloud.identity_sync_generation();
+            self.state.declared_within(&account, generation, MARKERS_FOR)
+                || self.state.attempted_within(&account, generation, MARKERS_FOR)
+                || (!self.state.attempted(&account, generation)
+                    && self
+                        .state
+                        .claude_async_handoff_supported(&account, generation))
         })
     }
 
@@ -170,6 +204,9 @@ impl Identities {
         {
             return;
         }
+        // Recorded before it is sent: Cloud may take a declaration whose
+        // answer never arrives, and then waits on this login's calls.
+        self.state.record_attempted(account.clone(), generation);
         let declared = cloud
             .request(
                 "POST",
