@@ -25,7 +25,9 @@
 //!   `workspace-policy.json` in the app data directory, which sign-out
 //!   keeps.
 //!
-//! This is the reader only: nothing here enforces a setting yet.
+//! This is the reader only: nothing here enforces a setting yet, except
+//! `capture.locked.periodic_publish_seconds`, which the collector reads
+//! from this cache after each delivery pass ([`periodic_publish`]).
 
 use agent_relay_node::relay::cloud_session::CloudError;
 use agent_relay_node::relay::settings_policy::SettingsPolicy;
@@ -38,10 +40,12 @@ use std::sync::Mutex;
 
 mod applied;
 pub mod keys;
+mod publish;
 pub mod settings;
 
 pub use crate::history::operator_policy::{ENFORCED, MANAGED};
 pub use keys::{Key, SectionName, Tier};
+pub use publish::{periodic_publish, periodic_publish_of};
 
 /// The cached documents, in the app data directory.
 pub const FILE: &str = "workspace-policy.json";

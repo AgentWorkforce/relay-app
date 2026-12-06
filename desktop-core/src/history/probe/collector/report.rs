@@ -79,6 +79,9 @@ pub(super) struct PassMetrics {
     pub(super) oldest_pending_age_ms: Option<i64>,
     /// Whether that queue still holds work a pass can move now.
     pub(super) backlog: bool,
+    /// Whether that queue still holds work to send, now or after a retry
+    /// deadline: records not held for ownership, or unqueued changes.
+    pub(super) unsent: bool,
 }
 thread_local! {
     pub(super) static PASS_METRICS: std::cell::RefCell<Option<PassMetrics>> = const { std::cell::RefCell::new(None) };
@@ -96,6 +99,8 @@ impl PassMetrics {
                 .oldest_pending_ms
                 .map(|oldest| now().saturating_sub(oldest).max(0));
             pass.backlog = has_backlog(status);
+            pass.unsent =
+                status.pending_records > status.held_records || status.unqueued_changes > 0;
         });
     }
     /// What this thread's drains recorded since the last take, if any ran.
