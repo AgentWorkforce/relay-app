@@ -253,10 +253,14 @@ final class OutgoingReceiptClientTests: XCTestCase {
         // refresh) finishes against the synthetic network before the saved
         // keychain and defaults are put back, never against a real one or
         // after them.
-        // Held requests are released first, then the wait is bounded (2 s)
-        // so a stuck request cannot hang the suite.
+        // Held requests are released first. Then the network must stay quiet
+        // (nothing in flight and no new request for about 150 ms), not just
+        // reach zero in flight once: work between requests (a resend after a
+        // refresh, a send's history reload, a continuation that stores the
+        // token) is still running then. Bounded at about 2 s so a stuck
+        // request cannot hang the suite.
         net.release()
-        await waitUntil(attempts: 200) { self.net.inFlight == 0 }
+        await waitUntilQuiet()
         client = nil
         net.release()
         URLProtocol.unregisterClass(ReceiptNetwork.self)
@@ -304,8 +308,25 @@ final class OutgoingReceiptClientTests: XCTestCase {
         return agent
     }
 
-    private func waitUntil(attempts: Int = 500, _ condition: () -> Bool) async {
-        for _ in 0..<attempts where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    private func waitUntil(_ condition: () -> Bool) async {
+        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    /// Waits for about 150 ms with nothing in flight and no new request,
+    /// for at most about 2 s.
+    private func waitUntilQuiet() async {
+        var quiet = 0
+        var lastSeen = net.seen.count
+        for _ in 0..<200 where quiet < 15 {
+            try? await Task.sleep(for: .milliseconds(10))
+            let seen = net.seen.count
+            if net.inFlight == 0 && seen == lastSeen {
+                quiet += 1
+            } else {
+                quiet = 0
+                lastSeen = seen
+            }
+        }
     }
 
     private var lookups: [ReceiptNetwork.Seen] { net.seen.filter { $0.path.hasSuffix("/deliveries") } }
