@@ -21,9 +21,14 @@ final class RelaySiteTests: XCTestCase {
     }
 
     func testBuildSelectsExpectedSiteAndIdentityContainer() {
+        let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
         switch Bundle.main.bundleIdentifier {
-        case "com.agentworkforce.relayipad.alpha": XCTAssertEqual(RelaySite.current, .staging)
-        case "com.agentworkforce.relayipad": XCTAssertEqual(RelaySite.current, .production)
+        case "com.agentworkforce.relayipad.alpha":
+            XCTAssertEqual(RelaySite.current, .staging)
+            XCTAssertEqual(displayName, "Agent Relay Alpha")
+        case "com.agentworkforce.relayipad":
+            XCTAssertEqual(RelaySite.current, .production)
+            XCTAssertEqual(displayName, "Agent Relay")
         default: XCTFail("Unexpected app identity")
         }
     }
