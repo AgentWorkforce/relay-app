@@ -572,9 +572,24 @@ mod tests {
         assert!(helper.ends_with("core.devaws.sock") || helper.ends_with("core.devaws.sock'"));
         let hook = hook.unwrap();
         assert!(
-            hook.contains(" claude-attestation-hook --socket "),
+            hook.contains(" claude-attestation-hook --server agent-relay-devaws "),
             "{hook}"
         );
+        // Its own session socket, where the core computes it on this
+        // platform (under XDG_RUNTIME_DIR on Linux, elsewhere beside the
+        // profile's app data or in the temp dir), the profile's own.
+        let session = agent_relay_node::relay::outbound::default_socket(
+            &|key: &str| config.env.get(key).cloned(),
+            &config.app_data_dir,
+            agent_relay_node::relay::peer::current_uid(),
+        );
+        let (_, named) = hook.rsplit_once(" --socket ").expect(&hook);
+        assert_eq!(
+            named.trim_matches(|c| c == '\'' || c == '"'),
+            session.to_str().unwrap(),
+            "{hook}"
+        );
+        assert!(session.to_str().unwrap().contains("devaws"), "{hook}");
         assert_eq!(server, "agent-relay-devaws");
     }
 

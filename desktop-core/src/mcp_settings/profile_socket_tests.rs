@@ -177,8 +177,9 @@ fn profile_commands_name_its_own_core(coexists: bool) {
     assert_eq!(
         hook,
         format!(
-            "{} claude-attestation-hook --socket {}",
+            "{} claude-attestation-hook --server {} --socket {}",
             word(&executable),
+            word(Path::new(SERVER)),
             word(&session)
         )
     );

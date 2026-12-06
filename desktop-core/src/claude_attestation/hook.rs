@@ -17,7 +17,11 @@ const TIMEOUT: Duration = Duration::from_secs(4);
 /// verified desktop identity is denied with local registration guidance.
 /// Registration itself remains a separate command under Claude's normal
 /// permission policy; a PreToolUse hook must not register a chat before the person can approve the tool call.
-pub fn run(socket: Option<&Path>, development: bool) -> Result<()> {
+/// `server` is a profile build's own server, which cloud connector calls are
+/// redirected to.
+pub fn run(socket: Option<&Path>, development: bool, server: Option<&str>) -> Result<()> {
+    let server = super::local_server(server);
+    let remote = super::remote_session(|name| std::env::var(name).ok());
     let mut input = Vec::new();
     let _ = std::io::stdin().take(4 << 20).read_to_end(&mut input);
     let output = serde_json::from_slice::<Value>(&input)
@@ -27,7 +31,7 @@ pub fn run(socket: Option<&Path>, development: bool) -> Result<()> {
             // Agent Relay's and Dev's read their own pointer.
             let build = crate::relay_build::hook_build(development);
             let socket = session_hook_socket(socket, &build);
-            output_at(&input, socket.as_deref(), |body| {
+            output_at(&input, socket.as_deref(), server, remote, |body| {
                 socket_response(socket.as_deref()?, "POST", super::ROUTE, body, TIMEOUT).ok()
             })
         });
@@ -59,10 +63,12 @@ const RETRY: &str ="Agent Relay could not verify this chat's desktop identity. K
 
 /// A local Claude Code chat must not register or act on the relay through a
 /// cloud Agent Relay connector (`mcp__claude_ai_Agent_Relay__*`) or the
-/// Claude Code on the web plugin (`*agent-relay-sessions__*`). Identity-free
-/// tools (such as `open_shared_sessions` and session search) are left alone.
-fn denied_cloud_connector(input: &Value) -> Option<Value> {
-    if input["hook_event_name"] != "PreToolUse" {
+/// Claude Code on the web plugin (`*agent-relay-sessions__*`); it is sent to
+/// `server`, this build's own. Identity-free tools (such as
+/// `open_shared_sessions` and session search) and a remote Claude Code on the
+/// web session, which has only the web plugin, are left alone.
+fn denied_cloud_connector(input: &Value, server: &str, remote: bool) -> Option<Value> {
+    if remote || input["hook_event_name"] != "PreToolUse" {
         return None;
     }
     let full = input["tool_name"].as_str()?;
@@ -70,7 +76,7 @@ fn denied_cloud_connector(input: &Value) -> Option<Value> {
     if !super::needs_proof(tool) {
         return None;
     }
-    let local = format!("mcp__{}__{tool}", super::SERVER);
+    let local = format!("mcp__{server}__{tool}");
     let reason = if tool == "join_relay" {
         format!(
             "Do not use the cloud Agent Relay connector ({full}) to join or register on the relay from a local Claude Code chat. Call {local} with the same arguments instead so this chat registers locally with Agent Relay Desktop and uses its verified local identity. If {local} is not available in this session, reload MCP or start a new Claude session after connecting Claude Code in Agent Relay Settings; do not register through the cloud connector or report that this chat has joined."
@@ -85,15 +91,19 @@ fn denied_cloud_connector(input: &Value) -> Option<Value> {
 
 #[cfg(test)]
 pub(crate) fn output(input: &Value, ask: impl FnOnce(&[u8]) -> Option<Vec<u8>>) -> Option<Value> {
-    output_at(input, None, |body| ask(body).map(|reply| (200, reply)))
+    output_at(input, None, super::SERVER, false, |body| {
+        ask(body).map(|reply| (200, reply))
+    })
 }
 
 pub(crate) fn output_at(
     input: &Value,
     socket: Option<&Path>,
+    server: &str,
+    remote: bool,
     ask: impl FnOnce(&[u8]) -> Option<(u16, Vec<u8>)>,
 ) -> Option<Value> {
-    if let Some(denial) = denied_cloud_connector(input) {
+    if let Some(denial) = denied_cloud_connector(input, server, remote) {
         return Some(denial);
     }
     match signed_output(input, socket, ask).unwrap_or(Outcome::Unsigned) {
@@ -242,15 +252,18 @@ pub(super) fn registration_command_for(
     )
 }
 
-/// `claude-attestation-hook [--dev] [--socket <path>]`.
+/// `claude-attestation-hook [--server <name>] [--socket <path>] [--dev]`.
 pub fn main(arguments: &[String]) -> i32 {
     let dev = arguments.iter().any(|argument| argument == "--dev");
-    let socket = arguments
-        .iter()
-        .position(|argument| argument == "--socket")
-        .and_then(|at| arguments.get(at + 1))
-        .map(Path::new);
-    match run(socket, dev) {
+    let value = |flag: &str| {
+        arguments
+            .iter()
+            .position(|argument| argument == flag)
+            .and_then(|at| arguments.get(at + 1))
+    };
+    let socket = value("--socket").map(Path::new);
+    let server = value("--server").map(String::as_str);
+    match run(socket, dev, server) {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("{error}");

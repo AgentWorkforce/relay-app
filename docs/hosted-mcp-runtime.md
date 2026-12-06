@@ -75,7 +75,15 @@ web-plugin servers in a local Claude Code chat, actor-dependent calls
 (including `join_relay` and messaging tools) are denied and redirected to the
 local desktop `mcp__agent-relay__*` server so the chat registers locally and
 uses its verified desktop identity; identity-free tools (such as
-`open_shared_sessions` and shared-session reads) remain allowed. Install,
+`open_shared_sessions` and shared-session reads) remain allowed. A site
+profile build's hook names its own session socket and server
+(`<probe> claude-attestation-hook --server agent-relay-<profile id> --socket
+<path>`); its matcher covers that server (`mcp__agent-relay-<profile id>__*`)
+and the same cloud connector and web-plugin forms, and it redirects them to
+`mcp__agent-relay-<profile id>__*`. The hook never redirects in a Claude Code
+on the web session, which it recognizes by `CLAUDE_CODE_REMOTE` (any value but
+empty, `0` or `false`) or a non-empty `CLAUDE_CODE_REMOTE_SESSION_ID`, either
+one alone: such a session reaches the relay through the web plugin. Install,
 repair and uninstall add and remove only this group's Agent Relay command;
 other hooks and settings stay. Claude Code's setup reports **Setup needed**
 until both the MCP entry and the hook are present.

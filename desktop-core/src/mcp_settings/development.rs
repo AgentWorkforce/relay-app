@@ -250,6 +250,7 @@ impl Helper {
             &self.path,
             self.development_scope(),
             self.session.as_deref(),
+            self.server(),
         )
     }
     pub(super) fn set_copilot_executable(&mut self, executable: Option<PathBuf>) {

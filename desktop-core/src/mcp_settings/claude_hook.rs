@@ -55,13 +55,17 @@ pub type Verified = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
 const TIMEOUT_SECS: u64 = 5;
 
 /// The hook's shell command for `executable`; `--dev` asks Agent Relay Dev,
-/// and `--socket` a site profile build's own session socket.
+/// `--socket` a site profile build's own session socket, and `--server`
+/// names that build's own server (`server`), which the hook redirects cloud
+/// connector calls to. Agent Relay's own server is never named.
 pub(super) fn command(
     executable: &Path,
     development: bool,
     socket: Option<&Path>,
+    server: &str,
 ) -> Option<String> {
-    command_for(Kind::Attestation, executable, development, socket)
+    let server = (server != crate::claude_attestation::SERVER).then_some(server);
+    command_for(Kind::Attestation, executable, development, socket, server)
 }
 
 /// [`command`] for `kind`'s subcommand.
@@ -70,8 +74,12 @@ pub(super) fn command_for(
     executable: &Path,
     development: bool,
     socket: Option<&Path>,
+    server: Option<&str>,
 ) -> Option<String> {
     let mut command = format!("{} {}", quote(executable.to_str()?)?, kind.subcommand());
+    if let Some(server) = server {
+        command.push_str(&format!(" --server {}", quote(server)?));
+    }
     if let Some(socket) = socket {
         command.push_str(&format!(" --socket {}", quote(socket.to_str()?)?));
     }
@@ -110,8 +118,8 @@ impl Build {
 }
 
 /// This build's hook in any location of the executable, with or without
-/// `--dev`: one naming exactly this build's session socket, or none for
-/// Agent Relay's. Another build's hook is never ours.
+/// `--dev` and `--server`: one naming exactly this build's session socket, or
+/// none for Agent Relay's. Another build's hook is never ours.
 fn ours_for(hook: &Value, build: &Build, kind: Kind) -> bool {
     hook["command"].as_str().is_some_and(|command| {
         let body = command.trim();
@@ -120,6 +128,7 @@ fn ours_for(hook: &Value, build: &Build, kind: Kind) -> bool {
             Some((hook, socket)) => (hook.trim_end(), Some(socket.trim())),
             None => (body, None),
         };
+        let body = body.rsplit_once(" --server ").map_or(body, |(hook, _)| hook.trim_end());
         body.ends_with(kind.subcommand()) && socket == build.socket.as_deref()
     })
 }

@@ -64,6 +64,14 @@ pub const SERVER: &str = "agent-relay";
 /// register or act on the relay through a cloud connector instead of the local
 /// desktop MCP.
 pub const MATCHER: &str = "^(mcp__agent-relay(-sessions)?__.+|mcp__plugin_.+_agent-relay(-sessions)?__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+)$";
+/// The cloud Agent Relay connector and web-plugin alternatives of
+/// [`MATCHER`], which a site profile build's matcher covers too.
+const CLOUD_CONNECTOR_MATCHER: &str = "mcp__agent-relay-sessions__.+|mcp__plugin_.+_agent-relay-sessions__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+";
+/// The web-plugin server name, never a profile build's own.
+const CLOUD_SESSIONS_SERVER: &str = "agent-relay-sessions";
+/// Set in a Claude Code on the web (remote) session; either one is enough.
+const REMOTE_ENV: &str = "CLAUDE_CODE_REMOTE";
+const REMOTE_SESSION_ENV: &str = "CLAUDE_CODE_REMOTE_SESSION_ID";
 /// Longest profile id kept readable in a server name. Claude tool names are
 /// at most 64 characters, and `mcp__agent-relay-<id>__list_relay_spawn_targets`
 /// stays within that.
@@ -300,14 +308,37 @@ pub fn server_for(config: &agent_relay_node::relay::daemon::Config) -> String {
     format!("{SERVER}-{id}")
 }
 
-/// The PreToolUse matcher for `server`: [`MATCHER`] for Agent Relay's own,
-/// and only that user-scope server for a profile build's.
+/// The PreToolUse matcher for `server`: [`MATCHER`] for Agent Relay's own;
+/// for a profile build's, its user-scope server and the cloud Agent Relay
+/// connectors and web-plugin servers, so its chats are redirected to it too.
 pub fn matcher_for(server: &str) -> String {
     if server == SERVER {
         MATCHER.into()
     } else {
-        format!("^mcp__{server}__.+$")
+        format!("^(mcp__{server}__.+|{CLOUD_CONNECTOR_MATCHER})$")
     }
+}
+
+/// The local server a hook redirects cloud connector calls to: the profile
+/// build's named with `--server`, else Agent Relay's [`SERVER`]. A name that
+/// is neither is never repeated to the model.
+pub fn local_server(server: Option<&str>) -> &str {
+    match server {
+        Some(server) if server != CLOUD_SESSIONS_SERVER && profile_server(server) => server,
+        _ => SERVER,
+    }
+}
+
+/// Whether the hook runs in a Claude Code on the web (remote) session:
+/// `CLAUDE_CODE_REMOTE` is set to anything but empty, `0` or `false`, or
+/// `CLAUDE_CODE_REMOTE_SESSION_ID` names a session. Such a session reaches
+/// the relay through the web plugin, so its calls are never redirected.
+pub fn remote_session(env: impl Fn(&str) -> Option<String>) -> bool {
+    let remote = env(REMOTE_ENV).is_some_and(|value| {
+        let value = value.trim();
+        !value.is_empty() && value != "0" && !value.eq_ignore_ascii_case("false")
+    });
+    remote || env(REMOTE_SESSION_ENV).is_some_and(|id| !id.trim().is_empty())
 }
 
 /// A profile build's server name as [`server_for`] writes it.
@@ -388,7 +419,7 @@ pub fn cloud_connector_tool(full: &str) -> Option<&str> {
 }
 
 fn is_cloud_connector_server(server: &str) -> bool {
-    if server == "agent-relay-sessions" {
+    if server == CLOUD_SESSIONS_SERVER {
         return true;
     }
     if let Some(plugin) = server

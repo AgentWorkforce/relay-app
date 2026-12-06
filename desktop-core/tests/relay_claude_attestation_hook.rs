@@ -62,9 +62,27 @@ fn run_with_input(status: u16, reply: Value, input: &Value) -> (Output, Value) {
 }
 
 fn invoke(socket: &std::path::Path, input: &Value) -> Output {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_agent-relay-desktop-probe"))
-        .args(["claude-attestation-hook", "--socket"])
+    invoke_as(socket, input, &[], &[])
+}
+
+/// The hook with `extra` arguments before `--socket` and `env` set; the test
+/// runner's own Claude Code remote-session markers are never inherited.
+fn invoke_as(
+    socket: &std::path::Path,
+    input: &Value,
+    extra: &[&str],
+    env: &[(&str, &str)],
+) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_agent-relay-desktop-probe"));
+    command
+        .arg("claude-attestation-hook")
+        .args(extra)
+        .arg("--socket")
         .arg(socket)
+        .env_remove("CLAUDE_CODE_REMOTE")
+        .env_remove("CLAUDE_CODE_REMOTE_SESSION_ID")
+        .envs(env.iter().copied());
+    let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -225,4 +243,78 @@ fn cloud_connector_actor_calls_are_denied_and_identity_free_tools_stay_allowed()
     let output = invoke(&missing, &allowed);
     assert!(output.status.success(), "{output:?}");
     assert!(output.stdout.is_empty());
+}
+
+fn denial_reason(output: &Output) -> String {
+    assert!(output.status.success(), "{output:?}");
+    let printed: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let decision = &printed["hookSpecificOutput"];
+    assert_eq!(decision["permissionDecision"], "deny", "{printed}");
+    assert!(decision.get("updatedInput").is_none());
+    decision["permissionDecisionReason"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn a_profile_builds_hook_redirects_cloud_connector_calls_to_its_own_server() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("missing.sock");
+    for (full, local) in [
+        (
+            "mcp__claude_ai_Agent_Relay__join_relay",
+            "mcp__agent-relay-devaws__join_relay",
+        ),
+        (
+            "mcp__plugin_agent-relay_agent-relay-sessions__send_relay_message",
+            "mcp__agent-relay-devaws__send_relay_message",
+        ),
+    ] {
+        let mut input = hook_input();
+        input["tool_name"] = json!(full);
+        let output = invoke_as(&missing, &input, &["--server", "agent-relay-devaws"], &[]);
+        let reason = denial_reason(&output);
+        assert!(reason.contains(local), "{full}: {reason}");
+        assert!(!reason.contains("mcp__agent-relay__"), "{full}: {reason}");
+    }
+    // A server name that is not Agent Relay's or a profile build's is never
+    // repeated to the model: the redirect names Agent Relay's own.
+    let mut input = hook_input();
+    input["tool_name"] = json!("mcp__claude_ai_Agent_Relay__join_relay");
+    let output = invoke_as(&missing, &input, &["--server", "Evil Server"], &[]);
+    let reason = denial_reason(&output);
+    assert!(reason.contains("mcp__agent-relay__join_relay"), "{reason}");
+    assert!(!reason.contains("Evil"), "{reason}");
+}
+
+#[test]
+fn remote_sessions_keep_their_web_plugin_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("missing.sock");
+    let mut input = hook_input();
+    input["tool_name"] = json!("mcp__plugin_agent-relay_agent-relay-sessions__join_relay");
+    for env in [
+        // Named only by its session id: still Claude Code on the web.
+        &[("CLAUDE_CODE_REMOTE_SESSION_ID", "cse_01ABCdef")][..],
+        &[("CLAUDE_CODE_REMOTE", "true")][..],
+        &[
+            ("CLAUDE_CODE_REMOTE", "true"),
+            ("CLAUDE_CODE_REMOTE_SESSION_ID", "cse_01ABCdef"),
+        ][..],
+    ] {
+        let output = invoke_as(&missing, &input, &[], env);
+        assert!(output.status.success(), "{env:?}: {output:?}");
+        assert!(output.stdout.is_empty(), "{env:?}: {output:?}");
+    }
+    // Empty or switched-off markers are a local session.
+    for env in [
+        &[("CLAUDE_CODE_REMOTE_SESSION_ID", " ")][..],
+        &[("CLAUDE_CODE_REMOTE", "false")][..],
+        &[("CLAUDE_CODE_REMOTE", "")][..],
+    ] {
+        let output = invoke_as(&missing, &input, &[], env);
+        let reason = denial_reason(&output);
+        assert!(reason.contains("mcp__agent-relay__join_relay"), "{env:?}: {reason}");
+    }
 }

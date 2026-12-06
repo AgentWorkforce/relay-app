@@ -8,12 +8,14 @@ description: Use when a message arrives "via Agent Relay", when asked to message
 ## Local Claude Code vs. Claude Code on the web
 
 The `agent-relay-sessions` tools in this plugin are **only** for Claude Code on
-the web (remote cloud sessions where `CLAUDE_CODE_REMOTE` or
-`CLAUDE_CODE_REMOTE_SESSION_ID` is set and there is no local Agent Relay
-Desktop installation).
+the web (remote cloud sessions with no local Agent Relay Desktop installation).
+A session is remote when `CLAUDE_CODE_REMOTE` is set to anything other than
+empty, `0` or `false`, or `CLAUDE_CODE_REMOTE_SESSION_ID` is non-empty; either
+one alone is enough. It is local only otherwise.
 
 If this is a **local** Claude Code session (for example, `mcp__agent-relay__*`
-tools are available or `CLAUDE_CODE_REMOTE` is not set):
+tools are available, or **neither** `CLAUDE_CODE_REMOTE` nor
+`CLAUDE_CODE_REMOTE_SESSION_ID` is set):
 
 - Use the local desktop `mcp__agent-relay__*` tools (such as
   `mcp__agent-relay__join_relay` and `mcp__agent-relay__send_relay_message`) —

@@ -59,6 +59,44 @@ fn the_hook_matches_both_server_forms_and_keeps_other_hooks() {
     }
 }
 
+#[test]
+fn a_profile_builds_hook_matches_its_own_server_and_the_cloud_connectors() {
+    let matcher = profile_regex_lite("agent-relay-devaws");
+    for name in [
+        "mcp__agent-relay-devaws__join_relay",
+        "mcp__agent-relay-sessions__send_relay_message",
+        "mcp__plugin_agent-relay_agent-relay-sessions__join_relay",
+        "mcp__claude_ai_Agent_Relay__join_relay",
+        "mcp__claude_ai_AgentRelay__join_relay",
+        "mcp__claude_ai_Agent_Relay_Staging__join_relay",
+    ] {
+        assert!(matcher(name), "{name}");
+    }
+    for name in [
+        "Bash",
+        // Agent Relay's own server is the stock app's hook's, never this one's.
+        "mcp__agent-relay__join_relay",
+        "mcp__plugin_relay_agent-relay__join_relay",
+        "mcp__agent-relay-other__join_relay",
+        "mcp__claude_ai_Slack__post_message",
+        "xmcp__agent-relay-devaws__join_relay",
+    ] {
+        assert!(!matcher(name), "{name}");
+    }
+}
+
+/// A profile build's matcher, checked without a regex engine.
+fn profile_regex_lite(server: &'static str) -> impl Fn(&str) -> bool {
+    assert_eq!(
+        crate::claude_attestation::matcher_for(server),
+        format!("^(mcp__{server}__.+|mcp__agent-relay-sessions__.+|mcp__plugin_.+_agent-relay-sessions__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+)$")
+    );
+    move |name: &str| {
+        crate::claude_attestation::tool_on(name, server).is_some()
+            || crate::claude_attestation::cloud_connector_tool(name).is_some()
+    }
+}
+
 /// The matcher's anchored forms, checked without a regex engine.
 fn regex_lite(matcher: &str) -> impl Fn(&str) -> bool {
     assert_eq!(
@@ -122,8 +160,8 @@ fn unknown_shapes_are_left_unchanged() {
 
 #[test]
 fn the_command_names_the_build_and_quotes_the_executable() {
-    let production = command(Path::new("/Apps/Agent Relay.app/probe"), false, None).unwrap();
-    let development = command(Path::new("/dev/probe"), true, None).unwrap();
+    let production = command(Path::new("/Apps/Agent Relay.app/probe"), false, None, crate::claude_attestation::SERVER).unwrap();
+    let development = command(Path::new("/dev/probe"), true, None, crate::claude_attestation::SERVER).unwrap();
     #[cfg(unix)]
     {
         assert_eq!(production, OURS);
@@ -148,12 +186,13 @@ fn a_profile_builds_hook_sits_beside_agent_relays_and_each_keeps_its_own() {
         Path::new("/Apps/Agent Relay.app/probe"),
         false,
         Some(socket),
+        "agent-relay-devaws",
     )
     .unwrap();
     #[cfg(unix)]
     assert_eq!(
         profile,
-        format!("{OURS} --socket '/Users/me/Library/Application Support/com.agentrelay.desktop.devaws/run/relay.sock'")
+        format!("{OURS} --server agent-relay-devaws --socket '/Users/me/Library/Application Support/com.agentrelay.desktop.devaws/run/relay.sock'")
     );
     let build = Build::new(Some(socket), "agent-relay-devaws").unwrap();
     // Agent Relay's own never claims a hook naming a session socket.
@@ -162,6 +201,22 @@ fn a_profile_builds_hook_sits_beside_agent_relays_and_each_keeps_its_own() {
         &json!({"command": "/p claude-attestation-hook --socket /s --dev"})
     ));
     assert!(ours_for(&json!({ "command": profile }), &build, Kind::Attestation));
+    // The earlier profile form, without `--server`, is still this build's and
+    // is replaced by the current one.
+    let earlier = profile.replace(" --server agent-relay-devaws", "");
+    assert!(ours_for(&json!({ "command": earlier }), &build, Kind::Attestation));
+    let upgraded = parse(
+        &render_for(
+            &json!({"hooks": {"PreToolUse": [{"matcher": "^mcp__agent-relay-devaws__.+$", "hooks": [
+                {"type": "command", "command": earlier, "timeout": 5}
+            ]}]}})
+            .to_string(),
+            Some(&profile),
+            &build,
+        )
+        .unwrap(),
+    );
+    assert!(current_for(&upgraded, &profile, &build), "{upgraded}");
     assert!(!ours_for(&json!({ "command": OURS }), &build, Kind::Attestation));
     assert!(!ours_for(
         &json!({"command": "/p claude-attestation-hook --socket /other"}),
@@ -173,7 +228,8 @@ fn a_profile_builds_hook_sits_beside_agent_relays_and_each_keeps_its_own() {
     let both = parse(&render_for(&default.to_string(), Some(&profile), &build).unwrap());
     assert!(current(&both, OURS), "{both}");
     assert!(current_for(&both, &profile, &build), "{both}");
-    assert!(groups(&both, Kind::Attestation).any(|group| group["matcher"] == "^mcp__agent-relay-devaws__.+$"));
+    assert!(groups(&both, Kind::Attestation).any(|group| group["matcher"]
+        == crate::claude_attestation::matcher_for("agent-relay-devaws")));
     assert_eq!(render(&both.to_string(), Some(OURS)), None);
     // Removing the profile build's hook restores Agent Relay's file exactly.
     let back = parse(&render_for(&both.to_string(), None, &build).unwrap());

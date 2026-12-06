@@ -235,7 +235,7 @@ fn the_hook_is_silent_without_a_proof() {
 fn a_named_join_gives_a_quoted_local_command_without_running_it() {
     let mut input = pre_tool_use(json!({"name":"claude-assistant"}));
     input["tool_name"] = json!("mcp__agent-relay__join_relay");
-    let output = hook::output_at(&input, Some(Path::new("/tmp/Agent Relay/relay.sock")), |_| {
+    let output = hook::output_at(&input, Some(Path::new("/tmp/Agent Relay/relay.sock")), SERVER, false, |_| {
         Some((403, br#"{"ok":false,"error":{"code":"registration_required"}}"#.to_vec()))
     }).unwrap();
     assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "deny");
@@ -310,7 +310,7 @@ fn a_profile_build_names_its_own_server_and_only_its_tools() {
     assert_eq!(matcher_for(SERVER), MATCHER);
     assert_eq!(
         matcher_for("agent-relay-devaws"),
-        "^mcp__agent-relay-devaws__.+$"
+        "^(mcp__agent-relay-devaws__.+|mcp__agent-relay-sessions__.+|mcp__plugin_.+_agent-relay-sessions__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+)$"
     );
     let call = "mcp__agent-relay-devaws__join_relay";
     assert_eq!(tool_on(call, "agent-relay-devaws"), Some("join_relay"));
@@ -441,4 +441,71 @@ fn cloud_connector_and_web_plugin_actor_calls_are_redirected_to_local_mcp() {
     ] {
         assert_eq!(cloud_connector_tool(full), None, "{full}");
     }
+}
+
+#[test]
+fn a_profile_builds_hook_redirects_cloud_connector_calls_to_its_own_server() {
+    for full in [
+        "mcp__claude_ai_Agent_Relay__join_relay",
+        "mcp__plugin_agent-relay_agent-relay-sessions__join_relay",
+        "mcp__agent-relay-sessions__join_relay",
+    ] {
+        let mut input = pre_tool_use(json!({"name": "my-agent"}));
+        input["tool_name"] = json!(full);
+        let output = hook::output_at(&input, None, "agent-relay-devaws", false, |_| {
+            panic!("cloud connector denial needs no core call")
+        })
+        .expect("actor call on cloud connector is denied");
+        let reason = output["hookSpecificOutput"]["permissionDecisionReason"]
+            .as_str()
+            .unwrap();
+        assert!(
+            reason.contains("mcp__agent-relay-devaws__join_relay"),
+            "{full}: {reason}"
+        );
+        assert!(!reason.contains("mcp__agent-relay__"), "{full}: {reason}");
+    }
+    // `--server` names only Agent Relay's or a profile build's own server.
+    assert_eq!(local_server(None), SERVER);
+    assert_eq!(local_server(Some("agent-relay-devaws")), "agent-relay-devaws");
+    for other in ["agent-relay-sessions", "Evil Server", "agent-relay-", "slack", ""] {
+        assert_eq!(local_server(Some(other)), SERVER, "{other}");
+    }
+}
+
+#[test]
+fn remote_sessions_are_never_redirected() {
+    let env = |pairs: &'static [(&'static str, &'static str)]| {
+        move |name: &str| {
+            pairs
+                .iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| value.to_string())
+        }
+    };
+    // Claude Code on the web named only by its session id is still remote.
+    assert!(remote_session(env(&[("CLAUDE_CODE_REMOTE_SESSION_ID", "cse_01ABCdef")])));
+    assert!(remote_session(env(&[("CLAUDE_CODE_REMOTE", "true")])));
+    assert!(remote_session(env(&[("CLAUDE_CODE_REMOTE", "1")])));
+    assert!(remote_session(env(&[
+        ("CLAUDE_CODE_REMOTE", "false"),
+        ("CLAUDE_CODE_REMOTE_SESSION_ID", "cse_01ABCdef"),
+    ])));
+    for local in [
+        &[][..],
+        &[("CLAUDE_CODE_REMOTE", "")][..],
+        &[("CLAUDE_CODE_REMOTE", "0")][..],
+        &[("CLAUDE_CODE_REMOTE", "FALSE")][..],
+        &[("CLAUDE_CODE_REMOTE_SESSION_ID", "  ")][..],
+    ] {
+        assert!(!remote_session(env(local)), "{local:?}");
+    }
+
+    let mut input = pre_tool_use(json!({"name": "my-agent"}));
+    input["tool_name"] = json!("mcp__plugin_agent-relay_agent-relay-sessions__join_relay");
+    assert!(
+        hook::output_at(&input, None, SERVER, true, |_| None).is_none(),
+        "a remote session keeps its web plugin's join"
+    );
+    assert!(hook::output_at(&input, None, SERVER, false, |_| None).is_some());
 }
