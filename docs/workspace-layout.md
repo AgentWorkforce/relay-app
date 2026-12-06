@@ -2234,6 +2234,23 @@ signing out keeps.
     - The held copies, the exclusions and `last_activity_ms` are all on disk,
       so a hold survives a restart and time offline. A window that ended while
       the app was closed uploads on the first pass after it starts.
+  - `periodic_publish_seconds` (1..=3600) is served only in the workspace
+    policy (v2) `capture.locked`, never in this v1 `settings` object, and
+    does not move the capture revision. It is the least time between two
+    collector delivery passes when the first one ended caught up (no
+    backlog it could move): the next pass starts no sooner than that long
+    after it started, whatever the capture thread's wakes say, so an active
+    session's new records go out at most once per gap. A pass that left a
+    backlog is followed as before, so catching up after a restart or time
+    offline is never slowed. It needs no `upload_control`, never shortens
+    the oops window and changes nothing about deletion. Absent is off
+    (today's pacing); zero, out-of-range or non-integer values are dropped
+    by the allowlist (logged by name) and are off too. The collector reads
+    it from `workspace-policy.json` after every pass
+    (`workspace_policy::periodic_publish`), so a change applies from the
+    next pass. It is not reported in `enforced_settings` and has no
+    Settings control. The opt-in live lane
+    (`AGENT_RELAY_PROBE_LIVE_DELIVERY=1`) is not paced by it.
 - A revision older than the cached one is ignored. A successful read without a
   `policy` field (or a Cloud that does not serve the route: 404, 405 or 501)
   means the person chooses. A failed read keeps whatever is cached, so an

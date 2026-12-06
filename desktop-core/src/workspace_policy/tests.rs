@@ -6,6 +6,7 @@ use serde_json::json;
 use std::collections::VecDeque;
 
 mod cache;
+mod publish;
 
 const WORKSPACE: &str = "11111111-2222-3333-4444-555555555555";
 
@@ -288,6 +289,29 @@ fn list_and_range_limits_are_pinned() {
         }}));
         assert_eq!(policy.is_locked(Key::OopsWindowSeconds), kept, "{seconds}");
     }
+    // The periodic publish gap is a capture key, locked only, 1..=3600;
+    // anything else (zero included) is dropped, which is off.
+    assert_eq!(Key::PeriodicPublishSeconds.section(), SectionName::Capture);
+    assert!(!Key::PeriodicPublishSeconds.allowed_in(Tier::Defaults));
+    for (seconds, kept) in [
+        (json!(0), false),
+        (json!(1), true),
+        (json!(60), true),
+        (json!(3_600), true),
+        (json!(3_601), false),
+        (json!(-1), false),
+        (json!(1.5), false),
+        (json!("60"), false),
+    ] {
+        let policy = parsed(json!({ "version": 2, "revision": 2, "sections": {
+            "capture": { "locked": { "periodic_publish_seconds": seconds } }
+        }}));
+        assert_eq!(
+            policy.is_locked(Key::PeriodicPublishSeconds),
+            kept,
+            "{seconds}"
+        );
+    }
     for (agents, kept) in [(0, false), (1, true), (32, true), (33, false)] {
         let policy = parsed(json!({ "version": 2, "revision": 2, "sections": {
             "spawn": { "defaults": { "spawn_max_agents": agents } }
@@ -469,7 +493,6 @@ async fn the_environment_stands_in_for_cloud_in_tests() {
     );
 }
 
-
 /// A failure to hand the settings policy over is reported once until it
 /// changes, the policy being handed over changes (a lift included), or the
 /// hand-over succeeds.
@@ -512,7 +535,6 @@ fn an_applied_revision_is_told_for_its_workspace_once_it_changes() {
     assert_eq!(cache.applied_revision(WORKSPACE), None);
     assert!(!cache.take_report_due());
 }
-
 
 fn seeded(revision: i64) -> WorkspacePolicy {
     parse_document(&json!({
