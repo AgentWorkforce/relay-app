@@ -31,11 +31,12 @@ pub(super) fn available_providers(
 }
 
 /// Providers that are added explicitly and never auto-shown. Detection on
-/// this computer (VS Code for GitHub Copilot) does not put them in the
-/// sidebar: they stay under Available providers until the person adds them
-/// there or chooses them during onboarding.
+/// this computer (VS Code for GitHub Copilot, Antigravity's data folder)
+/// does not put them in the sidebar: they stay under Available providers
+/// until the person adds them there or chooses them during onboarding.
+/// Adding Antigravity is what turns its messaging hooks on (macOS only).
 /// The Mac applies the same list in `ToolsModel.addedExplicitly`.
-const ADDED_EXPLICITLY: &[&str] = &["copilot"];
+const ADDED_EXPLICITLY: &[&str] = &["copilot", "antigravity"];
 
 /// Cloud providers the sidebar shows once Agent Relay Cloud reports their
 /// connection configured. Amp is one of them: the core never reports Amp as
@@ -417,15 +418,22 @@ impl App {
         }
         let identity = self.with_state(|state| state.request_identity_revision);
         let enabled_id = (action == "enable").then(|| id.to_owned());
+        let is_antigravity = id == "antigravity";
         self.view_call::<agent_relay_desktop_core::contract::method::ToolsManage>(
             ToolsManageParams {
                 tool_id: id.into(),
                 action: action.into(),
             },
             move |app, result| {
+                let result_ok = result.is_ok();
                 let enabled = result.is_ok()
                     && app.with_state(|state| state.request_identity_revision) == identity;
                 app.finish_tools_action(result, false, identity);
+                // Adding or removing Antigravity writes its hooks, which its
+                // Messages row reads from the settings.
+                if result_ok && is_antigravity {
+                    app.load_settings();
+                }
                 if enabled {
                     if let Some(id) = enabled_id {
                         app.open_provider(&id);
@@ -784,6 +792,27 @@ mod tests {
                 assert!(!chooser_eligible(&report.tools[0]), "Cloud setup never becomes a local MCP choice");
             }
         }
+    }
+
+    /// The Mac's `testAntigravityIsAddedExplicitlyAndOpensWhenAdded`.
+    #[test]
+    fn antigravity_is_added_explicitly() {
+        let ids = |tools: Vec<&ToolIntegration>| {
+            tools.iter().map(|tool| tool.id.clone()).collect::<Vec<_>>()
+        };
+        let mut report = ToolsReport {
+            onboarding_complete: true,
+            tools: vec![
+                tool("antigravity", true, false, false),
+                tool("codex", true, true, false),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(ids(visible_providers(&report)), vec!["codex"]);
+        assert_eq!(ids(available_providers(&report)), vec!["antigravity"]);
+        report.tools[0].selected = true;
+        assert_eq!(ids(visible_providers(&report)), vec!["antigravity", "codex"]);
+        assert!(available_providers(&report).is_empty());
     }
 
     #[test]

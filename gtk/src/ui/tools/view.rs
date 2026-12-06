@@ -12,7 +12,7 @@ pub const CHOOSER_DETAIL: &str =
     "Choose where to enable Agent Relay. Running chats may need a reload or a new session.";
 pub const OVERVIEW_TITLE: &str = "Add provider";
 pub const OVERVIEW_DETAIL: &str =
-    "Installed providers appear in the sidebar automatically. Add others here, including GitHub Copilot and Amp.";
+    "Installed providers appear in the sidebar automatically. Add others here, including Antigravity, GitHub Copilot and Amp.";
 pub const OVERVIEW_EMPTY: &str = "All providers are already in the sidebar.";
 
 /// The chooser's widget name: a digest of everything it shows, so an

@@ -27,7 +27,7 @@ struct ProviderSettingsPage: View {
                 if Self.opensLocalSessions(provider.id) {
                     SessionOpeningSettingsSection(source: provider.id)
                 }
-                if ["grok", "opencode", "devin", "cursor", "codex", "openclaw", "hermes"].contains(provider.id) {
+                if ["grok", "opencode", "devin", "cursor", "codex", "openclaw", "hermes", "antigravity"].contains(provider.id) {
                     RelaySettingsSection(providerID: provider.id, relay: model.relay)
                 }
                 if provider.id == "claude" {
@@ -46,6 +46,15 @@ struct ProviderSettingsPage: View {
                     }
                 }
             }.id(provider.id)
+            // Adding or removing Antigravity writes its hooks, which the
+            // Messages row reads from settings; its Turn On/Off changes the
+            // provider row. Each re-reads the other.
+            .task(id: provider.id == "antigravity" ? provider.state : nil) {
+                if provider.id == "antigravity" { await model.loadSettings() }
+            }
+            .task(id: provider.id == "antigravity" ? model.settings?.antigravityDirectDelivery : nil) {
+                if provider.id == "antigravity" { await tools.refresh() }
+            }
         }
     }
 }

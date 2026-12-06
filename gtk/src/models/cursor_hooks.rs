@@ -19,6 +19,8 @@ pub const CURSOR_HOOKS_TURN_OFF_HELP: &str = "Remove Agent Relay's hooks from Cu
 pub struct HookRowErrors {
     pub devin: Option<String>,
     pub cursor: Option<String>,
+    /// Antigravity's hooks (`antigravity_direct_delivery`).
+    pub antigravity: Option<String>,
     /// Claude Code's SessionStart hook.
     pub claude_session: Option<String>,
     /// Agent Relay's Codex hook (`codex_stop_hook`).

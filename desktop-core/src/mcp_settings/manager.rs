@@ -3,6 +3,7 @@ use crate::contract::tool_integrations::ToolsReport;
 use agent_relay_node::relay::protocol::RpcError;
 
 pub(super) const TOOLS: &[(&str, &str)] = &[
+    (antigravity::ID, "Antigravity"),
     ("codex", "Codex"),
     ("claude", "Claude Code"),
     ("conductor", "Conductor"),
@@ -99,12 +100,16 @@ impl Installer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let saved = self.replaced_selection()?;
+        let previously = |id: &String| saved.as_ref().is_some_and(|previous| previous.contains(id));
         if ids.iter().any(|id| {
             !Self::supported_provider(id) && external::host_providers(id).is_empty()
                 // A reopened chooser may retain an existing external sidebar
                 // choice, but cannot request a new unsupported installation.
-                && !(external::setup(id, &self.home).is_some()
-                    && saved.as_ref().is_some_and(|previous| previous.contains(id)))
+                && !(external::setup(id, &self.home).is_some() && previously(id))
+                // Antigravity has no MCP to install: a chooser keeps it once
+                // it was added or its hooks are on (both apps retain it).
+                && !(id == antigravity::ID
+                    && (previously(id) || self.antigravity_delivery_on()))
         }) {
             return Err(RpcError::invalid_params(
                 "Agent Relay has not added automatic MCP setup for this provider yet.",
@@ -161,6 +166,25 @@ impl Installer {
         Ok(selected)
     }
 
+    /// The hooks a provider's choice carries: Cursor's are requested when it
+    /// is chosen; adding Antigravity turns its hooks on and deselecting
+    /// takes them out.
+    fn sync_hooks(&self, id: &str, action: &str) {
+        let chosen = !matches!(action, "disable" | "uninstall");
+        if id == "cursor" && chosen {
+            self.request_cursor_hooks();
+        }
+        if id != antigravity::ID || !antigravity::SUPPORTED {
+            return;
+        }
+        if let Err(error) = self.set_antigravity_delivery(action == "enable") {
+            self.failures
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(id.into(), error);
+        }
+    }
+
     /// Enable records sidebar visibility without claiming local installation.
     /// Supported providers reconcile through the existing refresh lifecycle;
     /// unsupported providers can disable visibility without touching their files.
@@ -205,9 +229,7 @@ impl Installer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(id);
-        if id == "cursor" && !matches!(action, "disable" | "uninstall") {
-            self.request_cursor_hooks();
-        }
+        self.sync_hooks(id, action);
         if action == "uninstall" {
             if id == "codex" {
                 self.request_runtime_cleanup();

@@ -193,6 +193,9 @@ impl App {
                 "cursor" if settings.cursor_direct_delivery.is_some() => {
                     Some(self.cursor_delivery_row())
                 }
+                "antigravity" if settings.antigravity_direct_delivery.is_some() => {
+                    Some(self.antigravity_delivery_row())
+                }
                 "codex" if settings.codex_stop_hook.is_some() => Some(self.codex_hook_row()),
                 _ => None,
             };
@@ -211,6 +214,21 @@ impl App {
                     &settings_row(
                         "Cursor messages",
                         detail,
+                        "dialog-information-symbolic",
+                        None,
+                        &[],
+                    )
+                    .0,
+                );
+                column.append(&section);
+            } else if id == "antigravity" {
+                // No hooks setting yet: Antigravity has not run here, or the
+                // core has no hooks on this platform (Linux on arm64).
+                let (section, group) = settings_section("Messages", None);
+                group.append(
+                    &settings_row(
+                        crate::models::ANTIGRAVITY_HOOKS_TITLE,
+                        crate::models::ANTIGRAVITY_HOOKS_UNAVAILABLE,
                         "dialog-information-symbolic",
                         None,
                         &[],

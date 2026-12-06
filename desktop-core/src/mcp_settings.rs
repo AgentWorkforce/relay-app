@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod antigravity;
 mod claude_hook;
 mod codex;
 mod copilot;
