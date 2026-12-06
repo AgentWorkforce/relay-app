@@ -40,7 +40,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     # On the Xcode 27 image a passing run of this job took 53 minutes (the
     # build alone about 13, against 4 to 6 on the macOS 26 image).
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -175,6 +175,21 @@ jobs:
             -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -resultBundlePath "$RUNNER_TEMP/MobileUnit.xcresult" \
+            -parallel-testing-enabled NO \
+            -skipPackagePluginValidation \
+            -only-testing:AgentRelayUnitTests \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Build and test the staging app
+        env:
+          SIMULATOR_UDID: ${{ steps.simulator.outputs.udid }}
+        run: |
+          xcodebuild test \
+            -project ipad/native/AgentRelayiPad.xcodeproj \
+            -scheme AgentRelayiPadStaging \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -resultBundlePath "$RUNNER_TEMP/MobileStagingUnit.xcresult" \
             -parallel-testing-enabled NO \
             -skipPackagePluginValidation \
             -only-testing:AgentRelayUnitTests \
@@ -317,8 +332,7 @@ jobs:
           fi
           sidebar_tests "$RUNNER_TEMP/MobileSidebar-attempt2.log"
 
-      # MobileHandoff and MobileSidebar are the UI test bundles and MobileUnit
-      # the unit test bundle; each is absent when its step did not get to run.
+      # Each result bundle is absent when its test step did not get to run.
       - name: Export viewable interaction screenshots
         if: always()
         run: |
@@ -330,7 +344,7 @@ jobs:
               --output-path "$RUNNER_TEMP/$1-attachments" || return 1
           }
           failed=0
-          for bundle in MobileHandoff MobileSidebar MobileUnit; do
+          for bundle in MobileHandoff MobileSidebar MobileUnit MobileStagingUnit; do
             if [ -d "$RUNNER_TEMP/$bundle.xcresult" ]; then
               export_attachments "$bundle" || failed=1
             fi
@@ -354,7 +368,7 @@ jobs:
             fi
           }
           failed=0
-          for bundle in MobileHandoff MobileSidebar MobileUnit; do
+          for bundle in MobileHandoff MobileSidebar MobileUnit MobileStagingUnit; do
             if [ -d "$RUNNER_TEMP/$bundle.xcresult" ]; then
               export_diagnostics "$bundle" || failed=1
             fi
@@ -380,5 +394,9 @@ jobs:
             ${{ runner.temp }}/MobileUnit-attachments
             ${{ runner.temp }}/MobileUnit-diagnostics
             ${{ runner.temp }}/MobileUnit-console.json
+            ${{ runner.temp }}/MobileStagingUnit.xcresult
+            ${{ runner.temp }}/MobileStagingUnit-attachments
+            ${{ runner.temp }}/MobileStagingUnit-diagnostics
+            ${{ runner.temp }}/MobileStagingUnit-console.json
           if-no-files-found: ignore
           retention-days: 7
