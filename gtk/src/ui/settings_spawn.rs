@@ -10,12 +10,13 @@ use crate::models::{
     spawn_claim_can_retry, spawn_claim_line, spawn_full_access, spawn_full_access_change,
     spawn_full_access_detail, spawn_full_access_harnesses, spawn_full_access_title,
     spawn_max_agents_input, spawn_node_name_input, spawn_node_name_note,
-    spawn_node_name_placeholder, spawn_status_is_healthy, spawn_status_line, SPAWN_ACCEPT_DETAIL,
-    SPAWN_ACCEPT_TITLE, SPAWN_CLAIM_RETRY, SPAWN_DESCRIPTION, SPAWN_MAX_AGENTS_DEFAULT,
-    SPAWN_MAX_AGENTS_DETAIL, SPAWN_MAX_AGENTS_TITLE, SPAWN_NATIVE_INPUT_DETAIL,
-    SPAWN_NATIVE_INPUT_TITLE, SPAWN_NO_LIMIT, SPAWN_REQUESTER_APPROVALS_DETAIL,
-    SPAWN_NODE_NAME_DETAIL, SPAWN_NODE_NAME_INVALID, SPAWN_NODE_NAME_SAVE, SPAWN_NODE_NAME_TITLE,
-    SPAWN_REQUESTER_APPROVALS_TITLE, SPAWN_TEAMMATES_DETAIL, SPAWN_TEAMMATES_TITLE, SPAWN_TITLE,
+    spawn_node_name_placeholder, spawn_node_name_unavailable, spawn_status_is_healthy,
+    spawn_status_line, SPAWN_ACCEPT_DETAIL, SPAWN_ACCEPT_TITLE, SPAWN_CLAIM_RETRY,
+    SPAWN_DESCRIPTION, SPAWN_MAX_AGENTS_DEFAULT, SPAWN_MAX_AGENTS_DETAIL, SPAWN_MAX_AGENTS_TITLE,
+    SPAWN_NATIVE_INPUT_DETAIL, SPAWN_NATIVE_INPUT_TITLE, SPAWN_NODE_NAME_DETAIL,
+    SPAWN_NODE_NAME_INVALID, SPAWN_NODE_NAME_SAVE, SPAWN_NODE_NAME_TITLE, SPAWN_NO_LIMIT,
+    SPAWN_REQUESTER_APPROVALS_DETAIL, SPAWN_REQUESTER_APPROVALS_TITLE, SPAWN_TEAMMATES_DETAIL,
+    SPAWN_TEAMMATES_TITLE, SPAWN_TITLE,
 };
 use agent_relay_node::relay::contract::agents::{SettingsChange, SettingsValues};
 use agent_relay_node::relay::contract::{method, NoParams};
@@ -333,6 +334,8 @@ impl App {
             }
         });
         let (name_note, name_locked) = self.organization("spawn_node_name");
+        let unavailable = spawn_node_name_unavailable(settings);
+        let name_locked = name_locked || unavailable.is_some();
         entry.set_sensitive(!edit.saving && !name_locked);
         widgets::name(&entry, SPAWN_NODE_NAME_TITLE);
         let weak = self.downgrade();
@@ -379,7 +382,9 @@ impl App {
         controls.append(&entry);
         controls.append(&save);
         let mut extra: Vec<gtk::Widget> = Vec::new();
-        if let Some(message) = edit.error.or_else(|| spawn_node_name_note(spawn)) {
+        if let Some(message) = unavailable {
+            extra.push(notice(message, Tone::Neutral));
+        } else if let Some(message) = edit.error.or_else(|| spawn_node_name_note(spawn)) {
             extra.push(notice(&message, Tone::Warn));
         }
         extra.extend(name_note.map(organization_note_widget));

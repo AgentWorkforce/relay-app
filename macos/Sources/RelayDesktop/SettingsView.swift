@@ -196,6 +196,7 @@ private struct SpawnSettingsSection: View {
                         value: model.settings?.spawnNodeName ?? "",
                         placeholder: SpawnCopy.nodeNamePlaceholder(model.spawn),
                         note: SpawnCopy.nodeNameNote(model.spawn),
+                        unavailable: SpawnCopy.nodeNameUnavailable(model.settings),
                         organization: OrganizationPolicyCopy.note(policy, "spawn_node_name"),
                         locked: OrganizationPolicyCopy.isLocked(policy, "spawn_node_name"),
                         set: { name in await model.setSetting(SettingsChange(spawnNodeName: name)) }
@@ -304,6 +305,7 @@ private struct SpawnNodeNameRow: View {
     let value: String
     let placeholder: String
     let note: String?
+    var unavailable: String? = nil
     var organization: String? = nil
     var locked = false
     let set: (String) async -> String?
@@ -312,7 +314,7 @@ private struct SpawnNodeNameRow: View {
     @State private var saving = false
 
     private func commit() {
-        guard !saving else { return }
+        guard !saving, unavailable == nil else { return }
         guard let name = SpawnCopy.nodeNameInput(draft) else {
             error = SpawnCopy.nodeNameInvalid
             return
@@ -341,7 +343,12 @@ private struct SpawnNodeNameRow: View {
                     .zoomFont(.footnote)
                     .foregroundStyle(CloudTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                if let message = error ?? note {
+                if let unavailable {
+                    Text(unavailable)
+                        .zoomFont(.footnote)
+                        .foregroundStyle(CloudTheme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else if let message = error ?? note {
                     Label(message, systemImage: "exclamationmark.circle.fill")
                         .zoomFont(.footnote)
                         .foregroundStyle(CloudTheme.warning)
@@ -360,12 +367,12 @@ private struct SpawnNodeNameRow: View {
                 .onSubmit { commit() }
                 .onAppear { draft = value }
                 .onChange(of: value) { _, next in draft = next }
-                .disabled(saving || locked)
+                .disabled(saving || locked || unavailable != nil)
                 .accessibilityLabel(SpawnCopy.nodeNameTitle)
             Button(SpawnCopy.nodeNameSave, action: commit)
                 .buttonStyle(AgentRelayPrimaryButtonStyle())
                 .controlSize(.small)
-                .disabled(saving || locked)
+                .disabled(saving || locked || unavailable != nil)
         }
         .zoomPadding(16)
         .accessibilityElement(children: .contain)
