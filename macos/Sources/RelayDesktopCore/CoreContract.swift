@@ -131,6 +131,9 @@ public enum CoreMethod {
     public static let coordinationAdvisoriesSet = "coordination_advisories.set"
     public static let coordinationAdvisoriesNotificationsSet = "coordination_advisories.notifications.set"
     public static let coordinationAdvisoriesNotificationsDisplay = "coordination_advisories.notifications.display"
+    public static let ownerInboxStatus = "owner_inbox.status"
+    public static let ownerInboxAnswer = "owner_inbox.answer"
+    public static let ownerInboxDecide = "owner_inbox.decide"
     public static let chatConversation = "chat.conversation"
     public static let chatSend = "chat.send"
     public static let chatClear = "chat.clear"
@@ -6652,6 +6655,340 @@ public struct OrganizationPolicyState: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.locked, forKey: .locked)
         try c.encode(self.managed, forKey: .managed)
         try c.encode(self.mismatched, forKey: .mismatched)
+    }
+}
+
+public struct OwnerInboxAnswerParams: Codable, Equatable, Hashable, Sendable {
+    /// 1 to 4000 characters.
+    public let answer: String
+    /// The question's `huq_…` id.
+    public let requestId: String
+
+    public init(answer: String, requestId: String) {
+        self.answer = answer
+        self.requestId = requestId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case answer
+        case requestId = "request_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.answer = try c.decode(String.self, forKey: .answer)
+        self.requestId = try c.decode(String.self, forKey: .requestId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.answer, forKey: .answer)
+        try c.encode(self.requestId, forKey: .requestId)
+    }
+}
+
+public struct OwnerInboxDecideParams: Codable, Equatable, Hashable, Sendable {
+    public let decision: OwnerInboxDecision
+    /// The approval request's `apq_…` id.
+    public let requestId: String
+
+    public init(decision: OwnerInboxDecision, requestId: String) {
+        self.decision = decision
+        self.requestId = requestId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case decision
+        case requestId = "request_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.decision = try c.decode(OwnerInboxDecision.self, forKey: .decision)
+        self.requestId = try c.decode(String.self, forKey: .requestId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.decision, forKey: .decision)
+        try c.encode(self.requestId, forKey: .requestId)
+    }
+}
+
+/// An approval request decided from this app.
+public struct OwnerInboxDecided: Codable, Equatable, Hashable, Sendable {
+    /// The approval the agent now holds, when approved.
+    public let approvalId: String?
+    public let state: OwnerInboxState
+    /// `approved` or `denied`, as the site reported it.
+    public let status: String
+
+    public init(approvalId: String? = nil, state: OwnerInboxState, status: String) {
+        self.approvalId = approvalId
+        self.state = state
+        self.status = status
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case approvalId = "approval_id"
+        case state
+        case status
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.approvalId = try c.decodeIfPresent(String.self, forKey: .approvalId)
+        self.state = try c.decode(OwnerInboxState.self, forKey: .state)
+        self.status = try c.decode(String.self, forKey: .status)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.approvalId, forKey: .approvalId)
+        try c.encode(self.state, forKey: .state)
+        try c.encode(self.status, forKey: .status)
+    }
+}
+
+public enum OwnerInboxDecision: String, Codable, CaseIterable, Hashable, Sendable {
+    case approve
+    case deny
+}
+
+/// One pending item.
+public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
+    /// An approval request's exact actions, as the site sent them.
+    public let actions: [JSONValue]
+    /// A system notification was requested for this item.
+    public let alerted: Bool
+    /// RFC 3339, as the site sent it.
+    public let createdAt: String
+    /// When an approval request expires (RFC 3339).
+    public let expiresAt: String?
+    public let kind: OwnerInboxKind
+    /// An approval request's note from the agent.
+    public let note: String?
+    /// A question's text.
+    public let question: String?
+    /// `huq_…` for a question, `apq_…` for an approval request.
+    public let requestId: String
+    public let requesterAgentId: String?
+    /// The agent that asked, as Agent Relay names it.
+    public let requesterName: String?
+    public let severity: OwnerInboxSeverity
+    /// Whether an approval is used up by one action.
+    public let singleUse: Bool?
+
+    public init(actions: [JSONValue] = [], alerted: Bool, createdAt: String, expiresAt: String? = nil, kind: OwnerInboxKind, note: String? = nil, question: String? = nil, requestId: String, requesterAgentId: String? = nil, requesterName: String? = nil, severity: OwnerInboxSeverity, singleUse: Bool? = nil) {
+        self.actions = actions
+        self.alerted = alerted
+        self.createdAt = createdAt
+        self.expiresAt = expiresAt
+        self.kind = kind
+        self.note = note
+        self.question = question
+        self.requestId = requestId
+        self.requesterAgentId = requesterAgentId
+        self.requesterName = requesterName
+        self.severity = severity
+        self.singleUse = singleUse
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case actions
+        case alerted
+        case createdAt = "created_at"
+        case expiresAt = "expires_at"
+        case kind
+        case note
+        case question
+        case requestId = "request_id"
+        case requesterAgentId = "requester_agent_id"
+        case requesterName = "requester_name"
+        case severity
+        case singleUse = "single_use"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.actions = try c.decodeIfPresent([JSONValue].self, forKey: .actions) ?? []
+        self.alerted = try c.decode(Bool.self, forKey: .alerted)
+        self.createdAt = try c.decode(String.self, forKey: .createdAt)
+        self.expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt)
+        self.kind = try c.decode(OwnerInboxKind.self, forKey: .kind)
+        self.note = try c.decodeIfPresent(String.self, forKey: .note)
+        self.question = try c.decodeIfPresent(String.self, forKey: .question)
+        self.requestId = try c.decode(String.self, forKey: .requestId)
+        self.requesterAgentId = try c.decodeIfPresent(String.self, forKey: .requesterAgentId)
+        self.requesterName = try c.decodeIfPresent(String.self, forKey: .requesterName)
+        self.severity = try c.decode(OwnerInboxSeverity.self, forKey: .severity)
+        self.singleUse = try c.decodeIfPresent(Bool.self, forKey: .singleUse)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.actions, forKey: .actions)
+        try c.encode(self.alerted, forKey: .alerted)
+        try c.encode(self.createdAt, forKey: .createdAt)
+        try c.encode(self.expiresAt, forKey: .expiresAt)
+        try c.encode(self.kind, forKey: .kind)
+        try c.encode(self.note, forKey: .note)
+        try c.encode(self.question, forKey: .question)
+        try c.encode(self.requestId, forKey: .requestId)
+        try c.encode(self.requesterAgentId, forKey: .requesterAgentId)
+        try c.encode(self.requesterName, forKey: .requesterName)
+        try c.encode(self.severity, forKey: .severity)
+        try c.encode(self.singleUse, forKey: .singleUse)
+    }
+}
+
+/// What an item asks for.
+public enum OwnerInboxKind: RawRepresentable, Codable, CaseIterable, Hashable, Sendable {
+    /// An agent's question, answered in words.
+    case question
+    /// An agent's request to run exact actions, approved or denied.
+    case approval
+    /// A value this build does not know, as the core sent it.
+    case unknown(String)
+
+    public static let allCases: [OwnerInboxKind] = [.question, .approval]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "question": self = .question
+        case "approval": self = .approval
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .question: return "question"
+        case .approval: return "approval"
+        case .unknown(let value): return value
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// How soon the owner is needed. Blocking and urgent items raise a system
+/// notification once; normal items only count.
+public enum OwnerInboxSeverity: RawRepresentable, Codable, CaseIterable, Hashable, Sendable {
+    case blocking
+    case urgent
+    case normal
+    /// A value this build does not know, as the core sent it.
+    case unknown(String)
+
+    public static let allCases: [OwnerInboxSeverity] = [.blocking, .urgent, .normal]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "blocking": self = .blocking
+        case "urgent": self = .urgent
+        case "normal": self = .normal
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .blocking: return "blocking"
+        case .urgent: return "urgent"
+        case .normal: return "normal"
+        case .unknown(let value): return value
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        self.init(rawValue: try decoder.singleValueContainer().decode(String.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
+/// The inbox of the person signed in, in the active workspace: pending
+/// items, most severe first, then oldest.
+public struct OwnerInboxState: Codable, Equatable, Hashable, Sendable {
+    /// How many items are pending (all severities).
+    public let count: Int
+    public let items: [OwnerInboxItem]
+    /// Whether blocking and urgent items get a system notification:
+    /// `ready` (they are requested), `no_app` (no app reported lately that
+    /// it can show one), `denied`, `unsupported`, `store_failed` (held until
+    /// the record of notified items can be saved) or `failed`. Never a
+    /// claim that the OS displayed a banner.
+    public let notificationStatus: String
+    /// Changes whenever `items`, `count` or `withdrawn` change.
+    public let revision: Int
+    /// Someone is signed in.
+    public let signedIn: Bool
+    /// `signed_out`, `loading`, `ready`, `offline` (the items shown may be
+    /// stale), `sign_in_again` or `unavailable` (the site has no inbox for
+    /// this sign-in).
+    public let status: String
+    /// The site holds more than these.
+    public let truncated: Bool
+    /// Request ids whose notification was requested and that are no longer
+    /// pending, newest last, kept a few minutes: an app may remove a
+    /// notification it still shows for them.
+    public let withdrawn: [String]
+
+    public init(count: Int, items: [OwnerInboxItem], notificationStatus: String, revision: Int, signedIn: Bool, status: String, truncated: Bool, withdrawn: [String]) {
+        self.count = count
+        self.items = items
+        self.notificationStatus = notificationStatus
+        self.revision = revision
+        self.signedIn = signedIn
+        self.status = status
+        self.truncated = truncated
+        self.withdrawn = withdrawn
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case count
+        case items
+        case notificationStatus = "notification_status"
+        case revision
+        case signedIn = "signed_in"
+        case status
+        case truncated
+        case withdrawn
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.count = try c.decode(Int.self, forKey: .count)
+        self.items = try c.decode([OwnerInboxItem].self, forKey: .items)
+        self.notificationStatus = try c.decode(String.self, forKey: .notificationStatus)
+        self.revision = try c.decode(Int.self, forKey: .revision)
+        self.signedIn = try c.decode(Bool.self, forKey: .signedIn)
+        self.status = try c.decode(String.self, forKey: .status)
+        self.truncated = try c.decode(Bool.self, forKey: .truncated)
+        self.withdrawn = try c.decode([String].self, forKey: .withdrawn)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.count, forKey: .count)
+        try c.encode(self.items, forKey: .items)
+        try c.encode(self.notificationStatus, forKey: .notificationStatus)
+        try c.encode(self.revision, forKey: .revision)
+        try c.encode(self.signedIn, forKey: .signedIn)
+        try c.encode(self.status, forKey: .status)
+        try c.encode(self.truncated, forKey: .truncated)
+        try c.encode(self.withdrawn, forKey: .withdrawn)
     }
 }
 
@@ -14853,6 +15190,24 @@ extension CoreClient {
     @discardableResult
     public func coordinationAdvisoriesNotificationsDisplay(_ params: CoordinationNotificationsDisplayParams) async throws -> CoordinationAdvisoriesState {
         try await call(CoreMethod.coordinationAdvisoriesNotificationsDisplay, params)
+    }
+
+    /// `owner_inbox.status`; only a core built with an account answers it.
+    @discardableResult
+    public func ownerInboxStatus() async throws -> OwnerInboxState {
+        try await call(CoreMethod.ownerInboxStatus, NoParams())
+    }
+
+    /// `owner_inbox.answer`; only a core built with an account answers it.
+    @discardableResult
+    public func ownerInboxAnswer(_ params: OwnerInboxAnswerParams) async throws -> OwnerInboxState {
+        try await call(CoreMethod.ownerInboxAnswer, params)
+    }
+
+    /// `owner_inbox.decide`; only a core built with an account answers it.
+    @discardableResult
+    public func ownerInboxDecide(_ params: OwnerInboxDecideParams) async throws -> OwnerInboxDecided {
+        try await call(CoreMethod.ownerInboxDecide, params)
     }
 
     /// `chat.conversation`; only a core built with an account answers it.

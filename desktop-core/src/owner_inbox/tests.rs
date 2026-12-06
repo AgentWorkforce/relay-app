@@ -1,0 +1,1340 @@
+//! The owner inbox against a fake site that answers as hosted Cloud or as
+//! self-hosted Control do, and a fake notification delivery.
+
+use super::*;
+use crate::contract::owner_inbox::{OwnerInboxDecision, OwnerInboxKind};
+use agent_relay_node::relay::cloud_session::{AgentOwner, CloudAccount};
+use agent_relay_node::relay::protocol::ErrorKind;
+use futures_util::future::BoxFuture;
+
+const SITE: &str = "https://agentrelay.com";
+const WS_A: &str = "ws-alpha";
+const WS_B: &str = "ws-beta";
+const ALICE: &str = "user-alice";
+const BOB: &str = "user-bob";
+const SECRET_QUESTION: &str = "Should I rotate the prod key 7f3a?";
+const SECRET_NOTE: &str = "note: wire 40k to vendor";
+const SECRET_ACTION: &str = "deploy --prod payments";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Flavor {
+    Cloud,
+    Control,
+}
+
+/// One pending or settled item the site holds.
+struct Held {
+    workspace: String,
+    owner: String,
+    row: Value,
+}
+
+struct FakeSite {
+    flavor: Flavor,
+    account: Mutex<Option<CloudAccount>>,
+    /// Cloud's workspace memberships: (workspace, user).
+    members: Mutex<HashSet<(String, String)>>,
+    held: Mutex<Vec<Held>>,
+    calls: Mutex<Vec<(String, String, Option<Value>)>>,
+    fail_next: Mutex<VecDeque<CloudError>>,
+    /// Signs in as this once a request has been received, before it answers.
+    switch_during_request: Mutex<Option<Option<CloudAccount>>>,
+    truncated: Mutex<bool>,
+}
+
+fn account(workspace: &str, user: &str) -> CloudAccount {
+    CloudAccount {
+        site_url: SITE.into(),
+        workspace_id: workspace.into(),
+        user_id: Some(user.into()),
+    }
+}
+
+impl FakeSite {
+    fn new(flavor: Flavor) -> Arc<Self> {
+        let members = [(WS_A, ALICE), (WS_A, BOB), (WS_B, ALICE)]
+            .into_iter()
+            .map(|(w, u)| (w.to_string(), u.to_string()))
+            .collect();
+        Arc::new(FakeSite {
+            flavor,
+            account: Mutex::new(Some(account(WS_A, ALICE))),
+            members: Mutex::new(members),
+            held: Mutex::new(Vec::new()),
+            calls: Mutex::new(Vec::new()),
+            fail_next: Mutex::new(VecDeque::new()),
+            switch_during_request: Mutex::new(None),
+            truncated: Mutex::new(false),
+        })
+    }
+
+    fn sign_in(&self, next: Option<CloudAccount>) {
+        *self.account.lock().unwrap() = next;
+    }
+
+    fn hold(&self, workspace: &str, owner: &str, row: Value) {
+        self.held.lock().unwrap().push(Held {
+            workspace: workspace.into(),
+            owner: owner.into(),
+            row,
+        });
+    }
+
+    /// Settles an item as if answered from another device.
+    fn settle_elsewhere(&self, id: &str) {
+        self.held
+            .lock()
+            .unwrap()
+            .retain(|held| held.row["request_id"] != id);
+    }
+
+    fn fail(&self, error: CloudError) {
+        self.fail_next.lock().unwrap().push_back(error);
+    }
+
+    fn posts(&self) -> Vec<(String, Option<Value>)> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, _, _)| m == "POST")
+            .map(|(_, p, b)| (p.clone(), b.clone()))
+            .collect()
+    }
+
+    fn list_paths(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(m, _, _)| m == "GET")
+            .map(|(_, p, _)| p.clone())
+            .collect()
+    }
+
+    /// The question as Cloud serializes it.
+    fn question(&self, id: &str, severity: &str, created_at: &str, requester: &str) -> Value {
+        match self.flavor {
+            Flavor::Cloud => json!({
+                "kind": "question",
+                "request_id": id,
+                "status": "pending",
+                "severity": severity,
+                "requester": { "agent_id": format!("agt_{requester}"), "name": requester },
+                "question": SECRET_QUESTION,
+                "created_at": created_at,
+            }),
+            // Control: same fields, its own order, and nulls spelled out.
+            Flavor::Control => json!({
+                "request_id": id,
+                "kind": "question",
+                "created_at": created_at,
+                "severity": severity,
+                "status": "pending",
+                "question": SECRET_QUESTION,
+                "requester": { "name": requester, "agent_id": format!("agt_{requester}") },
+                "expires_at": null,
+            }),
+        }
+    }
+
+    fn approval(&self, id: &str, severity: &str, created_at: &str, requester: &str) -> Value {
+        let action = json!({ "kind": "command", "command": SECRET_ACTION });
+        match self.flavor {
+            Flavor::Cloud => json!({
+                "kind": "approval",
+                "request_id": id,
+                "status": "pending",
+                "severity": severity,
+                "requester": { "agent_id": format!("agt_{requester}"), "name": requester },
+                "actions": [action],
+                "note": SECRET_NOTE,
+                "single_use": true,
+                "created_at": created_at,
+                "expires_at": "2099-01-01T00:00:00Z",
+            }),
+            Flavor::Control => json!({
+                "request_id": id,
+                "kind": "approval",
+                "created_at": created_at,
+                "expires_at": "2099-01-01T00:00:00Z",
+                "severity": severity,
+                "status": "pending",
+                "single_use": true,
+                "note": SECRET_NOTE,
+                "actions": [action],
+                "requester": { "name": requester, "agent_id": format!("agt_{requester}") },
+            }),
+        }
+    }
+
+    /// Who the bearer is, and whether it may use `workspace`'s routes.
+    fn authorize(
+        &self,
+        caller: &Option<CloudAccount>,
+        workspace: &str,
+    ) -> Result<String, CloudError> {
+        let Some(caller) = caller else {
+            return Err(CloudError::SignedOut);
+        };
+        let user = caller.user_id.clone().unwrap_or_default();
+        let allowed = match self.flavor {
+            // Cloud: any workspace the person is a member of.
+            Flavor::Cloud => self
+                .members
+                .lock()
+                .unwrap()
+                .contains(&(workspace.to_string(), user.clone())),
+            // Control: only the token's own workspace.
+            Flavor::Control => caller.workspace_id == workspace,
+        };
+        if allowed {
+            Ok(user)
+        } else {
+            Err(CloudError::Status {
+                status: 403,
+                message: None,
+            })
+        }
+    }
+
+    fn route(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&Value>,
+        caller: &Option<CloudAccount>,
+    ) -> Result<Value, CloudError> {
+        let rest = path.strip_prefix("/workspaces/").ok_or(not_found())?;
+        let (workspace, rest) = rest.split_once('/').ok_or(not_found())?;
+        let user = self.authorize(caller, workspace)?;
+        let mut held = self.held.lock().unwrap();
+        if method == "GET" && rest == "delegates/inbox?limit=200" {
+            let items: Vec<Value> = held
+                .iter()
+                .filter(|h| h.workspace == workspace && h.owner == user)
+                .map(|h| h.row.clone())
+                .collect();
+            return Ok(json!({ "items": items, "truncated": *self.truncated.lock().unwrap() }));
+        }
+        let (kind, id) = if let Some(id) = rest.strip_prefix("delegates/inbox/questions/") {
+            ("question", id)
+        } else if let Some(id) = rest.strip_prefix("delegates/approval-requests/") {
+            ("approval", id)
+        } else {
+            return Err(not_found());
+        };
+        let found = held.iter_mut().find(|h| {
+            h.workspace == workspace
+                && h.owner == user
+                && h.row["request_id"] == id
+                && h.row["kind"] == kind
+        });
+        let Some(found) = found else {
+            return Err(not_found());
+        };
+        if found.row["status"] != "pending" {
+            return Err(CloudError::Status {
+                status: 409,
+                message: Some("already settled".into()),
+            });
+        }
+        let body = body.cloned().unwrap_or(Value::Null);
+        if kind == "question" {
+            found.row["status"] = json!("answered");
+            return Ok(json!({ "request_id": id, "status": "answered" }));
+        }
+        match body["decision"].as_str() {
+            Some("approve") => {
+                found.row["status"] = json!("approved");
+                Ok(
+                    json!({ "request_id": id, "status": "approved", "approval_id": "apr_granted01" }),
+                )
+            }
+            Some("deny") => {
+                found.row["status"] = json!("denied");
+                Ok(json!({ "request_id": id, "status": "denied", "approval_id": null }))
+            }
+            _ => Err(CloudError::Status {
+                status: 400,
+                message: None,
+            }),
+        }
+    }
+}
+
+fn not_found() -> CloudError {
+    CloudError::Status {
+        status: 404,
+        message: None,
+    }
+}
+
+impl CloudAccess for FakeSite {
+    fn account(&self) -> Option<CloudAccount> {
+        self.account.lock().unwrap().clone()
+    }
+
+    fn agent_owner(&self) -> Option<AgentOwner> {
+        None
+    }
+
+    fn request(
+        &self,
+        method: &'static str,
+        path: String,
+        body: Option<Value>,
+    ) -> BoxFuture<'_, Result<Value, CloudError>> {
+        let caller = self.account();
+        self.calls
+            .lock()
+            .unwrap()
+            .push((method.into(), path.clone(), body.clone()));
+        if let Some(next) = self.switch_during_request.lock().unwrap().take() {
+            self.sign_in(next);
+        }
+        let result = match self.fail_next.lock().unwrap().pop_front() {
+            Some(error) => Err(error),
+            None => self.route(method, &path, body.as_ref(), &caller),
+        };
+        Box::pin(async move { result })
+    }
+}
+
+#[derive(Default)]
+struct FakeDelivery {
+    sent: Mutex<Vec<(String, String)>>,
+    failing: std::sync::atomic::AtomicBool,
+    unsupported: bool,
+}
+
+impl FakeDelivery {
+    fn sent(&self) -> Vec<(String, String)> {
+        self.sent.lock().unwrap().clone()
+    }
+
+    fn set_failing(&self, failing: bool) {
+        self.failing
+            .store(failing, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+impl Delivery for FakeDelivery {
+    fn notifications_available(&self) -> bool {
+        !self.unsupported
+    }
+
+    fn notify(&self, title: &str, body: &str) -> Result<(), alerts::NotRequested> {
+        if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(alerts::NotRequested);
+        }
+        self.sent.lock().unwrap().push((title.into(), body.into()));
+        Ok(())
+    }
+}
+
+struct Rig {
+    dir: tempfile::TempDir,
+    site: Arc<FakeSite>,
+    inbox: Arc<Inbox>,
+    delivery: FakeDelivery,
+    now: Instant,
+}
+
+impl Rig {
+    fn new(flavor: Flavor) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let site = FakeSite::new(flavor);
+        let inbox = Self::inbox_on(dir.path(), &site);
+        let now = Instant::now();
+        inbox.report_display_at(NotificationPermission::Allowed, now);
+        Rig {
+            dir,
+            site,
+            inbox,
+            delivery: FakeDelivery::default(),
+            now,
+        }
+    }
+
+    fn inbox_on(dir: &Path, site: &Arc<FakeSite>) -> Arc<Inbox> {
+        let weak: Weak<FakeSite> = Arc::downgrade(site);
+        Inbox::new(dir, weak)
+    }
+
+    /// Restarts the core: a new inbox on the same data folder.
+    fn restart(&mut self) {
+        self.inbox = Self::inbox_on(self.dir.path(), &self.site);
+        self.inbox
+            .report_display_at(NotificationPermission::Allowed, self.now);
+    }
+
+    /// Lists now, as when an app asks, a little later than the last.
+    async fn tick(&mut self) -> Duration {
+        self.now += MIN_INTERVAL + Duration::from_millis(1);
+        self.inbox
+            .report_display_at(NotificationPermission::Allowed, self.now);
+        self.inbox.tick(&self.delivery, self.now, true).await
+    }
+
+    fn state(&self) -> OwnerInboxState {
+        self.inbox.status_at(self.now)
+    }
+
+    fn ids(&self) -> Vec<String> {
+        self.state()
+            .items
+            .into_iter()
+            .map(|item| item.request_id)
+            .collect()
+    }
+
+    fn journal_text(&self) -> String {
+        std::fs::read_to_string(self.dir.path().join(journal::FILE)).unwrap_or_default()
+    }
+}
+
+const Q1: &str = "huq_alicequestion1";
+const Q2: &str = "huq_alicequestion2";
+const P1: &str = "apq_aliceapproval1";
+const BOBQ: &str = "huq_bobquestion0001";
+const WSB_Q: &str = "huq_alicebetaq0001";
+
+fn flavors() -> [Flavor; 2] {
+    [Flavor::Cloud, Flavor::Control]
+}
+
+// A1: owner and workspace isolation, and switching accounts.
+
+#[tokio::test]
+async fn a1_lists_only_the_signed_in_persons_items_in_the_active_workspace() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        s.hold(
+            WS_A,
+            BOB,
+            s.question(BOBQ, "blocking", "2026-12-01T00:00:00Z", "bobs-agent"),
+        );
+        s.hold(
+            WS_B,
+            ALICE,
+            s.question(WSB_Q, "blocking", "2026-12-01T00:00:00Z", "beta"),
+        );
+        rig.tick().await;
+        assert_eq!(rig.ids(), vec![Q1.to_string()]);
+        assert_eq!(rig.site.list_paths(), vec![client::list_path(WS_A)]);
+        assert_eq!(rig.delivery.sent().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a1_another_person_clears_everything_at_once_and_lists_theirs() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "urgent", "2026-12-01T00:00:00Z", "builder"),
+        );
+        s.hold(
+            WS_A,
+            BOB,
+            s.question(BOBQ, "normal", "2026-12-01T00:00:00Z", "bobs-agent"),
+        );
+        rig.tick().await;
+        let before = rig.state();
+        assert!(before.items[0].alerted);
+
+        rig.site.sign_in(Some(account(WS_A, BOB)));
+        // Before any listing: no item, no count, Alice's alert withdrawn.
+        let switched = rig.state();
+        assert!(switched.signed_in);
+        assert_eq!(switched.count, 0);
+        assert!(switched.items.is_empty());
+        assert_eq!(switched.status, "loading");
+        assert_eq!(switched.withdrawn, vec![Q1.to_string()]);
+        assert!(switched.revision > before.revision);
+
+        rig.tick().await;
+        assert_eq!(rig.ids(), vec![BOBQ.to_string()]);
+        // Bob's item is normal: counted, not notified.
+        assert_eq!(rig.delivery.sent().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a1_another_workspace_or_site_clears_everything() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        s.hold(
+            WS_B,
+            ALICE,
+            s.question(WSB_Q, "normal", "2026-12-01T00:00:00Z", "beta"),
+        );
+        rig.tick().await;
+        rig.site.sign_in(Some(account(WS_B, ALICE)));
+        assert_eq!(rig.state().count, 0);
+        rig.tick().await;
+        assert_eq!(rig.ids(), vec![WSB_Q.to_string()]);
+        assert_eq!(rig.site.list_paths().last(), Some(&client::list_path(WS_B)));
+
+        let mut other_site = account(WS_B, ALICE);
+        other_site.site_url = "https://relay.example.org".into();
+        rig.site.sign_in(Some(other_site));
+        assert_eq!(rig.state().count, 0);
+    }
+}
+
+#[tokio::test]
+async fn a1_signing_out_clears_everything() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        rig.tick().await;
+        rig.site.sign_in(None);
+        let state = rig.state();
+        assert!(!state.signed_in);
+        assert_eq!((state.count, state.status.as_str()), (0, "signed_out"));
+        assert_eq!(state.withdrawn, vec![Q1.to_string()]);
+        let calls = rig.site.calls.lock().unwrap().len();
+        assert_eq!(rig.tick().await, POLL_EVERY);
+        assert_eq!(
+            rig.site.calls.lock().unwrap().len(),
+            calls,
+            "no listing signed out"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a1_a_listing_answered_after_a_switch_belongs_to_nobody() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        *rig.site.switch_during_request.lock().unwrap() = Some(Some(account(WS_A, BOB)));
+        rig.tick().await;
+        let state = rig.state();
+        assert_eq!(state.count, 0);
+        assert!(rig.delivery.sent().is_empty());
+        assert!(!rig.journal_text().contains(Q1));
+    }
+}
+
+#[tokio::test]
+async fn a1_an_action_on_another_accounts_item_is_refused_without_a_request() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "normal", "2026-12-01T00:00:00Z", "builder"),
+        );
+        s.hold(
+            WS_A,
+            ALICE,
+            s.approval(P1, "normal", "2026-12-01T00:00:00Z", "builder"),
+        );
+        rig.tick().await;
+        rig.site.sign_in(Some(account(WS_A, BOB)));
+        let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+        assert_eq!(error.data.kind, ErrorKind::NotFound);
+        let error = rig
+            .inbox
+            .decide(P1, OwnerInboxDecision::Approve)
+            .await
+            .unwrap_err();
+        assert_eq!(error.data.kind, ErrorKind::NotFound);
+        rig.site.sign_in(None);
+        let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+        assert_eq!(error.data.kind, ErrorKind::NotSignedIn);
+        assert!(rig.site.posts().is_empty());
+    }
+}
+
+// A2: one notification across retries and restarts, withdrawn when settled
+// elsewhere.
+
+#[tokio::test]
+async fn a2_one_notification_across_retries_failures_and_a_restart() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        for _ in 0..3 {
+            rig.tick().await;
+        }
+        rig.site.fail(CloudError::Status {
+            status: 503,
+            message: None,
+        });
+        rig.tick().await;
+        rig.now += BACKOFF;
+        rig.tick().await;
+        assert_eq!(rig.delivery.sent().len(), 1);
+
+        rig.restart();
+        rig.tick().await;
+        rig.tick().await;
+        assert_eq!(
+            rig.delivery.sent().len(),
+            1,
+            "a restart does not notify again"
+        );
+        assert!(rig.state().items[0].alerted);
+    }
+}
+
+#[tokio::test]
+async fn a2_an_item_settled_elsewhere_is_withdrawn_and_forgotten() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q2, "normal", "2026-12-01T00:00:01Z", "builder"),
+        );
+        rig.tick().await;
+        assert!(rig.journal_text().contains(Q1));
+        rig.site.settle_elsewhere(Q1);
+        rig.tick().await;
+        let state = rig.state();
+        assert_eq!(state.withdrawn, vec![Q1.to_string()]);
+        assert_eq!(rig.ids(), vec![Q2.to_string()]);
+        assert!(!rig.journal_text().contains(Q1));
+
+        // After a restart too, a settled item notified before is withdrawn.
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.approval(P1, "urgent", "2026-12-01T00:00:02Z", "builder"),
+        );
+        rig.tick().await;
+        assert!(rig.journal_text().contains(P1));
+        rig.restart();
+        rig.site.settle_elsewhere(P1);
+        rig.tick().await;
+        assert_eq!(rig.state().withdrawn, vec![P1.to_string()]);
+        assert!(!rig.journal_text().contains(P1));
+
+        // Withdrawn ids age out of the report.
+        rig.now += WITHDRAWN_FOR + Duration::from_secs(1);
+        assert!(rig.state().withdrawn.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn a2_a_truncated_listing_withdraws_nothing() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.tick().await;
+    rig.site.settle_elsewhere(Q1);
+    *rig.site.truncated.lock().unwrap() = true;
+    rig.tick().await;
+    let state = rig.state();
+    assert!(state.truncated && state.withdrawn.is_empty());
+    assert!(rig.journal_text().contains(Q1));
+}
+
+// A3: which severities notify, and the order.
+
+#[tokio::test]
+async fn a3_blocking_and_urgent_notify_once_normal_only_counts_most_severe_first() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question("huq_normalold0001", "normal", "2026-11-01T00:00:00Z", "a"),
+        );
+        s.hold(
+            WS_A,
+            ALICE,
+            s.approval("apq_urgentnew0001", "urgent", "2026-12-02T00:00:00Z", "b"),
+        );
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question("huq_blockingnew01", "blocking", "2026-12-03T00:00:00Z", "c"),
+        );
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question("huq_urgentold0001", "urgent", "2026-12-01T00:00:00Z", "d"),
+        );
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question("huq_oddseverity01", "critical", "2026-10-01T00:00:00Z", "e"),
+        );
+        rig.tick().await;
+        let state = rig.state();
+        let order: Vec<&str> = state.items.iter().map(|i| i.request_id.as_str()).collect();
+        assert_eq!(
+            order,
+            [
+                "huq_blockingnew01",
+                "huq_urgentold0001",
+                "apq_urgentnew0001",
+                "huq_oddseverity01",
+                "huq_normalold0001",
+            ]
+        );
+        assert_eq!(state.count, 5);
+        let alerted: Vec<bool> = state.items.iter().map(|i| i.alerted).collect();
+        assert_eq!(alerted, [true, true, true, false, false]);
+        assert_eq!(
+            rig.delivery.sent(),
+            vec![(TITLE.to_string(), "3 requests from your agents".to_string())]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a3_normal_items_alone_raise_no_notification() {
+    let mut rig = Rig::new(Flavor::Control);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "normal", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.tick().await;
+    assert_eq!(rig.state().count, 1);
+    assert!(rig.delivery.sent().is_empty());
+    assert!(!rig.journal_text().contains(Q1));
+}
+
+// A5: actions carry the listed workspace and the item's own id.
+
+#[tokio::test]
+async fn a5_answer_goes_to_the_question_in_its_workspace_and_settles_it() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        rig.tick().await;
+        let state = rig.inbox.answer(Q1, "Yes, rotate it").await.unwrap();
+        assert_eq!(
+            rig.site.posts(),
+            vec![(
+                format!("/workspaces/{WS_A}/delegates/inbox/questions/{Q1}"),
+                Some(json!({ "answer": "Yes, rotate it" }))
+            )]
+        );
+        assert_eq!(state.count, 0);
+        assert_eq!(state.withdrawn, vec![Q1.to_string()]);
+        // Not listed any more: refused here, no second request.
+        let error = rig.inbox.answer(Q1, "again").await.unwrap_err();
+        assert_eq!(error.data.kind, ErrorKind::NotFound);
+        assert_eq!(rig.site.posts().len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn a5_approve_and_deny_go_to_the_approval_request_and_report_the_approval() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.approval(P1, "urgent", "2026-12-01T00:00:00Z", "builder"),
+        );
+        s.hold(
+            WS_A,
+            ALICE,
+            s.approval("apq_aliceapproval2", "normal", "2026-12-01T00:00:01Z", "b"),
+        );
+        rig.tick().await;
+        let approved = rig
+            .inbox
+            .decide(P1, OwnerInboxDecision::Approve)
+            .await
+            .unwrap();
+        assert_eq!(approved.status, "approved");
+        assert_eq!(approved.approval_id.as_deref(), Some("apr_granted01"));
+        let denied = rig
+            .inbox
+            .decide("apq_aliceapproval2", OwnerInboxDecision::Deny)
+            .await
+            .unwrap();
+        assert_eq!(
+            (denied.status.as_str(), denied.approval_id),
+            ("denied", None)
+        );
+        assert_eq!(denied.state.count, 0);
+        assert_eq!(
+            rig.site.posts(),
+            vec![
+                (
+                    format!("/workspaces/{WS_A}/delegates/approval-requests/{P1}"),
+                    Some(json!({ "decision": "approve" }))
+                ),
+                (
+                    format!("/workspaces/{WS_A}/delegates/approval-requests/apq_aliceapproval2"),
+                    Some(json!({ "decision": "deny" }))
+                ),
+            ]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a5_an_item_already_settled_on_the_site_leaves_the_inbox() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.approval(P1, "normal", "2026-12-01T00:00:00Z", "builder"),
+        );
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "normal", "2026-12-01T00:00:00Z", "builder"),
+        );
+        rig.tick().await;
+        // Decided and answered on another device since the listing.
+        for held in rig.site.held.lock().unwrap().iter_mut() {
+            held.row["status"] = json!("settled");
+        }
+        let error = rig
+            .inbox
+            .decide(P1, OwnerInboxDecision::Deny)
+            .await
+            .unwrap_err();
+        assert_eq!(error.data.kind, ErrorKind::Conflict);
+        rig.site.settle_elsewhere(Q1);
+        let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+        assert_eq!(error.data.kind, ErrorKind::NotFound);
+        assert_eq!(rig.state().count, 0);
+    }
+}
+
+#[tokio::test]
+async fn a5_a_failed_action_keeps_the_item() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "normal", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.tick().await;
+    rig.site.fail(CloudError::Status {
+        status: 503,
+        message: None,
+    });
+    let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::CloudFailed);
+    rig.site.fail(CloudError::Status {
+        status: 429,
+        message: None,
+    });
+    let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::RateLimited);
+    assert_eq!(rig.ids(), vec![Q1.to_string()]);
+}
+
+#[tokio::test]
+async fn a5_a_refused_sign_in_asks_for_sign_in_and_is_not_used_again() {
+    for flavor in flavors() {
+        for refused in [
+            CloudError::Rejected,
+            CloudError::Status {
+                status: 401,
+                message: None,
+            },
+            CloudError::Status {
+                status: 403,
+                message: None,
+            },
+        ] {
+            let mut rig = Rig::new(flavor);
+            let s = &rig.site;
+            s.hold(
+                WS_A,
+                ALICE,
+                s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+            );
+            s.hold(
+                WS_A,
+                BOB,
+                s.question(BOBQ, "normal", "2026-12-01T00:00:00Z", "bobs-agent"),
+            );
+            rig.tick().await;
+            assert!(rig.state().items[0].alerted);
+            rig.site.fail(refused);
+            let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+            assert_eq!(error.data.kind, ErrorKind::Unauthorized);
+            let state = rig.state();
+            assert_eq!((state.status.as_str(), state.count), ("sign_in_again", 0));
+            assert_eq!(state.withdrawn, vec![Q1.to_string()]);
+            assert_eq!(rig.site.posts().len(), 1);
+
+            // Nothing more goes out with that sign-in: no retry of the
+            // answer, and no listing before the pause ends.
+            let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+            assert_eq!(error.data.kind, ErrorKind::NotFound);
+            let listings = rig.site.list_paths().len();
+            assert!(rig.tick().await > Duration::ZERO);
+            assert_eq!(rig.site.list_paths().len(), listings);
+            assert_eq!(rig.site.posts().len(), 1);
+
+            // Another person signing in starts afresh and never acts on
+            // Alice's item.
+            rig.site.sign_in(Some(account(WS_A, BOB)));
+            rig.tick().await;
+            assert_eq!(rig.ids(), vec![BOBQ.to_string()]);
+            let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+            assert_eq!(error.data.kind, ErrorKind::NotFound);
+            assert_eq!(rig.site.posts().len(), 1);
+        }
+    }
+}
+
+#[tokio::test]
+async fn a5_a_settled_item_leaves_the_notified_journal() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q2, "urgent", "2026-12-01T00:00:01Z", "builder"),
+        );
+        s.hold(
+            WS_A,
+            ALICE,
+            s.approval(P1, "blocking", "2026-12-01T00:00:02Z", "builder"),
+        );
+        rig.tick().await;
+        let journal = rig.journal_text();
+        assert!(journal.contains(Q1) && journal.contains(Q2) && journal.contains(P1));
+
+        // Answered here: 200.
+        rig.inbox.answer(Q1, "yes").await.unwrap();
+        assert!(!rig.journal_text().contains(Q1));
+        // Gone on the site: 404.
+        rig.site.fail(CloudError::Status {
+            status: 404,
+            message: None,
+        });
+        let error = rig.inbox.answer(Q2, "yes").await.unwrap_err();
+        assert_eq!(error.data.kind, ErrorKind::NotFound);
+        assert!(!rig.journal_text().contains(Q2));
+        // Already decided: 409.
+        rig.site.fail(CloudError::Status {
+            status: 409,
+            message: None,
+        });
+        let error = rig
+            .inbox
+            .decide(P1, OwnerInboxDecision::Approve)
+            .await
+            .unwrap_err();
+        assert_eq!(error.data.kind, ErrorKind::Conflict);
+        assert!(!rig.journal_text().contains(P1));
+
+        let state = rig.state();
+        assert_eq!(state.count, 0);
+        assert_eq!(
+            state.withdrawn,
+            vec![Q1.to_string(), Q2.to_string(), P1.to_string()]
+        );
+        // Nothing comes back as already notified after a restart.
+        rig.restart();
+        let journal = rig.journal_text();
+        assert!(!journal.contains(Q1) && !journal.contains(Q2) && !journal.contains(P1));
+    }
+}
+
+#[tokio::test]
+async fn a5_malformed_ids_and_answers_are_refused_before_any_request() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "normal", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.tick().await;
+    for (id, answer) in [
+        ("huq_../../x", "yes"),
+        (P1, "yes"),
+        (Q1, "   "),
+        (Q1, &"x".repeat(client::MAX_ANSWER + 1)),
+    ] {
+        let error = rig.inbox.answer(id, answer).await.unwrap_err();
+        assert_eq!(error.data.kind, ErrorKind::InvalidParams, "{id}");
+    }
+    let error = rig
+        .inbox
+        .decide(Q1, OwnerInboxDecision::Approve)
+        .await
+        .unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::InvalidParams);
+    assert!(rig.site.posts().is_empty());
+}
+
+// A6: a notification that could not be requested keeps the item and is
+// tried again.
+
+#[tokio::test]
+async fn a6_a_failed_notification_keeps_the_item_and_retries() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        rig.delivery.set_failing(true);
+        rig.tick().await;
+        let state = rig.state();
+        assert_eq!(state.notification_status, "failed");
+        assert_eq!((state.count, state.items[0].alerted), (1, false));
+        assert!(!rig.journal_text().contains(Q1));
+
+        rig.delivery.set_failing(false);
+        rig.tick().await;
+        rig.tick().await;
+        assert_eq!(rig.delivery.sent().len(), 1);
+        assert_eq!(rig.state().notification_status, "ready");
+    }
+}
+
+#[tokio::test]
+async fn a6_an_unsaveable_journal_holds_the_notification_and_keeps_the_item() {
+    let dir = tempfile::tempdir().unwrap();
+    // The data folder is a file: the journal cannot be saved.
+    let blocked = dir.path().join("not-a-folder");
+    std::fs::write(&blocked, b"").unwrap();
+    let site = FakeSite::new(Flavor::Cloud);
+    site.hold(
+        WS_A,
+        ALICE,
+        site.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+    );
+    let inbox = Rig::inbox_on(&blocked, &site);
+    let now = Instant::now();
+    inbox.report_display_at(NotificationPermission::Allowed, now);
+    let delivery = FakeDelivery::default();
+    inbox.tick(&delivery, now, true).await;
+    let state = inbox.status_at(now);
+    assert_eq!(state.notification_status, "store_failed");
+    assert_eq!(state.count, 1);
+    assert!(delivery.sent().is_empty());
+}
+
+#[tokio::test]
+async fn a6_no_app_or_denied_holds_the_notification_until_an_app_can_show_it() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.now += MIN_INTERVAL;
+    rig.inbox
+        .report_display_at(NotificationPermission::Denied, rig.now);
+    rig.inbox.tick(&rig.delivery, rig.now, true).await;
+    assert_eq!(rig.state().notification_status, "denied");
+
+    rig.now += alerts::DISPLAY_REPORT_LIVE + MIN_INTERVAL;
+    rig.inbox.tick(&rig.delivery, rig.now, true).await;
+    assert_eq!(rig.state().notification_status, "no_app");
+    assert!(rig.delivery.sent().is_empty());
+
+    rig.tick().await;
+    assert_eq!(rig.delivery.sent().len(), 1);
+
+    let unsupported = FakeDelivery {
+        unsupported: true,
+        ..FakeDelivery::default()
+    };
+    rig.now += MIN_INTERVAL;
+    rig.inbox.tick(&unsupported, rig.now, true).await;
+    assert_eq!(rig.state().notification_status, "unsupported");
+}
+
+// Privacy: nothing an item says leaves the app's own view.
+
+#[tokio::test]
+async fn privacy_notifications_and_the_journal_carry_no_item_content() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        rig.tick().await;
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.approval(P1, "urgent", "2026-12-01T00:00:01Z", "deployer"),
+        );
+        rig.tick().await;
+        let sent = rig.delivery.sent();
+        assert_eq!(
+            sent,
+            vec![
+                (TITLE.to_string(), "builder".to_string()),
+                (TITLE.to_string(), "deployer".to_string()),
+            ]
+        );
+        // The journal holds ids only: no content and no agent names.
+        let journal = rig.journal_text();
+        for leaked in [
+            SECRET_QUESTION,
+            SECRET_NOTE,
+            SECRET_ACTION,
+            "builder",
+            "deployer",
+        ] {
+            assert!(!journal.contains(leaked), "journal holds {leaked}");
+        }
+        assert!(journal.contains(Q1) && journal.contains(P1));
+        // The app's own view does have the content.
+        let state = rig.state();
+        assert_eq!(state.items[0].question.as_deref(), Some(SECRET_QUESTION));
+        assert_eq!(state.items[1].note.as_deref(), Some(SECRET_NOTE));
+        assert_eq!(state.items[1].actions[0]["command"], SECRET_ACTION);
+    }
+}
+
+#[test]
+fn privacy_a_notification_names_at_most_one_agent_on_one_short_line() {
+    let site = FakeSite::new(Flavor::Cloud);
+    let long = format!("evil\nname {}", "x".repeat(200));
+    let row = site.question(Q1, "blocking", "2026-12-01T00:00:00Z", &long);
+    let item = client::listing(&json!({ "items": [row] }))
+        .unwrap()
+        .items
+        .remove(0);
+    let body = alerts::body(&[&item]);
+    assert!(!body.contains('\n'));
+    assert!(body.chars().count() <= 65);
+    let mut nameless = item.clone();
+    nameless.requester_name = None;
+    assert_eq!(alerts::body(&[&nameless]), "An agent");
+}
+
+// Pacing and refusals.
+
+#[tokio::test]
+async fn listing_backs_off_on_busy_and_offline_and_keeps_the_items() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "normal", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.tick().await;
+    for (error, expected) in [
+        (
+            CloudError::Status {
+                status: 429,
+                message: None,
+            },
+            BACKOFF,
+        ),
+        (
+            CloudError::Status {
+                status: 503,
+                message: None,
+            },
+            BACKOFF * 2,
+        ),
+        (CloudError::Unreachable, BACKOFF * 4),
+    ] {
+        rig.site.fail(error);
+        assert_eq!(rig.tick().await, expected);
+        let state = rig.state();
+        assert_eq!((state.status.as_str(), state.count), ("offline", 1));
+        // Not listed again before the backoff, even when asked.
+        let calls = rig.site.list_paths().len();
+        let wait = rig.tick().await;
+        assert!(wait > Duration::ZERO && wait <= expected);
+        assert_eq!(rig.site.list_paths().len(), calls);
+        rig.now += expected;
+    }
+    rig.tick().await;
+    assert_eq!(rig.state().status, "ready");
+}
+
+#[tokio::test]
+async fn listing_refused_sign_in_or_route_clears_the_items() {
+    for (error, status) in [
+        (CloudError::Rejected, "sign_in_again"),
+        (
+            CloudError::Status {
+                status: 403,
+                message: None,
+            },
+            "unavailable",
+        ),
+        (
+            CloudError::Status {
+                status: 404,
+                message: None,
+            },
+            "unavailable",
+        ),
+        (
+            CloudError::GateOnly {
+                relaygate_url: None,
+            },
+            "unavailable",
+        ),
+    ] {
+        let mut rig = Rig::new(Flavor::Control);
+        let s = &rig.site;
+        s.hold(
+            WS_A,
+            ALICE,
+            s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+        );
+        rig.tick().await;
+        rig.site.fail(error);
+        assert_eq!(rig.tick().await, ROUTE_OFF_BACKOFF);
+        let state = rig.state();
+        assert_eq!((state.status.as_str(), state.count), (status, 0));
+        assert_eq!(state.withdrawn, vec![Q1.to_string()]);
+    }
+}
+
+#[tokio::test]
+async fn polling_waits_between_listings_unless_asked() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    rig.tick().await;
+    let now = rig.now + Duration::from_secs(1);
+    assert_eq!(
+        rig.inbox.tick(&rig.delivery, now, true).await,
+        MIN_INTERVAL - Duration::from_secs(1)
+    );
+    let now = rig.now + Duration::from_secs(10);
+    assert_eq!(
+        rig.inbox.tick(&rig.delivery, now, false).await,
+        POLL_EVERY - Duration::from_secs(10)
+    );
+    assert_eq!(rig.site.list_paths().len(), 1);
+}
+
+// Reading the routes' answers.
+
+#[test]
+fn a_listing_skips_what_is_not_a_pending_item_of_a_known_kind() {
+    let site = FakeSite::new(Flavor::Control);
+    let mut answered = site.question(Q2, "urgent", "2026-12-01T00:00:00Z", "a");
+    answered["status"] = json!("answered");
+    let listing = client::listing(&json!({
+        "items": [
+            site.question(Q1, "urgent", "2026-12-01T00:00:00Z", "a"),
+            site.question(Q1, "urgent", "2026-12-01T00:00:00Z", "dup"),
+            answered,
+            { "kind": "poll", "request_id": "huq_unknownkind1", "status": "pending" },
+            site.question("huq_short", "urgent", "2026-12-01T00:00:00Z", "a"),
+            site.approval("huq_wrongprefix1", "urgent", "2026-12-01T00:00:00Z", "a"),
+        ],
+        "truncated": true,
+    }))
+    .unwrap();
+    let ids: Vec<&str> = listing
+        .items
+        .iter()
+        .map(|i| i.request_id.as_str())
+        .collect();
+    assert_eq!(ids, [Q1]);
+    assert!(listing.truncated);
+    assert_eq!(listing.items[0].kind, OwnerInboxKind::Question);
+    assert!(client::listing(&json!({ "error": "x" })).is_none());
+}
+
+#[tokio::test]
+async fn the_methods_answer_over_the_contract() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "normal", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.tick().await;
+    let status = call(Some(rig.inbox.clone()), "owner_inbox.status", json!({}))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(status["count"], 1);
+    let answered = call(
+        Some(rig.inbox.clone()),
+        "owner_inbox.answer",
+        json!({ "request_id": Q1, "answer": "ok" }),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(answered["count"], 0);
+    let missing = call(None, "owner_inbox.status", json!({})).await.unwrap();
+    assert_eq!(missing.unwrap_err().data.kind, ErrorKind::Refused);
+    assert!(call(None, "coordination_advisories.status", json!({}))
+        .await
+        .is_none());
+}
