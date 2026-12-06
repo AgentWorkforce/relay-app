@@ -347,20 +347,28 @@ mod tests {
         }
     }
 
-    /// The Mac's `testAntigravityHeaderIsTheCoresStatus`.
+    /// The Mac's `testAntigravityHeaderIsTheCoresStatus`: each row the
+    /// core sends for Antigravity is its header.
     #[test]
     fn antigravity_header_is_the_cores_status() {
-        let mut tool = provider();
-        tool.id = "antigravity".into();
-        tool.supported = false;
-        tool.selected = true;
-        tool.state = "configured".into();
-        tool.status_label = "Connected".into();
-        tool.detail = "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json.".into();
-        let shown = Presentation::new(&tool, Some("ready"));
-        assert_eq!(shown.status, "Connected");
-        assert_eq!(shown.summary.as_deref(), Some(tool.detail.as_str()));
-        assert!(shown.action.is_none());
+        let rows = [
+            (true, "configured", "Connected", "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json."),
+            (true, "action_required", "Messaging off", "Agent Relay's Antigravity hooks are off, so messages to Antigravity conversations wait unheard."),
+            (false, "action_required", "Action needed", "Antigravity has never run on this computer. Open Antigravity once, then add it again."),
+        ];
+        for (selected, state, label, detail) in rows {
+            let mut tool = provider();
+            tool.id = "antigravity".into();
+            tool.supported = false;
+            tool.selected = selected;
+            tool.state = state.into();
+            tool.status_label = label.into();
+            tool.detail = detail.into();
+            let shown = Presentation::new(&tool, Some("ready"));
+            assert_eq!(shown.status, label);
+            assert_eq!(shown.summary.as_deref(), Some(detail));
+            assert!(shown.action.is_none(), "{label}");
+        }
     }
 
     #[test]

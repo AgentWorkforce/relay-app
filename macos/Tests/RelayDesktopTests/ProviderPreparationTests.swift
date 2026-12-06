@@ -33,15 +33,22 @@ final class ProviderPreparationTests: XCTestCase {
 
     /// Antigravity has no MCP setup (supported is false), yet its hooks are
     /// its setup: the header is the core's status, never "Setup not
-    /// available yet". GTK: `antigravity_header_is_the_cores_status`.
+    /// available yet", for each row the core sends. GTK:
+    /// `antigravity_header_is_the_cores_status`.
     func testAntigravityHeaderIsTheCoresStatus() {
-        let detail = "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json."
-        let tool = ToolIntegration(canInstall: false, canRepair: false, canUninstall: false,
-                                   detail: detail, detected: true, id: "antigravity", name: "Antigravity",
-                                   selected: true, state: "configured", statusLabel: "Connected", supported: false)
-        let shown = ProviderConnectionPresentation(tool, health: "ready")
-        XCTAssertEqual(shown.status, "Connected")
-        XCTAssertEqual(shown.summary, detail)
-        XCTAssertNil(shown.action)
+        let rows: [(selected: Bool, state: String, label: String, detail: String)] = [
+            (true, "configured", "Connected", "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json."),
+            (true, "action_required", "Messaging off", "Agent Relay's Antigravity hooks are off, so messages to Antigravity conversations wait unheard."),
+            (false, "action_required", "Action needed", "Antigravity has never run on this computer. Open Antigravity once, then add it again."),
+        ]
+        for row in rows {
+            let tool = ToolIntegration(canInstall: false, canRepair: false, canUninstall: false,
+                                       detail: row.detail, detected: true, id: "antigravity", name: "Antigravity",
+                                       selected: row.selected, state: row.state, statusLabel: row.label, supported: false)
+            let shown = ProviderConnectionPresentation(tool, health: "ready")
+            XCTAssertEqual(shown.status, row.label)
+            XCTAssertEqual(shown.summary, row.detail)
+            XCTAssertNil(shown.action, row.label)
+        }
     }
 }
