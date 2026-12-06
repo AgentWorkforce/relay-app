@@ -6,9 +6,10 @@
 //! account's item cannot act on it. The answer is sent once and never
 //! logged. An item the site says is settled (answered, decided, expired or
 //! gone, 404 or 409) leaves the inbox and the notified journal at once, and
-//! the inbox is listed again. A sign-in the site refuses for an action (401
-//! or 403) clears the inbox and waits for the person to sign in again; no
-//! action or listing is retried with it, and another sign-in starts afresh.
+//! the inbox is listed again; a listing that was asked for before cannot
+//! bring it back. A sign-in the site refuses for an action (401 or 403)
+//! clears the inbox and waits for the person to sign in again; no action or
+//! listing is retried with it, and another sign-in starts afresh.
 
 use super::*;
 use crate::contract::owner_inbox::{OwnerInboxDecided, OwnerInboxDecision, OwnerInboxKind};
@@ -128,7 +129,11 @@ impl Inbox {
             if refused {
                 state.clear(now);
                 state.status = Status::SignInAgain;
-                state.retry_at = Some(now + ROUTE_OFF_BACKOFF);
+                state.refused = true;
+            }
+            if settled || refused {
+                // A listing already under way answered from before this.
+                state.epoch += 1;
             }
         }
         drop(state);
