@@ -832,7 +832,8 @@ private enum SecureStore {
         // A concurrent request already replaced the refused key.
         if let current = workspaceKey, current != refused { return current }
         return try await workspaceKeyRecovery.replacement(
-            for: refused, currentBaseURL: base, defaultBaseURL: base,
+            for: refused, currentBaseURL: base,
+            defaultBaseURL: RelaySite.current.legacyRelaycastFallback ?? base,
             resolve: { [weak self] in
                 guard let self, isCurrent() else { throw WorkspaceKeyRecoveryError.superseded }
                 guard SecureStore.read("cloudRefreshToken") != nil else {
@@ -1163,7 +1164,9 @@ private enum SecureStore {
         // clients use the same credential endpoint, so all three surfaces see
         // the same Relaycast conversations and message history.
         let messagingIdentity = try await cloudPersonCredential(workspaceID: id)
-        let resolved = try WorkspaceKeyResolution(resolution: resolution, defaultBaseURL: messagingIdentity.baseURL)
+        let resolved = try WorkspaceKeyResolution(
+            resolution: resolution,
+            defaultBaseURL: RelaySite.current.legacyRelaycastFallback ?? messagingIdentity.baseURL)
         let key = resolved.key
         guard messagingIdentity.baseURL == resolved.baseURL else {
             throw RelayAPIError(message: "Cloud returned a different Relaycast server for this workspace")
