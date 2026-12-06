@@ -51,7 +51,7 @@ struct ProviderConnectionPresentation {
         case "copilot" where !provider.supported: external = (provider.statusLabel, provider.detail)
         // Antigravity is set up by its hooks, never MCP: the core's status
         // (Connected, Messaging off, never run) is the header.
-        case "antigravity": external = (provider.statusLabel, provider.detail)
+        case "antigravity" where !provider.supported: external = (provider.statusLabel, provider.detail)
         case "grok-bot", "dot", "muse-assistant": external = (provider.statusLabel, provider.detail)
         case "capy": external = provider.statusLabel == "Cloud integration"
             ? ("Connect in Capy", "Add Agent Relay to your Capy threads to send messages and share sessions.")
