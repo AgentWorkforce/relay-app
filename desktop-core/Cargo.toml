@@ -29,6 +29,11 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
+# main 99b010fd: #2360 (a build no longer lists a chat another build holds
+# among its blocked sessions), over df5a649a: #2361 (open Antigravity chats
+# stay live between turns), over 9478fdc7: #2358 and 32549596: #2354 (only
+# one build on a computer auto-activates each chat, through the shared
+# claims folder `auto_activation_claims_dir` names). Earlier, relay
 # main 7d9ed98b: #2339 (Cloud-attested native Skip voice turns select Fast),
 # over 93e2c8ab: #2329 (a device sign-in names its Claude Code on the web
 # session), over 80b5281d: #2337 (Antigravity 2.36 receipt envelopes), #2332
