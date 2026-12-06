@@ -147,6 +147,21 @@ pub enum WorkGroupsInvalid {
     Empty,
 }
 
+impl std::fmt::Display for WorkGroupsInvalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Contract => "a page is not session-intel-work-groups/1",
+            Self::Workspace => "a page is for another workspace",
+            Self::Snapshot => "the pages are from different snapshots",
+            Self::MemberCount => "a group's members do not match its member count",
+            Self::RepeatedGroup => "a group appears more than once",
+            Self::Empty => "no pages were read",
+        })
+    }
+}
+
+impl std::error::Error for WorkGroupsInvalid {}
+
 /// The groups of `pages`, in the order the pages give them, provided every
 /// page is this contract, for `workspace`, from the first page's snapshot,
 /// and counts each group's members once.

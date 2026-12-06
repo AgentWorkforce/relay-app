@@ -1831,34 +1831,51 @@ final class AppModel {
 
     // MARK: Home and Your machines
 
-    /// Skip's projects for Home, from `chat.projects`; nil until read.
-    private(set) var projects: ProjectsState?
+    /// The site, person and workspace reads belong to. Another person or
+    /// workspace drops what was read for the last one at once, before any
+    /// new read answers.
+    var readIdentity: String { "\(siteURL)|\(accountID ?? "")|\(workspaceID ?? "")" }
+
+    /// Skip's projects for Home and Topics' fallback, from `chat.projects`;
+    /// nil until read for the current person and workspace.
+    var projects: ProjectsState? { projectsIdentity == readIdentity ? projectsRead : nil }
     /// Why the projects could not be read; the core's sentence.
-    private(set) var projectsError: String?
+    var projectsError: String? { projectsIdentity == readIdentity ? projectsReadError : nil }
+    private var projectsRead: ProjectsState?
+    private var projectsReadError: String?
     /// Whose projects these are; another person or workspace drops them.
-    @ObservationIgnored private var projectsIdentity = ""
+    private var projectsIdentity = ""
+    /// The latest projects read; an earlier one's answers are stale.
+    @ObservationIgnored private var projectsGeneration = 0
 
     var workTopics: [WorkTopic] { WorkTopic.list(projects?.report) }
 
     /// The pipeline's work groups as Topics, read as the signed-in person
     /// through `work_groups.read`; nil while none were read. An unavailable
     /// or refused read is nil and never widens to other data.
-    private(set) var workGroupTopics: [WorkGroupTopic]?
+    var workGroupTopics: [WorkGroupTopic]? { workGroupsIdentity == readIdentity ? workGroupsRead : nil }
+    private var workGroupsRead: [WorkGroupTopic]?
     /// Whose work groups these are; another person or workspace drops them.
-    @ObservationIgnored private var workGroupsIdentity = ""
+    private var workGroupsIdentity = ""
+    /// The latest work-groups request; an answer to an earlier one is stale.
+    @ObservationIgnored private var workGroupsRequest = 0
 
     /// Reads the work groups again. An outage keeps what is shown; an
     /// unavailable or refused read, or pages that do not agree, show Skip's
-    /// projects instead.
+    /// projects instead. Only the latest request's answer is applied, and
+    /// only while the same person and workspace are signed in.
     func refreshWorkGroups() async {
-        let identity = "\(siteURL)|\(accountID ?? "")|\(workspaceID ?? "")"
+        let identity = readIdentity
         if identity != workGroupsIdentity {
             workGroupsIdentity = identity
-            workGroupTopics = nil
+            workGroupsRead = nil
         }
+        workGroupsRequest += 1
+        let request = workGroupsRequest
         guard let workspace = workspaceID, !workspace.isEmpty else { return }
-        guard let answer = try? await client.workGroupsRead(), identity == workGroupsIdentity else { return }
-        workGroupTopics = WorkGroupTopic.topics(answer, workspace: workspace)
+        guard let answer = try? await client.workGroupsRead(),
+              request == workGroupsRequest, identity == readIdentity, identity == workGroupsIdentity else { return }
+        workGroupsRead = WorkGroupTopic.topics(answer, workspace: workspace)
     }
 
     /// What Topics lists: work groups when read, else Skip's projects.
@@ -1891,24 +1908,28 @@ final class AppModel {
     /// build one, once; while it builds, the report is read again every few
     /// seconds for up to two minutes.
     func refreshProjects(refresh: Bool = false) async {
-        let identity = "\(siteURL)|\(accountID ?? "")|\(workspaceID ?? "")"
+        let identity = readIdentity
         if identity != projectsIdentity {
             projectsIdentity = identity
-            projects = nil
-            projectsError = nil
+            projectsRead = nil
+            projectsReadError = nil
             projectsRequested = false
         }
+        projectsGeneration += 1
+        let generation = projectsGeneration
+        // This read is still the latest, for the same person and workspace.
+        func current() -> Bool { generation == projectsGeneration && identity == projectsIdentity && identity == readIdentity }
         do {
             var read = refresh ? try await client.chatProjectsRefresh() : try await client.chatProjects()
-            guard identity == projectsIdentity else { return }
-            projects = read
-            projectsError = read.error
+            guard current() else { return }
+            projectsRead = read
+            projectsReadError = read.error
             if !refresh, !projectsRequested, read.report == nil, read.durable == true, !read.refreshing {
                 projectsRequested = true
                 read = try await client.chatProjectsRefresh()
-                guard identity == projectsIdentity else { return }
-                projects = read
-                projectsError = read.error
+                guard current() else { return }
+                projectsRead = read
+                projectsReadError = read.error
             }
             projectsRequested = true
             var polls = 0
@@ -1916,14 +1937,14 @@ final class AppModel {
                 polls += 1
                 try await Task.sleep(for: .seconds(5))
                 read = try await client.chatProjects()
-                guard identity == projectsIdentity else { return }
-                projects = read
-                projectsError = read.error
+                guard current() else { return }
+                projectsRead = read
+                projectsReadError = read.error
             }
         } catch is CancellationError {
         } catch {
-            guard identity == projectsIdentity else { return }
-            projectsError = error.localizedDescription
+            guard current() else { return }
+            projectsReadError = error.localizedDescription
         }
     }
 

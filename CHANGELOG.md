@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **Topics say where they come from.** On macOS, the Topics list beside an open chat is labeled with its source. It shows Skip's projects, labeled *Skip's projects*, until topics worked out from your own sessions can be read for you; those are labeled *From your sessions* and show each piece of work's summary, pull requests, open requests and sessions, nested under the session that started them, with a dot on the ones active now.
+- **Topics say where they come from.** On macOS, the Topics list beside an open chat is labeled with its source. It shows Skip's projects, labeled *Skip's projects*, until topics worked out from your own sessions can be read for you; those are labeled *From your sessions* and show each piece of work's summary, pull requests, open requests and sessions, nested under the session that started them, with a dot on the ones active now. Open Topics reads them again every minute and after a reconnect, so new work and withdrawn access show without reopening it, and signing in as someone else or switching workspace clears them at once.
 
 - **Faster Skip voice turns for native Codex sessions.** On macOS, Linux and Windows, a Skip voice message delivered to a native Codex session requests the Fast service tier when Agent Relay Cloud verifies the exact message, recipient and session. If that check fails or expires, the turn uses the usual service tier. Ordinary messages are unchanged.
 

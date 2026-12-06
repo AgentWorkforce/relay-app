@@ -20,7 +20,6 @@ use agent_relay_node::relay::daemon::Core;
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 use serde_json::Value;
 use std::future::Future;
-use std::sync::Arc;
 
 /// Pages one traversal may take before it is abandoned as unavailable.
 pub const MAX_PAGES: usize = 20;
@@ -123,7 +122,7 @@ fn path(workspace_id: &str, cursor: Option<&str>) -> String {
 }
 
 /// Answers `method`, or `None` when this module has no such method.
-pub async fn call(core: &Arc<Core>, method: &str, raw: Value) -> Option<Result<Value, RpcError>> {
+pub async fn call(core: &Core, method: &str, raw: Value) -> Option<Result<Value, RpcError>> {
     if method != method::WorkGroupsRead::NAME {
         return None;
     }

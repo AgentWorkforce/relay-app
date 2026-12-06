@@ -303,3 +303,9 @@ fn a_core_answer_becomes_topics_only_when_it_is_one_traversal() {
     let unreadable = answer(WorkGroupsOutcome::Ok, vec![serde_json::json!("page")]);
     assert!(WorkGroupTopic::from_answer(&unreadable, "example-workspace").is_none());
 }
+
+#[test]
+fn a_refused_traversal_is_an_error_that_says_why() {
+    let error: Box<dyn std::error::Error> = Box::new(WorkGroupsInvalid::Snapshot);
+    assert_eq!(error.to_string(), "the pages are from different snapshots");
+}

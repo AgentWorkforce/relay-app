@@ -16,6 +16,16 @@ struct AgentChatsPanel: View {
     @State private var filter = Filter.all
     @State private var search = ""
 
+    /// How often open Topics reads the work groups again.
+    static let workGroupsRefresh: Duration = .seconds(60)
+
+    /// What starts the panel's reads again when it changes.
+    private struct Reads: Hashable {
+        var identity: String
+        var connected: Bool
+        var topics = false
+    }
+
     var body: some View {
         let needs = model.needsYouSessionIDs
         let now = currentTimeMs()
@@ -89,10 +99,20 @@ struct AgentChatsPanel: View {
         .zoomFrame(width: 380)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(CloudTheme.sidebar)
-        .task(id: model.workspaceID) {
-            async let groups: Void = model.refreshWorkGroups()
+        // Skip's projects feed Needs you and Topics' fallback: read once per
+        // person and workspace, and again after the core reconnects.
+        .task(id: Reads(identity: model.readIdentity, connected: model.isCoreConnected)) {
             if model.projects == nil { await model.refreshProjects() }
-            await groups
+        }
+        // Work groups are read on entering Topics, after a reconnect or a
+        // change of person or workspace, and again while Topics stays open,
+        // so new work and withdrawn access show without reopening it.
+        .task(id: Reads(identity: model.readIdentity, connected: model.isCoreConnected, topics: mode == .topics)) {
+            guard mode == .topics else { return }
+            while !Task.isCancelled {
+                await model.refreshWorkGroups()
+                try? await Task.sleep(for: Self.workGroupsRefresh)
+            }
         }
     }
 
