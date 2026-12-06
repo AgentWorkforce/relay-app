@@ -1,5 +1,6 @@
 use super::{super::live, *};
 mod maintenance;
+mod pacing;
 use maintenance::Maintenance;
 
 /// The delivery loop: one bounded pass at a time, woken early by the capture
@@ -8,7 +9,8 @@ use maintenance::Maintenance;
 /// thread's wake or the pass interval, whichever comes first. Under the
 /// workspace policy's periodic publish gap, a pass that follows a caught-up
 /// one also waits until that gap has passed since the caught-up pass
-/// started, wakes or not; see [`publish_floor`].
+/// started, wakes or not; see [`pacing`]. The client applies any locked gap
+/// it is served: Control is the only gate for which workspaces get one.
 pub(super) fn deliver_until_stopped(
     directory: &Path,
     startup_id: &str,
@@ -102,19 +104,53 @@ fn deliver_history_until_stopped(
     live: &live::Shared,
     maintenance: &Maintenance,
 ) {
-    let mut session: Option<worker::DrainSession> = None;
-    let mut performance = performance::Window::start();
-    let mut deferral: Option<BusyDeferral> = None;
-    while !stopping(cancelled) {
-        let pass_started = Instant::now();
-        // Whatever the capture thread wrote before this pass, the pass reads.
-        live.clear();
-        let delivery = (|| {
-            let Some(_permit) = maintenance.read() else {
+    let mut passes = HistoryPasses {
+        directory,
+        startup_id,
+        config,
+        cancelled,
+        live,
+        maintenance,
+        app_data_dir: crate::history::retention::app_data_dir(),
+        session: None,
+        performance: performance::Window::start(),
+        deferral: None,
+        delivery: Ok(()),
+        delivery_elapsed: Duration::ZERO,
+        metrics: None,
+    };
+    pacing::pace(live, cancelled, &mut passes);
+    passes.performance.finish(directory, std::io::stderr());
+}
+
+/// The collector's history passes, as [`pacing::pace`] drives them, with
+/// what one pass leaves for its settling.
+struct HistoryPasses<'a> {
+    directory: &'a Path,
+    startup_id: &'a str,
+    config: &'a Config,
+    cancelled: &'a AtomicBool,
+    live: &'a live::Shared,
+    maintenance: &'a Maintenance,
+    app_data_dir: std::path::PathBuf,
+    session: Option<worker::DrainSession>,
+    performance: performance::Window,
+    deferral: Option<BusyDeferral>,
+    delivery: Result<()>,
+    delivery_elapsed: Duration,
+    metrics: Option<PassMetrics>,
+}
+
+impl pacing::Passes for HistoryPasses<'_> {
+    fn run(&mut self, pass_started: Instant) -> pacing::PassEnd {
+        let (directory, config, cancelled) = (self.directory, self.config, self.cancelled);
+        let session = &mut self.session;
+        self.delivery = (|| {
+            let Some(_permit) = self.maintenance.read() else {
                 return Ok(());
             };
             if session.is_none() {
-                session = Some(worker::DrainSession::open(&directory.join("history.db"))?);
+                *session = Some(worker::DrainSession::open(&directory.join("history.db"))?);
             }
             deliver_captured_on(
                 directory,
@@ -124,23 +160,26 @@ fn deliver_history_until_stopped(
                 session.as_mut().context("delivery session unavailable")?,
             )
         })();
-        let delivery_elapsed = pass_started.elapsed();
-        // A user stop is not a failed/offline cycle and must not start delivery.
+        self.delivery_elapsed = pass_started.elapsed();
         if stopping(cancelled) {
-            break;
+            return pacing::PassEnd::default();
         }
-        let metrics = PassMetrics::take();
-        // The pass's last drain already read the queue it left; only a pass
-        // that ran none reads it again.
-        let backlog = metrics
-            .as_ref()
-            .map_or_else(|| backlog_pending(directory, config), |m| m.backlog);
-        let moved = delivery.is_ok()
-            && metrics
-                .as_ref()
-                .is_some_and(|metrics| metrics.drain.batches_acknowledged > 0);
-        let interval = pass_interval(backlog, moved);
-        let floor = publish_floor(pass_started, backlog, passes::periodic_publish(config));
+        self.metrics = PassMetrics::take();
+        let metrics = self.metrics.as_ref();
+        let ok = self.delivery.is_ok();
+        pacing::PassEnd {
+            drained: metrics.is_some(),
+            ok,
+            // The pass's last drain already read the queue it left; only a
+            // pass that ran none reads it again.
+            backlog: metrics.map_or_else(|| backlog_pending(directory, config), |m| m.backlog),
+            moved: ok && metrics.is_some_and(|metrics| metrics.drain.batches_acknowledged > 0),
+            unsent: metrics.is_some_and(|metrics| metrics.unsent),
+        }
+    }
+
+    fn settle(&mut self, pass_started: Instant, interval: Duration, floor: Option<&pacing::Floor>) {
+        let (directory, live, maintenance) = (self.directory, self.live, self.maintenance);
         // Between passes, never beside one: the rewrite holds the store's
         // write lock for its whole length. Retention then publishes how far
         // uploads were acknowledged and evicts expired history no upload
@@ -160,23 +199,23 @@ fn deliver_history_until_stopped(
             None
         };
         let retention_started = Instant::now();
-        crate::history::retention::maintain(directory, cancelled);
+        crate::history::retention::maintain(directory, self.cancelled);
         let retention_elapsed = retention_started.elapsed();
         // The session census follows what this pass captured, so status
         // counts sessions without walking every identity the store holds.
         let census_started = Instant::now();
-        let census = session.as_mut().map(|session| {
+        let census = self.session.as_mut().map(|session| {
             session
                 .connection()
                 .and_then(delivery::refresh_session_census)
         });
         let census_elapsed = census_started.elapsed();
         report_pass(
-            &mut performance,
+            &mut self.performance,
             directory,
             performance::Phases {
                 pass: pass_started.elapsed(),
-                delivery: delivery_elapsed,
+                delivery: self.delivery_elapsed,
                 compaction,
                 retention: retention_elapsed,
                 census: census_elapsed,
@@ -184,50 +223,36 @@ fn deliver_history_until_stopped(
             census.as_ref(),
             std::io::stderr(),
         );
-        // The next attempt is due one interval from here, after the pass's
-        // maintenance: the report names the same deadline the loop waits on.
-        let deadline = Instant::now() + interval;
-        let next_due = floor.map_or(interval, |floor| {
-            interval.max(floor.saturating_duration_since(Instant::now()))
-        });
-        deferral = busy_step(verdict(&delivery).as_deref(), deferral, now(), next_due);
+        let next_due = pacing::next_due(interval, floor, Instant::now());
+        self.deferral = busy_step(
+            verdict(&self.delivery).as_deref(),
+            self.deferral,
+            now(),
+            next_due,
+        );
         // A pass that found local history busy is rescheduled, not failed:
         // the report says when the next attempt is due.
         persist_live_report(
             directory,
-            startup_id,
+            self.startup_id,
             live,
-            &delivery,
-            metrics.as_ref(),
-            deferral,
+            &self.delivery,
+            self.metrics.as_ref(),
+            self.deferral,
             std::io::stderr(),
         );
-        live.wait(deadline, || stopping(cancelled));
-        wait_for_floor(live, floor, || stopping(cancelled));
     }
-    performance.finish(directory, std::io::stderr());
-}
 
-/// The earliest the next pass may start under a periodic publish gap of
-/// `gap`: `gap` after `pass_started`, when the pass ended caught up (no
-/// backlog it can move). `None`, so nothing changes, with the gap off, and
-/// after a pass that left a backlog: catching one up (a restart, an
-/// offline stretch, a burst) is never slowed, so only an active session's
-/// fresh records wait, and they go out together once the gap has passed.
-fn publish_floor(pass_started: Instant, backlog: bool, gap: Option<Duration>) -> Option<Instant> {
-    gap.filter(|gap| !backlog && !gap.is_zero())
-        .map(|gap| pass_started + gap)
-}
+    fn gap(&self) -> Option<Duration> {
+        crate::workspace_policy::periodic_publish(&self.app_data_dir, &self.config.workspace_id)
+    }
 
-/// Wait until `floor`, whatever wakes the capture thread sends meanwhile
-/// (the next pass reads everything they were for), and stop waiting as soon
-/// as `stopped` holds, as promptly as [`live::Shared::wait`] notices it.
-fn wait_for_floor(live: &live::Shared, floor: Option<Instant>, stopped: impl Fn() -> bool) {
-    let Some(floor) = floor else {
-        return;
-    };
-    while Instant::now() < floor && !stopped() {
-        live.wait(floor, &stopped);
+    fn urgent(&mut self) -> bool {
+        self.live.compact_due.load(Ordering::Relaxed)
+            || self.maintenance.requested()
+            || delivery::open_db_readonly(&self.directory.join("history.db"))
+                .and_then(|conn| delivery::delete_waiting(&conn, &self.config.job_id))
+                .unwrap_or(false)
     }
 }
 
@@ -293,77 +318,6 @@ mod tests {
         // A failure other than busy also ends the run.
         let busy = busy_step(Some("database_busy"), None, 0, interval);
         assert_eq!(busy_step(Some("network"), busy, 1, interval), None);
-    }
-
-    #[test]
-    fn the_periodic_publish_gap_holds_only_after_a_caught_up_pass() {
-        let started = Instant::now();
-        let gap = Duration::from_secs(60);
-        // Off (absent or zero): no floor, the pass interval alone decides.
-        for backlog in [false, true] {
-            assert_eq!(publish_floor(started, backlog, None), None);
-            assert_eq!(publish_floor(started, backlog, Some(Duration::ZERO)), None);
-        }
-        assert_eq!(pass_interval(false, false), IDLE_PASS_INTERVAL);
-        assert_eq!(pass_interval(true, false), BACKLOG_PASS_INTERVAL);
-        assert_eq!(pass_interval(true, true), Duration::ZERO);
-        // On and caught up: the next pass starts no sooner than the gap
-        // after this one started.
-        assert_eq!(
-            publish_floor(started, false, Some(gap)),
-            Some(started + gap)
-        );
-        // On with a backlog left, moving or stuck: no floor, so catch-up is
-        // back to back as before.
-        assert_eq!(publish_floor(started, true, Some(gap)), None);
-    }
-
-    #[test]
-    fn the_floor_outlasts_capture_wakes() {
-        let live = std::sync::Arc::new(live::Shared::default());
-        let gap = Duration::from_millis(400);
-        let started = Instant::now();
-        let floor = publish_floor(started, false, Some(gap));
-        let waker = {
-            let live = live.clone();
-            std::thread::spawn(move || {
-                for _ in 0..6 {
-                    std::thread::sleep(Duration::from_millis(30));
-                    live.signal();
-                }
-            })
-        };
-        // The loop's own wait returns at the first wake ...
-        assert!(live.wait(started + Duration::from_secs(5), || false));
-        assert!(started.elapsed() < gap);
-        // ... the floor does not.
-        wait_for_floor(&live, floor, || false);
-        assert!(started.elapsed() >= gap);
-        waker.join().unwrap();
-        // No floor: no wait at all.
-        let before = Instant::now();
-        wait_for_floor(&live, None, || false);
-        assert!(before.elapsed() < Duration::from_millis(50));
-    }
-
-    #[test]
-    fn a_stop_ends_the_floor_wait_promptly() {
-        let live = live::Shared::default();
-        let stop = AtomicBool::new(false);
-        let started = Instant::now();
-        let floor = publish_floor(started, false, Some(Duration::from_secs(600)));
-        std::thread::scope(|scope| {
-            scope.spawn(|| {
-                std::thread::sleep(Duration::from_millis(100));
-                stop.store(true, Ordering::Relaxed);
-            });
-            wait_for_floor(&live, floor, || stop.load(Ordering::Relaxed));
-        });
-        assert!(started.elapsed() < Duration::from_secs(2));
-        // A stop already requested does not wait at all.
-        let before = Instant::now();
-        wait_for_floor(&live, floor, || true);
-        assert!(before.elapsed() < Duration::from_millis(50));
     }
 
     #[test]

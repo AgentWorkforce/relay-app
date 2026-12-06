@@ -58,9 +58,9 @@ async fn the_collector_reads_the_locked_gap_from_the_v2_cache() {
     // Absent is off.
     policy.refresh(&cloud, WORKSPACE).await;
     assert_eq!(read(), None);
-    // A read without the document lifts it.
     policy.refresh(&cloud, WORKSPACE).await;
     assert_eq!(read(), Some(Duration::from_secs(90)));
+    // A read without the document lifts it.
     policy.refresh(&cloud, WORKSPACE).await;
     assert_eq!(read(), None);
     // Another workspace is not paced.

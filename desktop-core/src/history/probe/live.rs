@@ -163,8 +163,9 @@ pub(super) struct Shared {
     catalogued: AtomicBool,
     remote_catalogued: AtomicBool,
     /// Set by a pruning that freed enough to rewrite the store, taken by the
-    /// delivery loop, which runs the rewrite between its passes.
-    compact_due: AtomicBool,
+    /// delivery loop, which runs the rewrite between its passes (and reads,
+    /// without taking it, while it waits out a periodic publish gap).
+    pub(super) compact_due: AtomicBool,
 }
 #[derive(Default)]
 struct State {

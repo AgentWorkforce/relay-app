@@ -8,6 +8,11 @@
 //! the desktop's reads keep, afresh after each pass: a change applies from
 //! the next pass. Values outside 1..=3600 never reach the cache (the
 //! allowlist drops them, logged by name), and are off here too.
+//!
+//! The client applies any locked value it is served, whatever the
+//! workspace. Control is the only gate for which workspaces get one: it
+//! serves the value only for the designated internal workspace, so every
+//! other organization never has it and keeps today's pacing.
 
 use super::{load, Key, WorkspacePolicy, FILE};
 use std::path::Path;
