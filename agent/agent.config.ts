@@ -26,7 +26,10 @@ export default defineLayeredAgent({
   // A new image is a deliberate change of this id: a full deploy, dispatched
   // with allow_restart.
   ami: "ami-08cf17e3856f70154",
-  rootVolumeGiB: 200,
+  // 240 GiB: the root volume was grown in place on the running host. In the
+  // compute template this is BlockDeviceMappings, so changing it is a full
+  // deploy (allow_restart) and CloudFormation replaces the instance.
+  rootVolumeGiB: 240,
   // Only the bootstrap rides in the user data (EC2 caps it at 16 KiB raw, and
   // the lane scripts outgrew it): tick.sh, review.sh, release.sh, hotfix.sh
   // and disk-cleanup.sh are installed from main's agent/ in the reference clone by
