@@ -1,9 +1,11 @@
-//! Requesting a system notification for blocking and urgent items, once.
+//! Requesting a system notification for each blocking and urgent item,
+//! once.
 //!
 //! The notification goes through the core's notify event, which the apps
 //! show as their platform's notification (macOS, Linux, and Windows through
-//! the GTK app's `windows::notify`). It says only [`TITLE`] and the
-//! requesting agent's name. It is requested only while an app reported in
+//! the GTK app's `windows::notify`), lock screen included. It says only
+//! [`TITLE`] and [`BODY`], the same for every item: no agent's name, no
+//! question, action or note. It is requested only while an app reported in
 //! the last [`DISPLAY_REPORT_LIVE`] that it can show one; otherwise the item
 //! waits, counted, and is notified once an app can.
 
@@ -11,10 +13,10 @@ use super::*;
 
 /// Every notification's title.
 pub const TITLE: &str = "Needs your input";
+/// Every notification's body.
+pub const BODY: &str = "An agent is waiting for you in Agent Relay.";
 /// An app's report that it can show notifications counts for this long.
 pub const DISPLAY_REPORT_LIVE: Duration = Duration::from_secs(150);
-/// The longest agent name a notification carries, in characters.
-const MAX_NAME: usize = 64;
 
 pub(super) const READY: &str = "ready";
 pub(super) const NO_APP: &str = "no_app";
@@ -64,19 +66,6 @@ pub fn alerts(severity: OwnerInboxSeverity) -> bool {
     )
 }
 
-/// The notification's body: the one agent's name, or how many items.
-pub(super) fn body(owed: &[&OwnerInboxItem]) -> String {
-    match owed {
-        [one] => one
-            .requester_name
-            .as_deref()
-            .map(|name| client::bounded(name, MAX_NAME))
-            .filter(|name| !name.is_empty())
-            .unwrap_or_else(|| "An agent".to_string()),
-        many => format!("{} requests from your agents", many.len()),
-    }
-}
-
 impl Inbox {
     /// Whether an app can show a notification now, or why not.
     fn display_at(&self, delivery: &dyn Delivery, now: Instant) -> Result<(), &'static str> {
@@ -92,8 +81,8 @@ impl Inbox {
         }
     }
 
-    /// Requests one notification for `principal`'s blocking and urgent
-    /// items not notified before, recording them first.
+    /// Requests a notification for each of `principal`'s blocking and
+    /// urgent items not notified before, recording each first.
     pub(super) fn alert(&self, principal: &Principal, delivery: &dyn Delivery, now: Instant) {
         let display = self.display_at(delivery, now);
         let mut journal = self.journal();
@@ -106,33 +95,33 @@ impl Inbox {
             return;
         }
         let scope = journal::Scope::of(principal);
-        let owed: Vec<&OwnerInboxItem> = state
+        let owed: Vec<String> = state
             .items
             .iter()
             .filter(|item| alerts(item.severity))
             .filter(|item| !state.alerted.contains(&item.request_id))
             .filter(|item| !journal.contains(&scope, &item.request_id))
+            .map(|item| item.request_id.clone())
             .collect();
-        if owed.is_empty() {
-            state.notification_status = READY;
-            return;
+        let mut status = READY;
+        for id in owed {
+            let ids = [id];
+            if journal.record(&scope, &ids, journal::unix_now()).is_err() {
+                // Not notified, so nothing is lost: the item stays listed
+                // and the next listing tries again.
+                status = STORE_FAILED;
+                break;
+            }
+            if delivery.notify(TITLE, BODY).is_err() {
+                journal.unrecord(&scope, &ids);
+                debug(format_args!("a notification could not be requested"));
+                status = FAILED;
+                break;
+            }
+            let [id] = ids;
+            state.alerted.insert(id);
+            state.revision += 1;
         }
-        let ids: Vec<String> = owed.iter().map(|item| item.request_id.clone()).collect();
-        let body = body(&owed);
-        if journal.record(&scope, &ids, journal::unix_now()).is_err() {
-            // Not notified, so nothing is lost: the items stay listed and
-            // the next listing tries again.
-            state.notification_status = STORE_FAILED;
-            return;
-        }
-        if delivery.notify(TITLE, &body).is_err() {
-            journal.unrecord(&scope, &ids);
-            debug(format_args!("a notification could not be requested"));
-            state.notification_status = FAILED;
-            return;
-        }
-        state.alerted.extend(ids);
-        state.notification_status = READY;
-        state.revision += 1;
+        state.notification_status = status;
     }
 }
