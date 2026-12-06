@@ -2310,11 +2310,11 @@ struct RelayWorkspaceView: View {
         }
     }
     private enum AccountLinks {
-        static let privacy = URL(string: "https://agentrelay.com/privacy")!
-        static let support = URL(string: "https://agentrelay.com/support")!
+        static let privacy = URL(string: RelaySite.current.origin + "/privacy")!
+        static let support = URL(string: RelaySite.current.origin + "/support")!
         // Release blocker until Cloud deploys and verifies this direct deletion page.
         // Opened in the app (Settings > Delete account), not in Safari.
-        static let deletion = URL(string: "https://agentrelay.com/cloud/account/delete")!
+        static let deletion = URL(string: RelaySite.current.origin + "/cloud/account/delete")!
     }
 
     private var signIn: some View {

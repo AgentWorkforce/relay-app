@@ -42,6 +42,18 @@ Summary search is controlled by the `RelaySummarySearchEnabled` Info.plist value
 
 For development, open `AgentRelayiPad.xcodeproj` in Xcode and run the `AgentRelayiPad` scheme. Its `AgentRelayUnitTests` target covers app logic such as hidden conversations. The project is generated from `project.yml` with XcodeGen. SwiftTerm supplies the terminal emulator.
 
+### Internal staging build
+
+Desktop Alpha's `s7g4alpha` profile is built for `https://app.public-staging.agentrelay.com`. The mobile `AgentRelayiPadStaging` scheme uses the same site and the Relaycast origin `https://cast.public-staging.agentrelay.com`. The ordinary `AgentRelayiPad` scheme still builds for production. The staging app is named **Agent Relay Alpha** and has bundle ID `com.agentworkforce.relayipad.alpha`, so it installs beside the production app. Its app data, Keychain service and APNs topic are separate. The Cloud credential response supplies the Relaycast origin; the compiled staging origin is the fallback if the response omits one.
+
+To use a local development build on an iPad or iPhone:
+
+1. Run `xcodegen generate --spec ipad/native/project.yml` from the repository root, then open `ipad/native/AgentRelayiPad.xcodeproj` in Xcode.
+2. Select **AgentRelayiPadStaging** and your device, then choose **Run**. Apple development signing for the new bundle ID and its Push Notifications capability must be available to the selected team.
+3. Open **Agent Relay Alpha**, sign in at `app.public-staging.agentrelay.com`, and select the shared staging workspace `c6f63f49-89fa-4364-8345-5abb6811f006`. The production **Agent Relay** app stays installed and signed in separately.
+
+For a separate TestFlight install, first register the Alpha bundle ID and app in Apple Developer and App Store Connect with Push Notifications. After Khaliq authorizes distribution, archive **AgentRelayiPadStaging** (its Archive action uses **Staging Release**), upload that archive to the separate TestFlight app, and invite Khaliq. No upload or release occurs from this repository change.
+
 ## TestFlight releases
 
 Use the **iOS TestFlight** workflow's `inventory_only` option to read Apple's

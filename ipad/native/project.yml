@@ -1,4 +1,9 @@
 name: AgentRelayiPad
+configs:
+  Debug: debug
+  Release: release
+  Staging Debug: debug
+  Staging Release: release
 options:
   bundleIdPrefix: com.agentworkforce
   deploymentTarget:
@@ -103,6 +108,20 @@ targets:
           APS_ENVIRONMENT: production
           RELAY_VOICE_CALL_ENABLED: "YES"
           RELAY_SUMMARY_SEARCH_ENABLED: "NO"
+        Staging Debug:
+          PRODUCT_BUNDLE_IDENTIFIER: com.agentworkforce.relayipad.alpha
+          INFOPLIST_KEY_CFBundleDisplayName: Agent Relay Alpha
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) RELAY_STAGING
+          APS_ENVIRONMENT: development
+          RELAY_VOICE_CALL_ENABLED: "YES"
+          RELAY_SUMMARY_SEARCH_ENABLED: "YES"
+        Staging Release:
+          PRODUCT_BUNDLE_IDENTIFIER: com.agentworkforce.relayipad.alpha
+          INFOPLIST_KEY_CFBundleDisplayName: Agent Relay Alpha
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) RELAY_STAGING
+          APS_ENVIRONMENT: production
+          RELAY_VOICE_CALL_ENABLED: "YES"
+          RELAY_SUMMARY_SEARCH_ENABLED: "NO"
   AgentRelayUnitTests:
     type: bundle.unit-test
     platform: iOS
@@ -127,3 +146,20 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.agentworkforce.relayipad.uitests
         TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  AgentRelayiPadStaging:
+    build:
+      targets:
+        AgentRelayiPad: all
+    run:
+      config: Staging Debug
+    test:
+      config: Staging Debug
+      targets:
+        - AgentRelayUnitTests
+    profile:
+      config: Staging Release
+    analyze:
+      config: Staging Debug
+    archive:
+      config: Staging Release
