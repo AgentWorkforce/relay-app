@@ -286,8 +286,12 @@ impl App {
             let row = hbox(12, &[]);
             widgets::pad(&row, 10, Some(14), None);
             row.append(&widgets::agent_badge(&tool.id, 24));
-            let name = text(&tool.name, &["row-title"]);
+            let name = vbox(2, &[]);
             name.set_hexpand(true);
+            name.append(&text(&tool.name, &["row-title"]));
+            if let Some(reason) = ui.add_failures.get(&tool.id) {
+                name.append(&text(reason, &["warn"]).wrapped());
+            }
             row.append(&name);
             if ui.busy && ui.managing.as_deref() == Some(tool.id.as_str()) {
                 let adding = hbox(6, &[]);

@@ -149,6 +149,9 @@ pub struct ToolsUi {
     retained_onboarding: BTreeSet<String>,
     pub provider_id: Option<String>,
     pub provider_overview: bool,
+    /// Why an add left a provider unchosen (Antigravity whose hooks could
+    /// not go on), shown on its Available providers row.
+    pub add_failures: std::collections::BTreeMap<String, String>,
     sidebar_report: Option<serde_json::Value>,
     polling: bool,
     identity: Option<Identity>,
@@ -156,6 +159,27 @@ pub struct ToolsUi {
 }
 
 impl ToolsUi {
+    /// Notes how an add of `tool` ended: chosen clears an earlier failure,
+    /// still unchosen keeps the reason its row gives.
+    fn note_add(&mut self, tool: &agent_relay_desktop_core::contract::tool_integrations::ToolIntegration) {
+        if tool.selected {
+            self.add_failures.remove(&tool.id);
+        } else {
+            self.add_failures.insert(tool.id.clone(), tool.detail.clone());
+        }
+    }
+
+    /// An add failure ends once its provider is chosen or no longer needs
+    /// action (hooks on from its setting, then removed, say).
+    fn end_add_failures(&mut self, report: &ToolsReport) {
+        self.add_failures.retain(|id, _| {
+            report
+                .tools
+                .iter()
+                .any(|tool| &tool.id == id && !tool.selected && tool.state == "action_required")
+        });
+    }
+
     fn read(&mut self, report: ToolsReport) {
         if !self.onboarding_requested { self.retained_onboarding.clear(); }
         if !self.draft_initialized || (report.onboarding_complete && !self.onboarding_requested) {
@@ -192,6 +216,7 @@ impl ToolsUi {
                 .first()
                 .map(|tool| tool.id.clone());
         }
+        self.end_add_failures(&report);
         self.report = Some(report);
         self.loading = false;
         self.busy = false;
@@ -426,21 +451,29 @@ impl App {
             },
             move |app, result| {
                 let result_ok = result.is_ok();
-                let enabled = result.is_ok()
-                    && app.with_state(|state| state.request_identity_revision) == identity;
+                let added = enabled_id
+                    .filter(|_| app.with_state(|state| state.request_identity_revision) == identity)
+                    .and_then(|id| app.note_add(&id, result.as_ref().ok()));
                 app.finish_tools_action(result, false, identity);
                 // Adding or removing Antigravity writes its hooks, which its
                 // Messages row reads from the settings.
                 if result_ok && is_antigravity {
                     app.load_settings();
                 }
-                if enabled {
-                    if let Some(id) = enabled_id {
-                        app.open_provider(&id);
-                    }
+                if let Some(id) = added {
+                    app.open_provider(&id);
                 }
             },
         );
+    }
+
+    /// The provider an add put in the sidebar, to open. An add can leave
+    /// it unchosen (Antigravity whose hooks could not go on): it stays under
+    /// Available providers with the reason.
+    fn note_add(&self, id: &str, report: Option<&ToolsReport>) -> Option<String> {
+        let tool = report?.tools.iter().find(|tool| tool.id == id)?;
+        self.update_state(|state| state.tools.note_add(tool));
+        tool.selected.then(|| id.to_owned())
     }
 
     pub fn finish_tools_selection(&self, skip: bool) {
@@ -813,6 +846,46 @@ mod tests {
         report.tools[0].selected = true;
         assert_eq!(ids(visible_providers(&report)), vec!["antigravity", "codex"]);
         assert!(available_providers(&report).is_empty());
+    }
+
+    /// The Mac's `testRefusedAddStaysAvailableWithItsReason`.
+    #[test]
+    fn a_refused_add_keeps_its_reason_until_an_add_works() {
+        let mut ui = ToolsUi::default();
+        let mut antigravity = tool("antigravity", true, false, false);
+        antigravity.detail = "Antigravity has never run on this computer.".into();
+        ui.note_add(&antigravity);
+        assert_eq!(
+            ui.add_failures.get("antigravity").map(String::as_str),
+            Some("Antigravity has never run on this computer.")
+        );
+        antigravity.selected = true;
+        ui.note_add(&antigravity);
+        assert!(ui.add_failures.is_empty());
+    }
+
+    /// The Mac's `testAddFailureEndsWhenTheProviderNoLongerNeedsAction`.
+    #[test]
+    fn an_add_failure_ends_when_its_provider_no_longer_needs_action() {
+        let mut ui = ToolsUi::default();
+        let mut antigravity = tool("antigravity", true, false, false);
+        antigravity.state = "action_required".into();
+        ui.note_add(&antigravity);
+        let report = |tool: &ToolIntegration| ToolsReport {
+            onboarding_complete: true,
+            tools: vec![tool.clone()],
+            ..Default::default()
+        };
+        ui.read(report(&antigravity));
+        assert!(ui.add_failures.contains_key("antigravity"));
+        // Hooks turned on from its setting, then the provider removed.
+        antigravity.selected = true;
+        antigravity.state = "configured".into();
+        ui.read(report(&antigravity));
+        antigravity.selected = false;
+        antigravity.state = "not_installed".into();
+        ui.read(report(&antigravity));
+        assert!(ui.add_failures.is_empty());
     }
 
     #[test]

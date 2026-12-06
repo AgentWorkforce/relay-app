@@ -166,22 +166,25 @@ impl Installer {
         Ok(selected)
     }
 
-    /// The hooks a provider's choice carries: Cursor's are requested when it
-    /// is chosen; adding Antigravity turns its hooks on and deselecting
-    /// takes them out.
+    /// Adding Antigravity is turning its hooks on, before the choice is
+    /// saved: when they cannot go on, it is not added, and its row stays
+    /// with Add beside the reason.
+    fn hooks_refuse(&self, id: &str, action: &str) -> bool {
+        id == antigravity::ID
+            && action == "enable"
+            && antigravity::SUPPORTED
+            && !self.choose_antigravity(true)
+    }
+
+    /// The hooks a saved choice carries: Cursor's are requested when it is
+    /// chosen, and deselecting Antigravity takes its hooks out.
     fn sync_hooks(&self, id: &str, action: &str) {
         let chosen = !matches!(action, "disable" | "uninstall");
         if id == "cursor" && chosen {
             self.request_cursor_hooks();
         }
-        if id != antigravity::ID || !antigravity::SUPPORTED {
-            return;
-        }
-        if let Err(error) = self.set_antigravity_delivery(action == "enable") {
-            self.failures
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .insert(id.into(), error);
+        if id == antigravity::ID && antigravity::SUPPORTED && !chosen {
+            self.choose_antigravity(false);
         }
     }
 
@@ -224,6 +227,9 @@ impl Installer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let selected = self.managed_selection(id, action)?;
+        if self.hooks_refuse(id, action) {
+            return Ok(self.report(binding, health));
+        }
         self.save_selection(&selected)?;
         self.failures
             .lock()

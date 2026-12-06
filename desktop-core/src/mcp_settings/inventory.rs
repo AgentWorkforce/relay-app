@@ -159,13 +159,7 @@ impl Installer {
             .ok()
             .and_then(Option::as_ref)
             .is_some_and(|ids| ids.iter().any(|i| i == antigravity::ID));
-        let failure = self
-            .failures
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get(antigravity::ID)
-            .cloned();
-        let row = self.antigravity_row(selected, failure.as_deref());
+        let row = self.antigravity_row(selected);
         ToolIntegration {
             id: antigravity::ID.into(),
             name: name.into(),
