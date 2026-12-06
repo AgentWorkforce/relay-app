@@ -30,4 +30,18 @@ final class ProviderPreparationTests: XCTestCase {
         XCTAssertEqual(shown.action, .account)
         XCTAssertEqual(ProviderConnectionPresentation(tool, health: "offline").action, .check)
     }
+
+    /// Antigravity has no MCP setup (supported is false), yet its hooks are
+    /// its setup: the header is the core's status, never "Setup not
+    /// available yet". GTK: `antigravity_header_is_the_cores_status`.
+    func testAntigravityHeaderIsTheCoresStatus() {
+        let detail = "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json."
+        let tool = ToolIntegration(canInstall: false, canRepair: false, canUninstall: false,
+                                   detail: detail, detected: true, id: "antigravity", name: "Antigravity",
+                                   selected: true, state: "configured", statusLabel: "Connected", supported: false)
+        let shown = ProviderConnectionPresentation(tool, health: "ready")
+        XCTAssertEqual(shown.status, "Connected")
+        XCTAssertEqual(shown.summary, detail)
+        XCTAssertNil(shown.action)
+    }
 }

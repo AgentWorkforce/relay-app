@@ -180,7 +180,9 @@ impl Presentation {
                 label: None,
             });
         }
-        if matches!(tool.id.as_str(), "cursor" | "copilot") && !tool.supported {
+        // Antigravity is set up by its hooks, never MCP: the core's status
+        // (Connected, Messaging off, never run) is the header.
+        if matches!(tool.id.as_str(), "cursor" | "copilot" | "antigravity") && !tool.supported {
             return Some(Self {
                 status: tool.status_label.clone(),
                 summary: Some(tool.detail.clone()),
@@ -343,6 +345,22 @@ mod tests {
             tool.selected = true;
             assert_eq!(Presentation::new(&tool, Some("ready")).status, "Connected");
         }
+    }
+
+    /// The Mac's `testAntigravityHeaderIsTheCoresStatus`.
+    #[test]
+    fn antigravity_header_is_the_cores_status() {
+        let mut tool = provider();
+        tool.id = "antigravity".into();
+        tool.supported = false;
+        tool.selected = true;
+        tool.state = "configured".into();
+        tool.status_label = "Connected".into();
+        tool.detail = "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json.".into();
+        let shown = Presentation::new(&tool, Some("ready"));
+        assert_eq!(shown.status, "Connected");
+        assert_eq!(shown.summary.as_deref(), Some(tool.detail.as_str()));
+        assert!(shown.action.is_none());
     }
 
     #[test]
