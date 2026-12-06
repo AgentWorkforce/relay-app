@@ -14,6 +14,7 @@ pub mod replicas;
 pub mod service_callers;
 pub mod skip_panel;
 pub mod tool_integrations;
+pub mod work_groups;
 
 use account::*;
 use agent_relay_node::relay::contract::agents::LimitParams;
@@ -147,6 +148,9 @@ methods! {
     ChatProjects = "chat.projects", NoParams => ProjectsState;
     ChatProjectsRefresh = "chat.projects.refresh", NoParams => ProjectsState;
     ChatPush = "chat.push", PushParams => PushResult;
+
+    // Topics' pipeline source: work groups read as the signed-in person.
+    WorkGroupsRead = "work_groups.read", NoParams => work_groups::WorkGroupsAnswer;
 
     // The Skip panel: Skip summarizes the page shown and answers questions about it.
     SkipPanelState = "skip_panel.state", NoParams => skip_panel::SkipPanelState;

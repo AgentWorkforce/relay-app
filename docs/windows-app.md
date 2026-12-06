@@ -71,7 +71,7 @@ GTK runtime (DLLs, GLib schemas, pixbuf loaders) beside it in the zip.
 
 ## Done looks like
 
-- `agent-relay.exe` opens the same window as Linux: sessions table, header,
+- `agent-relay.exe` opens the same window as Linux: Home, Sessions, header,
   status bar, Settings panes, Agents, Team, Messages, tray menu, sign-in.
 - The core runs as a logon task or as the app's child, on a named pipe, and
   Claude Code and Codex sessions on this computer list, upload and receive

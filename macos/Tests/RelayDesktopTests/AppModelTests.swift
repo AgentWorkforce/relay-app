@@ -274,7 +274,7 @@ final class AppModelTests: XCTestCase {
             try await Task.sleep(for: .milliseconds(10))
         }
         let frame = try await NativeVisibilityTests.renderedFrame(title: "Fresh Full Window Orchard", deadline: renderDeadline, output: output,
-            accepts: { $0.title("Fresh Full Window Orchard") != nil }) {
+            accepts: { $0.title("Fresh Full Window Orchard") != nil }, region: NativeVisibilityTests.chatListRegion) {
                 host.layoutSubtreeIfNeeded()
                 return try SessionRenderFixture.bitmap(for: host)
             }
@@ -291,7 +291,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(core.callCount("uploader.sessions.query"), stable, "Timestamp/push-only activity must not reset a query page")
     }
 
-    func testCoreQueryPagesReplaceWorkingSetAndUnchangedRepliesKeepIt() async throws {
+    func testCoreQueryOlderPagesStayBelowTheFirstAndUnchangedRepliesKeepThem() async throws {
         let initialRead = DispatchSemaphore(value: 0)
         let backgroundRead = DispatchSemaphore(value: 0)
         defer { initialRead.signal(); backgroundRead.signal() }
@@ -328,7 +328,9 @@ final class AppModelTests: XCTestCase {
         let beforePaging = core.callCount("uploader.sessions.query")
         await model.loadMoreSessions()
         XCTAssertEqual(core.allParams("uploader.sessions.query").dropFirst(beforePaging).first?["cursor"] as? String, "next")
-        XCTAssertEqual(model.sessions.map(\.sessionId), ["old-match"])
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first", "old-match"])
+        XCTAssertEqual(model.sessionOlderPages, 1)
+        XCTAssertFalse(model.canLoadMoreSessions, "The last page has no continuation")
         XCTAssertEqual(model.sessionLimit, 500)
         let rowsRevision = model.sessionRowsRevision
         let beforeUnchanged = core.callCount("uploader.sessions.query")
@@ -339,10 +341,97 @@ final class AppModelTests: XCTestCase {
                 && !model.isLoadingSessions
         }
         XCTAssertTrue(unchanged)
-        XCTAssertEqual(model.sessions.map(\.sessionId), ["old-match"])
+        XCTAssertNil(core.lastParams("uploader.sessions.query")?["cursor"] as? String, "After an older page, the first page is the one read again")
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first", "old-match"])
         XCTAssertEqual(model.sessionRowsRevision, rowsRevision)
         XCTAssertTrue(core.calls.filter { $0.method == "uploader.sessions.query" }.allSatisfy { $0.params["limit"] as? Int == 200 })
         XCTAssertFalse(core.calls.contains { $0.method == "uploader.sessions.list" })
+    }
+
+    func testOlderQueryPagesSurviveAFirstPageReadAgainAndEndWithTheQuery() async throws {
+        let title = Locked("Garden plan")
+        let staleCursors = Locked(false)
+        core.on("uploader.sessions.query") { params in
+            let cursor = params["cursor"] as? String
+            if cursor != nil, staleCursors.value {
+                throw FakeCore.Failure(kind: "busy", message: "Sessions changed. Refresh this page to continue.")
+            }
+            let row: (String, String) -> [String: Any] = { id, title in
+                ["source": "codex", "session_id": id, "title": title, "is_agent": false, "included": false, "status": "not_shared"]
+            }
+            let rows: [[String: Any]], next: Any
+            switch cursor {
+            case nil: rows = [row("first", title.value)]; next = "middle"
+            case "middle": rows = []; next = "last"   // A page can add nothing and still continue.
+            default: rows = [row("oldest", "Orchard notes")]; next = NSNull()
+            }
+            return ["sessions": rows, "local_sessions": [], "verification_pending": false, "revision": title.value.count,
+                    "unchanged": false, "candidates_scanned": 200, "next_cursor": next]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.canLoadMoreSessions && model.sessions.count == 1 }; XCTAssertTrue(ready)
+        await model.loadMoreSessions()
+        let empty = await eventually { model.sessionOlderPages == 1 && model.canLoadMoreSessions }; XCTAssertTrue(empty)
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first"])
+        await model.loadMoreSessions()
+        let all = await eventually { model.sessionOlderPages == 2 && !model.isLoadingSessions }; XCTAssertTrue(all)
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first", "oldest"])
+        XCTAssertFalse(model.canLoadMoreSessions)
+
+        // What a row shows changed: the first page is read again, alone.
+        title.value = "Garden plan, revised"
+        let before = core.callCount("uploader.sessions.query")
+        model.sessionPresentationChanged()
+        let renamed = await eventually { model.sessions.first?.title == "Garden plan, revised" }; XCTAssertTrue(renamed)
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first", "oldest"])
+        XCTAssertEqual(model.sessionOlderPages, 2)
+        XCTAssertTrue(core.allParams("uploader.sessions.query").dropFirst(before).allSatisfy { $0["cursor"] as? String == nil })
+
+        // A new search asks for other rows: the pages start over.
+        model.sessionSearch = "garden"
+        let restarted = await eventually { model.sessionOlderPages == 0 && model.sessions.map(\.sessionId) == ["first"] && model.canLoadMoreSessions }
+        XCTAssertTrue(restarted)
+
+        // A cursor whose snapshot is gone starts over rather than failing.
+        await model.loadMoreSessions()
+        let again = await eventually { model.sessionOlderPages == 1 && model.canLoadMoreSessions }; XCTAssertTrue(again)
+        staleCursors.value = true
+        await model.loadMoreSessions()
+        let recovered = await eventually { model.sessionOlderPages == 0 && model.sessions.map(\.sessionId) == ["first"] && !model.isLoadingSessions }
+        XCTAssertTrue(recovered)
+        XCTAssertNil(model.sessionsError)
+    }
+
+    func testUnhidingWhileHiddenSessionsShowKeepsTheOlderPages() async throws {
+        defaults.set(["codex:oldest"], forKey: "hiddenSessions.v1")
+        defaults.set(true, forKey: "showHiddenSessions.v1")
+        core.on("uploader.sessions.exclude") { _ in ["updated": 1] }
+        core.on("uploader.sessions.query") { params in
+            let older = params["cursor"] as? String != nil
+            return ["sessions": [["source": "codex", "session_id": older ? "oldest" : "first", "title": older ? "Orchard notes" : "Garden plan",
+                                  "is_agent": false, "included": false, "status": "not_shared"]],
+                    "local_sessions": [], "verification_pending": false, "revision": 7, "unchanged": false, "candidates_scanned": 200,
+                    "next_cursor": older ? NSNull() : "older" as Any]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.canLoadMoreSessions && model.sessions.count == 1 }; XCTAssertTrue(ready)
+        XCTAssertEqual(core.lastParams("uploader.sessions.query")?["hidden"] as? [String], [], "Shown hidden sessions are not left out of the query")
+        await model.loadMoreSessions()
+        let all = await eventually { model.sessions.map(\.sessionId) == ["first", "oldest"] }; XCTAssertTrue(all)
+        XCTAssertTrue(model.hiddenSessionIDs.contains("codex:oldest"))
+        await model.setSessionsHidden(keys: ["codex:oldest"], hidden: false)
+        XCTAssertFalse(model.hiddenSessionIDs.contains("codex:oldest"))
+        XCTAssertEqual(defaults.stringArray(forKey: "hiddenSessions.v1"), [])
+        let settled = await eventually { !model.isLoadingSessions }; XCTAssertTrue(settled)
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["first", "oldest"], "Unhiding one chat must not drop the pages read")
+        XCTAssertEqual(model.sessionOlderPages, 1)
     }
 
     func testCoreQueryFencesResponseFromAnEarlierSearch() async throws {
@@ -903,9 +992,9 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(caughtUp, "shown again, the table and the log catch up at once")
     }
 
-    /// An open transcript covers the table: session changes meanwhile do
-    /// not rebuild it, and closing the transcript catches it up at once.
-    func testOpenTranscriptStopsRebuildingTheTable() async throws {
+    /// The chat list stays beside an open transcript, so session changes
+    /// meanwhile still reach it.
+    func testOpenTranscriptKeepsTheChatListCurrent() async throws {
         core.on("sessions.transcript") { _ in ["entries": [], "next_cursor": NSNull()] }
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
@@ -932,18 +1021,14 @@ final class AppModelTests: XCTestCase {
         }
         await model.refreshSessions()
         XCTAssertEqual(model.sessions.count, 1)
-        try await Task.sleep(for: .milliseconds(400))
-        XCTAssertEqual(model.sessionResults.generation, generation, "the covered table is not rebuilt")
-
-        model.selectedLocalSession = nil
         let caughtUp = await eventually { model.sessionResults.generation > generation && model.sessionResults.rows.contains { $0.sessionID == "c" } }
-        XCTAssertTrue(caughtUp, "closing the transcript shows the current sessions")
+        XCTAssertTrue(caughtUp, "the chat list beside the transcript shows the current sessions")
     }
 
-    func testAccountReattachmentLandsOnChat() async {
+    func testAccountReattachmentLandsOnHome() async {
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
-        XCTAssertEqual(model.page, .chat)
+        XCTAssertEqual(model.page, .home)
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
         let ready = await eventually { model.phase == .attached }
@@ -956,7 +1041,7 @@ final class AppModelTests: XCTestCase {
         core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
         let reattached = await eventually { model.phase == .attached }
         XCTAssertTrue(reattached)
-        XCTAssertEqual(model.page, .chat)
+        XCTAssertEqual(model.page, .home)
     }
 
     func testSessionSearchClosesOnNavigationAndAccountReset() async {
@@ -2664,9 +2749,8 @@ final class AppModelTests: XCTestCase {
             let result = SessionSearchSnapshot(source: input, query: model.sessionSearch, sort: model.sessionSort).results()
             XCTAssertTrue(result.rows.contains { $0.title == "Session \(number)" })
             XCTAssertEqual(cache.rows(model: model, relay: model.relay).harnesses, ["codex"])
-            _ = cache.rowIndex(model: model, relay: model.relay).state(for: source.rows[0])
         }
-        XCTAssertEqual(cache.rowsBuildCount, builds.0, "100 settled queries, header renders and table lookups must perform zero merges")
+        XCTAssertEqual(cache.rowsBuildCount, builds.0, "100 settled queries and header renders must perform zero merges")
         XCTAssertEqual(cache.metadataBuildCount, builds.1, "Query edits must perform zero metadata/index rebuilds")
     }
 
@@ -2734,7 +2818,7 @@ final class AppModelTests: XCTestCase {
         let online = await eventually { model.core?.push["fix-tests"]?.isLive == true }
         XCTAssertTrue(online)
         let row = cache.snapshot(model: model, relay: model.relay).metadata["codex:a"]!.row
-        XCTAssertEqual(cache.rowIndex(model: model, relay: model.relay).state(for: row).presence, .online)
+        XCTAssertEqual(row.relay.map { model.relay.presence(of: $0) }, .online)
         XCTAssertGreaterThan(cache.metadataBuildCount, metadataBuilds)
         XCTAssertEqual(cache.rowsBuildCount, builds, "Roster, archives and push metadata must not redo the merge")
         model.relay.accountChanged()
@@ -2865,118 +2949,6 @@ final class AppModelTests: XCTestCase {
         }]
     }
 
-    private func scrollView(in view: NSView) -> NSScrollView? {
-        // The toolbar also contains a horizontal scroll view for filter chips.
-        if let scroll = view as? NSScrollView, scroll.hasVerticalScroller { return scroll }
-        return view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
-    }
-
-    func testSessionListEndIgnoresAnUnmeasuredLazyStack() {
-        let row = SessionListEndMeasurement.rowHeight
-        XCTAssertFalse(SessionListEndMeasurement.isNearEnd(
-            contentHeight: 9 * row, contentMaxY: 9 * row, viewportHeight: 600, renderedRows: 500),
-            "A footer placed after the first realized rows is not the end of the list")
-        XCTAssertFalse(SessionListEndMeasurement.isNearEnd(
-            contentHeight: 500 * row - 1, contentMaxY: 600, viewportHeight: 600, renderedRows: 500),
-            "A measurement one point short of the rendered rows is still incomplete")
-        XCTAssertFalse(SessionListEndMeasurement.isNearEnd(
-            contentHeight: 500 * row, contentMaxY: 500 * row, viewportHeight: 600, renderedRows: 500),
-            "The first viewport stays on the first page")
-        XCTAssertFalse(SessionListEndMeasurement.isNearEnd(
-            contentHeight: 500 * row, contentMaxY: 600 + SessionListEndMeasurement.nearEndSlack + 1,
-            viewportHeight: 600, renderedRows: 500),
-            "The end just outside the slack must not page")
-        XCTAssertTrue(SessionListEndMeasurement.isNearEnd(
-            contentHeight: 500 * row, contentMaxY: 600, viewportHeight: 600, renderedRows: 500),
-            "Scrolling the measured list to its end loads the next page")
-        XCTAssertTrue(SessionListEndMeasurement.isNearEnd(
-            contentHeight: 500 * row, contentMaxY: 600 + SessionListEndMeasurement.nearEndSlack,
-            viewportHeight: 600, renderedRows: 500),
-            "The end within the same slack still loads the next page")
-        XCTAssertTrue(SessionListEndMeasurement.isNearEnd(
-            contentHeight: 120, contentMaxY: 120, viewportHeight: 600, renderedRows: 0),
-            "A short filtered list is at its end and must keep paging")
-        XCTAssertFalse(SessionListEndMeasurement.isNearEnd(
-            contentHeight: 0, contentMaxY: 0, viewportHeight: 600, renderedRows: 500),
-            "A missing coordinate space must not page")
-    }
-
-    func testSessionViewportLoadsOnlyWhenScrolledNearEnd() async throws {
-        // The independent initial Relay refresh can add a row after the upload
-        // list is already laid out. Hold that transition to exercise the lazy
-        // stack's reconciliation before making a native end-scroll gesture.
-        let initialRelayRead = DispatchSemaphore(value: 0)
-        defer { initialRelayRead.signal() }
-        let relayRequested = Locked(false)
-        core.on("sessions.list") { _ in
-            if !relayRequested.value {
-                relayRequested.value = true
-                initialRelayRead.wait()
-            }
-            return ["sessions": [["target": ["kind": "codex", "id": "a"], "title": "Fix tests", "live": true,
-                                   "registration": NSNull(), "suggested_name": "fix-tests"]]]
-        }
-        core.on("uploader.sessions.list") { params in
-            Self.history(min(params["limit"] as? Int ?? 500, 503))
-        }
-        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
-        let model = model()
-        await model.bootstrapIfNeeded()
-        let ready = await eventually { model.canLoadMoreSessions }
-        XCTAssertTrue(ready)
-        await model.connectionRefresh?.value
-        let initialRefreshStarted = await eventually {
-            relayRequested.value && model.relay.isRefreshing && model.canLoadMoreSessions
-        }
-        XCTAssertTrue(initialRefreshStarted)
-        XCTAssertTrue(model.canLoadMoreSessions, "Connection refresh can finish while the independent initial Relay refresh is held")
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 600),
-                              styleMask: [.titled], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let host = NSHostingView(rootView: LocalSessionsView(relay: model.relay).environment(model))
-        window.contentView = host
-        window.orderFront(nil)
-        defer { window.close(); model.shutdown() }
-        let laidOut = await eventually {
-            guard let scroll = self.scrollView(in: host) else { return false }
-            return model.canLoadMoreSessions
-                && (scroll.documentView?.bounds.height ?? 0) >= CGFloat(model.sessions.count) * SessionListEndMeasurement.rowHeight
-                && (scroll.documentView?.bounds.height ?? 0) > scroll.contentView.bounds.height
-        }
-        XCTAssertTrue(laidOut)
-        XCTAssertEqual(model.sessionLimit, 500, "The first viewport must not load all history")
-        initialRelayRead.signal()
-        let inputsSettled = await eventually {
-            model.relay.sessions.count == 1 && !model.relay.isRefreshing && !model.isLoadingSessions
-                && self.core.calls.filter { $0.method == "uploader.sessions.list" }.count >= 2
-        }
-        XCTAssertTrue(inputsSettled, "Both independent initial reads must finish before the end-scroll gesture")
-        let finalRowsLaidOut = await eventually {
-            guard let scroll = self.scrollView(in: host) else { return false }
-            let rendered = model.sessionSearchSource.rows(model: model, relay: model.relay).values.count
-            return rendered == 501 && (scroll.documentView?.bounds.height ?? 0) >= CGFloat(rendered) * SessionListEndMeasurement.rowHeight
-        }
-        XCTAssertTrue(finalRowsLaidOut, "Layout must include the Relay-only row added by the held initial refresh")
-        XCTAssertEqual(model.sessionLimit, 500, "Settling initial sources at the top must not fetch older history")
-        let scroll = try XCTUnwrap(scrollView(in: host))
-        let document = try XCTUnwrap(scroll.documentView)
-        let loaded = await eventually {
-            if model.sessions.count == 503 { return true }
-            guard model.canLoadMoreSessions else { return false }
-            // LazyVStack corrects its estimated extent as rows are realized.
-            // Continue the native end-scroll gesture until the current, fully
-            // measured document end is reached, rather than an earlier estimate.
-            let end = max(0, document.bounds.maxY - scroll.contentView.bounds.height)
-            scroll.contentView.scroll(to: NSPoint(x: 0, y: end))
-            scroll.reflectScrolledClipView(scroll.contentView)
-            return false
-        }
-        XCTAssertTrue(loaded, "Scrolling to the end must fetch older sessions without a button; document=\(document.bounds), clip=\(scroll.contentView.bounds), loading=\(model.isLoadingSessions), canPage=\(model.canLoadMoreSessions)")
-        XCTAssertEqual(model.sessionLimit, 1000)
-        XCTAssertTrue(core.calls.contains { $0.method == "uploader.sessions.list" && $0.params["limit"] as? Int == 1000 },
-                      "Reaching the final viewport must issue the next legacy page request")
-    }
-
     func testFilteredViewportLoadsOlderSessionsAutomatically() async {
         core.on("uploader.sessions.list") { params in
             Self.history(min(params["limit"] as? Int ?? 500, 503))
@@ -3054,7 +3026,7 @@ final class AppModelTests: XCTestCase {
 
     func testLocalSessionLanding() async throws {
         let model = model()
-        XCTAssertEqual(model.page, .chat)
+        XCTAssertEqual(model.page, .home)
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         await model.bootstrapIfNeeded()
         await model.refreshVisibleState()

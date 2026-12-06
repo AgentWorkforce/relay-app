@@ -45,5 +45,6 @@ pub mod session_locations;
 pub mod site_build;
 pub mod skip_panel;
 pub mod service_callers;
+pub mod work_groups;
 #[cfg(test)]
 mod workspace_recovery_tests;

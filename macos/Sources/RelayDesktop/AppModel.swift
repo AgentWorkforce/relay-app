@@ -3,6 +3,7 @@ import Foundation
 import Observation
 import OSLog
 import RelayDesktopCore
+import SystemConfiguration
 import UserNotifications
 
 /// The app's state: a client of the relay core that keeps only what the
@@ -183,6 +184,13 @@ final class AppModel {
     private(set) var queryArchivedSessionKeys: Set<String>? { didSet { if oldValue != queryArchivedSessionKeys { sessionSearchMetadataRevision &+= 1 } } }
     private(set) var queriedLocalSessions: [LocalSession]? { didSet { if oldValue != queriedLocalSessions { sessionRowsRevision &+= 1 } } }
     private(set) var sessionNextCursor: String?
+    /// How many older query pages are kept below the first, which is read
+    /// again after every change. Read by the chat list's end, so each page
+    /// read lets it ask for the next.
+    private(set) var sessionOlderPages = 0
+    /// An older page that waits for upload verification added nothing; the
+    /// next read of the first page lets the list ask again.
+    @ObservationIgnored private var sessionOlderPageWaiting = false
     private(set) var sessionFacets: SessionFacetsPage? { didSet { if oldValue != sessionFacets { sessionRowsRevision &+= 1 } } }
     @ObservationIgnored private var sessionFacetsTask: Task<Void, Never>?
     private(set) var sessionCursor: String?
@@ -199,18 +207,23 @@ final class AppModel {
     @ObservationIgnored private var sessionQueryRevision = 0
     private(set) var sessionVerificationPending = false
     @ObservationIgnored private var sessionKnownRevision: Int?
-    func sessionPresentationChanged() { sessionQueryChanged() }
+    func sessionPresentationChanged() { sessionFirstPageChanged() }
     func localSessionPresentationChanged() {
         // Let an in-flight first page publish, then coalesce one current read.
-        // Completed pages reset so a new live row is not hidden off-page.
+        // Completed pages read the first again so a new live row is not
+        // hidden off-page.
         if queriedLocalSessions == nil { Task { await refreshSessions() } }
-        else { sessionQueryChanged() }
+        else { sessionFirstPageChanged() }
     }
-    private func sessionQueryChanged() {
+    /// What the rows show changed, not which rows the query asks for: the
+    /// first page is read again and the older pages below it are kept.
+    private func sessionFirstPageChanged() { sessionQueryChanged(keepingOlderPages: true) }
+    /// The query itself changed: its pages start over from the first.
+    private func sessionQueryChanged(keepingOlderPages: Bool = false) {
         sessionQueryRevision += 1
         sessionKnownRevision = nil
         sessionCursor = nil
-        sessionNextCursor = nil
+        if !keepingOlderPages || sessionOlderPages == 0 { forgetOlderSessionPages() }
         sessionQueryTask?.cancel()
         guard phase == .attached else { return }
         sessionQueryTask = Task { [weak self] in
@@ -218,6 +231,11 @@ final class AppModel {
             guard !Task.isCancelled, let self else { return }
             await self.refreshSessions()
         }
+    }
+    private func forgetOlderSessionPages() {
+        sessionNextCursor = nil
+        sessionOlderPageWaiting = false
+        if sessionOlderPages != 0 { sessionOlderPages = 0 }
     }
     func firstSessionPage() async { sessionQueryChanged(); sessionQueryTask?.cancel(); await refreshSessions() }
 
@@ -251,7 +269,9 @@ final class AppModel {
             // A retired hide still waiting for its exclusion keeps its old id.
             let saved = defaults.stringArray(forKey: "hiddenSessions.v1") ?? []
             defaults.set(LocalSessionRow.savedHiddenIDs(hiddenSessionIDs, saved: saved), forKey: "hiddenSessions.v1")
-            if oldValue != hiddenSessionIDs { sessionQueryChanged() }
+            // While hidden sessions show, the query leaves none out, so the
+            // same pages stand and only the first is read again.
+            if oldValue != hiddenSessionIDs { sessionQueryChanged(keepingOlderPages: showHiddenSessions) }
         }
     }
     private(set) var hidingSessionIDs: Set<String> = []
@@ -298,7 +318,7 @@ final class AppModel {
               !visible.contains(where: { $0.id == opened.id }) else { return visible }
         return visible + [rows.first(where: { $0.id == opened.id }) ?? opened]
     }
-    var page: DesktopPage = .chat {
+    var page: DesktopPage = .home {
         didSet {
             if page != .sessions { showsSessionSearch = false }
             if oldValue != page {
@@ -574,12 +594,12 @@ final class AppModel {
     @ObservationIgnored private var menuSummaryCache: (key: MenuSummaryKey, summary: MenuSummary)?
     /// The request log's reader: runs while a window or the panel shows.
     @ObservationIgnored private var requestLogTask: Task<Void, Never>?
-    /// The Sessions table's results: searched, sorted and grouped off the
-    /// main thread, while the table is on screen.
+    /// The Sessions chat list's results: searched, sorted and grouped off
+    /// the main thread, while the list is on screen.
     let sessionResults = SessionSearchProjection()
     @ObservationIgnored private var sessionResultsFeed: ModelReaction<SessionResultsInput>?
     @ObservationIgnored private var appliedSessionResultsInput: SessionResultsInput?
-    @ObservationIgnored private var sessionTableShown = false
+    @ObservationIgnored private var sessionListShown = false
     @ObservationIgnored private var hasBootstrapped = false
     @ObservationIgnored private var migratedSettings = false
     /// Bumped whenever the uploader's connection changes, so answers to
@@ -721,6 +741,8 @@ final class AppModel {
     var workspaceUsage: WorkspaceUsage? { core?.workspace.usage }
     /// The full indexed history, independent of loaded rows, filters and hidden sessions.
     private(set) var localSessionCountText = "Counting sessions…"
+    /// Sessions on this machine, as Your machines counts them; nil while counting.
+    private(set) var localSessionTotal: Int?
     /// The uploader's status as the window and panel show it.
     private(set) var statusViewModel: StatusViewModel? { didSet { updateRelayProblem() } }
     /// What a session's upload state reads from the status.
@@ -743,8 +765,10 @@ final class AppModel {
         if let status, !status.upgrading, phase != .preparingSessions {
             let count = status.sessions.total
             text = "\(count) \(count == 1 ? "session" : "sessions") on this machine"
+            if localSessionTotal != count { localSessionTotal = count }
         } else {
             text = "Counting sessions…"
+            if localSessionTotal != nil { localSessionTotal = nil }
         }
         if localSessionCountText != text { localSessionCountText = text }
         let shown = status.map(StatusViewModel.init(status:))
@@ -970,15 +994,15 @@ final class AppModel {
                             hidden: hiddenSessionIDs, showHidden: showHiddenSessions)
     }
 
-    /// The Sessions table came on screen or left it, its window included.
-    func sessionTableVisibilityChanged(_ shown: Bool) {
-        guard sessionTableShown != shown else { return }
-        sessionTableShown = shown
+    /// The Sessions chat list came on screen or left it, its window included.
+    func sessionListVisibilityChanged(_ shown: Bool) {
+        guard sessionListShown != shown else { return }
+        sessionListShown = shown
         feedSessionResults()
     }
 
     private func feedSessionResults() {
-        if sessionTableShown {
+        if sessionListShown {
             sessionResultsFeed?.start()
         } else {
             sessionResultsFeed?.stop()
@@ -1692,7 +1716,7 @@ final class AppModel {
             Task { await refreshSessionPreview() }
         }
         if (before == .signingIn || before == .waitingForBrowser) && (after == .preparingSessions || after == .attached) {
-            page = .chat
+            page = .home
             showMainWindow()
         }
         if after == .attached && before != .attached {
@@ -1824,6 +1848,153 @@ final class AppModel {
         return true
     }
 
+    // MARK: Home and Your machines
+
+    /// The site, person and workspace reads belong to. Another person or
+    /// workspace drops what was read for the last one at once, before any
+    /// new read answers.
+    var readIdentity: String { "\(siteURL)|\(accountID ?? "")|\(workspaceID ?? "")" }
+
+    /// Skip's projects for Home and Topics' fallback, from `chat.projects`;
+    /// nil until read for the current person and workspace.
+    var projects: ProjectsState? { projectsIdentity == readIdentity ? projectsRead : nil }
+    /// Why the projects could not be read; the core's sentence.
+    var projectsError: String? { projectsIdentity == readIdentity ? projectsReadError : nil }
+    private var projectsRead: ProjectsState?
+    private var projectsReadError: String?
+    /// Whose projects these are; another person or workspace drops them.
+    private var projectsIdentity = ""
+    /// The latest projects read; an earlier one's answers are stale.
+    @ObservationIgnored private var projectsGeneration = 0
+
+    var workTopics: [WorkTopic] { WorkTopic.list(projects?.report) }
+
+    /// The pipeline's work groups as Topics, read as the signed-in person
+    /// through `work_groups.read`; nil while none were read. An unavailable
+    /// or refused read is nil and never widens to other data.
+    var workGroupTopics: [WorkGroupTopic]? { workGroupsIdentity == readIdentity ? workGroupsRead : nil }
+    private var workGroupsRead: [WorkGroupTopic]?
+    /// Whose work groups these are; another person or workspace drops them.
+    private var workGroupsIdentity = ""
+    /// The latest work-groups request; an answer to an earlier one is stale.
+    @ObservationIgnored private var workGroupsRequest = 0
+
+    /// Reads the work groups again. An outage keeps what is shown; an
+    /// unavailable or refused read, or pages that do not agree, show Skip's
+    /// projects instead. Only the latest request's answer is applied, and
+    /// only while the same person and workspace are signed in.
+    func refreshWorkGroups() async {
+        let identity = readIdentity
+        if identity != workGroupsIdentity {
+            workGroupsIdentity = identity
+            workGroupsRead = nil
+        }
+        workGroupsRequest += 1
+        let request = workGroupsRequest
+        guard let workspace = workspaceID, !workspace.isEmpty else { return }
+        guard let answer = try? await client.workGroupsRead(),
+              request == workGroupsRequest, identity == readIdentity, identity == workGroupsIdentity else { return }
+        workGroupsRead = WorkGroupTopic.topics(answer, workspace: workspace)
+    }
+
+    /// What Topics lists: work groups when read, else Skip's projects.
+    var topicsSource: TopicsSource { TopicsSource(workGroups: workGroupTopics) }
+
+    /// The sessions Skip says need the person, by session id.
+    var needsYouSessionIDs: Set<String> {
+        Set((projects?.report?.projects ?? []).flatMap(\.sessions).filter { $0.state == .needsYou }.map(\.sessionId))
+    }
+
+    /// This computer, then every other computer with agents on the relay.
+    var machines: [WorkspaceMachine] {
+        WorkspaceMachine.list(computerName: Self.computerName, hostNames: Self.hostNames,
+                              localSessions: localSessionTotal ?? 0, roster: relay.roster)
+    }
+
+    /// This Mac's name, as Sharing in System Settings shows it.
+    static let computerName = Host.current().localizedName ?? ""
+    /// This Mac's host names (`Example-MacBook-Pro.local`), which other
+    /// apps' agents here are registered under.
+    static let hostNames = [SCDynamicStoreCopyLocalHostName(nil) as String?, SCDynamicStoreCopyComputerName(nil, nil) as String?]
+        .compactMap { $0 }
+
+    /// Whether this workspace's projects were asked for once already, so a
+    /// Cloud with no report builds one by itself only the first time.
+    @ObservationIgnored private var projectsRequested = false
+
+    /// Reads Skip's projects; `refresh` asks Cloud to work them out again.
+    /// A Cloud that keeps reports (`durable`) but has none yet is asked to
+    /// build one, once; while it builds, the report is read again every few
+    /// seconds for up to two minutes.
+    func refreshProjects(refresh: Bool = false) async {
+        let identity = readIdentity
+        if identity != projectsIdentity {
+            projectsIdentity = identity
+            projectsRead = nil
+            projectsReadError = nil
+            projectsRequested = false
+        }
+        projectsGeneration += 1
+        let generation = projectsGeneration
+        // This read is still the latest, for the same person and workspace.
+        func current() -> Bool { generation == projectsGeneration && identity == projectsIdentity && identity == readIdentity }
+        do {
+            var read = refresh ? try await client.chatProjectsRefresh() : try await client.chatProjects()
+            guard current() else { return }
+            projectsRead = read
+            projectsReadError = read.error
+            if !refresh, !projectsRequested, read.report == nil, read.durable == true, !read.refreshing {
+                projectsRequested = true
+                read = try await client.chatProjectsRefresh()
+                guard current() else { return }
+                projectsRead = read
+                projectsReadError = read.error
+            }
+            projectsRequested = true
+            var polls = 0
+            while read.refreshing, polls < 24, !Task.isCancelled {
+                polls += 1
+                try await Task.sleep(for: .seconds(5))
+                read = try await client.chatProjects()
+                guard current() else { return }
+                projectsRead = read
+                projectsReadError = read.error
+            }
+        } catch is CancellationError {
+        } catch {
+            guard current() else { return }
+            projectsReadError = error.localizedDescription
+        }
+    }
+
+    func showHome() {
+        selectedLocalSession = nil
+        page = .home
+    }
+
+    func showMachine(_ machine: WorkspaceMachine) {
+        if machine.kind == .thisComputer {
+            showLocalSessions(search: "")
+        } else {
+            selectedLocalSession = nil
+            page = .machine(machine.id)
+        }
+    }
+
+    /// Opens one of a project's chats in Sessions; false when this computer
+    /// does not have it.
+    @discardableResult
+    func openProjectSession(_ session: ProjectSession) -> Bool {
+        openSession(source: session.source, sessionId: session.sessionId)
+    }
+
+    /// Opens a session named by its harness and id, if it is on this
+    /// computer.
+    func openSession(source: String, sessionId: String) -> Bool {
+        performSkipAction(SkipAppAction(kind: .openSession, sessionId: "\(source):\(sessionId)"))
+            || performSkipAction(SkipAppAction(kind: .openSession, sessionId: sessionId))
+    }
+
     func showLocalSessions(search: String? = nil) {
         if let search { sessionSearch = search }
         selectedLocalSession = nil
@@ -1884,7 +2055,7 @@ final class AppModel {
         sessionKnownRevision = nil
         sessionVerificationPending = false
         sessionCursor = nil
-        sessionNextCursor = nil
+        forgetOlderSessionPages()
         sessionQueryRevision += 1
         selectedLocalSession = nil
         showsSessionSearch = false
@@ -1969,10 +2140,14 @@ final class AppModel {
         do {
             let response: UploadSessions
             var queriedPage: SessionQueryPage?
+            // An older page is read once, below the pages kept; the first is
+            // read again after every change, so only it sends the revision.
+            let olderCursor = sessionCursor
             if client.offers(CoreMethod.uploaderSessionsQuery) {
                 let page = try await client.uploaderSessionsQuery(SessionQueryParams(
-                    ascending: sessionSort.ascending, cursor: sessionCursor,
-                    hidden: showHiddenSessions ? [] : Array(hiddenSessionIDs).sorted(), knownRevision: sessionKnownRevision, limit: 200,
+                    ascending: sessionSort.ascending, cursor: olderCursor,
+                    hidden: showHiddenSessions ? [] : Array(hiddenSessionIDs).sorted(),
+                    knownRevision: olderCursor == nil ? sessionKnownRevision : nil, limit: 200,
                     presentation: SessionQueryPresentation(
                         idleNames: relay.roster.filter { $0.liveness == .idle }.map(\.name).sorted(),
                         preparing: Array(requestingUploads).sorted(),
@@ -1981,8 +2156,11 @@ final class AppModel {
                     query: sessionSearch, sort: Self.querySort(sessionSort.column)))
                 guard queryRevision == sessionQueryRevision else { sessionsReadAgain = true; return }
                 guard revision == connectionRevision, selection == selectionRevision, titleRevision == relay.titleWriteRevision else { sessionsReadAgain = true; return }
-                sessionKnownRevision = page.verificationPending ? nil : page.revision
-                if sessionVerificationPending != page.verificationPending { sessionVerificationPending = page.verificationPending }
+                if olderCursor == nil {
+                    sessionKnownRevision = page.verificationPending ? nil : page.revision
+                    if sessionVerificationPending != page.verificationPending { sessionVerificationPending = page.verificationPending }
+                    sessionOlderPageWaiting = false
+                }
                 if page.unchanged {
                     // Nothing on screen changes: publish nothing.
                     sessionsRefreshed()
@@ -1991,7 +2169,20 @@ final class AppModel {
                     return
                 }
                 queriedPage = page
-                response = UploadSessions(sessions: page.sessions, sharingMode: sharingMode)
+                // Older pages stay below the first; every row is sorted and
+                // searched again here, so a row both hold shows once.
+                if olderCursor != nil {
+                    sessionCursor = nil
+                    let joined = SessionQueryPages.extended(uploads: page.sessions, local: page.localSessions, archived: page.archivedKeys,
+                        keptUploads: sessions, keptLocal: queriedLocalSessions ?? [], keptArchived: queryArchivedSessionKeys)
+                    queriedPage = page.joined(joined, nextCursor: page.nextCursor)
+                    sessionOlderPageWaiting = page.verificationPending && page.sessions.isEmpty && page.localSessions.isEmpty
+                } else if sessionOlderPages > 0 {
+                    let joined = SessionQueryPages.refreshed(uploads: page.sessions, local: page.localSessions, archived: page.archivedKeys,
+                        keptUploads: sessions, keptLocal: queriedLocalSessions ?? [], keptArchived: queryArchivedSessionKeys)
+                    queriedPage = page.joined(joined, nextCursor: sessionNextCursor)
+                }
+                response = UploadSessions(sessions: queriedPage?.sessions ?? page.sessions, sharingMode: sharingMode)
             } else {
                 response = try await client.uploaderSessionsList(LimitParams(limit: sessionLimit))
             }
@@ -2007,6 +2198,7 @@ final class AppModel {
                 if queryArchivedSessionKeys != archived { queryArchivedSessionKeys = archived }
             } else if queryArchivedSessionKeys != nil { queryArchivedSessionKeys = nil }
             if sessions != response.sessions { sessions = response.sessions }
+            if olderCursor != nil, queriedPage != nil { sessionOlderPages += 1 }
             refreshSessionFacets()
             relay.reconcileTitleEdits()
             reconcileHiddenSessions()
@@ -2016,10 +2208,16 @@ final class AppModel {
         } catch {
             guard revision == connectionRevision, queryRevision == sessionQueryRevision else { return }
             if let core = error as? CoreError, core.kind == ErrorKind.busy.rawValue, sessionCursor != nil {
+                // The pages' snapshot is gone: start over from the first.
                 sessionCursor = nil
+                sessionKnownRevision = nil
+                forgetOlderSessionPages()
                 sessionsReadAgain = true
                 return
             }
+            // A failed older page is not asked for again until the first
+            // page has been read.
+            if sessionCursor != nil { sessionCursor = nil; sessionOlderPageWaiting = true }
             if sessionsError != error.localizedDescription { sessionsError = error.localizedDescription }
         }
     }
@@ -2103,12 +2301,12 @@ final class AppModel {
 
     var canLoadMoreSessions: Bool {
         phase == .attached && !isLoadingSessions && previewSessionIDs.isEmpty
-            && (client.offers(CoreMethod.uploaderSessionsQuery) ? sessionNextCursor != nil : sessions.count >= sessionLimit && sessionLimit < 10_000)
+            && (client.offers(CoreMethod.uploaderSessionsQuery) ? sessionNextCursor != nil && !sessionOlderPageWaiting : sessions.count >= sessionLimit && sessionLimit < 10_000)
     }
 
     func loadMoreSessions() async {
         guard canLoadMoreSessions else { return }
-        if client.offers(CoreMethod.uploaderSessionsQuery) { sessionCursor = sessionNextCursor; sessionKnownRevision = nil }
+        if client.offers(CoreMethod.uploaderSessionsQuery) { sessionCursor = sessionNextCursor }
         else { sessionLimit = min(10_000, sessionLimit + Self.sessionPage) }
         await refreshSessions()
     }

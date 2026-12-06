@@ -39,14 +39,8 @@ struct MainWindowView: View {
     private var minimumSize: CGSize { zoom.fitted(Self.actualMinimumSize, in: UIZoom.usableMainScreen) }
 
     private var connected: some View {
-        HStack(spacing: 0) {
-            if !(model.skipPanel.isEnabled && model.skipPanel.layout == .fullWindow) {
-                workspace
-            }
-            if model.skipPanel.isEnabled {
-                SkipPanelView(panel: model.skipPanel)
-            }
-        }
+        // Skip lives on Home now; the panel beside every page is gone.
+        workspace
         // The panel follows the signed-in person and workspace: another one
         // clears it before anything of theirs is read.
         .task(id: skipIdentity) {
@@ -57,23 +51,12 @@ struct MainWindowView: View {
         .onChange(of: model.isCoreConnected) { model.skipPanel.connectionChanged() }
     }
 
-    /// The page shown, as Skip is told about it.
+    /// Home, as Skip is told about it. Only Home talks to Skip.
     private var skipPage: SkipPageSnapshot? {
-        guard model.skipPanel.isEnabled else { return nil }
-        switch model.page {
-        case .chat:
-            return SkipPageDescriber.chatPage(
-                selected: model.selectedChatAgent, rows: model.chatSessionRows, transcript: model.skipPanel.transcript
-            )
-        case .sessions:
-            guard let row = model.selectedLocalSession else {
-                return SkipPageDescriber.sessions(model.sessionResults.rows, search: model.sessionSearch)
-            }
-            let shown = model.skipPanel.transcript
-            return SkipPageDescriber.session(row, entries: shown?.id == row.id ? shown?.entries ?? [] : [])
-        case .settings(let pane):
-            return SkipPageDescriber.settings(pane)
-        }
+        guard model.skipPanel.isEnabled, model.page == .home else { return nil }
+        let home = HomePageText.describe(topics: model.workTopics, machines: model.machines,
+                                         liveOnRelay: model.relay.liveOnRelayCount)
+        return SkipPageSnapshot(key: HomePageText.key, title: HomePageText.title, text: home.text, basis: home.basis)
     }
 
     /// Whose pages these are: another site, person or workspace starts
@@ -96,6 +79,11 @@ struct MainWindowView: View {
             ) {
                 VStack(alignment: .leading, spacing: 0) {
                     switch model.page {
+                    case .home: HomePage()
+                    case .machine(let id):
+                        // Another person or workspace starts the page over:
+                        // no session opened for the last one stays on screen.
+                        MachinePage(machineID: id).id("\(model.readIdentity)|\(id)")
                     case .chat: ChatPage(relay: model.relay).id(model.relay.sendAccountToken)
                     case .sessions: LocalSessionsView(relay: model.relay)
                     case .settings(let pane): SettingsPaneView(pane: pane)

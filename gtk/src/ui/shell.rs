@@ -1,13 +1,13 @@
-//! One global header with workspace, session search, and account menus.
-//! Settings alone has contextual navigation below the header.
+//! One global header with workspace, session search, and account menus,
+//! over the left panel: Settings' panes in Settings, else Home, Sessions,
+//! Your machines and Saved views (`navigation.rs`).
 
-use super::app::{Action, App};
+use super::app::App;
 use super::pages::Pages;
 use super::settings_page::SettingsPage;
 use super::state::{Page, Pane, Section};
 use super::widgets::{
-    self, avatar, clear, hbox, section_title, sidebar_row, text, vbox, with_dot, Dot, LabelStyle,
-    RowExtras,
+    self, clear, hbox, section_title, sidebar_row, text, vbox, Dot, LabelStyle, RowExtras,
 };
 use crate::models::LocalSessionQuery;
 use gtk::prelude::*;
@@ -15,6 +15,8 @@ use gtk4 as gtk;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+mod account;
+mod navigation;
 mod notices;
 mod providers;
 mod status_bar;
@@ -23,17 +25,18 @@ mod upgrade_notice;
 
 /// The shell's widgets that change after it is built.
 pub struct Shell {
-    /// The window's content: the workspace (`root`), then Skip's panel.
+    /// The window's content: the workspace (`root`).
     pub frame: gtk::Box,
     /// The workspace: header, pages and status bar.
     pub root: gtk::Box,
     pub sessions_button: gtk::Button,
+    /// Home's and a machine's title, in the header beside the brand.
+    pub header_title: gtk::Label,
     pub header: gtk::Box,
     pub header_search: gtk::Box,
     pub settings_back: gtk::Button,
     pub account_button: gtk::Button,
     pub sidebar: gtk::Box,
-    pub header_grouping: gtk::Box,
     pub sidebar_rows: gtk::Box,
     pub topbar: gtk::Box,
     pub topbar_separator: gtk::Separator,
@@ -49,7 +52,12 @@ pub struct Shell {
     pub relay_count_text: gtk::Label,
     pub settings: SettingsPage,
     pub pages: Pages,
+    /// Skip's conversation, at the head of Home.
     pub skip: super::skip_panel::SkipPanel,
+    pub home: super::home::HomePage,
+    pub machine: super::machine_page::MachinePage,
+    /// Sessions: the agent chats beside the one to pick.
+    pub agent_chats: super::agent_chats::AgentChatsPanel,
 }
 
 impl Shell {
@@ -69,10 +77,15 @@ impl Shell {
         super::zoom::size(&sessions_button, -1, 44);
         super::zoom::margins(&sessions_button, 0, 14, 0, 0);
         sessions_button.set_valign(gtk::Align::Center);
-        widgets::name(&sessions_button, "Sessions");
-        let home = app.on(|app| app.open_section(Section::Mine));
+        widgets::name(&sessions_button, crate::models::SIDEBAR_HOME);
+        let home = app.on(|app| app.go(Page::Home));
         sessions_button.connect_clicked(move |_| home());
         header.append(&sessions_button);
+        let header_title = text("", &["header-title"]).ellipsized();
+        header_title.set_valign(gtk::Align::Center);
+        header_title.set_hexpand(true);
+        header_title.set_visible(false);
+        header.append(&header_title);
         let header_search = hbox(0, &[]);
         header_search.set_hexpand(true);
         header_search.set_valign(gtk::Align::Center);
@@ -81,9 +94,6 @@ impl Shell {
         let back_home = app.on(|app| app.open_section(Section::Mine));
         settings_back.connect_clicked(move |_| back_home());
         header.insert_child_after(&settings_back, Some(&sessions_button));
-        let header_grouping = hbox(0, &[]);
-        header_grouping.set_valign(gtk::Align::Center);
-        header.append(&header_grouping);
         let account_button = gtk::Button::new();
         account_button.add_css_class("flat");
         account_button.add_css_class("header-account");
@@ -125,6 +135,14 @@ impl Shell {
         for (name, page) in pages.named() {
             page_stack.add_named(&page, Some(name));
         }
+        let skip = super::skip_panel::SkipPanel::build(app);
+        let home = super::home::HomePage::build(app, &skip.root);
+        page_stack.add_named(&home.root, Some(Page::Home.stack_name()));
+        let agent_chats = super::agent_chats::AgentChatsPanel::build();
+        page_stack.add_named(&agent_chats.root, Some(Page::Sessions.stack_name()));
+        app.connect_agent_chats(&agent_chats);
+        let machine = super::machine_page::MachinePage::build();
+        page_stack.add_named(&machine.root, Some(Page::Machine.stack_name()));
         app.connect_sessions_page(&pages.sessions, &root);
         app.connect_messages_page(&pages.messages);
         app.connect_chat_page(&pages.chat);
@@ -160,20 +178,18 @@ impl Shell {
         main.insert_child_after(&page_error, Some(&topbar_separator));
         root.append(&bar);
         root.set_hexpand(true);
-        let skip = super::skip_panel::SkipPanel::build(app);
         let frame = hbox(0, &[]);
         frame.append(&root);
-        frame.append(&skip.root);
         Rc::new(Shell {
             frame,
             root,
             sessions_button,
+            header_title,
             header,
             header_search,
             settings_back,
             account_button,
             sidebar,
-            header_grouping,
             sidebar_rows,
             topbar,
             topbar_separator,
@@ -188,6 +204,9 @@ impl Shell {
             settings,
             pages,
             skip,
+            home,
+            machine,
+            agent_chats,
         })
     }
 }
@@ -240,6 +259,20 @@ impl App {
         self.refresh_page();
     }
 
+    /// The machine page's machine, by name.
+    fn shown_machine_name(&self) -> String {
+        let id = self.with_state(|state| state.workspace.machine.clone());
+        let machines = self.workspace_machines();
+        id.map(|id| {
+            machines
+                .iter()
+                .find(|machine| machine.id == id)
+                .map(|machine| machine.name.clone())
+                .unwrap_or(id)
+        })
+        .unwrap_or_default()
+    }
+
     pub fn toggle_source(&self, source: &str) {
         let query = self.update_state(|state| {
             let query = LocalSessionQuery::new(&state.session_search);
@@ -264,18 +297,24 @@ impl App {
         let Some(shell) = self.shell() else {
             return;
         };
-        let section = self.page().section();
-        shell.sidebar.set_visible(section == Section::Settings);
+        let page = self.page();
+        let section = page.section();
         shell
             .settings_back
             .set_visible(section == Section::Settings);
-
+        // Home and a machine's page show their title where the search is.
+        let titled = matches!(page, Page::Home | Page::Machine);
         if let Some(search) = shell.header_search.first_child() {
-            search.set_visible(section != Section::Settings);
+            search.set_visible(section != Section::Settings && !titled);
         }
-        shell
-            .header_grouping
-            .set_visible(section != Section::Settings);
+        shell.header_title.set_visible(titled);
+        if titled {
+            let title = match page {
+                Page::Machine => self.shown_machine_name(),
+                _ => page.title().to_string(),
+            };
+            shell.header_title.set_text(&title);
+        }
         self.render_sidebar();
         self.render_topbar();
         self.render_status_bar();
@@ -288,9 +327,10 @@ impl App {
             return;
         };
         let page = self.page();
-        shell.header_search.set_visible(page != Page::Chat); // The table's search.
-        shell.topbar.set_visible(!matches!(page, Page::Sessions | Page::Chat));
-        shell.topbar_separator.set_visible(!matches!(page, Page::Sessions | Page::Chat));
+        shell.header_search.set_visible(page != Page::Chat); // The sessions' search.
+        let headed = !matches!(page, Page::Home | Page::Sessions | Page::Machine | Page::Chat);
+        shell.topbar.set_visible(headed);
+        shell.topbar_separator.set_visible(headed);
         // A status refresh must not take the search field from someone
         // typing; only the same page's search keeps it, since another page
         // has its own query.
@@ -393,154 +433,5 @@ impl App {
         shell
             .relay_count_text
             .set_text(&format!("Live Agents on Relay: {on_relay}"));
-    }
-
-    fn person(&self) -> (String, Option<String>, Option<String>) {
-        self.with_state(|state| {
-            let person = state.account().person.unwrap_or_default();
-            let email = person.email.filter(|email| !email.is_empty());
-            let name = person
-                .name
-                .filter(|name| !name.is_empty())
-                .or(email.clone())
-                .unwrap_or_else(|| "Signed in".into());
-            (name, email, person.avatar_url)
-        })
-    }
-
-    fn render_account_button(&self, shell: &Shell) {
-        let (name, email, avatar_url) = self.person();
-        let dot = Dot::colored(7, self.with_state(|state| state.connection().color));
-        let user = with_dot(&avatar(&name, avatar_url.as_deref(), 30), &dot);
-        user.set_widget_name("header-person-avatar");
-        user.set_halign(gtk::Align::Center);
-        user.set_valign(gtk::Align::Center);
-        shell.account_button.set_child(Some(&user));
-        let email = email.unwrap_or_else(|| "Signed in".into());
-        shell
-            .account_button
-            .set_tooltip_text(Some(&format!("Signed in as {email}")));
-        widgets::name(
-            &shell.account_button,
-            &format!("Account: signed in as {email}"),
-        );
-    }
-
-    fn show_account_menu(&self) {
-        let Some(shell) = self.shell() else {
-            return;
-        };
-        let (name, email, avatar_url) = self.person();
-        let has_name = self.with_state(|state| {
-            state
-                .account()
-                .person
-                .and_then(|person| person.name)
-                .is_some_and(|name| !name.is_empty())
-        });
-        let popover = gtk::Popover::new();
-        popover.set_parent(&shell.account_button);
-        popover.set_position(gtk::PositionType::Bottom);
-        let content = vbox(6, &[]);
-        widgets::pad(&content, 14, None, None);
-        super::zoom::size(&content, 270, -1);
-        let who = hbox(10, &[]);
-        who.append(&avatar(&name, avatar_url.as_deref(), 34));
-        let words = vbox(2, &[]);
-        if has_name {
-            words.append(&text(&name, &["settings-row-title"]));
-        }
-        // Plain secondary text, as on the Mac: still selectable with the
-        // mouse to copy, but never focused, so opening the menu does not
-        // select it.
-        let email_label = text(email.as_deref().unwrap_or("Signed in"), &["caption"]).copyable();
-        email_label.set_widget_name("account-email");
-        email_label.set_focusable(false);
-        email_label.set_focus_on_click(false);
-        words.append(&email_label);
-        who.append(&words);
-        content.append(&who);
-        let (connection, workspace) =
-            self.with_state(|state| (state.connection(), state.workspace_name()));
-        let line = hbox(6, &[]);
-        line.append(&Dot::colored(6, connection.color).widget);
-        let words = text(
-            &if connection.healthy {
-                format!("Signed in · {workspace}")
-            } else {
-                connection.help
-            },
-            &["caption"],
-        )
-        .wrapped();
-        words.set_hexpand(true);
-        line.append(&words);
-        content.append(&line);
-        content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        if self.with_state(|state| state.account().workspace_count.unwrap_or(0) > 1) {
-            let weak = popover.downgrade();
-            let run = self.on(App::confirm_workspace_sign_out);
-            content.append(&widgets::labeled_button(
-                "Switch workspace…",
-                "view-grid-symbolic",
-                &["flat"],
-                move || {
-                    if let Some(popover) = weak.upgrade() {
-                        popover.popdown();
-                    }
-                    run();
-                },
-            ));
-            content.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        }
-        if self.with_state(|state| state.update_available()) {
-            let weak = popover.downgrade();
-            let open = self.on(|app| app.go(Page::Settings(Pane::About)));
-            content.append(&widgets::labeled_button(
-                "Update available",
-                "software-update-available-symbolic",
-                &["flat"],
-                move || {
-                    if let Some(popover) = weak.upgrade() {
-                        popover.popdown();
-                    }
-                    open();
-                },
-            ));
-        }
-        let actions: [(&str, &str, &str, Action); 2] = [
-            ("Settings…", "emblem-system-symbolic", "", |app| {
-                app.go(Page::Settings(Pane::General))
-            }),
-            (
-                "Log out…",
-                "system-log-out-symbolic",
-                "destructive",
-                App::confirm_logout,
-            ),
-        ];
-        let mut settings_item = None;
-        for (title, icon_name, class, run) in actions {
-            let run = self.on(run);
-            let weak = popover.downgrade();
-            let item = widgets::labeled_button(title, icon_name, &["flat", class], move || {
-                if let Some(popover) = weak.upgrade() {
-                    popover.popdown();
-                }
-                run();
-            });
-            if let Some(child) = item.child() {
-                child.set_halign(gtk::Align::Start);
-            }
-            content.append(&item);
-            settings_item.get_or_insert_with(|| item.clone());
-        }
-        popover.set_child(Some(&content));
-        widgets::unparent_when_closed(&popover);
-        popover.popup();
-        // The first command takes the focus, never the email above it.
-        if let Some(item) = settings_item {
-            item.grab_focus();
-        }
     }
 }

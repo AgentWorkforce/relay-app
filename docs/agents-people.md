@@ -4,7 +4,7 @@ The relay core's roster and people methods describe live work rather than a
 history of every session the desktop has discovered. `sessions.list` marks a
 local session `live` only while the provider is running or recently
 reachable. The desktop apps no longer have My agents or Team pages: the
-sessions table reads the roster for idle state, and agents and other clients
+Sessions list reads the roster for idle state, and agents and other clients
 use the methods below.
 
 ## Person and avatar data

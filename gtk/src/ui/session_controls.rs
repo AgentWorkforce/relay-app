@@ -15,7 +15,6 @@ use animated_search::AnimatedSearchPopover;
 
 pub(super) struct SessionControls {
     pub root: gtk::Box,
-    pub display: gtk::DropDown,
     saved_views: super::saved_session_views::SavedViewControls,
     search_menu: gtk::MenuButton,
     filters_label: gtk::Label,
@@ -30,7 +29,6 @@ pub(super) struct SessionControls {
     project_names: RefCell<Vec<String>>,
     agents: AgentFilter,
     choices: Rc<RefCell<Vec<Choice>>>,
-    grouping_syncing: Rc<Cell<bool>>,
 }
 
 struct Choice {
@@ -40,8 +38,6 @@ struct Choice {
     check: Image,
     button: gtk::Button,
 }
-
-const GROUPS: [&str; 5] = ["None", "Harness", "Project", "Status", "Week"];
 
 impl SessionControls {
     pub fn build(app: &App, search: &gtk::SearchEntry) -> Self {
@@ -261,24 +257,6 @@ impl SessionControls {
         root.prepend(&search_control);
         let saved_views = super::saved_session_views::SavedViewControls::build(app);
         root.append(&saved_views.button);
-        let grouping = gtk::DropDown::from_strings(&GROUPS);
-        widgets::action_cursor(&grouping);
-        grouping.add_css_class("cloud-select");
-        grouping.set_hexpand(true);
-        grouping.set_widget_name("session-grouping");
-        grouping.set_enable_search(false);
-        widgets::name(&grouping, "Group by");
-        let grouping_syncing = Rc::new(Cell::new(false));
-        let syncing = grouping_syncing.clone();
-        let weak = app.downgrade();
-        grouping.connect_selected_notify(move |dropdown| {
-            if !syncing.get() {
-                if let Some(app) = weak.upgrade() {
-                    app.set_session_grouping(dropdown.selected());
-                }
-            }
-        });
-
         let choices = Rc::new(RefCell::new(choices));
         let keyboard_choices = choices.clone();
         let keyboard_app = app.downgrade();
@@ -395,7 +373,6 @@ impl SessionControls {
         Self {
             root,
             saved_views,
-            display: grouping,
             search_menu: filters,
             filters_label,
             clear,
@@ -409,7 +386,6 @@ impl SessionControls {
             project_names: RefCell::default(),
             agents,
             choices,
-            grouping_syncing,
         }
     }
 
@@ -427,7 +403,6 @@ impl SessionControls {
         query: &LocalSessionQuery,
         sources: &[String],
         projects: &[String],
-        grouping: u32,
     ) {
         self.update_saved_view(app);
         // Only the harness column depends on discovery. Keep every other
@@ -531,10 +506,6 @@ impl SessionControls {
             );
         }
         self.agents.set_offering(any_agent);
-        self.grouping_syncing.set(true);
-        self.display
-            .set_selected(grouping.min(GROUPS.len() as u32 - 1));
-        self.grouping_syncing.set(false);
     }
 }
 

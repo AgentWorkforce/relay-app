@@ -5,6 +5,12 @@ pub struct SessionQueryState {
     pub limit: usize,
     pub cursor: Option<String>,
     pub next_cursor: Option<String>,
+    /// How many older query pages are kept below the first, which is read
+    /// again after every change.
+    pub older_pages: usize,
+    /// An older page that waits for upload verification added nothing; the
+    /// next read of the first page lets the list ask again.
+    pub older_page_waiting: bool,
     pub revision: u64,
     pub presentation_revision: Option<u64>,
     pub known_revision: Option<u64>,
@@ -27,6 +33,15 @@ pub struct SessionQueryState {
     pub registrations_read: bool,
     pub archived_keys: Option<std::collections::BTreeSet<String>>,
     pub local_sessions: Option<Vec<LocalSession>>,
+}
+
+impl SessionQueryState {
+    /// The query's pages start over from the first.
+    pub fn forget_older_pages(&mut self) {
+        self.next_cursor = None;
+        self.older_pages = 0;
+        self.older_page_waiting = false;
+    }
 }
 
 impl super::super::State {
@@ -56,7 +71,7 @@ impl super::super::State {
         self.session_query.presentation_revision = None;
         self.session_query.known_revision = None;
         self.session_query.cursor = None;
-        self.session_query.next_cursor = None;
+        self.session_query.forget_older_pages();
         self.session_query.verification_pending = false;
         self.session_query.revision = self.session_query.revision.wrapping_add(1);
     }

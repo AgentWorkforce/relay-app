@@ -4,12 +4,16 @@ use super::{
     widgets::{self, button, hbox, text, vbox},
 };
 use crate::models::{
-    SavedSessionView, SavedSessionViews, SessionViewConfiguration, SAVED_SESSION_VIEWS_KEY,
-    SESSION_COLUMNS_KEY,
+    SavedSessionView, SavedSessionViews, SessionColumnLayout, SessionViewConfiguration,
+    SAVED_SESSION_VIEWS_KEY, SESSION_COLUMNS_KEY,
 };
 use gtk4::{self as gtk, prelude::*};
 
 impl App {
+    /// The column layout a saved view stores and restores, kept as saved.
+    pub fn session_columns(&self) -> SessionColumnLayout {
+        SessionColumnLayout::from_value(self.prefs().get(SESSION_COLUMNS_KEY))
+    }
     pub fn saved_session_views(&self) -> SavedSessionViews {
         SavedSessionViews::from_value(self.prefs().get(SAVED_SESSION_VIEWS_KEY))
     }
@@ -66,7 +70,6 @@ impl App {
                     config.sort
                 },
             );
-            shell.pages.sessions.invalidate_columns();
         }
         self.update_state(|state| {
             state.session_search = config.search.clone();

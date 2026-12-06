@@ -9,10 +9,11 @@ route applies on macOS, Linux and Windows; no separate Codex host is launched
 for the chat. A host with its own verified delivery route keeps using it.
 
 
-Sessions is the desktop landing page on macOS, Linux and Windows, including
+Home is the desktop landing page on macOS, Linux and Windows, including
 when the signed-in window is rebuilt after an update or sign-in. The window
-is the sessions table plus Settings (and, on Linux and Windows, the Messages
-page); the earlier My agents, Team and Projects pages are gone.
+is Home, Sessions, Your machines and Settings, with a left panel outside
+Settings (and, on Linux and Windows, the Messages page); the sessions table
+and the earlier My agents, Team and Projects pages are gone.
 
 In desktop Settings one row, **Continue agents from mobile**, covers
 both native routes from the phone and is on unless turned off: Claude Code
@@ -175,18 +176,18 @@ the authenticated local session socket and accepts only the recipient, message
 text, and optional reply parent. Shell sandboxing stays enabled by default;
 Relay replies do not require granting shell access to the socket.
 
-The macOS, Linux and Windows windows open directly to the session list on this computer.
-One 64-point header contains the 24-point Agent Relay mark and 19-point canonical wordmark, **Search or filter sessions…**, the icon-only **Table display** control,
+The macOS, Linux and Windows windows open on Home.
+One 64-point header contains the 24-point Agent Relay mark and 19-point canonical wordmark, **Search or filter sessions…** (the page's title on Home and a machine's page),
 and the signed-in person's avatar menu. Every co-branded build (see [Site profiles](#site-profiles)) shows the "for <customer>" line in the same row, as on its sign-in screen, on macOS, Linux and Windows: beside the wordmark, with no profile badge, for one named Agent Relay, and beside its name in text for one with a name of its own; a site profile's build without a co-brand, and Agent Relay Dev, keep the badge beside their name as before. The
 avatar menu contains **Settings…**, **Log out…**, and **Update available** when
-applicable. Open Settings with **⌘,** on macOS or **Ctrl+,** on Linux and Windows. The logo returns to Sessions. There is no persistent navigation rail.
+applicable. Open Settings with **⌘,** on macOS or **Ctrl+,** on Linux and Windows. The logo returns to Home. Outside Settings the left panel holds Home, Sessions, Your machines and Saved views.
 Native window controls and dragging remain platform-owned.
 
 | Region | Contents |
 | --- | --- |
-| Global header | Sessions logo (with a co-branded build's "for <customer>" line beside it), search, Table display icon, avatar menu |
+| Global header | Agent Relay logo (with a co-branded build's "for <customer>" line beside it), search, avatar menu |
 | Sign-in notice | Under the header, only while connected but without a Cloud session the core may use: **Agent Relay needs you to sign in again.** / **Messages, session summaries and subscriptions wait until you do.** and a primary **Sign in again** (**Waiting for the browser…** while the browser approval runs), on macOS, Linux and Windows |
-| Table | Session (including Active indicator), Project, Updated, Receives messages, Upload (status icon and switch) |
+| Sessions | The agent chats list beside the chat opened |
 | Status bar | Total indexed sessions on this machine and **Live Agents on Relay: N**, with a green dot for a nonzero live count and a grey dot for zero |
 
 Selecting **Live Agents on Relay** opens Sessions with `is:active is:on-relay`, replacing
@@ -248,7 +249,7 @@ original request, without the relay delivery header and report instructions.
 Relayed messages use the same task text on macOS, Linux and Windows.
 
 Title editing lives only in the open session's transcript header on macOS,
-Linux and Windows. The sessions table shows clickable titles without rename
+Linux and Windows. The Sessions chat list shows titles without rename
 controls or title-preload requests. A quiet, always-visible **Rename** button
 with an edit icon makes the header title editable in place. The text keeps its
 font, alignment and height; there is no input border or background box.
@@ -578,7 +579,7 @@ incoming-message settings. With a signed-in Devin CLI the session inventory
 additionally polls the org's Devin cloud sessions via the `devin-cloud`
 connector (cadence-gated, five minutes) so remote sessions list beside local
 ones; a connector failure surfaces as a diagnostic and never fails local
-discovery. Those cloud sessions also appear in the sessions table, hosted
+discovery. Those cloud sessions also appear in Sessions, hosted
 by *Devin Cloud*, and one auto-activates like a local session while the
 sign-in resolves and the session was active in the last 24 hours (an older
 one is still listed and can be added by hand, and an auto-activated one
@@ -910,8 +911,15 @@ other in the same commit:
 | macOS | Linux and Windows |
 |---|---|
 | `macos/Sources/RelayDesktop/WorkspaceShell.swift`, `Navigation.swift` | `gtk/src/ui/shell.rs` |
+| `WorkspaceNavigation.swift` (left panel, `MachinePage`, `RemoteSessionView`) | `gtk/src/ui/shell/navigation.rs`, `gtk/src/ui/machine_page.rs` |
+| `HomePage.swift`, Skip in `SkipPanelModel.swift` | `gtk/src/ui/home.rs`, `gtk/src/ui/skip_panel.rs` |
+| `AgentChatsPanel.swift` | `gtk/src/ui/agent_chats.rs` |
+| `WorkGroupTopicRow.swift`, work groups in `AppModel.swift` (`refreshWorkGroups`, `topicsSource`) | `gtk/src/ui/work_group_topics.rs` |
+| `RelayDesktopCore/WorkGroups.swift` | `gtk/src/models/work_groups.rs` |
+| `RelayDesktopCore/WorkspaceSidebar.swift` | `gtk/src/models/workspace_sidebar.rs` |
+| `RelayDesktopCore/SessionQueryPages.swift` | `gtk/src/models/session_query_pages.rs` |
 | `RelayModel.swift` | `gtk/src/ui/relay.rs` |
-| `MainWindowView.swift` (sessions), `SessionsTable.swift`, `UploadStagesView.swift` | `gtk/src/ui/sessions_page.rs` |
+| `LocalSessionsView.swift` (Sessions), `SessionsTable.swift` (status cells), `UploadStagesView.swift` | `gtk/src/ui/sessions_page.rs` |
 | `MessageSheet.swift` | `gtk/src/ui/messages.rs` |
 | `SettingsView.swift`, `AboutView.swift` | `gtk/src/ui/settings_page.rs`; About's build identity (`BuildIdentitySection`): `gtk/src/ui/settings_build_identity.rs` |
 | `SignInView.swift`, `AppModel.swift` (sign-in, links) | `gtk/src/ui/app.rs`, `gtk/src/ui/app/links.rs` |
@@ -1673,7 +1681,7 @@ Selected search filters toggle off individually without removing other query
 terms. The search bar's × tooltip reads "clear search"; the search panel's ×
 closes the panel while preserving the query. Escape also closes the panel.
 
-The session search bar fills the toolbar beside the Table display icon and uses 14px horizontal
+The session search bar fills the toolbar and uses 14px horizontal
 and 9px vertical padding. Filter qualifiers appear as chips with a remove ×,
 including exclusions and date constraints. Removing a chip keeps other filters
 and text, without opening the search panel. Chips scroll horizontally as needed.
@@ -1759,58 +1767,52 @@ with the same light-blue front and dark-blue back as macOS.
 Search expands over the search bar, centered on its anchor, and dismisses
 when clicking outside. Escape and the close button also dismiss it.
 
-### Session column preferences
+### Sessions
 
-Open the **Table display** columns icon to configure the local session table.
-The panel starts with a full-width native **Group by** dropdown with arrow-key
-navigation, Enter to select, and Escape to dismiss. Its list matches the field
-width and has no popover arrow or repeated heading. This is followed by column
-visibility and column order. Drag a
-handle to move the full row, or use the up/down buttons. Dragging shows the
-destination with a gap on macOS and an insertion line on GTK. Rows have a
-consistent 40px height and 6px spacing. Canceling a drag preserves the order. Changes apply immediately
-and persist on this machine. **Done** uses the compact brand-blue primary button;
-**Reset to default** restores Session, Status, Project,
-Updated, Messages, and Upload. Harness, Directory, Session ID, Model, Reasoning, and Created
-are optional. At least one column stays visible. Headers and rows
-scroll horizontally together when the chosen columns need more space. Drag a header’s
-trailing divider to resize its column; body cells have no resize handles. All
-headers support sorting and share a 36-point row height so dividers align. Widths
-preview live and save on release, survive hiding and reordering, and reset with
-**Reset to default**. Double-click a divider to reset just that column. Escape
-cancels a drag; keyboard/accessibility adjustments are available on the divider.
-Sessions can be hidden from their row menu or the selection toolbar. Hiding takes
-an active session off the relay, then excludes it from future uploads while
-preserving its existing cloud copy. Hidden sessions are omitted by default;
-**Show hidden** in table settings reveals them with muted rows and disabled
-relay/upload controls, including in the transcript sidebar. Visibility and the
-checkbox persist on this machine. Unhide restores visibility without restarting
-sharing. A failed sharing shutdown returns the session to the table with an error.
+Sessions lists the agent chats on this computer beside the one opened
+(**Pick a chat to read it.** until one is): **Chats** with **All**, **Needs
+you** and **Active**, or **Topics** grouped by Skip's projects. The list reads
+the same session query and search as before; the header search and saved
+views filter it, and a saved view's sort orders it. The list draws 300 chats
+and, when its end is reached, the next 300 already read. Once every chat read
+is drawn, reaching the end of **All** reads older sessions: the next page of
+the core's paged `uploader.sessions.query`, kept below the pages already read,
+or a longer list from a core without that query. The first page is read again
+after every change and the older pages stay below it; a new search, sort or
+**Show hidden** choice starts again from the first page, and so does a page
+the core can no longer continue from. The macOS list is 380 points wide; the GTK list keeps 380 when there
+is room and scrolls sideways in a narrow or zoomed window.
 
-The Session column fills spare table width, including after reordering (the last visible
-column fills it when Session is hidden). The default window is 1280 × 800, with
-420-point Session, 100-point Status, 160-point Project, 120-point Updated,
-126-point Messages, and 100-point Upload columns. Reset restores these widths
-and the default window size (except in full screen). Messages and Upload are centered;
-wider layouts scroll horizontally. Harness and Model sort alphabetically, and
-Reasoning sorts by effort from none through ultra; missing metadata stays last.
-Hovering a sortable header shows the direction its next click will use. Moving
-away restores the current sort arrow (or hides it for an unsorted column). Hiding
-Upload or Messages does not change either setting on a session.
+**Topics** says where it reads from under the picker. When the core's
+`work_groups.read` succeeds for the signed-in person and its pages are one
+snapshot for the account's workspace, it lists the pipeline's work groups
+under **From your sessions**: summary (or **Untitled work**), **Suggested**
+and **Completed** tags, pull requests, session count, how many are active now
+(rechecked every 30 seconds, so presence lapses at its expiry without another
+read) and an open-requests count. A topic opens to its sessions, indented
+under the session that spawned them; a session opens here or says **Not on
+this computer**. A core without the method, an unavailable or refused read, or
+pages that do not agree show Skip's projects under **Skip's projects**; an
+outage keeps what is shown. The groups are read on entering Topics, whenever
+Sessions is shown or refreshed with Topics chosen, and every minute while
+Topics stays open; they are dropped at once for another person or workspace. macOS and GTK behave the same
+(`WorkGroupTopicRow.swift`, `gtk/src/ui/work_group_topics.rs`).
 
-Created and Updated show relative times (including “Just now”) and reveal the exact
-UTC date and time, including seconds, on hover. Every column supports sorting;
-Created defaults to newest first, Status uses the displayed activity state, and
-Directory and Session ID sort alphabetically. Created uses the first recorded
-session activity; missing metadata reads “—”. Harness includes its logo, and Upload stacks its status
-icon above its label. Messages uses labeled controls: Off, Connecting…,
-Receiving, Offline, and Turning off…, each with a state icon.
-
-Hovering anywhere on a session row highlights the entire row. Clicking its text,
-harness logo, or gaps opens the session; the checkbox and surrounding leading
-padding select it instead. Message controls keep their own click behavior.
-
-Session rows have a left selection checkbox and harness logo, then the title and known model · harness · reasoning details. The harness logo sits on its provider's primary colour: Muse is a white mark on a blue circle, Grok a white mark on a black circle, and the Claude app a white mark on an orange rounded square; Claude Code in the terminal shows the orange Claude Code crab, and Codex and Grok Bot keep their own app tiles. A Claude session is the Claude app's when its transcript records the `claude-desktop` entrypoint (the history row's `originator`), or when it is a Claude app cloud session. Status is separate from the read-only Upload column. Selected rows are highlighted. Selecting sessions reveals the top bulk action bar with Messaging and Upload switches, followed by Hide with an eye-slash icon. Mixed on/off selections display as off; switching on enables the selected sessions, and switching off disables them. Turning uploads off retains the cloud-copy deletion confirmation.
+The sessions table is gone on macOS, Linux and Windows, with its column
+headers, sorting by header, column choice, order and widths, grouping, row and
+group checkboxes, the bulk Messaging/Upload/Hide bar, the row menu (Hide,
+Upload, Delete cloud copies, Open in Cloud), the paging buttons and the
+**Table display** control. One session at a time, the transcript's sidebar
+keeps **Receive messages**, **Upload session** (with the cloud-copy deletion
+confirmation) and **Don't upload**. Saved views still store and restore their
+column layout and grouping unchanged, so views saved by earlier releases keep
+working. Sessions hidden by an earlier release stay omitted from the list
+until **Show hidden** is ticked. That checkbox sits under the **All**, **Needs
+you** and **Active** filters while any session is hidden or hidden sessions
+are shown, and is the same setting a saved view stores. With it ticked, a
+hidden session's row is marked **Hidden** and carries **Unhide**, which shows
+the session again without turning its sharing back on; the pages already read
+stay in the list.
 
 Search expands from and collapses into its toolbar anchor with a 200 ms eased
 transition. Reduced-motion preferences skip the animated close.
@@ -1827,7 +1829,6 @@ known upload errors keep their specific explanation. Opening a session
 excluded by Reset all sessions explains the reset and directs the person to
 the source app, without recreating Relay’s cleared reader cache.
 
-Each session group header has a checkbox that selects or deselects only the matching rows in that group, including when the group is collapsed. Other groups keep their selections. A partially selected group displays unchecked; clicking it selects the whole group.
 
 ### Request diagnostics
 

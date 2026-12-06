@@ -23,6 +23,8 @@
 //! | `settings` | Sign-in wording, Claude Code direct delivery, the SessionStart hook, workspace labels, diagnostics |
 //! | `spawn` | Spawned agents: the spawn node's status line and each harness's full-access row, from the core's descriptors |
 //! | `spawn_handover` | Joining a spawned agent (its live transcript and message box) and taking it over |
+//! | `session_query_pages` | The session query's pages joined: the first kept fresh above the older ones read on scroll |
+//! | `work_groups` | The Topics list's pipeline source: work groups as topics, spawn nesting, open requests, presence |
 
 mod agent_settings;
 mod agents;
@@ -51,6 +53,7 @@ mod saved_session_views;
 mod session_activity;
 mod session_columns;
 mod session_opening;
+mod session_query_pages;
 mod session_search_cache;
 mod session_titles;
 mod question_escalation;
@@ -65,6 +68,8 @@ mod teammate_native_input;
 mod coordination_advisories;
 mod time;
 mod transcript_presentation;
+mod work_groups;
+mod workspace_sidebar;
 
 pub use agent_relay_desktop_core::history::session_model::*;
 pub use agent_settings::*;
@@ -93,6 +98,7 @@ pub use saved_session_views::*;
 pub use session_activity::*;
 pub use session_columns::*;
 pub use session_opening::*;
+pub use session_query_pages::*;
 pub use session_search_cache::*;
 pub use session_titles::*;
 pub use question_escalation::*;
@@ -106,3 +112,5 @@ pub use teammate_native_input::*;
 pub use coordination_advisories::*;
 pub use time::*;
 pub use transcript_presentation::*;
+pub use work_groups::*;
+pub use workspace_sidebar::*;

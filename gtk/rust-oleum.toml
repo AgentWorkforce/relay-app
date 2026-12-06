@@ -28,32 +28,23 @@ rust_roots = ["src"]
 
 [baseline.file_loc]
 "src/bridge.rs" = 505
-"src/ui/app.rs" = 901
+"src/ui/app.rs" = 845
 "src/ui/messages.rs" = 639
-"src/ui/session_controls.rs" = 655
-"src/ui/sessions_page.rs" = 1744
+"src/ui/session_controls.rs" = 628
 "src/ui/settings_page.rs" = 953
-"src/ui/widgets.rs" = 699
+"src/ui/widgets.rs" = 657
 "src/updates.rs" = 676
 
 [baseline.cyclomatic]
-"src/ui/session_controls.rs::SessionControls::build" = 33
-"src/ui/sessions_page.rs::App::render_selection_bar" = 23
-"src/ui/sessions_page.rs::App::render_sessions" = 44
-"src/ui/sessions_page.rs::App::session_list_row" = 39
+"src/ui/session_controls.rs::SessionControls::build" = 31
 "src/updates.rs::validate" = 25
 
 [baseline.cognitive]
 "src/ui/relay.rs::App::refresh_request_log" = 23
 "src/ui/saved_session_views.rs::view_list" = 45
-"src/ui/session_columns.rs::SessionColumnControls::build" = 58
-"src/ui/session_controls.rs::SessionControls::build" = 70
+"src/ui/session_controls.rs::SessionControls::build" = 65
 "src/ui/session_controls.rs::SessionControls::update" = 27
-"src/ui/sessions_page.rs::App::connect_sessions_page" = 31
 "src/ui/sessions_page.rs::App::drive_upload" = 25
-"src/ui/sessions_page.rs::App::render_selection_bar" = 30
-"src/ui/sessions_page.rs::App::render_sessions" = 149
-"src/ui/sessions_page.rs::App::session_list_row" = 64
 "src/ui/settings_page.rs::App::render_settings" = 24
 "src/ui/settings_page.rs::App::request_log_view" = 34
 "src/updates.rs::validate" = 28
@@ -111,10 +102,6 @@ rust_roots = ["src"]
 "src/models/session_columns.rs::SessionColumn::id" = 2
 "src/models/session_opening.rs::SessionOpening::new" = 2
 "src/ui/saved_session_views.rs::App::store_saved_session_views" = 1
-"src/ui/session_columns.rs::SessionColumnControls::build" = 2
-"src/ui/session_columns.rs::SessionColumnControls::update" = 1
-"src/ui/sessions_page.rs::App::render_sessions" = 1
-"src/ui/sessions_page.rs::App::session_list_row" = 2
 "src/ui/widgets/upload_activity.rs::upload_activity_icon" = 1
 
 [baseline.bare_panic]
@@ -147,10 +134,6 @@ rust_roots = ["src"]
 "src/models/session_columns.rs::SessionColumn::id" = 2
 "src/models/session_opening.rs::SessionOpening::new" = 2
 "src/ui/saved_session_views.rs::App::store_saved_session_views" = 1
-"src/ui/session_columns.rs::SessionColumnControls::build" = 2
-"src/ui/session_columns.rs::SessionColumnControls::update" = 1
-"src/ui/sessions_page.rs::App::render_sessions" = 1
-"src/ui/sessions_page.rs::App::session_list_row" = 2
 "src/ui/widgets/upload_activity.rs::upload_activity_icon" = 1
 
 [baseline.pub_wrapper]

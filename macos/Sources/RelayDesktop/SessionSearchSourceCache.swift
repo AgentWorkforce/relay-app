@@ -43,7 +43,6 @@ final class SessionSearchSourceCache {
     private var metadataKey: MetadataKey?
     private var cachedRows: Rows?
     private var cachedSource: SessionSearchSource?
-    private var cachedLookup: SessionRowLookup?
     private(set) var rowsBuildCount = 0
     private(set) var metadataBuildCount = 0
 
@@ -77,15 +76,9 @@ final class SessionSearchSourceCache {
                     uploadEnabled: row.upload.map { !model.stoppingUploads.contains($0.id) && ($0.included || model.requestingUploads.contains($0.id)) })
             }
             cachedSource = SessionSearchSource(entries: entries, harnessNames: rows.harnessNames, nowMs: lookup.nowMs)
-            cachedLookup = lookup
             metadataKey = key
             metadataBuildCount += 1
         }
         return cachedSource!
-    }
-
-    func rowIndex(model: AppModel, relay: RelayModel) -> SessionRowIndex {
-        _ = snapshot(model: model, relay: relay)
-        return SessionRowIndex(model: model, relay: relay, lookup: cachedLookup!)
     }
 }

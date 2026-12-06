@@ -1,53 +1,60 @@
+//! Reaching older sessions from the agent chats: scrolling near the end of
+//! the list draws the next chats read, then reads the core's next query page
+//! (a longer list from a core that does not page), and a saved default view
+//! is applied once on the first open.
 use super::*;
 
 impl App {
-    pub(super) fn connect_query_paging(&self, page: &SessionsPage) {
-        let weak = self.downgrade();
-        page.next_page.connect_clicked(move |_| {
-            if let Some(app) = weak.upgrade() {
-                app.update_state(|state| {
-                    state.session_query.cursor = state.session_query.next_cursor.clone();
-                    state.session_query.known_revision = None;
-                });
-                app.refresh_uploader(true);
-            }
-        });
-        let weak = self.downgrade();
-        page.first_page.connect_clicked(move |_| {
-            if let Some(app) = weak.upgrade() {
-                app.session_query_changed();
-                app.refresh_uploader(true);
-            }
-        });
-    }
-    pub(super) fn load_more_sessions_if_needed(&self) {
+    /// When the agent chats are scrolled near their end: draws the next
+    /// chats already read, or under All reads older history. That is the
+    /// core's next query page, kept below the pages already read, or a
+    /// longer list from a core that does not page.
+    pub(in crate::ui) fn load_more_sessions_if_needed(&self) {
         let Some(shell) = self.shell() else {
             return;
         };
-        let page = &shell.pages.sessions;
+        let scroller = &shell.agent_chats.scroller;
         if self.page() != crate::ui::state::Page::Sessions
-            || !page.table.is_visible()
-            || !page.scroller.is_mapped()
-            || page.drawing.get()
+            || !scroller.is_mapped()
+            || !shell.agent_chats.shows_chats()
         {
             return;
         }
-        if self.bridge().offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME) {
-            return;
-        }
-        let adjustment = page.scroller.vadjustment();
+        let adjustment = scroller.vadjustment();
         if adjustment.page_size() <= 0.0
+            || !shell.agent_chats.laid_out()
             || adjustment.value() + adjustment.page_size() + 200.0 < adjustment.upper()
         {
             return;
         }
+        if shell.agent_chats.draw_more() {
+            self.render_agent_chats();
+            return;
+        }
+        if !shell.agent_chats.reads_older_history() {
+            return;
+        }
+        let paged = self
+            .bridge()
+            .offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME);
         let load = self.update_state(|state| {
             if !state.connected()
                 || state.busy
                 || state.refreshing_sessions
                 || state.sessions_refreshed.is_none()
                 || state.account().phase.as_deref() == Some("preparing_local_sessions")
-                || state.session_query.limit >= 10_000
+            {
+                return false;
+            }
+            if paged {
+                let query = &mut state.session_query;
+                if query.next_cursor.is_none() || query.older_page_waiting || query.cursor.is_some() {
+                    return false;
+                }
+                query.cursor = query.next_cursor.clone();
+                return true;
+            }
+            if state.session_query.limit >= 10_000
                 || state.sessions.len() < state.session_query.limit
             {
                 return false;
@@ -59,68 +66,23 @@ impl App {
             self.refresh_uploader(true);
         }
     }
-}
 
-pub(super) fn configure_sort(
-    button: &gtk::Button,
-    column: crate::models::LocalSessionSortColumn,
-    ascending: bool,
-    core_query: bool,
-) {
-    let unsupported = core_query && column == crate::models::LocalSessionSortColumn::Reasoning;
-    button.set_sensitive(!unsupported);
-    let tooltip = if unsupported {
-        "Reasoning sort is unavailable because local history does not record session reasoning effort.".to_owned()
-    } else {
-        format!(
-            "{}: click to sort {}",
-            column.title(),
-            if ascending { "ascending" } else { "descending" }
-        )
-    };
-    button.set_tooltip_text(Some(&tooltip));
-}
-
-impl SessionsPage {
-    pub(super) fn update_query_paging(&self, app: &App) {
-        app.with_state(|state| {
-            self.next_page
-                .set_label(if state.session_query.verification_pending {
-                    "Retry page"
-                } else {
-                    "Next page"
-                });
-            self.next_page.set_tooltip_text(
-                state
-                    .session_query
-                    .verification_pending
-                    .then_some("Checking upload status for this page. Retry to continue."),
-            );
-            self.next_page
-                .set_visible(state.session_query.next_cursor.is_some());
-            self.next_page.set_sensitive(!state.refreshing_sessions);
-            self.first_page
-                .set_visible(state.session_query.cursor.is_some());
-            self.first_page.set_sensitive(!state.refreshing_sessions);
+    /// Checks for more history whenever the list scrolls or changes size.
+    pub(in crate::ui) fn connect_session_pagination(&self, adjustment: &gtk::Adjustment) {
+        let weak = self.downgrade();
+        adjustment.connect_value_changed(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.load_more_sessions_if_needed();
+            }
+        });
+        let weak = self.downgrade();
+        adjustment.connect_changed(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.load_more_sessions_if_needed();
+            }
         });
     }
-}
 
-pub(super) fn build(table: &gtk::Box) -> (gtk::Button, gtk::Button) {
-    let paging = hbox(8, &[]);
-    let first_page = gtk::Button::with_label("First page");
-    let next_page = gtk::Button::with_label("Next page");
-    widgets::name(&first_page, "First page");
-    widgets::name(&next_page, "Next page");
-    paging.append(&first_page);
-    paging.append(&next_page);
-    table.append(&paging);
-    first_page.set_visible(false);
-    next_page.set_visible(false);
-    (first_page, next_page)
-}
-
-impl App {
     pub(super) fn restore_default_query_view(&self, page: &SessionsPage) {
         if !self.with_state(|state| state.restored_default_session_view) {
             if let Some(view) = self.saved_session_views().default_view() {

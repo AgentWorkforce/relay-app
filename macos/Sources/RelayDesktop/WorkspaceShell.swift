@@ -2,7 +2,8 @@ import AppKit
 import RelayDesktopCore
 import SwiftUI
 
-/// One global header; Settings alone adds contextual navigation below it.
+/// One global header over the left panel: Settings' panes in Settings,
+/// else Home, Sessions, Your machines and Saved views.
 struct WorkspaceShell<Content: View>: View {
     @Environment(AppModel.self) private var model
     var relay: RelayModel
@@ -21,8 +22,10 @@ struct WorkspaceShell<Content: View>: View {
             HStack(spacing: 0) {
                 if model.page.isSettings {
                     sidebar
-                    Divider().hidden().overlay(CloudTheme.border)
+                } else {
+                    WorkspaceNavigation()
                 }
+                Divider().hidden().overlay(CloudTheme.border)
                 VStack(spacing: 0) {
                     if model.page.isSettings {
                         topBar
@@ -100,20 +103,15 @@ struct WorkspaceShell<Content: View>: View {
     private var globalHeader: some View {
         @Bindable var model = model
         return HStack(spacing: 20) {
-            Button { model.showLocalSessions() } label: {
+            Button { model.showHome() } label: {
                 HeaderBrandView().zoomFrame(height: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Sessions")
-            if model.page == .chat || (model.page == .sessions && model.selectedLocalSession == nil) {
-                Button { model.showChat() } label: {
-                    Label("Chat", systemImage: "bubble.left.and.bubble.right")
-                        .zoomPadding(.horizontal, 8).zoomFrame(height: 44)
-                }
-                .buttonStyle(NavButtonStyle(kind: .tab, isSelected: model.page == .chat))
-                .accessibilityAddTraits(model.page == .chat ? .isSelected : [])
-            }
-            if model.page == .chat {
+            .accessibilityLabel(WorkspaceSidebarCopy.home)
+            if model.page == .home || model.page.isMachine {
+                Text(model.page.title).zoomFont(size: 15, weight: .semibold).lineLimit(1)
+                Spacer(minLength: 0)
+            } else if model.page == .chat {
                 Button("Sessions") { model.showLocalSessions() }
                     .buttonStyle(CloudControlStyle(flat: true, height: 32))
                 Spacer(minLength: 0)
@@ -145,7 +143,6 @@ struct WorkspaceShell<Content: View>: View {
             HStack(spacing: 6) {
                 if model.page == .sessions && model.selectedLocalSession == nil {
                     SavedSessionViewControls()
-                    SessionColumnSettings(layout: $model.sessionColumns, grouping: $model.sessionGrouping, showHidden: $model.showHiddenSessions)
                 }
                 HeaderAccountButton(relay: relay, updater: updater)
             }
@@ -174,7 +171,7 @@ struct WorkspaceShell<Content: View>: View {
                 .zoomPadding(10)
             }
         }
-        .zoomFrame(width: 244)
+        .zoomFrame(width: WorkspaceNavigation.width)
         .background(CloudTheme.sidebar)
     }
 
@@ -204,33 +201,8 @@ struct WorkspaceShell<Content: View>: View {
     private func sidebarRow(_ title: String, symbol: String? = nil, icon: AnyView? = nil, selected: Bool = false,
                             count: Int? = nil, live: Bool = false, badge: String? = nil,
                             action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 9) {
-                Group {
-                    if let icon { icon } else if let symbol { Image(systemName: symbol) }
-                }
-                .zoomFrame(width: 18)
-                Text(title).lineLimit(1).foregroundStyle(selected ? CloudTheme.selectedText : CloudTheme.foreground)
-                Spacer(minLength: 4)
-                if let badge {
-                    Circle().fill(CloudTheme.primary).zoomFrame(width: 6, height: 6)
-                        .accessibilityLabel(badge + " available")
-                        .help(badge + " available")
-                }
-                if let count {
-                    HStack(spacing: 4) {
-                        if live { Circle().fill(CloudTheme.success).zoomFrame(width: 5, height: 5) }
-                        Text(count.formatted()).zoomFont(.caption).monospacedDigit()
-                    }
-                    .foregroundStyle(CloudTheme.secondary)
-                }
-            }
-            .zoomFont(size: 13, weight: selected ? .medium : .regular)
-            .zoomPadding(.horizontal, 10).zoomFrame(height: 34)
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .buttonStyle(NavButtonStyle(kind: .sidebar, isSelected: selected))
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        SidebarRow(title: title, symbol: symbol, icon: icon, selected: selected, count: count, live: live,
+                   badge: badge, action: action)
     }
 
     // MARK: Top bar

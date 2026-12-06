@@ -274,7 +274,7 @@ struct SkipPanelView: View {
 }
 
 /// A question to ask with one click.
-private struct SuggestionButton: View {
+struct SuggestionButton: View {
     let text: String
     let action: () -> Void
     @Environment(\.uiZoom) private var zoom
@@ -371,7 +371,7 @@ struct SkipMark: View {
 }
 
 /// A question on the trailing side, or Skip's answer in Markdown.
-private struct SkipTurnRow: View {
+struct SkipTurnRow: View {
     let turn: SkipTurn
     @Environment(\.uiZoom) private var zoom
 

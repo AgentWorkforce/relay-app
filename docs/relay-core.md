@@ -747,7 +747,13 @@ The conversation and project view are kept per account in
 `<app data>/Conversations/<sha256(site/workspace)>.json` and
 `.projects.json` (the macOS app's format); sign-out deletes them.
 
-**Skip panel** — off unless `AGENT_RELAY_SKIP_CHAT` (`1`/`true`, `0`/`false`) or the setting in `<app data>/skip-panel.json` turns it on; macOS, Linux and Windows show it
+**Work groups** — Topics' pipeline source: Cloud `…/workspaces/{id}/session-intel/work-groups[?cursor=]` (or a self-hosted relay-control's same route), which reads the sessions pipeline's work groups server-side as the signed-in person; the desktop never holds a Reader credential
+
+| Method | Params | Result | Lands in |
+|---|---|---|---|
+| `work_groups.read` | — | `{"outcome":"ok"\|"unavailable"\|"denied","pages":[…],"reason"}`; every page of one traversal verbatim (contract `session-intel-work-groups/1`) when `ok`, else no pages. 404/405/501 (no route, switched off, no viewer grant) and a second stale cursor are `unavailable`; 401/403 are `denied`; a first stale cursor (409) restarts from the first page; more than 20 pages is `unavailable`. Outages and sign-out stay errors. The apps check the pages as one snapshot for the account's workspace before showing any, else show Skip's projects | 2c |
+
+**Skip panel** — on unless `AGENT_RELAY_SKIP_CHAT` (`1`/`true`, `0`/`false`) or the setting in `<app data>/skip-panel.json` turns it off (no saved setting is on: Skip is Home's chat); macOS, Linux and Windows show it
 
 | Method | Params | Result | Lands in |
 |---|---|---|---|

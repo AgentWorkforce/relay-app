@@ -150,10 +150,15 @@ final class SessionReaderLayoutTests: XCTestCase {
             request.recognitionLevel = .accurate
             request.recognitionLanguages = ["en-US"]
             try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
+            // The chat list beside the reader names the open chat and its
+            // agent too; the checks below are about the header and the
+            // reader, so leave the list's words out.
+            let listStart = WorkspaceNavigation.width / host.bounds.width
+            let listEnd = (WorkspaceNavigation.width + AgentChatsPanel.width) / host.bounds.width
             let words = (request.results ?? []).compactMap { observation -> (String, CGRect)? in
                 guard let text = observation.topCandidates(1).first?.string else { return nil }
                 return (text, observation.boundingBox)
-            }
+            }.filter { !($0.1.minX >= listStart && $0.1.maxX <= listEnd && $0.1.maxY < 0.9) }
             let titles = words.filter { $0.0.contains(row.title) }
             XCTAssertEqual(titles.count, 1, "Render the session title once")
             let title = try XCTUnwrap(titles.first)

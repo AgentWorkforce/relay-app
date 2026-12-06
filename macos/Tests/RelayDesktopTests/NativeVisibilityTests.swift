@@ -68,19 +68,19 @@ import XCTest
         }
     }
 
-    func testDefaultChatRendersNewSessionAndAcknowledgesItsHistoryAfterIdle() async throws {
+    func testDefaultHomeListsNewSessionAndAcknowledgesItsHistoryAfterIdle() async throws {
         guard let executable = ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_HOST"],
               ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_PROBE"] != nil else {
             throw XCTSkip("Run explicitly with built native host and immutable collector; a skip is not acceptance evidence")
         }
         if let requested = ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_CASE"],
            requested != "codex/after-idle-backoff" {
-            throw XCTSkip("The default Chat case exercises Codex after idle")
+            throw XCTSkip("The default page case exercises Codex after idle")
         }
-        try await exercise(executable: executable, kind: "codex", mode: "after-idle-backoff", opensOnChat: true)
+        try await exercise(executable: executable, kind: "codex", mode: "after-idle-backoff", listOnly: true)
     }
 
-    private func exercise(executable: String, kind: String, mode: String, opensOnChat: Bool = false) async throws {
+    private func exercise(executable: String, kind: String, mode: String, listOnly: Bool = false) async throws {
         let history = mode == "backfill-held-status" || mode == "after-idle-backoff"
         let fixture = try NativeVisibilityHost(executable: executable, probe: history ? ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_PROBE"] : nil)
         defer { fixture.stop() }
@@ -91,12 +91,10 @@ import XCTest
         let model = AppModel(client: client, service: FakeService(status: .enabled), bundledCoreVersion: nil,
                              manageSystemServices: false, defaults: defaults)
         defer { model.shutdown() }
-        if opensOnChat {
-            XCTAssertEqual(model.page, .chat, "Start on the app's default page")
-        } else {
-            // Enable messaging through the Sessions table's rendered row.
-            model.showLocalSessions()
-        }
+        // Home is the app's default page; agent chats are listed under Sessions,
+        // and messaging is switched on in an open chat's Details.
+        XCTAssertEqual(model.page, .home, "Start on the app's default page")
+        model.showLocalSessions()
         let id = UUID().uuidString.lowercased()
         let title = kind == "codex" ? "Fresh Codex Orchard" : "Fresh Claude Orchard"
         let projectedRows = Locked<Int?>(nil)
@@ -105,6 +103,8 @@ import XCTest
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
                               styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
+        // CI renders light; pin it so a dark-mode Mac reads the same pixels.
+        window.appearance = NSAppearance(named: .aqua)
         window.contentView = host
         defer { window.close() }
         if mode != "open-after-create" {
@@ -173,34 +173,34 @@ import XCTest
         XCTAssertTrue(committed, "Actual query page must admit the new relay-only target before native rendering")
         let visibilityDeadline = created + (mode == "blocked-other-provider" ? 7 : 10)
         let imageURL = ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_ARTIFACTS"].map {
-            URL(fileURLWithPath: $0).appendingPathComponent("\(kind)-\(mode)-\(opensOnChat ? "chat-agents" : "agents").png")
+            URL(fileURLWithPath: $0).appendingPathComponent("\(kind)-\(mode)-\(listOnly ? "home-sessions" : "sessions").png")
         }
-        if opensOnChat {
-            XCTAssertEqual(model.page, .chat)
+        if listOnly {
+            XCTAssertEqual(model.page, .sessions)
             let frame = try await Self.renderedFrame(title: title, deadline: visibilityDeadline, output: imageURL,
-                accepts: { $0.containsChatTitle(title) }, readiness: {
+                accepts: { $0.chatRow(title: title) != nil }, readiness: {
                     host.layoutSubtreeIfNeeded()
-                    return model.chatSessionRows.contains { $0.sessionID == id }
-                }, readsChatSidebar: true) {
+                    return model.sessionResults.rows.contains { $0.sessionID == id }
+                }, region: Self.chatListRegion) {
                     host.layoutSubtreeIfNeeded()
                     return try SessionRenderFixture.bitmap(for: host)
                 }
             if let imageURL { try Self.save(frame.bitmap, to: imageURL) }
-            let matched = frame.containsChatTitle(title)
-            fixture.record("default_chat_frame_observed", ["id": id, "exact_row_match": matched,
+            let matched = frame.chatRow(title: title) != nil
+            fixture.record("default_sessions_frame_observed", ["id": id, "exact_row_match": matched,
                 "capture_to_ms": (frame.capturedAt-created)*1000, "attempt_count": frame.attempts])
-            XCTAssertTrue(matched, "The new session title must render in the Chat sidebar: \(frame.words.map(\.0))")
+            XCTAssertTrue(matched, "The new session title must render in the Sessions chat list: \(frame.words.map(\.0))")
             XCTAssertLessThanOrEqual(frame.capturedAt, visibilityDeadline)
             guard matched, frame.capturedAt <= visibilityDeadline else { return }
-            XCTAssertFalse(model.sessions.contains { $0.sessionId == id }, "The first Chat row is relay-only")
-            XCTAssertEqual(model.page, .chat)
+            XCTAssertFalse(model.sessions.contains { $0.sessionId == id }, "The first chat row is relay-only")
+            XCTAssertEqual(model.page, .sessions)
             _ = try fixture.command(["op": "history_new_path", "id": id, "kind": kind])
             try verifyHistoryCapture(fixture, id: id, created: created)
-            XCTAssertEqual(model.page, .chat, "The collector must acknowledge new history without leaving Chat")
+            XCTAssertEqual(model.page, .sessions, "The collector must acknowledge new history without leaving Sessions")
             return
         }
-        // Publication is only a readiness hint: the retained exact row and
-        // its same-row Off pixels below still decide acceptance.
+        // Publication is only a readiness hint: the retained exact row pixels
+        // below, then the open chat's Off switch, still decide acceptance.
         let expectedRows = seededHistoryRows + 1
         var projectionReadyAt: TimeInterval?
         let frame = try await renderedRowFrame(title: title, deadline: visibilityDeadline, output: imageURL,
@@ -218,13 +218,13 @@ import XCTest
             "projection_ready_to_ms": projectionReadyAt.map { ($0-created)*1000 } ?? -1,
             "pixel_capture_to_ms": (frame.capturedAt-created)*1000,
             "recognition_complete_to_ms": (ProcessInfo.processInfo.systemUptime-created)*1000,
-            "exact_row_match": frame.control(title: title) != nil, "recognized": frame.words.map(\.0),
+            "exact_row_match": frame.chatRow(title: title) != nil, "recognized": frame.words.map(\.0),
             "recognized_boxes": frame.words.map { ["text": $0.0, "global_bounds": [$0.1.minX, $0.1.minY, $0.1.width, $0.1.height]] }])
         if let imageURL { try Self.save(frame.bitmap, to: imageURL) }
         XCTAssertFalse(model.sessions.contains { $0.sessionId == id }, "Fresh row must be relay-only before any transcript/history write")
-        XCTAssertLessThanOrEqual(frame.capturedAt, visibilityDeadline, "Exact row/control pixels must exist within the original visibility deadline")
+        XCTAssertLessThanOrEqual(frame.capturedAt, visibilityDeadline, "Exact row pixels must exist within the original visibility deadline")
         guard frame.capturedAt <= visibilityDeadline else { return }
-        let rect = try XCTUnwrap(frame.control(title: title), "Exact rendered title and same-row Messages Off control missing from one frame: \(frame.words.map(\.0))")
+        let rect = try XCTUnwrap(frame.chatRow(title: title), "Exact rendered title missing from the Sessions chat list: \(frame.words.map(\.0))")
         if mode == "backfill-held-status" {
             let state = try fixture.command(["op": "history_state"])
             XCTAssertEqual(state["status_enrichment_held"] as? Bool, true)
@@ -235,14 +235,29 @@ import XCTest
         }
         fixture.record("native_rendered", ["id": id, "mode": mode, "creation_to_ms": (ProcessInfo.processInfo.systemUptime-created)*1000,
                                            "open_to_ms": (ProcessInfo.processInfo.systemUptime-opened)*1000])
-        // The primary Sessions table title opens the transcript. Operate
-        // its actual Messages control on the same uniquely identified row.
-        let point = NSPoint(x: rect.midX * host.bounds.width, y: rect.midY * host.bounds.height)
-        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point,
-                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
-                context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+        // The rendered chat row opens its chat; Details holds that chat's
+        // actual Receive messages switch. Operate both as a person would.
+        try Self.click(NSPoint(x: rect.midX * host.bounds.width, y: rect.midY * host.bounds.height), in: window)
+        let openedChat = await eventually(5) {
+            model.selectedLocalSession.flatMap { LocalSessionRow.relaySession(for: $0.id, in: model.relay.sessions) }?.target.id == id
         }
+        XCTAssertTrue(openedChat, "The rendered row must open its exact chat")
+        let capture = {
+            host.layoutSubtreeIfNeeded()
+            return try SessionRenderFixture.bitmap(for: host)
+        }
+        let header = try await Self.renderedFrame(title: "Details", deadline: ProcessInfo.processInfo.systemUptime + 5,
+            accepts: { $0.label("Details") != nil }, region: Self.headerRegion, capture: capture)
+        let detailsButton = try XCTUnwrap(header.label("Details"), "The open chat's Details button is missing: \(header.words.map(\.0))")
+        try Self.click(NSPoint(x: detailsButton.midX * host.bounds.width, y: detailsButton.midY * host.bounds.height), in: window)
+        let detailsShown = await eventually(5) { model.showsSessionDetails }
+        XCTAssertTrue(detailsShown, "Details must open beside the chat")
+        let panel = try await Self.renderedFrame(title: "Receive messages", deadline: ProcessInfo.processInfo.systemUptime + 5,
+            output: imageURL?.deletingPathExtension().appendingPathExtension("details.png"),
+            accepts: { $0.messagingSwitch() != nil }, region: Self.detailsRegion, capture: capture)
+        if let imageURL { try Self.save(panel.bitmap, to: imageURL.deletingPathExtension().appendingPathExtension("details.png")) }
+        let label = try XCTUnwrap(panel.messagingSwitch(), "Details' Receive messages switch, Off, missing from one frame: \(panel.words.map(\.0))")
+        try Self.click(NSPoint(x: host.bounds.width - Self.switchCenterInset, y: label.midY * host.bounds.height), in: window)
         let registered = await eventually(mode == "blocked-other-provider" ? 1 : 10) { model.relay.sessions.first(where: { $0.target.id == id })?.registration != nil }
         XCTAssertTrue(registered, "The rendered row must register its exact target")
         let row = try XCTUnwrap(model.relay.sessions.first { $0.target.id == id })
@@ -298,7 +313,24 @@ import XCTest
         fixture.record("native_history_ack_observed", ["id": id, "creation_to_ms": (ProcessInfo.processInfo.systemUptime-created)*1000])
     }
 
-    struct RenderedFrame {
+    /// The fixture window's width, in points.
+    static let windowWidth: CGFloat = 1280
+    /// The navigation and the Sessions chat list beside it, below the header.
+    static var chatListRegion: CGRect {
+        CGRect(x: 0, y: 0.05, width: (WorkspaceNavigation.width + AgentChatsPanel.width) / windowWidth, height: 0.87)
+    }
+    /// The window's header, where an open chat's Details button sits.
+    static let headerRegion = CGRect(x: 0.6, y: 0.88, width: 0.4, height: 0.12)
+    /// An open chat's Details panel, at the window's trailing edge.
+    static var detailsRegion: CGRect {
+        CGRect(x: 1 - detailsWidth / windowWidth, y: 0, width: detailsWidth / windowWidth, height: 0.9)
+    }
+    static let detailsWidth: CGFloat = 264
+    /// The Receive messages switch's centre from the window's trailing edge:
+    /// the Details panel's padding plus half the switch's width.
+    static let switchCenterInset: CGFloat = 16 + 15
+
+    @MainActor struct RenderedFrame {
         let bitmap: NSBitmapImageRep
         let words: [(String, CGRect)]
         let capturedAt: TimeInterval
@@ -306,28 +338,46 @@ import XCTest
         func title(_ title: String) -> CGRect? {
             words.first { $0.0.trimmingCharacters(in: .whitespacesAndNewlines) == title }?.1
         }
-        func containsChatTitle(_ title: String) -> Bool {
-            words.contains { word, _ in
-                // Vision can read the Chat agent icon as a leading bullet.
+        /// A control's label; Vision can read its icon as a leading glyph.
+        func label(_ text: String) -> CGRect? {
+            words.first { word, _ in
                 let label = word.trimmingCharacters(in: .whitespacesAndNewlines)
-                return label == title || label == "• \(title)"
-            }
+                return label == text || (label.hasSuffix(" \(text)") && label.split(separator: " ").count == 2)
+            }?.1
         }
-        func control(title: String) -> CGRect? {
-            guard let label = self.title(title) else { return nil }
-            return words.first { $0.0.split(separator: " ").last == "Off" && $0.1.minX > label.maxX && abs($0.1.midY-label.midY) < 0.03 }?.1
+        /// The exact title inside the Sessions chat list, not the navigation.
+        func chatRow(title: String) -> CGRect? {
+            let listStart = WorkspaceNavigation.width / NativeVisibilityTests.windowWidth
+            return words.first { word, box in
+                // Vision can read the agent icon as a leading bullet.
+                let label = word.trimmingCharacters(in: .whitespacesAndNewlines)
+                return (label == title || label == "• \(title)") && box.minX >= listStart
+                    && box.maxX <= NativeVisibilityTests.chatListRegion.maxX
+            }?.1
+        }
+        /// Details' Receive messages label, with its status reading Off
+        /// directly under it: the switch is off for the open chat.
+        func messagingSwitch() -> CGRect? {
+            guard let label = title("Receive messages"),
+                  label.minX >= NativeVisibilityTests.detailsRegion.minX else { return nil }
+            let off = words.first { word, box in
+                word.trimmingCharacters(in: .whitespacesAndNewlines) == "Off" && abs(box.minX - label.minX) < 0.02
+                    && label.midY - box.midY > 0 && label.midY - box.midY < 0.06
+            }
+            return off == nil ? nil : label
         }
     }
     enum RenderObservationError: Error { case projectionDeadline }
     private func renderedRowFrame(title: String, deadline: TimeInterval, output: URL? = nil,
                                   readiness: (() -> Bool)? = nil,
                                   capture: () throws -> NSBitmapImageRep) async throws -> RenderedFrame {
-        try await Self.renderedFrame(title: title, deadline: deadline, output: output, accepts: { $0.control(title: title) != nil }, readiness: readiness, capture: capture)
+        try await Self.renderedFrame(title: title, deadline: deadline, output: output, accepts: { $0.chatRow(title: title) != nil },
+                                     readiness: readiness, region: Self.chatListRegion, capture: capture)
     }
     static func renderedFrame(title: String, deadline: TimeInterval, output: URL? = nil,
                               accepts: (RenderedFrame) -> Bool,
                               readiness: (() -> Bool)? = nil,
-                              readsChatSidebar: Bool = false,
+                              region: CGRect,
                               capture: () throws -> NSBitmapImageRep) async throws -> RenderedFrame {
         if let readiness {
             while true {
@@ -347,12 +397,7 @@ import XCTest
             let image = try XCTUnwrap(bitmap.cgImage)
             // The immutable captured image crosses threads; AppKit and future
             // SwiftUI frames stay on MainActor while Vision recognizes it.
-            let words = try await Task.detached {
-                if readsChatSidebar {
-                    return try Self.text(in: image, region: CGRect(x: 0, y: 0.25, width: 0.4, height: 0.72))
-                }
-                return try Self.rowText(in: image, title: title)
-            }.value
+            let words = try await Task.detached { try Self.text(in: image, region: region) }.value
             let frame = RenderedFrame(bitmap: bitmap, words: words, capturedAt: capturedAt, attempts: attempts)
             if let output { try Self.save(bitmap, to: output.deletingPathExtension().appendingPathExtension("attempt-\(attempts).png")) }
             if accepts(frame) || attempts == 3 || ProcessInfo.processInfo.systemUptime >= deadline { return frame }
@@ -363,16 +408,13 @@ import XCTest
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: url)
     }
-    nonisolated static func rowText(in image: CGImage, title: String) throws -> [(String, CGRect)] {
-        // These fixed-window fixtures sort the fresh target first. The top
-        // title ROI preserves exact recognition on retained Intel CI frames
-        // while avoiding recognition of all 64 older backfill rows.
-        let titles = try text(in: image, region: CGRect(x: 0, y: 0.75, width: 0.55, height: 0.20))
-        guard let label = titles.first(where: { $0.0.trimmingCharacters(in: .whitespacesAndNewlines) == title })?.1 else { return titles }
-        // Keep padding wider than the same-row tolerance so clipping an
-        // adjacent glyph cannot move its recognized center into that row.
-        let lower = max(0, label.midY - 0.06), upper = min(1, label.midY + 0.06)
-        return titles + (try text(in: image, region: CGRect(x: 0.75, y: lower, width: 0.15, height: upper - lower)))
+    /// One click at a point in the window's coordinates.
+    static func click(_ point: NSPoint, in window: NSWindow) throws {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            window.sendEvent(try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point,
+                modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseDown ? 1 : 0)))
+        }
     }
     private nonisolated static func text(in image: CGImage, region: CGRect) throws -> [(String, CGRect)] {
         let request = VNRecognizeTextRequest()
@@ -387,7 +429,8 @@ import XCTest
             }
         }
     }
-    private func rowBitmap(title: String, titleY: CGFloat = 600, controlY: CGFloat? = 600) throws -> NSBitmapImageRep {
+    /// A fixture-sized frame with each text drawn at its point.
+    private func frameBitmap(_ texts: [(String, CGFloat, CGFloat)]) throws -> NSBitmapImageRep {
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 1280, pixelsHigh: 800,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
@@ -395,31 +438,43 @@ import XCTest
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = try XCTUnwrap(NSGraphicsContext(bitmapImageRep: bitmap))
         NSColor.white.setFill(); NSRect(x: 0, y: 0, width: 1280, height: 800).fill()
-        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 28), .foregroundColor: NSColor.black]
-        (title as NSString).draw(at: NSPoint(x: 40, y: titleY), withAttributes: attributes)
-        if let controlY { ("Off" as NSString).draw(at: NSPoint(x: 1050, y: controlY), withAttributes: attributes) }
+        let attributes: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 24), .foregroundColor: NSColor.black]
+        for (text, x, y) in texts { (text as NSString).draw(at: NSPoint(x: x, y: y), withAttributes: attributes) }
         return bitmap
     }
-    func testRenderedRowRejectsAbsentWrongTitleAndOtherRowControl() async throws {
+    /// A chat list row with the title at the list's leading edge.
+    private func rowBitmap(title: String) throws -> NSBitmapImageRep {
+        try frameBitmap([(title, 300, 600)])
+    }
+    func testChatRowAndMessagingSwitchRejectWrongPixels() async throws {
         let title = "Fresh Claude Orchard"
-        for (visible, controlY) in [("", CGFloat(600)), ("Different Session", 600), (title, 300), (title, 572), (title, 628), (title, nil)] as [(String, CGFloat?)] {
-            let bitmap = try rowBitmap(title: visible, controlY: controlY)
-            let frame = try await renderedRowFrame(title: title, deadline: ProcessInfo.processInfo.systemUptime + 0.01) { bitmap }
-            XCTAssertNil(frame.control(title: title), "Wrong/absent title or another row's Off must never satisfy pixel proof (controlY \(String(describing: controlY))): \(frame.words)")
+        for (visible, x) in [("", CGFloat(300)), ("Different Session", 300), (title, 40)] {
+            let frame = try await renderedRowFrame(title: title, deadline: ProcessInfo.processInfo.systemUptime + 0.01) {
+                try self.frameBitmap([(visible, x, 600)])
+            }
+            XCTAssertNil(frame.chatRow(title: title), "An absent or wrong title, or one outside the chat list, must never satisfy pixel proof (\(visible) at \(x)): \(frame.words)")
         }
-        let outside = try rowBitmap(title: title, titleY: 300, controlY: 300)
-        let outsideWords = try Self.rowText(in: XCTUnwrap(outside.cgImage), title: title)
-        XCTAssertNil(RenderedFrame(bitmap: outside, words: outsideWords, capturedAt: 0, attempts: 1).control(title: title),
-                     "A title outside the fixture's first-row region must not satisfy pixel proof")
-        let valid = try rowBitmap(title: title)
-        let words = try Self.rowText(in: XCTUnwrap(valid.cgImage), title: title)
-        let frame = RenderedFrame(bitmap: valid, words: words, capturedAt: 0, attempts: 1)
-        let label = try XCTUnwrap(frame.title(title))
-        XCTAssertEqual(label.minX, 40.0 / 1280, accuracy: 0.02)
-        XCTAssertEqual(label.midY, 616.0 / 800, accuracy: 0.02, "Title ROI y bounds must return to the global frame")
-        let control = try XCTUnwrap(frame.control(title: title))
-        XCTAssertEqual(control.midX, 1071.0 / 1280, accuracy: 0.02, "ROI bounds must return to the global frame before clicking")
-        XCTAssertEqual(control.midY, 616.0 / 800, accuracy: 0.02)
+        let row = try await renderedRowFrame(title: title, deadline: ProcessInfo.processInfo.systemUptime + 0.01) { try self.rowBitmap(title: title) }
+        let label = try XCTUnwrap(row.chatRow(title: title))
+        XCTAssertEqual(label.minX, 300.0 / 1280, accuracy: 0.02, "ROI bounds must return to the global frame before clicking")
+        XCTAssertEqual(label.midY, 612.0 / 800, accuracy: 0.02)
+        func details(_ texts: [(String, CGFloat, CGFloat)]) async throws -> RenderedFrame {
+            try await Self.renderedFrame(title: "Receive messages", deadline: ProcessInfo.processInfo.systemUptime + 0.01,
+                accepts: { $0.messagingSwitch() != nil }, region: Self.detailsRegion) { try self.frameBitmap(texts) }
+        }
+        let left: CGFloat = 1032
+        for texts in [[("Receive messages", left, 500)],
+                      [("Receive messages", left, 500), ("Off", left, 300)],
+                      [("Receive messages", left, 500), ("On", left, 470)],
+                      [("Receive messages", left, 500), ("Off", left, 530)],
+                      [("Receive messages", 700, 500), ("Off", 700, 470)]] as [[(String, CGFloat, CGFloat)]] {
+            let frame = try await details(texts)
+            XCTAssertNil(frame.messagingSwitch(), "Only Off directly under Details' Receive messages proves the switch is off: \(frame.words)")
+        }
+        let valid = try await details([("Receive messages", left, 500), ("Off", left, 470)])
+        let receive = try XCTUnwrap(valid.messagingSwitch())
+        XCTAssertEqual(receive.minX, left / 1280, accuracy: 0.02)
+        XCTAssertEqual(receive.midY, 512.0 / 800, accuracy: 0.02, "The switch is clicked on its label's row")
     }
     func testRenderedRowWaitsForExactFreshFrameWithinOriginalDeadline() async throws {
         let title = "Fresh Claude Orchard"
@@ -432,7 +487,7 @@ import XCTest
         }
         XCTAssertEqual(frame.attempts, 2)
         XCTAssertTrue(frame.bitmap === valid, "Retain the exact accepted frame rather than recapturing later")
-        XCTAssertNotNil(frame.control(title: title))
+        XCTAssertNotNil(frame.chatRow(title: title))
     }
 
     func testRenderedRowWaitsForPublishedProjectionBeforeFirstBitmap() async throws {
@@ -458,7 +513,7 @@ import XCTest
         XCTAssertEqual(captures, 1)
         XCTAssertEqual(observed, [0, 64, 65])
         XCTAssertLessThanOrEqual(frame.capturedAt, deadline)
-        XCTAssertNotNil(frame.control(title: title))
+        XCTAssertNotNil(frame.chatRow(title: title))
     }
 
     func testRenderedRowPublicationHintCannotReplacePixelsOrExtendDeadline() async throws {
@@ -466,7 +521,7 @@ import XCTest
         let wrong = try rowBitmap(title: "Different Session")
         let wrongFrame = try await renderedRowFrame(title: title, deadline: ProcessInfo.processInfo.systemUptime + 0.01,
                                                    readiness: { true }) { wrong }
-        XCTAssertNil(wrongFrame.control(title: title), "Published count alone cannot replace the exact title and same-row Off pixels")
+        XCTAssertNil(wrongFrame.chatRow(title: title), "Published count alone cannot replace the exact title pixels")
         let valid = try rowBitmap(title: title)
         for late in [false, true] {
             let count = Locked(64)
