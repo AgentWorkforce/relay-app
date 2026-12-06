@@ -18,7 +18,8 @@ on:
       extra-ui-tests:
         description: >-
           Comma-separated AgentRelayUITests classes to run in addition to
-          the standard set, for example KeyboardDismissUITests,RelayPhoneUITests
+          the standard set, for example KeyboardDismissUITests,RelayPhoneUITests.
+          The classes run on the iPhone simulator and also on the iPad simulator.
         type: string
         required: false
         default: ''
@@ -286,12 +287,19 @@ jobs:
       # A loaded runner can kill the test runner before it starts any test
       # ("never finished bootstrapping"). Only that is retried, once, into a
       # fresh result bundle; a test that started and failed fails the step.
-      - name: Test the iPad sidebar toggle
+      # Extra classes from the dispatch input run here alongside the sidebar test.
+      - name: Test the iPad sidebar toggle and extra UI tests
         if: ${{ !cancelled() && steps.ipad_simulator.outcome == 'success' }}
         env:
           SIMULATOR_UDID: ${{ steps.ipad_simulator.outputs.udid }}
+          EXTRA_UI_CLASSES: ${{ steps.extra.outputs.classes }}
         run: |
           set -o pipefail
+          only_testing=(-only-testing:AgentRelayUITests/SidebarCollapseUITests)
+          IFS=',' read -r -a extra_classes <<< "${EXTRA_UI_CLASSES:-}"
+          for class in "${extra_classes[@]}"; do
+            only_testing+=("-only-testing:AgentRelayUITests/$class")
+          done
           sidebar_tests() {
             xcrun simctl bootstatus "$SIMULATOR_UDID" -b
             xcodebuild test-without-building \
@@ -302,7 +310,7 @@ jobs:
               -resultBundlePath "$RUNNER_TEMP/MobileSidebar.xcresult" \
               -parallel-testing-enabled NO \
               -skipPackagePluginValidation \
-              -only-testing:AgentRelayUITests/SidebarCollapseUITests \
+              "${only_testing[@]}" \
               CODE_SIGNING_ALLOWED=NO 2>&1 | tee "$1"
           }
           if sidebar_tests "$RUNNER_TEMP/MobileSidebar-attempt1.log"; then
