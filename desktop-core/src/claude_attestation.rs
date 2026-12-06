@@ -56,17 +56,54 @@ pub const LIFETIME_SECS: u64 = 60;
 pub const SUBCOMMAND: &str = "claude-attestation-hook";
 /// The hosted MCP server name Agent Relay writes into Claude's config.
 pub const SERVER: &str = "agent-relay";
+/// A tool's own name as the hook's parser takes it ([`valid_tool_name`]).
+macro_rules! tool_pattern {
+    () => {
+        "[A-Za-z0-9_-]+"
+    };
+}
+
+/// The cloud Agent Relay connector and web-plugin alternatives, exactly the
+/// names [`cloud_connector_tool`] takes. Claude Code compiles a matcher as a
+/// case-sensitive regular expression, so each letter of the connector's
+/// name lists both cases, as the parser's case-insensitive comparison does.
+/// The server is everything before the first `__`: a connector suffix and a
+/// plugin name hold no `__`, and a plugin name neither starts nor ends with
+/// `_`.
+macro_rules! cloud_connector_pattern {
+    () => {
+        concat!(
+            "mcp__agent-relay-sessions__",
+            tool_pattern!(),
+            "|mcp__plugin_[^_]([^_]|_[^_])*_agent-relay-sessions__",
+            tool_pattern!(),
+            "|mcp__claude_ai_[Aa][Gg][Ee][Nn][Tt][_-]?[Rr][Ee][Ll][Aa][Yy](-([^_]|_[^_])+|_[^_]([^_]|_[^_])*)?__",
+            tool_pattern!()
+        )
+    };
+}
+
 /// The PreToolUse matcher: the user-scope server, the same server bundled in a
 /// plugin (`mcp__plugin_<plugin>_agent-relay__<tool>`), and cloud Agent Relay
-/// connectors/web-plugin servers (`mcp__claude_ai_Agent_Relay__<tool>`,
-/// `mcp__agent-relay-sessions__<tool>`, and
-/// `mcp__plugin_<plugin>_agent-relay-sessions__<tool>`) so local chats cannot
-/// register or act on the relay through a cloud connector instead of the local
-/// desktop MCP.
-pub const MATCHER: &str = "^(mcp__agent-relay(-sessions)?__.+|mcp__plugin_.+_agent-relay(-sessions)?__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+)$";
+/// connectors/web-plugin servers (`mcp__claude_ai_Agent_Relay__<tool>` in any
+/// letter case and spelling the hook takes, `mcp__agent-relay-sessions__<tool>`,
+/// and `mcp__plugin_<plugin>_agent-relay-sessions__<tool>`) so local chats
+/// cannot register or act on the relay through a cloud connector instead of
+/// the local desktop MCP. Every alternative takes exactly the names the hook
+/// parses, except that a plugin whose own name holds `_agent-relay__` may run
+/// the hook for a call it then leaves alone.
+pub const MATCHER: &str = concat!(
+    "^(mcp__agent-relay__",
+    tool_pattern!(),
+    "|mcp__plugin_.+_agent-relay__",
+    tool_pattern!(),
+    "|",
+    cloud_connector_pattern!(),
+    ")$"
+);
 /// The cloud Agent Relay connector and web-plugin alternatives of
 /// [`MATCHER`], which a site profile build's matcher covers too.
-const CLOUD_CONNECTOR_MATCHER: &str = "mcp__agent-relay-sessions__.+|mcp__plugin_.+_agent-relay-sessions__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+";
+const CLOUD_CONNECTOR_MATCHER: &str = cloud_connector_pattern!();
 /// The web-plugin server name, never a profile build's own.
 const CLOUD_SESSIONS_SERVER: &str = "agent-relay-sessions";
 /// Set in a Claude Code on the web (remote) session; either one is enough.
@@ -315,7 +352,10 @@ pub fn matcher_for(server: &str) -> String {
     if server == SERVER {
         MATCHER.into()
     } else {
-        format!("^(mcp__{server}__.+|{CLOUD_CONNECTOR_MATCHER})$")
+        format!(
+            "^(mcp__{server}__{}|{CLOUD_CONNECTOR_MATCHER})$",
+            tool_pattern!()
+        )
     }
 }
 
@@ -327,6 +367,71 @@ pub fn local_server(server: Option<&str>) -> &str {
         Some(server) if server != CLOUD_SESSIONS_SERVER && profile_server(server) => server,
         _ => SERVER,
     }
+}
+
+/// The local servers a cloud connector denial names: `own`, the hook's
+/// [`local_server`], and every server `installed` beside it in the same
+/// Claude login ([`installed_servers`]). Agent Relay's comes first, then the
+/// profile builds' in name order, so the stock hook and every profile build's
+/// hook, which all match a connector call, deny it with the same answer
+/// whichever was installed first.
+pub fn redirect_servers(own: &str, installed: &[String]) -> Vec<String> {
+    let mut servers: Vec<String> = installed
+        .iter()
+        .map(|server| local_server(Some(server)).to_string())
+        .chain(std::iter::once(own.to_string()))
+        .collect();
+    servers.sort_by(|a, b| (a != SERVER, a).cmp(&(b != SERVER, b)));
+    servers.dedup();
+    servers
+}
+
+/// The local servers whose identity hooks redirect cloud connector calls in
+/// Claude's `settings` (one login's `settings.json`), in file order: each
+/// `claude-attestation-hook` command's `--server`, or Agent Relay's
+/// [`SERVER`] for a hook without one. An earlier profile build's hook, which
+/// names its `--socket` but no `--server`, does not match connector calls
+/// and is left out. Both Unix and Windows quoting are read.
+pub fn installed_servers(settings: &Value) -> Vec<String> {
+    settings["hooks"]["PreToolUse"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|group| group["hooks"].as_array().into_iter().flatten())
+        .filter_map(|hook| hook_server(hook["command"].as_str()?))
+        .collect()
+}
+
+/// The server one identity hook command redirects to, in the form
+/// `<executable> claude-attestation-hook [--server <name>] [--socket <path>] [--dev]`.
+fn hook_server(command: &str) -> Option<String> {
+    let body = command.trim();
+    let body = body.strip_suffix(" --dev").unwrap_or(body).trim_end();
+    let (body, socket) = match body.rsplit_once(" --socket ") {
+        Some((body, socket)) => (body.trim_end(), Some(socket)),
+        None => (body, None),
+    };
+    let (body, server) = match body.rsplit_once(" --server ") {
+        Some((body, server)) => (body.trim_end(), Some(unquote(server.trim()))),
+        None => (body, None),
+    };
+    if !body.ends_with(&format!(" {SUBCOMMAND}")) {
+        return None;
+    }
+    match (server, socket) {
+        (Some(server), _) => Some(local_server(Some(server)).to_string()),
+        (None, Some(_)) => None,
+        (None, None) => Some(SERVER.into()),
+    }
+}
+
+/// One word as `mcp_settings::quote` wrote it: bare or `'…'` on Unix,
+/// `"…"` on Windows.
+fn unquote(word: &str) -> &str {
+    ['\'', '"']
+        .iter()
+        .find_map(|quote| word.strip_prefix(*quote)?.strip_suffix(*quote))
+        .unwrap_or(word)
 }
 
 /// Whether the hook runs in a Claude Code on the web (remote) session:

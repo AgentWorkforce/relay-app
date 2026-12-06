@@ -172,6 +172,8 @@ agent-relay-desktop-core = { path = ".", features = ["test-site"] }
 schemars = { version = "1", default-features = false, features = ["derive", "std"] }
 rusqlite = { version = "0.41", features = ["hooks"] }
 tokio = { version = "1", features = ["test-util"] }
+# The Claude hook matcher tests compile the matcher as Claude Code does.
+regex = "1"
 
 [build-dependencies]
 # build.rs checks DESKTOP_POLICY_DEFAULTS with the core's own policy rules

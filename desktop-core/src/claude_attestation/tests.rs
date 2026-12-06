@@ -310,7 +310,7 @@ fn a_profile_build_names_its_own_server_and_only_its_tools() {
     assert_eq!(matcher_for(SERVER), MATCHER);
     assert_eq!(
         matcher_for("agent-relay-devaws"),
-        "^(mcp__agent-relay-devaws__.+|mcp__agent-relay-sessions__.+|mcp__plugin_.+_agent-relay-sessions__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+)$"
+        format!("^(mcp__agent-relay-devaws__[A-Za-z0-9_-]+|{CLOUD_CONNECTOR_MATCHER})$")
     );
     let call = "mcp__agent-relay-devaws__join_relay";
     assert_eq!(tool_on(call, "agent-relay-devaws"), Some("join_relay"));
@@ -508,4 +508,130 @@ fn remote_sessions_are_never_redirected() {
         "a remote session keeps its web plugin's join"
     );
     assert!(hook::output_at(&input, None, SERVER, false, |_| None).is_some());
+}
+
+/// The installed matcher compiled the way Claude Code runs it: a regular
+/// expression tested against each tool name.
+fn compiled(matcher: &str) -> impl Fn(&str) -> bool {
+    let regex = regex::Regex::new(matcher).unwrap();
+    move |name: &str| regex.is_match(name)
+}
+
+/// Every spelling of the cloud connector's name the hook's parser takes:
+/// "agent" and "relay" in any letter case, joined directly, by `_` or by `-`,
+/// optionally followed by a `_` or `-` suffix, plus near-misses around each.
+fn tool_names() -> Vec<String> {
+    let mut names = Vec::new();
+    let word = "agentrelay";
+    for case in 0u32..(1 << word.len()) {
+        let cased: String = word
+            .chars()
+            .enumerate()
+            .map(|(at, c)| if case & (1 << at) != 0 { c.to_ascii_uppercase() } else { c })
+            .collect();
+        let (agent, relay) = cased.split_at(5);
+        for join in ["", "_", "-", "__", " ", "."] {
+            for suffix in ["", "_Staging", "-x", "_", "-", "_x_", "-_x", "_-", "er", "x"] {
+                for tool in ["__join_relay", "___x", "__bad tool", "__", "__x__y"] {
+                    names.push(format!("mcp__claude_ai_{agent}{join}{relay}{suffix}{tool}"));
+                }
+            }
+        }
+    }
+    for server in [
+        "agent-relay",
+        "agent-relay-sessions",
+        "Agent-Relay-Sessions",
+        "agent-relay-devaws",
+        "plugin_relay_agent-relay",
+        "plugin_agent-relay_agent-relay-sessions",
+        "plugin__agent-relay-sessions",
+        "plugin_x__agent-relay-sessions",
+        "plugin_x_y_agent-relay-sessions",
+        "plugin_x_agent-relay",
+        "claude_ai_Slack",
+        "github",
+    ] {
+        for tool in ["__join_relay", "___x", "__bad tool", "__", "__x__y", "__a/b"] {
+            names.push(format!("mcp__{server}{tool}"));
+        }
+    }
+    names.extend(["Bash".into(), "xmcp__agent-relay__send_message".into()]);
+    names
+}
+
+#[test]
+fn the_installed_matcher_takes_exactly_the_tool_names_the_hook_parses() {
+    let stock = compiled(MATCHER);
+    let profile = compiled(&matcher_for("agent-relay-devaws"));
+    for name in tool_names() {
+        let connector = cloud_connector_tool(&name).is_some();
+        assert_eq!(stock(&name), tool(&name).is_some() || connector, "{name}");
+        assert_eq!(
+            profile(&name),
+            tool_on(&name, "agent-relay-devaws").is_some() || connector,
+            "{name}"
+        );
+    }
+    for name in [
+        "mcp__claude_ai_Agent_Relay__join_relay",
+        "mcp__claude_ai_AGENT_RELAY__join_relay",
+        "mcp__claude_ai_AgEnT-rElAy__send_relay_message",
+        "mcp__claude_ai_agentRELAY__check_relay_inbox",
+        "mcp__claude_ai_Agent_Relay_Staging__join_relay",
+        "mcp__claude_ai_AGENT-RELAY-x__join_relay",
+        "mcp__agent-relay-sessions__send_relay_message",
+        "mcp__plugin_agent-relay_agent-relay-sessions__join_relay",
+    ] {
+        assert!(cloud_connector_tool(name).is_some(), "{name}");
+        assert!(stock(name) && profile(name), "{name}");
+    }
+    for name in [
+        "mcp__claude_ai_Agent_Relayer__join_relay",
+        "mcp__claude_ai_Agent__Relay__join_relay",
+        "mcp__claude_ai_Agent Relay__join_relay",
+        "mcp__claude_ai_Agent_Relay-__x__join_relay",
+        "mcp__claude_ai_Agent_Relay__bad tool",
+        "mcp__claude_ai_Agent_Relay__",
+        "mcp__Agent-Relay-Sessions__join_relay",
+        "mcp__plugin__agent-relay-sessions__join_relay",
+        "mcp__plugin_x__agent-relay-sessions__join_relay",
+        "mcp__claude_ai_Slack__post_message",
+    ] {
+        assert!(cloud_connector_tool(name).is_none(), "{name}");
+        assert!(!stock(name) && !profile(name), "{name}");
+    }
+}
+
+#[test]
+fn installed_hooks_are_read_with_unix_and_windows_quoting() {
+    let settings = json!({"hooks": {"PreToolUse": [
+        {"matcher": "Bash", "hooks": [{"type": "command", "command": "audit-bash --server agent-relay-x"}]},
+        {"matcher": "x", "hooks": [
+            // Unix: bare words, or single quotes around a path with spaces.
+            {"type": "command", "command": "'/Apps/Agent Relay.app/probe' claude-attestation-hook"},
+            {"type": "command", "command": "/p claude-attestation-hook --server agent-relay-zeta --socket '/Users/me/Library/Application Support/s/relay.sock' --dev"},
+            {"type": "command", "command": "/p claude-attestation-hook --server 'agent-relay-devaws' --socket /tmp/agent-relay-devaws-501/relay.sock"},
+            // Windows: every quoted word in double quotes.
+            {"type": "command", "command": "\"C:\\Program Files\\Agent Relay Site\\probe.exe\" claude-attestation-hook --server \"agent-relay-alpha\" --socket \"C:\\Users\\me\\AppData\\Local\\s\\relay.sock\""},
+            // An earlier profile hook without --server never matched connector calls.
+            {"type": "command", "command": "/p claude-attestation-hook --socket /s"},
+            // A name the hook would never repeat is Agent Relay's own.
+            {"type": "command", "command": "/p claude-attestation-hook --server \"Evil Server\" --socket /s"},
+            {"type": "command", "command": "/p teammate-context-hook"},
+            {"type": "command", "command": "/p xclaude-attestation-hook"},
+        ]},
+    ]}});
+    assert_eq!(
+        installed_servers(&settings),
+        ["agent-relay", "agent-relay-zeta", "agent-relay-devaws", "agent-relay-alpha", "agent-relay"]
+    );
+    assert_eq!(
+        redirect_servers("agent-relay-devaws", &installed_servers(&settings)),
+        ["agent-relay", "agent-relay-alpha", "agent-relay-devaws", "agent-relay-zeta"]
+    );
+    assert_eq!(redirect_servers(SERVER, &[]), [SERVER]);
+    for shape in [json!({}), json!({"hooks": []}), json!({"hooks": {"PreToolUse": {}}}), json!([1])] {
+        assert!(installed_servers(&shape).is_empty(), "{shape}");
+    }
 }

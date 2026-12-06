@@ -66,7 +66,9 @@ fn invoke(socket: &std::path::Path, input: &Value) -> Output {
 }
 
 /// The hook with `extra` arguments before `--socket` and `env` set; the test
-/// runner's own Claude Code remote-session markers are never inherited.
+/// runner's own Claude Code remote-session markers and Claude login are never
+/// inherited: `CLAUDE_CONFIG_DIR` is an empty folder beside the socket unless
+/// `env` names one.
 fn invoke_as(
     socket: &std::path::Path,
     input: &Value,
@@ -81,6 +83,10 @@ fn invoke_as(
         .arg(socket)
         .env_remove("CLAUDE_CODE_REMOTE")
         .env_remove("CLAUDE_CODE_REMOTE_SESSION_ID")
+        .env(
+            "CLAUDE_CONFIG_DIR",
+            socket.parent().unwrap().join("no-claude-login"),
+        )
         .envs(env.iter().copied());
     let mut child = command
         .stdin(Stdio::piped())
@@ -317,4 +323,51 @@ fn remote_sessions_keep_their_web_plugin_tools() {
         let reason = denial_reason(&output);
         assert!(reason.contains("mcp__agent-relay__join_relay"), "{env:?}: {reason}");
     }
+}
+
+#[test]
+fn stock_and_profile_hooks_in_one_login_give_the_same_redirect() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("missing.sock");
+    let login = root.path().join("claude");
+    std::fs::create_dir(&login).unwrap();
+    let stock = "'/Apps/Agent Relay.app/probe' claude-attestation-hook";
+    let profile = "'/Apps/Agent Relay Site.app/probe' claude-attestation-hook --server agent-relay-devaws --socket '/Users/me/Library/Application Support/com.agentrelay.desktop.devaws/run/relay.sock'";
+    let settings = |commands: &[&str]| {
+        let groups: Vec<Value> = commands
+            .iter()
+            .map(|command| json!({"matcher": "x", "hooks": [{"type": "command", "command": command, "timeout": 5}]}))
+            .collect();
+        std::fs::write(
+            login.join("settings.json"),
+            json!({"hooks": {"PreToolUse": groups}}).to_string(),
+        )
+        .unwrap();
+    };
+    let mut input = hook_input();
+    input["tool_name"] = json!("mcp__claude_ai_Agent_Relay__join_relay");
+    let env = [("CLAUDE_CONFIG_DIR", login.to_str().unwrap())];
+    let reasons = || {
+        (
+            denial_reason(&invoke_as(&missing, &input, &[], &env)),
+            denial_reason(&invoke_as(&missing, &input, &["--server", "agent-relay-devaws"], &env)),
+        )
+    };
+    // Installed in either order, both hooks name both local servers, alike.
+    for order in [[stock, profile], [profile, stock]] {
+        settings(&order);
+        let (from_stock, from_profile) = reasons();
+        assert_eq!(from_stock, from_profile);
+        assert!(from_stock.contains("mcp__agent-relay__join_relay"), "{from_stock}");
+        assert!(from_stock.contains("mcp__agent-relay-devaws__join_relay"), "{from_stock}");
+    }
+    // One build uninstalled: the other names only its own.
+    settings(&[stock]);
+    let reason = denial_reason(&invoke_as(&missing, &input, &[], &env));
+    assert!(reason.contains("mcp__agent-relay__join_relay"), "{reason}");
+    assert!(!reason.contains("agent-relay-devaws"), "{reason}");
+    settings(&[profile]);
+    let reason = denial_reason(&invoke_as(&missing, &input, &["--server", "agent-relay-devaws"], &env));
+    assert!(reason.contains("mcp__agent-relay-devaws__join_relay"), "{reason}");
+    assert!(!reason.contains("mcp__agent-relay__"), "{reason}");
 }

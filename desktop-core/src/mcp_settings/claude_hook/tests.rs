@@ -85,27 +85,26 @@ fn a_profile_builds_hook_matches_its_own_server_and_the_cloud_connectors() {
     }
 }
 
-/// A profile build's matcher, checked without a regex engine.
+/// A profile build's matcher, compiled as Claude Code runs it.
 fn profile_regex_lite(server: &'static str) -> impl Fn(&str) -> bool {
-    assert_eq!(
-        crate::claude_attestation::matcher_for(server),
-        format!("^(mcp__{server}__.+|mcp__agent-relay-sessions__.+|mcp__plugin_.+_agent-relay-sessions__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+)$")
-    );
+    let regex = regex::Regex::new(&crate::claude_attestation::matcher_for(server)).unwrap();
     move |name: &str| {
-        crate::claude_attestation::tool_on(name, server).is_some()
-            || crate::claude_attestation::cloud_connector_tool(name).is_some()
+        let parsed = crate::claude_attestation::tool_on(name, server).is_some()
+            || crate::claude_attestation::cloud_connector_tool(name).is_some();
+        assert_eq!(regex.is_match(name), parsed, "{name}");
+        parsed
     }
 }
 
-/// The matcher's anchored forms, checked without a regex engine.
+/// The matcher compiled as Claude Code runs it, checked against the parser.
 fn regex_lite(matcher: &str) -> impl Fn(&str) -> bool {
-    assert_eq!(
-        matcher,
-        "^(mcp__agent-relay(-sessions)?__.+|mcp__plugin_.+_agent-relay(-sessions)?__.+|mcp__claude_ai_[Aa]gent[_-]?[Rr]elay(__|[_-].+__).+)$"
-    );
-    |name: &str| {
-        crate::claude_attestation::tool(name).is_some()
-            || crate::claude_attestation::cloud_connector_tool(name).is_some()
+    assert_eq!(matcher, MATCHER);
+    let regex = regex::Regex::new(matcher).unwrap();
+    move |name: &str| {
+        let parsed = crate::claude_attestation::tool(name).is_some()
+            || crate::claude_attestation::cloud_connector_tool(name).is_some();
+        assert_eq!(regex.is_match(name), parsed, "{name}");
+        parsed
     }
 }
 
@@ -272,4 +271,67 @@ fn the_teammate_context_hook_and_the_identity_hook_never_touch_each_other() {
     let only_team = parse(&render(&both.to_string(), None).unwrap());
     assert!(current_kind(&only_team, TEAM, &build, Kind::TeammateContext));
     assert!(!present(&only_team));
+}
+
+/// The redirect each installed hook gives a cloud connector call, as the
+/// hook would read `settings` from its Claude login.
+fn redirect(settings: &Value, server: &str) -> String {
+    let input = json!({
+        "session_id": "s", "hook_event_name": "PreToolUse", "tool_use_id": "t",
+        "tool_name": "mcp__claude_ai_Agent_Relay__join_relay", "tool_input": {"name": "me"},
+    });
+    let installed = crate::claude_attestation::installed_servers(settings);
+    let output = crate::claude_attestation::hook::output_among(
+        &input,
+        None,
+        server,
+        || installed,
+        false,
+        |_| panic!("a connector denial asks no core"),
+    )
+    .unwrap();
+    output["hookSpecificOutput"]["permissionDecisionReason"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn stock_and_profile_hooks_installed_together_give_one_redirect_in_either_order() {
+    const PROFILE: &str = "agent-relay-devaws";
+    let socket = Path::new(
+        "/Users/me/Library/Application Support/com.agentrelay.desktop.devaws/run/relay.sock",
+    );
+    let stock = command(Path::new("/Apps/Agent Relay.app/probe"), false, None, crate::claude_attestation::SERVER).unwrap();
+    let profile = command(Path::new("/Apps/Agent Relay Site.app/probe"), false, Some(socket), PROFILE).unwrap();
+    let build = Build::new(Some(socket), PROFILE).unwrap();
+    let stock_first = parse(&render(&others().to_string(), Some(&stock)).unwrap());
+    let stock_first = parse(&render_for(&stock_first.to_string(), Some(&profile), &build).unwrap());
+    let profile_first = parse(&render_for(&others().to_string(), Some(&profile), &build).unwrap());
+    let profile_first = parse(&render(&profile_first.to_string(), Some(&stock)).unwrap());
+    let both = vec![crate::claude_attestation::SERVER.to_string(), PROFILE.to_string()];
+    for settings in [&stock_first, &profile_first] {
+        let mut installed = crate::claude_attestation::installed_servers(settings);
+        installed.sort();
+        assert_eq!(installed, both);
+        // Both hooks match the call; each denies it with the same answer,
+        // naming both local servers.
+        let from_stock = redirect(settings, crate::claude_attestation::SERVER);
+        assert_eq!(from_stock, redirect(settings, PROFILE));
+        assert!(from_stock.contains("Call one of mcp__agent-relay__join_relay or mcp__agent-relay-devaws__join_relay with the same arguments"), "{from_stock}");
+        assert!(from_stock.contains("If none of them is available"), "{from_stock}");
+    }
+    assert_eq!(redirect(&stock_first, PROFILE), redirect(&profile_first, crate::claude_attestation::SERVER));
+
+    // Uninstalling either build leaves the other naming only its own.
+    let stock_only = parse(&render_for(&stock_first.to_string(), None, &build).unwrap());
+    assert_eq!(crate::claude_attestation::installed_servers(&stock_only), ["agent-relay"]);
+    let reason = redirect(&stock_only, crate::claude_attestation::SERVER);
+    assert!(reason.contains("Call mcp__agent-relay__join_relay with"), "{reason}");
+    assert!(!reason.contains(PROFILE), "{reason}");
+    let profile_only = parse(&render(&profile_first.to_string(), None).unwrap());
+    assert_eq!(crate::claude_attestation::installed_servers(&profile_only), [PROFILE]);
+    let reason = redirect(&profile_only, PROFILE);
+    assert!(reason.contains("Call mcp__agent-relay-devaws__join_relay with"), "{reason}");
+    assert!(!reason.contains("mcp__agent-relay__"), "{reason}");
 }

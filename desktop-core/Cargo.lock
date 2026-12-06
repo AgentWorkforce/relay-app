@@ -34,6 +34,7 @@ dependencies = [
  "nix",
  "notify",
  "portable-pty",
+ "regex",
  "relaycast 10.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "relayscrubber",
  "ring",

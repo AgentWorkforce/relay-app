@@ -18,7 +18,8 @@ const TIMEOUT: Duration = Duration::from_secs(4);
 /// Registration itself remains a separate command under Claude's normal
 /// permission policy; a PreToolUse hook must not register a chat before the person can approve the tool call.
 /// `server` is a profile build's own server, which cloud connector calls are
-/// redirected to.
+/// redirected to, together with every other build's whose hook is installed
+/// in the same Claude login.
 pub fn run(socket: Option<&Path>, development: bool, server: Option<&str>) -> Result<()> {
     let server = super::local_server(server);
     let remote = super::remote_session(|name| std::env::var(name).ok());
@@ -31,9 +32,16 @@ pub fn run(socket: Option<&Path>, development: bool, server: Option<&str>) -> Re
             // Agent Relay's and Dev's read their own pointer.
             let build = crate::relay_build::hook_build(development);
             let socket = session_hook_socket(socket, &build);
-            output_at(&input, socket.as_deref(), server, remote, |body| {
-                socket_response(socket.as_deref()?, "POST", super::ROUTE, body, TIMEOUT).ok()
-            })
+            output_among(
+                &input,
+                socket.as_deref(),
+                server,
+                installed_servers,
+                remote,
+                |body| {
+                    socket_response(socket.as_deref()?, "POST", super::ROUTE, body, TIMEOUT).ok()
+                },
+            )
         });
     if let Some(output) = output {
         let mut stdout = std::io::stdout();
@@ -41,6 +49,24 @@ pub fn run(socket: Option<&Path>, development: bool, server: Option<&str>) -> Re
         stdout.write_all(b"\n")?;
     }
     Ok(())
+}
+
+/// The local servers whose identity hooks are installed in the Claude login
+/// this hook runs under (`CLAUDE_CONFIG_DIR`, else `~/.claude`), read only
+/// when a cloud connector call is denied. Nothing when it cannot be read.
+fn installed_servers() -> Vec<String> {
+    let Ok(home) = agent_relay_node::relay::paths::home() else {
+        return Vec::new();
+    };
+    let config = agent_relay_node::relay::claude::ClaudeConfig::from_env(
+        &|key| std::env::var(key).ok(),
+        &home,
+    );
+    std::fs::read_to_string(config.home.join("settings.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .map(|settings| super::installed_servers(&settings))
+        .unwrap_or_default()
 }
 
 fn is_join(input: &Value) -> bool {
@@ -64,10 +90,18 @@ const RETRY: &str ="Agent Relay could not verify this chat's desktop identity. K
 /// A local Claude Code chat must not register or act on the relay through a
 /// cloud Agent Relay connector (`mcp__claude_ai_Agent_Relay__*`) or the
 /// Claude Code on the web plugin (`*agent-relay-sessions__*`); it is sent to
-/// `server`, this build's own. Identity-free tools (such as
-/// `open_shared_sessions` and session search) and a remote Claude Code on the
-/// web session, which has only the web plugin, are left alone.
-fn denied_cloud_connector(input: &Value, server: &str, remote: bool) -> Option<Value> {
+/// `server`, this build's own, and every other local build's whose hook is
+/// `installed` in the same login: each of those hooks matches the call too,
+/// and all of them give the same answer ([`super::redirect_servers`]).
+/// Identity-free tools (such as `open_shared_sessions` and session search)
+/// and a remote Claude Code on the web session, which has only the web
+/// plugin, are left alone.
+fn denied_cloud_connector(
+    input: &Value,
+    server: &str,
+    installed: impl FnOnce() -> Vec<String>,
+    remote: bool,
+) -> Option<Value> {
     if remote || input["hook_event_name"] != "PreToolUse" {
         return None;
     }
@@ -76,14 +110,28 @@ fn denied_cloud_connector(input: &Value, server: &str, remote: bool) -> Option<V
     if !super::needs_proof(tool) {
         return None;
     }
-    let local = format!("mcp__{server}__{tool}");
+    let locals: Vec<String> = super::redirect_servers(server, &installed())
+        .iter()
+        .map(|server| format!("mcp__{server}__{tool}"))
+        .collect();
+    let (local, unavailable) = match locals.as_slice() {
+        [local] => (
+            local.clone(),
+            format!("If {local} is not available in this session"),
+        ),
+        [first @ .., last] => (
+            format!("one of {} or {last}", first.join(", ")),
+            "If none of them is available in this session".into(),
+        ),
+        [] => return None,
+    };
     let reason = if tool == "join_relay" {
         format!(
-            "Do not use the cloud Agent Relay connector ({full}) to join or register on the relay from a local Claude Code chat. Call {local} with the same arguments instead so this chat registers locally with Agent Relay Desktop and uses its verified local identity. If {local} is not available in this session, reload MCP or start a new Claude session after connecting Claude Code in Agent Relay Settings; do not register through the cloud connector or report that this chat has joined."
+            "Do not use the cloud Agent Relay connector ({full}) to join or register on the relay from a local Claude Code chat. Call {local} with the same arguments instead so this chat registers locally with Agent Relay Desktop and uses its verified local identity. {unavailable}, reload MCP or start a new Claude session after connecting Claude Code in Agent Relay Settings; do not register through the cloud connector or report that this chat has joined."
         )
     } else {
         format!(
-            "Do not use the cloud Agent Relay connector ({full}) to act on the relay from a local Claude Code chat. Call {local} instead so Agent Relay Desktop can verify this chat's local identity. If {local} is not available in this session, reload MCP or start a new Claude session after connecting Claude Code in Agent Relay Settings; do not fall back to the cloud connector."
+            "Do not use the cloud Agent Relay connector ({full}) to act on the relay from a local Claude Code chat. Call {local} instead so Agent Relay Desktop can verify this chat's local identity. {unavailable}, reload MCP or start a new Claude session after connecting Claude Code in Agent Relay Settings; do not fall back to the cloud connector."
         )
     };
     Some(denied(reason))
@@ -96,6 +144,7 @@ pub(crate) fn output(input: &Value, ask: impl FnOnce(&[u8]) -> Option<Vec<u8>>) 
     })
 }
 
+#[cfg(test)]
 pub(crate) fn output_at(
     input: &Value,
     socket: Option<&Path>,
@@ -103,7 +152,20 @@ pub(crate) fn output_at(
     remote: bool,
     ask: impl FnOnce(&[u8]) -> Option<(u16, Vec<u8>)>,
 ) -> Option<Value> {
-    if let Some(denial) = denied_cloud_connector(input, server, remote) {
+    output_among(input, socket, server, Vec::new, remote, ask)
+}
+
+/// The hook's output for `input`; `installed` lists the local servers whose
+/// hooks share this Claude login, asked only for a cloud connector denial.
+pub(crate) fn output_among(
+    input: &Value,
+    socket: Option<&Path>,
+    server: &str,
+    installed: impl FnOnce() -> Vec<String>,
+    remote: bool,
+    ask: impl FnOnce(&[u8]) -> Option<(u16, Vec<u8>)>,
+) -> Option<Value> {
+    if let Some(denial) = denied_cloud_connector(input, server, installed, remote) {
         return Some(denial);
     }
     match signed_output(input, socket, ask).unwrap_or(Outcome::Unsigned) {
