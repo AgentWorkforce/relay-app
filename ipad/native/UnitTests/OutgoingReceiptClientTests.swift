@@ -42,6 +42,8 @@ final class ReceiptNetwork: URLProtocol {
         /// Whether the conversation record carries the participants' agent IDs.
         var participantIDs = true
         private var held: [DispatchSemaphore] = []
+        /// Requests started and not yet answered or cancelled.
+        private var loading: Set<ObjectIdentifier> = []
         /// Conversation list reads answered 401 for this token.
         var refuseConversationsFor: String?
         /// Relaycast requests answered 401, by method, path and token.
@@ -54,7 +56,10 @@ final class ReceiptNetwork: URLProtocol {
 
         var seen: [Seen] { lock.withLock { _seen } }
         var heldCount: Int { lock.withLock { held.count } }
+        var inFlight: Int { lock.withLock { loading.count } }
         func record(_ request: Seen) { lock.withLock { _seen.append(request) } }
+        func began(_ request: ObjectIdentifier) { lock.withLock { _ = loading.insert(request) } }
+        func ended(_ request: ObjectIdentifier) { lock.withLock { _ = loading.remove(request) } }
         func nextCredential() -> [String: Any] {
             lock.withLock {
                 let answer = credentials[min(credentialIndex, credentials.count - 1)]
@@ -78,7 +83,7 @@ final class ReceiptNetwork: URLProtocol {
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-    override func stopLoading() {}
+    override func stopLoading() { Self.state.ended(ObjectIdentifier(self)) }
 
     override func startLoading() {
         let state = Self.state
@@ -88,6 +93,7 @@ final class ReceiptNetwork: URLProtocol {
         let host = url.host ?? ""
         let path = host == "receipts-relay.example" ? String(url.path.dropFirst("/v1".count)) : url.path
         state.record(Seen(method: method, path: path, token: token))
+        state.began(ObjectIdentifier(self))
         let ok = { (data: Any) -> (Int, Any)? in (200, ["ok": true, "data": data]) }
         if host == "receipts-relay.example", state.refuse(method, path, token) {
             respond((401, ["error": ["code": "unauthorized"]]))
@@ -170,6 +176,7 @@ final class ReceiptNetwork: URLProtocol {
     private func respond(_ answer: (Int, Any)?) {
         guard let (status, body) = answer else {
             client?.urlProtocol(self, didFailWithError: URLError(.notConnectedToInternet))
+            Self.state.ended(ObjectIdentifier(self))
             return
         }
         let data = (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
@@ -178,6 +185,7 @@ final class ReceiptNetwork: URLProtocol {
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: data)
         client?.urlProtocolDidFinishLoading(self)
+        Self.state.ended(ObjectIdentifier(self))
     }
 }
 
@@ -245,8 +253,10 @@ final class OutgoingReceiptClientTests: XCTestCase {
         // refresh) finishes against the synthetic network before the saved
         // keychain and defaults are put back, never against a real one or
         // after them.
+        // Held requests are released first, then the wait is bounded (2 s)
+        // so a stuck request cannot hang the suite.
         net.release()
-        try? await Task.sleep(for: .seconds(1))
+        await waitUntil(attempts: 200) { self.net.inFlight == 0 }
         client = nil
         net.release()
         URLProtocol.unregisterClass(ReceiptNetwork.self)
@@ -294,8 +304,8 @@ final class OutgoingReceiptClientTests: XCTestCase {
         return agent
     }
 
-    private func waitUntil(_ condition: () -> Bool) async {
-        for _ in 0..<500 where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
+    private func waitUntil(attempts: Int = 500, _ condition: () -> Bool) async {
+        for _ in 0..<attempts where !condition() { try? await Task.sleep(for: .milliseconds(10)) }
     }
 
     private var lookups: [ReceiptNetwork.Seen] { net.seen.filter { $0.path.hasSuffix("/deliveries") } }
@@ -1186,12 +1196,16 @@ final class OutgoingReceiptClientTests: XCTestCase {
         var elsewhere = credential(token: otherToken)
         elsewhere["relaycastUrl"] = "https://another-relay.example"
         net.credentials = [credential(token: firstToken), elsewhere]
+        net.sendAnswer = ["message": ["id": "m_sent"]]
         await signIn()
-        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        let agent = try await openConversation()
         let first = firstToken
-        net.refuse = { method, path, token in token == first && path.hasPrefix("/dm/") && method == "GET" }
-        client.selectConversation(agent)
-        await client.loadHistory(for: agent)
+        net.refuse = { method, path, token in token == first && method == "POST" && path == "/dm" }
+        let outcome = await client.send("Invented text", attachments: [], to: agent)
+        XCTAssertEqual(outcome, .failed)
+        XCTAssertEqual(credentialRequests, 2, "the credential was refreshed and then rejected")
+        XCTAssertEqual(net.seen.filter { $0.method == "POST" && $0.path == "/dm" }.map(\.token), [firstToken], "no retry")
+        XCTAssertEqual(client.error, UserFacingError.signIn, "the refusal asks the person to sign in again")
         assertFirstPersonKept()
     }
 
@@ -1276,6 +1290,34 @@ final class OutgoingReceiptClientTests: XCTestCase {
         await loads.value
         XCTAssertEqual(credentialRequests(), 2)
         XCTAssertEqual(readSecure("agentToken"), otherToken)
+    }
+
+    func testRequestsSharingARefreshWhoseIDSaveFailsAreAllSentAgain() async throws {
+        net.credentials = [credential(token: firstToken), credential(token: otherToken)]
+        await signIn()
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
+        client.selectConversation(agent)
+        let first = firstToken
+        let historyPath = "/dm/\(ReceiptNetwork.thread)/messages"
+        net.refuse = { method, path, token in token == first && method == "GET" && path == historyPath }
+        net.holdCredentials = true
+        RelayClient.failNextSecureWrite(of: "messagingAgentID")
+        let historyReads = { self.net.seen.filter { $0.path == historyPath }.map(\.token) }
+        let loads = Task {
+            async let a: Void = client.loadHistory(for: agent)
+            async let b: Void = client.loadHistory(for: agent)
+            _ = await (a, b)
+        }
+        await waitUntil { self.net.heldCount == 1 && historyReads().count >= 2 }
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(credentialRequests, 2, "one refresh in flight for both refused reads")
+        net.release()
+        await loads.value
+        XCTAssertEqual(credentialRequests, 2, "the sign-in's and the one shared refresh")
+        XCTAssertEqual(historyReads(), [firstToken, firstToken, otherToken, otherToken],
+                       "both reads sent again once, with the new token:\n\(trace)")
+        XCTAssertEqual(readSecure("agentToken"), otherToken)
+        XCTAssertNil(readSecure("messagingAgentID"), "no ID beside the new token")
     }
 
     // MARK: A token saved before agent IDs were kept
