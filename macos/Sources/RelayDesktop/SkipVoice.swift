@@ -45,12 +45,16 @@ struct SkipVoiceTranscript {
         if fragments.count > 2_000 { fragments.removeFirst(fragments.count - 2_000) }
     }
 
-    /// The words spoken after the last request and up to `offsetMs`.
-    mutating func request(at offsetMs: Int) -> String {
+    /// The words spoken after the last request and up to `offsetMs`, or all
+    /// of them since when GPT-Live gives no offset. Only words handed over
+    /// move the mark, so a request without an offset leaves later words for
+    /// the next.
+    mutating func request(at offsetMs: Int?) -> String {
         let start = delegatedUntilMs
-        delegatedUntilMs = max(start, offsetMs)
-        return fragments
-            .filter { $0.startMs > start && $0.startMs <= offsetMs }
+        let end = offsetMs ?? Int.max
+        let taken = fragments.filter { $0.startMs > start && $0.startMs <= end }
+        if let last = taken.map(\.startMs).max() { delegatedUntilMs = last }
+        return taken
             .map(\.text)
             .joined()
             .trimmingCharacters(in: .whitespacesAndNewlines)

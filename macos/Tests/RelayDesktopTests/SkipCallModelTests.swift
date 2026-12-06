@@ -45,6 +45,7 @@ final class SkipCallModelTests: XCTestCase {
         available: Bool = true,
         microphone: Bool = true,
         start: ((SkipVoiceStartParams) async throws -> SkipVoiceCall)? = nil,
+        reached: @escaping (SkipVoiceUsageParams) -> Bool = { _ in true },
         answer: @escaping (String) async throws -> String = { _ in "**fix-ci** waits on CI. Rerun it.\nACTIONS: []" },
         parts: [String] = [],
         afterPart: @escaping (Int, Log) -> Void = { _, _ in }
@@ -59,6 +60,7 @@ final class SkipCallModelTests: XCTestCase {
                 return SkipVoiceCall(remainingSeconds: 600, sdp: "v=0 answer", sessionId: "rtc_1")
             },
             report: { params in
+                guard reached(params) else { throw CoreError.closed }
                 log.reports.append(params)
                 log.lines.append("report \(params.sessionId)")
                 return SkipVoiceUsage(reported: true)
@@ -86,6 +88,10 @@ final class SkipCallModelTests: XCTestCase {
 
     private func delegate(_ id: String, at ms: Int, to call: SkipCallModel) {
         call.handle(["type": "session.delegation.created", "offset_ms": ms, "delegation": ["id": id]])
+    }
+
+    private func delegateWithoutOffset(_ id: String, to call: SkipCallModel) {
+        call.handle(["type": "session.delegation.created", "delegation": ["id": id]])
     }
 
     private func commentary(_ log: Log) -> [String] {
@@ -205,6 +211,48 @@ final class SkipCallModelTests: XCTestCase {
         XCTAssertEqual(s.call.phase, .idle)
         // An answer arriving after the hang-up is not said.
         XCTAssertFalse(s.transport.send(["type": "x"]))
+    }
+
+    /// A hang-up's length that never reached the core is sent again before
+    /// the next call starts, so the core never bills the ended call as one
+    /// left open for its whole age.
+    func testALengthThatMissedTheCoreIsSentBeforeTheNextCall() async {
+        var reachable = false
+        let s = setup(reached: { _ in reachable })
+        await s.call.start()
+        s.call.handle(["type": "session.usage.updated", "usage": ["seconds": 42]])
+        await s.call.end()
+        XCTAssertEqual(s.log.reports.count, 0)
+        XCTAssertEqual(s.call.unreported.map(\.seconds), [42])
+
+        // Still out of reach: kept, once.
+        await s.call.refreshAvailability()
+        XCTAssertEqual(s.call.unreported.map(\.sessionId), ["rtc_1"])
+
+        reachable = true
+        await s.call.start()
+        XCTAssertEqual(s.log.reports.map(\.seconds), [42])
+        XCTAssertTrue(s.call.unreported.isEmpty)
+        let reportedFirst = s.log.lines.firstIndex(of: "report rtc_1")
+        let started = s.log.lines.lastIndex(of: "start v=0 offer")
+        XCTAssertNotNil(reportedFirst)
+        XCTAssertLessThan(reportedFirst ?? .max, started ?? .min, "reported before the next call starts")
+    }
+
+    /// GPT-Live may hand over a request without saying where it ends: it
+    /// takes what was said, and the next request still hears what follows.
+    func testARequestWithoutAnOffsetLeavesLaterWordsForTheNext() async {
+        let s = setup()
+        await s.call.start()
+        speak("What needs me?", at: 100, to: s.call)
+        delegateWithoutOffset("d1", to: s.call)
+        let first = await eventually { s.log.asked == ["What needs me?"] }
+        XCTAssertTrue(first)
+        speak("And fix-ci?", at: 300, to: s.call)
+        delegateWithoutOffset("d2", to: s.call)
+        let second = await eventually { s.log.asked == ["What needs me?", "And fix-ci?"] }
+        XCTAssertTrue(second, "\(s.log.asked)")
+        XCTAssertFalse(commentary(s.log).contains(SkipVoiceCopy.couldNotHear))
     }
 
     func testGptLiveClosingTheCallEndsIt() async {

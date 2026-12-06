@@ -321,6 +321,52 @@ final class SkipPanelModelTests: XCTestCase {
         XCTAssertEqual(events, ["tear down", "report rtc_1"])
         XCTAssertEqual(model.call.error, SkipVoiceCopy.identityChanged)
     }
+
+    /// A core reconnect loses whatever the call was asking: the call ends
+    /// and says so, rather than speaking the error as an answer and
+    /// listening on.
+    func testACoreReconnectEndsTheCallAndSaysSo() async {
+        let core = core()
+        defer { core.stop() }
+        var events: [String] = []
+        final class Transport: SkipVoiceTransport {
+            var onEvent: (([String: Any]) -> Void)?
+            var onDisconnect: (() -> Void)?
+            let note: (String) -> Void
+            init(note: @escaping (String) -> Void) { self.note = note }
+            func makeOffer() async throws -> String { "offer" }
+            func accept(answer: String) async throws {}
+            func send(_ event: [String: Any]) -> Bool { true }
+            func tearDown() { note("tear down") }
+        }
+        let services = SkipCallServices(
+            state: { SkipVoiceState(available: true) },
+            start: { _ in SkipVoiceCall(sdp: "answer", sessionId: "rtc_1") },
+            report: { params in
+                events.append("report \(params.sessionId)")
+                return SkipVoiceUsage(reported: true)
+            },
+            transport: { Transport(note: { events.append($0) }) },
+            microphone: { true }
+        )
+        let defaults = UserDefaults(suiteName: "skip-panel-\(UUID().uuidString)")!
+        let model = SkipPanelModel(client: CoreClient(socketPath: core.path), defaults: defaults, call: services)
+        let running = Task { await model.run(identity: "site|me|ws") }
+        defer { running.cancel() }
+        let enabled = await eventually { model.isEnabled }
+        XCTAssertTrue(enabled)
+        await model.call.start()
+        XCTAssertEqual(model.call.phase, .live)
+
+        model.connectionChanged()
+        let ended = await eventually { model.call.phase == .idle }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(events, ["tear down", "report rtc_1"])
+        XCTAssertEqual(model.call.error, SkipVoiceCopy.lost)
+        // Without a call, a reconnect ends nothing.
+        model.connectionChanged()
+        XCTAssertEqual(events.count, 2)
+    }
 }
 
 private final class Recorder: @unchecked Sendable {
