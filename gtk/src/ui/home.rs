@@ -5,7 +5,8 @@
 //!
 //! The projects are desktop-core's `chat.projects`; `chat.projects.refresh`
 //! asks Cloud to group the sessions again. Topics on Sessions
-//! (`agent_chats.rs`) lists the same projects with [`topic_row`].
+//! (`agent_chats.rs`) lists the same projects with [`topic_row`] when the
+//! pipeline's work groups (`work_group_topics.rs`) could not be read.
 
 use super::app::App;
 use super::state::Page;
@@ -75,7 +76,7 @@ impl App {
 
     /// Whose projects these are: another person, workspace or site starts
     /// over.
-    fn projects_identity(&self) -> String {
+    pub(in crate::ui) fn projects_identity(&self) -> String {
         self.with_state(|state| {
             let account = state.account();
             format!(

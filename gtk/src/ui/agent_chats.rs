@@ -1,14 +1,16 @@
 //! Sessions' list of agent chats beside "Pick a chat to read it.": Chats,
-//! filtered to all, needing the person or active, or Topics, Skip's
-//! projects. A chat opens in Chat. The header's search and a saved view
-//! narrow the chats, and scrolling near the end reads older history. The
-//! Mac's `AgentChatsPanel.swift` is the reference, word for word.
+//! filtered to all, needing the person or active, or Topics: the pipeline's
+//! work groups when they could be read (`work_group_topics.rs`), else
+//! Skip's projects, labeled as Skip's. A chat opens in Chat. The header's
+//! search and a saved view narrow the chats, and scrolling near the end
+//! reads older history. The Mac's `AgentChatsPanel.swift` is the reference,
+//! word for word.
 
 use super::app::App;
 use super::home::{reading, topic_row};
 use super::widgets::{self, clear, hbox, text, vbox, Dot, LabelStyle};
 use crate::models::{
-    chat_key, session_is_active, topic_age, LocalSessionRow, AGENT_CHATS_ACTIVE, AGENT_CHATS_ALL,
+    chat_key, session_is_active, topic_age, LocalSessionRow, TopicsSource, AGENT_CHATS_ACTIVE, AGENT_CHATS_ALL,
     AGENT_CHATS_CHATS, AGENT_CHATS_NEEDS_YOU, AGENT_CHATS_PICK, AGENT_CHATS_SEARCH_TOPICS,
     AGENT_CHATS_TOPICS, HOME_READING, TOPICS_EMPTY, TOPICS_GROUP, TOPICS_GROUPING,
     TOPICS_NO_MATCH,
@@ -40,6 +42,8 @@ pub struct AgentChatsPanel {
     topics_mode: gtk::ToggleButton,
     search: gtk::SearchEntry,
     chips: gtk::Box,
+    /// Where the topics come from, under the picker while Topics shows.
+    topics_source: gtk::Label,
     list: gtk::Box,
     /// The list's scrolling, which reads older history near its end.
     pub scroller: gtk::ScrolledWindow,
@@ -72,6 +76,8 @@ impl AgentChatsPanel {
         side.append(&search);
         let chips = hbox(4, &[]);
         side.append(&chips);
+        let topics_source = super::work_group_topics::source_label();
+        side.append(&topics_source);
         let list = vbox(0, &[]);
         let scroller = widgets::scrolled(&list);
         side.append(&scroller);
@@ -101,6 +107,7 @@ impl AgentChatsPanel {
             topics_mode,
             search,
             chips,
+            topics_source,
             list,
             scroller,
             filter: Cell::new(Filter::All),
@@ -140,15 +147,17 @@ impl App {
                     eprintln!("Agent Relay could not save the agent chats' mode: {error}");
                 }
                 app.render_agent_chats();
+                app.refresh_work_groups();
             }
         });
         let render = self.on(App::render_agent_chats);
         panel.search.connect_search_changed(move |_| render());
         self.connect_session_pagination(&panel.scroller.vadjustment());
+        self.watch_work_groups(&panel.root);
     }
 
     /// Whether the list shows Topics.
-    fn agent_chats_topics(&self) -> bool {
+    pub(in crate::ui) fn agent_chats_topics(&self) -> bool {
         self.prefs().get(MODE_KEY).and_then(|value| value.as_str()) == Some("Topics")
     }
 
@@ -161,6 +170,7 @@ impl App {
         let topics = self.agent_chats_topics();
         panel.search.set_visible(topics);
         panel.chips.set_visible(!topics);
+        panel.topics_source.set_visible(topics);
         if topics {
             self.render_agent_topics(panel);
         } else {
@@ -302,6 +312,13 @@ impl App {
     }
 
     fn render_agent_topics(&self, panel: &AgentChatsPanel) {
+        let source = self.topics_source();
+        panel.topics_source.set_label(source.label());
+        if let TopicsSource::WorkGroups(groups) = &source {
+            panel.keys.borrow_mut().clear();
+            self.render_work_group_topics(groups, &panel.search.text(), &panel.list, &panel.drawn);
+            return;
+        }
         let search = panel.search.text().trim().to_lowercase();
         let (topics, projects, error, loading, open, missing) = self.with_state(|state| {
             let workspace = &state.workspace;

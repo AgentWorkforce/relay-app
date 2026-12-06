@@ -120,6 +120,7 @@ impl State {
             coordination_advisories_wanted: PendingValue::default(),
             skip: Default::default(),
             workspace: Default::default(),
+            work_groups: Default::default(),
             coordination_notifications: None,
             coordination_notifications_wanted: PendingValue::default(),
             coordination_notification_status: None,

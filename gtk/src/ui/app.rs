@@ -930,6 +930,7 @@ impl App {
             Page::Sessions => {
                 self.refresh_uploader(true);
                 self.refresh_local();
+                self.refresh_work_groups();
                 if self.with_state(|state| state.workspace.projects.is_none()) {
                     self.refresh_projects(false);
                 }

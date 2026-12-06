@@ -155,6 +155,25 @@ impl WorkspaceData {
     }
 }
 
+/// The pipeline's work groups as Topics reads them
+/// (`ui/work_group_topics.rs`).
+#[derive(Clone, Debug, Default)]
+pub struct WorkGroupTopicsData {
+    /// `work_groups.read` as last answered, as topics; `None` while none
+    /// were read. An unavailable or refused read is `None` and never widens
+    /// to other data: Topics shows Skip's projects.
+    pub topics: Option<Vec<crate::models::WorkGroupTopic>>,
+    /// Whose work groups these are: another person or workspace drops them.
+    pub identity: String,
+    /// A read is on its way.
+    pub reading: bool,
+    /// The topics opened to their sessions, by group id.
+    pub open: BTreeSet<String>,
+    /// The session last found not to be on this computer, by group id, as
+    /// `source/sessionId`.
+    pub missing: std::collections::BTreeMap<String, String>,
+}
+
 /// Another computer's agent's session, read from Agent Relay's history:
 /// oldest to newest, older pages on request.
 #[derive(Clone, Debug)]
@@ -444,6 +463,8 @@ pub struct State {
     /// projects as last read, the machine shown, and the session of one
     /// of its agents opened there.
     pub workspace: WorkspaceData,
+    /// Topics' pipeline source: the work groups as last read.
+    pub work_groups: WorkGroupTopicsData,
     /// The shown statuses: the core's last answer under the changes on their way.
     pub claude_delivery: Option<ClaudeDeliveryStatus>,
     pub claude_delivery_pending: PendingStatuses<ClaudeDeliveryStatus>,

@@ -94,6 +94,7 @@ mod upload_actions;
 mod uploader_safety_net;
 mod usage;
 pub mod widgets;
+mod work_group_topics;
 pub mod zoom;
 
 pub use app::{App, Options, APP_ID};

@@ -914,6 +914,8 @@ other in the same commit:
 | `WorkspaceNavigation.swift` (left panel, `MachinePage`, `RemoteSessionView`) | `gtk/src/ui/shell/navigation.rs`, `gtk/src/ui/machine_page.rs` |
 | `HomePage.swift`, Skip in `SkipPanelModel.swift` | `gtk/src/ui/home.rs`, `gtk/src/ui/skip_panel.rs` |
 | `AgentChatsPanel.swift` | `gtk/src/ui/agent_chats.rs` |
+| `WorkGroupTopicRow.swift`, work groups in `AppModel.swift` (`refreshWorkGroups`, `topicsSource`) | `gtk/src/ui/work_group_topics.rs` |
+| `RelayDesktopCore/WorkGroups.swift` | `gtk/src/models/work_groups.rs` |
 | `RelayDesktopCore/WorkspaceSidebar.swift` | `gtk/src/models/workspace_sidebar.rs` |
 | `RelayModel.swift` | `gtk/src/ui/relay.rs` |
 | `LocalSessionsView.swift` (Sessions), `SessionsTable.swift` (status cells), `UploadStagesView.swift` | `gtk/src/ui/sessions_page.rs` |
@@ -1774,6 +1776,21 @@ views filter it, and a saved view's sort orders it. On cores without the paged
 `uploader.sessions.query`, scrolling to the end of **All** loads older
 sessions. The macOS list is 380 points wide; the GTK list keeps 380 when there
 is room and scrolls sideways in a narrow or zoomed window.
+
+**Topics** says where it reads from under the picker. When the core's
+`work_groups.read` succeeds for the signed-in person and its pages are one
+snapshot for the account's workspace, it lists the pipeline's work groups
+under **From your sessions**: summary (or **Untitled work**), **Suggested**
+and **Completed** tags, pull requests, session count, how many are active now
+(rechecked every 30 seconds, so presence lapses at its expiry without another
+read) and an open-requests count. A topic opens to its sessions, indented
+under the session that spawned them; a session opens here or says **Not on
+this computer**. A core without the method, an unavailable or refused read, or
+pages that do not agree show Skip's projects under **Skip's projects**; an
+outage keeps what is shown. The groups are read on entering Topics, whenever
+Sessions is shown or refreshed with Topics chosen, and every minute while
+Topics stays open; they are dropped at once for another person or workspace. macOS and GTK behave the same
+(`WorkGroupTopicRow.swift`, `gtk/src/ui/work_group_topics.rs`).
 
 The sessions table is gone on macOS, Linux and Windows, with its column
 headers, sorting by header, column choice, order and widths, grouping, row and
