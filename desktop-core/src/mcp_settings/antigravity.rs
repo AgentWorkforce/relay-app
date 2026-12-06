@@ -89,15 +89,21 @@ impl Installer {
         result.is_ok()
     }
 
-    /// The last failed add or removal, unless the hooks have since become
-    /// what it asked for.
+    /// The last failed add or removal. Once the hooks have become what it
+    /// asked for, it is over for good: turning them back later is not that
+    /// failure again.
     fn antigravity_failure(&self, delivery: bool) -> Option<String> {
-        self.antigravity_failure
+        let mut failure = self
+            .antigravity_failure
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if failure
             .as_ref()
-            .filter(|failure| failure.wanted != delivery)
-            .map(|failure| failure.error.clone())
+            .is_some_and(|failure| failure.wanted == delivery)
+        {
+            *failure = None;
+        }
+        failure.as_ref().map(|failure| failure.error.clone())
     }
 
     /// A provider row for Antigravity. Delivery that is on counts as
@@ -251,6 +257,15 @@ mod tests {
         app.antigravity_settings().set_enabled(true).unwrap();
         let tool = row(&app);
         assert_eq!((tool.state.as_str(), tool.selected), ("configured", true));
+
+        // Turned off again later, the old failure does not come back.
+        app.antigravity_settings().set_enabled(false).unwrap();
+        let tool = row(&app);
+        assert_eq!(
+            (tool.state.as_str(), tool.selected),
+            ("not_installed", false)
+        );
+        assert_ne!(tool.detail, NEVER_RUN);
     }
 
     #[test]

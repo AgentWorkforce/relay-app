@@ -475,6 +475,29 @@ final class ProvidersTests: XCTestCase {
         XCTAssertEqual(model.displayedProviderID, "antigravity")
     }
 
+    /// A remembered add failure ends once the provider is chosen or no longer
+    /// needs action: hooks turned on from its setting, then removed.
+    func testAddFailureEndsWhenTheProviderNoLongerNeedsAction() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let refused = provider("antigravity", selected: false, state: "action_required", supported: false, label: "Action needed")
+        let connected = provider("antigravity", selected: true, state: "configured", supported: false, label: "Connected")
+        let removed = provider("antigravity", selected: false, state: "not_installed", supported: false)
+        core.on("tools.status") { _ in try self.fixture([refused]) }
+        core.on("tools.manage") { _ in try self.fixture([refused]) }
+        let model = ToolsModel(socketPath: core.path, requestTimeout: 0.5)
+        await model.refresh()
+        await model.manage("antigravity", action: "enable")
+        XCTAssertNotNil(model.addFailures["antigravity"])
+        await model.refresh()
+        XCTAssertNotNil(model.addFailures["antigravity"])
+        core.on("tools.status") { _ in try self.fixture([connected]) }
+        await model.refresh()
+        core.on("tools.status") { _ in try self.fixture([removed]) }
+        await model.refresh()
+        XCTAssertNil(model.addFailures["antigravity"])
+    }
+
     func testManualEnablePersistsNavigationAndRemovalReturnsToOverview() async throws {
         let core = FakeCore()
         defer { core.stop() }

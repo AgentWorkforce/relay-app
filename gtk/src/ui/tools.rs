@@ -169,6 +169,17 @@ impl ToolsUi {
         }
     }
 
+    /// An add failure ends once its provider is chosen or no longer needs
+    /// action (hooks on from its setting, then removed, say).
+    fn end_add_failures(&mut self, report: &ToolsReport) {
+        self.add_failures.retain(|id, _| {
+            report
+                .tools
+                .iter()
+                .any(|tool| &tool.id == id && !tool.selected && tool.state == "action_required")
+        });
+    }
+
     fn read(&mut self, report: ToolsReport) {
         if !self.onboarding_requested { self.retained_onboarding.clear(); }
         if !self.draft_initialized || (report.onboarding_complete && !self.onboarding_requested) {
@@ -205,6 +216,7 @@ impl ToolsUi {
                 .first()
                 .map(|tool| tool.id.clone());
         }
+        self.end_add_failures(&report);
         self.report = Some(report);
         self.loading = false;
         self.busy = false;
@@ -849,6 +861,30 @@ mod tests {
         );
         antigravity.selected = true;
         ui.note_add(&antigravity);
+        assert!(ui.add_failures.is_empty());
+    }
+
+    /// The Mac's `testAddFailureEndsWhenTheProviderNoLongerNeedsAction`.
+    #[test]
+    fn an_add_failure_ends_when_its_provider_no_longer_needs_action() {
+        let mut ui = ToolsUi::default();
+        let mut antigravity = tool("antigravity", true, false, false);
+        antigravity.state = "action_required".into();
+        ui.note_add(&antigravity);
+        let report = |tool: &ToolIntegration| ToolsReport {
+            onboarding_complete: true,
+            tools: vec![tool.clone()],
+            ..Default::default()
+        };
+        ui.read(report(&antigravity));
+        assert!(ui.add_failures.contains_key("antigravity"));
+        // Hooks turned on from its setting, then the provider removed.
+        antigravity.selected = true;
+        antigravity.state = "configured".into();
+        ui.read(report(&antigravity));
+        antigravity.selected = false;
+        antigravity.state = "not_installed".into();
+        ui.read(report(&antigravity));
         assert!(ui.add_failures.is_empty());
     }
 

@@ -306,6 +306,11 @@ final class ToolsModel {
     private func apply(_ result: ToolsReport) {
         let keepDraft = onboardingRequested || (report?.onboardingComplete == false && !result.onboardingComplete)
         if report != result { report = result }
+        // An add failure ends once its provider is chosen or no longer needs
+        // action (hooks on from its setting, then removed, say).
+        addFailures = addFailures.filter { id, _ in
+            result.tools.contains { $0.id == id && !$0.selected && $0.state == "action_required" }
+        }
         if !providerOverviewChosen && !sidebarProviders.contains(where: { $0.id == displayedProviderID }) { displayedProviderID = sidebarProviders.first?.id }
         if keepDraft {
             let eligible = eligibleIDs
