@@ -2,8 +2,10 @@
 //! speaking with the first sentence: `ask_stream` asks and names the
 //! question, `ask_read` waits for more of its answer, and `ask_cancel` stops
 //! it. Kept in memory only, at most [`OPEN`] at once; a question nobody read
-//! for [`IDLE`] is stopped and forgotten, and one is forgotten once its
-//! whole answer (or why there is none) was read.
+//! for [`IDLE`] is stopped, and one is forgotten once its whole answer (or
+//! why there is none) was read. A stopped question can no longer be read,
+//! but keeps its place among the [`OPEN`] until its request to Cloud has
+//! stopped too, so stopping and asking again never has more requests open.
 
 use super::*;
 use crate::cloud_chat::stream::Progress;
@@ -46,6 +48,20 @@ impl Question {
     fn idle(&self, now: Instant) -> bool {
         now.duration_since(*self.read.lock().unwrap_or_else(|p| p.into_inner())) >= IDLE
     }
+
+    fn stopped(&self) -> bool {
+        self.cancel.load(Ordering::SeqCst)
+    }
+
+    fn ended(&self) -> bool {
+        self.state.borrow().end.is_some()
+    }
+
+    /// Stops it. Whether it can be forgotten now: its request has stopped.
+    fn stop(&self) -> bool {
+        self.cancel.store(true, Ordering::SeqCst);
+        self.ended()
+    }
 }
 
 static QUESTIONS: LazyLock<Mutex<HashMap<String, Arc<Question>>>> =
@@ -55,7 +71,8 @@ fn questions() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Question>>>
     QUESTIONS.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// Stops and forgets every question nobody read for [`IDLE`].
+/// Stops every question nobody read for [`IDLE`], and forgets those whose
+/// request has stopped.
 fn sweep() {
     sweep_at(Instant::now());
 }
@@ -63,11 +80,10 @@ fn sweep() {
 /// [`sweep`] as of `now`.
 fn sweep_at(now: Instant) {
     questions().retain(|_, question| {
-        let idle = question.idle(now);
-        if idle {
-            question.cancel.store(true, Ordering::Relaxed);
+        if question.stopped() {
+            return !question.ended();
         }
-        !idle
+        !(question.idle(now) && question.stop())
     });
 }
 
@@ -127,9 +143,14 @@ where
         })
     });
     let asked = ask(question.cancel.clone(), progress);
+    let named = id.clone();
     tokio::spawn(async move {
         let end = asked.await.map(|reply| answer_of(&reply.message));
         question.state.send_modify(|state| state.end = Some(end));
+        // Stopped while it was asked: its place is free now its request is.
+        if question.stopped() {
+            questions().remove(&named);
+        }
     });
     Ok(SkipAskStream { id })
 }
@@ -138,7 +159,11 @@ where
 /// answer is whole, or after [`READ_WAIT`] as it is.
 pub(crate) async fn read(params: &SkipAskReadParams) -> Result<SkipAskProgress, RpcError> {
     sweep();
-    let question = questions().get(&params.id).cloned().ok_or_else(gone)?;
+    let question = questions()
+        .get(&params.id)
+        .filter(|question| !question.stopped())
+        .cloned()
+        .ok_or_else(gone)?;
     question.touch();
     let seen = params.seen;
     let mut changes = question.state.subscribe();
@@ -164,10 +189,12 @@ pub(crate) async fn read(params: &SkipAskReadParams) -> Result<SkipAskProgress, 
     })
 }
 
-/// Stops the question, if it is still open.
+/// Stops the question, if it is still open. It is forgotten once its
+/// request to Cloud has stopped.
 pub(crate) fn cancel(params: &SkipAskCancelParams) -> Done {
-    if let Some(question) = questions().remove(&params.id) {
-        question.cancel.store(true, Ordering::Relaxed);
+    let mut open = questions();
+    if open.get(&params.id).is_some_and(|question| question.stop()) {
+        open.remove(&params.id);
     }
     Done {}
 }
