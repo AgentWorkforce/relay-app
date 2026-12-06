@@ -612,14 +612,16 @@ private enum SecureStore {
     let attachmentImages = AttachmentImageStore()
     private var lastScreenCapture = Date.distantPast
     private let cloud = RelaySite.current.cloudAPI
-    private let defaultRelaycast = RelaySite.current.defaultRelaycast
+    private let defaultRelaycast = RelaySite.current.legacyRelaycastFallback ?? ""
 
     private static var startsPaired: Bool {
         #if DEBUG
         RelayUITestFixture.prepare()
         if RelayUITestFixture.enabled { return true }
         #endif
-        return SecureStore.read("workspaceKey") != nil
+        return SecureStore.read("workspaceKey") != nil &&
+            (RelaySite.current.legacyRelaycastFallback != nil ||
+             SecureStore.read("relaycastURL").map(WorkspaceKeyResolution.isRelaycastOrigin) == true)
     }
     private var relaycast: String { SecureStore.read("relaycastURL") ?? defaultRelaycast }
     private var workspaceKey: String? { SecureStore.read("workspaceKey") }
@@ -732,7 +734,8 @@ private enum SecureStore {
             throw RelayAPIError(message: "Sign in to Agent Relay")
         }
         let base = relaycast.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard let url = URL(string: base + "/v1" + path) else {
+        guard WorkspaceKeyResolution.isRelaycastOrigin(base),
+              let url = URL(string: base + "/v1" + path) else {
             throw RelayAPIError(message: "Invalid Relaycast URL")
         }
         let request = RelayRequestSpec(url: url, token: token, method: method, body: body, idempotencyKey: idempotencyKey)
@@ -829,7 +832,7 @@ private enum SecureStore {
         // A concurrent request already replaced the refused key.
         if let current = workspaceKey, current != refused { return current }
         return try await workspaceKeyRecovery.replacement(
-            for: refused, currentBaseURL: base, defaultBaseURL: defaultRelaycast,
+            for: refused, currentBaseURL: base, defaultBaseURL: base,
             resolve: { [weak self] in
                 guard let self, isCurrent() else { throw WorkspaceKeyRecoveryError.superseded }
                 guard SecureStore.read("cloudRefreshToken") != nil else {
@@ -1156,12 +1159,12 @@ private enum SecureStore {
         let id = string(object(identity["currentWorkspace"])["id"])
         guard let uuid = UUID(uuidString: id) else { throw RelayAPIError(message: "No Agent Relay workspace is selected") }
         let resolution = try await cloudCall("/workspaces/\(uuid.uuidString.lowercased())/resolve", token: cloudToken)
-        let resolved = try WorkspaceKeyResolution(resolution: resolution, defaultBaseURL: defaultRelaycast)
-        let key = resolved.key
         // Cloud owns this person's messaging identity. The desktop and web
         // clients use the same credential endpoint, so all three surfaces see
         // the same Relaycast conversations and message history.
         let messagingIdentity = try await cloudPersonCredential(workspaceID: id)
+        let resolved = try WorkspaceKeyResolution(resolution: resolution, defaultBaseURL: messagingIdentity.baseURL)
+        let key = resolved.key
         guard messagingIdentity.baseURL == resolved.baseURL else {
             throw RelayAPIError(message: "Cloud returned a different Relaycast server for this workspace")
         }
@@ -1182,7 +1185,7 @@ private enum SecureStore {
         let accountUser = object(identity["user"])
         do {
             if let oldToken = previousToken, oldToken != messagingIdentity.token,
-               let oldBase = previousURL ?? (previousKey == nil ? nil : defaultRelaycast),
+               let oldBase = previousURL ?? (previousKey == nil ? nil : RelaySite.current.legacyRelaycastFallback),
                let pushToken = RelayPushState.shared.token,
                let oldURL = URL(string: oldBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                     + "/v1/mobile/push-device") {
