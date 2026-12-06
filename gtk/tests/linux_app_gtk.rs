@@ -6529,6 +6529,16 @@ fn main() -> ExitCode {
     if cfg!(windows) && std::env::var_os("GTK_IM_MODULE").is_none() {
         std::env::set_var("GTK_IM_MODULE", "gtk-im-context-simple");
     }
+    // Without a session bus, as under Xvfb, GTK 4.6 looks for the
+    // accessibility bus again for every widget it creates and starts
+    // `dbus-launch` each time, so drawing a few hundred rows takes longer
+    // than a case waits. No case reads the accessibility bus.
+    if cfg!(target_os = "linux")
+        && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none()
+        && std::env::var_os("GTK_A11Y").is_none()
+    {
+        std::env::set_var("GTK_A11Y", "none");
+    }
     if let Err(error) = gtk::init() {
         eprintln!("linux_app_gtk needs a display: {error}");
         return ExitCode::FAILURE;
