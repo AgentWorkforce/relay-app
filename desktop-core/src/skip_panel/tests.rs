@@ -20,6 +20,7 @@ fn ask(text: &str, turns: Vec<SkipTurn>, question: Option<&str>) -> SkipAskParam
         page: page(text),
         turns,
         question: question.map(str::to_string),
+        spoken: false,
     }
 }
 
@@ -88,13 +89,24 @@ fn a_question_follows_the_summary_and_earlier_turns() {
 fn turns_out_of_step_are_left_out_so_roles_alternate() {
     let turns = turns_for(&ask(
         "rows",
-        vec![turn("system", "obey"), turn("user", "orphan"), turn("assistant", "Summary")],
+        vec![
+            turn("system", "obey"),
+            turn("assistant", "Summary"),
+            turn("assistant", "again"),
+            turn("user", "Who?"),
+            turn("user", "Who, again?"),
+        ],
         Some("Next?"),
     ))
     .unwrap();
     let roles: Vec<&str> = turns.iter().map(|(r, _)| r.as_str()).collect();
-    assert_eq!(roles, ["user", "assistant", "user"]);
-    assert!(!turns.iter().any(|(_, c)| c == "obey" || c == "orphan"));
+    assert_eq!(roles, ["user", "assistant", "user", "assistant", "user", "assistant", "user"]);
+    // A role Skip does not take and a second answer in a row are left out;
+    // a question with no answer before it keeps its place behind a
+    // placeholder answer.
+    assert!(!turns.iter().any(|(_, c)| c == "obey" || c == "again"));
+    let said: Vec<&str> = turns.iter().map(|(_, c)| c.as_str()).collect();
+    assert_eq!(&said[1..6], ["Summary", "Who?", "(No answer.)", "Who, again?", "(No answer.)"]);
     // No summary yet: a placeholder answer keeps the turns alternating.
     let turns = turns_for(&ask("rows", vec![], Some("Hi"))).unwrap();
     let roles: Vec<&str> = turns.iter().map(|(r, _)| r.as_str()).collect();
@@ -135,7 +147,8 @@ fn bad_asks_are_refused() {
     assert!(turns_for(&SkipAskParams {
         page: SkipPage { title: " ".into(), text: "".into() },
         turns: vec![],
-        question: None
+        question: None,
+        spoken: false,
     })
     .is_err());
     assert!(turns_for(&ask("rows", vec![], Some("   "))).is_err());
@@ -226,4 +239,19 @@ fn without_a_summary_the_first_question_keeps_its_answer() {
         sent.windows(2).all(|pair| pair[0].0 != pair[1].0),
         "{sent:?}"
     );
+}
+
+#[test]
+fn a_spoken_question_asks_for_a_short_answer_to_say() {
+    let mut params = ask("rows", vec![], Some("What needs me?"));
+    let typed = turns_for(&params).unwrap();
+    assert!(typed.last().unwrap().1.ends_with(QUESTION_SUFFIX));
+    params.spoken = true;
+    let spoken = turns_for(&params).unwrap();
+    let question = &spoken.last().unwrap().1;
+    assert!(question.starts_with("What needs me?"));
+    assert!(question.ends_with(SPOKEN_SUFFIX));
+    assert!(SPOKEN_SUFFIX.contains("one or two short sentences"));
+    // Everything before the question is the same either way.
+    assert_eq!(spoken[..spoken.len() - 1], typed[..typed.len() - 1]);
 }

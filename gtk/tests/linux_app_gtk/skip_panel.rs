@@ -57,6 +57,27 @@ fn says(case: &Case, line: &str) -> bool {
     panel_labels(case).iter().any(|label| label.contains(line))
 }
 
+/// Calling Skip needs a voice connection this app does not have: Home's
+/// call button stays insensitive and says why, in the core's words.
+fn the_skip_panel_says_why_it_cannot_call(runtime: &tokio::runtime::Runtime) {
+    const REASON: &str =
+        "Calling Skip isn't available on Linux yet: this app has no voice connection (WebRTC) here.";
+    let case = Case::with(runtime, |core| {
+        answers(core);
+        core.answer(
+            "skip_panel.voice_state",
+            json!({"available": false, "reason": REASON}),
+        );
+    });
+    case.sign_in_home();
+    case.pump(|case| case.app.with_state(|state| state.skip.state.is_some()));
+    let call = case.app.shell().unwrap().skip.call.clone();
+    case.pump(|_| call.tooltip_text().as_deref() == Some(REASON));
+    assert!(!call.is_sensitive());
+    // Read with the panel's state, so as often as that is.
+    assert!(!case.called("skip_panel.voice_state").is_empty());
+}
+
 /// Off, or with a core that has no Skip, Home offers to turn it on and
 /// asks nothing.
 fn the_skip_panel_is_hidden_until_turned_on(runtime: &tokio::runtime::Runtime) {
@@ -185,5 +206,9 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "the_skip_panel_starts_over_for_another_workspace",
         the_skip_panel_starts_over_for_another_workspace,
+    ),
+    (
+        "the_skip_panel_says_why_it_cannot_call",
+        the_skip_panel_says_why_it_cannot_call,
     ),
 ];
