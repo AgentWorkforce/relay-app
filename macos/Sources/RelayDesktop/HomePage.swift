@@ -96,6 +96,8 @@ private struct HomeConversation: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             composer
+            SkipCallStrip(call: panel.call)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
             if panel.isEnabled, thread?.asking != true {
                 suggestions(thread)
             }
@@ -121,6 +123,7 @@ private struct HomeConversation: View {
                     .help(HomeCopy.dictate)
                     .accessibilityLabel(HomeCopy.dictate)
                     .disabled(!panel.isEnabled)
+                    callButton
                     Button { Task { await panel.ask() } } label: {
                         Image(systemName: "arrow.up").zoomFont(size: 13, weight: .semibold)
                             .zoomFrame(width: 30, height: 30)
@@ -147,6 +150,20 @@ private struct HomeConversation: View {
                 }
             }
         }
+    }
+
+    /// Calls Skip about Home, hangs up, or says why calling is unavailable.
+    private var callButton: some View {
+        let call = panel.call
+        let label = call.isOnCall ? SkipVoiceCopy.hangUp : SkipVoiceCopy.call
+        return Button { Task { call.isOnCall ? await call.end() : await call.start() } } label: {
+            Image(systemName: call.isOnCall ? "phone.down.fill" : "phone")
+                .zoomFont(size: 14).zoomFrame(width: 30, height: 30)
+        }
+        .buttonStyle(NavButtonStyle(kind: .icon, isSelected: call.isOnCall))
+        .help(call.isOnCall ? label : (call.unavailable ?? label))
+        .accessibilityLabel(label)
+        .disabled(!call.isOnCall && (!panel.isEnabled || panel.page == nil || call.unavailable != nil))
     }
 
     /// macOS Dictation types into the focused composer: nothing is sent
