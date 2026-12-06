@@ -450,6 +450,31 @@ final class ProvidersTests: XCTestCase {
         XCTAssertNotNil(AgentIconView.artwork(for: "antigravity"))
     }
 
+    /// An add the core refuses (Antigravity whose hooks could not go on)
+    /// leaves the provider under Available providers with the reason, and
+    /// an add that works clears it.
+    func testRefusedAddStaysAvailableWithItsReason() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let found = provider("antigravity", selected: false, state: "not_installed", supported: false)
+        let refused = provider("antigravity", selected: false, state: "action_required", supported: false, label: "Action needed")
+        let added = provider("antigravity", selected: true, state: "configured", supported: false, label: "Connected")
+        core.on("tools.status") { _ in try self.fixture([found]) }
+        core.on("tools.manage") { _ in try self.fixture([refused]) }
+        let model = ToolsModel(socketPath: core.path, requestTimeout: 0.5)
+        await model.refresh()
+        await model.manage("antigravity", action: "enable")
+        XCTAssertEqual(model.availableProviders.map(\.id), ["antigravity"])
+        XCTAssertNil(model.displayedProviderID)
+        XCTAssertEqual(model.addFailures["antigravity"], refused.detail)
+        XCTAssertTrue(model.actions(for: refused).contains("enable"))
+
+        core.on("tools.manage") { _ in try self.fixture([added]) }
+        await model.manage("antigravity", action: "enable")
+        XCTAssertNil(model.addFailures["antigravity"])
+        XCTAssertEqual(model.displayedProviderID, "antigravity")
+    }
+
     func testManualEnablePersistsNavigationAndRemovalReturnsToOverview() async throws {
         let core = FakeCore()
         defer { core.stop() }

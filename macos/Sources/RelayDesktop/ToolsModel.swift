@@ -29,6 +29,9 @@ final class ToolsModel {
     private(set) var displayedProviderID: String?
     private(set) var onboardingDeferred = false
     private(set) var onboardingRequested = false
+    /// Why an add left a provider unchosen (Antigravity whose hooks could
+    /// not go on), shown on its Available providers row.
+    private(set) var addFailures: [String: String] = [:]
 
     private let client: CoreClient
     private let operations: CoreClient
@@ -135,6 +138,7 @@ final class ToolsModel {
         report = nil
         error = nil
         selectedIDs = []
+        addFailures = [:]
         displayedProviderID = nil
         onboardingDeferred = false
         onboardingRequested = false
@@ -285,8 +289,11 @@ final class ToolsModel {
             let result = try await operations.toolsManage(ToolsManageParams(action: action, toolId: id))
             guard generation == request else { return }
             apply(result)
-            if action == "enable", result.tools.contains(where: { $0.id == id && $0.selected }) {
-                showProvider(id)
+            // An add can leave the provider unchosen (Antigravity whose hooks
+            // could not go on): it stays under Available providers with the reason.
+            if action == "enable", let added = result.tools.first(where: { $0.id == id }) {
+                addFailures[id] = added.selected ? nil : added.detail
+                if added.selected { showProvider(id) }
             }
             error = nil
         } catch {

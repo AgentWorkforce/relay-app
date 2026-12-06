@@ -148,6 +148,7 @@ pub struct Installer {
     copilot_native: std::sync::OnceLock<agent_relay_node::relay::copilot::CopilotConfig>,
     copilot_epoch: std::sync::atomic::AtomicU64,
     copilot_selection: std::sync::Mutex<Option<Vec<String>>>,
+    antigravity_failure: std::sync::Mutex<Option<antigravity::HookFailure>>,
 }
 
 impl Installer {
@@ -195,6 +196,7 @@ impl Installer {
             copilot_native: Default::default(),
             copilot_epoch: Default::default(),
             copilot_selection: Default::default(),
+            antigravity_failure: std::sync::Mutex::new(None),
         }
     }
 

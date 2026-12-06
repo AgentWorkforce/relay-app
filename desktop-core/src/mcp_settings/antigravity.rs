@@ -16,6 +16,14 @@ pub(super) const SUPPORTED: bool = proof::SUPPORTED;
 const NEVER_RUN: &str =
     "Antigravity has never run on this computer. Open Antigravity once, then add it again.";
 
+/// An add or removal of the hooks that failed: what it asked the hooks to
+/// be, and why it failed. Once the hooks are that way, turned on or off
+/// from the provider's settings say, it no longer shows.
+pub(super) struct HookFailure {
+    wanted: bool,
+    error: String,
+}
+
 /// The row's state, label and detail, decided before the MCP states every
 /// other provider goes through.
 pub(super) struct Row {
@@ -65,12 +73,40 @@ impl Installer {
         settings.set_enabled(enabled)
     }
 
+    /// Adds (`enabled`) or removes the hooks for a provider choice, and
+    /// keeps a failure for the row. A failed add is not a choice: the
+    /// caller leaves the saved choices as they were.
+    pub(super) fn choose_antigravity(&self, enabled: bool) -> bool {
+        let result = self.set_antigravity_delivery(enabled);
+        *self
+            .antigravity_failure
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            result.as_ref().err().map(|error| HookFailure {
+                wanted: enabled,
+                error: error.clone(),
+            });
+        result.is_ok()
+    }
+
+    /// The last failed add or removal, unless the hooks have since become
+    /// what it asked for.
+    fn antigravity_failure(&self, delivery: bool) -> Option<String> {
+        self.antigravity_failure
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .filter(|failure| failure.wanted != delivery)
+            .map(|failure| failure.error.clone())
+    }
+
     /// A provider row for Antigravity. Delivery that is on counts as
     /// selected, so hooks turned on in Settings or by an earlier build keep
     /// the row in the sidebar.
-    pub(super) fn antigravity_row(&self, selected: bool, failure: Option<&str>) -> Row {
+    pub(super) fn antigravity_row(&self, selected: bool) -> Row {
         let detected = self.antigravity_detected();
         let delivery = self.antigravity_delivery_on();
+        let failure = self.antigravity_failure(delivery);
         let selected = selected || delivery;
         let (state, label, detail) = if !SUPPORTED {
             (
@@ -79,7 +115,7 @@ impl Installer {
                 unavailable(),
             )
         } else if let Some(failure) = failure {
-            ("action_required", "Action needed", failure.to_string())
+            ("action_required", "Action needed", failure)
         } else if delivery {
             ("configured", "Connected", "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json. A message reaches an Antigravity conversation at its next step or when its turn ends.".to_string())
         } else if selected {
@@ -149,6 +185,9 @@ mod tests {
         assert_eq!(tool.state, "action_required");
         assert_eq!(tool.detail, NEVER_RUN);
         assert!(!home.join(".gemini/config/hooks.json").exists());
+        // Not added: it stays with Add, and the choices are untouched.
+        assert!(!tool.selected);
+        assert_eq!(app.selection().unwrap(), None);
 
         fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
         let report = app.manage(ID, "enable", None, None).unwrap();
@@ -175,6 +214,43 @@ mod tests {
             serde_json::from_slice(&fs::read(home.join(".gemini/config/hooks.json")).unwrap())
                 .unwrap();
         assert!(hooks.get("agent-relay").is_none());
+    }
+
+    /// A failed add leaves every earlier choice as it was.
+    #[test]
+    fn a_failed_add_keeps_the_previous_choices() {
+        if !SUPPORTED {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let app = fixture(root.path());
+        app.manage("amp", "enable", None, None).unwrap();
+        let report = app.manage(ID, "enable", None, None).unwrap();
+        let tool = report.tools.iter().find(|tool| tool.id == ID).unwrap();
+        assert_eq!(
+            (tool.state.as_str(), tool.selected),
+            ("action_required", false)
+        );
+        assert_eq!(app.selection().unwrap(), Some(vec!["amp".to_string()]));
+    }
+
+    /// A failed add stops showing once the hooks are on some other way,
+    /// such as the provider's messaging setting.
+    #[test]
+    fn hooks_turned_on_later_clear_a_failed_add() {
+        if !SUPPORTED {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let app = fixture(home);
+        app.manage(ID, "enable", None, None).unwrap();
+        assert_eq!(row(&app).detail, NEVER_RUN);
+
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        app.antigravity_settings().set_enabled(true).unwrap();
+        let tool = row(&app);
+        assert_eq!((tool.state.as_str(), tool.selected), ("configured", true));
     }
 
     #[test]

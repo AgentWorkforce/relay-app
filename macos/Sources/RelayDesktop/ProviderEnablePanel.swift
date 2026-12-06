@@ -27,7 +27,13 @@ struct ProviderEnablePanel: View {
                             if index > 0 { SettingsDivider(leadingInset: 50) }
                             HStack(spacing: 12) {
                                 AgentIconView(source: provider.id, size: 24).accessibilityHidden(true)
-                                Text(provider.name).zoomFont(size: 13, weight: .medium)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(provider.name).zoomFont(size: 13, weight: .medium)
+                                    if let reason = tools.addFailures[provider.id] {
+                                        Text(reason).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
                                 Spacer(minLength: 12)
                                 if tools.managingID == provider.id {
                                     HStack(spacing: 6) {
