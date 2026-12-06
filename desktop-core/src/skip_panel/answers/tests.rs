@@ -462,6 +462,27 @@ async fn an_answer_cut_off_or_failed_is_no_answer() {
     assert_eq!(open_count(), 0);
 }
 
+/// A question that runs until it is stopped, as a request to Cloud does.
+fn until_stopped(cancel: Arc<AtomicBool>) -> impl Future<Output = Result<ChatReply, RpcError>> {
+    async move {
+        while !cancel.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Err(RpcError::new(ErrorKind::Conflict, "stopped"))
+    }
+}
+
+/// Waits until no question is open, or fails after a while.
+async fn all_forgotten() {
+    for _ in 0..200 {
+        if open_count() == 0 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    panic!("{} questions are still open", open_count());
+}
+
 #[tokio::test]
 async fn a_question_is_stopped_and_forgotten_when_cancelled() {
     let _turn = serial();
@@ -469,12 +490,7 @@ async fn a_question_is_stopped_and_forgotten_when_cancelled() {
     let kept = stopped.clone();
     let question = open(move |cancel, _| {
         *kept.lock().unwrap() = Some(cancel.clone());
-        async move {
-            while !cancel.load(Ordering::Relaxed) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-            Err(RpcError::new(ErrorKind::Conflict, "stopped"))
-        }
+        until_stopped(cancel)
     })
     .unwrap();
     cancel(&SkipAskCancelParams {
@@ -488,6 +504,7 @@ async fn a_question_is_stopped_and_forgotten_when_cancelled() {
     .await
     .unwrap_err();
     assert_eq!(gone.data.kind, ErrorKind::NotFound);
+    all_forgotten().await;
 }
 
 #[tokio::test]
@@ -496,8 +513,8 @@ async fn a_question_nobody_reads_is_stopped_and_forgotten() {
     let stopped = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
     let kept = stopped.clone();
     let question = open(move |cancel, _| {
-        *kept.lock().unwrap() = Some(cancel);
-        std::future::pending::<Result<ChatReply, RpcError>>()
+        *kept.lock().unwrap() = Some(cancel.clone());
+        until_stopped(cancel)
     })
     .unwrap();
     let cancel = stopped.lock().unwrap().clone().unwrap();
@@ -514,20 +531,48 @@ async fn a_question_nobody_reads_is_stopped_and_forgotten() {
     .await
     .unwrap_err();
     assert_eq!(gone.data.kind, ErrorKind::NotFound);
+    all_forgotten().await;
 }
 
 #[tokio::test]
 async fn only_a_few_questions_are_open_at_once() {
     let _turn = serial();
-    let pending = || {
-        open(|_, _| std::future::pending::<Result<ChatReply, RpcError>>())
-    };
+    let pending = || open(|cancel, _| until_stopped(cancel));
     let ids: Vec<String> = (0..OPEN).map(|_| pending().unwrap().id).collect();
     assert_eq!(pending().unwrap_err().data.kind, ErrorKind::Busy);
     for id in ids {
         cancel(&SkipAskCancelParams { id });
     }
-    assert_eq!(open_count(), 0);
+    all_forgotten().await;
+}
+
+#[tokio::test]
+async fn a_stopped_question_keeps_its_place_until_its_request_stops() {
+    let _turn = serial();
+    let release = Arc::new(AtomicBool::new(false));
+    // Requests that only end when let go, however often they are stopped.
+    let slow = || {
+        let release = release.clone();
+        open(move |_, _| async move {
+            while !release.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Err(RpcError::new(ErrorKind::Conflict, "stopped"))
+        })
+    };
+    for _ in 0..OPEN {
+        let id = slow().unwrap().id;
+        cancel(&SkipAskCancelParams { id: id.clone() });
+        let gone = read(&SkipAskReadParams { id, seen: 0 }).await.unwrap_err();
+        assert_eq!(gone.data.kind, ErrorKind::NotFound);
+    }
+    // Stopping and asking again never has more than OPEN requests running.
+    assert_eq!(slow().unwrap_err().data.kind, ErrorKind::Busy);
+    release.store(true, Ordering::SeqCst);
+    all_forgotten().await;
+    let again = slow().unwrap().id;
+    cancel(&SkipAskCancelParams { id: again });
+    all_forgotten().await;
 }
 
 #[test]
