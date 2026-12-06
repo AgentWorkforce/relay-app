@@ -183,9 +183,9 @@ pub struct Account {
     pub identity_sync: Arc<crate::desktop_identity::DesktopIdentitySync>,
     /// Contractor access, made on first use.
     contractors: OnceLock<Arc<crate::contractor_access::ContractorAccess>>,
-    /// Turn-end coordination advisories, where this build hands them out.
-    pub(crate) coordination_advisories:
-        OnceLock<Arc<crate::coordination_advisories::Advisories>>,
+    /// Turn-end coordination advisories and the owner inbox, where this
+    /// build hands them out.
+    pub(crate) coordination: plugin::Coordination,
     /// The workspace operator's upload policy, which the uploader consults.
     pub(crate) operator_policy: Arc<crate::history::operator_policy::OperatorPolicy>,
     /// Operation telemetry, when this daemon reports it.
@@ -271,7 +271,7 @@ impl Account {
             disconnecting: tokio::sync::Mutex::new(()),
             identity_sync: Default::default(),
             contractors: OnceLock::new(),
-            coordination_advisories: OnceLock::new(),
+            coordination: Default::default(),
             telemetry: None,
             upload_observations: Mutex::default(),
             upload_sample: AtomicU64::new(0),
