@@ -42,6 +42,9 @@ pub struct DesktopIdentitySync {
     capability_read_failed: Mutex<Option<capability_retry::FailedRead>>,
     /// This login's last async handoff declaration Cloud took.
     async_declared: Mutex<Option<async_handoff::Declared>>,
+    /// This run's last async handoff declaration sent, whether or not Cloud
+    /// answered: Cloud may have taken one whose answer was lost.
+    async_attempted: Mutex<Option<async_handoff::Declared>>,
 }
 
 /// Link times by agent id, for the account workspace that reported them

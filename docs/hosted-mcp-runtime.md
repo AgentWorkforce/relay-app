@@ -147,7 +147,11 @@ How the proof reaches Cloud depends on Cloud:
   chat's identity) or Cloud refuses it, nothing is sent, Cloud's wait times
   out, and the call never runs without the chat's identity. This fail-closed
   behaviour is the owner's decision (2026-11-28). Markers are sent while a declaration
-  might still be in force at Cloud (up to 2 h 15 min after it). A slow Cloud
+  might still be in force at Cloud (up to 2 h 15 min after it). The core keeps
+  declarations only in memory, so it counts one from the moment it is sent,
+  even when Cloud's answer is lost; and until this run has sent its first, it
+  marks refused calls whenever Cloud offers the async handoff, since an earlier
+  run may have declared for the same login. A slow Cloud
   therefore delays a call rather than denying it in the hook's 5 seconds.
   Without a recent declaration the core keeps the synchronous handoff.
   `join_relay` always keeps it: a join goes out only after Cloud took its
