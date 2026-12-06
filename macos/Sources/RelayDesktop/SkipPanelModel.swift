@@ -217,6 +217,11 @@ final class SkipPanelModel {
     /// draft and the page's summary is asked again.
     func connectionChanged() {
         generation += 1
+        // A call's questions go through the core: one that was lost ends the
+        // call, as another account does, rather than carry on half-heard.
+        if call.isOnCall {
+            Task { await call.end(because: SkipVoiceCopy.lost) }
+        }
         summaryTask?.cancel()
         retryTask?.cancel()
         for key in threads.keys where threads[key]?.asking == true {

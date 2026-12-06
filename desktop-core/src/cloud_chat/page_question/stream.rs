@@ -78,7 +78,10 @@ impl Chat {
         };
         match attempt(None).await? {
             // Refused before anything was read: renewed once, as `request`
-            // renews.
+            // renews, unless the asker has stopped meanwhile.
+            (Err(StreamError::Cloud(CloudError::Rejected)), _) if cancel.load(Ordering::SeqCst) => {
+                Err(StreamError::Cancelled)
+            }
             (Err(StreamError::Cloud(CloudError::Rejected)), bearer) => {
                 attempt(Some(bearer)).await?.0
             }

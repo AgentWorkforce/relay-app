@@ -69,6 +69,10 @@ final class SkipCallModel {
     @ObservationIgnored private var transcript = SkipVoiceTranscript()
     @ObservationIgnored private var lastSpeech: Date?
     @ObservationIgnored private var billedSeconds: Double = 0
+    /// Ended calls whose length has not reached the core yet, sent again
+    /// before the next call and with each availability read, so an ended
+    /// call is never billed as one left open.
+    @ObservationIgnored private(set) var unreported: [SkipVoiceUsageParams] = []
     @ObservationIgnored private var handled: Set<String> = []
     @ObservationIgnored private(set) var timings: [String: SkipVoiceTiming] = [:]
     /// Requests answered and handed to GPT-Live, waiting for its first words.
@@ -87,6 +91,7 @@ final class SkipCallModel {
 
     /// Reads whether this app can call Skip.
     func refreshAvailability() async {
+        await reportUnreported()
         guard let state = try? await services.state() else { return }
         unavailable = state.available ? nil : (state.reason ?? SkipVoiceCopy.call)
     }
@@ -144,7 +149,7 @@ final class SkipCallModel {
             guard current == generation else {
                 // Hung up while Cloud answered: the call it started ends too.
                 transport.tearDown()
-                _ = try? await services.report(SkipVoiceUsageParams(seconds: 0, sessionId: call.sessionId))
+                await report(SkipVoiceUsageParams(seconds: 0, sessionId: call.sessionId))
                 return
             }
             sessionID = call.sessionId
@@ -175,12 +180,37 @@ final class SkipCallModel {
         let seconds = max(billedSeconds, elapsed.rounded(.up))
         startedAt = nil
         if let session {
-            _ = try? await services.report(SkipVoiceUsageParams(seconds: seconds, sessionId: session))
+            await report(SkipVoiceUsageParams(seconds: seconds, sessionId: session))
         }
         phase = .idle
         status = nil
         if let reason { error = reason }
     }
+
+    /// Reports an ended call's length; one that does not reach the core is
+    /// kept to send again. One the core answered, even with an error, is
+    /// not: the core keeps what it took and sends it on to Cloud itself.
+    private func report(_ usage: SkipVoiceUsageParams) async {
+        do {
+            _ = try await services.report(usage)
+        } catch {
+            guard (error as? CoreError)?.kind == "core_unreachable" else { return }
+            unreported.removeAll { $0.sessionId == usage.sessionId }
+            unreported.append(usage)
+            if unreported.count > Self.unreportedLimit { unreported.removeFirst() }
+        }
+    }
+
+    /// Sends the lengths kept from calls that ended while the core was out
+    /// of reach, oldest first, keeping those that still do not reach it.
+    private func reportUnreported() async {
+        let waiting = unreported
+        unreported = []
+        for usage in waiting { await report(usage) }
+    }
+
+    /// Ended calls kept for their length at most.
+    static let unreportedLimit = 8
 
     /// The person agreed to ask Skip the request that needed a look.
     func confirm() {
@@ -221,7 +251,7 @@ final class SkipCallModel {
                   handled.insert(id).inserted else { return }
             if let lastSpeech { mark(.speechEnded, delegation: id, at: lastSpeech) }
             mark(.delegated, delegation: id)
-            let request = transcript.request(at: (event["offset_ms"] as? NSNumber)?.intValue ?? Int.max)
+            let request = transcript.request(at: (event["offset_ms"] as? NSNumber)?.intValue)
             guard !request.isEmpty else {
                 speak([SkipVoiceCopy.couldNotHear], delegation: id)
                 return
