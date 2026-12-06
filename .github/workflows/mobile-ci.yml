@@ -287,7 +287,7 @@ jobs:
       # A loaded runner can kill the test runner before it starts any test
       # ("never finished bootstrapping"). Only that is retried, once, into a
       # fresh result bundle; a test that started and failed fails the step.
-      # Extra classes from the dispatch input run here after the sidebar test.
+      # Extra classes from the dispatch input run here alongside the sidebar test.
       - name: Test the iPad sidebar toggle and extra UI tests
         if: ${{ !cancelled() && steps.ipad_simulator.outcome == 'success' }}
         env:
