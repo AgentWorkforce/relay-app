@@ -519,6 +519,46 @@ mod tests {
         }
     }
 
+    // Since alpha.11 the engine keeps ordinary chat text: TypeScript type
+    // annotations and apostrophe-heavy prose are not mistaken for secrets,
+    // while a credential in the same input is still redacted.
+    #[test]
+    fn the_default_engine_keeps_ordinary_chat_text() {
+        const TYPESCRIPT: &str =
+            "const handler = (context: { poolKey: string }) => context.poolKey;";
+        const PROSE: &str = "It's the team's plan, and we'll ship what's ready once they've checked it isn't broken.";
+        let engine = ScrubEngine::default_engine();
+        let context = ScrubContext::new(ScrubSurface::Upload);
+        let secret = format!("export OPENAI_API_KEY={FAKE_KEY}");
+
+        for sample in [TYPESCRIPT, PROSE] {
+            assert_eq!(engine.scrub_text(sample, &context).unwrap(), sample);
+            let record = engine
+                .scrub_json(&serde_json::json!({"text": sample}), &context)
+                .unwrap();
+            assert_eq!(record["text"], sample);
+        }
+
+        let body = format!("{TYPESCRIPT}\n{secret}\n{PROSE}");
+        let scrubbed = engine.scrub_text(&body, &context).unwrap();
+        assert!(!scrubbed.contains(FAKE_KEY), "{scrubbed}");
+        assert!(scrubbed.contains("[REDACTED]"), "{scrubbed}");
+        assert!(scrubbed.contains(TYPESCRIPT), "{scrubbed}");
+        assert!(scrubbed.contains(PROSE), "{scrubbed}");
+
+        let record = serde_json::json!({
+            "code": TYPESCRIPT,
+            "note": PROSE,
+            "text": secret,
+        });
+        let scrubbed = engine.scrub_json(&record, &context).unwrap();
+        assert_eq!(scrubbed["code"], TYPESCRIPT);
+        assert_eq!(scrubbed["note"], PROSE);
+        let text = scrubbed["text"].as_str().unwrap();
+        assert!(!text.contains(FAKE_KEY), "{text}");
+        assert!(text.contains("[REDACTED]"), "{text}");
+    }
+
     #[test]
     fn the_default_engine_keeps_ndjson_records_valid() {
         let engine = ScrubEngine::default_engine();
