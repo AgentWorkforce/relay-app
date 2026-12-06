@@ -13,6 +13,10 @@ impl Installer {
         let mut tools: Vec<_> = manager::TOOLS
             .iter()
             .map(|(id, name)| {
+                // Antigravity has hooks, never an MCP entry: its own row.
+                if *id == antigravity::ID {
+                    return self.antigravity_report(name, &choices);
+                }
                 self.tool_report(
                     id,
                     name,
@@ -47,9 +51,6 @@ impl Installer {
         endpoint: Option<&str>,
         helper: Option<&str>,
     ) -> ToolIntegration {
-        if id == antigravity::ID {
-            return self.antigravity_report(name, choices);
-        }
         let supported = Self::supported_provider(id);
         let external = external::setup(id, &self.home);
         let (detected, copilot) = self.row_detection(id);
