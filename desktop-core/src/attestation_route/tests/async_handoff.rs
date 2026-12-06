@@ -75,7 +75,6 @@ async fn the_login_declares_only_when_cloud_offers_it_and_renews_it_half_hourly(
     let identities = Identities::new(f.core.clone());
     identities.maintain_async_handoff().await;
     assert!(!identities.claude_async_handoff());
-    assert!(!identities.claude_markers_expected());
 }
 
 #[tokio::test]
@@ -141,9 +140,10 @@ async fn a_call_this_chat_cannot_sign_gets_a_marker_while_cloud_may_wait() {
 }
 
 #[tokio::test]
-async fn without_a_declaration_no_marker_is_sent() {
+async fn without_the_async_handoff_no_marker_is_sent() {
     let f = fixture();
-    f.negotiate(serde_json::from_str(ALL).unwrap()).await;
+    f.negotiate(json!({"claude_session_attestation": 1, "claude_attestation_handoff": 1}))
+        .await;
     let refused = f
         .ask(IN_UNREGISTERED, call(UNREGISTERED, SEND))
         .await
@@ -151,6 +151,45 @@ async fn without_a_declaration_no_marker_is_sent() {
     assert_eq!(refused.code, OutboundError::not_registered().code);
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(posts(&f).is_empty());
+}
+
+#[tokio::test]
+async fn before_its_first_declaration_a_restarted_core_still_marks_refused_calls() {
+    // An earlier run of the core may have declared for this login, and
+    // Cloud keeps that for 2 hours: a refused call is marked anyway.
+    let f = fixture();
+    f.negotiate(serde_json::from_str(ALL).unwrap()).await;
+    let identities = Identities::new(f.core.clone());
+    assert!(!identities.claude_async_handoff(), "no proof goes out async");
+    assert!(identities.claude_markers_expected());
+    f.ask(IN_UNREGISTERED, call(UNREGISTERED, SEND))
+        .await
+        .unwrap_err();
+    posted(&f, |body| body.get("unattested").is_some()).await;
+}
+
+#[tokio::test]
+async fn a_declaration_whose_answer_was_lost_still_gets_markers() {
+    let f = fixture();
+    f.negotiate(serde_json::from_str(ALL).unwrap()).await;
+    *f.cloud.failure.lock().unwrap() = Some(CloudError::Unreachable);
+    let identities = Identities::new(f.core.clone());
+    identities.maintain_async_handoff().await;
+    assert_eq!(posts(&f), vec![json!({"async_handoff": true})]);
+    assert!(!identities.claude_async_handoff(), "not confirmed: synchronous");
+    *f.cloud.failure.lock().unwrap() = None;
+
+    // Cloud may have taken it, so it may wait on this login's calls.
+    identities.age_async_declaration(Duration::from_secs(134 * 60));
+    assert!(identities.claude_markers_expected());
+    f.ask(IN_UNREGISTERED, call(UNREGISTERED, SEND))
+        .await
+        .unwrap_err();
+    posted(&f, |body| body.get("unattested").is_some()).await;
+
+    // Past the 2 hours Cloud would keep it (and the margin), no more.
+    identities.age_async_declaration(Duration::from_secs(2 * 60));
+    assert!(!identities.claude_markers_expected());
 }
 
 #[tokio::test]
