@@ -65,6 +65,17 @@ pub fn spawn_node_name_placeholder(spawn: Option<&SpawnStatus>) -> String {
         .unwrap_or_else(|| "This computer's name".into())
 }
 
+pub const SPAWN_NODE_NAME_UNAVAILABLE: &str = "Not available on this computer: it reaches its workspace only through relaygate, whose node credential is bound to the name it was given, so it cannot be renamed.";
+
+/// Why the name cannot be chosen here, when it cannot: the core leaves
+/// `spawn_node_name` out of its settings on a gate-only install (macOS's
+/// `SpawnCopy.nodeNameUnavailable`).
+pub fn spawn_node_name_unavailable(settings: Option<&SettingsValues>) -> Option<&'static str> {
+    settings
+        .filter(|settings| settings.spawn_node_name.is_none())
+        .map(|_| SPAWN_NODE_NAME_UNAVAILABLE)
+}
+
 /// Why the node is not under the chosen name, when the core says.
 pub fn spawn_node_name_note(spawn: Option<&SpawnStatus>) -> Option<String> {
     spawn.and_then(|spawn| spawn.name_note.clone())

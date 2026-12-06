@@ -15,6 +15,10 @@ final class SpawnCopyTests: XCTestCase {
         let spawn = SpawnStatus(harnesses: [], nameNote: "taken", nodeName: "mac-desktop", state: .live)
         XCTAssertEqual(SpawnCopy.nodeNamePlaceholder(spawn), "mac-desktop")
         XCTAssertEqual(SpawnCopy.nodeNameNote(spawn), "taken")
+        // A gate-only core leaves the setting out; unread settings say nothing yet.
+        XCTAssertNil(SpawnCopy.nodeNameUnavailable(nil))
+        XCTAssertNil(SpawnCopy.nodeNameUnavailable(SettingsValues(allowSelfRegistration: true, autoActivate: true, spawnNodeName: "")))
+        XCTAssertEqual(SpawnCopy.nodeNameUnavailable(SettingsValues(allowSelfRegistration: true, autoActivate: true)), SpawnCopy.nodeNameUnavailable)
     }
 
     func testOptionalCapInputAndUnlimitedCopy() {

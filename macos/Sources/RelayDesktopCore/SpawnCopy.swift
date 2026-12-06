@@ -50,6 +50,15 @@ public enum SpawnCopy {
         spawn?.nameNote
     }
 
+    public static let nodeNameUnavailable = "Not available on this computer: it reaches its workspace only through relaygate, whose node credential is bound to the name it was given, so it cannot be renamed."
+
+    /// Why the name cannot be chosen here, when it cannot: the core leaves
+    /// `spawn_node_name` out of its settings on a gate-only install.
+    public static func nodeNameUnavailable(_ settings: SettingsValues?) -> String? {
+        guard let settings, settings.spawnNodeName == nil else { return nil }
+        return nodeNameUnavailable
+    }
+
     public static let nativeInputTitle = "Native input from the spawning agent"
     public static let nativeInputDetail = "Off: messages arrive as peer messages. On: the agent that spawned a headless session can send native user input to it. Other agents remain peers."
 
