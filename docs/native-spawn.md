@@ -422,8 +422,10 @@ its name and `spawn.name_note` says why, shown under the field on both apps.
 Release the other node in Agent Relay, or choose another name. A rename
 whose answer was lost is replayed under its key before the node registers
 again, so it never registers under a name Relaycast may not have. A
-gate-only install's node credential is bound to its name: its node is not
-renamed, and the note says so.
+gate-only install's node credential is bound to its name, so the core
+does not offer `spawn_node_name` there: `GET /settings` lists it as
+unavailable with the reason, a name is refused, and both apps show the
+field disabled with that reason.
 
 ## Where Codex can be spawned
 
