@@ -750,25 +750,33 @@ private enum SecureStore {
             // person to sign in again.
             guard let issuedPerson, let workspaceID = issuedWorkspace, workspaceID == cloudWorkspaceID else { throw failure }
             let person = try await sharedPersonCredential(workspaceID: workspaceID, session: issuedSession)
-            guard person.baseURL == base else {
-                throw RelayAPIError(message: "Cloud returned a different Relaycast server for this workspace")
-            }
-            // Still the account, workspace, server and person the request was made as.
+            // Another request sharing this refresh already stored its token
+            // (its ID save may have failed and left no ID): the token is this
+            // same person's, so it is used as it is, not stored again.
+            let alreadyApplied = person.token != token && agentToken == person.token &&
+                (messagingAgentID == nil || messagingAgentID == issuedPerson)
+            // Still the account, workspace, server and person the request was
+            // made as; a credential for another server is a refusal too.
             guard !signingOut, paired, sessionGeneration == issuedSession, cloudWorkspaceID == workspaceID,
-                  relaycast.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == base,
-                  messagingAgentID == issuedPerson else { throw failure }
+                  person.baseURL == base, relaycast.trimmingCharacters(in: CharacterSet(charactersIn: "/")) == base,
+                  messagingAgentID == issuedPerson || alreadyApplied else { throw failure }
             // Another person's credential is never stored or used here.
             guard person.agentID == issuedPerson else { throw failure }
-            SecureStore.write(person.token, for: "agentToken")
-            guard agentToken == person.token else {
-                throw RelayAPIError(message: "Could not save your messaging credential")
+            let proven: Bool
+            if alreadyApplied {
+                proven = messagingAgentID == person.agentID
+            } else {
+                SecureStore.write(person.token, for: "agentToken")
+                guard agentToken == person.token else {
+                    throw RelayAPIError(message: "Could not save your messaging credential")
+                }
+                // The token changed: its consequences follow whatever happens to the ID.
+                UserDefaults.standard.set(person.name, forKey: "relay.mobileName")
+                registeredPushToken = nil
+                // The ID follows the token. If it cannot be saved, no ID is kept:
+                // there is no receipt proof, and other requests go on as before.
+                proven = storeMessagingAgentID(person.agentID)
             }
-            // The token changed: its consequences follow whatever happens to the ID.
-            UserDefaults.standard.set(person.name, forKey: "relay.mobileName")
-            registeredPushToken = nil
-            // The ID follows the token. If it cannot be saved, no ID is kept:
-            // there is no receipt proof, and other requests go on as before.
-            let proven = storeMessagingAgentID(person.agentID)
             // A request bound to the person who sent a message is never sent
             // as anyone else, nor without proof of who that is.
             if let requiringPerson, !proven || requiringPerson != person.agentID { throw failure }
