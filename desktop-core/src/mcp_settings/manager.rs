@@ -166,6 +166,25 @@ impl Installer {
         Ok(selected)
     }
 
+    /// The hooks a provider's choice carries: Cursor's are requested when it
+    /// is chosen; adding Antigravity turns its hooks on and deselecting
+    /// takes them out.
+    fn sync_hooks(&self, id: &str, action: &str) {
+        let chosen = !matches!(action, "disable" | "uninstall");
+        if id == "cursor" && chosen {
+            self.request_cursor_hooks();
+        }
+        if id != antigravity::ID || !antigravity::SUPPORTED {
+            return;
+        }
+        if let Err(error) = self.set_antigravity_delivery(action == "enable") {
+            self.failures
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(id.into(), error);
+        }
+    }
+
     /// Enable records sidebar visibility without claiming local installation.
     /// Supported providers reconcile through the existing refresh lifecycle;
     /// unsupported providers can disable visibility without touching their files.
@@ -210,18 +229,7 @@ impl Installer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(id);
-        if id == "cursor" && !matches!(action, "disable" | "uninstall") {
-            self.request_cursor_hooks();
-        }
-        // Adding Antigravity is turning its hooks on; deselecting takes them out.
-        if id == antigravity::ID && antigravity::SUPPORTED {
-            if let Err(error) = self.set_antigravity_delivery(action == "enable") {
-                self.failures
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(id.into(), error);
-            }
-        }
+        self.sync_hooks(id, action);
         if action == "uninstall" {
             if id == "codex" {
                 self.request_runtime_cleanup();
