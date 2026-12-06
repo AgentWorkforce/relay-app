@@ -346,6 +346,7 @@ enum RelayErrorBody {
 }
 
 private enum SecureStore {
+    private static var service: String { Bundle.main.bundleIdentifier! }
     #if DEBUG
     /// Unit tests: keys whose next write fails (see `RelayClient.failNextSecureWrite`).
     nonisolated(unsafe) static var failingWrites: Set<String> = []
@@ -355,7 +356,7 @@ private enum SecureStore {
     static func read(_ key: String) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.agentworkforce.relayipad",
+            kSecAttrService as String: service,
             kSecAttrAccount as String: key,
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
@@ -375,7 +376,7 @@ private enum SecureStore {
     static func write(_ value: String, for key: String) {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.agentworkforce.relayipad",
+            kSecAttrService as String: service,
             kSecAttrAccount as String: key
         ]
         #if DEBUG
@@ -408,7 +409,7 @@ private enum SecureStore {
         #endif
         SecItemDelete([
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "com.agentworkforce.relayipad",
+            kSecAttrService as String: service,
             kSecAttrAccount as String: key
         ] as CFDictionary)
     }
@@ -610,8 +611,8 @@ private enum SecureStore {
     /// Posted pictures in memory, cleared with every new identity session.
     let attachmentImages = AttachmentImageStore()
     private var lastScreenCapture = Date.distantPast
-    private let cloud = "https://agentrelay.com/cloud/api/v1"
-    private let defaultRelaycast = "https://cast.agentrelay.com"
+    private let cloud = RelaySite.current.cloudAPI
+    private let defaultRelaycast = RelaySite.current.defaultRelaycast
 
     private static var startsPaired: Bool {
         #if DEBUG
@@ -1099,7 +1100,7 @@ private enum SecureStore {
             userCode = string(grant["user_code"])
             let link = string(grant["verification_uri_complete"]).isEmpty
                 ? string(grant["verification_uri"]) : string(grant["verification_uri_complete"])
-            guard let url = URL(string: link), url.scheme == "https", url.host == "agentrelay.com" else {
+            guard let url = URL(string: link), RelaySite.current.acceptsSignIn(url) else {
                 throw RelayAPIError(message: "Cloud returned an invalid sign-in link")
             }
             verificationURL = url

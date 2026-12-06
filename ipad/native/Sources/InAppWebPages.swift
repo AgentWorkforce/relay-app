@@ -16,7 +16,7 @@ import UIKit
 ///   `verificationURL` change and calls `close()`, which dismisses the page;
 /// - the app is signed out: same as above, `verificationURL` becomes nil.
 /// The page shares Safari's cookies (`prefersEphemeralWebBrowserSession` is
-/// false), so a person already signed in on agentrelay.com only approves.
+/// false), so a person already signed in on this build's site only approves.
 @MainActor final class CloudWebSignIn: NSObject, ObservableObject {
     @Published private(set) var openURL: URL?
     private var session: ASWebAuthenticationSession?
@@ -85,7 +85,7 @@ extension CloudWebSignIn: ASWebAuthenticationPresentationContextProviding {
     }
 }
 
-/// An agentrelay.com page in an in-app Safari view (`SFSafariViewController`),
+/// An account page in an in-app Safari view (`SFSafariViewController`),
 /// presented as a sheet; **Done** closes the sheet. Used for account deletion,
 /// which is a page to read and act on rather than a sign-in.
 struct InAppSafariPage: UIViewControllerRepresentable {
