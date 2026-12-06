@@ -79,6 +79,7 @@ pub enum Key {
     UploadControl,
     OopsWindowSeconds,
     UserRetroactiveDelete,
+    PeriodicPublishSeconds,
     // spawn
     AcceptSpawns,
     SpawnAllowTeammates,
@@ -102,6 +103,8 @@ pub enum Key {
     AnalyticsEnabled,
 }
 
+/// The longest `periodic_publish_seconds`; the shortest is 1.
+pub const MAX_PERIODIC_PUBLISH_SECONDS: u64 = 3_600;
 /// The most entries a list setting holds.
 pub const MAX_LIST_ENTRIES: usize = 200;
 /// The longest entry of a list of names, in characters.
@@ -111,11 +114,12 @@ pub const MAX_REPOSITORY_PART: usize = 100;
 const BILLING: &[&str] = &["subscription", "api", "unspecified"];
 
 impl Key {
-    pub const ALL: [Key; 21] = [
+    pub const ALL: [Key; 22] = [
         Key::SharingMode,
         Key::UploadControl,
         Key::OopsWindowSeconds,
         Key::UserRetroactiveDelete,
+        Key::PeriodicPublishSeconds,
         Key::AcceptSpawns,
         Key::SpawnAllowTeammates,
         Key::SpawnMaxAgents,
@@ -142,6 +146,7 @@ impl Key {
             Key::UploadControl => "upload_control",
             Key::OopsWindowSeconds => "oops_window_seconds",
             Key::UserRetroactiveDelete => "user_retroactive_delete",
+            Key::PeriodicPublishSeconds => "periodic_publish_seconds",
             Key::AcceptSpawns => "accept_spawns",
             Key::SpawnAllowTeammates => "spawn_allow_teammates",
             Key::SpawnMaxAgents => "spawn_max_agents",
@@ -172,7 +177,8 @@ impl Key {
             Key::SharingMode
             | Key::UploadControl
             | Key::OopsWindowSeconds
-            | Key::UserRetroactiveDelete => SectionName::Capture,
+            | Key::UserRetroactiveDelete
+            | Key::PeriodicPublishSeconds => SectionName::Capture,
             Key::AcceptSpawns
             | Key::SpawnAllowTeammates
             | Key::SpawnMaxAgents
@@ -228,6 +234,7 @@ impl Key {
             Key::SharingMode => one_of(value, SHARING_MODES),
             Key::UploadControl => one_of(value, &[UPLOAD_CONTROL_OPERATOR, UPLOAD_CONTROL_USER]),
             Key::OopsWindowSeconds => in_range(value, 0, MAX_OOPS_WINDOW_SECONDS),
+            Key::PeriodicPublishSeconds => in_range(value, 1, MAX_PERIODIC_PUBLISH_SECONDS),
             Key::SpawnMaxAgents => in_range(value, 1, 32),
             Key::SpawnBillingClaude | Key::SpawnBillingCodex => one_of(value, BILLING),
             Key::InboundDefault => one_of(value, &["deliver", "hold"]),
