@@ -3,6 +3,24 @@ import RelayDesktopCore
 import XCTest
 
 final class SpawnCopyTests: XCTestCase {
+    func testNodeNameInputMatchesTheCore() {
+        for text in ["", "   "] { XCTAssertEqual(SpawnCopy.nodeNameInput(text), "") }
+        XCTAssertEqual(SpawnCopy.nodeNameInput(" studio-mac "), "studio-mac")
+        XCTAssertEqual(SpawnCopy.nodeNameInput("mac2"), "mac2")
+        XCTAssertEqual(SpawnCopy.nodeNameInput(String(repeating: "a", count: 63)), String(repeating: "a", count: 63))
+        for text in ["Studio-Mac", "studio mac", "-studio", "studio-", "studio--mac", "studio@mac", "studio_mac", "é", String(repeating: "a", count: 64)] {
+            XCTAssertNil(SpawnCopy.nodeNameInput(text), text)
+        }
+        XCTAssertEqual(SpawnCopy.nodeNamePlaceholder(nil), "This computer's name")
+        let spawn = SpawnStatus(harnesses: [], nameNote: "taken", nodeName: "mac-desktop", state: .live)
+        XCTAssertEqual(SpawnCopy.nodeNamePlaceholder(spawn), "mac-desktop")
+        XCTAssertEqual(SpawnCopy.nodeNameNote(spawn), "taken")
+        // A gate-only core leaves the setting out; unread settings say nothing yet.
+        XCTAssertNil(SpawnCopy.nodeNameUnavailable(nil))
+        XCTAssertNil(SpawnCopy.nodeNameUnavailable(SettingsValues(allowSelfRegistration: true, autoActivate: true, spawnNodeName: "")))
+        XCTAssertEqual(SpawnCopy.nodeNameUnavailable(SettingsValues(allowSelfRegistration: true, autoActivate: true)), SpawnCopy.nodeNameUnavailable)
+    }
+
     func testOptionalCapInputAndUnlimitedCopy() {
         XCTAssertEqual(SpawnCopy.noLimit, "No limit")
         for text in ["", "  "] { XCTAssertEqual(SpawnCopy.maxAgentsInput(text), 0) }

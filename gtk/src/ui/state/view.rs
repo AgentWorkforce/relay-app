@@ -3,6 +3,17 @@
 use super::*;
 use crate::models::SpawnHandover;
 
+/// The spawn node name field's edit, kept across Settings redraws.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SpawnNodeNameEdit {
+    /// Unsaved text.
+    pub draft: Option<String>,
+    /// A save is on its way: one at a time, as on macOS.
+    pub saving: bool,
+    /// Why the text typed was not saved.
+    pub error: Option<String>,
+}
+
 /// The spawn-cap field's edit, kept across Settings redraws.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SpawnCapEdit {
@@ -207,6 +218,7 @@ impl State {
         self.relay_errors.clear();
         self.session_titles.clear();
         self.spawn_cap = Default::default();
+        self.spawn_node_name = Default::default();
         self.connect_requested = false;
         self.renew_requested = false;
         self.workspace_connect_error = None;

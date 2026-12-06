@@ -24,8 +24,8 @@ fn status(state: SpawnState, node: Option<&str>, error: Option<&str>) -> SpawnSt
         harness_descriptors: Some(core_descriptors()),
         claim: None,
         credential_refused: None,
-        plan_limit: None,
         name_note: None,
+        plan_limit: None,
     }
 }
 
@@ -364,5 +364,57 @@ fn optional_cap_input_and_unlimited_copy() {
             reserved: 3
         }),
         "42 places in use. No limit."
+    );
+}
+
+#[test]
+fn node_name_input_matches_the_core_and_mac() {
+    for text in ["", "   "] {
+        assert_eq!(spawn_node_name_input(text).as_deref(), Some(""));
+    }
+    assert_eq!(
+        spawn_node_name_input(" studio-mac ").as_deref(),
+        Some("studio-mac")
+    );
+    assert_eq!(spawn_node_name_input("mac2").as_deref(), Some("mac2"));
+    let longest = "a".repeat(63);
+    assert_eq!(spawn_node_name_input(&longest), Some(longest.clone()));
+    for text in [
+        "Studio-Mac",
+        "studio mac",
+        "-studio",
+        "studio-",
+        "studio--mac",
+        "studio@mac",
+        "studio_mac",
+        "é",
+    ] {
+        assert_eq!(spawn_node_name_input(text), None, "{text}");
+    }
+    assert_eq!(spawn_node_name_input(&"a".repeat(64)), None);
+    assert_eq!(spawn_node_name_placeholder(None), "This computer's name");
+    let spawn = SpawnStatus {
+        node_name: Some("mac-desktop".into()),
+        name_note: Some("taken".into()),
+        ..SpawnStatus::default()
+    };
+    assert_eq!(spawn_node_name_placeholder(Some(&spawn)), "mac-desktop");
+    assert_eq!(spawn_node_name_note(Some(&spawn)).as_deref(), Some("taken"));
+    assert_eq!(SPAWN_NODE_NAME_TITLE, "Name on Agent Relay");
+    // A gate-only core leaves the setting out; unread settings say nothing yet.
+    assert_eq!(spawn_node_name_unavailable(None), None);
+    let settings = |value: serde_json::Value| -> SettingsValues {
+        let mut values = json!({"allow_self_registration": true, "auto_activate": true});
+        values
+            .as_object_mut()
+            .unwrap()
+            .extend(value.as_object().unwrap().clone());
+        serde_json::from_value(values).unwrap()
+    };
+    let named = settings(json!({"spawn_node_name": ""}));
+    assert_eq!(spawn_node_name_unavailable(Some(&named)), None);
+    assert_eq!(
+        spawn_node_name_unavailable(Some(&settings(json!({})))),
+        Some(SPAWN_NODE_NAME_UNAVAILABLE)
     );
 }

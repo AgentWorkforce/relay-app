@@ -16,6 +16,49 @@ public enum SpawnCopy {
     public static let teammatesTitle = "Allow teammates to spawn here"
     public static let teammatesDetail = "Off: only you can start agents on this computer. On: workspace owners and admins can too."
 
+    public static let nodeNameTitle = "Name on Agent Relay"
+    public static let nodeNameDetail = "What Agent Relay calls this computer when agents spawn here; spawned agents are addressed name@this name. Leave empty to use the computer's own name. Agents can change it too."
+    public static let nodeNameSave = "Save"
+
+    /// The longest name the core accepts (a DNS label).
+    public static let nodeNameMaxLength = 63
+
+    /// The name typed, trimmed, when the core would accept it: lowercase
+    /// letters, digits and single dashes, starting and ending with a letter
+    /// or digit. An empty field (`""`) goes back to the computer's own name.
+    /// `nil` for anything else (the core's `valid_node_name`).
+    public static func nodeNameInput(_ text: String) -> String? {
+        let name = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { return "" }
+        guard name.count <= nodeNameMaxLength,
+              name.allSatisfy({ ($0.isASCII && ($0.isLowercase || $0.isNumber)) || $0 == "-" }),
+              !name.hasPrefix("-"), !name.hasSuffix("-"), !name.contains("--")
+        else { return nil }
+        return name
+    }
+
+    public static let nodeNameInvalid = "Use lowercase letters, digits and single dashes, starting and ending with a letter or digit, at most 63 characters."
+
+    /// The field's placeholder: the name the node goes by now, which is the
+    /// computer's own while no name is chosen.
+    public static func nodeNamePlaceholder(_ spawn: SpawnStatus?) -> String {
+        spawn?.nodeName ?? "This computer's name"
+    }
+
+    /// Why the node is not under the chosen name, when the core says.
+    public static func nodeNameNote(_ spawn: SpawnStatus?) -> String? {
+        spawn?.nameNote
+    }
+
+    public static let nodeNameUnavailable = "Not available on this computer: it reaches its workspace only through relaygate, whose node credential is bound to the name it was given, so it cannot be renamed."
+
+    /// Why the name cannot be chosen here, when it cannot: the core leaves
+    /// `spawn_node_name` out of its settings on a gate-only install.
+    public static func nodeNameUnavailable(_ settings: SettingsValues?) -> String? {
+        guard let settings, settings.spawnNodeName == nil else { return nil }
+        return nodeNameUnavailable
+    }
+
     public static let nativeInputTitle = "Native input from the spawning agent"
     public static let nativeInputDetail = "Off: messages arrive as peer messages. On: the agent that spawned a headless session can send native user input to it. Other agents remain peers."
 

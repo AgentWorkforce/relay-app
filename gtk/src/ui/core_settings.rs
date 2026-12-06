@@ -76,16 +76,7 @@ impl App {
     /// beside its row until the core answers; a failure reverts it and shows
     /// under `row`.
     pub fn set_setting(&self, change: SettingsChange, row: SettingRow) {
-        // The draft this save sends: a reply clears only that one, never an
-        // edit made while the save was on its way.
-        let submitted_senders = change
-            .trusted_relay_senders
-            .as_ref()
-            .map(|_| self.with_state(|state| state.trusted_senders_draft.clone()));
-        let submitted_cap = change
-            .spawn_max_agents
-            .is_some()
-            .then(|| self.with_state(|state| state.spawn_cap.draft.clone()));
+        let submitted = SubmittedDrafts::of(self, &change);
         let token = self.update_state(|state| state.begin_setting(change.clone()));
         // The switch that asked is drawn again with its spinner once its
         // signal has run, not from inside it.
@@ -94,19 +85,7 @@ impl App {
             let error = result.as_ref().err().map(|error| error.message.clone());
             app.update_state(|state| {
                 state.finish_setting(token, result.as_ref().ok().cloned());
-                if let Some(submitted) = &submitted_cap {
-                    state.spawn_cap.saving = false;
-                    if *submitted == state.spawn_cap.draft {
-                        state.spawn_cap.draft = None;
-                    }
-                }
-                if result.is_ok() {
-                    if let Some(submitted) = &submitted_senders {
-                        if *submitted == state.trusted_senders_draft {
-                            state.trusted_senders_draft = None;
-                        }
-                    }
-                }
+                submitted.settle(state, &error);
                 show_setting_error(state, row, error.clone());
             });
             // Antigravity's hooks are also its provider row's state.
@@ -138,5 +117,53 @@ fn show_setting_error(state: &mut State, row: SettingRow, error: Option<String>)
         // A row's own setting reports under it; its success says nothing
         // about an earlier error of another setting.
         SettingRow::Pane => state.settings_error = None,
+    }
+}
+
+/// The drafts a save sends: a reply clears only those, never an edit made
+/// while the save was on its way.
+struct SubmittedDrafts {
+    senders: Option<Option<String>>,
+    cap: Option<Option<String>>,
+    name: Option<Option<String>>,
+}
+
+impl SubmittedDrafts {
+    fn of(app: &App, change: &SettingsChange) -> Self {
+        Self {
+            senders: change
+                .trusted_relay_senders
+                .as_ref()
+                .map(|_| app.with_state(|state| state.trusted_senders_draft.clone())),
+            cap: change
+                .spawn_max_agents
+                .is_some()
+                .then(|| app.with_state(|state| state.spawn_cap.draft.clone())),
+            name: change
+                .spawn_node_name
+                .is_some()
+                .then(|| app.with_state(|state| state.spawn_node_name.draft.clone())),
+        }
+    }
+
+    fn settle(&self, state: &mut State, error: &Option<String>) {
+        if let Some(submitted) = &self.name {
+            state.spawn_node_name.saving = false;
+            state.spawn_node_name.error = error.clone();
+            if error.is_some() || *submitted == state.spawn_node_name.draft {
+                state.spawn_node_name.draft = None;
+            }
+        }
+        if let Some(submitted) = &self.cap {
+            state.spawn_cap.saving = false;
+            if *submitted == state.spawn_cap.draft {
+                state.spawn_cap.draft = None;
+            }
+        }
+        if let Some(submitted) = &self.senders {
+            if error.is_none() && *submitted == state.trusted_senders_draft {
+                state.trusted_senders_draft = None;
+            }
+        }
     }
 }

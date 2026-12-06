@@ -9,11 +9,14 @@ use super::widgets::{self, notice, settings_divider, settings_row, settings_sect
 use crate::models::{
     spawn_claim_can_retry, spawn_claim_line, spawn_full_access, spawn_full_access_change,
     spawn_full_access_detail, spawn_full_access_harnesses, spawn_full_access_title,
-    spawn_max_agents_input, spawn_status_is_healthy, spawn_status_line, SPAWN_ACCEPT_DETAIL,
-    SPAWN_ACCEPT_TITLE, SPAWN_CLAIM_RETRY, SPAWN_DESCRIPTION, SPAWN_MAX_AGENTS_DEFAULT,
-    SPAWN_MAX_AGENTS_DETAIL, SPAWN_MAX_AGENTS_TITLE, SPAWN_NATIVE_INPUT_DETAIL,
-    SPAWN_NATIVE_INPUT_TITLE, SPAWN_NO_LIMIT, SPAWN_REQUESTER_APPROVALS_DETAIL,
-    SPAWN_REQUESTER_APPROVALS_TITLE, SPAWN_TEAMMATES_DETAIL, SPAWN_TEAMMATES_TITLE, SPAWN_TITLE,
+    spawn_max_agents_input, spawn_node_name_input, spawn_node_name_note,
+    spawn_node_name_placeholder, spawn_node_name_unavailable, spawn_status_is_healthy,
+    spawn_status_line, SPAWN_ACCEPT_DETAIL, SPAWN_ACCEPT_TITLE, SPAWN_CLAIM_RETRY,
+    SPAWN_DESCRIPTION, SPAWN_MAX_AGENTS_DEFAULT, SPAWN_MAX_AGENTS_DETAIL, SPAWN_MAX_AGENTS_TITLE,
+    SPAWN_NATIVE_INPUT_DETAIL, SPAWN_NATIVE_INPUT_TITLE, SPAWN_NODE_NAME_DETAIL,
+    SPAWN_NODE_NAME_INVALID, SPAWN_NODE_NAME_SAVE, SPAWN_NODE_NAME_TITLE, SPAWN_NO_LIMIT,
+    SPAWN_REQUESTER_APPROVALS_DETAIL, SPAWN_REQUESTER_APPROVALS_TITLE, SPAWN_TEAMMATES_DETAIL,
+    SPAWN_TEAMMATES_TITLE, SPAWN_TITLE,
 };
 use agent_relay_node::relay::contract::agents::{SettingsChange, SettingsValues};
 use agent_relay_node::relay::contract::{method, NoParams};
@@ -87,6 +90,8 @@ impl App {
         }
         settings_divider(&group, 62);
         group.append(&self.spawn_teammates_row(settings.as_ref(), spawn.as_ref()));
+        settings_divider(&group, 62);
+        group.append(&self.spawn_node_name_row(settings.as_ref(), spawn.as_ref()));
         settings_divider(&group, 62);
         let weak = self.downgrade();
         group.append(&organization_toggle_row(
@@ -301,6 +306,96 @@ impl App {
                 entry.set_position(-1);
             });
         }
+    }
+
+    /// The name Agent Relay lists this computer's spawn node under
+    /// (`spawn_node_name`). The field returns to the last confirmed name
+    /// after a refused or failed write, with the reason under it.
+    fn spawn_node_name_row(
+        &self,
+        settings: Option<&SettingsValues>,
+        spawn: Option<&SpawnStatus>,
+    ) -> gtk::Box {
+        let value = settings
+            .and_then(|settings| settings.spawn_node_name.clone())
+            .unwrap_or_default();
+        let edit = self.with_state(|state| state.spawn_node_name.clone());
+        let entry = gtk::Entry::new();
+        entry.set_placeholder_text(Some(&spawn_node_name_placeholder(spawn)));
+        entry.set_width_chars(20);
+        entry.set_text(edit.draft.as_deref().unwrap_or(&value));
+        entry.set_valign(gtk::Align::Center);
+        let weak = self.downgrade();
+        entry.connect_changed(move |entry| {
+            if let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) {
+                app.update_state(|state| {
+                    state.spawn_node_name.draft = Some(entry.text().to_string())
+                });
+            }
+        });
+        let (name_note, name_locked) = self.organization("spawn_node_name");
+        let unavailable = spawn_node_name_unavailable(settings);
+        let name_locked = name_locked || unavailable.is_some();
+        entry.set_sensitive(!edit.saving && !name_locked);
+        widgets::name(&entry, SPAWN_NODE_NAME_TITLE);
+        let weak = self.downgrade();
+        let commit = move |entry: &gtk::Entry| {
+            let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) else {
+                return;
+            };
+            // One save at a time, as for the cap.
+            if app.with_state(|state| state.spawn_node_name.saving) {
+                return;
+            }
+            let Some(name) = spawn_node_name_input(entry.text().as_str()) else {
+                app.update_state(|state| {
+                    state.spawn_node_name.error = Some(SPAWN_NODE_NAME_INVALID.into())
+                });
+                app.settings_changed();
+                return;
+            };
+            if name == value {
+                app.update_state(|state| state.spawn_node_name = Default::default());
+                entry.set_text(&value);
+                return;
+            }
+            app.update_state(|state| {
+                state.spawn_node_name.saving = true;
+                state.spawn_node_name.error = None;
+            });
+            entry.set_sensitive(false);
+            app.set_setting(
+                SettingsChange {
+                    spawn_node_name: Some(name),
+                    ..SettingsChange::default()
+                },
+                SettingRow::Pane,
+            );
+        };
+        entry.connect_activate(commit.clone());
+        let entry_for_save = entry.clone();
+        let save = widgets::button(SPAWN_NODE_NAME_SAVE, &["primary"], move || {
+            commit(&entry_for_save)
+        });
+        save.set_sensitive(!edit.saving && !name_locked);
+        let controls = widgets::hbox(8, &[]);
+        controls.append(&entry);
+        controls.append(&save);
+        let mut extra: Vec<gtk::Widget> = Vec::new();
+        if let Some(message) = unavailable {
+            extra.push(notice(message, Tone::Neutral));
+        } else if let Some(message) = edit.error.or_else(|| spawn_node_name_note(spawn)) {
+            extra.push(notice(&message, Tone::Warn));
+        }
+        extra.extend(name_note.map(organization_note_widget));
+        settings_row(
+            SPAWN_NODE_NAME_TITLE,
+            SPAWN_NODE_NAME_DETAIL,
+            "computer-symbolic",
+            Some(controls.upcast_ref()),
+            &extra,
+        )
+        .0
     }
 
     /// How many spawned agents may run here at once.
