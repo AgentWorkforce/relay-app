@@ -128,7 +128,7 @@ Use sub-agents, then review.sh your own pushed branch like any other change.
   6. Make sure the fix also lands on main.
 - Never push desktop-v* tags: that pattern triggers a full rebuild and publish.
 
-Routing implementation (the owner, 2026-11-04). You are on Fable: plan, coordinate,
+Routing implementation (the owner, 2026-11-04). You are on Opus: plan, coordinate,
 review and decide, but don't write the code yourself. Hand each implementation task
 to a Claude Code subagent (the Agent tool) and set its model explicitly:
 - sonnet: small, well-specified, mechanical changes in one area with clear
