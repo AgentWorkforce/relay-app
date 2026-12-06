@@ -3,7 +3,7 @@
 use super::{busy, heading, suggestion, turn_row, MARK_ICON};
 use crate::models::{
     skip_visible_text, SkipPageThread, HOME_OFF, HOME_SUGGESTIONS, HOME_SUGGESTIONS_TITLE,
-    SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON, SKIP_SETTING_DETAIL, SKIP_SETTING_TITLE,
+    SKIP_CALL, SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON, SKIP_SETTING_DETAIL, SKIP_SETTING_TITLE,
     SKIP_THINKING,
 };
 use crate::ui::app::App;
@@ -43,6 +43,11 @@ impl App {
         panel.off.set_visible(!enabled);
         panel.off_text.set_text(&off);
         panel.turn_on.set_sensitive(can_turn_on);
+        // This app has no voice connection: the button says why, from the core.
+        let reason = self.with_state(|state| state.skip.voice.as_ref().and_then(|v| v.reason.clone()));
+        let words = reason.as_deref().unwrap_or(SKIP_CALL);
+        panel.call.set_tooltip_text(Some(words));
+        widgets::name(&panel.call, words);
         self.render_skip_composer();
         let signature = format!("{enabled}|{thread:?}");
         if *panel.drawn.borrow() == signature {
