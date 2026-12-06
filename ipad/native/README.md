@@ -50,7 +50,7 @@ To use a local development build on an iPad or iPhone:
 
 1. Run `xcodegen generate --spec ipad/native/project.yml` from the repository root, then open `ipad/native/AgentRelayiPad.xcodeproj` in Xcode.
 2. Select **AgentRelayiPadStaging** and your device, then choose **Run**. Apple development signing for the new bundle ID and its Push Notifications capability must be available to the selected team.
-3. Open **Agent Relay Alpha**, sign in at `app.public-staging.agentrelay.com`, and select the shared staging workspace `c6f63f49-89fa-4364-8345-5abb6811f006`. The production **Agent Relay** app stays installed and signed in separately.
+3. In the staging dashboard at `https://app.public-staging.agentrelay.com/cloud/dashboard`, make the shared workspace `c6f63f49-89fa-4364-8345-5abb6811f006` your current workspace. Then open **Agent Relay Alpha** and sign in. The iOS app uses Cloud's current workspace when it completes sign-in; it has no workspace picker. The production **Agent Relay** app stays installed and signed in separately.
 
 For a separate TestFlight install, first register the Alpha bundle ID and app in Apple Developer and App Store Connect with Push Notifications. After Khaliq authorizes distribution, archive **AgentRelayiPadStaging** (its Archive action uses **Staging Release**), upload that archive to the separate TestFlight app, and invite Khaliq. No upload or release occurs from this repository change.
 
