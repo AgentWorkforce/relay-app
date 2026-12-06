@@ -4,14 +4,15 @@ import Foundation
 /// app container, Keychain service and APNs topic.
 struct RelaySite: Equatable {
     let origin: String
-    let defaultRelaycast: String
+    /// Only older production credentials can omit their saved Relaycast origin.
+    let legacyRelaycastFallback: String?
 
     static let production = RelaySite(
         origin: "https://agentrelay.com",
-        defaultRelaycast: "https://cast.agentrelay.com")
+        legacyRelaycastFallback: "https://cast.agentrelay.com")
     static let staging = RelaySite(
         origin: "https://app.public-staging.agentrelay.com",
-        defaultRelaycast: "https://cast.public-staging.agentrelay.com")
+        legacyRelaycastFallback: nil)
 
     static let current: RelaySite = {
         #if RELAY_STAGING

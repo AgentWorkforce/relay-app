@@ -4,9 +4,9 @@ import XCTest
 final class RelaySiteTests: XCTestCase {
     func testProductionAndStagingOrigins() {
         XCTAssertEqual(RelaySite.production.cloudAPI, "https://agentrelay.com/cloud/api/v1")
-        XCTAssertEqual(RelaySite.production.defaultRelaycast, "https://cast.agentrelay.com")
+        XCTAssertEqual(RelaySite.production.legacyRelaycastFallback, "https://cast.agentrelay.com")
         XCTAssertEqual(RelaySite.staging.cloudAPI, "https://app.public-staging.agentrelay.com/cloud/api/v1")
-        XCTAssertEqual(RelaySite.staging.defaultRelaycast, "https://cast.public-staging.agentrelay.com")
+        XCTAssertNil(RelaySite.staging.legacyRelaycastFallback)
     }
 
     func testSignInLinkMustBelongToSelectedSite() {
