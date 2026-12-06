@@ -43,7 +43,7 @@ final class RepairCloudURLProtocol: URLProtocol {
 /// leave memory and disk.
 @MainActor
 final class MessagingIdentityRepairTests: XCTestCase {
-    private static let service = "com.agentworkforce.relayipad"
+    private static var service: String { Bundle.main.bundleIdentifier! }
     private static let secureKeys = ["cloudRefreshToken", "cloudAccessToken", "cloudAccessExpiresAt", "agentToken",
                                      "workspaceKey", "relaycastURL", "cloudPendingDeviceCode", "cloudPendingExpiresAt",
                                      "cloudPendingUserCode", "cloudPendingURL"]

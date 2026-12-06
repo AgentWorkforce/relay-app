@@ -101,12 +101,12 @@ final class ReceiptNetwork: URLProtocol {
         }
         let answer: (Int, Any)?
         switch (host, path) {
-        case ("agentrelay.com", "/cloud/api/v1/auth/whoami"):
+        case (RelaySite.current.siteHost, "/cloud/api/v1/auth/whoami"):
             answer = (200, ["user": ["name": "Unit Person"], "currentWorkspace": ["id": Self.workspaceID]])
-        case ("agentrelay.com", "/cloud/api/v1/workspaces/\(Self.workspaceID)/resolve"):
+        case (RelaySite.current.siteHost, "/cloud/api/v1/workspaces/\(Self.workspaceID)/resolve"):
             answer = (200, ["relaycastApiKey": Self.workspaceKey, "name": "Unit Workspace",
                             "urls": ["relaycastUrl": Self.relaycast]])
-        case ("agentrelay.com", "/cloud/api/v1/workspaces/\(Self.workspaceID)/messaging/identity/credential"):
+        case (RelaySite.current.siteHost, "/cloud/api/v1/workspaces/\(Self.workspaceID)/messaging/identity/credential"):
             if state.holdCredentials {
                 let gate = state.hold()
                 DispatchQueue.global().async { [self] in
@@ -194,7 +194,7 @@ final class ReceiptNetwork: URLProtocol {
 /// the deliveries lookup under that person's token, and the row's label.
 @MainActor
 final class OutgoingReceiptClientTests: XCTestCase {
-    private static let service = "com.agentworkforce.relayipad"
+    private static var service: String { Bundle.main.bundleIdentifier! }
     private static let secureKeys = ["cloudRefreshToken", "cloudAccessToken", "cloudAccessExpiresAt", "agentToken",
                                      "messagingAgentID", "workspaceKey", "relaycastURL", "cloudPendingDeviceCode",
                                      "cloudPendingExpiresAt", "cloudPendingUserCode", "cloudPendingURL"]
