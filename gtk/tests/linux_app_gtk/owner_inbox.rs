@@ -1,0 +1,256 @@
+//! Needs your input (`ui/owner_inbox.rs`): the sidebar row counts what the
+//! core's `owner_inbox.status` lists, the page lists it most severe first
+//! and then oldest, filters by kind, and opens an item in place to answer
+//! or decide through `owner_inbox.answer` and `owner_inbox.decide`. A
+//! notification's link opens its item. Every item here is synthetic. The
+//! Mac's `OwnerInboxTests` cover the same rules.
+
+use super::*;
+use agent_relay_app::models::{
+    OWNER_INBOX_APPROVE, OWNER_INBOX_EXPIRED, OWNER_INBOX_LINK, OWNER_INBOX_OPEN_SESSION,
+    OWNER_INBOX_QUESTIONS, OWNER_INBOX_SEND, OWNER_INBOX_TITLE,
+};
+use std::sync::{Arc, Mutex};
+
+const Q_NORMAL: &str = "huq_normal000001";
+const Q_BLOCKING: &str = "huq_blocking0001";
+const P_URGENT: &str = "apq_urgent000001";
+
+fn item(id: &str, severity: &str, at: &str, requester: &str) -> Value {
+    let question = id.starts_with("huq_");
+    json!({
+        "kind": if question { "question" } else { "approval" },
+        "request_id": id,
+        "severity": severity,
+        "requester_name": requester,
+        "requester_agent_id": null,
+        "question": question.then_some("Which branch should I use?"),
+        "actions": if question { json!([]) } else { json!([{"summary": "Push to the test branch"}]) },
+        "note": null,
+        "single_use": null,
+        "created_at": at,
+        "expires_at": null,
+        "alerted": false,
+    })
+}
+
+fn listing(items: &[Value], revision: u64) -> Value {
+    check::<agent_relay_desktop_core::contract::method::OwnerInboxStatus>(json!({
+        "signed_in": true,
+        "count": items.len(),
+        "items": items,
+        "truncated": false,
+        "revision": revision,
+        "status": "ready",
+        "notification_status": "ready",
+        "withdrawn": [],
+    }))
+}
+
+fn mixed() -> Vec<Value> {
+    vec![
+        item(Q_NORMAL, "normal", "2026-12-01T00:00:00Z", "normal-asker"),
+        item(P_URGENT, "urgent", "2026-12-01T00:00:02Z", "urgent-asker"),
+        item(Q_BLOCKING, "blocking", "2026-12-01T00:00:05Z", "blocking-asker"),
+    ]
+}
+
+/// A core whose inbox lists `items` until an answer or decision settles one.
+fn inbox(core: &FakeCore, items: Vec<Value>) -> Arc<Mutex<Vec<Value>>> {
+    let held = Arc::new(Mutex::new(items));
+    let revision = Arc::new(Mutex::new(1u64));
+    let (listed, at) = (held.clone(), revision.clone());
+    core.answer(
+        "owner_inbox.status",
+        Answer::with(move |_| {
+            let (listed, at) = (listed.clone(), at.clone());
+            async move { Ok(listing(&listed.lock().unwrap(), *at.lock().unwrap())) }
+        }),
+    );
+    let (taken, at) = (held.clone(), revision.clone());
+    core.answer(
+        "owner_inbox.answer",
+        Answer::with(move |params: Value| {
+            let (taken, at) = (taken.clone(), at.clone());
+            async move { Ok(settle(&taken, &at, &params)) }
+        }),
+    );
+    let (taken, at) = (held.clone(), revision);
+    core.answer(
+        "owner_inbox.decide",
+        Answer::with(move |params: Value| {
+            let (taken, at) = (taken.clone(), at.clone());
+            async move {
+                let state = settle(&taken, &at, &params);
+                Ok(json!({"status": "approved", "approval_id": "apr_synthetic1", "state": state}))
+            }
+        }),
+    );
+    held
+}
+
+fn settle(items: &Mutex<Vec<Value>>, revision: &Mutex<u64>, params: &Value) -> Value {
+    let mut items = items.lock().unwrap();
+    items.retain(|item| item["request_id"] != params["request_id"]);
+    let mut revision = revision.lock().unwrap();
+    *revision += 1;
+    listing(&items, *revision)
+}
+
+fn count(case: &Case) -> usize {
+    case.app.with_state(|state| state.owner_inbox.count())
+}
+
+fn sidebar_count(case: &Case) -> Vec<String> {
+    let shell = case.app.shell().unwrap();
+    labels(&buttons(&shell.sidebar_rows, OWNER_INBOX_TITLE)[0])
+}
+
+fn page_labels(case: &Case) -> Vec<String> {
+    labels(&case.app.shell().unwrap().owner_inbox.root)
+}
+
+fn page_button(case: &Case, label: &str) -> gtk::Button {
+    let root = case.app.shell().unwrap().owner_inbox.root.clone();
+    buttons(&root, label).into_iter().next().unwrap_or_else(|| panic!("no {label} in {:?}", labels(&root)))
+}
+
+/// The requesters as the list shows them, in order.
+fn askers(case: &Case) -> Vec<String> {
+    page_labels(case).into_iter().filter(|label| label.ends_with("-asker")).collect()
+}
+
+fn signed_in_with(runtime: &tokio::runtime::Runtime, items: Vec<Value>) -> (Case, Arc<Mutex<Vec<Value>>>) {
+    let mut held = None;
+    let case = Case::with(runtime, |core| held = Some(inbox(core, items)));
+    case.sign_in_home();
+    (case, held.unwrap())
+}
+
+/// The row counts the core's items; the page lists them most severe first,
+/// then oldest, and the filter shows one kind.
+fn needs_your_input_counts_and_lists_by_severity_then_age(runtime: &tokio::runtime::Runtime) {
+    let (case, _) = signed_in_with(runtime, mixed());
+    case.pump(|case| count(case) == 3);
+    case.pump(|case| sidebar_count(case) == [OWNER_INBOX_TITLE, "3"]);
+    buttons(&case.app.shell().unwrap().sidebar_rows, OWNER_INBOX_TITLE)[0].emit_clicked();
+    case.settle();
+    assert_eq!(case.app.page(), Page::OwnerInbox);
+    let shell = case.app.shell().unwrap();
+    assert_eq!(shell.page_stack.visible_child_name().unwrap(), "owner-inbox");
+    assert_eq!(askers(&case), ["blocking-asker", "urgent-asker", "normal-asker"]);
+    page_button(&case, OWNER_INBOX_QUESTIONS).emit_clicked();
+    assert_eq!(askers(&case), ["blocking-asker", "normal-asker"]);
+}
+
+/// An answer goes to the core with the item's id and the item leaves; an
+/// expired one says so, leaves, and the list is read again.
+fn an_answer_is_sent_and_an_expired_item_says_so(runtime: &tokio::runtime::Runtime) {
+    let (case, held) = signed_in_with(runtime, mixed());
+    case.pump(|case| count(case) == 3);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    page_button(&case, "normal-asker").emit_clicked();
+    assert!(page_labels(&case).contains(&"Which branch should I use?".to_string()));
+    case.app.shell().unwrap().owner_inbox.set_answer_text("Use the test branch.");
+    page_button(&case, OWNER_INBOX_SEND).emit_clicked();
+    case.pump(|case| !case.called("owner_inbox.answer").is_empty());
+    let sent = &case.called("owner_inbox.answer")[0];
+    assert_eq!((&sent["request_id"], &sent["answer"]), (&json!(Q_NORMAL), &json!("Use the test branch.")));
+    case.pump(|case| count(case) == 2);
+    assert_eq!(askers(&case), ["blocking-asker", "urgent-asker"]);
+    assert!(case.app.shell().unwrap().owner_inbox.answer_text().is_empty());
+
+    // The site says the next one expired.
+    case.answer("owner_inbox.answer", fail(ErrorKind::Conflict, agent_relay_desktop_core::owner_inbox::EXPIRED));
+    held.lock().unwrap().retain(|item| item["request_id"] != Q_BLOCKING);
+    let reads = case.called("owner_inbox.status").len();
+    page_button(&case, "blocking-asker").emit_clicked();
+    case.app.shell().unwrap().owner_inbox.set_answer_text("Too late.");
+    page_button(&case, OWNER_INBOX_SEND).emit_clicked();
+    case.pump(|case| page_labels(case).contains(&OWNER_INBOX_EXPIRED.to_string()));
+    assert_eq!(askers(&case), ["urgent-asker"]);
+    case.pump(|case| case.called("owner_inbox.status").len() > reads);
+    assert_eq!(count(&case), 1);
+
+    // An answer already given elsewhere (another conflict) just leaves.
+    case.answer("owner_inbox.decide", fail(ErrorKind::Conflict, "Someone already decided this."));
+    page_button(&case, "urgent-asker").emit_clicked();
+    page_button(&case, OWNER_INBOX_APPROVE).emit_clicked();
+    case.pump(|case| count(case) == 0);
+    assert!(!page_labels(&case).contains(&OWNER_INBOX_EXPIRED.to_string()));
+}
+
+/// Approve decides through the core; Open session opens the agent's chat.
+fn an_approval_is_decided_and_its_session_opens(runtime: &tokio::runtime::Runtime) {
+    let (case, _) = signed_in_with(runtime, mixed());
+    case.pump(|case| count(case) == 3);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    page_button(&case, "urgent-asker").emit_clicked();
+    assert!(page_labels(&case).contains(&"Push to the test branch".to_string()));
+    page_button(&case, OWNER_INBOX_APPROVE).emit_clicked();
+    case.pump(|case| !case.called("owner_inbox.decide").is_empty());
+    let decided = &case.called("owner_inbox.decide")[0];
+    assert_eq!((&decided["request_id"], &decided["decision"]), (&json!(P_URGENT), &json!("approve")));
+    case.pump(|case| count(case) == 2);
+    page_button(&case, "normal-asker").emit_clicked();
+    page_button(&case, OWNER_INBOX_OPEN_SESSION).emit_clicked();
+    case.settle();
+    assert_eq!(case.app.page(), Page::Chat);
+}
+
+/// A notification's click opens its item, through the Linux action and
+/// through the link Windows' activation hands to `open-link`; a link to
+/// anything else opens nothing here. Signing out clears the list.
+fn a_notification_opens_its_item_and_sign_out_clears(runtime: &tokio::runtime::Runtime) {
+    let (case, _) = signed_in_with(runtime, mixed());
+    case.pump(|case| count(case) == 3);
+    let application = gtk::Application::new(
+        Some("com.agentrelay.OwnerInboxTest"),
+        gtk::gio::ApplicationFlags::NON_UNIQUE,
+    );
+    application.register(gtk::gio::Cancellable::NONE).unwrap();
+    case.app.window().set_application(Some(&application));
+    case.app.install_actions(&application);
+    let link = format!("{OWNER_INBOX_LINK}{P_URGENT}");
+    application.activate_action("open-owner-inbox", Some(&link.to_variant()));
+    case.settle();
+    assert_eq!(case.app.page(), Page::OwnerInbox);
+    assert_eq!(case.app.with_state(|state| state.owner_inbox.open.clone()).as_deref(), Some(P_URGENT));
+    assert!(page_labels(&case).contains(&"Push to the test branch".to_string()));
+
+    case.app.go(Page::Home);
+    case.settle();
+    application.activate_action("open-link", Some(&format!("{OWNER_INBOX_LINK}{Q_NORMAL}").to_variant()));
+    case.settle();
+    assert_eq!(case.app.page(), Page::OwnerInbox);
+    assert_eq!(case.app.with_state(|state| state.owner_inbox.open.clone()).as_deref(), Some(Q_NORMAL));
+    assert!(!case.app.open_owner_inbox_link(&format!("{OWNER_INBOX_LINK}../{Q_NORMAL}")));
+    assert!(case.desktop.opened.borrow().is_empty(), "the link never reaches the browser");
+    case.app.window().set_application(None::<&gtk::Application>);
+
+    case.set_state(fake_core::snapshot(json!({})));
+    case.pump(|case| case.app.view() == Some(View::SignIn));
+    assert_eq!(count(&case), 0);
+    assert!(case.app.with_state(|state| state.owner_inbox.shown().is_empty()));
+}
+
+pub const TESTS: &[(&str, Test)] = &[
+    (
+        "needs_your_input_counts_and_lists_by_severity_then_age",
+        needs_your_input_counts_and_lists_by_severity_then_age,
+    ),
+    (
+        "an_answer_is_sent_and_an_expired_item_says_so",
+        an_answer_is_sent_and_an_expired_item_says_so,
+    ),
+    (
+        "an_approval_is_decided_and_its_session_opens",
+        an_approval_is_decided_and_its_session_opens,
+    ),
+    (
+        "a_notification_opens_its_item_and_sign_out_clears",
+        a_notification_opens_its_item_and_sign_out_clears,
+    ),
+];

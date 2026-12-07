@@ -375,6 +375,8 @@ final class AppModel {
 
     let relay: RelayModel
     let claudeDelivery: ClaudeDeliveryModel
+    /// Needs your input (`OwnerInboxModel`).
+    let ownerInbox: OwnerInboxModel
 
     static let sessionPage = 500
     /// The core binary the LaunchAgent was last registered with. Read off
@@ -666,6 +668,7 @@ final class AppModel {
         self.devinSetupDismissed = defaults.bool(forKey: DevinSetup.dismissedKey)
         relay = RelayModel(client: client)
         claudeDelivery = ClaudeDeliveryModel(client: client)
+        ownerInbox = OwnerInboxModel(client: client)
         if manageSystemServices {
             AppUpdater.shared.recordTelemetry = { [weak self] event in
                 guard let self else { return }
@@ -1725,10 +1728,12 @@ final class AppModel {
         }
         if after == .signedOut && before != .signedOut && before != .launching {
             resetUploader()
+            ownerInbox.clear()
             showMainWindow()
         }
         if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id {
             relay.accountChanged()
+            ownerInbox.clear()
         }
     }
 

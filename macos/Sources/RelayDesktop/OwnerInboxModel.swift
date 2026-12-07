@@ -1,0 +1,155 @@
+import Foundation
+import Observation
+import RelayDesktopCore
+
+/// Needs your input, as the window holds it: the core's `owner_inbox.*`
+/// read for the person and workspace shown now (`OwnerInboxList` keeps the
+/// rules). `gtk/src/ui/owner_inbox.rs` on Linux and Windows.
+///
+/// What an item says, and what the person answers, stay in the window:
+/// nothing here logs them.
+@MainActor
+@Observable
+final class OwnerInboxModel {
+    private(set) var list = OwnerInboxList()
+    /// The open question's answer, kept while listings arrive.
+    var answer = ""
+    /// The item `answer` was typed for.
+    private var answerFor: String?
+
+    private let client: CoreClient
+    /// Bumped by `clear`: an answer from before it is dropped.
+    private var generation = 0
+
+    init(client: CoreClient) { self.client = client }
+
+    /// What the sidebar row counts.
+    var count: Int { list.count }
+
+    /// Reads the inbox; the core answers from what it last listed.
+    func refresh() async {
+        let current = generation
+        do {
+            let state = try await client.ownerInboxStatus()
+            guard current == generation else { return }
+            list.apply(state)
+            keepAnswer()
+        } catch let error as CoreError where error.kind == "not_signed_in" {
+            if current == generation { clear() }
+        } catch {
+            // Any other failure keeps what was last read.
+        }
+    }
+
+    /// Opens the item a notification's link names; false for any other link.
+    @discardableResult
+    func open(link: String) -> Bool {
+        guard let id = OwnerInbox.linkItem(link) else { return false }
+        if !list.openItem(id) { list.wanted = id }
+        keepAnswer()
+        return true
+    }
+
+    /// Opens a listed item in place, or closes the one open.
+    func toggle(_ id: String) {
+        if list.open == id { list.open = nil } else { list.openItem(id) }
+        keepAnswer()
+    }
+
+    func setFilter(_ filter: OwnerInboxFilter) { list.filter = filter }
+
+    /// Sends the open question's answer.
+    func sendAnswer(_ id: String) async {
+        let text = answer
+        guard OwnerInbox.answerOK(text), start(id) else { return }
+        let current = generation
+        do {
+            let state = try await client.ownerInboxAnswer(OwnerInboxAnswerParams(answer: text, requestId: id))
+            guard current == generation else { return }
+            settled(id, state)
+        } catch {
+            guard current == generation else { return }
+            await failed(id, error)
+        }
+    }
+
+    /// Approves or denies an approval request.
+    func decide(_ id: String, _ decision: OwnerInboxDecision) async {
+        guard start(id) else { return }
+        let current = generation
+        do {
+            let decided = try await client.ownerInboxDecide(OwnerInboxDecideParams(decision: decision, requestId: id))
+            guard current == generation else { return }
+            settled(id, decided.state)
+        } catch {
+            guard current == generation else { return }
+            await failed(id, error)
+        }
+    }
+
+    /// Signed out, or another person or workspace: nothing is kept.
+    func clear() {
+        generation += 1
+        list = OwnerInboxList()
+        answer = ""
+        answerFor = nil
+    }
+
+    /// Marks the item as being sent; false while another send runs.
+    private func start(_ id: String) -> Bool {
+        guard list.sending == nil, list.item(id) != nil else { return false }
+        list.sending = id
+        list.notice = nil
+        return true
+    }
+
+    private func settled(_ id: String, _ state: OwnerInboxState) {
+        list.settle(id)
+        list.apply(state)
+        answer = ""
+        keepAnswer()
+    }
+
+    /// Answered or decided elsewhere, or gone: the item leaves. Expired: it
+    /// says so and the list is read again. Anything else keeps it.
+    private func failed(_ id: String, _ error: Error) async {
+        if list.failed(id, error) == .expired { await refresh() }
+        keepAnswer()
+    }
+
+    /// An answer belongs to one item: opening another starts empty.
+    private func keepAnswer() {
+        guard answerFor != list.open else { return }
+        answer = ""
+        answerFor = list.open
+    }
+}
+
+extension AppModel {
+    func showOwnerInbox() {
+        selectedLocalSession = nil
+        page = .ownerInbox
+    }
+
+    /// Opens the item a notification's link names, in the main window;
+    /// false for any other link.
+    @discardableResult
+    func openOwnerInboxLink(_ link: String) -> Bool {
+        guard ownerInbox.open(link: link) else { return false }
+        showOwnerInbox()
+        showMainWindow()
+        Task { await ownerInbox.refresh() }
+        return true
+    }
+
+    /// Opens the session of the agent that asked, in Chat.
+    func openOwnerInboxSession(_ requester: String) {
+        let rows = chatSessionRows.map { $0.withTitle(relay.displayedTitle(for: $0)) }
+        let agents = ChatAgent.list(rows: rows, roster: relay.roster, localAgents: relay.agents,
+                                    summaries: relay.titleOverviews.mapValues(\.description), now: currentTimeMs())
+        let wanted = requester.lowercased()
+        selectedChatAgent = agents.first { $0.relayNames.contains { $0.lowercased() == wanted } }?.id
+        selectedLocalSession = nil
+        page = .chat
+    }
+}

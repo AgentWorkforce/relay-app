@@ -25,6 +25,26 @@ const LINK_RETRIES: u8 = 1;
 /// (`AppModel.linkRetryDelay` on macOS).
 const LINK_RETRY_DELAY: Duration = Duration::from_secs(2);
 
+impl App {
+    pub fn notify(&self, notification: &CoreNotification) {
+        self.inner.desktop.notify(notification);
+    }
+
+    /// A link from a notification: Chat's and Needs your input's open in
+    /// the window, the app's other links are parsed by the core, and web
+    /// links open in the browser.
+    pub fn open_url(&self, url: &str) {
+        if self.open_chat_link(url) || self.open_owner_inbox_link(url) {
+            return;
+        }
+        if crate::launch::is_app_link(url) {
+            self.open_link(url);
+        } else if web_link(url) {
+            self.inner.desktop.open_uri(url);
+        }
+    }
+}
+
 /// The core cannot parse a link yet: it is not connected, or has not sent
 /// its first snapshot.
 fn core_away(state: &State) -> bool {
