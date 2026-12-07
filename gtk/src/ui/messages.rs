@@ -644,6 +644,7 @@ impl App {
             HistoryParams {
                 endpoint: key.clone(),
                 before: None,
+                expect: None,
             },
             move |app, result| {
                 if app

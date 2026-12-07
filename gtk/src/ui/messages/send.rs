@@ -159,6 +159,7 @@ impl App {
                 address: recipient.address,
                 text: body.clone(),
                 reply_to: None,
+                expect: None,
             },
             move |app, result| {
                 if app
