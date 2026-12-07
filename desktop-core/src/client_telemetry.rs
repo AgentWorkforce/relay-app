@@ -43,7 +43,7 @@ pub fn headers(policy_revision: Option<i64>) -> Vec<(&'static str, String)> {
 }
 
 /// `cloud_session::api` with [`headers`]: one call to the Cloud API at
-/// `site_url`, answering its body or what the failure means.
+/// `site_url`, answering its 2xx status and body or what the failure means.
 pub async fn api(
     site_url: &str,
     bearer: &Secret,
@@ -51,7 +51,7 @@ pub async fn api(
     path: &str,
     body: Option<Value>,
     policy_revision: Option<i64>,
-) -> Result<Value, CloudError> {
+) -> Result<(u16, Value), CloudError> {
     let url = format!("{}{path}", api_base(site_url));
     let bearer = bearer.expose().to_string();
     let timeout = timeout_for(path);
@@ -74,7 +74,7 @@ pub async fn api(
     .map_err(|_| CloudError::Unreachable)?
     .map_err(|_| CloudError::Unreachable)?;
     if answer.ok() {
-        Ok(answer.body)
+        Ok((answer.status, answer.body))
     } else {
         Err(status_error(&answer))
     }
