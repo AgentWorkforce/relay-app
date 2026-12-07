@@ -212,7 +212,7 @@ private struct SpawnSettingsSection: View {
                         organization: OrganizationPolicyCopy.note(policy, "spawn_share_usage"),
                         locked: OrganizationPolicyCopy.isLocked(policy, "spawn_share_usage"),
                         isOn: Binding(
-                            get: { model.settings?.spawnShareUsage ?? true },
+                            get: { SpawnCopy.shareUsageOn(model.settings) },
                             set: { value in Task { await model.setSetting(SettingsChange(spawnShareUsage: value)) } }
                         )
                     )

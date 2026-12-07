@@ -6115,6 +6115,17 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(core.lastParams("settings.set")?["spawn_allow_teammates"] as? Bool, true)
     }
 
+    func testSubscriptionUsageShowsOnWhenTheCoreLeavesItOut() async {
+        // The fake core's settings carry no `spawn_share_usage`.
+        let model = model()
+        defer { model.shutdown() }
+        await model.loadSettings()
+        XCTAssertNotNil(model.settings)
+        XCTAssertNil(model.settings?.spawnShareUsage)
+        XCTAssertTrue(SpawnCopy.shareUsageOn(model.settings), "on by default")
+        XCTAssertTrue(SpawnCopy.shareUsageOn(nil), "on before settings load")
+    }
+
     func testSubscriptionUsageWritesAndUsesTheConfirmedSetting() async {
         core.on("settings.set") { params in
             var saved = Self.settings(analytics: true)

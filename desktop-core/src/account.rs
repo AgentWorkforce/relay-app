@@ -1822,11 +1822,6 @@ pub fn with_account(
     account.launch_at_login_after_sign_in = !headless;
     plugin::session_locations(config, &mut plugins, &mut account);
     plugins.spawn_callers = Some(account.service_callers.plugin());
-    // What is left of this computer's Claude and Codex subscriptions, for
-    // the spawn node to advertise (`subscription_usage`).
-    plugins.subscription_usage = Some(Arc::new(crate::subscription_usage::start(
-        config.home.clone(),
-    )));
     let telemetry = Telemetry::production(telemetry_config);
     account.telemetry = Some(telemetry.clone());
     let account = account.shared();
