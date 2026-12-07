@@ -190,3 +190,41 @@ fn skips_newest_reply_is_marked_read_once() {
     data.marked_read = Some("10".into());
     assert_eq!(data.unmarked_newest(), None);
 }
+
+#[test]
+fn text_put_back_keeps_what_was_typed() {
+    assert_eq!(skip_direct_restored("Lost", ""), "Lost");
+    assert_eq!(skip_direct_restored("Lost", "  "), "Lost");
+    assert_eq!(
+        skip_direct_restored("Lost", "typed since"),
+        "Lost typed since"
+    );
+    assert!(MAC_SKIP_DIRECT.contains("\\(text) \\(kept)"));
+}
+
+#[test]
+fn skips_replies_are_marked_read_only_when_seen_and_only_as_the_owner() {
+    assert!(skip_direct_marks_read(true, true, true));
+    assert!(
+        !skip_direct_marks_read(false, true, true),
+        "a window not in front"
+    );
+    assert!(!skip_direct_marks_read(true, false, true), "another page");
+    assert!(
+        !skip_direct_marks_read(true, true, false),
+        "a core that does not mark"
+    );
+    let owner = MessagingOwner {
+        site_url: "https://agentrelay.example".into(),
+        workspace_id: "ws".into(),
+        user_id: "ada".into(),
+    };
+    let mut data = read(
+        "o",
+        vec![message("9", false, "a"), message("10", false, "b")],
+    );
+    let params = data.mark_read(owner.clone()).unwrap();
+    assert_eq!(params.message_id, "10");
+    assert_eq!(params.expect, Some(owner.clone()));
+    assert!(data.mark_read(owner).is_none(), "marked once");
+}
