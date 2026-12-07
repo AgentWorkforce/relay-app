@@ -24,6 +24,7 @@
 //! | `spawn` | Spawned agents: the spawn node's status line and each harness's full-access row, from the core's descriptors |
 //! | `spawn_handover` | Joining a spawned agent (its live transcript and message box) and taking it over |
 //! | `session_query_pages` | The session query's pages joined: the first kept fresh above the older ones read on scroll |
+//! | `skip_direct` | Home's conversation with Skip: the person's direct messages with `skip`, and sends the relay does not list yet |
 //! | `work_groups` | The Topics list's pipeline source: work groups as topics, spawn nesting, open requests, presence |
 //! | `personal_work` | Your work: attested work groups, every member kept, a chat only where verifiably the person's |
 
@@ -61,6 +62,7 @@ mod question_escalation;
 mod settings;
 mod sign_in_again;
 mod site;
+mod skip_direct;
 mod skip_panel;
 mod spawn;
 mod spawn_handover;
@@ -95,6 +97,7 @@ pub use pending_session_resumes::*;
 pub use plan::*;
 pub use read_backoff::*;
 pub use relaycast_upgrade::*;
+pub use skip_direct::*;
 pub use skip_panel::*;
 pub use saved_session_views::*;
 pub use session_activity::*;
