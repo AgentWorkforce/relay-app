@@ -122,10 +122,17 @@ public enum SpawnCopy {
         }
     }
 
-    /// The full-access row a provider's page shows: `providerID`'s, when the
-    /// node offers it with the setting.
+    /// The full-access row a provider's page shows: that provider's spawn
+    /// harness's, when the node offers it with the setting.
     public static func fullAccessHarness(_ status: SpawnStatus?, _ providerID: String) -> HarnessDescriptor? {
-        fullAccessHarnesses(status).first(where: { $0.id == providerID })
+        let harness = spawnHarness(forProvider: providerID)
+        return fullAccessHarnesses(status).first(where: { $0.id == harness })
+    }
+
+    /// The spawn harness a provider's page stands for: the provider's own id,
+    /// except Antigravity, whose command-line tool spawns as `agy`.
+    public static func spawnHarness(forProvider providerID: String) -> String {
+        providerID == "antigravity" ? "agy" : providerID
     }
 
     /// The organization policy key that can lock `harness`'s full access.

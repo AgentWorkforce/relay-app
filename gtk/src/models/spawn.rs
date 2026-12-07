@@ -163,12 +163,19 @@ pub fn spawn_full_access_harnesses(status: Option<&SpawnStatus>) -> Vec<HarnessD
         .collect()
 }
 
-/// The full-access row a provider's page shows: `id`'s, when the node
-/// offers it with the setting.
+/// The full-access row a provider's page shows: provider `id`'s spawn
+/// harness's, when the node offers it with the setting.
 pub fn spawn_full_access_harness(status: Option<&SpawnStatus>, id: &str) -> Option<HarnessDescriptor> {
+    let harness = spawn_harness_for_provider(id);
     spawn_full_access_harnesses(status)
         .into_iter()
-        .find(|harness| harness.id == id)
+        .find(|descriptor| descriptor.id == harness)
+}
+
+/// The spawn harness a provider's page stands for: the provider's own id,
+/// except Antigravity, whose command-line tool spawns as `agy`.
+pub fn spawn_harness_for_provider(id: &str) -> &str {
+    if id == "antigravity" { "agy" } else { id }
 }
 
 /// The organization policy key that can lock `harness`'s full access.
