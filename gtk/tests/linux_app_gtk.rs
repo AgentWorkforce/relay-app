@@ -1505,6 +1505,46 @@ fn a_failed_login_config_call_asks_again(runtime: &tokio::runtime::Runtime) {
         .any(|label| label == "Example Org"));
 }
 
+/// Drawing the sign-in screen again, as starting a sign-in or a site's
+/// login configuration arriving does, keeps the column where the person
+/// scrolled it in a short window, and scrolls to an error said at its foot.
+fn a_sign_in_redraw_keeps_the_column_where_it_was_scrolled(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.pump(|case| case.app.with_state(|state| state.preview_count == 1));
+    case.app.window().set_default_size(980, 420);
+    case.app.show_window();
+    case.pump(|case| sign_in_scroll_end(case) > 40.0);
+    let before = sign_in_scroller(&case);
+    before.vadjustment().set_value(40.0);
+    case.app.show_sign_in();
+    case.pump(|case| sign_in_scroller(case) != before && case.app.sign_in_offset() == Some(40.0));
+    case.app.update_state(|state| {
+        state.sign_in_error = Some("Agent Relay could not be reached.".to_string());
+    });
+    case.app.show_sign_in();
+    case.pump(|case| {
+        let end = sign_in_scroll_end(case);
+        end > 40.0 && case.app.sign_in_offset() == Some(end)
+    });
+}
+
+/// The sign-in screen's scrolling column.
+fn sign_in_scroller(case: &Case) -> gtk::ScrolledWindow {
+    let mut found = None;
+    walk(case.app.window().upcast_ref(), &mut |widget| {
+        if widget.has_css_class("signin-scroller") {
+            found = widget.downcast_ref::<gtk::ScrolledWindow>().cloned();
+        }
+    });
+    found.expect("the sign-in column scrolls")
+}
+
+/// How far the sign-in column can scroll.
+fn sign_in_scroll_end(case: &Case) -> f64 {
+    let adjustment = sign_in_scroller(case).vadjustment();
+    adjustment.upper() - adjustment.page_size()
+}
+
 fn a_refused_sign_in_shows_the_cores_sentence(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.answer(
@@ -6241,6 +6281,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "a_refused_sign_in_shows_the_cores_sentence",
         a_refused_sign_in_shows_the_cores_sentence,
+    ),
+    (
+        "a_sign_in_redraw_keeps_the_column_where_it_was_scrolled",
+        a_sign_in_redraw_keeps_the_column_where_it_was_scrolled,
     ),
     (
         "unchecked_schedules_offer_continue_anyway",
