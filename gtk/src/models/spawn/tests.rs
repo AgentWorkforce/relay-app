@@ -210,6 +210,37 @@ fn messages_lists_each_provider_full_access_row() {
     assert!(spawn_full_access_harness(None, "codex").is_none());
 }
 
+/// Antigravity's page shows the row of the harness its command-line tool
+/// spawns as, `agy`, the same row as Settings › Messages lists.
+#[test]
+fn antigravitys_page_shows_the_agy_full_access_row() {
+    let agy: HarnessDescriptor = serde_json::from_value(json!({
+        "id": "agy", "label": "Antigravity CLI", "billing": true,
+        "full_access": {"detail": "Spawned agy runs with --dangerously-skip-permissions. Off uses its accept-edits mode, which lets it edit files; anything else that would ask for approval cannot be answered remotely.", "default_on": true}
+    }))
+    .unwrap();
+    let mut descriptors = core_descriptors();
+    descriptors.retain(|descriptor| descriptor.id != "agy");
+    descriptors.push(agy.clone());
+    let offered = SpawnStatus {
+        harnesses: vec!["codex".into(), "agy".into()],
+        harness_descriptors: Some(descriptors),
+        ..status(SpawnState::Live, Some("mac-desktop"), None)
+    };
+    assert_eq!(spawn_harness_for_provider("antigravity"), "agy");
+    assert_eq!(spawn_harness_for_provider("codex"), "codex");
+    let row = spawn_full_access_harness(Some(&offered), "antigravity").unwrap();
+    assert_eq!(row, agy);
+    assert_eq!(spawn_full_access_title(&row), "Antigravity CLI: full access");
+    assert!(spawn_full_access_harnesses(Some(&offered)).contains(&row));
+    // Not offered: no row on the page.
+    let codex_only = SpawnStatus {
+        harnesses: vec!["codex".into()],
+        ..offered.clone()
+    };
+    assert!(spawn_full_access_harness(Some(&codex_only), "antigravity").is_none());
+}
+
 #[test]
 fn full_access_is_the_choice_made_else_the_harness_default() {
     let claude = descriptor("claude");
