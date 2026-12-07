@@ -428,8 +428,8 @@ final class SkipPanelModelTests: XCTestCase {
         model.show(page)
         model.draft = "A message to Skip"
         let said = try? await model.askSpoken("Why is fix-ci stuck?")
-        XCTAssertEqual(said, "It waits on CI.")
-        XCTAssertEqual(model.thread?.turns.map(\.content), ["Why is fix-ci stuck?", "It waits on CI."])
+        XCTAssertEqual(said, "It's waiting on CI.")
+        XCTAssertEqual(model.thread?.turns.map(\.content), ["Why is fix-ci stuck?", "It's waiting on CI."])
         XCTAssertEqual(core.lastParams("skip_panel.ask")?["spoken"] as? Bool, true)
         XCTAssertEqual(model.draft, "A message to Skip", "the message draft is untouched")
         XCTAssertEqual(model.direct.outgoing, [], "nothing became a direct message")
