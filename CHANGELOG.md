@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Skip opens the chat you ask about from Home.** On macOS, when Skip offers to open one of your sessions while you are on Home or another page without the Sessions list, it now opens it, as it does on Linux and Windows, instead of doing nothing until you had visited Sessions.
+
 - **Agents can avoid spawning Claude where your plan is used up.** On macOS, Linux and Windows, a computer that accepts spawns now shares its current Claude usage with your workspace's spawn capabilities: each limit window's percentage and reset time, whether one is used up, and the plan. Account identifiers and your sign-in are never shared. Old readings are left out, and turning sharing off removes usage at the next update. **Settings › Spawned agents › Share subscription usage** is on by default; turn it off to stop collection. Codex usage is not shared, since its limits cannot be tied to the signed-in account.
 
 - **Home has a Your work section.** On macOS, Linux and Windows, Home shows *Your work* under the current work: the work groups Agent Relay can confirm are yours, each with every one of its sessions, read-only. A session on this computer opens from there; any other stays listed and says Agent Relay can't confirm the chat is yours, instead of opening it. Until Agent Relay can confirm which work is yours, the section says so and shows nothing, and Topics in Sessions keeps showing your workspace's work.
