@@ -56,15 +56,21 @@ pub enum Page {
     Machine,
     Chat,
     Messages,
+    /// Needs your input: the questions and approval requests the
+    /// person's agents are waiting on (`ui/owner_inbox.rs`).
+    OwnerInbox,
     Settings(Pane),
 }
 
 impl Page {
     pub fn section(self) -> Section {
         match self {
-            Page::Home | Page::Sessions | Page::Machine | Page::Chat | Page::Messages => {
-                Section::Mine
-            }
+            Page::Home
+            | Page::Sessions
+            | Page::Machine
+            | Page::Chat
+            | Page::Messages
+            | Page::OwnerInbox => Section::Mine,
             Page::Settings(_) => Section::Settings,
         }
     }
@@ -77,6 +83,7 @@ impl Page {
             Page::Machine => "machine",
             Page::Chat => "chat",
             Page::Messages => "messages",
+            Page::OwnerInbox => "owner-inbox",
             Page::Settings(_) => "settings",
         }
     }
@@ -89,6 +96,7 @@ impl Page {
             Page::Machine => "",
             Page::Chat => crate::models::CHAT_TITLE,
             Page::Messages => "Messages",
+            Page::OwnerInbox => crate::models::OWNER_INBOX_TITLE,
             Page::Settings(pane) => pane.title(),
         }
     }
@@ -100,6 +108,7 @@ impl Page {
             Page::Machine => crate::models::MACHINE_SUBTITLE,
             Page::Chat => crate::models::CHAT_SUBTITLE,
             Page::Messages => "Message an agent by name or exact address.",
+            Page::OwnerInbox => crate::models::OWNER_INBOX_SUBTITLE,
             Page::Settings(pane) => pane.subtitle(),
         }
     }
@@ -379,6 +388,8 @@ pub struct State {
     /// `skip` as last read, and sends the relay does not list yet
     /// (`ui/skip_panel/direct.rs`).
     pub skip_direct: crate::models::SkipDirectData,
+    /// Needs your input, for the account shown (`ui/owner_inbox.rs`).
+    pub owner_inbox: crate::models::OwnerInboxData,
     /// Home and Your machines (`ui/home.rs`, `ui/machine_page.rs`): Skip's
     /// projects as last read, the machine shown, and the session of one
     /// of its agents opened there.
