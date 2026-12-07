@@ -36,6 +36,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Linux and Windows: sign-in and Settings explain sharing before you choose.** The sign-in screen and Settings › Session sharing show the same explanation as macOS, and the sign-in column scrolls when the window is short. `agent-relay-probe setup` and a first command-line install show it before asking for an upload policy.
 
+## v2026.12.4
+
+- **Agent Relay recognizes Claude Code chats on Windows again.** On Windows, Claude Code's Agent Relay hooks and the `whoami` command now identify the chat they run in while Agent Relay Desktop is scanning for sessions, instead of failing to find it. A Claude Code chat whose tool call runs through Git Bash is identified even after that shell has exited.
+
 ## v2026.12.3
 
 - **An idle Antigravity chat wakes up for relayed messages.** On macOS, Linux (x64) and Windows, a message relayed to an Antigravity 2.38 or later chat that finished its turn and sits open is now delivered to it and starts its next turn, as it was meant to, instead of waiting there until you type in that chat again.
