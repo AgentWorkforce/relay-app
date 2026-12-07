@@ -45,6 +45,15 @@ impl Account {
     }
 }
 
+/// The claims folder every Agent Relay build on this computer shares, in
+/// the person's own home on every platform, whichever build's data folder
+/// it runs from.
+fn claims_dir(home: &std::path::Path) -> PathBuf {
+    home.join(".agentworkforce")
+        .join("desktop")
+        .join("auto-activation-claims")
+}
+
 fn provider_installer(
     config: &agent_relay_node::relay::daemon::Config,
     sessions: &Arc<dyn agent_relay_node::relay::sessions::SessionDirectory>,
@@ -526,6 +535,14 @@ impl AccountPlugin for Plugin {
         true
     }
 
+    /// The app and its site profile builds (Skip, Panel) each discover the
+    /// same chats. They share one claims folder beside the helpers they
+    /// already share, so only the first build to claim a chat puts it on the
+    /// relay and one chat never joins as an agent of each build.
+    fn auto_activation_claims_dir(&self, home: &std::path::Path) -> Option<PathBuf> {
+        Some(claims_dir(home))
+    }
+
     fn as_any(self: Arc<Self>) -> Arc<dyn std::any::Any + Send + Sync> {
         self.0.clone()
     }
@@ -534,6 +551,30 @@ impl AccountPlugin for Plugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The app and its profile builds, each with its own data folder, name
+    /// one claims folder, so they agree which of them puts a chat on the relay.
+    #[test]
+    fn every_build_shares_one_auto_activation_claims_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("person");
+        let claims = |build: &str| {
+            let account = Arc::new(Account::new(
+                &Default::default(),
+                &root.path().join(build),
+                Arc::new(crate::history::uploader::Uploader::new(Arc::new(
+                    crate::history::uploader::ProcessRunner::new(root.path().join("no-probe")),
+                ))),
+            ));
+            account.into_plugin().auto_activation_claims_dir(&home)
+        };
+        let shared = home
+            .join(".agentworkforce")
+            .join("desktop")
+            .join("auto-activation-claims");
+        assert_eq!(claims("com.agentrelay.desktop"), Some(shared.clone()));
+        assert_eq!(claims("com.agentrelay.desktop.skip"), Some(shared));
+    }
     use agent_relay_node::relay::{daemon::Config, paths::CorePaths, sessions::NoSessions};
 
     /// The wiring the core runs: a site profile build's helper and hook both

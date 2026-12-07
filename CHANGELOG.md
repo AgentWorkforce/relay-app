@@ -14,6 +14,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **One chat joins Agent Relay once, even with several Agent Relay builds installed.** On macOS, Linux and Windows, when Agent Relay Desktop and a site profile build such as the Skip or Panel preview run on the same computer, only the first build to claim a chat puts it on the relay by itself, so your workspace sees one agent for the chat instead of one per build. The other builds leave it alone, and their Claude Code start-of-session note no longer says the chat joins through them too. A chat that two builds already put on the relay keeps one build's agent; the other build's automatic agent leaves after five minutes. Agents you added yourself stay, and so do agents with a webhook or integration subscriptions. A build that can't put a chat on the relay, for example because its sign-in was rejected, leaves it to another build at once, and if the build that holds a chat stops running, another build takes the chat over after five minutes. Builds signed in to different workspaces each put the chat on in their own workspace.
+
+- **Open Antigravity chats stay online between turns.** On macOS, Linux (x64) and Windows, an Antigravity chat on Agent Relay now stays online after a turn ends, instead of going offline shortly afterwards and coming back only at its next turn. It goes offline when Antigravity quits or the chat is deleted.
+
 ## v2026.12.1
 
 - **Session history keeps more ordinary text instead of redacting it.** On macOS, Linux and Windows, the scrub engine moves from relayscrubber 0.5.0-alpha.10 to 0.5.0-alpha.11 (still ruleset 10), so Chat and shared session history no longer redact ordinary text such as TypeScript type annotations (`context: { poolKey: string }`) and apostrophe-heavy prose as if it were a secret. Passwords and other credentials are redacted as before. Sessions held or queued on this computer are scrubbed again with the new engine before they are sent.
