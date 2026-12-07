@@ -12,7 +12,7 @@ enum SkipPanelLayout: String, CaseIterable {
 enum SkipPanelCopy {
     static let title = "Skip"
     static let settingTitle = "Skip panel (preview)"
-    static let settingDetail = "Home shows your direct messages with Skip on Agent Relay: the same conversation as in Skip and on your other devices. What you send there goes to Skip as you."
+    static let settingDetail = "Home shows your direct messages with Skip on Agent Relay: the same conversation as in Skip and on your other devices. What you send there goes to Skip as you. On a call with Skip (macOS), what Home shows, your current work, machines and live agents, goes to Agent Relay Cloud with each question you ask out loud."
     static let settingKey = "skip_panel"
     static let environmentOn = "Turned on by AGENT_RELAY_SKIP_CHAT."
     static let environmentOff = "Turned off by AGENT_RELAY_SKIP_CHAT."
@@ -140,7 +140,13 @@ final class SkipPanelModel {
     }
 
     private(set) var state: SkipPanelState?
+    /// Home's composer: a message to Skip in the person's direct messages.
+    /// Nothing the page conversation or a call does reaches it.
     var draft = ""
+    /// The page conversation's own composer (`SkipPanelView`): its typed
+    /// questions, and one taken back when the connection drops. Never Home's
+    /// direct-message draft, so a call's words never become a message.
+    var pageDraft = ""
     /// Home's conversation with Skip: what the relay does not list yet.
     private(set) var direct = SkipDirect()
     /// Why the last send to Skip was refused.
@@ -193,7 +199,7 @@ final class SkipPanelModel {
     var thread: SkipPageThread? { page.flatMap { threads[$0.key] } }
     var isAsking: Bool { thread?.asking ?? false }
     var canAsk: Bool {
-        page != nil && !isAsking && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        page != nil && !isAsking && !pageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Reads whether the panel is on for `identity`, and keeps reading it.
@@ -206,6 +212,7 @@ final class SkipPanelModel {
             self.identity = identity
             threads = [:]
             draft = ""
+            pageDraft = ""
             error = nil
             direct.follow(identity)
             directError = nil
@@ -223,9 +230,10 @@ final class SkipPanelModel {
         }
     }
 
-    /// The core connection changed. Conversations and the draft are kept;
+    /// The core connection changed. Conversations and the drafts are kept;
     /// whatever was being asked is let go: a question goes back into the
-    /// draft and the page's summary is asked again.
+    /// page's own composer (never Home's direct-message draft), and the
+    /// page's summary is asked again where pages are summarized.
     func connectionChanged() {
         generation += 1
         // A call's questions go through the core: one that was lost ends the
@@ -238,7 +246,7 @@ final class SkipPanelModel {
         for key in threads.keys where threads[key]?.asking == true {
             threads[key]?.asking = false
             if threads[key]?.turns.last?.role == "user", let question = threads[key]?.turns.popLast() {
-                if key == page?.key, draft.isEmpty { draft = question.content }
+                if key == page?.key, pageDraft.isEmpty { pageDraft = question.content }
             }
         }
         scheduleSummary()
@@ -334,20 +342,20 @@ final class SkipPanelModel {
         }
     }
 
-    /// Asks the draft, or `question`, about this page.
+    /// Asks the page composer's draft, or `question`, about this page.
     func ask(_ question: String? = nil) async {
-        let text = (question ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (question ?? pageDraft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard page != nil, !text.isEmpty, !isAsking else { return }
         let identity = self.identity
         let generation = self.generation
-        if question == nil { draft = "" }
+        if question == nil { pageDraft = "" }
         do {
             _ = try await send(text)
         } catch {
             // A failed question goes back in the composer, for the same
             // person on the same connection.
-            if question == nil, identity == self.identity, generation == self.generation, draft.isEmpty {
-                draft = text
+            if question == nil, identity == self.identity, generation == self.generation, pageDraft.isEmpty {
+                pageDraft = text
             }
         }
     }
