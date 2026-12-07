@@ -87,7 +87,7 @@ impl Inbox {
         let display = self.display_at(delivery, now);
         let mut journal = self.journal();
         let mut state = self.state();
-        if state.principal.as_ref() != Some(principal) {
+        if !self.signed_in_now(&mut state, principal, now) {
             return;
         }
         if let Err(why) = display {
