@@ -138,8 +138,12 @@ impl SkipDirectData {
         if self.owner == owner {
             return false;
         }
+        // Tokens are never reused, even for an owner signed in again: a
+        // late answer to a send from before (A, then B, then A again) never
+        // settles a send made since.
         *self = SkipDirectData {
             owner: owner.to_string(),
+            tokens: self.tokens,
             ..Default::default()
         };
         true

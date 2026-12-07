@@ -228,3 +228,24 @@ fn skips_replies_are_marked_read_only_when_seen_and_only_as_the_owner() {
     assert_eq!(params.expect, Some(owner.clone()));
     assert!(data.mark_read(owner).is_none(), "marked once");
 }
+
+/// A, then B, then A again: an answer to A's send from before settles
+/// nothing A sent since, whether it was taken or refused.
+#[test]
+fn a_late_answer_from_an_earlier_session_settles_nothing_sent_since() {
+    let mut data = read("site|ada|ws", vec![]);
+    let old = data.begin("before the switch").unwrap();
+    data.follow("site|bob|ws");
+    data.follow("site|ada|ws");
+    data.read("site|ada|ws", Ok(vec![]));
+    let new = data.begin("after the switch").unwrap();
+    assert_ne!(old, new, "tokens are never reused");
+    assert_eq!(
+        data.answered(old, "site|ada|ws", SkipSendOutcome::Rejected),
+        None
+    );
+    data.answered(old, "site|ada|ws", SkipSendOutcome::Sent(Some("9".into())));
+    assert_eq!(data.outgoing.len(), 1);
+    assert_eq!(data.outgoing[0].token, new);
+    assert_eq!(data.outgoing[0].state, SkipDirectState::Sending);
+}
