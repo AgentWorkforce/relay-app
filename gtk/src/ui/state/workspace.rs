@@ -67,6 +67,9 @@ pub struct WorkGroupTopicsData {
     pub missing: BTreeMap<String, String>,
     /// `work_groups.read`'s last answer, whole, for Home's Your work.
     pub answer: Option<agent_relay_desktop_core::contract::work_groups::WorkGroupsAnswer>,
+    /// The last read failed, or the core has no such method: Your work says
+    /// it can't be read until a read succeeds.
+    pub failed: bool,
     /// Your work's session last found no longer listed here, as
     /// `group id|source/sessionId`.
     pub personal_missing: Option<String>,

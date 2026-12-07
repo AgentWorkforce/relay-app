@@ -915,7 +915,7 @@ other in the same commit:
 | `macos/Sources/RelayDesktop/WorkspaceShell.swift`, `Navigation.swift` | `gtk/src/ui/shell.rs` |
 | `WorkspaceNavigation.swift` (left panel, `MachinePage`, `RemoteSessionView`) | `gtk/src/ui/shell/navigation.rs`, `gtk/src/ui/machine_page.rs` |
 | `HomePage.swift`, Skip in `SkipPanelModel.swift` | `gtk/src/ui/home.rs`, `gtk/src/ui/skip_panel.rs` |
-| Your work: `HomePersonalWork` in `HomePage.swift`, `RelayDesktopCore/PersonalWork.swift` | `render_personal_work` in `gtk/src/ui/home.rs`, `gtk/src/models/personal_work.rs` |
+| Your work: `HomePersonalWork` in `HomePage.swift`, `RelayDesktopCore/PersonalWork.swift` | `gtk/src/ui/personal_work.rs`, `gtk/src/models/personal_work.rs` |
 | `AgentChatsPanel.swift` | `gtk/src/ui/agent_chats.rs` |
 | `WorkGroupTopicRow.swift` (with `WorkGroupTopicHeader` and `WorkGroupSessionLabel`, shared with Your work), work groups in `AppModel.swift` (`refreshWorkGroups`, `topicsSource`) | `gtk/src/ui/work_group_topics.rs` (`work_group_header`, `work_group_session_content`) |
 | `RelayDesktopCore/WorkGroups.swift` | `gtk/src/models/work_groups.rs` |
@@ -1844,9 +1844,12 @@ attestation, so today the section says **Agent Relay can't confirm which work is
 yours yet. Topics in Sessions shows your workspace's work.**, shows no work and
 reads nothing for it; Topics keeps listing the workspace's work groups. Once
 attested, the groups are read on showing Home and every three minutes while it
-is shown; an unavailable, refused or inconsistent read says **Your work can't be
-read right now.** and never widens to other data, and work read for another
-person or workspace is dropped at once.
+is shown, and the sessions' presence is checked again every 30 seconds. A
+failed read, a core without `work_groups.read`, and an unavailable, refused or
+inconsistent answer say **Your work can't be read right now.** until a read
+succeeds, and never widen to other data; an attested answer with no groups says
+**No work of yours yet.** Work read for another person or workspace is dropped
+at once.
 
 A session opens here only when it is on this computer, matched by harness and
 session id; the local reader opens it. Every other session stays listed, with
@@ -1856,7 +1859,7 @@ registering client publishes, so they attest no ownership and open no chat.
 No session is dropped or attributed to anyone else. Both platforms run the
 synthetic cases in `shared/personal-work/cases.json` over the pinned
 `shared/work-groups/` goldens (`PersonalWork.swift`,
-`gtk/src/models/personal_work.rs`).
+`gtk/src/models/personal_work.rs`); GTK draws it in `gtk/src/ui/personal_work.rs`.
 
 ### Request diagnostics
 

@@ -1889,12 +1889,17 @@ final class AppModel {
             workGroupsIdentity = identity
             workGroupsRead = nil
             workGroupsAnswer = nil
+            workGroupsFailed = false
         }
         workGroupsRequest += 1
         let request = workGroupsRequest
         guard let workspace = workspaceID, !workspace.isEmpty else { return }
-        guard let answer = try? await client.workGroupsRead(),
-              request == workGroupsRequest, identity == readIdentity, identity == workGroupsIdentity else { return }
+        let answer = try? await client.workGroupsRead()
+        guard request == workGroupsRequest, identity == readIdentity, identity == workGroupsIdentity else { return }
+        // An outage keeps Topics' topics; Your work says it can't be read
+        // until a read succeeds.
+        guard let answer else { workGroupsFailed = true; return }
+        workGroupsFailed = false
         workGroupsRead = WorkGroupTopic.topics(answer, workspace: workspace)
         workGroupsAnswer = answer
     }
@@ -1907,6 +1912,9 @@ final class AppModel {
     /// The last `work_groups.read` answer, for Your work; whose it is is
     /// `workGroupsIdentity`.
     private var workGroupsAnswer: WorkGroupsAnswer?
+    /// The last read failed, or the core has no such method: Your work says
+    /// it can't be read until a read succeeds.
+    private var workGroupsFailed = false
 
     /// Who the serving side attests the work groups are scoped to. The
     /// core's `work_groups.read` attests none, so Your work says it can't
@@ -1917,13 +1925,20 @@ final class AppModel {
     /// opening only the ones on this computer (`PersonalWork.swift`).
     var personalWork: PersonalWorkView {
         PersonalWork.view(
-            scope: workGroupsScope, answer: workGroupsAnswer, workspace: workspaceID ?? "",
+            scope: workGroupsScope, answer: workGroupsAnswer, readFailed: workGroupsFailed, workspace: workspaceID ?? "",
             identity: readIdentity, workGroupsIdentity: workGroupsIdentity,
             chats: PersonalWorkChats(
                 local: sessionResults.sourceRows.map {
                     PersonalWorkLocalSession(source: $0.source, sessionId: $0.sessionID, row: $0.id)
                 },
                 roster: relay.roster))
+    }
+
+    /// Reads the work groups for Your work, only when they are attested as
+    /// the person's; the core attests none today, so nothing is read.
+    func refreshPersonalWork() async {
+        guard workGroupsScope == .person else { return }
+        await refreshWorkGroups()
     }
 
     /// Opens Your work's session on this computer, by its row: false when

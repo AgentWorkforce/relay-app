@@ -7,7 +7,7 @@
 use super::pages::named;
 use super::*;
 use agent_relay_app::models::{
-    WorkGroupsScope, PERSONAL_WORK_OWNER_NOT_ATTESTED, PERSONAL_WORK_TITLE,
+    WorkGroupsScope, PERSONAL_WORK_EMPTY, PERSONAL_WORK_OWNER_NOT_ATTESTED, PERSONAL_WORK_TITLE,
     PERSONAL_WORK_UNAVAILABLE_READ, PERSONAL_WORK_UNAVAILABLE_SCOPE,
 };
 
@@ -18,6 +18,14 @@ const EXPORT: &str = "Review the export changes";
 
 fn member(source: &str, id: &str, name: &str) -> Value {
     json!({"session": {"source": source, "sessionId": id}, "displayName": name, "presence": null})
+}
+
+fn pages(groups: Vec<Value>) -> Value {
+    check::<agent_relay_desktop_core::contract::method::WorkGroupsRead>(fake_core::work_groups(&[json!({
+        "contract": "session-intel-work-groups/1", "workspace": WORKSPACE,
+        "snapshotId": "snapshot-1", "asOf": "2000-01-01T00:01:00Z",
+        "groups": groups, "nextCursor": null,
+    })]))
 }
 
 /// One open group: `codex:one` is a session on this computer, the spawned
@@ -34,11 +42,7 @@ fn answer() -> Value {
                    "to": {"source": "claude", "sessionId": "elsewhere"}}],
         "pullRequests": [], "decisions": [],
     });
-    check::<agent_relay_desktop_core::contract::method::WorkGroupsRead>(fake_core::work_groups(&[json!({
-        "contract": "session-intel-work-groups/1", "workspace": WORKSPACE,
-        "snapshotId": "snapshot-1", "asOf": "2000-01-01T00:01:00Z",
-        "groups": [group], "nextCursor": null,
-    })]))
+    pages(vec![group])
 }
 
 fn no_projects() -> Value {
@@ -114,6 +118,27 @@ fn attested_work_lists_every_session_and_opens_only_this_computers(runtime: &tok
     assert!(elsewhere.margin_start() > local[0].child().unwrap().margin_start());
     local[0].emit_clicked();
     case.pump(|case| case.app.page() == Page::Chat);
+    let selected = case.app.shell().unwrap().pages.chat.selected.borrow().clone();
+    assert_eq!(selected.as_deref(), Some("history:codex:one"), "the session on this computer is the one opened");
+}
+
+fn attested_work_without_groups_says_so(runtime: &tokio::runtime::Runtime) {
+    let case = home(runtime, pages(Vec::new()));
+    attest(&case);
+    case.pump(|case| says(case, PERSONAL_WORK_EMPTY));
+    assert!(!says(&case, PERSONAL_WORK_UNAVAILABLE_SCOPE), "{:?}", shown(&case));
+}
+
+/// A read that fails says so instead of waiting, and the next answer shows
+/// the work.
+fn a_failed_read_says_so_until_one_succeeds(runtime: &tokio::runtime::Runtime) {
+    let case = home(runtime, answer());
+    case.answer(READ, Answer::fail(ErrorKind::CloudFailed, "Agent Relay Cloud is unreachable."));
+    attest(&case);
+    case.pump(|case| says(case, PERSONAL_WORK_UNAVAILABLE_READ));
+    case.answer(READ, answer());
+    case.app.refresh_page();
+    case.pump(|case| says(case, EXPORT));
 }
 
 fn a_refused_read_shows_no_work(runtime: &tokio::runtime::Runtime) {
@@ -130,4 +155,6 @@ pub const TESTS: &[(&str, Test)] = &[
         attested_work_lists_every_session_and_opens_only_this_computers,
     ),
     ("a_refused_read_shows_no_work", a_refused_read_shows_no_work),
+    ("attested_work_without_groups_says_so", attested_work_without_groups_says_so),
+    ("a_failed_read_says_so_until_one_succeeds", a_failed_read_says_so_until_one_succeeds),
 ];

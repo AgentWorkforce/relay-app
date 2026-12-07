@@ -123,26 +123,40 @@ pub enum PersonalWorkView {
     Ok(Vec<PersonalWorkTopic>),
 }
 
-/// The view for `identity` (`site|account|workspace`): nothing without an
-/// attested person `scope`; nothing until `answer` was read for this
-/// identity (`work_groups_identity`); nothing wider than one consistent
-/// traversal for `workspace`; else every group with every session, each
+/// What the view is read from: the work groups read for
+/// `work_groups_identity` (`site|account|workspace`), `failed` when the
+/// last read for it failed, judged for `identity` and its `workspace`.
+pub struct PersonalWorkRead<'a> {
+    pub scope: Option<WorkGroupsScope>,
+    pub answer: Option<&'a WorkGroupsAnswer>,
+    pub failed: bool,
+    pub work_groups_identity: &'a str,
+    pub identity: &'a str,
+    pub workspace: &'a str,
+}
+
+/// The view for `read.identity`: nothing without an attested person scope;
+/// nothing read for another identity; nothing when the last read failed;
+/// nothing until an answer was read; nothing wider than one consistent
+/// traversal for the workspace; else every group with every session, each
 /// with the chat `chats` gives it.
 pub fn personal_work_view(
-    scope: Option<WorkGroupsScope>,
-    answer: Option<&WorkGroupsAnswer>,
-    workspace: &str,
-    identity: &str,
-    work_groups_identity: &str,
+    read: &PersonalWorkRead<'_>,
     chats: impl FnOnce() -> PersonalWorkChats,
 ) -> PersonalWorkView {
-    if scope != Some(WorkGroupsScope::Person) {
+    if read.scope != Some(WorkGroupsScope::Person) {
         return PersonalWorkView::UnavailableScope;
     }
-    let Some(answer) = answer.filter(|_| work_groups_identity == identity) else {
+    if read.work_groups_identity != read.identity {
+        return PersonalWorkView::Reading;
+    }
+    if read.failed {
+        return PersonalWorkView::UnavailableRead;
+    }
+    let Some(answer) = read.answer else {
         return PersonalWorkView::Reading;
     };
-    let Some(topics) = WorkGroupTopic::from_answer(answer, workspace) else {
+    let Some(topics) = WorkGroupTopic::from_answer(answer, read.workspace) else {
         return PersonalWorkView::UnavailableRead;
     };
     let chats = chats();
