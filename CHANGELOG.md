@@ -14,6 +14,12 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **An idle Antigravity chat wakes up for relayed messages.** On macOS, Linux (x64) and Windows, a message relayed to an Antigravity 2.38 or later chat that finished its turn and sits open is now delivered to it and starts its next turn, as it was meant to, instead of waiting there until you type in that chat again.
+
+- **Antigravity CLI chats join Agent Relay.** On macOS, Linux (x64) and Windows, chats you run with Antigravity's command-line tool, `agy`, now join Agent Relay as Antigravity agents, take relayed messages through the same Agent Relay hooks as the Antigravity app, and are online while `agy` has them open.
+
+## v2026.12.2
+
 - **One chat joins Agent Relay once, even with several Agent Relay builds installed.** On macOS, Linux and Windows, when Agent Relay Desktop and a site profile build such as the Skip or Panel preview run on the same computer, only the first build to claim a chat puts it on the relay by itself, so your workspace sees one agent for the chat instead of one per build. The other builds leave it alone, and their Claude Code start-of-session note no longer says the chat joins through them too. A chat that two builds already put on the relay keeps one build's agent; the other build's automatic agent leaves after five minutes. Agents you added yourself stay, and so do agents with a webhook or integration subscriptions. A build that can't put a chat on the relay, for example because its sign-in was rejected, leaves it to another build at once, and if the build that holds a chat stops running, another build takes the chat over after five minutes. Builds signed in to different workspaces each put the chat on in their own workspace.
 
 - **Open Antigravity chats stay online between turns.** On macOS, Linux (x64) and Windows, an Antigravity chat on Agent Relay now stays online after a turn ends, instead of going offline shortly afterwards and coming back only at its next turn. It goes offline when Antigravity quits or the chat is deleted.

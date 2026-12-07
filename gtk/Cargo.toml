@@ -36,7 +36,9 @@ gtk = ["dep:gtk4", "dep:ksni"]
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main 99b010fd: #2360 (a build no longer lists a chat another build holds
+# hotfix/relay-node-2026.12.2-antigravity f07c281e: #2364 (Antigravity CLI,
+# agy, chats join the relay) and #2369 (an idle Antigravity desktop chat stays
+# wakeable for relayed messages), cherry-picked over relay main 99b010fd: #2360 (a build no longer lists a chat another build holds
 # among its blocked sessions), over df5a649a: #2361 (open Antigravity chats
 # stay live between turns), over 9478fdc7: #2358 and 32549596: #2354 (only
 # one build on a computer auto-activates each chat, through the shared
@@ -81,7 +83,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "99b010fd46ae341278a79ddb156d4a938c1005ab", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "f07c281e775cea4702ed801790e652a79014a551", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
