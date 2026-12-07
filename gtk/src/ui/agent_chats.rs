@@ -55,10 +55,12 @@ pub struct AgentChatsPanel {
     drawn_limit: Cell<usize>,
     /// How many chats the filter left when the list was last drawn.
     available: Cell<usize>,
-    /// The scrolling's length when more chats were drawn into a list that
-    /// already overflowed: until the layout lengthens it, its end is not
-    /// the list's end.
-    stale_length: Cell<Option<f64>>,
+    /// Set from drawing more chats into a list that already overflowed
+    /// until the frame that lays them out has been drawn: until then the
+    /// scrolling's end is not the list's end. The scrolling's length cannot
+    /// tell, since chats drawn fewer then as many again before a frame lay
+    /// out to the length they had.
+    layout_pending: RefCell<Option<(gtk::gdk::FrameClock, gtk::glib::SignalHandlerId)>>,
     /// What the list was last drawn from.
     drawn: RefCell<String>,
     /// The `SOURCE:ID` of each chat drawn, in order.
@@ -125,7 +127,7 @@ impl AgentChatsPanel {
             filter: Cell::new(Filter::All),
             drawn_limit: Cell::new(DRAWN_STEP),
             available: Cell::new(0),
-            stale_length: Cell::new(None),
+            layout_pending: RefCell::default(),
             drawn: RefCell::default(),
             keys: RefCell::default(),
         }
@@ -160,12 +162,7 @@ impl AgentChatsPanel {
     /// Whether the scrolling has been laid out since more chats were drawn,
     /// so that its end is the list's end.
     pub fn laid_out(&self) -> bool {
-        let adjustment = self.scroller.vadjustment();
-        if self.stale_length.get() == Some(adjustment.upper()) {
-            return false;
-        }
-        self.stale_length.set(None);
-        true
+        self.layout_pending.borrow().is_none()
     }
 
     /// A new query or filter draws from the first chats again.
@@ -301,9 +298,9 @@ impl App {
         clear(&panel.list);
         let adjustment = panel.scroller.vadjustment();
         let grew = shown.len() > panel.keys.borrow().len();
-        panel.stale_length.set(
-            (grew && adjustment.upper() > adjustment.page_size()).then(|| adjustment.upper()),
-        );
+        if grew && adjustment.upper() > adjustment.page_size() {
+            self.await_agent_chats_layout(panel);
+        }
         *panel.keys.borrow_mut() = shown.iter().map(|row| row.key()).collect();
         for (row, age) in shown.iter().zip(&ages) {
             let key = chat_key(row);
@@ -317,6 +314,32 @@ impl App {
             ));
             panel.list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
+    }
+
+    /// Holds off the end-of-list check until the frame that lays out the
+    /// chats just drawn, then checks again: the layout may leave the
+    /// scrolling's length as it was, so nothing else would.
+    fn await_agent_chats_layout(&self, panel: &AgentChatsPanel) {
+        if panel.layout_pending.borrow().is_some() {
+            return;
+        }
+        let Some(clock) = panel.scroller.frame_clock() else {
+            return;
+        };
+        let weak = self.downgrade();
+        let handler = clock.connect_after_paint(move |_| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let Some(shell) = app.shell() else {
+                return;
+            };
+            if let Some((clock, handler)) = shell.agent_chats.layout_pending.take() {
+                clock.disconnect(handler);
+            }
+            app.load_more_sessions_if_needed();
+        });
+        panel.layout_pending.replace(Some((clock, handler)));
     }
 
     fn chip(&self, value: Filter, label: &str, count: usize, selected: bool) -> gtk::Button {
