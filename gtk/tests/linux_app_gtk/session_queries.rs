@@ -134,27 +134,84 @@ fn an_earlier_query_response_cannot_replace_the_new_search(runtime: &tokio::runt
 fn three_query_pages(core: &FakeCore) {
     core.answer(
         "uploader.sessions.query",
-        Answer::with(|params| async move {
-            let (name, count, next) = match params["cursor"].as_str() {
-                None => ("newer", 200, json!("older")),
-                Some("older") => ("older", 200, json!("oldest")),
-                Some(_) => ("oldest", 3, Value::Null),
-            };
-            let rows: Vec<Value> = (0..count)
-                .map(|i| {
-                    upload_row(
-                        "codex",
-                        &format!("{name}-{i}"),
-                        &format!("Chat {name} {i}"),
-                        "/work/relay",
-                        false,
-                        "not_shared",
-                    )
-                })
-                .collect();
-            Ok(json!({"sessions":rows,"local_sessions":[],"revision":1,"unchanged":false,"verification_pending":false,"candidates_scanned":count,"next_cursor":next}))
-        }),
+        Answer::with(|params| async move { Ok(query_page(&params)) }),
     );
+}
+
+/// The page of [`three_query_pages`] that `params` asks for.
+fn query_page(params: &Value) -> Value {
+    let (name, count, next) = match params["cursor"].as_str() {
+        None => ("newer", 200, json!("older")),
+        Some("older") => ("older", 200, json!("oldest")),
+        Some(_) => ("oldest", 3, Value::Null),
+    };
+    let rows: Vec<Value> = (0..count)
+        .map(|i| {
+            upload_row(
+                "codex",
+                &format!("{name}-{i}"),
+                &format!("Chat {name} {i}"),
+                "/work/relay",
+                false,
+                "not_shared",
+            )
+        })
+        .collect();
+    json!({"sessions":rows,"local_sessions":[],"revision":1,"unchanged":false,"verification_pending":false,"candidates_scanned":count,"next_cursor":next})
+}
+
+/// The chats drawn shrink and grow back to as many before the list is laid
+/// out again, as when the first page is read again and the older page below
+/// it follows before the next frame: the list keeps its length, and reaching
+/// its end still draws the next chats.
+fn chats_drawn_again_to_the_same_length_still_draw_more_at_the_end(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let case = Case::with(runtime, three_query_pages);
+    case.set_state(workspace_snapshot());
+    case.app.go(Page::Sessions);
+    case.app.show_window();
+    case.app.window().present();
+    case.pump(|case| case.app.shell().is_some());
+    let shell = case.app.shell().unwrap();
+    let adjustment = shell.agent_chats.scroller.vadjustment();
+    case.pump(|case| {
+        shell.agent_chats.scroller.is_mapped()
+            && case.chats().len() == 200
+            && adjustment.upper() > adjustment.page_size() * 2.0
+            && case
+                .app
+                .with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
+    });
+    // The older page is read and 300 of its 400 chats are drawn.
+    adjustment.set_value(adjustment.upper() - adjustment.page_size());
+    case.pump(|case| {
+        case.chats().len() == 300
+            && shell.agent_chats.laid_out()
+            && case
+                .app
+                .with_state(|s| !s.refreshing_sessions && s.session_query.older_pages == 1)
+    });
+    case.settle();
+    let length = adjustment.upper();
+    // Fewer chats, then as many as before, with no frame in between.
+    let read = case.app.with_state(|s| s.sessions.clone());
+    case.app.update_state(|s| s.sessions.truncate(200));
+    case.app.render_sessions();
+    assert_eq!(case.chats().len(), 200);
+    case.app.update_state(|s| s.sessions = read);
+    case.app.render_sessions();
+    assert_eq!(case.chats().len(), 300);
+    case.settle();
+    assert_eq!(
+        adjustment.upper(),
+        length,
+        "The same chats are laid out as long"
+    );
+    case.pump(|case| {
+        adjustment.set_value(adjustment.upper() - adjustment.page_size());
+        case.chats().len() == 400
+    });
 }
 
 fn the_chat_list_reads_older_query_pages_and_unhides(runtime: &tokio::runtime::Runtime) {
@@ -2009,6 +2066,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "the_chat_list_reads_older_query_pages_and_unhides",
         the_chat_list_reads_older_query_pages_and_unhides,
+    ),
+    (
+        "chats_drawn_again_to_the_same_length_still_draw_more_at_the_end",
+        chats_drawn_again_to_the_same_length_still_draw_more_at_the_end,
     ),
     (
         "an_old_cursor_hide_turns_sharing_off_once_then_shows_and_sharing_can_be_turned_on",
