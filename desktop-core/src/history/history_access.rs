@@ -8,6 +8,12 @@ use std::{
 };
 
 pub const RESET_BUSY: &str = "History is busy with a session reset.";
+/// The refusal of a switch to `all` or `new` after a session reset: it
+/// refuses the same way until the reset's baseline is gone, so a caller
+/// that retries (the operator policy's enforcement) tells it from a
+/// transient failure by these words.
+pub const RESET_LIMITS_SHARING: &str =
+    "After resetting history, select individual new sessions to upload.";
 
 pub struct Access {
     _file: File,

@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **An organization's "Automatically upload new sessions" no longer uploads your existing sessions.** When your organization locks sharing to new sessions, Agent Relay now keeps every session already on your computer local, also when the setting reaches a computer after you signed in or replaces your own choice, and also for sessions the session list had not listed yet. Uploads wait until the organization's mode is in place.
+
 - **Full-access switches for spawned agents are in Settings › Messages too.** On macOS, Linux and Windows, each harness's *full access* switch for spawned agents (such as *Codex: full access*) now also appears in Settings › Messages › Spawned agents, right after *Approvals from the spawning agent*, while spawns are accepted. It is the same setting as the switch on that provider's page, which stays where it was, and an organization policy that locks one locks both.
 
 - **Your own messages to a chat stay yours.** On macOS, Linux and Windows, a message you send to one of your own chats while its usual way of receiving is unavailable now waits for that way of receiving, or is turned away if the chat can't take it, instead of reaching the chat as an ordinary agent's message. Messages from other agents, including bots you run, are delivered as before.

@@ -82,6 +82,11 @@ struct ProbeState {
     status_fails: bool,
     /// Held installs' completions, never sent.
     held: Vec<tokio::sync::oneshot::Sender<Result<(), UploaderError>>>,
+    /// `cloud install` keeps this saved mode, as setup does for an install
+    /// already made (`--keep-saved-sharing`), whatever mode it is asked for.
+    keep_saved_mode: Option<String>,
+    /// `sharing set` fails with these words while set.
+    sharing_fails: Option<String>,
 }
 
 impl FakeProbe {
@@ -128,6 +133,9 @@ impl ProbeRunner for FakeProbe {
             "disconnect" => {
                 state.installs.clear();
                 Ok(json!({"disconnected": true}))
+            }
+            "sharing" if state.sharing_fails.is_some() => {
+                Err(UploaderError::new(state.sharing_fails.clone().unwrap()))
             }
             "sharing" => {
                 let mode = &args[args.iter().position(|a| a == "--mode").unwrap() + 1];
@@ -176,7 +184,9 @@ impl ProbeRunner for FakeProbe {
         ]
         .into_iter()
         .find(|(flag, _)| args.iter().any(|arg| arg == flag))
-        .map_or("new", |(_, mode)| mode);
+        .map_or("new", |(_, mode)| mode)
+        .to_string();
+        let mode = state.keep_saved_mode.clone().unwrap_or(mode);
         let has = |flag: &str| args.iter().any(|arg| arg == flag);
         let unchosen = has("--sharing-is-app-default");
         let connected = |site: &str| {
@@ -4643,14 +4653,13 @@ async fn a_sign_in_under_an_enforced_mode_gives_the_persons_mode_back_when_lifte
     assert_eq!(installs.len(), 1);
     let (args, _) = &installs[0];
     assert!(args.contains(&"--include-existing".to_string()), "{args:?}");
-    // The policy was read: nothing is withheld.
-    assert!(
-        !args.contains(&"--withhold-uploads".to_string()),
-        "{args:?}"
-    );
+    // Setup holds uploads until the enforced mode is applied, which the
+    // sign-in does at once: the policy was read.
+    assert!(args.contains(&"--withhold-uploads".to_string()), "{args:?}");
     let cached = harness.cached_policy();
     assert_eq!(cached["user_settings"], json!({"sharing_mode": "new"}));
     assert_eq!(cached["withheld"], Value::Null);
+    assert_eq!(harness.probe.calls("resume").len(), 1);
     // The install already has the enforced mode: nothing to switch.
     assert!(harness.sharing_sets().is_empty());
 
@@ -4970,10 +4979,10 @@ async fn uploads_withheld_at_sign_in_resume_once_the_policy_is_read() {
     harness.stop().await;
 }
 
-/// A failed read with a policy cached from an earlier sign-in does not
-/// withhold uploads: the cached policy applies.
+/// A failed read with a policy cached from an earlier sign-in does not keep
+/// uploads withheld: the cached policy applies, and setup's hold lifts.
 #[tokio::test]
-async fn a_failed_read_with_a_cached_policy_does_not_withhold_uploads() {
+async fn a_failed_read_with_a_cached_policy_does_not_keep_uploads_withheld() {
     let harness = Harness::start_with(|_, setup| {
         let app_data = setup.home.join("app-data");
         std::fs::create_dir_all(&app_data).unwrap();
@@ -4993,12 +5002,136 @@ async fn a_failed_read_with_a_cached_policy_does_not_withhold_uploads() {
     let mut client = harness.client().await;
     sign_in_sharing(&harness, &mut client, "new").await;
     let (args, _) = &harness.probe.calls("cloud")[0];
-    assert!(
-        !args.contains(&"--withhold-uploads".to_string()),
-        "{args:?}"
-    );
+    // Held only until the cached policy's mode is applied, then resumed.
+    assert!(args.contains(&"--withhold-uploads".to_string()), "{args:?}");
     assert!(args.contains(&"--include-existing".to_string()), "{args:?}");
     assert_eq!(harness.cached_policy()["withheld"], Value::Null);
+    assert_eq!(harness.probe.calls("resume").len(), 1);
+    let status = client.ok("uploader.status", json!({})).await;
+    assert_eq!(status["uploads_withheld"], Value::Null);
+    harness.stop().await;
+}
+
+/// The order of the uploader commands the test ran, by name.
+fn command_order(harness: &Harness) -> Vec<String> {
+    let state = harness.probe.state.lock().unwrap();
+    state
+        .calls
+        .iter()
+        .filter_map(|(args, _)| args.first().cloned())
+        .filter(|name| name == "sharing" || name == "resume")
+        .collect()
+}
+
+/// Uploads withheld at sign-in, under a mode other than the one the
+/// policy turns out to enforce, resume only once the enforced mode is
+/// applied: resuming first would upload under the setup's mode (here every
+/// existing session) until the switch replaced it.
+#[tokio::test]
+async fn withheld_uploads_resume_only_after_the_enforced_mode_is_applied() {
+    let harness = with_operator_policy(None).await;
+    let mut client = harness.client().await;
+    sign_in_sharing(&harness, &mut client, "all").await;
+    let (args, _) = &harness.probe.calls("cloud")[0];
+    assert!(args.contains(&"--withhold-uploads".to_string()), "{args:?}");
+    assert!(args.contains(&"--include-existing".to_string()), "{args:?}");
+    assert!(harness.probe.calls("resume").is_empty());
+
+    harness.set_operator_policy(enforcing("new", 2));
+    client
+        .ok(
+            "account.connect_workspace",
+            json!({"workspace_id": WORKSPACE}),
+        )
+        .await;
+    assert_eq!(command_order(&harness), ["sharing", "resume"]);
+    assert_eq!(harness.sharing_sets(), ["new"]);
+    assert_eq!(harness.cached_policy()["withheld"], Value::Null);
+    harness.stop().await;
+}
+
+/// Uploads withheld at sign-in under `all` stay withheld while the
+/// enforced `new` fails to apply, since `all` shares more; once it applies
+/// on a later refresh, they resume after it.
+#[tokio::test]
+async fn withheld_uploads_stay_withheld_while_the_enforced_mode_fails_to_apply() {
+    let harness = with_operator_policy(None).await;
+    let mut client = harness.client().await;
+    sign_in_sharing(&harness, &mut client, "all").await;
+    assert_eq!(harness.cached_policy()["withheld"], true);
+
+    harness.probe.state.lock().unwrap().sharing_fails = Some("The helper failed.".into());
+    harness.set_operator_policy(enforcing("new", 2));
+    let workspace = json!({"workspace_id": WORKSPACE});
+    client
+        .ok("account.connect_workspace", workspace.clone())
+        .await;
+    assert_eq!(harness.sharing_sets(), ["new"]);
+    assert!(harness.probe.calls("resume").is_empty());
+    assert_eq!(harness.cached_policy()["withheld"], true);
+
+    harness.probe.state.lock().unwrap().sharing_fails = None;
+    client.ok("account.connect_workspace", workspace).await;
+    assert_eq!(command_order(&harness), ["sharing", "sharing", "resume"]);
+    assert_eq!(harness.cached_policy()["withheld"], Value::Null);
+    harness.stop().await;
+}
+
+/// An install on `selected`, which a session reset keeps from switching to
+/// the enforced `new` on every try, resumes its withheld uploads anyway:
+/// `selected` shares no more than `new`. The refusal shows once, not on
+/// every refresh.
+#[tokio::test]
+async fn a_narrower_mode_the_enforced_one_is_refused_over_resumes_and_warns_once() {
+    let refusal = agent_relay_desktop_core::history::history_access::RESET_LIMITS_SHARING;
+    let harness = with_operator_policy(None).await;
+    let activity = watch_activity(&harness);
+    let mut client = harness.client().await;
+    sign_in_sharing(&harness, &mut client, "selected").await;
+    assert_eq!(harness.cached_policy()["withheld"], true);
+
+    harness.probe.state.lock().unwrap().sharing_fails = Some(refusal.into());
+    harness.set_operator_policy(enforcing("new", 2));
+    let workspace = json!({"workspace_id": WORKSPACE});
+    client
+        .ok("account.connect_workspace", workspace.clone())
+        .await;
+    assert_eq!(command_order(&harness), ["sharing", "resume"]);
+    assert_eq!(harness.cached_policy()["withheld"], Value::Null);
+    client.ok("account.connect_workspace", workspace).await;
+    assert_eq!(harness.sharing_sets(), ["new", "new"]);
+    let warned = |activity: &Arc<Mutex<Vec<String>>>| {
+        activity
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.contains(refusal))
+            .count()
+    };
+    eventually("warned", || warned(&activity) > 0).await;
+    assert_eq!(warned(&activity), 1);
+    harness.stop().await;
+}
+
+/// A sign-in under an enforced mode holds uploads while setup keeps an
+/// install's saved mode, and resumes them only once the enforced mode
+/// replaced it.
+#[tokio::test]
+async fn a_sign_in_under_an_enforced_mode_holds_uploads_until_it_is_applied() {
+    let harness = with_operator_policy(Some(enforcing("new", 2))).await;
+    // Setup keeps the saved `all` of an install made before the lock.
+    harness.probe.state.lock().unwrap().keep_saved_mode = Some("all".into());
+    let mut client = harness.client().await;
+    sign_in_sharing(&harness, &mut client, "selected").await;
+    let (args, _) = &harness.probe.calls("cloud")[0];
+    assert!(
+        args.contains(&"--new-sessions-only".to_string()),
+        "{args:?}"
+    );
+    assert!(args.contains(&"--withhold-uploads".to_string()), "{args:?}");
+    eventually("resumed", || !harness.probe.calls("resume").is_empty()).await;
+    assert_eq!(command_order(&harness), ["sharing", "resume"]);
+    assert_eq!(harness.sharing_sets(), ["new"]);
     harness.stop().await;
 }
 

@@ -208,8 +208,10 @@ state across regeneration. JSON: `{"bridge_version":1,"included":["claude:292841
 ### 3.8 `agent-relay-probe sharing set <target> --mode all|new|selected --json`
 
 Changes the sharing mode for an existing install: regenerate as in 3.7 with the
-new baseline — `all` withdraws every exclusion; `new` excludes every session
-known now except those in `selected.json`; `selected` does the same and,
+new baseline — `all` withdraws every exclusion; `new` first catalogs every
+local session (a selected install's catalog, or a broad install's first sweep,
+may not have reached them all yet) and then excludes every session known now
+except those in `selected.json`; `selected` does the same and,
 additionally, the collector excludes every *newly discovered* session (after
 the capture sweep, before delivery, each cycle) unless it is listed in
 `selected.json`. Persist `sharing_mode` in `config.json` (keep the existing

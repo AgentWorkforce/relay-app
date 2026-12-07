@@ -4,6 +4,7 @@
 //! attached install.
 use super::*;
 use crate::contract::account::SharingMode;
+use crate::history::history_access::RESET_LIMITS_SHARING;
 use crate::history::operator_policy::{OperatorPolicy, ENVIRONMENT_KEY, SHARING_MODE};
 
 /// The account's operator policy, which the uploader's gates also use.
@@ -49,7 +50,10 @@ impl Account {
     /// which a workspace with nothing cached waits for, and answers the
     /// setup's arguments with the sharing mode the operator enforces. With
     /// the policy unknown, the setup withholds uploads until a read
-    /// succeeds.
+    /// succeeds. With a mode enforced it withholds them too, until the
+    /// enforced mode is applied: setup keeps an install's saved mode
+    /// (`--keep-saved-sharing`), which may be another, and its collector
+    /// would otherwise upload under that mode until the switch.
     pub(super) async fn operator_policy_install(
         &self,
         target: &Target,
@@ -66,7 +70,7 @@ impl Account {
             enforced.unwrap_or(request.sharing),
             request.acknowledge_uninspected_schedules,
         );
-        if policy.withholds(Some(workspace)) {
+        if policy.withholds(Some(workspace)) || enforced.is_some() {
             install.push("--withhold-uploads".into());
         }
         // No sign-in surface lets the person pick a mode, so the requested
@@ -211,6 +215,10 @@ impl Account {
     /// replaces the person's, which is kept and given back when the operator
     /// lifts it; uploads withheld at sign-in resume once the policy is read,
     /// and uploads the operator runs resume from the person's earlier pause.
+    /// The mode is applied first, and uploads resume only once the install
+    /// has it: resuming a withheld job set up under another mode (`all`,
+    /// say, under an enforced `new`) would upload under that mode until the
+    /// switch replaced it.
     pub(super) async fn enforce_operator_policy(&self) {
         self.apply_workspace_settings();
         let Some(install) = self.uploader.install() else {
@@ -223,10 +231,13 @@ impl Account {
             return;
         }
         let mut applied = Applied::default();
-        self.resume_withheld_uploads(&workspace, &mut applied).await;
-        self.resume_operator_uploads(&workspace, &mut applied).await;
-        self.apply_operator_sharing(&workspace, &install, &mut applied)
-            .await;
+        if self
+            .apply_operator_sharing(&workspace, &install, &mut applied)
+            .await
+        {
+            self.resume_withheld_uploads(&workspace, &mut applied).await;
+            self.resume_operator_uploads(&workspace, &mut applied).await;
+        }
         if let Some(core) = self.core() {
             if applied.changed {
                 core.hub.invalidated(Listing::Uploader);
@@ -268,13 +279,15 @@ impl Account {
     /// current one, or gives the remembered mode back once none is enforced.
     /// An install still on the app's default is set even to the mode it
     /// already has, so it counts as chosen and no suggestion returns once
-    /// the lock is lifted.
+    /// the lock is lifted. Answers whether uploads may resume: once the
+    /// enforced mode applied, or while it fails to apply, only if the
+    /// install's own mode shares no more than it.
     async fn apply_operator_sharing(
         &self,
         workspace: &str,
         install: &Install,
         applied: &mut Applied,
-    ) {
+    ) -> bool {
         let policy = &self.operator_policy;
         let current = install.sharing_mode;
         match policy.enforced_sharing(Some(workspace)) {
@@ -282,11 +295,47 @@ impl Account {
                 if let Some(current) = current.filter(|current| *current != mode) {
                     policy.remember(workspace, SHARING_MODE, json!(current));
                 }
-                applied.record(self.uploader.sharing_set_unchecked(mode).await);
+                let result = self.uploader.sharing_set_unchecked(mode).await;
+                let refused =
+                    matches!(&result, Err(error) if error.message == RESET_LIMITS_SHARING);
+                let resume = applied.record(result)
+                    || current.is_some_and(|current| shares_no_more(current, mode));
+                self.report_refusal(workspace, refused, resume, applied);
+                resume
             }
-            Some(_) => {}
-            None => self.give_back_sharing(workspace, current, applied).await,
+            Some(_) => true,
+            None => {
+                self.give_back_sharing(workspace, current, applied).await;
+                true
+            }
         }
+    }
+
+    /// A refusal the switch meets on every try (a session reset's, which
+    /// lasts until its baseline is gone) is reported once, not on every
+    /// tick, saying whether uploads stay withheld meanwhile (`resume`
+    /// false), which status also shows. Any other failure stays recorded
+    /// and is reported on each try.
+    fn report_refusal(&self, workspace: &str, refused: bool, resume: bool, applied: &mut Applied) {
+        let refusal = refused.then_some(RESET_LIMITS_SHARING);
+        applied.failure = if self
+            .operator_policy
+            .workspace_policies()
+            .sharing_refusal_is_new(workspace, refusal)
+        {
+            let uploads = if resume {
+                "Uploads continue under your own mode, which shares less."
+            } else {
+                "Uploads stay paused until it can."
+            };
+            Some(format!(
+                "Your organization's sharing mode could not apply: {RESET_LIMITS_SHARING} {uploads}"
+            ))
+        } else if refused {
+            None
+        } else {
+            applied.failure.take()
+        };
     }
 
     /// Gives back the person's remembered sharing mode, then forgets it.
@@ -307,4 +356,16 @@ impl Account {
             policy.forget(workspace, SHARING_MODE);
         }
     }
+}
+
+/// Whether an install on `current` shares no more than `enforced` does:
+/// selected shares only the sessions picked, new every session started
+/// since, all every session.
+fn shares_no_more(current: SharingMode, enforced: SharingMode) -> bool {
+    let breadth = |mode| match mode {
+        SharingMode::Selected => 0,
+        SharingMode::New => 1,
+        SharingMode::All => 2,
+    };
+    breadth(current) <= breadth(enforced)
 }
