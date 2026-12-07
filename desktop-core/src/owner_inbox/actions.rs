@@ -149,6 +149,16 @@ impl Inbox {
     }
 }
 
+/// The message of the conflict an expired item gets (the site's 409 code
+/// `expired`), which the apps show as it is and answer by listing again.
+pub const EXPIRED: &str = "Request expired";
+
+/// Whether the site's 409 says the item expired. The site's code does not
+/// reach the core, only its short message ("This question has expired").
+fn expired(message: Option<&str>) -> bool {
+    message.is_some_and(|message| message.to_ascii_lowercase().contains("expired"))
+}
+
 fn invalid(message: &str) -> RpcError {
     RpcError::new(ErrorKind::InvalidParams, message)
 }
@@ -171,6 +181,10 @@ fn refusal(error: &CloudError, kind: OwnerInboxKind) -> RpcError {
             status: 401 | 403, ..
         } => RpcError::new(ErrorKind::Unauthorized, "Sign in to Agent Relay again."),
         CloudError::Status { status: 404, .. } => gone(kind),
+        CloudError::Status {
+            status: 409,
+            message,
+        } if expired(message.as_deref()) => RpcError::new(ErrorKind::Conflict, EXPIRED),
         CloudError::Status { status: 409, .. } => RpcError::new(
             ErrorKind::Conflict,
             match kind {

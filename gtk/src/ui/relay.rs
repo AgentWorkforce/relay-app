@@ -230,6 +230,7 @@ impl App {
         self.refresh_local();
         self.refresh_agents();
         self.refresh_roster();
+        self.refresh_owner_inbox();
     }
 
     /// A reveal asks for discovery without changing the selected page.

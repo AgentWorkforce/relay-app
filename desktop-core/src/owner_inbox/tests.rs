@@ -337,6 +337,7 @@ impl CloudAccess for FakeSite {
 #[derive(Default)]
 struct FakeDelivery {
     sent: Mutex<Vec<(String, String)>>,
+    opens: Mutex<Vec<String>>,
     failing: std::sync::atomic::AtomicBool,
     unsupported: bool,
 }
@@ -344,6 +345,11 @@ struct FakeDelivery {
 impl FakeDelivery {
     fn sent(&self) -> Vec<(String, String)> {
         self.sent.lock().unwrap().clone()
+    }
+
+    /// The item each notification opens, in order.
+    fn opens(&self) -> Vec<String> {
+        self.opens.lock().unwrap().clone()
     }
 
     fn set_failing(&self, failing: bool) {
@@ -357,11 +363,17 @@ impl Delivery for FakeDelivery {
         !self.unsupported
     }
 
-    fn notify(&self, title: &str, body: &str) -> Result<(), alerts::NotRequested> {
+    fn notify(
+        &self,
+        title: &str,
+        body: &str,
+        request_id: &str,
+    ) -> Result<(), alerts::NotRequested> {
         if self.failing.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(alerts::NotRequested);
         }
         self.sent.lock().unwrap().push((title.into(), body.into()));
+        self.opens.lock().unwrap().push(request_id.into());
         Ok(())
     }
 }
@@ -761,7 +773,27 @@ async fn a3_blocking_and_urgent_notify_once_normal_only_counts_most_severe_first
             rig.delivery.sent(),
             vec![(TITLE.to_string(), BODY.to_string()); 3]
         );
+        // Each opens its own item, and only says which.
+        let mut opens = rig.delivery.opens();
+        opens.sort();
+        let mut alerted: Vec<String> = state
+            .items
+            .iter()
+            .filter(|item| item.alerted)
+            .map(|item| item.request_id.clone())
+            .collect();
+        alerted.sort();
+        assert_eq!(opens, alerted);
     }
+}
+
+#[test]
+fn a_notification_link_names_only_the_item() {
+    assert_eq!(
+        alerts::link("huq_blockold0001"),
+        "agent-relay-owner-inbox:huq_blockold0001"
+    );
+    assert!(alerts::link("apq_x0000001").starts_with(alerts::LINK));
 }
 
 #[tokio::test]
@@ -1037,6 +1069,42 @@ async fn a5_a_settled_item_leaves_the_notified_journal() {
         let journal = rig.journal_text();
         assert!(!journal.contains(Q1) && !journal.contains(Q2) && !journal.contains(P1));
     }
+}
+
+#[tokio::test]
+async fn an_expired_item_says_so_and_leaves_the_inbox() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "normal", "2026-12-01T00:00:00Z", "builder"),
+    );
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q2, "normal", "2026-12-01T00:00:01Z", "builder"),
+    );
+    rig.tick().await;
+    // The site's 409 `expired`: its short message is all that arrives.
+    rig.site.fail(CloudError::Status {
+        status: 409,
+        message: Some("This question has expired".into()),
+    });
+    let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::Conflict);
+    assert_eq!(error.message, actions::EXPIRED);
+    // Another 409 keeps its own message.
+    rig.site.fail(CloudError::Status {
+        status: 409,
+        message: Some("This question was already answered".into()),
+    });
+    let error = rig.inbox.answer(Q2, "yes").await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::Conflict);
+    assert_ne!(error.message, actions::EXPIRED);
+    let state = rig.state();
+    assert_eq!(state.count, 0);
+    assert!(state.items.is_empty());
 }
 
 #[tokio::test]

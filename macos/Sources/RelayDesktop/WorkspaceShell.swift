@@ -108,7 +108,7 @@ struct WorkspaceShell<Content: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(WorkspaceSidebarCopy.home)
-            if model.page == .home || model.page.isMachine {
+            if model.page == .home || model.page.isMachine || model.page == .ownerInbox {
                 Text(model.page.title).zoomFont(size: 15, weight: .semibold).lineLimit(1)
                 Spacer(minLength: 0)
             } else if model.page == .chat {
