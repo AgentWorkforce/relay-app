@@ -60,6 +60,7 @@ impl App {
         self.call::<method::MessagesMarkRead>(
             MarkReadParams {
                 message_id: newest.clone(),
+                expect: None,
             },
             move |_, result| {
                 // Not marked: the next read tries again.

@@ -29,8 +29,10 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main 99b010fd: #2360 (a build no longer lists a chat another build holds
-# among its blocked sessions), over df5a649a: #2361 (open Antigravity chats
+# main 0a38478 (relay main): #2357 (keep authenticated owner input on native
+# routes) and #2355 (person messaging calls can be pinned to one account), over
+# 99b010fd: #2360 (a build no longer lists a chat another build holds among its
+# blocked sessions), over df5a649a: #2361 (open Antigravity chats
 # stay live between turns), over 9478fdc7: #2358 and 32549596: #2354 (only
 # one build on a computer auto-activates each chat, through the shared
 # claims folder `auto_activation_claims_dir` names). Earlier, relay
@@ -73,8 +75,18 @@ service-callers-dev-attest = []
 # against Relaycast after a restart), over 4cfe098: #2258 (Codex installed
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
+# 0a38478 (#2357) routes owner input natively; the relay tests that prove it,
+# under crates/relay-node/src/relay/: peers still deliver while owner input
+# waits or is refused under the default trait impl:
+# delivery/session_text/source_tests.rs
+# (permanently_unsupported_spawn_refuses_owner_and_allows_a_later_peer,
+# default_checked_spawner_refuses_an_unguarded_native_writer) and
+# mobile_handoff/tests/rejection_routes.rs
+# (sdk_owners_wait_for_native_input_while_peers_keep_the_inbox,
+# unsupported_owner_does_not_hold_a_later_peer_in_the_delivery_loop,
+# mobile_owner_lookup_failure_waits_without_enqueuing_or_permanent_refusal).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "99b010fd46ae341278a79ddb156d4a938c1005ab", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "0a3847808cc8078ef3657b68968dd156aab9a4bb", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }

@@ -636,14 +636,14 @@ impl App {
                 state.pending = true;
                 return;
             }
-            state.loading = true;
-            state.pending = false;
+            (state.loading, state.pending) = (true, false);
         }
         let key = key.to_string();
         self.view_call::<method::MessagesHistory>(
             HistoryParams {
                 endpoint: key.clone(),
                 before: None,
+                expect: None,
             },
             move |app, result| {
                 if app

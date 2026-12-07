@@ -707,6 +707,7 @@ mod tests {
             retired_aliases: None,
             cleared: None,
             gate: None,
+            owner_input_generation: None,
         }
     }
 
@@ -948,6 +949,7 @@ mod tests {
             token: Secret::new("initial-fixture"),
             registered_at: iso8601_from_seconds(1.0),
             gate: None,
+            owner_input_generation: None,
         };
         chat.alias = Some(initial_alias.clone());
         core.store
@@ -984,6 +986,7 @@ mod tests {
             token: Secret::new("current-fixture"),
             registered_at: iso8601_from_seconds(2.0),
             gate: None,
+            owner_input_generation: None,
         };
         chat.alias = Some(current_alias.clone());
         chat.retired_aliases = Some(vec![RetiredAlias {
