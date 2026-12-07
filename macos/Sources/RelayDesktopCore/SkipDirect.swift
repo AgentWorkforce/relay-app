@@ -72,7 +72,12 @@ public struct SkipDirect: Equatable {
     @discardableResult
     public mutating func follow(_ owner: String) -> Bool {
         guard owner != self.owner else { return false }
+        // Tokens are never reused, even for an owner signed in again: a
+        // late answer to a send from before (A, then B, then A again) never
+        // settles a send made since.
+        let tokens = self.tokens
         self = SkipDirect(owner: owner)
+        self.tokens = tokens
         return true
     }
 

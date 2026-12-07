@@ -58,6 +58,21 @@ final class SkipDirectTests: XCTestCase {
         XCTAssertEqual(direct.outgoing, [])
     }
 
+    /// A, then B, then A again: an answer to A's send from before settles
+    /// nothing A sent since, whether it was taken or refused.
+    func testALateAnswerFromAnEarlierSessionSettlesNothingSentSince() {
+        var direct = SkipDirect(owner: "site|ada|ws")
+        let old = direct.begin("before the switch")!
+        direct.follow("site|bob|ws")
+        direct.follow("site|ada|ws")
+        let new = direct.begin("after the switch")!
+        XCTAssertNotEqual(old, new, "tokens are never reused")
+        XCTAssertNil(direct.answered(old, owner: "site|ada|ws", .rejected))
+        _ = direct.answered(old, owner: "site|ada|ws", .sent("9"))
+        XCTAssertEqual(direct.outgoing.map(\.token), [new])
+        XCTAssertEqual(direct.outgoing.first?.state, .sending, "the new send is still on its way")
+    }
+
     func testTextPutBackKeepsWhatWasTyped() {
         XCTAssertEqual(SkipDirect.restored("Lost", into: ""), "Lost")
         XCTAssertEqual(SkipDirect.restored("Lost", into: "  "), "Lost")
