@@ -25,6 +25,10 @@ struct WorkspaceNavigation: View {
                            selected: model.page == .sessions && current == nil, count: model.localSessionTotal) {
                     model.showLocalSessions(search: "")
                 }
+                SidebarRow(title: OwnerInboxCopy.title, symbol: "questionmark.bubble",
+                           selected: model.page == .ownerInbox, count: model.ownerInbox.count) {
+                    model.showOwnerInbox()
+                }
 
                 SidebarDisclosure(title: WorkspaceSidebarCopy.machines, open: !machinesCollapsed) {
                     machinesCollapsed.toggle()
@@ -77,6 +81,14 @@ struct WorkspaceNavigation: View {
             while !Task.isCancelled {
                 await model.relay.refresh(.roster)
                 try? await Task.sleep(for: .seconds(60))
+            }
+        }
+        // Needs your input's count: the core answers from what it last
+        // listed, so it is read every few seconds, as on Linux.
+        .task(id: model.readIdentity) {
+            while !Task.isCancelled {
+                await model.ownerInbox.refresh()
+                try? await Task.sleep(for: .seconds(5))
             }
         }
     }

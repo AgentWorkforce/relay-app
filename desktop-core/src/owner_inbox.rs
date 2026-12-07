@@ -77,7 +77,8 @@ pub mod client;
 pub mod journal;
 mod methods;
 
-pub use alerts::{Delivery, Local, NotRequested, BODY, TITLE};
+pub use actions::EXPIRED;
+pub use alerts::{link, Delivery, Local, NotRequested, BODY, LINK, TITLE};
 pub(crate) use methods::call;
 
 /// What the last listing found.
