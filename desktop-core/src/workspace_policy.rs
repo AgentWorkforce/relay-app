@@ -479,6 +479,9 @@ pub struct WorkspacePolicies {
     /// policy it was handing over, so it is reported once rather than on
     /// every tick.
     settings_failure: Mutex<Option<(Option<SettingsPolicy>, String)>>,
+    /// The workspace and words of the enforced sharing mode's refusal last
+    /// reported, so one met alike on every try shows once.
+    sharing_refusal: Mutex<Option<(String, String)>>,
     /// The workspace and policy revision whose settings the core holds, told
     /// to Cloud on that workspace's `access/me`; `None` until one applies.
     applied_revision: Mutex<Option<(String, i64)>>,
@@ -508,6 +511,7 @@ impl WorkspacePolicies {
             saved: Mutex::new(saved),
             applied_settings: Mutex::new(None),
             settings_failure: Mutex::new(None),
+            sharing_refusal: Mutex::new(None),
             applied_revision: Mutex::new(None),
             report_due: AtomicBool::new(false),
             enrollment_seed: Mutex::new(None),

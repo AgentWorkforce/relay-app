@@ -653,22 +653,7 @@ fn change_with_cloud(
 ) -> Result<()> {
     // Independent row requests queue here instead of rejecting another row as busy.
     let _control = wait_for_control_lock(directory)?;
-    ensure!(
-        !matches!(requested, Some(SharingMode::All | SharingMode::New))
-            || super::session_reset::baseline()?.is_empty(),
-        user_error("After resetting history, select individual new sessions to upload.")
-    );
-    if include && requested.is_none() {
-        let forgotten = super::session_reset::baseline()?;
-        for key in keys {
-            ensure!(
-                !forgotten.contains(&parse_key(key)?),
-                user_error(
-                    "This session was removed by a reset. Start a new session to share again."
-                )
-            );
-        }
-    }
+    new_baseline::refuse_after_reset(requested, keys, include)?;
     let identities_requested: Vec<_> = keys
         .iter()
         .map(|key| parse_key(key))
@@ -705,6 +690,7 @@ fn change_with_cloud(
         crate::history::destination::require_session_deletion(&config.history_url, &config.delivery_account)
             .map_err(deletion_check_error)?;
     }
+    new_baseline::catalog_ahead(directory, requested);
     let changed = (|| -> Result<()> {
         if was_running {
             collector::stop_for_change(directory)?;

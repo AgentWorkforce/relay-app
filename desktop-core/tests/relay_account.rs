@@ -85,6 +85,8 @@ struct ProbeState {
     /// `cloud install` keeps this saved mode, as setup does for an install
     /// already made (`--keep-saved-sharing`), whatever mode it is asked for.
     keep_saved_mode: Option<String>,
+    /// `sharing set` fails with these words while set.
+    sharing_fails: Option<String>,
 }
 
 impl FakeProbe {
@@ -131,6 +133,9 @@ impl ProbeRunner for FakeProbe {
             "disconnect" => {
                 state.installs.clear();
                 Ok(json!({"disconnected": true}))
+            }
+            "sharing" if state.sharing_fails.is_some() => {
+                Err(UploaderError::new(state.sharing_fails.clone().unwrap()))
             }
             "sharing" => {
                 let mode = &args[args.iter().position(|a| a == "--mode").unwrap() + 1];
@@ -5042,6 +5047,69 @@ async fn withheld_uploads_resume_only_after_the_enforced_mode_is_applied() {
     assert_eq!(command_order(&harness), ["sharing", "resume"]);
     assert_eq!(harness.sharing_sets(), ["new"]);
     assert_eq!(harness.cached_policy()["withheld"], Value::Null);
+    harness.stop().await;
+}
+
+/// Uploads withheld at sign-in under `all` stay withheld while the
+/// enforced `new` fails to apply, since `all` shares more; once it applies
+/// on a later refresh, they resume after it.
+#[tokio::test]
+async fn withheld_uploads_stay_withheld_while_the_enforced_mode_fails_to_apply() {
+    let harness = with_operator_policy(None).await;
+    let mut client = harness.client().await;
+    sign_in_sharing(&harness, &mut client, "all").await;
+    assert_eq!(harness.cached_policy()["withheld"], true);
+
+    harness.probe.state.lock().unwrap().sharing_fails = Some("The helper failed.".into());
+    harness.set_operator_policy(enforcing("new", 2));
+    let workspace = json!({"workspace_id": WORKSPACE});
+    client
+        .ok("account.connect_workspace", workspace.clone())
+        .await;
+    assert_eq!(harness.sharing_sets(), ["new"]);
+    assert!(harness.probe.calls("resume").is_empty());
+    assert_eq!(harness.cached_policy()["withheld"], true);
+
+    harness.probe.state.lock().unwrap().sharing_fails = None;
+    client.ok("account.connect_workspace", workspace).await;
+    assert_eq!(command_order(&harness), ["sharing", "sharing", "resume"]);
+    assert_eq!(harness.cached_policy()["withheld"], Value::Null);
+    harness.stop().await;
+}
+
+/// An install on `selected`, which a session reset keeps from switching to
+/// the enforced `new` on every try, resumes its withheld uploads anyway:
+/// `selected` shares no more than `new`. The refusal shows once, not on
+/// every refresh.
+#[tokio::test]
+async fn a_narrower_mode_the_enforced_one_is_refused_over_resumes_and_warns_once() {
+    let refusal = agent_relay_desktop_core::history::history_access::RESET_LIMITS_SHARING;
+    let harness = with_operator_policy(None).await;
+    let activity = watch_activity(&harness);
+    let mut client = harness.client().await;
+    sign_in_sharing(&harness, &mut client, "selected").await;
+    assert_eq!(harness.cached_policy()["withheld"], true);
+
+    harness.probe.state.lock().unwrap().sharing_fails = Some(refusal.into());
+    harness.set_operator_policy(enforcing("new", 2));
+    let workspace = json!({"workspace_id": WORKSPACE});
+    client
+        .ok("account.connect_workspace", workspace.clone())
+        .await;
+    assert_eq!(command_order(&harness), ["sharing", "resume"]);
+    assert_eq!(harness.cached_policy()["withheld"], Value::Null);
+    client.ok("account.connect_workspace", workspace).await;
+    assert_eq!(harness.sharing_sets(), ["new", "new"]);
+    let warned = |activity: &Arc<Mutex<Vec<String>>>| {
+        activity
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.contains(refusal))
+            .count()
+    };
+    eventually("warned", || warned(&activity) > 0).await;
+    assert_eq!(warned(&activity), 1);
     harness.stop().await;
 }
 

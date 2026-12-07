@@ -22,6 +22,21 @@ impl WorkspacePolicies {
         new
     }
 
+    /// Records `refusal`, the words `workspace_id`'s enforced sharing mode is
+    /// refused with on every try; answers whether it differs from the one
+    /// last recorded (worth showing). `None` clears it, once the mode applies
+    /// or a try fails another way.
+    pub fn sharing_refusal_is_new(&self, workspace_id: &str, refusal: Option<&str>) -> bool {
+        let mut last = self
+            .sharing_refusal
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let refusal = refusal.map(|words| (workspace_id.to_string(), words.to_string()));
+        let new = refusal.is_some() && *last != refusal;
+        *last = refusal;
+        new
+    }
+
     /// Whether `wanted` differs from the settings policy last handed to the
     /// core in this run.
     pub fn settings_changed(&self, wanted: &Option<SettingsPolicy>) -> bool {
