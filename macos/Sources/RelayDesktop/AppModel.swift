@@ -1827,7 +1827,7 @@ final class AppModel {
             showLocalSessions()
         case .openSession:
             guard let id = action.sessionId,
-                  let row = sessionResults.sourceRows.first(where: {
+                  let row = localSessionRows.first(where: {
                       $0.id == id || $0.sessionID == id || "\($0.source):\($0.sessionID)" == id
                   }) else { return false }
             page = .sessions
@@ -1928,16 +1928,18 @@ final class AppModel {
             scope: workGroupsScope, answer: workGroupsAnswer, readFailed: workGroupsFailed, workspace: workspaceID ?? "",
             identity: readIdentity, workGroupsIdentity: workGroupsIdentity,
             chats: PersonalWorkChats(
-                local: personalWorkRows.map {
+                local: localSessionRows.map {
                     PersonalWorkLocalSession(source: $0.source, sessionId: $0.sessionID, row: $0.id)
                 },
                 roster: relay.roster))
     }
 
-    /// Every session row on this computer, whether or not the Sessions list
-    /// is on screen (its projection is fed only while it is).
-    private var personalWorkRows: [LocalSessionRow] {
-        LocalSessionRow.merge(uploads: sessions, sessions: relay.sessions)
+    /// This computer's session rows, the ones the Sessions list searches,
+    /// whether or not the list is on screen: its projection
+    /// (`sessionResults`) is fed only while it is, so Home, Skip and Your
+    /// work read the rows themselves.
+    var localSessionRows: [LocalSessionRow] {
+        sessionSearchSource.rows(model: self, relay: relay).values
     }
 
     /// Reads the work groups for Your work, only when they are attested as
@@ -1950,7 +1952,7 @@ final class AppModel {
     /// Opens Your work's session on this computer, by its row: false when
     /// the row is no longer listed.
     func openPersonalWorkSession(row: String) -> Bool {
-        guard let found = personalWorkRows.first(where: { $0.id == row }) else { return false }
+        guard let found = localSessionRows.first(where: { $0.id == row }) else { return false }
         page = .sessions
         selectedLocalSession = found
         return true

@@ -2934,6 +2934,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(cache.snapshot(model: model, relay: model.relay).metadata["codex:history-0"]?.uploadState, .local)
     }
 
+    /// Skip opens a session from Home, where the Sessions list is not on
+    /// screen and its projection is empty: by row id, session id or
+    /// `source:sessionId`, and not one that is not on this computer.
+    func testSkipOpensASessionFromHomeWithoutTheSessionsList() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.localSessionRows.contains { $0.sessionID == "a" } }
+        XCTAssertTrue(ready)
+        XCTAssertEqual(model.page, .home)
+        XCTAssertTrue(model.sessionResults.sourceRows.isEmpty)
+        for id in ["codex:a", "a"] {
+            model.page = .home
+            model.selectedLocalSession = nil
+            XCTAssertTrue(model.performSkipAction(SkipAppAction(kind: .openSession, sessionId: id)), id)
+            XCTAssertEqual(model.page, .sessions, id)
+            XCTAssertEqual(model.selectedLocalSession?.sessionID, "a", id)
+        }
+        XCTAssertFalse(model.performSkipAction(SkipAppAction(kind: .openSession, sessionId: "codex:elsewhere")))
+    }
+
     /// Home's Your work (T630). Nothing attests the work groups as the
     /// person's, so it says so; attested, every session is listed and only
     /// the one on this computer opens; another person drops it at once.
@@ -2959,7 +2981,7 @@ final class AppModelTests: XCTestCase {
         defer { model.shutdown() }
         model.windowVisibilityChanged(true)
         let ready = await eventually {
-            model.workspaceID == workspace && model.chatSessionRows.contains { $0.sessionID == "a" }
+            model.workspaceID == workspace && model.localSessionRows.contains { $0.sessionID == "a" }
         }
         XCTAssertTrue(ready)
 
@@ -2977,7 +2999,7 @@ final class AppModelTests: XCTestCase {
         // Home shows no Sessions list, so its projection is never fed:
         // Your work reads the session rows themselves.
         XCTAssertTrue(model.sessionResults.sourceRows.isEmpty)
-        let row = try XCTUnwrap(model.chatSessionRows.first { $0.sessionID == "a" }).id
+        let row = try XCTUnwrap(model.localSessionRows.first { $0.sessionID == "a" }).id
         XCTAssertEqual(topics[0].sessions.map(\.chat), [.local(row: row), .none(.ownerNotAttested)])
         XCTAssertTrue(model.openPersonalWorkSession(row: row))
         XCTAssertEqual(model.page, .sessions)
