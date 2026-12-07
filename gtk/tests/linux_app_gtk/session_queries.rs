@@ -244,20 +244,36 @@ fn a_chat_list_replaced_before_its_frame_leaves_no_paint_handler(
         glib::gobject_ffi::g_signal_lookup(c"after-paint".as_ptr(), clock.type_().into_glib())
     };
     assert_ne!(after_paint, 0);
-    // How many handlers the clock has on its after-paint signal: blocking
-    // and unblocking them by signal reports the count.
+    // How many handlers the clock has on its after-paint signal: each one
+    // found unblocked is blocked until none is left, then all are unblocked.
+    // Blocking by signal alone counts nothing before GLib 2.78, which
+    // matches handlers by signal only with a closure, function or data.
     let handlers = || unsafe {
         use glib::translate::ToGlibPtr;
         let instance = clock.as_object_ref().to_glib_none().0;
-        let match_id = glib::gobject_ffi::G_SIGNAL_MATCH_ID;
-        let id = after_paint;
-        let count = glib::gobject_ffi::g_signal_handlers_block_matched(
-            instance, match_id, id, 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(),
-        );
-        glib::gobject_ffi::g_signal_handlers_unblock_matched(
-            instance, match_id, id, 0, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(),
-        );
-        count
+        let unblocked =
+            glib::gobject_ffi::G_SIGNAL_MATCH_ID | glib::gobject_ffi::G_SIGNAL_MATCH_UNBLOCKED;
+        let mut found = Vec::new();
+        loop {
+            let handler = glib::gobject_ffi::g_signal_handler_find(
+                instance,
+                unblocked,
+                after_paint,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            if handler == 0 {
+                break;
+            }
+            glib::gobject_ffi::g_signal_handler_block(instance, handler);
+            found.push(handler);
+        }
+        for handler in &found {
+            glib::gobject_ffi::g_signal_handler_unblock(instance, *handler);
+        }
+        found.len()
     };
     let idle = handlers();
     assert!(shell.agent_chats.laid_out(), "Nothing waits for a frame yet");
