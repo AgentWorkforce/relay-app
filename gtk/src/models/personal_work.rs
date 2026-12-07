@@ -1,37 +1,39 @@
-//! The Desktop personal work view (T630): the work the signed-in person's
-//! work groups show, read-only, with a chat only where one is verifiably
+//! Home's **Your work** (T630): the signed-in person's work groups,
+//! read-only, every session listed and a chat only where one is verifiably
 //! theirs. The Mac's `macos/Sources/RelayDesktopCore/PersonalWork.swift` is
 //! the reference; both run `shared/personal-work/cases.json`, in the same
 //! words.
 //!
 //! Work groups are `session-intel-work-groups/1` as pinned (`work_groups`).
-//! That contract binds no group or member to a person, so the view is shown
-//! only when the serving side attests person scope; otherwise the work stays
-//! in Topics, the workspace view. A member's chat comes only from a separate
-//! binding: a session on this computer, or one relay roster agent with the
-//! member's provider and session id that is the signed-in person's
-//! (`is_self` with an owner hash), read for the same person and workspace.
-//! Anything less keeps the session, without a chat; work is never dropped
-//! or attributed to anyone else.
+//! That contract binds no group or member to a person, so the view shows
+//! work only when the serving side attests person scope; until then it says
+//! so, and the work stays in Topics, the workspace view. A session opens
+//! only when it is on this computer ([`PersonalWorkChats`]); every other
+//! session stays listed without a chat. Work is never dropped or attributed
+//! to anyone else.
 
-use super::{WorkGroupNode, WorkGroupTopic};
+use super::{WorkGroupNode, WorkGroupSessionRef, WorkGroupTopic};
 use agent_relay_desktop_core::contract::work_groups::WorkGroupsAnswer;
 use agent_relay_node::relay::people::RosterAgent;
+use std::collections::HashMap;
 
 pub const PERSONAL_WORK_TITLE: &str = "Your work";
+/// Attested, not read yet.
+pub const PERSONAL_WORK_READING: &str = "Reading your work…";
+/// Attested and read, with no work groups.
+pub const PERSONAL_WORK_EMPTY: &str = "No work of yours yet.";
 /// The view without an attested person scope.
 pub const PERSONAL_WORK_UNAVAILABLE_SCOPE: &str =
     "Agent Relay can't confirm which work is yours yet. Topics in Sessions shows your workspace's work.";
 /// The view when the work groups could not be read.
 pub const PERSONAL_WORK_UNAVAILABLE_READ: &str = "Your work can't be read right now.";
-/// A member bound to no chat this person can open.
-pub const PERSONAL_WORK_NOT_ON_THIS_COMPUTER: &str = "That chat isn't on this computer.";
-/// A member whose chat could not be verified as this person's.
-pub const PERSONAL_WORK_UNCONFIRMED: &str =
-    "Can't confirm this chat is yours, so it isn't opened here.";
+/// A session that is not on this computer, or not attested as the person's.
+pub const PERSONAL_WORK_OWNER_NOT_ATTESTED: &str =
+    "Agent Relay can't confirm this chat is yours, so it isn't opened here.";
 
 /// Who the serving side attests a work-groups answer is scoped to. The core
-/// reports none today, so the view is unavailable until it does.
+/// attests none today (`work_groups.read` carries no scope), so the view is
+/// unavailable until it does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkGroupsScope {
     Person,
@@ -43,17 +45,15 @@ pub enum WorkGroupsScope {
 pub struct PersonalWorkLocalSession {
     pub source: String,
     pub session_id: String,
-    /// The local session row's id.
+    /// The local session row's key.
     pub row: String,
 }
 
 /// Why a session in the view has no chat.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PersonalWorkNoChat {
-    /// Nothing binds it to a chat here.
-    NotOnThisComputer,
-    /// A chat matched but is not verifiably this person's, or not uniquely.
-    Unconfirmed,
+    /// Not on this computer, and nothing attests the chat is the person's.
+    OwnerNotAttested,
 }
 
 /// What opening a session in the view does.
@@ -61,10 +61,39 @@ pub enum PersonalWorkNoChat {
 pub enum PersonalWorkChat {
     /// Opens the local session row in the reader.
     Local { row: String },
-    /// Opens a relay conversation with this agent over the existing transport.
-    Relay { address: String },
-    /// Shows the session without a chat.
+    /// Lists the session without a chat.
     None(PersonalWorkNoChat),
+}
+
+/// Which sessions open as the person's chats. Only sessions on this
+/// computer do, matched by harness and id. The roster is taken but binds
+/// nothing: a roster agent's `is_self` and `owner_hash` come from metadata
+/// its registering client publishes, so they attest no ownership. An
+/// attested binding belongs here, and has to change the shared cases'
+/// `roster-self-is-not-attested` on purpose.
+pub struct PersonalWorkChats {
+    local: HashMap<WorkGroupSessionRef, String>,
+}
+
+impl PersonalWorkChats {
+    pub fn new(local: &[PersonalWorkLocalSession], _roster: &[RosterAgent]) -> Self {
+        let mut rows = HashMap::new();
+        for session in local {
+            let key = WorkGroupSessionRef {
+                source: session.source.clone(),
+                session_id: session.session_id.clone(),
+            };
+            rows.entry(key).or_insert_with(|| session.row.clone());
+        }
+        Self { local: rows }
+    }
+
+    pub fn chat(&self, session: &WorkGroupSessionRef) -> PersonalWorkChat {
+        match self.local.get(session) {
+            Some(row) => PersonalWorkChat::Local { row: row.clone() },
+            None => PersonalWorkChat::None(PersonalWorkNoChat::OwnerNotAttested),
+        }
+    }
 }
 
 /// One session under a topic, in outline order.
@@ -75,7 +104,7 @@ pub struct PersonalWorkSession {
     pub chat: PersonalWorkChat,
 }
 
-/// One work group with every member it lists.
+/// One work group with every session it lists.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PersonalWorkTopic {
     pub topic: WorkGroupTopic,
@@ -85,35 +114,55 @@ pub struct PersonalWorkTopic {
 /// What the view shows.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PersonalWorkView {
-    /// Nothing read for this person and workspace yet.
+    /// Attested, but nothing read for this person and workspace yet.
     Reading,
-    /// Read, but not attested as this person's work.
+    /// Not attested as this person's work: nothing is shown.
     UnavailableScope,
     /// Unavailable, refused or inconsistent: nothing wider is shown.
     UnavailableRead,
     Ok(Vec<PersonalWorkTopic>),
 }
 
-/// What the view is given: the work groups read for `work_groups_identity`
-/// with the attested `scope`, this computer's sessions, and the roster read
-/// for `roster_identity`, all judged for `identity`
-/// (`site|account|workspace`).
-pub struct PersonalWorkInputs<'a> {
-    pub answer: Option<&'a WorkGroupsAnswer>,
-    pub scope: Option<WorkGroupsScope>,
-    pub workspace: &'a str,
-    pub identity: &'a str,
-    pub work_groups_identity: &'a str,
-    pub local: &'a [PersonalWorkLocalSession],
-    pub roster: &'a [RosterAgent],
-    pub roster_identity: &'a str,
-}
-
-/// The view for the inputs' identity.
-pub fn personal_work_view(_inputs: &PersonalWorkInputs<'_>) -> PersonalWorkView {
-    // Checkpoint 1: the interface only; the cases in
-    // shared/personal-work/cases.json define the behaviour.
-    PersonalWorkView::Reading
+/// The view for `identity` (`site|account|workspace`): nothing without an
+/// attested person `scope`; nothing until `answer` was read for this
+/// identity (`work_groups_identity`); nothing wider than one consistent
+/// traversal for `workspace`; else every group with every session, each
+/// with the chat `chats` gives it.
+pub fn personal_work_view(
+    scope: Option<WorkGroupsScope>,
+    answer: Option<&WorkGroupsAnswer>,
+    workspace: &str,
+    identity: &str,
+    work_groups_identity: &str,
+    chats: impl FnOnce() -> PersonalWorkChats,
+) -> PersonalWorkView {
+    if scope != Some(WorkGroupsScope::Person) {
+        return PersonalWorkView::UnavailableScope;
+    }
+    let Some(answer) = answer.filter(|_| work_groups_identity == identity) else {
+        return PersonalWorkView::Reading;
+    };
+    let Some(topics) = WorkGroupTopic::from_answer(answer, workspace) else {
+        return PersonalWorkView::UnavailableRead;
+    };
+    let chats = chats();
+    PersonalWorkView::Ok(
+        topics
+            .into_iter()
+            .map(|topic| {
+                let sessions = topic
+                    .outline()
+                    .into_iter()
+                    .map(|(depth, node)| PersonalWorkSession {
+                        depth,
+                        node: node.clone(),
+                        chat: chats.chat(&node.session),
+                    })
+                    .collect();
+                PersonalWorkTopic { topic, sessions }
+            })
+            .collect(),
+    )
 }
 
 #[cfg(test)]

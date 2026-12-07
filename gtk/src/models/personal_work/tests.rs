@@ -32,37 +32,38 @@ fn chat(value: &Value) -> PersonalWorkChat {
         "local" => PersonalWorkChat::Local {
             row: text(&value["row"]),
         },
-        "relay" => PersonalWorkChat::Relay {
-            address: text(&value["address"]),
-        },
         "none" => PersonalWorkChat::None(match value["reason"].as_str().unwrap() {
-            "not_on_this_computer" => PersonalWorkNoChat::NotOnThisComputer,
-            "unconfirmed" => PersonalWorkNoChat::Unconfirmed,
+            "owner_not_attested" => PersonalWorkNoChat::OwnerNotAttested,
             other => panic!("no reason {other}"),
         }),
         other => panic!("no chat {other}"),
     }
 }
 
-/// The view one case gives, with its scope overridden by `scope`.
-fn run(case: &Value, scope: Option<Option<WorkGroupsScope>>) -> PersonalWorkView {
-    let outcome: WorkGroupsOutcome =
-        serde_json::from_value(case["answer"]["outcome"].clone()).unwrap();
-    let pages = case["answer"]["pages"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|n| page(n.as_str().unwrap()))
-        .collect();
-    let answer = WorkGroupsAnswer {
-        outcome,
-        pages,
-        reason: None,
-    };
-    let attested = scope.unwrap_or(match case["answer"]["scope"].as_str() {
+fn scope(value: &Value) -> Option<WorkGroupsScope> {
+    match value.as_str() {
         Some("person") => Some(WorkGroupsScope::Person),
         Some("workspace") => Some(WorkGroupsScope::Workspace),
         _ => None,
+    }
+}
+
+/// The view one case gives, with its scope replaced by `scope` when given.
+fn run(case: &Value, replaced: Option<Option<WorkGroupsScope>>) -> PersonalWorkView {
+    let answer = (!case["answer"].is_null()).then(|| {
+        let outcome: WorkGroupsOutcome =
+            serde_json::from_value(case["answer"]["outcome"].clone()).unwrap();
+        let pages = case["answer"]["pages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|name| page(name.as_str().unwrap()))
+            .collect();
+        WorkGroupsAnswer {
+            outcome,
+            pages,
+            reason: None,
+        }
     });
     let local: Vec<_> = case["local"]
         .as_array()
@@ -75,22 +76,20 @@ fn run(case: &Value, scope: Option<Option<WorkGroupsScope>>) -> PersonalWorkView
         })
         .collect();
     let roster: Vec<RosterAgent> = serde_json::from_value(case["roster"].clone()).unwrap();
-    personal_work_view(&PersonalWorkInputs {
-        answer: Some(&answer),
-        scope: attested,
-        workspace: "example-workspace",
-        identity: case["identity"].as_str().unwrap(),
-        work_groups_identity: case["workGroupsIdentity"].as_str().unwrap(),
-        local: &local,
-        roster: &roster,
-        roster_identity: case["rosterIdentity"].as_str().unwrap(),
-    })
+    personal_work_view(
+        replaced.unwrap_or_else(|| scope(&case["scope"])),
+        answer.as_ref(),
+        "example-workspace",
+        case["identity"].as_str().unwrap(),
+        case["workGroupsIdentity"].as_str().unwrap(),
+        || PersonalWorkChats::new(&local, &roster),
+    )
 }
 
 #[test]
 fn every_shared_case() {
     let cases = cases();
-    assert!(cases.len() >= 20);
+    assert!(cases.len() >= 18);
     for case in &cases {
         let name = case["name"].as_str().unwrap();
         let why = case["why"].as_str().unwrap();
@@ -148,15 +147,19 @@ fn no_member_is_dropped_whatever_the_chat() {
     }
 }
 
-/// Without an attested person scope the view shows nothing, whatever else
-/// could be bound.
+/// Without an attested person scope the view shows nothing, whatever could
+/// be opened.
 #[test]
-fn no_scope_shows_nothing_even_with_verified_chats() {
+fn no_scope_shows_nothing_even_with_a_local_session() {
     let case = cases()
         .into_iter()
-        .find(|c| c["name"] == "local-and-verified-relay")
+        .find(|c| c["name"] == "local-session")
         .unwrap();
     assert_eq!(run(&case, Some(None)), PersonalWorkView::UnavailableScope);
+    assert_eq!(
+        run(&case, Some(Some(WorkGroupsScope::Workspace))),
+        PersonalWorkView::UnavailableScope
+    );
 }
 
 /// The words match the Mac's, character for character.
@@ -165,10 +168,11 @@ fn copy_matches_the_mac() {
     let mac = include_str!("../../../../macos/Sources/RelayDesktopCore/PersonalWork.swift");
     for text in [
         PERSONAL_WORK_TITLE,
+        PERSONAL_WORK_READING,
+        PERSONAL_WORK_EMPTY,
         PERSONAL_WORK_UNAVAILABLE_SCOPE,
         PERSONAL_WORK_UNAVAILABLE_READ,
-        PERSONAL_WORK_NOT_ON_THIS_COMPUTER,
-        PERSONAL_WORK_UNCONFIRMED,
+        PERSONAL_WORK_OWNER_NOT_ATTESTED,
     ] {
         assert!(
             mac.contains(&format!("\"{text}\"")),

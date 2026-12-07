@@ -17,7 +17,6 @@ final class PersonalWorkTests: XCTestCase {
         struct Answer: Decodable {
             let outcome: WorkGroupsOutcome
             let pages: [String]
-            let scope: String?
         }
 
         struct Local: Decodable {
@@ -45,7 +44,6 @@ final class PersonalWorkTests: XCTestCase {
         struct Chat: Decodable {
             let kind: String
             let row: String?
-            let address: String?
             let reason: String?
         }
 
@@ -53,9 +51,9 @@ final class PersonalWorkTests: XCTestCase {
         let why: String
         let identity: String
         let workGroupsIdentity: String
-        let answer: Answer
+        let scope: String?
+        let answer: Answer?
         let local: [Local]
-        let rosterIdentity: String
         let roster: [RosterAgent]
         let expect: Expect
     }
@@ -71,25 +69,24 @@ final class PersonalWorkTests: XCTestCase {
     static func chat(_ chat: Case.Chat) -> PersonalWorkChat? {
         switch chat.kind {
         case "local": chat.row.map { .local(row: $0) }
-        case "relay": chat.address.map { .relay(address: $0) }
         case "none": chat.reason.flatMap(PersonalWorkNoChat.init(rawValue:)).map { .none($0) }
         default: nil
         }
     }
 
-    /// The view a case gives, flattened to what the case expects.
-    static func run(_ test: Case) throws -> PersonalWorkView {
-        let answer = WorkGroupsAnswer(outcome: test.answer.outcome, pages: try test.answer.pages.map(page))
-        return PersonalWork.view(
-            answer: answer, scope: test.answer.scope.flatMap(WorkGroupsScope.init(rawValue:)),
-            workspace: "example-workspace", identity: test.identity, workGroupsIdentity: test.workGroupsIdentity,
+    static func run(_ test: Case, scope: WorkGroupsScope?? = nil) throws -> PersonalWorkView {
+        let answer = try test.answer.map { WorkGroupsAnswer(outcome: $0.outcome, pages: try $0.pages.map(page)) }
+        let chats = PersonalWorkChats(
             local: test.local.map { PersonalWorkLocalSession(source: $0.source, sessionId: $0.sessionId, row: $0.row) },
-            roster: test.roster, rosterIdentity: test.rosterIdentity)
+            roster: test.roster)
+        return PersonalWork.view(scope: scope ?? test.scope.flatMap(WorkGroupsScope.init(rawValue:)), answer: answer,
+                                 workspace: "example-workspace", identity: test.identity,
+                                 workGroupsIdentity: test.workGroupsIdentity, chats: chats)
     }
 
     func testEverySharedCase() throws {
         let cases = try Self.cases()
-        XCTAssertGreaterThanOrEqual(cases.count, 20)
+        XCTAssertGreaterThanOrEqual(cases.count, 18)
         for test in cases {
             let view = try Self.run(test)
             switch (test.expect.view, view) {
@@ -123,12 +120,10 @@ final class PersonalWorkTests: XCTestCase {
     }
 
     /// Without an attested person scope the view shows nothing, whatever
-    /// else could be bound.
-    func testNoScopeShowsNothingEvenWithVerifiedChats() throws {
-        var test = try XCTUnwrap(Self.cases().first { $0.name == "local-and-verified-relay" })
-        test = Case(name: test.name, why: test.why, identity: test.identity, workGroupsIdentity: test.workGroupsIdentity,
-                    answer: .init(outcome: .ok, pages: test.answer.pages, scope: nil), local: test.local,
-                    rosterIdentity: test.rosterIdentity, roster: test.roster, expect: test.expect)
-        XCTAssertEqual(try Self.run(test), .unavailableScope)
+    /// could be opened.
+    func testNoScopeShowsNothingEvenWithALocalSession() throws {
+        let test = try XCTUnwrap(Self.cases().first { $0.name == "local-session" })
+        XCTAssertEqual(try Self.run(test, scope: .some(nil)), .unavailableScope)
+        XCTAssertEqual(try Self.run(test, scope: .some(.workspace)), .unavailableScope)
     }
 }
