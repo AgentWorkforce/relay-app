@@ -16,7 +16,8 @@ use super::app::App;
 use super::widgets::{self, hbox, text, vbox, LabelStyle};
 use crate::models::{
     skip_visible_text, HOME_DICTATE, HOME_DICTATION_UNAVAILABLE, HOME_HEADING,
-    HOME_PLACEHOLDER_NO_DICTATION, HOME_SEND, HOME_SCOPE, HOME_TURN_ON, SKIP_TITLE, SKIP_YOU,
+    HOME_PLACEHOLDER_NO_DICTATION, HOME_SEND, HOME_SCOPE, HOME_TURN_ON, SKIP_CALL, SKIP_TITLE,
+    SKIP_YOU,
 };
 use agent_relay_desktop_core::contract::skip_panel::SkipTurn;
 use gtk::{glib, prelude::*};
@@ -38,6 +39,8 @@ pub struct SkipPanel {
     pub content: gtk::Box,
     pub entry: gtk::Entry,
     pub send: gtk::Button,
+    /// Calling Skip: insensitive here, with the core's reason as its tooltip.
+    pub call: gtk::Button,
     /// What Skip answers from, while it is on.
     scope: gtk::Label,
     /// That Skip is off, and Turn on Skip.
@@ -89,6 +92,12 @@ impl SkipPanel {
         dictate.set_tooltip_text(Some(HOME_DICTATION_UNAVAILABLE));
         widgets::name(&dictate, &format!("{HOME_DICTATE}: {HOME_DICTATION_UNAVAILABLE}"));
         buttons.append(&dictate);
+        // The Mac calls Skip from here; this app has no voice connection, so
+        // the button is shown unavailable with the core's reason (drawn in
+        // `render`).
+        let call = widgets::icon_button("call-start-symbolic", SKIP_CALL, &["flat"], || {});
+        call.set_sensitive(false);
+        buttons.append(&call);
         let send = widgets::icon_button("go-up-symbolic", HOME_SEND, &["suggested-action"], {
             let ask = app.on(|app| app.ask_skip(None));
             move || ask()
@@ -125,6 +134,7 @@ impl SkipPanel {
             content,
             entry,
             send,
+            call,
             scope,
             off,
             off_text,
