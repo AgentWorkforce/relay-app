@@ -36,9 +36,14 @@ gtk = ["dep:gtk4", "dep:ksni"]
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main 5a49443 (relay main): #2369 (an idle Antigravity desktop chat stays
-# wakeable for relayed messages) and #2364 (Antigravity CLI, agy, chats join
-# the relay), over 0a38478: #2357 (keep authenticated owner input on native
+# main f74aeef (relay main): #2374 (Windows caller lookup finds the Claude chat
+# behind a call), #2371 (a Relay Connect guest runs its own private core, apart
+# from Desktop's), #2370 (retired owner input is rechecked at the Claude mobile
+# commit) and #2366 (owner input reaches an existing managed Claude
+# conversation through its private native route), over 5a49443: #2369 (an idle
+# Antigravity desktop chat stays wakeable for relayed messages) and #2364
+# (Antigravity CLI, agy, chats join the relay), over 0a38478: #2357 (keep
+# authenticated owner input on native
 # routes) and #2355 (person messaging calls can be pinned to one account), over
 # 99b010fd: #2360 (a build no longer lists a chat another build holds among its
 # blocked sessions), over df5a649a: #2361 (open Antigravity chats
@@ -85,7 +90,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "5a4944372ff2d4f13050de300eb7c1a296724959", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "f74aeeff46d2fbb2c861af51c378345814e9e092", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:

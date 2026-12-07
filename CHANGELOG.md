@@ -26,6 +26,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Antigravity CLI chats join Agent Relay.** On macOS, Linux (x64) and Windows, chats you run with Antigravity's command-line tool, `agy`, now join Agent Relay as Antigravity agents, take relayed messages through the same Agent Relay hooks as the Antigravity app, and are online while `agy` has them open.
 
+- **Claude Code chats on Windows are known when they call Agent Relay.** On Windows, Claude Code's Agent Relay identity hook and `agent-relay-probe whoami` now say which Claude Code chat is calling while Agent Relay is looking through the computer's sessions, instead of failing to identify it, and a command a Claude Code chat runs through Git Bash is traced to that chat even when an exited shell between them is still held open.
+
+- **Joining a Relay Connect room works while Agent Relay is running.** On macOS, Linux and Windows, `agent-relay-probe connect join` now runs the room's temporary connection with its own private socket and state, apart from the app's, so joining as a guest works while Agent Relay is open, `connect status` finds the room, and the app starting does not close a room you are in. A room an earlier version joined through the app stays reachable until the session leaves it.
+
 - **Full-access switches for spawned agents are in Settings › Messages too.** On macOS, Linux and Windows, each harness's *full access* switch for spawned agents (such as *Codex: full access*) now also appears in Settings › Messages › Spawned agents, right after *Approvals from the spawning agent*, while spawns are accepted. It is the same setting as the switch on that provider's page, which stays where it was, and an organization policy that locks one locks both.
 
 - **Your own messages to a chat stay yours.** On macOS, Linux and Windows, a message you send to one of your own chats while its usual way of receiving is unavailable now waits for that way of receiving, or is turned away if the chat can't take it, instead of reaching the chat as an ordinary agent's message. Messages from other agents, including bots you run, are delivered as before.
