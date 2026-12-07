@@ -626,6 +626,15 @@ impl Styling {
         self.inner.zoom.get()
     }
 
+    /// Takes the stylesheet off the display when the app is done but its
+    /// process goes on, as with each GTK test case: every stylesheet left
+    /// on the display is matched for every widget drawn after it.
+    pub fn remove(&self) {
+        if let Some(display) = gdk::Display::default() {
+            gtk::style_context_remove_provider_for_display(&display, &self.inner.provider);
+        }
+    }
+
     /// Draws everything at `zoom`: the stylesheet, the desktop's font
     /// resolution and the sizes widgets were given in code.
     pub fn set_zoom(&self, zoom: UiZoom) {

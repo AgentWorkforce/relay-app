@@ -919,6 +919,11 @@ impl Drop for Case {
         self.app.shutdown();
         self.runtime.block_on(self.core.stop());
         self.app.window().destroy();
+        // Each app puts its stylesheet on the one display; left there, a
+        // few hundred cases make every later widget's style several times
+        // slower to work out, past the waits of the cases that draw
+        // hundreds of rows.
+        self.app.styling().remove();
         let end = Instant::now() + Duration::from_millis(300);
         while Instant::now() < end {
             dispatch_one();
