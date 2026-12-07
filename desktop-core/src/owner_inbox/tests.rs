@@ -1371,7 +1371,13 @@ async fn a_listing_waits_for_a_fresh_session_and_never_renews_it() {
     let inbox = Inbox::listing_when(
         dir.path(),
         weak,
-        Box::new(move || gate.load(std::sync::atomic::Ordering::SeqCst)),
+        Box::new(move || {
+            if gate.load(std::sync::atomic::Ordering::SeqCst) {
+                Freshness::Fresh
+            } else {
+                Freshness::Renewing
+            }
+        }),
     );
     let delivery = FakeDelivery::default();
     let now = Instant::now();
@@ -1382,6 +1388,54 @@ async fn a_listing_waits_for_a_fresh_session_and_never_renews_it() {
     let later = now + MIN_INTERVAL;
     assert_eq!(inbox.tick(&delivery, later, false).await, POLL_EVERY);
     assert_eq!(site.list_paths().len(), 1);
+}
+
+/// A session that cannot be renewed (not refreshable, or Cloud refused it)
+/// is a refused sign-in: the items go, the person is asked to sign in again,
+/// and nothing is listed until another sign-in.
+#[tokio::test]
+async fn a_session_that_cannot_be_renewed_asks_for_sign_in_and_clears_the_items() {
+    let dir = tempfile::tempdir().unwrap();
+    let site = FakeSite::new(Flavor::Cloud);
+    site.hold(
+        WS_A,
+        ALICE,
+        site.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+    );
+    let session = Arc::new(Mutex::new(Freshness::Fresh));
+    let weak: Weak<FakeSite> = Arc::downgrade(&site);
+    let gate = session.clone();
+    let inbox = Inbox::listing_when(dir.path(), weak, Box::new(move || *gate.lock().unwrap()));
+    let delivery = FakeDelivery::default();
+    let mut now = Instant::now();
+    inbox.report_display_at(NotificationPermission::Allowed, now);
+    assert_eq!(inbox.tick(&delivery, now, true).await, POLL_EVERY);
+    assert_eq!(inbox.status_at(now).count, 1);
+    assert_eq!(delivery.sent().len(), 1);
+
+    *session.lock().unwrap() = Freshness::SignInAgain;
+    now += MIN_INTERVAL;
+    assert_eq!(inbox.tick(&delivery, now, true).await, POLL_EVERY);
+    let state = inbox.status_at(now);
+    assert_eq!((state.status.as_str(), state.count), ("sign_in_again", 0));
+    assert_eq!(state.withdrawn, vec![Q1.to_string()]);
+    assert_eq!(site.list_paths().len(), 1);
+
+    // Not listed with again, even should the session look fresh once more.
+    *session.lock().unwrap() = Freshness::Fresh;
+    now += ROUTE_OFF_BACKOFF;
+    inbox.tick(&delivery, now, true).await;
+    assert_eq!(site.list_paths().len(), 1);
+    assert_eq!(inbox.status_at(now).status, "sign_in_again");
+
+    // A new sign-in lists again.
+    site.sign_in_again();
+    now += MIN_INTERVAL;
+    inbox.report_display_at(NotificationPermission::Allowed, now);
+    assert_eq!(inbox.tick(&delivery, now, true).await, POLL_EVERY);
+    assert_eq!(site.list_paths().len(), 2);
+    let state = inbox.status_at(now);
+    assert_eq!((state.status.as_str(), state.count), ("ready", 1));
 }
 
 // Reading the routes' answers.
@@ -1630,9 +1684,14 @@ async fn a_listing_or_failure_for_another_principal_is_not_taken() {
     s.hold(
         WS_A,
         ALICE,
-        s.question(Q1, "normal", "2026-12-01T00:00:00Z", "builder"),
+        s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
     );
+    // Alice's blocking item is listed but not yet notified, so a stray
+    // alert would notify it.
+    rig.delivery.set_failing(true);
     rig.tick().await;
+    rig.delivery.set_failing(false);
+    assert!(rig.delivery.sent().is_empty());
     let alice = rig.inbox.current().unwrap().1;
     let bob = Principal {
         user_id: Some(BOB.into()),
@@ -1651,8 +1710,49 @@ async fn a_listing_or_failure_for_another_principal_is_not_taken() {
             .failed(&bob, epoch, &CloudError::Rejected, rig.now),
         MIN_INTERVAL
     );
+    rig.inbox.alert(&bob, &rig.delivery, rig.now);
+    assert!(rig.delivery.sent().is_empty());
     assert_eq!(rig.state(), before);
     assert_eq!(rig.inbox.state().principal.as_ref(), Some(&alice));
+
+    // Bob signs in, and no call has seen it yet: Alice's listing, failure
+    // and alert are checked against the live sign-in, not the cached one.
+    rig.site.sign_in(Some(account(WS_A, BOB)));
+    let listing = client::Listing {
+        items: Vec::new(),
+        truncated: false,
+    };
+    assert!(!rig.inbox.listed(&alice, epoch, listing, rig.now));
+    assert_eq!(
+        rig.inbox
+            .failed(&alice, epoch, &CloudError::Unreachable, rig.now),
+        MIN_INTERVAL
+    );
+    rig.inbox.alert(&alice, &rig.delivery, rig.now);
+    assert!(rig.delivery.sent().is_empty());
+}
+
+/// A sign-in whose person is unknown is never taken for the one before:
+/// signing in again with no known identity clears the items.
+#[tokio::test]
+async fn a_new_sign_in_of_an_unknown_person_does_not_inherit_the_items() {
+    let mut rig = Rig::new(Flavor::Control);
+    let mut unknown = account(WS_A, ALICE);
+    unknown.user_id = None;
+    rig.site.sign_in(Some(unknown));
+    let s = &rig.site;
+    // The fake site lists an unknown caller's items as person "".
+    s.hold(
+        WS_A,
+        "",
+        s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.tick().await;
+    assert_eq!(rig.ids(), vec![Q1.to_string()]);
+    rig.site.sign_in_again();
+    let state = rig.state();
+    assert_eq!((state.status.as_str(), state.count), ("loading", 0));
+    assert_eq!(state.withdrawn, vec![Q1.to_string()]);
 }
 
 #[tokio::test]
