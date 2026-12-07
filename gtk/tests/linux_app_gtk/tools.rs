@@ -417,11 +417,13 @@ pub(super) fn codex_runtime_failure_rechecks_instead_of_reinstalling(
 }
 
 pub(super) fn full_access_is_on_the_corresponding_provider_page(runtime: &tokio::runtime::Runtime) {
+    let mut values = settings();
+    values["accept_spawns"] = json!(true);
+    let saved = values.clone();
     let case = Case::with(runtime, |core| {
         answers(core, true);
-        let mut values = settings();
-        values["accept_spawns"] = json!(true);
         core.answer("settings.get", check::<method::SettingsGet>(values));
+        core.answer("settings.set", check::<method::SettingsSet>(saved));
     });
     case.sign_in();
     let mut snapshot = workspace_snapshot();
@@ -431,12 +433,50 @@ pub(super) fn full_access_is_on_the_corresponding_provider_page(runtime: &tokio:
         {"id":"claude","label":"Claude","billing":true,"full_access":{"detail":"Claude permissions","default_on":true}}
     ]});
     case.set_state(snapshot);
+    // Settings › Messages lists one row per harness, right after Approvals
+    // from the spawning agent.
     case.app.go(Page::Settings(Pane::Relay));
-    case.settle();
-    assert!(!case
-        .settings_labels()
-        .iter()
-        .any(|label| label.ends_with(": full access")));
+    case.pump(|case| {
+        case.settings_labels()
+            .contains(&"Codex: full access".into())
+    });
+    let shown = case.settings_labels();
+    let at = |title: &str| {
+        shown
+            .iter()
+            .position(|label| label == title)
+            .unwrap_or_else(|| panic!("{title} in {shown:?}"))
+    };
+    assert_eq!(
+        shown
+            .iter()
+            .filter(|label| label.ends_with(": full access"))
+            .count(),
+        2,
+        "{shown:?}"
+    );
+    let approvals = at("Approvals from the spawning agent");
+    let (codex, claude) = (at("Codex: full access"), at("Claude: full access"));
+    assert!(approvals < codex && codex < claude && claude < at("Max spawned agents"));
+    assert_eq!(
+        &shown[approvals + 1..codex],
+        [agent_relay_app::models::SPAWN_REQUESTER_APPROVALS_DETAIL],
+        "the full-access rows follow Approvals from the spawning agent"
+    );
+    let (switch, _) = super::pages::settings_switch(&case, "Codex: full access");
+    assert!(switch.is_active());
+    switch.set_active(false);
+    case.pump(|case| !case.called("settings.set").is_empty());
+    let from_messages = case.called("settings.set")[0].clone();
+    assert_eq!(
+        from_messages,
+        json!({"spawn_harnesses": {"codex": {"full_access": false}}})
+    );
+    case.pump(|case| {
+        case.app
+            .with_state(|state| !state.setting_pending("spawn_harnesses"))
+    });
+
     case.app.go(Page::Settings(Pane::Tools));
     case.pump(|case| {
         case.app
@@ -450,6 +490,17 @@ pub(super) fn full_access_is_on_the_corresponding_provider_page(runtime: &tokio:
         case.pump(|case| case.settings_labels().contains(&own.into()));
         assert!(!case.settings_labels().contains(&other.into()));
     }
+    // The provider's row sends the same change as the Messages row.
+    case.app.open_provider("codex");
+    case.pump(|case| {
+        case.settings_labels()
+            .contains(&"Codex: full access".into())
+    });
+    let (switch, _) = super::pages::settings_switch(&case, "Codex: full access");
+    assert!(switch.is_active());
+    switch.set_active(false);
+    case.pump(|case| case.called("settings.set").len() == 2);
+    assert_eq!(case.called("settings.set")[1], from_messages);
 }
 
 pub(super) fn failed_selection_stays_visible_with_explicit_escape_and_retry(

@@ -159,6 +159,19 @@ pub fn spawn_full_access_harnesses(status: Option<&SpawnStatus>) -> Vec<HarnessD
         .collect()
 }
 
+/// The full-access row a provider's page shows: `id`'s, when the node
+/// offers it with the setting.
+pub fn spawn_full_access_harness(status: Option<&SpawnStatus>, id: &str) -> Option<HarnessDescriptor> {
+    spawn_full_access_harnesses(status)
+        .into_iter()
+        .find(|harness| harness.id == id)
+}
+
+/// The organization policy key that can lock `harness`'s full access.
+pub fn spawn_full_access_policy_key(harness: &HarnessDescriptor) -> String {
+    format!("spawn_full_access_{}", harness.id)
+}
+
 pub fn spawn_full_access_title(harness: &HarnessDescriptor) -> String {
     format!("{}: full access", harness.label)
 }

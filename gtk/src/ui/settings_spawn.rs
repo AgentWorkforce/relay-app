@@ -8,26 +8,27 @@ use super::state::{Page, Pane};
 use super::widgets::{self, notice, settings_divider, settings_row, settings_section, Tone};
 use crate::models::{
     spawn_claim_can_retry, spawn_claim_line, spawn_full_access, spawn_full_access_change,
-    spawn_full_access_detail, spawn_full_access_harnesses, spawn_full_access_title,
-    spawn_max_agents_input, spawn_node_name_input, spawn_node_name_note,
-    spawn_node_name_placeholder, spawn_node_name_unavailable, spawn_status_is_healthy,
-    spawn_status_line, SPAWN_ACCEPT_DETAIL, SPAWN_ACCEPT_TITLE, SPAWN_CLAIM_RETRY,
-    SPAWN_DESCRIPTION, SPAWN_MAX_AGENTS_DEFAULT, SPAWN_MAX_AGENTS_DETAIL, SPAWN_MAX_AGENTS_TITLE,
-    SPAWN_NATIVE_INPUT_DETAIL, SPAWN_NATIVE_INPUT_TITLE, SPAWN_NODE_NAME_DETAIL,
-    SPAWN_NODE_NAME_INVALID, SPAWN_NODE_NAME_SAVE, SPAWN_NODE_NAME_TITLE, SPAWN_NO_LIMIT,
-    SPAWN_REQUESTER_APPROVALS_DETAIL, SPAWN_REQUESTER_APPROVALS_TITLE, SPAWN_TEAMMATES_DETAIL,
-    SPAWN_TEAMMATES_TITLE, SPAWN_TITLE,
+    spawn_full_access_detail, spawn_full_access_harness, spawn_full_access_harnesses,
+    spawn_full_access_policy_key, spawn_full_access_title, spawn_max_agents_input,
+    spawn_node_name_input, spawn_node_name_note, spawn_node_name_placeholder,
+    spawn_node_name_unavailable, spawn_status_is_healthy, spawn_status_line, SPAWN_ACCEPT_DETAIL,
+    SPAWN_ACCEPT_TITLE, SPAWN_CLAIM_RETRY, SPAWN_DESCRIPTION, SPAWN_MAX_AGENTS_DEFAULT,
+    SPAWN_MAX_AGENTS_DETAIL, SPAWN_MAX_AGENTS_TITLE, SPAWN_NATIVE_INPUT_DETAIL,
+    SPAWN_NATIVE_INPUT_TITLE, SPAWN_NODE_NAME_DETAIL, SPAWN_NODE_NAME_INVALID,
+    SPAWN_NODE_NAME_SAVE, SPAWN_NODE_NAME_TITLE, SPAWN_NO_LIMIT, SPAWN_REQUESTER_APPROVALS_DETAIL,
+    SPAWN_REQUESTER_APPROVALS_TITLE, SPAWN_TEAMMATES_DETAIL, SPAWN_TEAMMATES_TITLE, SPAWN_TITLE,
 };
 use agent_relay_node::relay::contract::agents::{SettingsChange, SettingsValues};
 use agent_relay_node::relay::contract::{method, NoParams};
-use agent_relay_node::relay::state::{SpawnClaimState, SpawnStatus};
+use agent_relay_node::relay::state::{HarnessDescriptor, SpawnClaimState, SpawnStatus};
 use gtk::prelude::*;
 use gtk4 as gtk;
 
 impl App {
     /// Agent Relay starting agents here, headless. Whether teammates may
     /// spawn here and the maximum show only while spawns are accepted.
-    /// Provider-specific permissions live on each provider’s page. `None` with a
+    /// Each harness's full access shows here, after Approvals from the
+    /// spawning agent, as well as on its provider's page. `None` with a
     /// core that does not spawn.
     pub(super) fn spawn_section(&self) -> Option<gtk::Box> {
         let (accepts, settings, spawn) = self.with_state(|state| {
@@ -146,6 +147,10 @@ impl App {
                 },
             ));
         }
+        for harness in spawn_full_access_harnesses(spawn.as_ref()) {
+            settings_divider(&group, 62);
+            group.append(&self.spawn_full_access_row(settings.as_ref(), harness));
+        }
         settings_divider(&group, 62);
         group.append(
             &self.spawn_max_agents_row(
@@ -177,29 +182,35 @@ impl App {
         {
             return;
         }
-        for harness in spawn_full_access_harnesses(spawn.as_ref())
-            .into_iter()
-            .filter(|harness| harness.id == id)
-        {
-            let weak = self.downgrade();
-            let id = harness.id.clone();
+        if let Some(harness) = spawn_full_access_harness(spawn.as_ref(), id) {
             let (section, group) = settings_section("Spawned agents", None);
-            let key = format!("spawn_full_access_{}", harness.id);
-            group.append(&organization_toggle_row(
-                &spawn_full_access_title(&harness),
-                &spawn_full_access_detail(&harness),
-                "changes-allow-symbolic",
-                spawn_full_access(settings.as_ref(), &harness),
-                self.with_state(|state| state.setting_pending("spawn_harnesses")),
-                self.organization(&key),
-                move |enabled| {
-                    if let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) {
-                        app.set_setting(spawn_full_access_change(&id, enabled), SettingRow::Pane);
-                    }
-                },
-            ));
+            group.append(&self.spawn_full_access_row(settings.as_ref(), harness));
             column.append(&section);
         }
+    }
+
+    /// Whether spawned `harness` sessions run with full access, as Settings ›
+    /// Messages and its provider's page both show it.
+    fn spawn_full_access_row(
+        &self,
+        settings: Option<&SettingsValues>,
+        harness: HarnessDescriptor,
+    ) -> gtk::Box {
+        let weak = self.downgrade();
+        let id = harness.id.clone();
+        organization_toggle_row(
+            &spawn_full_access_title(&harness),
+            &spawn_full_access_detail(&harness),
+            "changes-allow-symbolic",
+            spawn_full_access(settings, &harness),
+            self.with_state(|state| state.setting_pending("spawn_harnesses")),
+            self.organization(&spawn_full_access_policy_key(&harness)),
+            move |enabled| {
+                if let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) {
+                    app.set_setting(spawn_full_access_change(&id, enabled), SettingRow::Pane);
+                }
+            },
+        )
     }
 
     /// Whether teammates may spawn here, and under it whether Agent Relay

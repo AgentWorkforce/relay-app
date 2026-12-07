@@ -147,6 +147,24 @@ final class SpawnCopyTests: XCTestCase {
         XCTAssertEqual(ids(SpawnStatus(harnessDescriptors: without, harnesses: ["codex", "claude"], state: .live)), ["codex"])
     }
 
+    /// Settings › Messages lists every full-access row; each provider's page
+    /// shows the same harness's row, which changes the same setting.
+    func testMessagesListsEachProviderFullAccessRow() throws {
+        let status = SpawnStatus(harnessDescriptors: try descriptors(), harnesses: ["codex", "claude"], state: .live)
+        let messages = SpawnCopy.fullAccessHarnesses(status)
+        XCTAssertEqual(messages.map(\.id), ["codex", "claude"])
+        for harness in messages {
+            let provider = try XCTUnwrap(SpawnCopy.fullAccessHarness(status, harness.id))
+            XCTAssertEqual(provider, harness)
+            XCTAssertEqual(SpawnCopy.fullAccessTitle(provider), SpawnCopy.fullAccessTitle(harness))
+            XCTAssertEqual(SpawnCopy.fullAccessPolicyKey(harness), "spawn_full_access_\(harness.id)")
+            let change = try JSONSerialization.jsonObject(with: JSONEncoder().encode(SpawnCopy.fullAccessChange(harness.id, false))) as? NSDictionary
+            XCTAssertEqual(change, ["spawn_harnesses": [harness.id: ["full_access": false]]] as NSDictionary)
+        }
+        XCTAssertNil(SpawnCopy.fullAccessHarness(status, "opencode"))
+        XCTAssertNil(SpawnCopy.fullAccessHarness(nil, "codex"))
+    }
+
     func testFullAccessIsTheChoiceMadeElseTheHarnessDefault() throws {
         XCTAssertFalse(SpawnCopy.fullAccess(nil, try descriptor("devin")))
         XCTAssertEqual(SpawnCopy.fullAccessTitle(try descriptor("devin")), "Devin: full access")

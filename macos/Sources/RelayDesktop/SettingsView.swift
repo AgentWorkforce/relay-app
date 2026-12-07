@@ -147,8 +147,9 @@ struct SettingsPaneView: View {
 }
 
 /// Agent Relay starting agents here, headless. Whether teammates may spawn
-/// here and the maximum show only while spawns are accepted. Provider-specific
-/// permissions live on each provider’s settings page.
+/// here and the maximum show only while spawns are accepted. Each harness's
+/// full access shows here, after Approvals from the spawning agent, as well as
+/// on its provider's settings page.
 private struct SpawnSettingsSection: View {
     @Environment(AppModel.self) private var model
 
@@ -231,6 +232,10 @@ private struct SpawnSettingsSection: View {
                             )
                         )
                     }
+                    ForEach(SpawnCopy.fullAccessHarnesses(model.spawn), id: \.id) { harness in
+                        SettingsDivider()
+                        SpawnFullAccessRow(harness: harness)
+                    }
                     SettingsDivider()
                     SpawnMaxAgentsRow(
                         value: model.settings?.spawnMaxAgents ?? SpawnCopy.maxAgentsDefault,
@@ -251,23 +256,36 @@ struct ProviderSpawnSettings: View {
 
     var body: some View {
         if model.settings?.acceptSpawns == true,
-           let harness = SpawnCopy.fullAccessHarnesses(model.spawn).first(where: { $0.id == providerID }) {
+           let harness = SpawnCopy.fullAccessHarness(model.spawn, providerID) {
             SettingsSection(title: "Spawned agents") {
-                SettingsToggleRow(
-                    title: SpawnCopy.fullAccessTitle(harness),
-                    detail: SpawnCopy.fullAccessDetail(harness),
-                    systemImage: "lock.open",
-                    notice: SpawnCopy.fullAccessChange(harness.id, true).fields.compactMap { model.settingErrors[$0] }.first,
-                    isPending: SpawnCopy.fullAccessChange(harness.id, true).fields.contains(where: model.isSettingPending),
-                    organization: OrganizationPolicyCopy.note(model.settings?.organizationPolicy, "spawn_full_access_\(harness.id)"),
-                    locked: OrganizationPolicyCopy.isLocked(model.settings?.organizationPolicy, "spawn_full_access_\(harness.id)"),
-                    isOn: Binding(
-                        get: { SpawnCopy.fullAccess(model.settings, harness) },
-                        set: { value in Task { await model.setSetting(SpawnCopy.fullAccessChange(harness.id, value)) } }
-                    )
-                )
+                SpawnFullAccessRow(harness: harness)
             }
         }
+    }
+}
+
+/// Whether spawned `harness` sessions run with full access, as Settings ›
+/// Messages and its provider's page both show it.
+private struct SpawnFullAccessRow: View {
+    let harness: HarnessDescriptor
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let change = SpawnCopy.fullAccessChange(harness.id, true)
+        let policy = model.settings?.organizationPolicy
+        SettingsToggleRow(
+            title: SpawnCopy.fullAccessTitle(harness),
+            detail: SpawnCopy.fullAccessDetail(harness),
+            systemImage: "lock.open",
+            notice: change.fields.compactMap { model.settingErrors[$0] }.first,
+            isPending: change.fields.contains(where: model.isSettingPending),
+            organization: OrganizationPolicyCopy.note(policy, SpawnCopy.fullAccessPolicyKey(harness)),
+            locked: OrganizationPolicyCopy.isLocked(policy, SpawnCopy.fullAccessPolicyKey(harness)),
+            isOn: Binding(
+                get: { SpawnCopy.fullAccess(model.settings, harness) },
+                set: { value in Task { await model.setSetting(SpawnCopy.fullAccessChange(harness.id, value)) } }
+            )
+        )
     }
 }
 

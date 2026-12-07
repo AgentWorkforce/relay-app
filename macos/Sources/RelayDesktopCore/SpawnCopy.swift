@@ -113,6 +113,17 @@ public enum SpawnCopy {
         }
     }
 
+    /// The full-access row a provider's page shows: `providerID`'s, when the
+    /// node offers it with the setting.
+    public static func fullAccessHarness(_ status: SpawnStatus?, _ providerID: String) -> HarnessDescriptor? {
+        fullAccessHarnesses(status).first(where: { $0.id == providerID })
+    }
+
+    /// The organization policy key that can lock `harness`'s full access.
+    public static func fullAccessPolicyKey(_ harness: HarnessDescriptor) -> String {
+        "spawn_full_access_\(harness.id)"
+    }
+
     public static func fullAccessTitle(_ harness: HarnessDescriptor) -> String {
         "\(harness.label): full access"
     }

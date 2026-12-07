@@ -181,6 +181,33 @@ fn a_full_access_row_shows_for_each_offered_harness_with_the_setting() {
     assert_eq!(ids(&without), ["codex"]);
 }
 
+/// Settings › Messages lists every full-access row; each provider's page
+/// shows the same harness's row, which changes the same setting.
+#[test]
+fn messages_lists_each_provider_full_access_row() {
+    let both = status(SpawnState::Live, Some("mac-desktop"), None);
+    let messages = spawn_full_access_harnesses(Some(&both));
+    assert_eq!(messages.len(), 2);
+    for harness in &messages {
+        let provider = spawn_full_access_harness(Some(&both), &harness.id).unwrap();
+        assert_eq!(&provider, harness);
+        assert_eq!(
+            spawn_full_access_title(&provider),
+            spawn_full_access_title(harness)
+        );
+        assert_eq!(
+            spawn_full_access_policy_key(harness),
+            format!("spawn_full_access_{}", harness.id)
+        );
+        assert_eq!(
+            serde_json::to_value(spawn_full_access_change(&harness.id, false)).unwrap(),
+            json!({"spawn_harnesses": {harness.id.clone(): {"full_access": false}}})
+        );
+    }
+    assert!(spawn_full_access_harness(Some(&both), "opencode").is_none());
+    assert!(spawn_full_access_harness(None, "codex").is_none());
+}
+
 #[test]
 fn full_access_is_the_choice_made_else_the_harness_default() {
     let claude = descriptor("claude");

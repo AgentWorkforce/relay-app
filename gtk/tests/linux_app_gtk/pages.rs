@@ -3674,7 +3674,7 @@ fn sessions_title_blur_debounce_and_noop(runtime: &tokio::runtime::Runtime) {
 // beside it, and falls back when the core refuses.
 
 /// The switch on the row titled `title`, with whether its spinner shows.
-fn settings_switch(case: &Case, title: &str) -> (gtk::Switch, bool) {
+pub(super) fn settings_switch(case: &Case, title: &str) -> (gtk::Switch, bool) {
     let mut found = Vec::new();
     walk(
         case.app.shell().unwrap().settings.column.upcast_ref(),
