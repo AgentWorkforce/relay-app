@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Your own messages to a chat stay yours.** On macOS, Linux and Windows, a message you send to one of your chats while its usual way of receiving is unavailable now waits and is delivered as your own input, instead of reaching the chat as an ordinary agent's message. A message from a bot you operate counts as yours only when Agent Relay Cloud confirms, for that one message, that the bot is yours and was sent to that chat; names, hostnames and quoted text never make a message yours. If Cloud says no, refuses or can't answer, the message never counts as yours.
+
 ## v2026.12.2
 
 - **One chat joins Agent Relay once, even with several Agent Relay builds installed.** On macOS, Linux and Windows, when Agent Relay Desktop and a site profile build such as the Skip or Panel preview run on the same computer, only the first build to claim a chat puts it on the relay by itself, so your workspace sees one agent for the chat instead of one per build. The other builds leave it alone, and their Claude Code start-of-session note no longer says the chat joins through them too. A chat that two builds already put on the relay keeps one build's agent; the other build's automatic agent leaves after five minutes. Agents you added yourself stay, and so do agents with a webhook or integration subscriptions. A build that can't put a chat on the relay, for example because its sign-in was rejected, leaves it to another build at once, and if the build that holds a chat stops running, another build takes the chat over after five minutes. Builds signed in to different workspaces each put the chat on in their own workspace.
