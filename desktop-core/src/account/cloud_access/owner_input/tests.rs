@@ -1,11 +1,15 @@
-//! `Account::attest_owner_input` against an in-process fake Cloud. All
-//! verdicts here are synthetic: they prove the adapter's local checks and
-//! its mapping of every non-verified outcome to `None`, not Cloud's own
-//! owner-bot subscription check (CONTRACT PENDING, see `owner_input.rs`).
-use super::{verify, MAX_LIFETIME_MS};
+//! `Account`'s owner-input verdict against an in-process fake Cloud speaking
+//! Cloud's contract (cloud #6965 @50333f061). All verdicts here are
+//! synthetic: they prove the adapter's local checks, its classification of
+//! every answer into `OwnerInputVerdict`, and the core trait's collapse of
+//! everything but a valid `owner_bot` to `None`, not Cloud's own owner-root
+//! check.
+use super::{classify, verdict as account_verdict, OwnerInputVerdict, MAX_LIFETIME_MS};
 use crate::account::Account;
 use crate::history::uploader::{ProcessRunner, Uploader};
-use agent_relay_node::relay::cloud_session::{CloudAccess, Identity, OwnerInputBinding};
+use agent_relay_node::relay::cloud_session::{
+    CloudAccess, CloudError, Identity, OwnerInputAttestation, OwnerInputBinding,
+};
 use agent_relay_node::relay::daemon::{Config, Core, Plugins};
 use agent_relay_node::relay::delivery::DeliveryTiming;
 use agent_relay_node::relay::paths::CorePaths;
@@ -53,7 +57,7 @@ fn echoed(b: &OwnerInputBinding) -> Value {
         "owner_user_id": b.owner_user_id,
         "sender_agent_id": b.sender_agent_id,
         "recipient_agent_id": b.recipient_agent_id,
-        "recipient_session_id": b.session_id,
+        "session_id": b.session_id,
         "message_id": b.message_id,
     })
 }
@@ -227,7 +231,7 @@ impl Harness {
             app_data_dir,
             env: BTreeMap::new(),
             version: "test".into(),
-            host_name: "ip-10-0-0-1.ec2.internal".into(),
+            host_name: "build-host-7.example.test".into(),
             rediscover_every: Duration::from_secs(3600),
             push_timing: PushTiming::default(),
             delivery_timing: DeliveryTiming::default(),
@@ -273,7 +277,7 @@ impl Harness {
         *self.account.identity.lock().unwrap() = user.map(|user_id| Identity {
             user_id: user_id.into(),
             email: None,
-            name: Some("Khaliq's bot on ip-10-0-0-1".into()),
+            name: Some("Owner's bot on build-host-7".into()),
             avatar_url: None,
             current_workspace_id: None,
             current_workspace_name: None,
@@ -288,6 +292,303 @@ impl Harness {
             .await
             .expect("attest_owner_input must not hang")
             .map(|proof| (proof.binding, proof.expires_at_ms))
+    }
+
+    async fn verdict(&self, b: OwnerInputBinding) -> OwnerInputVerdict {
+        tokio::time::timeout(Duration::from_secs(10), account_verdict(&*self.account, b))
+            .await
+            .expect("the owner-input verdict must not hang")
+    }
+
+    /// Scripts `replies` once for the typed verdict and once more for the
+    /// core trait, and checks both: the verdict is `expected`, and the
+    /// trait answers `Some` exactly when it is `Verified`.
+    async fn check(&self, replies: &[Reply], expected: &OwnerInputVerdict) {
+        self.cloud.script(replies.iter().cloned());
+        let got = self.verdict(binding()).await;
+        assert!(
+            match (&got, expected) {
+                // The expiry is relative to the moment the reply was built.
+                (OwnerInputVerdict::Verified(a), OwnerInputVerdict::Verified(b)) =>
+                    a.binding == b.binding,
+                _ => &got == expected,
+            },
+            "got {got:?}, expected {expected:?}"
+        );
+        self.cloud.script(replies.iter().cloned());
+        let core = self.attest(binding()).await;
+        assert_eq!(
+            core.is_some(),
+            matches!(expected, OwnerInputVerdict::Verified(_)),
+            "core answer {core:?} for {expected:?}"
+        );
+        if let Some((proved, _)) = core {
+            assert_eq!(proved, binding());
+        }
+    }
+}
+
+impl Harness {
+    /// Scripts each reply, then expects its verdict, in order.
+    async fn script_and_expect(&self, cases: impl IntoIterator<Item = (Reply, OwnerInputVerdict)>) {
+        for (reply, expected) in cases {
+            self.cloud.script([reply]);
+            assert_eq!(self.verdict(binding()).await, expected);
+        }
+    }
+}
+
+fn owner_bot() -> OwnerInputVerdict {
+    OwnerInputVerdict::Verified(OwnerInputAttestation {
+        binding: binding(),
+        expires_at_ms: 0,
+    })
+}
+
+fn ok(body: Value) -> Reply {
+    Reply::Answer(200, body.to_string())
+}
+
+// One test per row of Cloud's contract table, plus every way a positive
+// answer can be unusable.
+
+#[tokio::test]
+async fn row_owner_bot_for_the_exact_binding_is_verified() {
+    let h = Harness::new().await;
+    h.check(
+        &[Reply::Answer(200, verdict(&binding(), 30_000))],
+        &owner_bot(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn row_owner_bot_naming_another_value_in_any_binding_field_is_refused() {
+    let h = Harness::new().await;
+    let fields: [fn(&mut OwnerInputBinding); 6] = [
+        |b| b.workspace_id = "ws-other".into(),
+        |b| b.owner_user_id = "user_other".into(),
+        |b| b.sender_agent_id = "agent_other".into(),
+        |b| b.recipient_agent_id = "agent_other_recipient".into(),
+        |b| b.session_id = "session_other".into(),
+        |b| b.message_id = "msg_other".into(),
+    ];
+    for change in fields {
+        let mut other = binding();
+        change(&mut other);
+        h.check(
+            &[Reply::Answer(200, verdict(&other, 30_000))],
+            &OwnerInputVerdict::Refused,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn row_owner_bot_with_the_request_field_name_for_the_session_is_refused() {
+    // The answer names the session `session_id`; the request's
+    // `recipient_session_id` in its place is an unreadable binding.
+    let h = Harness::new().await;
+    let mut wrong = echoed(&binding());
+    let session = wrong.as_object_mut().unwrap().remove("session_id").unwrap();
+    wrong["recipient_session_id"] = session;
+    h.check(
+        &[ok(json!({"verdict": "owner_bot", "binding": wrong,
+            "expires_at": iso(now_ms() + 30_000)}))],
+        &OwnerInputVerdict::Refused,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn row_owner_bot_already_expired_is_refused() {
+    let h = Harness::new().await;
+    for in_ms in [-1_000, 0] {
+        h.check(
+            &[Reply::Answer(200, verdict(&binding(), in_ms))],
+            &OwnerInputVerdict::Refused,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn row_owner_bot_expiring_more_than_60_s_away_is_refused() {
+    let h = Harness::new().await;
+    for in_ms in [MAX_LIFETIME_MS + 5_000, 24 * 3600 * 1000] {
+        h.check(
+            &[Reply::Answer(200, verdict(&binding(), in_ms))],
+            &OwnerInputVerdict::Refused,
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn row_owner_bot_without_expires_at_is_refused() {
+    let h = Harness::new().await;
+    h.check(
+        &[ok(
+            json!({"verdict": "owner_bot", "binding": echoed(&binding())}),
+        )],
+        &OwnerInputVerdict::Refused,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn row_not_owner_bot_is_an_ordinary_peer() {
+    let h = Harness::new().await;
+    h.check(
+        &[ok(json!({"verdict": "not_owner_bot"}))],
+        &OwnerInputVerdict::NotOwner,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn row_refused_is_refused() {
+    let h = Harness::new().await;
+    h.check(
+        &[ok(json!({"verdict": "refused"}))],
+        &OwnerInputVerdict::Refused,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn row_401_after_the_one_renewal_is_refused() {
+    let h = Harness::new().await;
+    let unauthorized = || {
+        Reply::Answer(
+            401,
+            json!({"code": "unauthorized", "error": "Unauthorized"}).to_string(),
+        )
+    };
+    h.check(
+        &[unauthorized(), unauthorized()],
+        &OwnerInputVerdict::Refused,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn row_403_is_refused() {
+    let h = Harness::new().await;
+    // Both bodies the route sends with 403.
+    h.check(
+        &[Reply::Answer(
+            403,
+            json!({"verdict": "refused"}).to_string(),
+        )],
+        &OwnerInputVerdict::Refused,
+    )
+    .await;
+    h.check(
+        &[Reply::Answer(
+            403,
+            json!({"code": "forbidden", "error": "Forbidden"}).to_string(),
+        )],
+        &OwnerInputVerdict::Refused,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn row_400_is_refused() {
+    let h = Harness::new().await;
+    h.check(
+        &[Reply::Answer(
+            400,
+            json!({"code": "invalid_request", "error": "Invalid request"}).to_string(),
+        )],
+        &OwnerInputVerdict::Refused,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn row_503_owner_input_unavailable_is_unavailable_never_a_peer() {
+    let h = Harness::new().await;
+    h.check(
+        &[Reply::Answer(
+            503,
+            json!({"code": "owner_input_unavailable",
+                "error": "Owner input verification is unavailable"})
+            .to_string(),
+        )],
+        &OwnerInputVerdict::Unavailable,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn row_an_unknown_verdict_or_no_verdict_is_refused() {
+    let h = Harness::new().await;
+    for unknown in ["peer", "none", "OWNER_BOT", "revoked", ""] {
+        h.check(
+            &[ok(
+                json!({"verdict": unknown, "binding": echoed(&binding()),
+                "expires_at": iso(now_ms() + 30_000)}),
+            )],
+            &OwnerInputVerdict::Refused,
+        )
+        .await;
+    }
+    h.check(&[ok(json!({}))], &OwnerInputVerdict::Refused).await;
+}
+
+#[tokio::test]
+async fn row_malformed_json_is_refused() {
+    let h = Harness::new().await;
+    h.check(
+        &[Reply::Answer(200, "not json".into())],
+        &OwnerInputVerdict::Refused,
+    )
+    .await;
+    h.check(
+        &[Reply::Answer(200, "{\"verdict\": \"not_owner_bot\"".into())],
+        &OwnerInputVerdict::Refused,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn row_404_route_absent_on_an_older_cloud_is_unsupported() {
+    let h = Harness::new().await;
+    h.check(
+        &[Reply::Answer(
+            404,
+            json!({"error": "not_found"}).to_string(),
+        )],
+        &OwnerInputVerdict::Unsupported,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn row_another_5xx_a_rate_limit_or_a_transport_failure_is_unavailable() {
+    let h = Harness::new().await;
+    for status in [408, 429, 500, 502, 504] {
+        h.check(
+            &[Reply::Answer(status, "{}".into())],
+            &OwnerInputVerdict::Unavailable,
+        )
+        .await;
+    }
+    h.check(&[Reply::HangUp], &OwnerInputVerdict::Unavailable)
+        .await;
+}
+
+#[tokio::test]
+async fn row_another_refusal_status_is_refused() {
+    let h = Harness::new().await;
+    for status in [405, 409, 410, 422] {
+        h.check(
+            &[Reply::Answer(status, "{}".into())],
+            &OwnerInputVerdict::Refused,
+        )
+        .await;
     }
 }
 
@@ -315,108 +616,93 @@ async fn a_verified_owner_bot_message_is_attested_for_exactly_its_binding() {
             "message_id": "msg_stored_1",
         })
     );
-    assert!(!attests[0].body.contains("ec2") && !attests[0].body.contains("Khaliq"));
+    assert!(!attests[0].body.contains("build-host") && !attests[0].body.contains("Owner's bot"));
 }
 
 #[tokio::test]
-async fn a_foreign_or_forged_sender_is_refused() {
+async fn a_foreign_or_forged_sender_is_never_verified() {
     let h = Harness::new().await;
-    // Cloud's own refusals of a sender that is not this owner's bot.
-    h.cloud.script([
-        Reply::Answer(
-            200,
-            json!({"verdict": "none", "binding": echoed(&binding()),
-            "expires_at": iso(now_ms() + 30_000)})
-            .to_string(),
+    // Cloud's own answers for a sender that is not this owner's bot, and a
+    // positive verdict naming another sender (a forged or foreign proof).
+    let forged = OwnerInputBinding {
+        sender_agent_id: "agent_someone_else".into(),
+        ..binding()
+    };
+    h.script_and_expect([
+        (
+            ok(json!({"verdict": "refused"})),
+            OwnerInputVerdict::Refused,
         ),
-        Reply::Answer(403, json!({"error": "forbidden"}).to_string()),
-        Reply::Answer(200, json!({"verdict": "peer"}).to_string()),
-        // A verdict naming another sender: a forged/foreign proof.
-        Reply::Answer(
-            200,
-            verdict(
-                &OwnerInputBinding {
-                    sender_agent_id: "agent_someone_else".into(),
-                    ..binding()
-                },
-                30_000,
-            ),
+        (
+            Reply::Answer(403, json!({"verdict": "refused"}).to_string()),
+            OwnerInputVerdict::Refused,
         ),
-    ]);
-    for _ in 0..4 {
-        assert_eq!(h.attest(binding()).await, None);
-    }
-    assert_eq!(h.cloud.attests().len(), 4);
+        (
+            Reply::Answer(200, verdict(&forged, 30_000)),
+            OwnerInputVerdict::Refused,
+        ),
+    ])
+    .await;
+    assert_eq!(h.cloud.attests().len(), 3);
 }
 
 #[tokio::test]
 async fn a_binding_for_another_owner_workspace_or_with_a_missing_field_is_never_asked() {
     let h = Harness::new().await;
-    let foreign = [
-        OwnerInputBinding {
-            owner_user_id: "user_other".into(),
-            ..binding()
-        },
-        OwnerInputBinding {
-            workspace_id: "other-workspace".into(),
-            ..binding()
-        },
-        OwnerInputBinding {
-            sender_agent_id: String::new(),
-            ..binding()
-        },
-        OwnerInputBinding {
-            session_id: " ".into(),
-            ..binding()
-        },
-        OwnerInputBinding {
-            message_id: String::new(),
-            ..binding()
-        },
-        OwnerInputBinding {
-            sender_agent_id: "agent_recipient".into(),
-            ..binding()
-        },
+    let never_asked = [
+        (
+            OwnerInputBinding {
+                owner_user_id: "user_other".into(),
+                ..binding()
+            },
+            OwnerInputVerdict::Refused,
+        ),
+        (
+            OwnerInputBinding {
+                workspace_id: "other-workspace".into(),
+                ..binding()
+            },
+            OwnerInputVerdict::Refused,
+        ),
+        (
+            OwnerInputBinding {
+                sender_agent_id: "agent_recipient".into(),
+                ..binding()
+            },
+            OwnerInputVerdict::Refused,
+        ),
+        (
+            OwnerInputBinding {
+                sender_agent_id: String::new(),
+                ..binding()
+            },
+            OwnerInputVerdict::Refused,
+        ),
+        (
+            OwnerInputBinding {
+                session_id: " ".into(),
+                ..binding()
+            },
+            OwnerInputVerdict::Refused,
+        ),
+        (
+            OwnerInputBinding {
+                message_id: String::new(),
+                ..binding()
+            },
+            OwnerInputVerdict::Refused,
+        ),
     ];
-    for b in foreign {
+    for (b, expected) in never_asked {
         h.cloud.script([Reply::Answer(200, verdict(&b, 30_000))]);
+        assert_eq!(h.verdict(b.clone()).await, expected, "{b:?}");
         assert_eq!(h.attest(b).await, None);
     }
     // Signed out of the person (no user id): nothing is asked either.
     h.sign_in_as(None);
+    assert_eq!(h.verdict(binding()).await, OwnerInputVerdict::Refused);
     assert_eq!(h.attest(binding()).await, None);
     assert!(h.cloud.attests().is_empty());
-}
-
-#[tokio::test]
-async fn a_verdict_that_differs_in_any_one_binding_field_is_refused() {
-    let h = Harness::new().await;
-    let fields: [fn(&mut OwnerInputBinding); 6] = [
-        |b| b.workspace_id = "ws-other".into(),
-        |b| b.owner_user_id = "user_other".into(),
-        |b| b.sender_agent_id = "agent_other".into(),
-        |b| b.recipient_agent_id = "agent_other_recipient".into(),
-        |b| b.session_id = "session_other".into(),
-        |b| b.message_id = "msg_other".into(),
-    ];
-    for change in fields {
-        let mut other = binding();
-        change(&mut other);
-        h.cloud
-            .script([Reply::Answer(200, verdict(&other, 30_000))]);
-        assert_eq!(h.attest(binding()).await, None, "{other:?}");
-    }
-    assert_eq!(h.cloud.attests().len(), 6);
-}
-
-#[tokio::test]
-async fn an_expired_or_over_long_proof_is_refused() {
-    let h = Harness::new().await;
-    for in_ms in [-1_000, 0, MAX_LIFETIME_MS + 5_000, 24 * 3600 * 1000] {
-        h.cloud
-            .script([Reply::Answer(200, verdict(&binding(), in_ms))]);
-        assert_eq!(h.attest(binding()).await, None, "{in_ms}");
-    }
 }
 
 #[tokio::test]
@@ -424,54 +710,17 @@ async fn a_revocation_applies_to_the_next_call_nothing_is_cached() {
     let h = Harness::new().await;
     h.cloud.script([
         Reply::Answer(200, verdict(&binding(), 30_000)),
-        Reply::Answer(
-            200,
-            json!({"verdict": "revoked", "binding": echoed(&binding()),
-            "expires_at": iso(now_ms() + 30_000)})
-            .to_string(),
-        ),
-        Reply::Answer(410, json!({"error": "revoked"}).to_string()),
+        ok(json!({"verdict": "refused"})),
+        Reply::Answer(403, json!({"verdict": "refused"}).to_string()),
     ]);
     assert!(h.attest(binding()).await.is_some());
-    assert_eq!(h.attest(binding()).await, None);
-    assert_eq!(h.attest(binding()).await, None);
+    assert_eq!(h.verdict(binding()).await, OwnerInputVerdict::Refused);
+    assert_eq!(h.verdict(binding()).await, OwnerInputVerdict::Refused);
     assert_eq!(h.cloud.attests().len(), 3);
 }
 
 #[tokio::test]
-async fn a_missing_route_server_error_network_failure_or_unreadable_answer_is_unavailable() {
-    let h = Harness::new().await;
-    h.cloud.script([
-        Reply::Answer(404, json!({"error": "not_found"}).to_string()),
-        Reply::Answer(500, json!({"error": "internal"}).to_string()),
-        Reply::Answer(503, "".into()),
-        Reply::HangUp,
-        Reply::Answer(200, "not json".into()),
-        Reply::Answer(200, json!({"verdict": "owner_bot"}).to_string()),
-        Reply::Answer(
-            200,
-            json!({"verdict": "owner_bot", "binding": echoed(&binding()),
-            "expires_at": "soon"})
-            .to_string(),
-        ),
-        Reply::Answer(
-            200,
-            json!({"verdict": "OWNER_BOT", "binding": echoed(&binding()),
-            "expires_at": iso(now_ms() + 30_000)})
-            .to_string(),
-        ),
-        Reply::Answer(403, json!({"error": "gate_only"}).to_string()),
-    ]);
-    for case in 0..9 {
-        assert_eq!(h.attest(binding()).await, None, "case {case}");
-    }
-    // Nothing scripted is left: the default answer is the missing route.
-    assert_eq!(h.attest(binding()).await, None);
-    assert_eq!(h.cloud.attests().len(), 10);
-}
-
-#[tokio::test]
-async fn a_refused_session_is_renewed_once_and_a_second_refusal_is_unavailable() {
+async fn a_refused_session_is_renewed_once_and_a_second_refusal_is_refused() {
     let h = Harness::new().await;
     h.cloud.script([
         Reply::Answer(401, "{}".into()),
@@ -485,7 +734,7 @@ async fn a_refused_session_is_renewed_once_and_a_second_refusal_is_unavailable()
         Reply::Answer(401, "{}".into()),
         Reply::Answer(401, "{}".into()),
     ]);
-    assert_eq!(h.attest(binding()).await, None);
+    assert_eq!(h.verdict(binding()).await, OwnerInputVerdict::Refused);
 }
 
 #[tokio::test]
@@ -497,7 +746,7 @@ async fn a_retry_for_the_same_message_asks_again_with_the_same_binding_and_sends
         Reply::Answer(200, verdict(&binding(), 30_000)),
     ]);
     let first = h.attest(binding()).await.expect("verified");
-    assert_eq!(h.attest(binding()).await, None);
+    assert_eq!(h.verdict(binding()).await, OwnerInputVerdict::Unavailable);
     let again = h.attest(binding()).await.expect("verified again");
     assert_eq!(first.0, again.0);
     let attests = h.cloud.attests();
@@ -508,35 +757,81 @@ async fn a_retry_for_the_same_message_asks_again_with_the_same_binding_and_sends
 }
 
 #[test]
-fn verify_takes_only_the_exact_positive_verdict_within_the_window() {
+fn classify_maps_every_outcome_onto_the_core_verdicts() {
     let now = 1_800_000_000_000;
     let answer = |verdict: &str, b: &OwnerInputBinding, expires: i64| json!({"verdict": verdict, "binding": echoed(b), "expires_at": iso(expires)});
-    let ok = verify(
-        &binding(),
-        &answer("owner_bot", &binding(), now + 30_000),
-        now,
-    )
-    .unwrap();
-    assert_eq!((ok.binding, ok.expires_at_ms), (binding(), now + 30_000));
-    assert!(verify(
-        &binding(),
-        &answer("owner_bot", &binding(), now + MAX_LIFETIME_MS),
-        now
-    )
-    .is_some());
-    assert!(verify(
-        &binding(),
-        &answer("owner_bot", &binding(), now + MAX_LIFETIME_MS + 1),
-        now
-    )
-    .is_none());
-    assert!(verify(&binding(), &answer("owner_bot", &binding(), now), now).is_none());
-    assert!(verify(&binding(), &answer("owner", &binding(), now + 1_000), now).is_none());
-    assert!(verify(&binding(), &json!(null), now).is_none());
-    // A sender name in place of its id never matches.
-    let named = OwnerInputBinding {
-        sender_agent_id: "khaliq-bot".into(),
-        ..binding()
+    let c = |outcome: Result<&Value, &CloudError>| classify(&binding(), outcome, now);
+    assert_eq!(
+        c(Ok(&answer("owner_bot", &binding(), now + 30_000))),
+        OwnerInputVerdict::Verified(OwnerInputAttestation {
+            binding: binding(),
+            expires_at_ms: now + 30_000,
+        })
+    );
+    assert!(matches!(
+        c(Ok(&answer("owner_bot", &binding(), now + MAX_LIFETIME_MS))),
+        OwnerInputVerdict::Verified(_)
+    ));
+    for unusable in [
+        answer("owner_bot", &binding(), now + MAX_LIFETIME_MS + 1),
+        answer("owner_bot", &binding(), now),
+        answer("owner", &binding(), now + 1_000),
+        // A sender name in place of its id never matches.
+        answer(
+            "owner_bot",
+            &OwnerInputBinding {
+                sender_agent_id: "khaliq-bot".into(),
+                ..binding()
+            },
+            now + 1_000,
+        ),
+        json!({"verdict": "owner_bot", "binding": echoed(&binding()), "expires_at": "soon"}),
+        json!({"verdict": "owner_bot"}),
+        json!({"verdict": 1}),
+        json!(null),
+        json!("not_owner_bot"),
+    ] {
+        assert_eq!(c(Ok(&unusable)), OwnerInputVerdict::Refused, "{unusable}");
+    }
+    assert_eq!(
+        c(Ok(&json!({"verdict": "not_owner_bot"}))),
+        OwnerInputVerdict::NotOwner
+    );
+    assert_eq!(
+        c(Ok(&json!({"verdict": "refused"}))),
+        OwnerInputVerdict::Refused
+    );
+    let status = |status: u16| CloudError::Status {
+        status,
+        message: None,
     };
-    assert!(verify(&binding(), &answer("owner_bot", &named, now + 1_000), now).is_none());
+    for refused in [
+        CloudError::Rejected,
+        CloudError::SignedOut,
+        CloudError::GateOnly {
+            relaygate_url: None,
+        },
+        status(401),
+        status(403),
+    ] {
+        assert_eq!(c(Err(&refused)), OwnerInputVerdict::Refused, "{refused:?}");
+    }
+    for refused in [status(400), status(410), status(422)] {
+        assert_eq!(c(Err(&refused)), OwnerInputVerdict::Refused, "{refused:?}");
+    }
+    assert_eq!(c(Err(&status(404))), OwnerInputVerdict::Unsupported);
+    for unavailable in [
+        status(503),
+        status(500),
+        status(599),
+        status(408),
+        status(429),
+        CloudError::Unreachable,
+    ] {
+        assert_eq!(
+            c(Err(&unavailable)),
+            OwnerInputVerdict::Unavailable,
+            "{unavailable:?}"
+        );
+    }
 }
