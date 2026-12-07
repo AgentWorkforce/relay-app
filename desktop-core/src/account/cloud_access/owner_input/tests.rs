@@ -1,14 +1,13 @@
 //! `Account`'s owner-input verdict against an in-process fake Cloud speaking
 //! Cloud's contract (cloud #6965 @50333f061). All verdicts here are
 //! synthetic: they prove the adapter's local checks, its classification of
-//! every answer into `OwnerInputVerdict`, and the core trait's collapse of
-//! everything but a valid `owner_bot` to `None`, not Cloud's own owner-root
-//! check.
-use super::{classify, verdict as account_verdict, OwnerInputVerdict, MAX_LIFETIME_MS};
+//! every answer into the core's typed `OwnerInputVerdict`, and that the core
+//! trait receives that verdict unchanged, not Cloud's own owner-root check.
+use super::{classify, verdict as account_verdict, MAX_LIFETIME_MS};
 use crate::account::Account;
 use crate::history::uploader::{ProcessRunner, Uploader};
 use agent_relay_node::relay::cloud_session::{
-    CloudAccess, CloudError, Identity, OwnerInputAttestation, OwnerInputBinding,
+    CloudAccess, CloudError, Identity, OwnerInputAttestation, OwnerInputBinding, OwnerInputVerdict,
 };
 use agent_relay_node::relay::daemon::{Config, Core, Plugins};
 use agent_relay_node::relay::delivery::DeliveryTiming;
@@ -287,11 +286,19 @@ impl Harness {
         });
     }
 
-    async fn attest(&self, b: OwnerInputBinding) -> Option<(OwnerInputBinding, i64)> {
+    /// The core trait's answer, `CloudAccess::attest_owner_input`.
+    async fn attest(&self, b: OwnerInputBinding) -> OwnerInputVerdict {
         tokio::time::timeout(Duration::from_secs(10), self.account.attest_owner_input(b))
             .await
             .expect("attest_owner_input must not hang")
-            .map(|proof| (proof.binding, proof.expires_at_ms))
+    }
+
+    /// The core trait's proof, for an answer that must be `Verified`.
+    async fn proof(&self, b: OwnerInputBinding) -> (OwnerInputBinding, i64) {
+        match self.attest(b).await {
+            OwnerInputVerdict::Verified(proof) => (proof.binding, proof.expires_at_ms),
+            other => panic!("expected Verified, got {other:?}"),
+        }
     }
 
     async fn verdict(&self, b: OwnerInputBinding) -> OwnerInputVerdict {
@@ -300,31 +307,20 @@ impl Harness {
             .expect("the owner-input verdict must not hang")
     }
 
-    /// Scripts `replies` once for the typed verdict and once more for the
-    /// core trait, and checks both: the verdict is `expected`, and the
-    /// trait answers `Some` exactly when it is `Verified`.
+    /// Scripts `replies` once for the adapter's verdict and once more for
+    /// the core trait, and checks both are `expected`: the trait hands the
+    /// core the typed verdict unchanged.
     async fn check(&self, replies: &[Reply], expected: &OwnerInputVerdict) {
         self.cloud.script(replies.iter().cloned());
         let got = self.verdict(binding()).await;
-        assert!(
-            match (&got, expected) {
-                // The expiry is relative to the moment the reply was built.
-                (OwnerInputVerdict::Verified(a), OwnerInputVerdict::Verified(b)) =>
-                    a.binding == b.binding,
-                _ => &got == expected,
-            },
-            "got {got:?}, expected {expected:?}"
-        );
+        assert!(same(&got, expected), "got {got:?}, expected {expected:?}");
         self.cloud.script(replies.iter().cloned());
         let core = self.attest(binding()).await;
-        assert_eq!(
-            core.is_some(),
-            matches!(expected, OwnerInputVerdict::Verified(_)),
+        assert!(
+            same(&core, expected),
             "core answer {core:?} for {expected:?}"
         );
-        if let Some((proved, _)) = core {
-            assert_eq!(proved, binding());
-        }
+        assert_ne!(core, OwnerInputVerdict::Unsupported);
     }
 }
 
@@ -335,6 +331,15 @@ impl Harness {
             self.cloud.script([reply]);
             assert_eq!(self.verdict(binding()).await, expected);
         }
+    }
+}
+
+/// `a` is `b`, but a `Verified` expiry is relative to the moment its reply
+/// was built, so only its binding is compared.
+fn same(a: &OwnerInputVerdict, b: &OwnerInputVerdict) -> bool {
+    match (a, b) {
+        (OwnerInputVerdict::Verified(a), OwnerInputVerdict::Verified(b)) => a.binding == b.binding,
+        _ => a == b,
     }
 }
 
@@ -363,7 +368,7 @@ async fn row_owner_bot_for_the_exact_binding_is_verified() {
 }
 
 #[tokio::test]
-async fn row_owner_bot_naming_another_value_in_any_binding_field_is_refused() {
+async fn row_owner_bot_naming_another_value_in_any_binding_field_is_unavailable() {
     let h = Harness::new().await;
     let fields: [fn(&mut OwnerInputBinding); 6] = [
         |b| b.workspace_id = "ws-other".into(),
@@ -378,14 +383,14 @@ async fn row_owner_bot_naming_another_value_in_any_binding_field_is_refused() {
         change(&mut other);
         h.check(
             &[Reply::Answer(200, verdict(&other, 30_000))],
-            &OwnerInputVerdict::Refused,
+            &OwnerInputVerdict::Unavailable,
         )
         .await;
     }
 }
 
 #[tokio::test]
-async fn row_owner_bot_with_the_request_field_name_for_the_session_is_refused() {
+async fn row_owner_bot_with_the_request_field_name_for_the_session_is_unavailable() {
     // The answer names the session `session_id`; the request's
     // `recipient_session_id` in its place is an unreadable binding.
     let h = Harness::new().await;
@@ -395,43 +400,43 @@ async fn row_owner_bot_with_the_request_field_name_for_the_session_is_refused() 
     h.check(
         &[ok(json!({"verdict": "owner_bot", "binding": wrong,
             "expires_at": iso(now_ms() + 30_000)}))],
-        &OwnerInputVerdict::Refused,
+        &OwnerInputVerdict::Unavailable,
     )
     .await;
 }
 
 #[tokio::test]
-async fn row_owner_bot_already_expired_is_refused() {
+async fn row_owner_bot_already_expired_is_unavailable() {
     let h = Harness::new().await;
     for in_ms in [-1_000, 0] {
         h.check(
             &[Reply::Answer(200, verdict(&binding(), in_ms))],
-            &OwnerInputVerdict::Refused,
+            &OwnerInputVerdict::Unavailable,
         )
         .await;
     }
 }
 
 #[tokio::test]
-async fn row_owner_bot_expiring_more_than_60_s_away_is_refused() {
+async fn row_owner_bot_expiring_more_than_60_s_away_is_unavailable() {
     let h = Harness::new().await;
     for in_ms in [MAX_LIFETIME_MS + 5_000, 24 * 3600 * 1000] {
         h.check(
             &[Reply::Answer(200, verdict(&binding(), in_ms))],
-            &OwnerInputVerdict::Refused,
+            &OwnerInputVerdict::Unavailable,
         )
         .await;
     }
 }
 
 #[tokio::test]
-async fn row_owner_bot_without_expires_at_is_refused() {
+async fn row_owner_bot_without_expires_at_is_unavailable() {
     let h = Harness::new().await;
     h.check(
         &[ok(
             json!({"verdict": "owner_bot", "binding": echoed(&binding())}),
         )],
-        &OwnerInputVerdict::Refused,
+        &OwnerInputVerdict::Unavailable,
     )
     .await;
 }
@@ -495,14 +500,14 @@ async fn row_403_is_refused() {
 }
 
 #[tokio::test]
-async fn row_400_is_refused() {
+async fn row_400_request_validation_is_unavailable() {
     let h = Harness::new().await;
     h.check(
         &[Reply::Answer(
             400,
             json!({"code": "invalid_request", "error": "Invalid request"}).to_string(),
         )],
-        &OwnerInputVerdict::Refused,
+        &OwnerInputVerdict::Unavailable,
     )
     .await;
 }
@@ -523,7 +528,7 @@ async fn row_503_owner_input_unavailable_is_unavailable_never_a_peer() {
 }
 
 #[tokio::test]
-async fn row_an_unknown_verdict_or_no_verdict_is_refused() {
+async fn row_an_unknown_verdict_or_no_verdict_is_unavailable() {
     let h = Harness::new().await;
     for unknown in ["peer", "none", "OWNER_BOT", "revoked", ""] {
         h.check(
@@ -531,37 +536,40 @@ async fn row_an_unknown_verdict_or_no_verdict_is_refused() {
                 json!({"verdict": unknown, "binding": echoed(&binding()),
                 "expires_at": iso(now_ms() + 30_000)}),
             )],
-            &OwnerInputVerdict::Refused,
+            &OwnerInputVerdict::Unavailable,
         )
         .await;
     }
-    h.check(&[ok(json!({}))], &OwnerInputVerdict::Refused).await;
+    h.check(&[ok(json!({}))], &OwnerInputVerdict::Unavailable)
+        .await;
 }
 
 #[tokio::test]
-async fn row_malformed_json_is_refused() {
+async fn row_malformed_json_is_unavailable() {
     let h = Harness::new().await;
     h.check(
         &[Reply::Answer(200, "not json".into())],
-        &OwnerInputVerdict::Refused,
+        &OwnerInputVerdict::Unavailable,
     )
     .await;
     h.check(
         &[Reply::Answer(200, "{\"verdict\": \"not_owner_bot\"".into())],
-        &OwnerInputVerdict::Refused,
+        &OwnerInputVerdict::Unavailable,
     )
     .await;
 }
 
 #[tokio::test]
-async fn row_404_route_absent_on_an_older_cloud_is_unsupported() {
+async fn row_404_route_absent_on_an_older_cloud_is_unavailable_not_unsupported() {
+    // `Unsupported` means an adapter that deliberately classifies nothing;
+    // a missing route is only a verdict that could not be established.
     let h = Harness::new().await;
     h.check(
         &[Reply::Answer(
             404,
             json!({"error": "not_found"}).to_string(),
         )],
-        &OwnerInputVerdict::Unsupported,
+        &OwnerInputVerdict::Unavailable,
     )
     .await;
 }
@@ -581,12 +589,12 @@ async fn row_another_5xx_a_rate_limit_or_a_transport_failure_is_unavailable() {
 }
 
 #[tokio::test]
-async fn row_another_refusal_status_is_refused() {
+async fn row_any_other_non_2xx_status_is_unavailable() {
     let h = Harness::new().await;
-    for status in [405, 409, 410, 422] {
+    for status in [405, 409, 410, 422, 451] {
         h.check(
             &[Reply::Answer(status, "{}".into())],
-            &OwnerInputVerdict::Refused,
+            &OwnerInputVerdict::Unavailable,
         )
         .await;
     }
@@ -598,7 +606,7 @@ async fn a_verified_owner_bot_message_is_attested_for_exactly_its_binding() {
     h.cloud
         .script([Reply::Answer(200, verdict(&binding(), 30_000))]);
     let before = now_ms();
-    let (proved, expires) = h.attest(binding()).await.expect("verified");
+    let (proved, expires) = h.proof(binding()).await;
     assert_eq!(proved, binding());
     assert!(expires > before && expires <= now_ms() + MAX_LIFETIME_MS);
     let attests = h.cloud.attests();
@@ -639,7 +647,7 @@ async fn a_foreign_or_forged_sender_is_never_verified() {
         ),
         (
             Reply::Answer(200, verdict(&forged, 30_000)),
-            OwnerInputVerdict::Refused,
+            OwnerInputVerdict::Unavailable,
         ),
     ])
     .await;
@@ -696,12 +704,12 @@ async fn a_binding_for_another_owner_workspace_or_with_a_missing_field_is_never_
     for (b, expected) in never_asked {
         h.cloud.script([Reply::Answer(200, verdict(&b, 30_000))]);
         assert_eq!(h.verdict(b.clone()).await, expected, "{b:?}");
-        assert_eq!(h.attest(b).await, None);
+        assert_eq!(h.attest(b).await, OwnerInputVerdict::Refused);
     }
     // Signed out of the person (no user id): nothing is asked either.
     h.sign_in_as(None);
     assert_eq!(h.verdict(binding()).await, OwnerInputVerdict::Refused);
-    assert_eq!(h.attest(binding()).await, None);
+    assert_eq!(h.attest(binding()).await, OwnerInputVerdict::Refused);
     assert!(h.cloud.attests().is_empty());
 }
 
@@ -713,7 +721,10 @@ async fn a_revocation_applies_to_the_next_call_nothing_is_cached() {
         ok(json!({"verdict": "refused"})),
         Reply::Answer(403, json!({"verdict": "refused"}).to_string()),
     ]);
-    assert!(h.attest(binding()).await.is_some());
+    assert!(matches!(
+        h.attest(binding()).await,
+        OwnerInputVerdict::Verified(_)
+    ));
     assert_eq!(h.verdict(binding()).await, OwnerInputVerdict::Refused);
     assert_eq!(h.verdict(binding()).await, OwnerInputVerdict::Refused);
     assert_eq!(h.cloud.attests().len(), 3);
@@ -726,7 +737,10 @@ async fn a_refused_session_is_renewed_once_and_a_second_refusal_is_refused() {
         Reply::Answer(401, "{}".into()),
         Reply::Answer(200, verdict(&binding(), 30_000)),
     ]);
-    assert!(h.attest(binding()).await.is_some());
+    assert!(matches!(
+        h.attest(binding()).await,
+        OwnerInputVerdict::Verified(_)
+    ));
     assert_eq!(h.cloud.refreshes.load(Ordering::SeqCst), 1);
     let attests = h.cloud.attests();
     assert_eq!(attests[1].authorization, "Bearer renewed-access");
@@ -745,9 +759,9 @@ async fn a_retry_for_the_same_message_asks_again_with_the_same_binding_and_sends
         Reply::Answer(503, "{}".into()),
         Reply::Answer(200, verdict(&binding(), 30_000)),
     ]);
-    let first = h.attest(binding()).await.expect("verified");
+    let first = h.proof(binding()).await;
     assert_eq!(h.verdict(binding()).await, OwnerInputVerdict::Unavailable);
-    let again = h.attest(binding()).await.expect("verified again");
+    let again = h.proof(binding()).await;
     assert_eq!(first.0, again.0);
     let attests = h.cloud.attests();
     assert_eq!(attests.len(), 3);
@@ -791,7 +805,11 @@ fn classify_maps_every_outcome_onto_the_core_verdicts() {
         json!(null),
         json!("not_owner_bot"),
     ] {
-        assert_eq!(c(Ok(&unusable)), OwnerInputVerdict::Refused, "{unusable}");
+        assert_eq!(
+            c(Ok(&unusable)),
+            OwnerInputVerdict::Unavailable,
+            "{unusable}"
+        );
     }
     assert_eq!(
         c(Ok(&json!({"verdict": "not_owner_bot"}))),
@@ -816,11 +834,11 @@ fn classify_maps_every_outcome_onto_the_core_verdicts() {
     ] {
         assert_eq!(c(Err(&refused)), OwnerInputVerdict::Refused, "{refused:?}");
     }
-    for refused in [status(400), status(410), status(422)] {
-        assert_eq!(c(Err(&refused)), OwnerInputVerdict::Refused, "{refused:?}");
-    }
-    assert_eq!(c(Err(&status(404))), OwnerInputVerdict::Unsupported);
     for unavailable in [
+        status(400),
+        status(404),
+        status(410),
+        status(422),
         status(503),
         status(500),
         status(599),
@@ -833,5 +851,44 @@ fn classify_maps_every_outcome_onto_the_core_verdicts() {
             OwnerInputVerdict::Unavailable,
             "{unavailable:?}"
         );
+    }
+}
+
+/// Every verdict the adapter produces reaches the core trait unchanged, one
+/// scripted answer each. `Unsupported` has no Cloud answer: this adapter
+/// never produces it (only an adapter that deliberately classifies nothing
+/// does), and it is the core's own type, so it would pass through as is.
+#[tokio::test]
+async fn each_verdict_reaches_the_core_unchanged() {
+    let h = Harness::new().await;
+    let cases = [
+        (Reply::Answer(200, verdict(&binding(), 30_000)), owner_bot()),
+        (
+            ok(json!({"verdict": "not_owner_bot"})),
+            OwnerInputVerdict::NotOwner,
+        ),
+        (
+            ok(json!({"verdict": "refused"})),
+            OwnerInputVerdict::Refused,
+        ),
+        (
+            Reply::Answer(503, "{}".into()),
+            OwnerInputVerdict::Unavailable,
+        ),
+    ];
+    for (reply, expected) in cases {
+        h.check(&[reply], &expected).await;
+    }
+    // A sweep of every answer shape the rows above use: none is ever
+    // `Unsupported` at the core.
+    for reply in [
+        Reply::Answer(404, "{}".into()),
+        Reply::Answer(400, "{}".into()),
+        Reply::Answer(200, "not json".into()),
+        ok(json!({"verdict": "unknown"})),
+        Reply::HangUp,
+    ] {
+        h.cloud.script([reply]);
+        assert_eq!(h.attest(binding()).await, OwnerInputVerdict::Unavailable);
     }
 }
