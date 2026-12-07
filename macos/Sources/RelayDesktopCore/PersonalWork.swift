@@ -114,16 +114,20 @@ public enum PersonalWorkView: Equatable, Sendable {
 }
 
 public enum PersonalWork {
-    /// The view for `identity` (`site|account|workspace`): nothing without
-    /// an attested person `scope`; nothing until `answer` was read for this
-    /// identity (`workGroupsIdentity`); nothing wider than one consistent
-    /// traversal for `workspace`; else every group with every session, each
-    /// with the chat `chats` gives it.
-    public static func view(scope: WorkGroupsScope?, answer: WorkGroupsAnswer?, workspace: String,
-                            identity: String, workGroupsIdentity: String,
+    /// The view for `identity` (`site|account|workspace`, signed in to
+    /// `workspace`): nothing without an attested person `scope`; nothing
+    /// read for another identity (`workGroupsIdentity`); nothing when the
+    /// last read for it failed (`readFailed`); nothing until `answer` was
+    /// read; nothing wider than one consistent traversal for `workspace`;
+    /// else every group with every session, each with the chat `chats`
+    /// gives it.
+    public static func view(scope: WorkGroupsScope?, answer: WorkGroupsAnswer?, readFailed: Bool,
+                            workspace: String, identity: String, workGroupsIdentity: String,
                             chats: @autoclosure () -> PersonalWorkChats) -> PersonalWorkView {
         guard scope == .person else { return .unavailableScope }
-        guard let answer, workGroupsIdentity == identity else { return .reading }
+        guard workGroupsIdentity == identity else { return .reading }
+        guard !readFailed else { return .unavailableRead }
+        guard let answer else { return .reading }
         guard let topics = WorkGroupTopic.topics(answer, workspace: workspace) else { return .unavailableRead }
         let chats = chats()
         return .ok(topics.map { topic in

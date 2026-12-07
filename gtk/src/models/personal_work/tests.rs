@@ -48,22 +48,21 @@ fn scope(value: &Value) -> Option<WorkGroupsScope> {
     }
 }
 
+/// A page a case names (a verbatim golden) or gives inline (synthetic).
+fn case_page(page_value: &Value) -> Value {
+    match page_value.as_str() {
+        Some(name) => page(name),
+        None => page_value.clone(),
+    }
+}
+
 /// The view one case gives, with its scope replaced by `scope` when given.
 fn run(case: &Value, replaced: Option<Option<WorkGroupsScope>>) -> PersonalWorkView {
     let answer = (!case["answer"].is_null()).then(|| {
         let outcome: WorkGroupsOutcome =
             serde_json::from_value(case["answer"]["outcome"].clone()).unwrap();
-        let pages = case["answer"]["pages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|name| page(name.as_str().unwrap()))
-            .collect();
-        WorkGroupsAnswer {
-            outcome,
-            pages,
-            reason: None,
-        }
+        let pages = case["answer"]["pages"].as_array().unwrap().iter().map(case_page).collect();
+        WorkGroupsAnswer { outcome, pages, reason: None }
     });
     let local: Vec<_> = case["local"]
         .as_array()
@@ -76,20 +75,21 @@ fn run(case: &Value, replaced: Option<Option<WorkGroupsScope>>) -> PersonalWorkV
         })
         .collect();
     let roster: Vec<RosterAgent> = serde_json::from_value(case["roster"].clone()).unwrap();
-    personal_work_view(
-        replaced.unwrap_or_else(|| scope(&case["scope"])),
-        answer.as_ref(),
-        "example-workspace",
-        case["identity"].as_str().unwrap(),
-        case["workGroupsIdentity"].as_str().unwrap(),
-        || PersonalWorkChats::new(&local, &roster),
-    )
+    let read = PersonalWorkRead {
+        scope: replaced.unwrap_or_else(|| scope(&case["scope"])),
+        answer: answer.as_ref(),
+        failed: case["readFailed"].as_bool().unwrap(),
+        work_groups_identity: case["workGroupsIdentity"].as_str().unwrap(),
+        identity: case["identity"].as_str().unwrap(),
+        workspace: case["workspace"].as_str().unwrap(),
+    };
+    personal_work_view(&read, || PersonalWorkChats::new(&local, &roster))
 }
 
 #[test]
 fn every_shared_case() {
     let cases = cases();
-    assert!(cases.len() >= 18);
+    assert!(cases.len() >= 23);
     for case in &cases {
         let name = case["name"].as_str().unwrap();
         let why = case["why"].as_str().unwrap();
