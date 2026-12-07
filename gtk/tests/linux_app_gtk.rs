@@ -4389,6 +4389,77 @@ fn spawned_agents_can_let_teammates_spawn_here(runtime: &tokio::runtime::Runtime
     case.pump(|case| !case.called("spawn.claim.retry").is_empty());
 }
 
+/// Share subscription usage is on by default, even from a core whose
+/// settings leave the key out; turning it off and on goes through
+/// `settings.set`, and an organization lock that holds it off wins.
+fn spawn_subscription_usage_defaults_on_and_honors_a_lock(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::SPAWN_SHARE_USAGE_TITLE;
+
+    let case = Case::new(runtime);
+    let mut spawning = settings();
+    spawning["accept_spawns"] = json!(true);
+    // No `spawn_share_usage` in the answer: the app falls back to on.
+    spawning.as_object_mut().unwrap().remove("spawn_share_usage");
+    case.answer(
+        "settings.get",
+        check::<method::SettingsGet>(spawning.clone()),
+    );
+    spawning["spawn_share_usage"] = json!(false);
+    case.answer(
+        "settings.set",
+        check::<method::SettingsSet>(spawning.clone()),
+    );
+    case.sign_in();
+    case.app.go(Page::Settings(Pane::Relay));
+    case.pump(|case| {
+        case.settings_labels()
+            .contains(&SPAWN_SHARE_USAGE_TITLE.to_string())
+    });
+
+    let usage_switch = || {
+        let mut found = None;
+        walk(
+            case.app.shell().unwrap().settings.column.upcast_ref(),
+            &mut |widget| {
+                if let Some(switch) = widget.downcast_ref::<gtk::Switch>() {
+                    let row = switch.parent().and_then(|holder| holder.parent()).unwrap();
+                    if labels(&row).contains(&SPAWN_SHARE_USAGE_TITLE.to_string()) {
+                        found = Some(switch.clone());
+                    }
+                }
+            },
+        );
+        found.unwrap()
+    };
+    assert!(usage_switch().is_active(), "on by default");
+
+    usage_switch().set_active(false);
+    case.pump(|case| {
+        case.app.with_state(|state| {
+            state.settings.as_ref().and_then(|s| s.spawn_share_usage) == Some(false)
+                && !state.setting_pending("spawn_share_usage")
+        })
+    });
+    assert_eq!(
+        case.called("settings.set")[0],
+        json!({"spawn_share_usage": false})
+    );
+    assert!(!usage_switch().is_active());
+
+    // Turning it back on while the organization locks it off: the lock wins.
+    spawning["organization_policy"] = json!({
+        "managed": true, "locked": ["spawn_share_usage"], "defaults": [], "mismatched": []
+    });
+    case.answer("settings.set", check::<method::SettingsSet>(spawning));
+    usage_switch().set_active(true);
+    case.pump(|case| case.called("settings.set").len() == 2 && !usage_switch().is_sensitive());
+    assert_eq!(
+        case.called("settings.set")[1],
+        json!({"spawn_share_usage": true})
+    );
+    assert!(!usage_switch().is_active());
+}
+
 /// The urgent-notifications status is its own line under the unchanged
 /// detail, as on the Mac; the app reports what the OS lets it show
 /// (`unknown` on Linux) and takes the core's answer when it differs.
@@ -6346,6 +6417,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "trusted_senders_list_workspace_people_with_their_toggle",
         trusted_senders_list_workspace_people_with_their_toggle,
+    ),
+    (
+        "spawn_subscription_usage_defaults_on_and_honors_a_lock",
+        spawn_subscription_usage_defaults_on_and_honors_a_lock,
     ),
     (
         "spawned_agents_can_let_teammates_spawn_here",

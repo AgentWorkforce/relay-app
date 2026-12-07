@@ -86,6 +86,7 @@ pub enum Key {
     SpawnMaxAgents,
     SpawnNativeInput,
     SpawnRequesterApprovals,
+    SpawnShareUsage,
     SpawnRepositories,
     SpawnFullAccessClaude,
     SpawnFullAccessCodex,
@@ -113,8 +114,36 @@ pub const MAX_LIST_ENTRY_CHARS: usize = 200;
 pub const MAX_REPOSITORY_PART: usize = 100;
 const BILLING: &[&str] = &["subscription", "api", "unspecified"];
 
+/// Each key's name in the document, one row per key in [`Key::ALL`]: a
+/// table rather than a match, so adding a key adds no branch.
+const NAMES: [(Key, &str); 23] = [
+    (Key::SharingMode, "sharing_mode"),
+    (Key::UploadControl, "upload_control"),
+    (Key::OopsWindowSeconds, "oops_window_seconds"),
+    (Key::UserRetroactiveDelete, "user_retroactive_delete"),
+    (Key::PeriodicPublishSeconds, "periodic_publish_seconds"),
+    (Key::AcceptSpawns, "accept_spawns"),
+    (Key::SpawnAllowTeammates, "spawn_allow_teammates"),
+    (Key::SpawnMaxAgents, "spawn_max_agents"),
+    (Key::SpawnNativeInput, "spawn_native_input"),
+    (Key::SpawnShareUsage, "spawn_share_usage"),
+    (Key::SpawnRequesterApprovals, "spawn_requester_approvals"),
+    (Key::SpawnRepositories, "spawn_repositories"),
+    (Key::SpawnFullAccessClaude, "spawn_full_access_claude"),
+    (Key::SpawnFullAccessCodex, "spawn_full_access_codex"),
+    (Key::SpawnBillingClaude, "spawn_billing_claude"),
+    (Key::SpawnBillingCodex, "spawn_billing_codex"),
+    (Key::AutoJoinGeneral, "auto_join_general"),
+    (Key::AutoJoinRepositories, "auto_join_repositories"),
+    (Key::TrustWorkspaceMembers, "trust_workspace_members"),
+    (Key::InboundDefault, "inbound_default"),
+    (Key::TrustedRelaySenders, "trusted_relay_senders"),
+    (Key::AdminSenders, "admin_senders"),
+    (Key::AnalyticsEnabled, "analytics_enabled"),
+];
+
 impl Key {
-    pub const ALL: [Key; 22] = [
+    pub const ALL: [Key; 23] = [
         Key::SharingMode,
         Key::UploadControl,
         Key::OopsWindowSeconds,
@@ -125,6 +154,7 @@ impl Key {
         Key::SpawnMaxAgents,
         Key::SpawnNativeInput,
         Key::SpawnRequesterApprovals,
+        Key::SpawnShareUsage,
         Key::SpawnRepositories,
         Key::SpawnFullAccessClaude,
         Key::SpawnFullAccessCodex,
@@ -141,30 +171,10 @@ impl Key {
 
     /// The key's name in the document.
     pub fn name(self) -> &'static str {
-        match self {
-            Key::SharingMode => "sharing_mode",
-            Key::UploadControl => "upload_control",
-            Key::OopsWindowSeconds => "oops_window_seconds",
-            Key::UserRetroactiveDelete => "user_retroactive_delete",
-            Key::PeriodicPublishSeconds => "periodic_publish_seconds",
-            Key::AcceptSpawns => "accept_spawns",
-            Key::SpawnAllowTeammates => "spawn_allow_teammates",
-            Key::SpawnMaxAgents => "spawn_max_agents",
-            Key::SpawnNativeInput => "spawn_native_input",
-            Key::SpawnRequesterApprovals => "spawn_requester_approvals",
-            Key::SpawnRepositories => "spawn_repositories",
-            Key::SpawnFullAccessClaude => "spawn_full_access_claude",
-            Key::SpawnFullAccessCodex => "spawn_full_access_codex",
-            Key::SpawnBillingClaude => "spawn_billing_claude",
-            Key::SpawnBillingCodex => "spawn_billing_codex",
-            Key::AutoJoinGeneral => "auto_join_general",
-            Key::AutoJoinRepositories => "auto_join_repositories",
-            Key::TrustWorkspaceMembers => "trust_workspace_members",
-            Key::InboundDefault => "inbound_default",
-            Key::TrustedRelaySenders => "trusted_relay_senders",
-            Key::AdminSenders => "admin_senders",
-            Key::AnalyticsEnabled => "analytics_enabled",
-        }
+        NAMES
+            .iter()
+            .find(|(key, _)| *key == self)
+            .map_or("", |(_, name)| name)
     }
 
     pub fn from_name(name: &str) -> Option<Key> {
@@ -184,6 +194,7 @@ impl Key {
             | Key::SpawnMaxAgents
             | Key::SpawnNativeInput
             | Key::SpawnRequesterApprovals
+            | Key::SpawnShareUsage
             | Key::SpawnRepositories
             | Key::SpawnFullAccessClaude
             | Key::SpawnFullAccessCodex
@@ -220,6 +231,7 @@ impl Key {
                 | Key::SpawnAllowTeammates
                 | Key::SpawnNativeInput
                 | Key::SpawnRequesterApprovals
+                | Key::SpawnShareUsage
                 | Key::SpawnRepositories
                 | Key::SpawnFullAccessClaude
                 | Key::SpawnFullAccessCodex
@@ -248,6 +260,7 @@ impl Key {
             | Key::SpawnAllowTeammates
             | Key::SpawnNativeInput
             | Key::SpawnRequesterApprovals
+            | Key::SpawnShareUsage
             | Key::SpawnFullAccessClaude
             | Key::SpawnFullAccessCodex
             | Key::AutoJoinGeneral

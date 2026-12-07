@@ -6115,6 +6115,45 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(core.lastParams("settings.set")?["spawn_allow_teammates"] as? Bool, true)
     }
 
+    func testSubscriptionUsageShowsOnWhenTheCoreLeavesItOut() async {
+        // The fake core's settings carry no `spawn_share_usage`.
+        let model = model()
+        defer { model.shutdown() }
+        await model.loadSettings()
+        XCTAssertNotNil(model.settings)
+        XCTAssertNil(model.settings?.spawnShareUsage)
+        XCTAssertTrue(SpawnCopy.shareUsageOn(model.settings), "on by default")
+        XCTAssertTrue(SpawnCopy.shareUsageOn(nil), "on before settings load")
+    }
+
+    func testSubscriptionUsageWritesAndUsesTheConfirmedSetting() async {
+        core.on("settings.set") { params in
+            var saved = Self.settings(analytics: true)
+            let sharing = params["spawn_share_usage"] as? Bool ?? false
+            saved["spawn_share_usage"] = sharing
+            if !sharing {
+                let policy: [String: Any] = [
+                    "managed": true, "locked": ["spawn_share_usage"],
+                    "defaults": [String](), "mismatched": [String](),
+                ]
+                saved["organization_policy"] = policy
+            }
+            return saved
+        }
+        let model = model()
+        defer { model.shutdown() }
+
+        let enabled = await model.setSetting(SettingsChange(spawnShareUsage: true))
+        XCTAssertNil(enabled)
+        XCTAssertEqual(core.lastParams("settings.set")?["spawn_share_usage"] as? Bool, true)
+        XCTAssertEqual(model.settings?.spawnShareUsage, true)
+        let disabled = await model.setSetting(SettingsChange(spawnShareUsage: false))
+        XCTAssertNil(disabled)
+        XCTAssertEqual(core.lastParams("settings.set")?["spawn_share_usage"] as? Bool, false)
+        XCTAssertEqual(model.settings?.spawnShareUsage, false)
+        XCTAssertTrue(OrganizationPolicyCopy.isLocked(model.settings?.organizationPolicy, "spawn_share_usage"))
+    }
+
     func testClaudeDeliveryRefreshClearsAnEarlierError() async {
         let model = model()
         core.on("claude_delivery.status") { _ in

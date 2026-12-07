@@ -59,6 +59,15 @@ public enum SpawnCopy {
         return nodeNameUnavailable
     }
 
+    /// `spawn_share_usage`, on unless turned off.
+    /// Whether Share subscription usage shows as on: what the core says, and
+    /// on when it says nothing (an older core, or settings not loaded yet).
+    public static func shareUsageOn(_ settings: SettingsValues?) -> Bool {
+        settings?.spawnShareUsage ?? true
+    }
+    public static let shareUsageTitle = "Share subscription usage"
+    public static let shareUsageDetail = "On: people and agents who can see this computer’s spawn capabilities in your workspace can see Claude’s usage percentages, reset times and plan. Account identifiers are omitted. Off: collection stops and the next update removes usage."
+
     public static let nativeInputTitle = "Native input from the spawning agent"
     public static let nativeInputDetail = "Off: messages arrive as peer messages. On: the agent that spawned a headless session can send native user input to it. Other agents remain peers."
 

@@ -204,6 +204,20 @@ private struct SpawnSettingsSection: View {
                     )
                     SettingsDivider()
                     SettingsToggleRow(
+                        title: SpawnCopy.shareUsageTitle,
+                        detail: SpawnCopy.shareUsageDetail,
+                        systemImage: "gauge.with.dots.needle.50percent",
+                        notice: model.settingErrors["spawn_share_usage"],
+                        isPending: model.isSettingPending("spawn_share_usage"),
+                        organization: OrganizationPolicyCopy.note(policy, "spawn_share_usage"),
+                        locked: OrganizationPolicyCopy.isLocked(policy, "spawn_share_usage"),
+                        isOn: Binding(
+                            get: { SpawnCopy.shareUsageOn(model.settings) },
+                            set: { value in Task { await model.setSetting(SettingsChange(spawnShareUsage: value)) } }
+                        )
+                    )
+                    SettingsDivider()
+                    SettingsToggleRow(
                         title: SpawnCopy.nativeInputTitle,
                         detail: SpawnCopy.nativeInputDetail,
                         systemImage: "text.bubble",
