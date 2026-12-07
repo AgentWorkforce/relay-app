@@ -7,13 +7,21 @@
 //! asks Cloud to group the sessions again. Topics on Sessions
 //! (`agent_chats.rs`) lists the same projects with [`topic_row`] when the
 //! pipeline's work groups (`work_group_topics.rs`) could not be read.
+//!
+//! Your work, under the current work, is the work groups attested as the
+//! person's (`models/personal_work.rs`), read-only: every session listed,
+//! opening here only when it is on this computer. The Mac's
+//! `HomePersonalWork` is the reference.
 
 use super::app::App;
 use super::state::Page;
 use super::widgets::{self, clear, hbox, text, vbox, LabelStyle};
 use crate::models::{
-    topic_age, WorkTopic, WorkspaceMachine, HOME_CURRENT_WORK, HOME_EMPTY,
-    HOME_NOT_ON_THIS_COMPUTER, HOME_READING, HOME_REFRESH, HOME_TRY_AGAIN,
+    personal_work_view, topic_age, PersonalWorkChat, PersonalWorkChats, PersonalWorkLocalSession,
+    PersonalWorkTopic, PersonalWorkView, WorkGroupsScope, WorkTopic, WorkspaceMachine,
+    HOME_CURRENT_WORK, HOME_EMPTY, HOME_NOT_ON_THIS_COMPUTER, HOME_READING, HOME_REFRESH,
+    HOME_TRY_AGAIN, PERSONAL_WORK_EMPTY, PERSONAL_WORK_OWNER_NOT_ATTESTED, PERSONAL_WORK_READING,
+    PERSONAL_WORK_TITLE, PERSONAL_WORK_UNAVAILABLE_READ, PERSONAL_WORK_UNAVAILABLE_SCOPE,
 };
 use agent_relay_desktop_core::cloud_chat::SkipWorkState;
 use agent_relay_desktop_core::contract::chat::ProjectSession;
@@ -39,6 +47,9 @@ pub struct HomePage {
     current_work: gtk::Box,
     /// What the current work was last drawn from.
     drawn: RefCell<String>,
+    personal_work: gtk::Box,
+    /// What Your work was last drawn from.
+    personal_drawn: RefCell<String>,
 }
 
 impl HomePage {
@@ -51,6 +62,8 @@ impl HomePage {
         column.append(conversation);
         let current_work = vbox(10, &[]);
         column.append(&current_work);
+        let personal_work = vbox(10, &[]);
+        column.append(&personal_work);
         let root = widgets::scrolled(&column);
         root.add_css_class("home-page");
         let (weak, page) = (app.downgrade(), root.downgrade());
@@ -60,6 +73,7 @@ impl HomePage {
             };
             if app.page() == Page::Home && app.window().is_visible() {
                 app.refresh_projects(false);
+                app.refresh_personal_work();
             }
             glib::ControlFlow::Continue
         });
@@ -67,6 +81,8 @@ impl HomePage {
             root,
             current_work,
             drawn: RefCell::default(),
+            personal_work,
+            personal_drawn: RefCell::default(),
         }
     }
 }
@@ -202,6 +218,7 @@ impl App {
         };
         self.render_skip_panel();
         let home = &shell.home;
+        self.render_personal_work(home);
         let (topics, projects, error, loading, open, missing) = self.with_state(|state| {
             let workspace = &state.workspace;
             (
@@ -428,4 +445,186 @@ impl App {
             _ => {}
         }
     }
+}
+
+impl App {
+    // Your work.
+
+    /// Whether Home reads the work groups for Your work: only while Home
+    /// is shown and they are attested as the person's.
+    pub(in crate::ui) fn personal_work_reads(&self) -> bool {
+        self.page() == Page::Home
+            && self.with_state(|state| state.work_groups_scope == Some(WorkGroupsScope::Person))
+    }
+
+    /// Reads the work groups for Your work, only when they are attested as
+    /// the person's; the core attests none today, so nothing is read.
+    pub(in crate::ui) fn refresh_personal_work(&self) {
+        if self.personal_work_reads() {
+            self.refresh_work_groups();
+        }
+    }
+
+    /// Home's Your work, from the work groups as last read, this
+    /// computer's sessions and the roster (`models/personal_work.rs`).
+    pub(in crate::ui) fn personal_work(&self) -> PersonalWorkView {
+        let identity = self.projects_identity();
+        let (scope, answer, read_for, workspace) = self.with_state(|state| {
+            (
+                state.work_groups_scope,
+                state.work_groups.answer.clone(),
+                state.work_groups.identity.clone(),
+                state.account().workspace_id.unwrap_or_default(),
+            )
+        });
+        personal_work_view(
+            scope,
+            answer.as_ref(),
+            &workspace,
+            &identity,
+            &read_for,
+            || {
+                let local: Vec<_> = self
+                    .local_session_rows()
+                    .iter()
+                    .map(|row| PersonalWorkLocalSession {
+                        source: row.source().to_string(),
+                        session_id: row.session_id(),
+                        row: row.key(),
+                    })
+                    .collect();
+                let roster = self.with_state(|state| state.roster.clone());
+                PersonalWorkChats::new(&local, &roster)
+            },
+        )
+    }
+
+    /// Draws Your work under the current work.
+    fn render_personal_work(&self, home: &HomePage) {
+        let view = self.personal_work();
+        let missing = self.with_state(|state| state.work_groups.personal_missing.clone());
+        let now = chrono::Utc::now();
+        let present: Vec<Vec<bool>> = match &view {
+            PersonalWorkView::Ok(topics) => topics
+                .iter()
+                .map(|work| {
+                    work.sessions
+                        .iter()
+                        .map(|s| s.node.is_present(now))
+                        .collect()
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        let signature = format!("{view:?}|{missing:?}|{present:?}");
+        if *home.personal_drawn.borrow() == signature {
+            return;
+        }
+        *home.personal_drawn.borrow_mut() = signature;
+        let section = &home.personal_work;
+        clear(section);
+        section.append(&text(PERSONAL_WORK_TITLE, &["home-section-title"]));
+        let note = |words: &str| text(words, &["caption", "secondary"]).wrapped();
+        match view {
+            PersonalWorkView::Reading => section.append(&reading(PERSONAL_WORK_READING)),
+            PersonalWorkView::UnavailableScope => {
+                section.append(&note(PERSONAL_WORK_UNAVAILABLE_SCOPE))
+            }
+            PersonalWorkView::UnavailableRead => {
+                section.append(&note(PERSONAL_WORK_UNAVAILABLE_READ))
+            }
+            PersonalWorkView::Ok(topics) if topics.is_empty() => {
+                section.append(&note(PERSONAL_WORK_EMPTY))
+            }
+            PersonalWorkView::Ok(topics) => {
+                let card = vbox(0, &["home-card"]);
+                for (index, (work, present)) in topics.iter().zip(&present).enumerate() {
+                    if index > 0 {
+                        card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+                    }
+                    card.append(&personal_work_card(self, work, present, missing.as_deref()));
+                }
+                section.append(&card);
+            }
+        }
+    }
+}
+
+/// One work group in Your work: its header, then every session, always
+/// open. A session on this computer opens here; any other is listed with
+/// why it does not open.
+fn personal_work_card(
+    app: &App,
+    work: &PersonalWorkTopic,
+    present: &[bool],
+    missing: Option<&str>,
+) -> gtk::Box {
+    use super::work_group_topics::{work_group_header, work_group_session_content};
+    let root = vbox(0, &["topic-row"]);
+    let header = work_group_header(&work.topic, present);
+    header.set_widget_name(&format!("personal-work {}", work.topic.id));
+    root.append(&header);
+    let sessions = vbox(2, &[]);
+    widgets::pad(&sessions, 0, Some(14), Some(12));
+    for (session, present) in work.sessions.iter().zip(present) {
+        let key = format!("{}|{}", work.topic.id, session.node.session.key());
+        match &session.chat {
+            PersonalWorkChat::Local { row } => {
+                let note = (missing == Some(key.as_str())).then_some(HOME_NOT_ON_THIS_COMPUTER);
+                let button = gtk::Button::new();
+                button.add_css_class("flat");
+                button.add_css_class("topic-chat");
+                widgets::action_cursor(&button);
+                button.set_child(Some(&work_group_session_content(
+                    &session.node,
+                    session.depth,
+                    *present,
+                    note,
+                )));
+                widgets::name(&button, &session.node.name);
+                button.set_widget_name(&format!(
+                    "personal-work-session {}",
+                    session.node.session.key()
+                ));
+                let row = row.clone();
+                let open = app.on(move |app| {
+                    let found = app.open_skip_session(Some(&row));
+                    let gone = (!found).then(|| key.clone());
+                    let changed = app.update_state(|state| {
+                        let missing = &mut state.work_groups.personal_missing;
+                        let changed = *missing != gone;
+                        *missing = gone;
+                        changed
+                    });
+                    if changed {
+                        app.render_home();
+                    }
+                });
+                button.connect_clicked(move |_| open());
+                sessions.append(&button);
+            }
+            PersonalWorkChat::None(_) => {
+                let row = work_group_session_content(
+                    &session.node,
+                    session.depth,
+                    *present,
+                    Some(PERSONAL_WORK_OWNER_NOT_ATTESTED),
+                );
+                row.set_widget_name(&format!(
+                    "personal-work-session {}",
+                    session.node.session.key()
+                ));
+                widgets::name(
+                    &row,
+                    &format!(
+                        "{}, {}",
+                        session.node.name, PERSONAL_WORK_OWNER_NOT_ATTESTED
+                    ),
+                );
+                sessions.append(&row);
+            }
+        }
+    }
+    root.append(&sessions);
+    root
 }

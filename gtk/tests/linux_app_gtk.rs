@@ -51,6 +51,8 @@ mod cobrand;
 mod native_visibility;
 #[path = "linux_app_gtk/pages.rs"]
 mod pages;
+#[path = "linux_app_gtk/personal_work.rs"]
+mod personal_work;
 #[path = "linux_app_gtk/session_queries.rs"]
 mod session_queries;
 #[path = "linux_app_gtk/skip_panel.rs"]
@@ -6518,6 +6520,7 @@ fn main() -> ExitCode {
         .chain(session_queries::TESTS)
         .chain(skip_panel::TESTS)
         .chain(work_group_topics::TESTS)
+        .chain(personal_work::TESTS)
         .chain(zoom::TESTS)
         .chain(native_tests)
         .filter(|(name, _)| arguments.selects(name))

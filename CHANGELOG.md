@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Home has a Your work section.** On macOS, Linux and Windows, Home shows *Your work* under the current work: the work groups Agent Relay can confirm are yours, each with every one of its sessions, read-only. A session on this computer opens from there; any other stays listed and says Agent Relay can't confirm the chat is yours, instead of opening it. Until Agent Relay can confirm which work is yours, the section says so and shows nothing, and Topics in Sessions keeps showing your workspace's work.
+
 - **An organization's "Automatically upload new sessions" no longer uploads your existing sessions.** When your organization locks sharing to new sessions, Agent Relay now keeps every session already on your computer local, also when the setting reaches a computer after you signed in or replaces your own choice, and also for sessions the session list had not listed yet. Uploads wait until the organization's mode is in place.
 
 - **An idle Antigravity chat wakes up for relayed messages.** On macOS, Linux (x64) and Windows, a message relayed to an Antigravity 2.38 or later chat that finished its turn and sits open is now delivered to it and starts its next turn, as it was meant to, instead of waiting there until you type in that chat again.

@@ -1,22 +1,21 @@
 {
-  "cases_version": 1,
-  "about": "Synthetic cases for the Desktop personal work view (T630). macOS (macos/Tests/RelayDesktopTests/PersonalWorkTests.swift) and GTK (gtk/src/models/personal_work/tests.rs) run every case. Work groups are the verbatim session-intel-work-groups/1 goldens in shared/work-groups/ (relayhistory-pipeline 60f8869f); roster entries use the relay core's RosterAgent fields. No field is added to the pipeline contract and no ownership is inferred from role or ownerSessions.",
+  "cases_version": 2,
+  "about": "Synthetic cases for the Desktop personal work view (T630). macOS (macos/Tests/RelayDesktopTests/PersonalWorkTests.swift) and GTK (gtk/src/models/personal_work/tests.rs) run every case. Work groups are the verbatim session-intel-work-groups/1 goldens in shared/work-groups/ (relayhistory-pipeline 60f8869f); roster entries use the relay core's RosterAgent fields. No field is added to the pipeline contract and no ownership is inferred: only a session on this computer opens, and the roster's is_self/owner_hash is not an attested binding.",
   "cases": [
     {
       "name": "scope-not-attested",
-      "why": "work-groups/1 binds no member or group to a person; without the serving adapter's person-scope attestation the personal view is unavailable and shows nothing",
+      "why": "work-groups/1 binds no member or group to a person: without the serving side's person-scope attestation the view shows nothing",
       "identity": "https://agentrelay.example|account-1|example-workspace",
       "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": null,
       "answer": {
         "outcome": "ok",
         "pages": [
           "page-one",
           "page-two"
-        ],
-        "scope": null
+        ]
       },
       "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
       "roster": [],
       "expect": {
         "view": "unavailable_scope"
@@ -24,22 +23,82 @@
     },
     {
       "name": "workspace-scope",
-      "why": "a workspace-scoped answer stays in the workspace view (Topics), never relabelled as the person's",
+      "why": "workspace-scoped work stays in the workspace view (Topics) and is never relabelled as the person's",
       "identity": "https://agentrelay.example|account-1|example-workspace",
       "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "workspace",
       "answer": {
         "outcome": "ok",
         "pages": [
           "page-one",
           "page-two"
-        ],
-        "scope": "workspace"
+        ]
       },
       "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
       "roster": [],
       "expect": {
         "view": "unavailable_scope"
+      }
+    },
+    {
+      "name": "no-scope-nothing-read",
+      "why": "without an attestation nothing is read, and the view says why rather than waiting",
+      "identity": "https://agentrelay.example|account-1|example-workspace",
+      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": null,
+      "answer": null,
+      "local": [],
+      "roster": [],
+      "expect": {
+        "view": "unavailable_scope"
+      }
+    },
+    {
+      "name": "no-scope-and-denied",
+      "why": "the scope gate comes first",
+      "identity": "https://agentrelay.example|account-1|example-workspace",
+      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": null,
+      "answer": {
+        "outcome": "denied",
+        "pages": []
+      },
+      "local": [],
+      "roster": [],
+      "expect": {
+        "view": "unavailable_scope"
+      }
+    },
+    {
+      "name": "not-read-yet",
+      "why": "attested but not read yet",
+      "identity": "https://agentrelay.example|account-1|example-workspace",
+      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
+      "answer": null,
+      "local": [],
+      "roster": [],
+      "expect": {
+        "view": "reading"
+      }
+    },
+    {
+      "name": "read-for-another-identity",
+      "why": "work read for an earlier person or workspace is dropped, never shown as this person's",
+      "identity": "https://agentrelay.example|account-1|example-workspace",
+      "workGroupsIdentity": "https://agentrelay.example|account-2|example-workspace",
+      "scope": "person",
+      "answer": {
+        "outcome": "ok",
+        "pages": [
+          "page-one",
+          "page-two"
+        ]
+      },
+      "local": [],
+      "roster": [],
+      "expect": {
+        "view": "reading"
       }
     },
     {
@@ -47,13 +106,12 @@
       "why": "a refused read never widens to other data",
       "identity": "https://agentrelay.example|account-1|example-workspace",
       "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
       "answer": {
         "outcome": "denied",
-        "pages": [],
-        "scope": "person"
+        "pages": []
       },
       "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
       "roster": [],
       "expect": {
         "view": "unavailable_read"
@@ -64,13 +122,12 @@
       "why": "an unavailable read never widens to other data",
       "identity": "https://agentrelay.example|account-1|example-workspace",
       "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
       "answer": {
         "outcome": "unavailable",
-        "pages": [],
-        "scope": "person"
+        "pages": []
       },
       "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
       "roster": [],
       "expect": {
         "view": "unavailable_read"
@@ -81,56 +138,34 @@
       "why": "pages from different snapshots are refused whole",
       "identity": "https://agentrelay.example|account-1|example-workspace",
       "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
       "answer": {
         "outcome": "ok",
         "pages": [
           "page-one",
           "after-revocation"
-        ],
-        "scope": "person"
+        ]
       },
       "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
       "roster": [],
       "expect": {
         "view": "unavailable_read"
       }
     },
     {
-      "name": "read-for-another-identity",
-      "why": "work read for an earlier person or workspace is dropped, not shown as this person's",
-      "identity": "https://agentrelay.example|account-1|example-workspace",
-      "workGroupsIdentity": "https://agentrelay.example|account-2|example-workspace",
-      "answer": {
-        "outcome": "ok",
-        "pages": [
-          "page-one",
-          "page-two"
-        ],
-        "scope": "person"
-      },
-      "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "roster": [],
-      "expect": {
-        "view": "reading"
-      }
-    },
-    {
-      "name": "person-scope-no-chats",
-      "why": "attested work is kept whole even when no chat is bound: every member, in outline order",
+      "name": "no-chats",
+      "why": "attested work is kept whole with no chat bound: every member, in outline order",
       "identity": "https://agentrelay.example|account-1|example-workspace",
       "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
       "answer": {
         "outcome": "ok",
         "pages": [
           "page-one",
           "page-two"
-        ],
-        "scope": "person"
+        ]
       },
       "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
       "roster": [],
       "expect": {
         "view": "ok",
@@ -143,7 +178,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               },
               {
@@ -151,7 +186,7 @@
                 "depth": 1,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               },
               {
@@ -159,7 +194,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               }
             ]
@@ -172,7 +207,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               }
             ]
@@ -181,17 +216,17 @@
       }
     },
     {
-      "name": "local-and-verified-relay",
-      "why": "a session on this computer opens locally; a roster agent with the same provider and session id, is_self with an owner hash, exactly one, opens a relay chat",
+      "name": "local-session",
+      "why": "a session on this computer with the member's source and id opens locally, under every group that lists it",
       "identity": "https://agentrelay.example|account-1|example-workspace",
       "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
       "answer": {
         "outcome": "ok",
         "pages": [
           "page-one",
           "page-two"
-        ],
-        "scope": "person"
+        ]
       },
       "local": [
         {
@@ -200,7 +235,207 @@
           "row": "row-a"
         }
       ],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "roster": [],
+      "expect": {
+        "view": "ok",
+        "topics": [
+          {
+            "topic": "explicit.example-task",
+            "sessions": [
+              {
+                "key": "synthetic/example-a",
+                "depth": 0,
+                "chat": {
+                  "kind": "local",
+                  "row": "row-a"
+                }
+              },
+              {
+                "key": "synthetic/example-child",
+                "depth": 1,
+                "chat": {
+                  "kind": "none",
+                  "reason": "owner_not_attested"
+                }
+              },
+              {
+                "key": "synthetic/example-b",
+                "depth": 0,
+                "chat": {
+                  "kind": "none",
+                  "reason": "owner_not_attested"
+                }
+              }
+            ]
+          },
+          {
+            "topic": "suggested.example-anchor",
+            "sessions": [
+              {
+                "key": "synthetic/example-a",
+                "depth": 0,
+                "chat": {
+                  "kind": "local",
+                  "row": "row-a"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "local-spawned-session",
+      "why": "a spawned session on this computer opens locally at its depth",
+      "identity": "https://agentrelay.example|account-1|example-workspace",
+      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
+      "answer": {
+        "outcome": "ok",
+        "pages": [
+          "page-one",
+          "page-two"
+        ]
+      },
+      "local": [
+        {
+          "source": "synthetic",
+          "sessionId": "example-child",
+          "row": "row-child"
+        }
+      ],
+      "roster": [],
+      "expect": {
+        "view": "ok",
+        "topics": [
+          {
+            "topic": "explicit.example-task",
+            "sessions": [
+              {
+                "key": "synthetic/example-a",
+                "depth": 0,
+                "chat": {
+                  "kind": "none",
+                  "reason": "owner_not_attested"
+                }
+              },
+              {
+                "key": "synthetic/example-child",
+                "depth": 1,
+                "chat": {
+                  "kind": "local",
+                  "row": "row-child"
+                }
+              },
+              {
+                "key": "synthetic/example-b",
+                "depth": 0,
+                "chat": {
+                  "kind": "none",
+                  "reason": "owner_not_attested"
+                }
+              }
+            ]
+          },
+          {
+            "topic": "suggested.example-anchor",
+            "sessions": [
+              {
+                "key": "synthetic/example-a",
+                "depth": 0,
+                "chat": {
+                  "kind": "none",
+                  "reason": "owner_not_attested"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "local-other-source",
+      "why": "another harness's local session with the same id is not this member",
+      "identity": "https://agentrelay.example|account-1|example-workspace",
+      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
+      "answer": {
+        "outcome": "ok",
+        "pages": [
+          "page-one",
+          "page-two"
+        ]
+      },
+      "local": [
+        {
+          "source": "codex",
+          "sessionId": "example-a",
+          "row": "row-a"
+        }
+      ],
+      "roster": [],
+      "expect": {
+        "view": "ok",
+        "topics": [
+          {
+            "topic": "explicit.example-task",
+            "sessions": [
+              {
+                "key": "synthetic/example-a",
+                "depth": 0,
+                "chat": {
+                  "kind": "none",
+                  "reason": "owner_not_attested"
+                }
+              },
+              {
+                "key": "synthetic/example-child",
+                "depth": 1,
+                "chat": {
+                  "kind": "none",
+                  "reason": "owner_not_attested"
+                }
+              },
+              {
+                "key": "synthetic/example-b",
+                "depth": 0,
+                "chat": {
+                  "kind": "none",
+                  "reason": "owner_not_attested"
+                }
+              }
+            ]
+          },
+          {
+            "topic": "suggested.example-anchor",
+            "sessions": [
+              {
+                "key": "synthetic/example-a",
+                "depth": 0,
+                "chat": {
+                  "kind": "none",
+                  "reason": "owner_not_attested"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "roster-self-is-not-attested",
+      "why": "a roster agent's is_self/owner_hash is client-published registration metadata, not an attested binding: no relay chat even when it matches; an attested binding must change this case on purpose",
+      "identity": "https://agentrelay.example|account-1|example-workspace",
+      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
+      "answer": {
+        "outcome": "ok",
+        "pages": [
+          "page-one",
+          "page-two"
+        ]
+      },
+      "local": [],
       "roster": [
         {
           "session_id": "example-b",
@@ -226,8 +461,8 @@
                 "key": "synthetic/example-a",
                 "depth": 0,
                 "chat": {
-                  "kind": "local",
-                  "row": "row-a"
+                  "kind": "none",
+                  "reason": "owner_not_attested"
                 }
               },
               {
@@ -235,85 +470,7 @@
                 "depth": 1,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-b",
-                "depth": 0,
-                "chat": {
-                  "kind": "relay",
-                  "address": "example-b@desk"
-                }
-              }
-            ]
-          },
-          {
-            "topic": "suggested.example-anchor",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "local",
-                  "row": "row-a"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "owner-unknown",
-      "why": "is_self false without an owner hash is ambiguous: the session stays, with no chat",
-      "identity": "https://agentrelay.example|account-1|example-workspace",
-      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "answer": {
-        "outcome": "ok",
-        "pages": [
-          "page-one",
-          "page-two"
-        ],
-        "scope": "person"
-      },
-      "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "roster": [
-        {
-          "session_id": "example-b",
-          "address": "example-b@desk",
-          "is_self": false,
-          "owner_hash": null,
-          "provider": "synthetic",
-          "where": "other_desktop",
-          "kind": "agent",
-          "name": "example-b",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        }
-      ],
-      "expect": {
-        "view": "ok",
-        "topics": [
-          {
-            "topic": "explicit.example-task",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-child",
-                "depth": 1,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               },
               {
@@ -321,7 +478,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "unconfirmed"
+                  "reason": "owner_not_attested"
                 }
               }
             ]
@@ -334,7 +491,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               }
             ]
@@ -343,190 +500,20 @@
       }
     },
     {
-      "name": "another-owner",
-      "why": "another owner's agent is never offered as this person's chat, and the work is not reassigned",
+      "name": "roster-another-owner",
+      "why": "another owner's agent is never offered, and the work is not reassigned",
       "identity": "https://agentrelay.example|account-1|example-workspace",
       "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
       "answer": {
         "outcome": "ok",
         "pages": [
           "page-one",
           "page-two"
-        ],
-        "scope": "person"
-      },
-      "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "roster": [
-        {
-          "session_id": "example-b",
-          "address": "example-b@desk",
-          "is_self": false,
-          "owner_hash": "other",
-          "provider": "synthetic",
-          "where": "other_desktop",
-          "kind": "agent",
-          "name": "example-b",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        }
-      ],
-      "expect": {
-        "view": "ok",
-        "topics": [
-          {
-            "topic": "explicit.example-task",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-child",
-                "depth": 1,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-b",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "unconfirmed"
-                }
-              }
-            ]
-          },
-          {
-            "topic": "suggested.example-anchor",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              }
-            ]
-          }
         ]
-      }
-    },
-    {
-      "name": "self-without-owner-hash",
-      "why": "is_self without an owner hash is not an unambiguous binding",
-      "identity": "https://agentrelay.example|account-1|example-workspace",
-      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "answer": {
-        "outcome": "ok",
-        "pages": [
-          "page-one",
-          "page-two"
-        ],
-        "scope": "person"
       },
       "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
       "roster": [
-        {
-          "session_id": "example-b",
-          "address": "example-b@desk",
-          "is_self": true,
-          "owner_hash": null,
-          "provider": "synthetic",
-          "where": "other_desktop",
-          "kind": "agent",
-          "name": "example-b",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        }
-      ],
-      "expect": {
-        "view": "ok",
-        "topics": [
-          {
-            "topic": "explicit.example-task",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-child",
-                "depth": 1,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-b",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "unconfirmed"
-                }
-              }
-            ]
-          },
-          {
-            "topic": "suggested.example-anchor",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "conflicting-agents",
-      "why": "one session claimed by a self agent and another owner's agent is ambiguous",
-      "identity": "https://agentrelay.example|account-1|example-workspace",
-      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "answer": {
-        "outcome": "ok",
-        "pages": [
-          "page-one",
-          "page-two"
-        ],
-        "scope": "person"
-      },
-      "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "roster": [
-        {
-          "session_id": "example-b",
-          "address": "example-b@desk",
-          "is_self": true,
-          "owner_hash": "own",
-          "provider": "synthetic",
-          "where": "other_desktop",
-          "kind": "agent",
-          "name": "example-b",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        },
         {
           "session_id": "example-b",
           "address": "example-b@other",
@@ -552,7 +539,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               },
               {
@@ -560,7 +547,7 @@
                 "depth": 1,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               },
               {
@@ -568,7 +555,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "unconfirmed"
+                  "reason": "owner_not_attested"
                 }
               }
             ]
@@ -581,7 +568,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               }
             ]
@@ -590,39 +577,25 @@
       }
     },
     {
-      "name": "two-self-addresses",
-      "why": "two self agents with different addresses for one session is not exactly one binding",
+      "name": "roster-owner-unknown",
+      "why": "an agent without an owner hash binds nothing",
       "identity": "https://agentrelay.example|account-1|example-workspace",
       "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
       "answer": {
         "outcome": "ok",
         "pages": [
           "page-one",
           "page-two"
-        ],
-        "scope": "person"
+        ]
       },
       "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
       "roster": [
         {
           "session_id": "example-b",
           "address": "example-b@desk",
-          "is_self": true,
-          "owner_hash": "own",
-          "provider": "synthetic",
-          "where": "other_desktop",
-          "kind": "agent",
-          "name": "example-b",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        },
-        {
-          "session_id": "example-b",
-          "address": "example-b@laptop",
-          "is_self": true,
-          "owner_hash": "own",
+          "is_self": false,
+          "owner_hash": null,
           "provider": "synthetic",
           "where": "other_desktop",
           "kind": "agent",
@@ -643,7 +616,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               },
               {
@@ -651,7 +624,7 @@
                 "depth": 1,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               },
               {
@@ -659,7 +632,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "unconfirmed"
+                  "reason": "owner_not_attested"
                 }
               }
             ]
@@ -672,7 +645,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               }
             ]
@@ -681,351 +654,19 @@
       }
     },
     {
-      "name": "same-address-twice",
-      "why": "the same agent listed twice is still one binding",
+      "name": "roster-this-computer",
+      "why": "a roster entry registered from this computer is not a local session row",
       "identity": "https://agentrelay.example|account-1|example-workspace",
       "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
       "answer": {
         "outcome": "ok",
         "pages": [
           "page-one",
           "page-two"
-        ],
-        "scope": "person"
+        ]
       },
       "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "roster": [
-        {
-          "session_id": "example-b",
-          "address": "example-b@desk",
-          "is_self": true,
-          "owner_hash": "own",
-          "provider": "synthetic",
-          "where": "other_desktop",
-          "kind": "agent",
-          "name": "example-b",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        },
-        {
-          "session_id": "example-b",
-          "address": "example-b@desk",
-          "is_self": true,
-          "owner_hash": "own",
-          "provider": "synthetic",
-          "where": "other_desktop",
-          "kind": "agent",
-          "name": "example-b",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        }
-      ],
-      "expect": {
-        "view": "ok",
-        "topics": [
-          {
-            "topic": "explicit.example-task",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-child",
-                "depth": 1,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-b",
-                "depth": 0,
-                "chat": {
-                  "kind": "relay",
-                  "address": "example-b@desk"
-                }
-              }
-            ]
-          },
-          {
-            "topic": "suggested.example-anchor",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "provider-absent",
-      "why": "a session id match without a provider cannot be bound to the member's source",
-      "identity": "https://agentrelay.example|account-1|example-workspace",
-      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "answer": {
-        "outcome": "ok",
-        "pages": [
-          "page-one",
-          "page-two"
-        ],
-        "scope": "person"
-      },
-      "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "roster": [
-        {
-          "session_id": "example-b",
-          "address": "example-b@desk",
-          "is_self": true,
-          "owner_hash": "own",
-          "provider": null,
-          "where": "other_desktop",
-          "kind": "agent",
-          "name": "example-b",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        }
-      ],
-      "expect": {
-        "view": "ok",
-        "topics": [
-          {
-            "topic": "explicit.example-task",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-child",
-                "depth": 1,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-b",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "unconfirmed"
-                }
-              }
-            ]
-          },
-          {
-            "topic": "suggested.example-anchor",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "provider-differs",
-      "why": "another harness's session with the same id is not this member",
-      "identity": "https://agentrelay.example|account-1|example-workspace",
-      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "answer": {
-        "outcome": "ok",
-        "pages": [
-          "page-one",
-          "page-two"
-        ],
-        "scope": "person"
-      },
-      "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "roster": [
-        {
-          "session_id": "example-b",
-          "address": "example-b@desk",
-          "is_self": true,
-          "owner_hash": "own",
-          "provider": "claude",
-          "where": "other_desktop",
-          "kind": "agent",
-          "name": "example-b",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        }
-      ],
-      "expect": {
-        "view": "ok",
-        "topics": [
-          {
-            "topic": "explicit.example-task",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-child",
-                "depth": 1,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-b",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              }
-            ]
-          },
-          {
-            "topic": "suggested.example-anchor",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "roster-for-another-identity",
-      "why": "a roster read for another person or workspace binds nothing; local sessions still open",
-      "identity": "https://agentrelay.example|account-1|example-workspace",
-      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "answer": {
-        "outcome": "ok",
-        "pages": [
-          "page-one",
-          "page-two"
-        ],
-        "scope": "person"
-      },
-      "local": [
-        {
-          "source": "synthetic",
-          "sessionId": "example-a",
-          "row": "row-a"
-        }
-      ],
-      "rosterIdentity": "https://agentrelay.example|account-2|example-workspace",
-      "roster": [
-        {
-          "session_id": "example-b",
-          "address": "example-b@desk",
-          "is_self": true,
-          "owner_hash": "own",
-          "provider": "synthetic",
-          "where": "other_desktop",
-          "kind": "agent",
-          "name": "example-b",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        }
-      ],
-      "expect": {
-        "view": "ok",
-        "topics": [
-          {
-            "topic": "explicit.example-task",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "local",
-                  "row": "row-a"
-                }
-              },
-              {
-                "key": "synthetic/example-child",
-                "depth": 1,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-b",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "unconfirmed"
-                }
-              }
-            ]
-          },
-          {
-            "topic": "suggested.example-anchor",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "local",
-                  "row": "row-a"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "this-computer-roster-entry",
-      "why": "roster entries registered from this computer are covered by local sessions, not relay chat",
-      "identity": "https://agentrelay.example|account-1|example-workspace",
-      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "answer": {
-        "outcome": "ok",
-        "pages": [
-          "page-one",
-          "page-two"
-        ],
-        "scope": "person"
-      },
-      "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
       "roster": [
         {
           "session_id": "example-b",
@@ -1052,7 +693,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               },
               {
@@ -1060,7 +701,7 @@
                 "depth": 1,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               },
               {
@@ -1068,7 +709,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               }
             ]
@@ -1081,7 +722,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               }
             ]
@@ -1090,173 +731,17 @@
       }
     },
     {
-      "name": "not-an-agent",
-      "why": "only agents are chats",
+      "name": "local-beside-roster",
+      "why": "the local route is unchanged when a roster agent also names the session",
       "identity": "https://agentrelay.example|account-1|example-workspace",
       "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
+      "scope": "person",
       "answer": {
         "outcome": "ok",
         "pages": [
           "page-one",
           "page-two"
-        ],
-        "scope": "person"
-      },
-      "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "roster": [
-        {
-          "session_id": "example-b",
-          "address": "person@desk",
-          "is_self": true,
-          "owner_hash": "own",
-          "provider": "synthetic",
-          "where": "other_desktop",
-          "kind": "human",
-          "name": "person",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        }
-      ],
-      "expect": {
-        "view": "ok",
-        "topics": [
-          {
-            "topic": "explicit.example-task",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-child",
-                "depth": 1,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-b",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              }
-            ]
-          },
-          {
-            "topic": "suggested.example-anchor",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              }
-            ]
-          }
         ]
-      }
-    },
-    {
-      "name": "no-address",
-      "why": "an agent without an address cannot be messaged",
-      "identity": "https://agentrelay.example|account-1|example-workspace",
-      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "answer": {
-        "outcome": "ok",
-        "pages": [
-          "page-one",
-          "page-two"
-        ],
-        "scope": "person"
-      },
-      "local": [],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "roster": [
-        {
-          "session_id": "example-b",
-          "address": "",
-          "is_self": true,
-          "owner_hash": "own",
-          "provider": "synthetic",
-          "where": "other_desktop",
-          "kind": "agent",
-          "name": "agent",
-          "description": "",
-          "liveness": "live",
-          "status": "active"
-        }
-      ],
-      "expect": {
-        "view": "ok",
-        "topics": [
-          {
-            "topic": "explicit.example-task",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-child",
-                "depth": 1,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              },
-              {
-                "key": "synthetic/example-b",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "unconfirmed"
-                }
-              }
-            ]
-          },
-          {
-            "topic": "suggested.example-anchor",
-            "sessions": [
-              {
-                "key": "synthetic/example-a",
-                "depth": 0,
-                "chat": {
-                  "kind": "none",
-                  "reason": "not_on_this_computer"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "name": "local-wins-over-relay",
-      "why": "a session on this computer opens locally even when a relay agent also matches",
-      "identity": "https://agentrelay.example|account-1|example-workspace",
-      "workGroupsIdentity": "https://agentrelay.example|account-1|example-workspace",
-      "answer": {
-        "outcome": "ok",
-        "pages": [
-          "page-one",
-          "page-two"
-        ],
-        "scope": "person"
       },
       "local": [
         {
@@ -1265,7 +750,6 @@
           "row": "row-a"
         }
       ],
-      "rosterIdentity": "https://agentrelay.example|account-1|example-workspace",
       "roster": [
         {
           "session_id": "example-a",
@@ -1300,7 +784,7 @@
                 "depth": 1,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               },
               {
@@ -1308,7 +792,7 @@
                 "depth": 0,
                 "chat": {
                   "kind": "none",
-                  "reason": "not_on_this_computer"
+                  "reason": "owner_not_attested"
                 }
               }
             ]
