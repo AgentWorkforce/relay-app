@@ -12,7 +12,7 @@ enum SkipPanelLayout: String, CaseIterable {
 enum SkipPanelCopy {
     static let title = "Skip"
     static let settingTitle = "Skip panel (preview)"
-    static let settingDetail = "Skip summarizes the page you're on and answers questions about it. What the page shows, including a session's latest transcript lines and tool calls, goes to Agent Relay Cloud, even for sessions you don't upload."
+    static let settingDetail = "Home shows your direct messages with Skip on Agent Relay: the same conversation as in Skip and on your other devices. What you send there goes to Skip as you."
     static let settingKey = "skip_panel"
     static let environmentOn = "Turned on by AGENT_RELAY_SKIP_CHAT."
     static let environmentOff = "Turned off by AGENT_RELAY_SKIP_CHAT."
@@ -117,10 +117,11 @@ struct SkipPageThread {
     var failedAt: Date?
 }
 
-/// Skip on the page the person is looking at, through the core's
-/// `skip_panel.*`: it summarizes each page as it opens, points out what
-/// needs the person, and answers questions about it. Each page keeps its
-/// own conversation while the app runs; nothing is saved.
+/// Skip in the app, through the core's `skip_panel.*`: whether it is on,
+/// and Home's conversation with Skip, the person's direct messages with it
+/// on Agent Relay (`sendDirect`, `SkipDirect`). The page conversations
+/// below (`show`, `summarize`, `ask`) are the side panel's, which Home no
+/// longer uses: each page keeps its own while the app runs; nothing is saved.
 @MainActor
 @Observable
 final class SkipPanelModel {
@@ -140,6 +141,14 @@ final class SkipPanelModel {
 
     private(set) var state: SkipPanelState?
     var draft = ""
+    /// Home's conversation with Skip: what the relay does not list yet.
+    private(set) var direct = SkipDirect()
+    /// Why the last send to Skip was refused.
+    private(set) var directError: String?
+    /// Whether a page shown is summarized on its own. Home's conversation
+    /// is the direct messages with Skip, so Home is not: its page is kept
+    /// only for calls, which ask about it when the person speaks.
+    @ObservationIgnored var summarizesPages = false
     private(set) var isSettingPending = false
     /// The core's sentence for the last failed setting change.
     private(set) var error: String?
@@ -198,6 +207,8 @@ final class SkipPanelModel {
             threads = [:]
             draft = ""
             error = nil
+            direct.follow(identity)
+            directError = nil
             // The page shown is read again for whoever is signed in now.
             scheduleSummary()
         }
@@ -250,7 +261,7 @@ final class SkipPanelModel {
     /// ago and it has changed since.
     private func scheduleSummary() {
         summaryTask?.cancel()
-        guard isEnabled, layout != .collapsed, let page else { return }
+        guard summarizesPages, isEnabled, layout != .collapsed, let page else { return }
         if let thread = threads[page.key] {
             guard !thread.asking else { return }
             // Time passing alone is no change: only what the page shows counts.
@@ -441,6 +452,68 @@ final class SkipPanelModel {
         guard let key else { return }
         threads[key]?.done.append(ran ? SkipPanelCopy.done(action) : SkipPanelCopy.notFound)
         if ran { threads[key]?.actions.removeAll { $0 == action } }
+    }
+
+    // MARK: Home's conversation with Skip
+
+    /// Whether the draft can go to Skip: the panel is on, the conversation
+    /// has been read (so a lost send can be matched to what it lists), and
+    /// no send is on its way.
+    func canSendDirect(listed: [DirectMessage]?) -> Bool {
+        isEnabled && listed != nil && !direct.isSending
+            && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Sends the draft to Skip as the signed-in person, in their direct
+    /// messages with Skip. A refused send puts the text back; one lost on
+    /// the way stays, marked as not confirmed, and is never sent again on
+    /// its own. An answer for someone signed in before lands nowhere.
+    func sendDirect(relay: RelayModel) async {
+        guard isEnabled, relay.shownHistory(at: SkipDirect.endpoint) != nil,
+              let expect = relay.messagingOwner, let token = direct.begin(draft) else { return }
+        let owner = identity
+        let account = relay.sendAccountToken
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        directError = nil
+        let current = { owner == self.identity && account == relay.sendAccountToken }
+        do {
+            // The core sends only as `expect`: one made just before an
+            // account switch is refused, never sent as the next account.
+            let sent = try await client.messagesSend(
+                SendParams(address: nil, expect: expect, text: text, to: SkipDirect.endpoint)
+            )
+            guard current() else { return }
+            _ = direct.answered(token, owner: owner, .sent(sent.messageId))
+            await relay.refreshConversation(SkipDirect.endpoint)
+            guard current() else { return }
+            if let listed = relay.shownHistory(at: SkipDirect.endpoint)?.messages { readDirect(listed) }
+        } catch let error as CoreError where SkipDirect.neverSent(kind: error.kind) {
+            guard current() else { return }
+            if let text = direct.answered(token, owner: owner, .rejected), draft.isEmpty { draft = text }
+            directError = error.message
+        } catch {
+            guard current() else { return }
+            _ = direct.answered(token, owner: owner, .unknown)
+        }
+    }
+
+    /// A read of the conversation with Skip listed `listed`.
+    func readDirect(_ listed: [DirectMessage]) {
+        direct.read(listed, owner: identity)
+    }
+
+    /// The person chose to send a lost message again: its text goes to the
+    /// composer, to send by hand.
+    func retractDirect(_ token: Int) {
+        guard let text = direct.retract(token) else { return }
+        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = text }
+    }
+
+    /// The person dismissed a lost message: it may have reached Skip, and
+    /// is not sent again.
+    func dismissDirect(_ token: Int) {
+        _ = direct.retract(token)
     }
 
     func setEnabled(_ enabled: Bool) async {
