@@ -13,6 +13,7 @@
 //! empty. The Mac's `SkipDirect` (`RelayDesktopCore/SkipDirect.swift`) keeps
 //! the same, rule for rule.
 
+use agent_relay_node::relay::contract::directory::{MarkReadParams, MessagingOwner};
 use agent_relay_node::relay::messaging::DirectMessage;
 use std::collections::HashSet;
 
@@ -43,6 +44,24 @@ pub fn skip_direct_never_sent(kind: &str) -> bool {
         "conflict",
     ]
     .contains(&kind)
+}
+
+/// `text` put back into a composer holding `draft`: on its own in an empty
+/// one, else before what is there, so neither is lost. The Mac's
+/// `SkipDirect.restored`.
+pub fn skip_direct_restored(text: &str, draft: &str) -> String {
+    let kept = draft.trim();
+    if kept.is_empty() {
+        text.to_string()
+    } else {
+        format!("{text} {kept}")
+    }
+}
+
+/// Whether Skip's replies may be marked read now: only when the person can
+/// see them, Home shown in the window in front, on a core that marks.
+pub fn skip_direct_marks_read(window_active: bool, home_shown: bool, core_marks: bool) -> bool {
+    window_active && home_shown && core_marks
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +106,8 @@ pub enum SkipSendOutcome {
     /// composer.
     Rejected,
     /// It may have reached the relay: kept, marked as not confirmed, until
-    /// a history read lists it. Never sent again on its own.
+    /// the person dismisses it or sends it again by hand; a read never
+    /// settles it. Never sent again on its own.
     Unknown,
 }
 
@@ -240,6 +260,17 @@ impl SkipDirectData {
             .as_ref()
             .and_then(|listed| listed.last())
             .is_some_and(|message| message.mine)
+    }
+
+    /// What marks Skip's newest reply read, for `expect`, noting it as
+    /// marked: `None` when there is nothing new to mark.
+    pub fn mark_read(&mut self, expect: MessagingOwner) -> Option<MarkReadParams> {
+        let newest = self.unmarked_newest()?;
+        self.marked_read = Some(newest.clone());
+        Some(MarkReadParams {
+            message_id: newest,
+            expect: Some(expect),
+        })
     }
 
     /// The newest of Skip's messages, when it has not been marked read from
