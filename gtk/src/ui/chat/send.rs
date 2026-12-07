@@ -123,6 +123,7 @@ impl App {
                 address: recipient.address,
                 text: body.clone(),
                 reply_to: None,
+                expect: None,
             },
             move |app, result: Result<SentMessage, CoreError>| match result {
                 // An answer from before a reconnect still frees the box.

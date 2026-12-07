@@ -72,6 +72,7 @@ fn read_direct(
         HistoryParams {
             endpoint,
             before: None,
+            expect: None,
         },
         move |app, result| {
             done(

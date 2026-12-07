@@ -136,7 +136,10 @@ impl App {
         }
         self.with_chat(|page| page.inbox.borrow_mut().read(&peer));
         self.call::<method::MessagesMarkRead>(
-            MarkReadParams { message_id: newest },
+            MarkReadParams {
+                message_id: newest,
+                expect: None,
+            },
             |app, result| {
                 // A failed mark leaves it unread; the next reading shows so.
                 if result.is_err() {
