@@ -22,7 +22,9 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Full-access switches for spawned agents are in Settings › Messages too.** On macOS, Linux and Windows, each harness's *full access* switch for spawned agents (such as *Codex: full access*) now also appears in Settings › Messages › Spawned agents, right after *Approvals from the spawning agent*, while spawns are accepted. It is the same setting as the switch on that provider's page, which stays where it was, and an organization policy that locks one locks both.
 
-- **Your own messages to a chat stay yours.** On macOS, Linux and Windows, a message you send to one of your own chats while its usual way of receiving is unavailable now waits for that way of receiving, or is turned away if the chat can't take it, instead of reaching the chat as an ordinary agent's message. Messages from other agents, including bots you run, are delivered as before.
+- **Your own messages to a chat stay yours.** On macOS, Linux and Windows, a message you send to one of your own chats while its usual way of receiving is unavailable now waits for that way of receiving, or is turned away if the chat can't take it, instead of reaching the chat as an ordinary agent's message. Messages from other agents are delivered as before.
+
+- **A bot you run can send your own messages to your chats.** On macOS, Linux and Windows, a message that a bot you operate sends to one of your own chats is now handled like a message you sent yourself, so it waits for the chat's usual way of receiving and arrives as your input, but only when Agent Relay Cloud confirms, for that one message, that the bot is yours and sent it to that chat. Names, hostnames and quoted text never make a message yours, and if Cloud says no, refuses or can't answer, the message is not treated as yours.
 
 ## v2026.12.2
 
