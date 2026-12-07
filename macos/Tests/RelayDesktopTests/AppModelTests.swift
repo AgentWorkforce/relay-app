@@ -2959,7 +2959,7 @@ final class AppModelTests: XCTestCase {
         defer { model.shutdown() }
         model.windowVisibilityChanged(true)
         let ready = await eventually {
-            model.workspaceID == workspace && model.sessionResults.sourceRows.contains { $0.sessionID == "a" }
+            model.workspaceID == workspace && model.chatSessionRows.contains { $0.sessionID == "a" }
         }
         XCTAssertTrue(ready)
 
@@ -2974,10 +2974,15 @@ final class AppModelTests: XCTestCase {
         guard case let .ok(topics) = model.personalWork else { return XCTFail("\(model.personalWork)") }
         XCTAssertEqual(topics.map(\.id), ["explicit.export"])
         XCTAssertEqual(topics[0].sessions.map(\.id), ["codex/a", "claude/elsewhere"])
-        let row = try XCTUnwrap(model.sessionResults.sourceRows.first { $0.sessionID == "a" }).id
+        // Home shows no Sessions list, so its projection is never fed:
+        // Your work reads the session rows themselves.
+        XCTAssertTrue(model.sessionResults.sourceRows.isEmpty)
+        let row = try XCTUnwrap(model.chatSessionRows.first { $0.sessionID == "a" }).id
         XCTAssertEqual(topics[0].sessions.map(\.chat), [.local(row: row), .none(.ownerNotAttested)])
         XCTAssertTrue(model.openPersonalWorkSession(row: row))
+        XCTAssertEqual(model.page, .sessions)
         XCTAssertEqual(model.selectedLocalSession?.id, row)
+        XCTAssertFalse(model.openPersonalWorkSession(row: "codex:gone"))
 
         // A failed read says the work can't be read; the next answer shows it again.
         core.on("work_groups.read") { _ in throw FakeCore.Failure(kind: "cloud_failed", message: "Unreachable.") }

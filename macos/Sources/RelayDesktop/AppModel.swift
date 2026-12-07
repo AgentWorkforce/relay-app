@@ -1928,10 +1928,16 @@ final class AppModel {
             scope: workGroupsScope, answer: workGroupsAnswer, readFailed: workGroupsFailed, workspace: workspaceID ?? "",
             identity: readIdentity, workGroupsIdentity: workGroupsIdentity,
             chats: PersonalWorkChats(
-                local: sessionResults.sourceRows.map {
+                local: personalWorkRows.map {
                     PersonalWorkLocalSession(source: $0.source, sessionId: $0.sessionID, row: $0.id)
                 },
                 roster: relay.roster))
+    }
+
+    /// Every session row on this computer, whether or not the Sessions list
+    /// is on screen (its projection is fed only while it is).
+    private var personalWorkRows: [LocalSessionRow] {
+        LocalSessionRow.merge(uploads: sessions, sessions: relay.sessions)
     }
 
     /// Reads the work groups for Your work, only when they are attested as
@@ -1944,7 +1950,10 @@ final class AppModel {
     /// Opens Your work's session on this computer, by its row: false when
     /// the row is no longer listed.
     func openPersonalWorkSession(row: String) -> Bool {
-        performSkipAction(SkipAppAction(kind: .openSession, sessionId: row))
+        guard let found = personalWorkRows.first(where: { $0.id == row }) else { return false }
+        page = .sessions
+        selectedLocalSession = found
+        return true
     }
 
     /// The sessions Skip says need the person, by session id.
