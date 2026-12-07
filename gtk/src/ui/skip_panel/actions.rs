@@ -84,6 +84,14 @@ impl App {
     /// The session Skip named by its id: the row's key, its session id, or
     /// `source:session_id`.
     fn skip_session_row(&self, id: &str) -> Option<LocalSessionRow> {
+        self.local_session_rows()
+            .into_iter()
+            .find(|row| names(row, id))
+    }
+
+    /// Every session row on this computer: the sessions listed, the ones
+    /// the session query found, and their uploads.
+    pub(in crate::ui) fn local_session_rows(&self) -> Vec<LocalSessionRow> {
         self.with_state(|state| {
             let mut local = state.local_sessions.clone();
             for found in state.session_query.local_sessions.iter().flatten() {
@@ -92,8 +100,6 @@ impl App {
                 }
             }
             merge_local_sessions(&state.sessions, &local)
-                .into_iter()
-                .find(|row| names(row, id))
         })
     }
 }

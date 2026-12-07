@@ -65,6 +65,11 @@ pub struct WorkGroupTopicsData {
     /// The session last found not to be on this computer, by group id, as
     /// `source/sessionId`.
     pub missing: BTreeMap<String, String>,
+    /// `work_groups.read`'s last answer, whole, for Home's Your work.
+    pub answer: Option<agent_relay_desktop_core::contract::work_groups::WorkGroupsAnswer>,
+    /// Your work's session last found no longer listed here, as
+    /// `group id|source/sessionId`.
+    pub personal_missing: Option<String>,
 }
 
 /// Another computer's agent's session, read from Agent Relay's history:

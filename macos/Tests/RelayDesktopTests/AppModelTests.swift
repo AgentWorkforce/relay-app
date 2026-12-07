@@ -2934,6 +2934,56 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(cache.snapshot(model: model, relay: model.relay).metadata["codex:history-0"]?.uploadState, .local)
     }
 
+    /// Home's Your work (T630). Nothing attests the work groups as the
+    /// person's, so it says so; attested, every session is listed and only
+    /// the one on this computer opens; another person drops it at once.
+    func testYourWorkWaitsForAttestedScopeAndOpensOnlyThisComputersSessions() async throws {
+        let workspace = try XCTUnwrap(FakeCore.signedIn["workspace_id"] as? String)
+        func member(_ source: String, _ id: String) -> [String: Any] {
+            ["session": ["source": source, "sessionId": id], "displayName": "\(source) \(id)", "presence": NSNull()]
+        }
+        let group: [String: Any] = [
+            "id": "explicit.export", "kind": "explicit", "summary": "Review the export changes", "state": "open",
+            "memberCount": 2, "members": [member("codex", "a"), member("claude", "elsewhere")],
+            "edges": [], "pullRequests": [], "decisions": [],
+        ]
+        core.on("work_groups.read") { _ in
+            ["outcome": "ok", "reason": NSNull(), "pages": [[
+                "contract": "session-intel-work-groups/1", "workspace": workspace, "snapshotId": "s1",
+                "asOf": "2000-01-01T00:01:00Z", "nextCursor": NSNull(), "groups": [group],
+            ]]]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        model.windowVisibilityChanged(true)
+        let ready = await eventually {
+            model.workspaceID == workspace && model.sessionResults.sourceRows.contains { $0.sessionID == "a" }
+        }
+        XCTAssertTrue(ready)
+
+        XCTAssertNil(model.workGroupsScope, "The core attests no person scope")
+        XCTAssertEqual(model.personalWork, .unavailableScope)
+
+        model.workGroupsScope = .person
+        await model.refreshWorkGroups()
+        guard case let .ok(topics) = model.personalWork else { return XCTFail("\(model.personalWork)") }
+        XCTAssertEqual(topics.map(\.id), ["explicit.export"])
+        XCTAssertEqual(topics[0].sessions.map(\.id), ["codex/a", "claude/elsewhere"])
+        let row = try XCTUnwrap(model.sessionResults.sourceRows.first { $0.sessionID == "a" }).id
+        XCTAssertEqual(topics[0].sessions.map(\.chat), [.local(row: row), .none(.ownerNotAttested)])
+        XCTAssertTrue(model.openPersonalWorkSession(row: row))
+        XCTAssertEqual(model.selectedLocalSession?.id, row)
+
+        var another = FakeCore.signedIn
+        another["person"] = ["id": "other-person", "email": "other@example.com"]
+        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
+        let switched = await eventually { model.accountID == "other-person" }
+        XCTAssertTrue(switched)
+        XCTAssertEqual(model.personalWork, .reading, "Another person never sees the last one's work")
+    }
+
     private func model(service: FakeService = FakeService(status: .enabled), version: String? = "1.0.0", unregisterSettle: UInt64 = 0,
                        startupTimeout: UInt64 = 20_000_000_000,
                        coreVersionRecheckDelay: UInt64 = 30_000_000_000) -> AppModel {

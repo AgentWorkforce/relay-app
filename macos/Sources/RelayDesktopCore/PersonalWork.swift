@@ -1,34 +1,35 @@
 import Foundation
 
-/// The Desktop personal work view (T630): the work the signed-in person's
-/// work groups show, read-only, with a chat only where one is verifiably
+/// Home's **Your work** (T630): the signed-in person's work groups,
+/// read-only, every session listed and a chat only where one is verifiably
 /// theirs. `gtk/src/models/personal_work.rs` is the Linux and Windows
 /// counterpart, in the same words; both run `shared/personal-work/cases.json`.
 ///
 /// Work groups are `session-intel-work-groups/1` as pinned (see
 /// `WorkGroups.swift`). That contract binds no group or member to a person,
-/// so the view is shown only when the serving side attests person scope;
-/// otherwise the work stays in Topics, the workspace view. A member's chat
-/// comes only from a separate binding: a session on this computer, or one
-/// relay roster agent with the member's provider and session id that is the
-/// signed-in person's (`is_self` with an owner hash), read for the same
-/// person and workspace. Anything less keeps the session, without a chat;
-/// work is never dropped or attributed to anyone else.
+/// so the view shows work only when the serving side attests person scope;
+/// until then it says so, and the work stays in Topics, the workspace view.
+/// A session opens only when it is on this computer (`PersonalWorkChats`);
+/// every other session stays listed without a chat. Work is never dropped
+/// or attributed to anyone else.
 public enum PersonalWorkCopy {
     public static let title = "Your work"
+    /// Attested, not read yet.
+    public static let reading = "Reading your work…"
+    /// Attested and read, with no work groups.
+    public static let empty = "No work of yours yet."
     /// The view without an attested person scope.
     public static let unavailableScope =
         "Agent Relay can't confirm which work is yours yet. Topics in Sessions shows your workspace's work."
     /// The view when the work groups could not be read.
     public static let unavailableRead = "Your work can't be read right now."
-    /// A member bound to no chat this person can open.
-    public static let notOnThisComputer = "That chat isn't on this computer."
-    /// A member whose chat could not be verified as this person's.
-    public static let unconfirmed = "Can't confirm this chat is yours, so it isn't opened here."
+    /// A session that is not on this computer, or not attested as the person's.
+    public static let ownerNotAttested = "Agent Relay can't confirm this chat is yours, so it isn't opened here."
 }
 
-/// Who the serving side attests a work-groups answer is scoped to. The
-/// core reports none today, so the view is unavailable until it does.
+/// Who the serving side attests a work-groups answer is scoped to. The core
+/// attests none today (`work_groups.read` carries no scope), so the view is
+/// unavailable until it does.
 public enum WorkGroupsScope: String, Equatable, Sendable {
     case person, workspace
 }
@@ -49,20 +50,39 @@ public struct PersonalWorkLocalSession: Equatable, Sendable {
 
 /// Why a session in the view has no chat.
 public enum PersonalWorkNoChat: String, Equatable, Sendable {
-    /// Nothing binds it to a chat here.
-    case notOnThisComputer = "not_on_this_computer"
-    /// A chat matched but is not verifiably this person's, or not uniquely.
-    case unconfirmed
+    /// Not on this computer, and nothing attests the chat is the person's.
+    case ownerNotAttested = "owner_not_attested"
 }
 
 /// What opening a session in the view does.
 public enum PersonalWorkChat: Equatable, Sendable {
     /// Opens the local session row in the reader.
     case local(row: String)
-    /// Opens a relay conversation with this agent over the existing transport.
-    case relay(address: String)
-    /// Shows the session without a chat.
+    /// Lists the session without a chat.
     case none(PersonalWorkNoChat)
+}
+
+/// Which sessions open as the person's chats. Only sessions on this
+/// computer do, matched by harness and id. The roster is taken but binds
+/// nothing: a roster agent's `is_self` and `owner_hash` come from metadata
+/// its registering client publishes, so they attest no ownership. An
+/// attested binding belongs here, and has to change the shared cases'
+/// `roster-self-is-not-attested` on purpose.
+public struct PersonalWorkChats: Sendable {
+    private let local: [WorkGroupSessionRef: String]
+
+    public init(local: [PersonalWorkLocalSession], roster: [RosterAgent]) {
+        var rows: [WorkGroupSessionRef: String] = [:]
+        for session in local {
+            let key = WorkGroupSessionRef(source: session.source, sessionId: session.sessionId)
+            if rows[key] == nil { rows[key] = session.row }
+        }
+        self.local = rows
+    }
+
+    public func chat(for session: WorkGroupSessionRef) -> PersonalWorkChat {
+        local[session].map { .local(row: $0) } ?? .none(.ownerNotAttested)
+    }
 }
 
 /// One session under a topic, in outline order.
@@ -74,7 +94,7 @@ public struct PersonalWorkSession: Identifiable, Equatable, Sendable {
     public var id: String { node.id }
 }
 
-/// One work group with every member it lists.
+/// One work group with every session it lists.
 public struct PersonalWorkTopic: Identifiable, Equatable, Sendable {
     public let topic: WorkGroupTopic
     public let sessions: [PersonalWorkSession]
@@ -84,9 +104,9 @@ public struct PersonalWorkTopic: Identifiable, Equatable, Sendable {
 
 /// What the view shows.
 public enum PersonalWorkView: Equatable, Sendable {
-    /// Nothing read for this person and workspace yet.
+    /// Attested, but nothing read for this person and workspace yet.
     case reading
-    /// Read, but not attested as this person's work.
+    /// Not attested as this person's work: nothing is shown.
     case unavailableScope
     /// Unavailable, refused or inconsistent: nothing wider is shown.
     case unavailableRead
@@ -94,15 +114,22 @@ public enum PersonalWorkView: Equatable, Sendable {
 }
 
 public enum PersonalWork {
-    /// The view for `identity` (`site|account|workspace`), from the work
-    /// groups read for `workGroupsIdentity` with the attested `scope`, this
-    /// computer's sessions, and the roster read for `rosterIdentity`.
-    public static func view(answer: WorkGroupsAnswer?, scope: WorkGroupsScope?, workspace: String,
+    /// The view for `identity` (`site|account|workspace`): nothing without
+    /// an attested person `scope`; nothing until `answer` was read for this
+    /// identity (`workGroupsIdentity`); nothing wider than one consistent
+    /// traversal for `workspace`; else every group with every session, each
+    /// with the chat `chats` gives it.
+    public static func view(scope: WorkGroupsScope?, answer: WorkGroupsAnswer?, workspace: String,
                             identity: String, workGroupsIdentity: String,
-                            local: [PersonalWorkLocalSession],
-                            roster: [RosterAgent], rosterIdentity: String) -> PersonalWorkView {
-        // Checkpoint 1: the interface only; the cases in
-        // shared/personal-work/cases.json define the behaviour.
-        .reading
+                            chats: @autoclosure () -> PersonalWorkChats) -> PersonalWorkView {
+        guard scope == .person else { return .unavailableScope }
+        guard let answer, workGroupsIdentity == identity else { return .reading }
+        guard let topics = WorkGroupTopic.topics(answer, workspace: workspace) else { return .unavailableRead }
+        let chats = chats()
+        return .ok(topics.map { topic in
+            PersonalWorkTopic(topic: topic, sessions: topic.outline.map {
+                PersonalWorkSession(depth: $0.depth, node: $0.node, chat: chats.chat(for: $0.node.session))
+            })
+        })
     }
 }

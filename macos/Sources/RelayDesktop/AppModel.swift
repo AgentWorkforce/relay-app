@@ -1888,6 +1888,7 @@ final class AppModel {
         if identity != workGroupsIdentity {
             workGroupsIdentity = identity
             workGroupsRead = nil
+            workGroupsAnswer = nil
         }
         workGroupsRequest += 1
         let request = workGroupsRequest
@@ -1895,10 +1896,41 @@ final class AppModel {
         guard let answer = try? await client.workGroupsRead(),
               request == workGroupsRequest, identity == readIdentity, identity == workGroupsIdentity else { return }
         workGroupsRead = WorkGroupTopic.topics(answer, workspace: workspace)
+        workGroupsAnswer = answer
     }
 
     /// What Topics lists: work groups when read, else Skip's projects.
     var topicsSource: TopicsSource { TopicsSource(workGroups: workGroupTopics) }
+
+    // MARK: Your work
+
+    /// The last `work_groups.read` answer, for Your work; whose it is is
+    /// `workGroupsIdentity`.
+    private var workGroupsAnswer: WorkGroupsAnswer?
+
+    /// Who the serving side attests the work groups are scoped to. The
+    /// core's `work_groups.read` attests none, so Your work says it can't
+    /// confirm which work is the person's, and Home reads nothing for it.
+    var workGroupsScope: WorkGroupsScope?
+
+    /// Home's Your work: the attested work groups, every session listed,
+    /// opening only the ones on this computer (`PersonalWork.swift`).
+    var personalWork: PersonalWorkView {
+        PersonalWork.view(
+            scope: workGroupsScope, answer: workGroupsAnswer, workspace: workspaceID ?? "",
+            identity: readIdentity, workGroupsIdentity: workGroupsIdentity,
+            chats: PersonalWorkChats(
+                local: sessionResults.sourceRows.map {
+                    PersonalWorkLocalSession(source: $0.source, sessionId: $0.sessionID, row: $0.id)
+                },
+                roster: relay.roster))
+    }
+
+    /// Opens Your work's session on this computer, by its row: false when
+    /// the row is no longer listed.
+    func openPersonalWorkSession(row: String) -> Bool {
+        performSkipAction(SkipAppAction(kind: .openSession, sessionId: row))
+    }
 
     /// The sessions Skip says need the person, by session id.
     var needsYouSessionIDs: Set<String> {
