@@ -1295,8 +1295,9 @@ was not delivered."
 
 Threat model: a compromised or prompt-injected requester (or a child that
 talks its requester into it) can now approve tool use in that child. The
-mitigations are the separate setting, off in release builds and person-only
-to turn on; its dependence on native input from the spawning agent; the exact
+mitigations are the separate setting, which only the person can turn on (an
+agent can only turn it off; it is on by default, and the owner can turn it
+off); its dependence on native input from the spawning agent; the exact
 requester binding (immutable id, 1:1 DM, not taken over, not other sessions);
 the random 64-bit, five-minute references; the owner still receiving every
 request and able to answer first; the unchanged redacted summaries; and the
