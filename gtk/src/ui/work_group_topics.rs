@@ -72,8 +72,14 @@ impl App {
         if dropped {
             self.render_topics();
         }
+        if workspace.is_empty() || reading {
+            return;
+        }
         // A core without the method has no work groups to read.
-        if workspace.is_empty() || reading || !self.bridge().offers(method::WorkGroupsRead::NAME) {
+        if !self.bridge().offers(method::WorkGroupsRead::NAME) {
+            if !self.update_state(|state| std::mem::replace(&mut state.work_groups.failed, true)) {
+                self.render_topics();
+            }
             return;
         }
         self.update_state(|state| state.work_groups.reading = true);
@@ -86,13 +92,21 @@ impl App {
                     return false;
                 }
                 groups.reading = false;
-                let (Ok(answer), true) = (result, current == identity) else {
+                if current != identity {
                     return false;
+                }
+                // An outage keeps Topics' topics; Your work says it can't
+                // be read until a read succeeds.
+                let Ok(answer) = result else {
+                    return !std::mem::replace(&mut groups.failed, true);
                 };
                 let topics = WorkGroupTopic::from_answer(&answer, &workspace);
-                let changed = groups.topics != topics || groups.answer.as_ref() != Some(&answer);
+                let changed = groups.topics != topics
+                    || groups.answer.as_ref() != Some(&answer)
+                    || groups.failed;
                 groups.topics = topics;
                 groups.answer = Some(answer);
+                groups.failed = false;
                 changed
             });
             if changed {

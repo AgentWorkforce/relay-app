@@ -51,9 +51,7 @@ struct HomePage: View {
             // Read now and every few minutes while Home is shown.
             while !Task.isCancelled {
                 await model.refreshProjects()
-                // Your work reads the work groups only when they are
-                // attested as the person's; the core attests none today.
-                if model.workGroupsScope == .person { await model.refreshWorkGroups() }
+                await model.refreshPersonalWork()
                 try? await Task.sleep(for: .seconds(180))
             }
         }
@@ -236,7 +234,7 @@ private struct HomeCurrentWork: View {
 /// Your work: the work groups attested as the person's, read-only and
 /// always open, each session opening here only when it is on this
 /// computer; every other session stays listed with why it does not open.
-/// `gtk/src/ui/home.rs` (`render_personal_work`) draws the same.
+/// `gtk/src/ui/personal_work.rs` draws the same.
 private struct HomePersonalWork: View {
     @Environment(AppModel.self) private var model
     @Environment(\.uiZoom) private var zoom

@@ -16,7 +16,8 @@ final class PersonalWorkTests: XCTestCase {
     struct Case: Decodable {
         struct Answer: Decodable {
             let outcome: WorkGroupsOutcome
-            let pages: [String]
+            /// A golden's name in `shared/work-groups/`, or a synthetic page.
+            let pages: [JSONValue]
         }
 
         struct Local: Decodable {
@@ -50,8 +51,10 @@ final class PersonalWorkTests: XCTestCase {
         let name: String
         let why: String
         let identity: String
+        let workspace: String
         let workGroupsIdentity: String
         let scope: String?
+        let readFailed: Bool
         let answer: Answer?
         let local: [Local]
         let roster: [RosterAgent]
@@ -75,18 +78,23 @@ final class PersonalWorkTests: XCTestCase {
     }
 
     static func run(_ test: Case, scope: WorkGroupsScope?? = nil) throws -> PersonalWorkView {
-        let answer = try test.answer.map { WorkGroupsAnswer(outcome: $0.outcome, pages: try $0.pages.map(page)) }
+        let answer = try test.answer.map { answer in
+            WorkGroupsAnswer(outcome: answer.outcome, pages: try answer.pages.map { value in
+                if case let .string(name) = value { return try page(name) }
+                return value
+            })
+        }
         let chats = PersonalWorkChats(
             local: test.local.map { PersonalWorkLocalSession(source: $0.source, sessionId: $0.sessionId, row: $0.row) },
             roster: test.roster)
         return PersonalWork.view(scope: scope ?? test.scope.flatMap(WorkGroupsScope.init(rawValue:)), answer: answer,
-                                 workspace: "example-workspace", identity: test.identity,
+                                 readFailed: test.readFailed, workspace: test.workspace, identity: test.identity,
                                  workGroupsIdentity: test.workGroupsIdentity, chats: chats)
     }
 
     func testEverySharedCase() throws {
         let cases = try Self.cases()
-        XCTAssertGreaterThanOrEqual(cases.count, 18)
+        XCTAssertGreaterThanOrEqual(cases.count, 23)
         for test in cases {
             let view = try Self.run(test)
             switch (test.expect.view, view) {

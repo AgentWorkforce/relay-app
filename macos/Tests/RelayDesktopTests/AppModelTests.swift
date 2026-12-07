@@ -2964,10 +2964,13 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(ready)
 
         XCTAssertNil(model.workGroupsScope, "The core attests no person scope")
+        await model.refreshPersonalWork()
+        XCTAssertEqual(core.callCount("work_groups.read"), 0, "Nothing is read for Your work without an attestation")
         XCTAssertEqual(model.personalWork, .unavailableScope)
 
         model.workGroupsScope = .person
-        await model.refreshWorkGroups()
+        await model.refreshPersonalWork()
+        XCTAssertEqual(core.callCount("work_groups.read"), 1)
         guard case let .ok(topics) = model.personalWork else { return XCTFail("\(model.personalWork)") }
         XCTAssertEqual(topics.map(\.id), ["explicit.export"])
         XCTAssertEqual(topics[0].sessions.map(\.id), ["codex/a", "claude/elsewhere"])
@@ -2975,6 +2978,11 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(topics[0].sessions.map(\.chat), [.local(row: row), .none(.ownerNotAttested)])
         XCTAssertTrue(model.openPersonalWorkSession(row: row))
         XCTAssertEqual(model.selectedLocalSession?.id, row)
+
+        // A failed read says the work can't be read; the next answer shows it again.
+        core.on("work_groups.read") { _ in throw FakeCore.Failure(kind: "cloud_failed", message: "Unreachable.") }
+        await model.refreshPersonalWork()
+        XCTAssertEqual(model.personalWork, .unavailableRead)
 
         var another = FakeCore.signedIn
         another["person"] = ["id": "other-person", "email": "other@example.com"]

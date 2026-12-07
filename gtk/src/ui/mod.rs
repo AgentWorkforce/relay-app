@@ -51,6 +51,7 @@ mod core_settings;
 pub mod desktop;
 mod google_glyph;
 mod home;
+mod personal_work;
 mod launch;
 mod machine_page;
 pub mod messages;
