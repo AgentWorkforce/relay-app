@@ -427,6 +427,37 @@ does not offer `spawn_node_name` there: `GET /settings` lists it as
 unavailable with the reason, a name is refused, and both apps show the
 field disabled with that reason.
 
+## Subscription usage
+
+**Share subscription usage** under Settings › Spawned agents
+(`spawn_share_usage`) is on by default (owner decision, #owner-decisions
+253054060156276736). An agent can turn it off; only the person turns it back
+on. A workspace policy follows the person-only consent rule for enabling and
+may lock it off. When enabled, current measurements for
+an offered harness can appear in `metadata.live.usage` on its spawn capability.
+Anyone who can see the capability in workspace discovery can see the usage.
+The permission to invoke a spawn is a separate check.
+
+Desktop reads Claude's usage only while that harness is requested and isn't
+configured for API billing. It checks for an unexpired token in Claude Code's
+credential file. When the file is absent, macOS can use the Keychain quietly
+if Claude cloud sessions are enabled. It sends the token only to Anthropic's usage endpoint and
+checks the selected login again before accepting the measurement and on each
+15-second collection tick while a reading is cached. Desktop
+publishes percentages, window names, reset times, the observation time,
+source and known plan. It publishes no email or account identifier.
+The wire can carry a workspace-scoped account token only when its producer
+has consent for correlation in that workspace and can tie the token to the
+measured login. Desktop has no such source. Codex rollout limits likewise
+lack a binding to the current login, so Codex usage is unknown.
+
+A report expires after 330 seconds or when any reported window resets.
+Failed refreshes leave usage unknown. A 429 pauses Claude requests for
+30 minutes and clears the previous measurement. Turning sharing off revokes
+collection demand and clears the snapshot. A request already in progress may
+finish, but its result is discarded. The next advertisement carries no usage.
+See [the wire fields](node-lifecycle.md#subscription-usage).
+
 ## Where Codex can be spawned
 
 A spawned Codex thread runs on Codex's app-server daemon. `daemon start`

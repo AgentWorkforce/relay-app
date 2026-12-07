@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Agents can avoid spawning Claude where your plan is used up.** On macOS, Linux and Windows, a computer that accepts spawns now shares its current Claude usage with your workspace's spawn capabilities: each limit window's percentage and reset time, whether one is used up, and the plan. Account identifiers and your sign-in are never shared. Old readings are left out, and turning sharing off removes usage at the next update. **Settings › Spawned agents › Share subscription usage** is on by default; turn it off to stop collection. Codex usage is not shared, since its limits cannot be tied to the signed-in account.
+
 - **An organization's "Automatically upload new sessions" no longer uploads your existing sessions.** When your organization locks sharing to new sessions, Agent Relay now keeps every session already on your computer local, also when the setting reaches a computer after you signed in or replaces your own choice, and also for sessions the session list had not listed yet. Uploads wait until the organization's mode is in place.
 
 - **Full-access switches for spawned agents are in Settings › Messages too.** On macOS, Linux and Windows, each harness's *full access* switch for spawned agents (such as *Codex: full access*) now also appears in Settings › Messages › Spawned agents, right after *Approvals from the spawning agent*, while spawns are accepted. It is the same setting as the switch on that provider's page, which stays where it was, and an organization policy that locks one locks both.
