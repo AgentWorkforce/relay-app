@@ -1934,12 +1934,15 @@ final class AppModel {
                 roster: relay.roster))
     }
 
-    /// This computer's session rows, the ones the Sessions list searches,
-    /// whether or not the list is on screen: its projection
-    /// (`sessionResults`) is fed only while it is, so Home, Skip and Your
-    /// work read the rows themselves.
+    /// Every session on this computer, with its edited title, whatever the
+    /// Sessions list shows: the list's projection (`sessionResults`) is fed
+    /// only while it is on screen, and its query page is searched, leaves
+    /// hidden sessions out and stops at a page. Home, Skip and Your work
+    /// read these rows instead, so a search left in Sessions hides nothing
+    /// from them.
     var localSessionRows: [LocalSessionRow] {
-        sessionSearchSource.rows(model: self, relay: relay).values
+        LocalSessionRow.merge(uploads: sessions, sessions: relay.sessions)
+            .map { $0.withTitle(relay.titleEdits.title(for: $0.id)) }
     }
 
     /// Reads the work groups for Your work, only when they are attested as

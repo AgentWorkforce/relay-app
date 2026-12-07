@@ -2956,6 +2956,30 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.performSkipAction(SkipAppAction(kind: .openSession, sessionId: "codex:elsewhere")))
     }
 
+    /// A search left in Sessions narrows the Sessions query page, not what
+    /// Home and Skip can open: a session the page leaves out still opens.
+    func testASessionsSearchHidesNothingFromSkipOnHome() async {
+        core.on("uploader.sessions.query") { _ in
+            ["sessions": [], "local_sessions": [], "verification_pending": false, "revision": 1, "unchanged": false,
+             "candidates_scanned": 0, "next_cursor": NSNull()]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        model.sessionSearch = "matches nothing"
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually {
+            model.queriedLocalSessions != nil && model.relay.sessions.contains { $0.target.id == "a" }
+        }
+        XCTAssertTrue(ready)
+        XCTAssertEqual(model.queriedLocalSessions?.isEmpty, true, "The Sessions query page holds no session")
+        XCTAssertEqual(model.sessionSearch, "matches nothing")
+        XCTAssertTrue(model.localSessionRows.contains { $0.sessionID == "a" })
+        XCTAssertTrue(model.performSkipAction(SkipAppAction(kind: .openSession, sessionId: "codex:a")))
+        XCTAssertEqual(model.page, .sessions)
+        XCTAssertEqual(model.selectedLocalSession?.sessionID, "a")
+    }
+
     /// Home's Your work (T630). Nothing attests the work groups as the
     /// person's, so it says so; attested, every session is listed and only
     /// the one on this computer opens; another person drops it at once.
