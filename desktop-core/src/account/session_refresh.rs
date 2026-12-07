@@ -191,7 +191,7 @@ impl Account {
 
     /// Whether the person must sign in again for Cloud calls: attached, yet
     /// with no session this computer may use. Reads only what is on hand.
-    fn needs_sign_in_now(&self) -> bool {
+    pub(super) fn needs_sign_in_now(&self) -> bool {
         if self.env_token.is_some() {
             return false;
         }

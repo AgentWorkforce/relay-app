@@ -19,7 +19,8 @@
 //! and a gate-only site. A sign-in the site refuses (401 or 403, for a
 //! listing or an action) is not used again: listing waits for a new sign-in.
 //! The poller never renews the session: while it is not fresh, listing waits
-//! for supervision to renew it.
+//! for supervision to renew it; one that cannot be renewed any more is taken
+//! as a refused sign-in.
 //! Signing out, another person, another site or another workspace clears
 //! the items, the count and the pending notifications the moment it is seen,
 //! by the poller or by any call of the apps; signing in again as the same
@@ -103,6 +104,18 @@ impl Status {
     }
 }
 
+/// What the sign-in's session allows now ([`Inbox::listing_when`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Freshness {
+    /// Fresh enough to list with.
+    Fresh,
+    /// Not fresh, and supervision may still renew it: listing waits.
+    Renewing,
+    /// It cannot be renewed (it may not be refreshed, or Cloud refused it):
+    /// the person must sign in again.
+    SignInAgain,
+}
+
 struct State {
     /// Whose items these are.
     principal: Option<Principal>,
@@ -156,9 +169,12 @@ impl State {
         if self.principal.as_ref() == current {
             return;
         }
+        // An unknown person is nobody's scope: never the one before.
         let same_scope = matches!(
             (self.principal.as_ref(), current),
-            (Some(was), Some(next)) if journal::Scope::of(was) == journal::Scope::of(next)
+            (Some(was), Some(next)) if was.user_id.is_some()
+                && next.user_id.is_some()
+                && journal::Scope::of(was) == journal::Scope::of(next)
         );
         if same_scope {
             if self.status == Status::SignInAgain {
@@ -179,6 +195,15 @@ impl State {
         self.retry_at = None;
         self.failures = 0;
         self.last_listed = None;
+    }
+
+    /// The sign-in cannot be used any more: like a refused one, nothing
+    /// listed is kept and nothing more is listed until another sign-in.
+    fn sign_in_again(&mut self, now: Instant) {
+        self.clear(now);
+        self.refused = true;
+        self.forced = false;
+        self.status = Status::SignInAgain;
     }
 
     /// Drops every item and withdraws every requested notification.
@@ -255,23 +280,25 @@ pub struct Inbox {
     display: Mutex<Option<(NotificationPermission, Instant)>>,
     /// Asks the poller to list again now.
     wake: tokio::sync::Notify,
-    /// Whether the sign-in's session is fresh enough to list with now. The
-    /// poller never renews the session itself: renewal stays with
-    /// supervision, which backs off while Cloud refuses it.
-    fresh: Box<dyn Fn() -> bool + Send + Sync>,
+    /// Whether the sign-in's session is fresh enough to list with now, is
+    /// being renewed, or cannot be renewed. The poller never renews the
+    /// session itself: renewal stays with supervision, which backs off while
+    /// Cloud refuses it.
+    fresh: Box<dyn Fn() -> Freshness + Send + Sync>,
 }
 
 impl Inbox {
     #[cfg(test)]
     pub(crate) fn new(app_data_dir: &Path, cloud: Weak<dyn CloudAccess>) -> Arc<Self> {
-        Self::listing_when(app_data_dir, cloud, Box::new(|| true))
+        Self::listing_when(app_data_dir, cloud, Box::new(|| Freshness::Fresh))
     }
 
-    /// An inbox that lists only while `fresh` says the session is fresh.
+    /// An inbox that lists only while `fresh` says the session is fresh, and
+    /// asks for sign-in again once it says the session cannot be renewed.
     pub(crate) fn listing_when(
         app_data_dir: &Path,
         cloud: Weak<dyn CloudAccess>,
-        fresh: Box<dyn Fn() -> bool + Send + Sync>,
+        fresh: Box<dyn Fn() -> Freshness + Send + Sync>,
     ) -> Arc<Self> {
         Arc::new(Inbox {
             cloud,
@@ -317,13 +344,26 @@ impl Inbox {
             self.state().belong_to(None, now);
             return POLL_EVERY;
         };
-        if !(self.fresh)() {
-            // Waits for supervision to renew the session; a listing asked
-            // for stays asked for.
-            let mut state = self.state();
-            state.belong_to(Some(&principal), now);
-            state.forced |= forced;
-            return MIN_INTERVAL;
+        match (self.fresh)() {
+            Freshness::Fresh => {}
+            Freshness::Renewing => {
+                // Waits for supervision to renew the session; a listing asked
+                // for stays asked for.
+                let mut state = self.state();
+                state.belong_to(Some(&principal), now);
+                state.forced |= forced;
+                return MIN_INTERVAL;
+            }
+            Freshness::SignInAgain => {
+                // As a refused sign-in: only another sign-in lists again.
+                let mut state = self.state();
+                state.belong_to(Some(&principal), now);
+                if !state.refused {
+                    debug(format_args!("the session cannot be renewed"));
+                    state.sign_in_again(now);
+                }
+                return POLL_EVERY;
+            }
         }
         let epoch = match self.due(&principal, now, forced) {
             Ok(epoch) => epoch,
@@ -379,11 +419,26 @@ impl Inbox {
         Ok(state.epoch)
     }
 
+    /// Whether `principal` is the person signed in now, checked against the
+    /// live sign-in under the state lock: the state is made the live
+    /// sign-in's first, so a switch is seen even if no call saw it yet.
+    fn signed_in_now(&self, state: &mut State, principal: &Principal, now: Instant) -> bool {
+        let live = self.current().map(|(_, p)| p);
+        state.belong_to(live.as_ref(), now);
+        state.principal.as_ref() == Some(principal)
+    }
+
     /// Whether `listing`, asked for at `epoch`, is still `principal`'s to
     /// show: not after another sign-in, a refusal, or an action that
     /// settled an item since it was asked for.
-    fn current_listing(state: &State, principal: &Principal, epoch: u64) -> bool {
-        state.principal.as_ref() == Some(principal) && state.epoch == epoch && !state.refused
+    fn current_listing(
+        &self,
+        state: &mut State,
+        principal: &Principal,
+        epoch: u64,
+        now: Instant,
+    ) -> bool {
+        self.signed_in_now(state, principal, now) && state.epoch == epoch && !state.refused
     }
 
     /// Takes a listing; `false` when it was stale and dropped.
@@ -402,7 +457,7 @@ impl Inbox {
             .collect();
         let mut journal = self.journal();
         let mut state = self.state();
-        if !Self::current_listing(&state, principal, epoch) {
+        if !self.current_listing(&mut state, principal, epoch, now) {
             return false;
         }
         // Only a complete listing says an item is gone.
@@ -445,7 +500,7 @@ impl Inbox {
         now: Instant,
     ) -> Duration {
         let mut state = self.state();
-        if !Self::current_listing(&state, principal, epoch) {
+        if !self.current_listing(&mut state, principal, epoch, now) {
             return MIN_INTERVAL;
         }
         state.last_listed = Some(now);
@@ -520,7 +575,7 @@ pub(crate) async fn watch(core: Arc<Core>, inbox: Arc<Inbox>) {
 pub(crate) fn for_account(
     config: &agent_relay_node::relay::daemon::Config,
     cloud: Weak<dyn CloudAccess>,
-    fresh: Box<dyn Fn() -> bool + Send + Sync>,
+    fresh: Box<dyn Fn() -> Freshness + Send + Sync>,
 ) -> Arc<Inbox> {
     Inbox::listing_when(&config.app_data_dir, cloud, fresh)
 }
