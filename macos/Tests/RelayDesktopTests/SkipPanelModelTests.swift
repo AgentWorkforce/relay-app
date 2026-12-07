@@ -26,7 +26,10 @@ final class SkipPanelModelTests: XCTestCase {
 
     private func model(_ core: FakeCore) -> SkipPanelModel {
         let defaults = UserDefaults(suiteName: "skip-panel-\(UUID().uuidString)")!
-        return SkipPanelModel(client: CoreClient(socketPath: core.path), defaults: defaults)
+        let model = SkipPanelModel(client: CoreClient(socketPath: core.path), defaults: defaults)
+        // The page-summary engine on its own; Home turns it off.
+        model.summarizesPages = true
+        return model
     }
 
     func testSummarizingAgainKeepsThePagesQuestionsAndAnswers() async {

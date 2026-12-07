@@ -255,7 +255,7 @@ impl App {
         }
         self.render_chrome();
         self.render_page();
-        self.skip_page_changed();
+        self.skip_home_shown();
         self.refresh_page();
     }
 
