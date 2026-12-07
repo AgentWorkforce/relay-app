@@ -91,10 +91,12 @@ final class SkipPanelModelTests: XCTestCase {
         let asking = Task { await model.ask("Why?") }
         let inFlight = await eventually { model.isAsking }
         XCTAssertTrue(inFlight)
+        model.draft = "A message to Skip"
         model.connectionChanged()
         XCTAssertEqual(model.thread?.summary, "Summary 1", "the conversation is kept")
         XCTAssertEqual(model.thread?.turns.map(\.content), [], "the unanswered question is taken back")
-        XCTAssertEqual(model.draft, "Why?")
+        XCTAssertEqual(model.pageDraft, "Why?", "into the page's own composer")
+        XCTAssertEqual(model.draft, "A message to Skip", "Home's direct-message draft is untouched")
         XCTAssertFalse(model.isAsking)
         await asking.value
         XCTAssertEqual(model.thread?.turns.map(\.content), [], "the late answer is dropped")
@@ -369,6 +371,32 @@ final class SkipPanelModelTests: XCTestCase {
         // Without a call, a reconnect ends nothing.
         model.connectionChanged()
         XCTAssertEqual(events.count, 2)
+    }
+
+    /// A question spoken on a call is in flight when the connection drops:
+    /// it is taken back from the page conversation, and never lands in
+    /// Home's direct-message draft, where Send would make it a message.
+    func testASpokenQuestionLostOnAReconnectNeverReachesTheMessageDraft() async {
+        let core = core()
+        defer { core.stop() }
+        core.on("skip_panel.ask") { params in
+            if params["question"] is String { Thread.sleep(forTimeInterval: 1.5) }
+            return ["message": "Summary", "suggestions": [String](), "actions": [[String: Any]]()]
+        }
+        let model = model(core)
+        let running = Task { await model.run(identity: "site|me|ws") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled }
+        model.show(page)
+        model.draft = ""
+        let speaking = Task { try? await model.askSpoken("Who is stuck?") }
+        let inFlight = await eventually { model.isAsking }
+        XCTAssertTrue(inFlight)
+        model.connectionChanged()
+        XCTAssertEqual(model.draft, "", "call speech never becomes a direct message")
+        XCTAssertEqual(model.thread?.turns.map(\.content) ?? [], [])
+        _ = await speaking.value
+        XCTAssertEqual(model.draft, "")
     }
 }
 
