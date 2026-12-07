@@ -1502,11 +1502,12 @@ fn a_failed_login_config_call_asks_again(runtime: &tokio::runtime::Runtime) {
 
 /// Drawing the sign-in screen again, as starting a sign-in or a site's
 /// login configuration arriving does, keeps the column where the person
-/// scrolled it in a short window, and scrolls to an error said at its foot.
+/// scrolled it in the smallest window, and scrolls to an error said at its
+/// foot.
 fn a_sign_in_redraw_keeps_the_column_where_it_was_scrolled(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.pump(|case| case.app.with_state(|state| state.preview_count == 1));
-    case.app.window().set_default_size(980, 420);
+    case.app.window().set_default_size(980, 650);
     case.app.show_window();
     case.pump(|case| sign_in_scroll_end(case) > 40.0);
     let before = sign_in_scroller(&case);
