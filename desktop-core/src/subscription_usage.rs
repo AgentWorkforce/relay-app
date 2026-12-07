@@ -128,6 +128,28 @@ impl Snapshot {
         state.last_read = None;
     }
 
+    /// One pass of the collection thread: refresh when a reading is due and
+    /// Claude is not paused (an answer of 429 pauses it for
+    /// [`RATE_LIMITED_PAUSE`]), otherwise check the cached reading's login
+    /// again.
+    fn tick(
+        &self,
+        now: Instant,
+        paused_until: &mut Option<Instant>,
+        refresh: impl FnOnce(u64) -> (Option<Reading>, bool),
+        verify: impl FnOnce(),
+    ) {
+        if let Some(generation) = self.begin(now, *paused_until) {
+            let (usage, rate_limited) = refresh(generation);
+            if rate_limited {
+                *paused_until = Some(now + RATE_LIMITED_PAUSE);
+            }
+            self.finish(now, generation, usage);
+        } else {
+            verify();
+        }
+    }
+
     fn requested(&self, generation: u64) -> bool {
         let mut state = self.state();
         state.expire_demand(Instant::now());
@@ -183,6 +205,16 @@ impl SubscriptionUsage for Snapshot {
     }
 }
 
+/// Gives the core this computer's Claude subscription usage, for the spawn
+/// node to advertise while sharing is on (`Plugins::subscription_usage`).
+pub fn install(
+    mut plugins: agent_relay_node::relay::daemon::Plugins,
+    config: &agent_relay_node::relay::daemon::Config,
+) -> agent_relay_node::relay::daemon::Plugins {
+    plugins.subscription_usage = Some(Arc::new(start(config.home.clone())));
+    plugins
+}
+
 pub fn start(home: PathBuf) -> Snapshot {
     let snapshot = Snapshot::default();
     let shared = snapshot.clone();
@@ -192,20 +224,15 @@ pub fn start(home: PathBuf) -> Snapshot {
             std::thread::sleep(FIRST_DELAY);
             let mut paused_until = None;
             loop {
-                if let Some(generation) = shared.begin(Instant::now(), paused_until) {
-                    let (usage, rate_limited) = read_claude(
-                        || claude_login(&home, Utc::now().timestamp_millis()),
-                        fetch_claude_usage,
-                        || shared.requested(generation),
-                    );
-                    if rate_limited {
-                        paused_until = Some(Instant::now() + RATE_LIMITED_PAUSE);
-                    }
-                    shared.finish(Instant::now(), generation, usage);
-                } else {
-                    shared
-                        .verify_cached_login(|| claude_login(&home, Utc::now().timestamp_millis()));
-                }
+                let login = || claude_login(&home, Utc::now().timestamp_millis());
+                shared.tick(
+                    Instant::now(),
+                    &mut paused_until,
+                    |generation| {
+                        read_claude(login, fetch_claude_usage, || shared.requested(generation))
+                    },
+                    || shared.verify_cached_login(login),
+                );
                 std::thread::sleep(TICK);
             }
         });
@@ -685,5 +712,79 @@ mod tests {
         assert!(snapshot.state().reading.is_none());
         snapshot.finish(Instant::now(), next, None);
         assert!(snapshot.state().reading.is_none());
+    }
+
+    #[test]
+    fn a_fresh_claude_reading_is_served_and_codex_never_is() {
+        let snapshot = Snapshot::default();
+        snapshot.set_offered(&[claude::ID]);
+        let generation = snapshot.begin(Instant::now(), None).unwrap();
+        let usage = HarnessUsage {
+            observed_at: Some(Utc::now()),
+            source: CLAUDE_SOURCE.into(),
+            windows: vec![UsageWindow {
+                window: "five_hour".into(),
+                used_percent: 40.0,
+                resets_at: Some(Utc::now() + chrono::Duration::hours(1)),
+                window_minutes: Some(300),
+            }],
+            ..HarnessUsage::default()
+        };
+        snapshot.finish(
+            Instant::now(),
+            generation,
+            Some(Reading {
+                usage,
+                token_digest: [1; 32],
+                expires_at_ms: i64::MAX,
+                login_checked_at: Instant::now(),
+            }),
+        );
+        let served = snapshot
+            .usage(claude::ID)
+            .expect("a fresh reading is served");
+        assert_eq!(served.windows[0].used_percent, 40.0);
+        assert_eq!(served.source, CLAUDE_SOURCE);
+        let codex = agent_relay_node::relay::harness::codex::ID;
+        assert_eq!(snapshot.usage(codex), None);
+    }
+
+    #[test]
+    fn a_rate_limit_pauses_claude_for_thirty_minutes() {
+        let snapshot = Snapshot::default();
+        // Demand as a heartbeat at `at` would leave it.
+        let ask = |at: Instant| snapshot.state().asked = Some(at);
+        let start = Instant::now();
+        let mut paused_until = None;
+        ask(start);
+        snapshot.tick(start, &mut paused_until, |_| (None, true), || {});
+        assert_eq!(paused_until, Some(start + RATE_LIMITED_PAUSE));
+
+        let mut refreshed = false;
+        let due = start + INTERVAL + Duration::from_secs(1);
+        ask(due);
+        snapshot.tick(
+            due,
+            &mut paused_until,
+            |_| {
+                refreshed = true;
+                (None, false)
+            },
+            || {},
+        );
+        assert!(!refreshed, "still paused once the interval has passed");
+
+        let resumed = start + RATE_LIMITED_PAUSE + Duration::from_secs(1);
+        ask(resumed);
+        snapshot.tick(
+            resumed,
+            &mut paused_until,
+            |_| {
+                refreshed = true;
+                (None, false)
+            },
+            || {},
+        );
+        assert!(refreshed, "asked again once the pause is over");
     }
 }

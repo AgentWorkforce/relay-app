@@ -19,7 +19,10 @@ fn main() {
     daemon::set_plugin_builder(PluginBuilder {
         profile: account::client_profile,
         session_sources: history::sources::session_sources,
-        finish: |local, config, options| account::with_account(local, config, options.headless),
+        finish: |local, config, options| {
+            let plugins = account::with_account(local, config, options.headless);
+            agent_relay_desktop_core::subscription_usage::install(plugins, config)
+        },
     });
     // Hooks and header helpers earlier versions wrote say `relay <command>`.
     if let Some((text, code)) = command_line::answer(&arguments) {

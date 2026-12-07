@@ -728,3 +728,15 @@ async fn a_lock_enforcement_withholding_or_compiled_defaults_hide_the_suggestion
         assert_eq!(policy.suggested_sharing(WORKSPACE), None, "{defaults:?}");
     }
 }
+
+#[test]
+fn every_key_has_one_name_that_reads_back() {
+    let mut seen = std::collections::BTreeSet::new();
+    for key in Key::ALL {
+        let name = key.name();
+        assert!(!name.is_empty(), "{key:?} has no name");
+        assert!(seen.insert(name), "{name} is used twice");
+        assert_eq!(Key::from_name(name), Some(key));
+    }
+    assert_eq!(Key::SpawnShareUsage.name(), "spawn_share_usage");
+}
