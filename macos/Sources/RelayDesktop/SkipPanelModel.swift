@@ -12,7 +12,7 @@ enum SkipPanelLayout: String, CaseIterable {
 enum SkipPanelCopy {
     static let title = "Skip"
     static let settingTitle = "Skip panel (preview)"
-    static let settingDetail = "Skip summarizes the page you're on and answers questions about it. What the page shows, including a session's latest transcript lines and tool calls, goes to Agent Relay Cloud, even for sessions you don't upload."
+    static let settingDetail = "Home shows your direct messages with Skip on Agent Relay: the same conversation as in Skip and on your other devices. What you send there goes to Skip as you. On a call with Skip (macOS), what Home shows, your current work, machines and live agents, goes to Agent Relay Cloud with each question you ask out loud."
     static let settingKey = "skip_panel"
     static let environmentOn = "Turned on by AGENT_RELAY_SKIP_CHAT."
     static let environmentOff = "Turned off by AGENT_RELAY_SKIP_CHAT."
@@ -117,10 +117,11 @@ struct SkipPageThread {
     var failedAt: Date?
 }
 
-/// Skip on the page the person is looking at, through the core's
-/// `skip_panel.*`: it summarizes each page as it opens, points out what
-/// needs the person, and answers questions about it. Each page keeps its
-/// own conversation while the app runs; nothing is saved.
+/// Skip in the app, through the core's `skip_panel.*`: whether it is on,
+/// and Home's conversation with Skip, the person's direct messages with it
+/// on Agent Relay (`sendDirect`, `SkipDirect`). The page conversations
+/// below (`show`, `summarize`, `ask`) are the side panel's, which Home no
+/// longer uses: each page keeps its own while the app runs; nothing is saved.
 @MainActor
 @Observable
 final class SkipPanelModel {
@@ -139,7 +140,21 @@ final class SkipPanelModel {
     }
 
     private(set) var state: SkipPanelState?
+    /// Home's composer: a message to Skip in the person's direct messages.
+    /// Nothing the page conversation or a call does reaches it.
     var draft = ""
+    /// The page conversation's own composer (`SkipPanelView`): its typed
+    /// questions, and one taken back when the connection drops. Never Home's
+    /// direct-message draft, so a call's words never become a message.
+    var pageDraft = ""
+    /// Home's conversation with Skip: what the relay does not list yet.
+    private(set) var direct = SkipDirect()
+    /// Why the last send to Skip was refused.
+    private(set) var directError: String?
+    /// Whether a page shown is summarized on its own. Home's conversation
+    /// is the direct messages with Skip, so Home is not: its page is kept
+    /// only for calls, which ask about it when the person speaks.
+    @ObservationIgnored var summarizesPages = false
     private(set) var isSettingPending = false
     /// The core's sentence for the last failed setting change.
     private(set) var error: String?
@@ -184,7 +199,7 @@ final class SkipPanelModel {
     var thread: SkipPageThread? { page.flatMap { threads[$0.key] } }
     var isAsking: Bool { thread?.asking ?? false }
     var canAsk: Bool {
-        page != nil && !isAsking && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        page != nil && !isAsking && !pageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Reads whether the panel is on for `identity`, and keeps reading it.
@@ -197,7 +212,10 @@ final class SkipPanelModel {
             self.identity = identity
             threads = [:]
             draft = ""
+            pageDraft = ""
             error = nil
+            direct.follow(identity)
+            directError = nil
             // The page shown is read again for whoever is signed in now.
             scheduleSummary()
         }
@@ -212,9 +230,10 @@ final class SkipPanelModel {
         }
     }
 
-    /// The core connection changed. Conversations and the draft are kept;
+    /// The core connection changed. Conversations and the drafts are kept;
     /// whatever was being asked is let go: a question goes back into the
-    /// draft and the page's summary is asked again.
+    /// page's own composer (never Home's direct-message draft), and the
+    /// page's summary is asked again where pages are summarized.
     func connectionChanged() {
         generation += 1
         // A call's questions go through the core: one that was lost ends the
@@ -227,7 +246,7 @@ final class SkipPanelModel {
         for key in threads.keys where threads[key]?.asking == true {
             threads[key]?.asking = false
             if threads[key]?.turns.last?.role == "user", let question = threads[key]?.turns.popLast() {
-                if key == page?.key, draft.isEmpty { draft = question.content }
+                if key == page?.key, pageDraft.isEmpty { pageDraft = question.content }
             }
         }
         scheduleSummary()
@@ -250,7 +269,7 @@ final class SkipPanelModel {
     /// ago and it has changed since.
     private func scheduleSummary() {
         summaryTask?.cancel()
-        guard isEnabled, layout != .collapsed, let page else { return }
+        guard summarizesPages, isEnabled, layout != .collapsed, let page else { return }
         if let thread = threads[page.key] {
             guard !thread.asking else { return }
             // Time passing alone is no change: only what the page shows counts.
@@ -323,20 +342,20 @@ final class SkipPanelModel {
         }
     }
 
-    /// Asks the draft, or `question`, about this page.
+    /// Asks the page composer's draft, or `question`, about this page.
     func ask(_ question: String? = nil) async {
-        let text = (question ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (question ?? pageDraft).trimmingCharacters(in: .whitespacesAndNewlines)
         guard page != nil, !text.isEmpty, !isAsking else { return }
         let identity = self.identity
         let generation = self.generation
-        if question == nil { draft = "" }
+        if question == nil { pageDraft = "" }
         do {
             _ = try await send(text)
         } catch {
             // A failed question goes back in the composer, for the same
             // person on the same connection.
-            if question == nil, identity == self.identity, generation == self.generation, draft.isEmpty {
-                draft = text
+            if question == nil, identity == self.identity, generation == self.generation, pageDraft.isEmpty {
+                pageDraft = text
             }
         }
     }
@@ -441,6 +460,72 @@ final class SkipPanelModel {
         guard let key else { return }
         threads[key]?.done.append(ran ? SkipPanelCopy.done(action) : SkipPanelCopy.notFound)
         if ran { threads[key]?.actions.removeAll { $0 == action } }
+    }
+
+    // MARK: Home's conversation with Skip
+
+    /// Whether the draft can go to Skip: the panel is on, the conversation
+    /// has been read (so a lost send can be matched to what it lists), and
+    /// no send is on its way.
+    func canSendDirect(listed: [DirectMessage]?) -> Bool {
+        isEnabled && listed != nil && !direct.isSending
+            && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Sends the draft to Skip as the signed-in person, in their direct
+    /// messages with Skip. A refused send puts the text back; one lost on
+    /// the way stays, marked as not confirmed, and is never sent again on
+    /// its own. An answer for someone signed in before lands nowhere.
+    func sendDirect(relay: RelayModel) async {
+        guard isEnabled, relay.shownHistory(at: SkipDirect.endpoint) != nil,
+              let expect = relay.messagingOwner, let token = direct.begin(draft) else { return }
+        let owner = identity
+        let account = relay.sendAccountToken
+        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft = ""
+        directError = nil
+        let current = { owner == self.identity && account == relay.sendAccountToken }
+        do {
+            // The core sends only as `expect`: one made just before an
+            // account switch is refused, never sent as the next account.
+            let sent = try await client.messagesSend(
+                SendParams(address: nil, expect: expect, text: text, to: SkipDirect.endpoint)
+            )
+            // The send is settled for its owner (`answered` drops another
+            // owner's), so a later send is never held back; what it reads
+            // and shows waits for the same account.
+            _ = direct.answered(token, owner: owner, .sent(sent.messageId))
+            guard current() else { return }
+            await relay.refreshConversation(SkipDirect.endpoint)
+            guard current() else { return }
+            if let listed = relay.shownHistory(at: SkipDirect.endpoint)?.messages { readDirect(listed) }
+        } catch let error as CoreError where SkipDirect.neverSent(kind: error.kind) {
+            let back = direct.answered(token, owner: owner, .rejected)
+            guard current() else { return }
+            // Back in the box, before anything typed since: nothing lost.
+            if let back { draft = SkipDirect.restored(back, into: draft) }
+            directError = error.message
+        } catch {
+            _ = direct.answered(token, owner: owner, .unknown)
+        }
+    }
+
+    /// A read of the conversation with Skip listed `listed`.
+    func readDirect(_ listed: [DirectMessage]) {
+        direct.read(listed, owner: identity)
+    }
+
+    /// The person chose to send a lost message again: its text goes to the
+    /// composer, before anything already typed there, to send by hand.
+    func retractDirect(_ token: Int) {
+        guard let text = direct.retract(token) else { return }
+        draft = SkipDirect.restored(text, into: draft)
+    }
+
+    /// The person dismissed a lost message: it may have reached Skip, and
+    /// is not sent again.
+    func dismissDirect(_ token: Int) {
+        _ = direct.retract(token)
     }
 
     func setEnabled(_ enabled: Bool) async {

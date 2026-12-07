@@ -1,8 +1,7 @@
-//! What Skip opens in the app: navigation only.
+//! What Skip's app actions and Home's current work open in the app:
+//! navigation only.
 
-use crate::models::{
-    merge_local_sessions, skip_action_done, skip_action_label, LocalSessionRow,
-};
+use crate::models::{merge_local_sessions, LocalSessionRow};
 use crate::ui::app::App;
 use crate::ui::state::{Page, Pane};
 use agent_relay_desktop_core::contract::skip_panel::{SkipAppAction, SkipAppActionKind};
@@ -10,22 +9,6 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 impl App {
-    /// Runs one of Skip's actions, from a button or an answer, and notes it
-    /// on the page `key` (the page shown when none).
-    pub(super) fn run_skip_action(&self, action: &SkipAppAction, key: Option<&str>) {
-        let key = key
-            .map(str::to_string)
-            .or_else(|| self.with_state(|state| state.skip.page.as_ref().map(|page| page.key.clone())));
-        let done = self
-            .perform_skip_action(action)
-            .then(|| skip_action_done(&skip_action_label(action, pane_title)));
-        if let Some(key) = key {
-            self.update_state(|state| state.skip.note_action(&key, action, done));
-        }
-        // Where Skip went is the page it reads now.
-        self.skip_page_changed();
-    }
-
     /// Does one of Skip's checked actions. False when there is nothing to
     /// open.
     pub fn perform_skip_action(&self, action: &SkipAppAction) -> bool {
@@ -145,10 +128,6 @@ fn pane_name(pane: Pane) -> &'static str {
     }
 }
 
-pub(super) fn pane_title(name: &str) -> Option<&'static str> {
-    pane_named(name).map(Pane::title)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,6 +147,6 @@ mod tests {
             assert_eq!(pane_named(pane_name(pane)), Some(pane));
         }
         assert_eq!(pane_named("secrets"), None);
-        assert_eq!(pane_title("relay"), Some("Messages"));
+        assert_eq!(pane_named("relay").map(Pane::title), Some("Messages"));
     }
 }
