@@ -29,6 +29,8 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
+# hotfix/relay-node-2026.12.3-windows-identity d648549d: #2374 (Windows caller
+# lookup for Claude chat identity) cherry-picked over relay
 # hotfix/relay-node-2026.12.2-antigravity f07c281e: #2364 (Antigravity CLI,
 # agy, chats join the relay) and #2369 (an idle Antigravity desktop chat stays
 # wakeable for relayed messages), cherry-picked over relay main 99b010fd: #2360 (a build no longer lists a chat another build holds
@@ -76,7 +78,7 @@ service-callers-dev-attest = []
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "f07c281e775cea4702ed801790e652a79014a551", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "d648549d315ab5099b9e9d249a97362b4d867277", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }

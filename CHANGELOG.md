@@ -14,6 +14,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Agent Relay recognizes Claude Code chats on Windows again.** On Windows, Claude Code's Agent Relay hooks and the `whoami` command now identify the chat they run in while Agent Relay Desktop is scanning for sessions, instead of failing to find it. A Claude Code chat whose tool call runs through Git Bash is identified even after that shell has exited.
+
+## v2026.12.3
+
 - **An idle Antigravity chat wakes up for relayed messages.** On macOS, Linux (x64) and Windows, a message relayed to an Antigravity 2.38 or later chat that finished its turn and sits open is now delivered to it and starts its next turn, as it was meant to, instead of waiting there until you type in that chat again.
 
 - **Antigravity CLI chats join Agent Relay.** On macOS, Linux (x64) and Windows, chats you run with Antigravity's command-line tool, `agy`, now join Agent Relay as Antigravity agents, take relayed messages through the same Agent Relay hooks as the Antigravity app, and are online while `agy` has them open.
