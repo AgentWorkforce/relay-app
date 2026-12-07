@@ -15,6 +15,7 @@ mod content;
 mod invalidated;
 mod lifecycle;
 mod links;
+mod welcome;
 use super::shell::Shell;
 use super::state::{Page, Pane, PendingConnect, State, View, ViewKey};
 use super::theme::{Styling, Theme};
@@ -551,54 +552,6 @@ impl App {
         self.update_tray();
     }
 
-    // Signed out: the Mac's split welcome — a dark brand panel and a quiet
-    // light sign-in panel.
-
-    fn welcome(&self, panel: &gtk::Box) -> gtk::Box {
-        let root = hbox(0, &["welcome"]);
-        let splash = vbox(0, &["signin-splash"]);
-        super::zoom::size(&splash, 540, -1);
-        splash.set_hexpand(true);
-        splash.append(&widgets::login_ribbons());
-        root.append(&splash);
-        let surface = vbox(0, &["signin-panel"]);
-        surface.set_hexpand(true);
-        let form = vbox(0, &[]);
-        form.set_valign(gtk::Align::Center);
-        form.set_halign(gtk::Align::Center);
-        form.set_vexpand(true);
-        form.append(&widgets::signin_lockup());
-        if let Some(site) = self.site_brand() {
-            super::zoom::margins(&site, 12, 0, 0, 0);
-            form.append(&site);
-        }
-        super::zoom::margins(panel, 32, 0, 0, 0);
-        super::zoom::size(panel, 360, -1);
-        form.append(panel);
-        widgets::pad(&form, 40, None, None);
-        // The column scrolls when it is taller than the window, as the
-        // Mac's sign-in column does: the sharing disclosure above the
-        // sign-in buttons never pushes them out of reach.
-        let scroller = gtk::ScrolledWindow::new();
-        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        scroller.set_propagate_natural_height(false);
-        scroller.set_vexpand(true);
-        scroller.set_child(Some(&form));
-        surface.append(&scroller);
-        // A core for another site than production says so, and which: the
-        // core's site once it reported one, else this build's own
-        // (AppModel.developmentBadge on macOS decides the same way).
-        let site = self.with_state(|state| state.account().site_url);
-        if let Some(site) = development_badge(site.as_deref()) {
-            let dev = text("Development", &["secondary"]).centered();
-            dev.set_tooltip_text(Some(site));
-            super::zoom::margins(&dev, 0, 0, 20, 0);
-            surface.append(&dev);
-        }
-        root.append(&surface);
-        root
-    }
-
     fn show_progress(&self, heading: &str, detail: &str, cancel: bool) {
         let panel = vbox(24, &[]);
         panel.append(&widgets::loading_bars());
@@ -721,39 +674,6 @@ impl App {
             let count = result.map(|preview| preview.sessions.len()).unwrap_or(0);
             app.update_state(|state| state.preview_count = count);
         });
-    }
-
-    /// The sign-in screen drawn from what is known, asking nothing.
-    pub(super) fn draw_sign_in(&self) {
-        let (account, error, starting) = self.with_state(|state| {
-            let account = state.account();
-            let error = state.sign_in_error.clone().or(account.error.clone());
-            (account, error, state.starting_sign_in)
-        });
-        let panel = vbox(28, &[]);
-        // Signing in chooses to share only the sessions picked later: said
-        // before any button that makes that choice, as the Mac does.
-        panel.append(&super::sharing_disclosure::disclosure(
-            &crate::models::sign_in_disclosure_policy(),
-        ));
-        panel.append(&self.sign_in_choices(starting));
-        let works = vbox(0, &["signin-works-with"]);
-        super::zoom::margins(&works, 12, 0, 0, 0);
-        let divider = gtk::Separator::new(gtk::Orientation::Horizontal);
-        divider.add_css_class("signin-divider");
-        works.append(&divider);
-        let caption = text("Works with all your agents", &["secondary", "signin-works-caption"]);
-        super::zoom::margins(&caption, 24, 0, 14, 0);
-        works.append(&caption);
-        let agents = widgets::login_agent_strip();
-        agents.set_opacity(0.72);
-        works.append(&agents);
-        panel.append(&works);
-        self.append_account_action(&panel, account.action, starting);
-        if let Some(error) = error {
-            panel.append(&text(&error, &["error"]).wrapped());
-        }
-        self.replace(&self.welcome(&panel));
     }
 
     pub fn sign_in_with_provider(&self, provider: SignInProvider) {
