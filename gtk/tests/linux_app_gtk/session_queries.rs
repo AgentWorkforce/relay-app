@@ -214,6 +214,89 @@ fn chats_drawn_again_to_the_same_length_still_draw_more_at_the_end(
     });
 }
 
+/// A chat list replaced before the frame that lays it out leaves nothing
+/// waiting on the window's frame clock: signing out and in builds a new list,
+/// and the old one's handler would otherwise run on every frame.
+fn a_chat_list_replaced_before_its_frame_leaves_no_paint_handler(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let case = Case::with(runtime, three_query_pages);
+    case.set_state(workspace_snapshot());
+    case.app.go(Page::Sessions);
+    case.app.show_window();
+    case.app.window().present();
+    case.pump(|case| case.app.shell().is_some());
+    let shell = case.app.shell().unwrap();
+    let adjustment = shell.agent_chats.scroller.vadjustment();
+    case.pump(|case| {
+        shell.agent_chats.scroller.is_mapped()
+            && case.chats().len() == 200
+            && adjustment.upper() > adjustment.page_size() * 2.0
+            && shell.agent_chats.laid_out()
+            && case
+                .app
+                .with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
+    });
+    case.settle();
+    let clock = shell.agent_chats.scroller.frame_clock().unwrap();
+    let after_paint = unsafe {
+        use glib::translate::IntoGlib;
+        glib::gobject_ffi::g_signal_lookup(c"after-paint".as_ptr(), clock.type_().into_glib())
+    };
+    assert_ne!(after_paint, 0);
+    // How many handlers the clock has on its after-paint signal: each one
+    // found unblocked is blocked until none is left, then all are unblocked.
+    // Blocking by signal alone counts nothing before GLib 2.78, which
+    // matches handlers by signal only with a closure, function or data.
+    let handlers = || unsafe {
+        use glib::translate::ToGlibPtr;
+        let instance = clock.as_object_ref().to_glib_none().0;
+        let unblocked =
+            glib::gobject_ffi::G_SIGNAL_MATCH_ID | glib::gobject_ffi::G_SIGNAL_MATCH_UNBLOCKED;
+        let mut found = Vec::new();
+        loop {
+            let handler = glib::gobject_ffi::g_signal_handler_find(
+                instance,
+                unblocked,
+                after_paint,
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            );
+            if handler == 0 {
+                break;
+            }
+            glib::gobject_ffi::g_signal_handler_block(instance, handler);
+            found.push(handler);
+        }
+        for handler in &found {
+            glib::gobject_ffi::g_signal_handler_unblock(instance, *handler);
+        }
+        found.len()
+    };
+    let idle = handlers();
+    assert!(shell.agent_chats.laid_out(), "Nothing waits for a frame yet");
+    // More chats are drawn into the overflowing list with no frame yet.
+    let read = case.app.with_state(|s| s.sessions.clone());
+    case.app.update_state(|s| s.sessions.truncate(100));
+    case.app.render_sessions();
+    case.app.update_state(|s| s.sessions = read);
+    case.app.render_sessions();
+    assert!(!shell.agent_chats.laid_out(), "The new chats are not laid out");
+    assert_eq!(handlers(), idle + 1, "The list waits for the frame");
+    // Signing out and in builds a new list before that frame.
+    drop(adjustment);
+    drop(shell);
+    case.app.update_state(|s| s.signing_out = true);
+    case.app.render();
+    case.app.update_state(|s| s.signing_out = false);
+    case.app.render();
+    assert_eq!(handlers(), idle, "The replaced list no longer waits for a frame");
+    case.settle();
+    assert_eq!(handlers(), idle, "No handler is left on the clock");
+}
+
 fn the_chat_list_reads_older_query_pages_and_unhides(runtime: &tokio::runtime::Runtime) {
     let hidden = "codex:older-5";
     let case = Case::seeded(
@@ -2066,6 +2149,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "the_chat_list_reads_older_query_pages_and_unhides",
         the_chat_list_reads_older_query_pages_and_unhides,
+    ),
+    (
+        "a_chat_list_replaced_before_its_frame_leaves_no_paint_handler",
+        a_chat_list_replaced_before_its_frame_leaves_no_paint_handler,
     ),
     (
         "chats_drawn_again_to_the_same_length_still_draw_more_at_the_end",

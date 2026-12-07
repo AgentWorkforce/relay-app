@@ -21,6 +21,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::rc::Rc;
 
 /// Where the list's mode is kept between launches, as the Mac's
 /// `agentChats.mode`.
@@ -35,6 +36,17 @@ enum Filter {
     All,
     NeedsYou,
     Active,
+}
+
+/// The frame clock and the after-paint handler waiting on it.
+type LayoutPending = Rc<RefCell<Option<(gtk::gdk::FrameClock, gtk::glib::SignalHandlerId)>>>;
+
+/// Disconnects the handler a registration holds, once.
+fn stop_waiting(pending: &LayoutPending) {
+    let registration = pending.borrow_mut().take();
+    if let Some((clock, handler)) = registration {
+        clock.disconnect(handler);
+    }
 }
 
 /// The list's widgets.
@@ -60,11 +72,23 @@ pub struct AgentChatsPanel {
     /// scrolling's end is not the list's end. The scrolling's length cannot
     /// tell, since chats drawn fewer then as many again before a frame lay
     /// out to the length they had.
-    layout_pending: RefCell<Option<(gtk::gdk::FrameClock, gtk::glib::SignalHandlerId)>>,
+    ///
+    /// Shared with the handler itself, which clears and disconnects exactly
+    /// this registration without going through the shell: the shell may be
+    /// replaced before the frame comes.
+    layout_pending: LayoutPending,
     /// What the list was last drawn from.
     drawn: RefCell<String>,
     /// The `SOURCE:ID` of each chat drawn, in order.
     keys: RefCell<Vec<String>>,
+}
+
+impl Drop for AgentChatsPanel {
+    /// A panel replaced before the frame that lays it out leaves no handler
+    /// on the window's frame clock.
+    fn drop(&mut self) {
+        stop_waiting(&self.layout_pending);
+    }
 }
 
 impl AgentChatsPanel {
@@ -127,7 +151,7 @@ impl AgentChatsPanel {
             filter: Cell::new(Filter::All),
             drawn_limit: Cell::new(DRAWN_STEP),
             available: Cell::new(0),
-            layout_pending: RefCell::default(),
+            layout_pending: Rc::default(),
             drawn: RefCell::default(),
             keys: RefCell::default(),
         }
@@ -327,17 +351,12 @@ impl App {
             return;
         };
         let weak = self.downgrade();
+        let pending = panel.layout_pending.clone();
         let handler = clock.connect_after_paint(move |_| {
-            let Some(app) = weak.upgrade() else {
-                return;
-            };
-            let Some(shell) = app.shell() else {
-                return;
-            };
-            if let Some((clock, handler)) = shell.agent_chats.layout_pending.take() {
-                clock.disconnect(handler);
+            stop_waiting(&pending);
+            if let Some(app) = weak.upgrade() {
+                app.load_more_sessions_if_needed();
             }
-            app.load_more_sessions_if_needed();
         });
         panel.layout_pending.replace(Some((clock, handler)));
     }
