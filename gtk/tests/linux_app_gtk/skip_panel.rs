@@ -181,13 +181,20 @@ fn home_is_the_persons_conversation_with_skip(runtime: &tokio::runtime::Runtime)
         .app
         .with_state(|state| state.skip_direct.outgoing.is_empty()));
 
-    // Skip's reply comes in with the next read.
+    // Skip's reply comes in with the next read. With the window out of
+    // sight it is not marked read: the phone keeps showing it unread.
+    case.app.window().set_visible(false);
     held.messages
         .lock()
         .unwrap()
         .push(message("200", false, "Two sessions need you."));
     case.emit("invalidated", json!({"what": "messages"}));
     case.pump(|case| says(case, "Two sessions need you."));
+    case.settle();
+    assert!(
+        case.called("messages.mark_read").is_empty(),
+        "nothing is marked read while the window is not in front"
+    );
     assert!(!says(&case, HOME_AWAITING_REPLY));
     assert!(
         case.called("skip_panel.ask").is_empty(),
@@ -205,6 +212,11 @@ fn a_lost_send_is_kept_and_never_sent_again_on_its_own(runtime: &tokio::runtime:
     let held = held.unwrap();
     case.sign_in_home();
     case.pump(|case| says(case, "Morning."));
+    let skip = case.app.shell().unwrap().skip.root.clone();
+    assert!(
+        buttons(&skip, HOME_SUGGESTIONS[0]).is_empty(),
+        "starting questions only before the first message"
+    );
     let entry = case.app.shell().unwrap().skip.entry.clone();
 
     *held.fails.lock().unwrap() = Some(ErrorKind::RelaycastRefused);
@@ -238,9 +250,13 @@ fn a_lost_send_is_kept_and_never_sent_again_on_its_own(runtime: &tokio::runtime:
     );
     assert!(says(&case, HOME_UNCONFIRMED));
 
-    let skip = case.app.shell().unwrap().skip.root.clone();
+    entry.set_text("typed since");
     buttons(&skip, HOME_SEND_AGAIN)[0].emit_clicked();
-    assert_eq!(entry.text(), "Lost");
+    assert_eq!(
+        entry.text(),
+        "Lost typed since",
+        "sending again loses neither"
+    );
     assert!(!says(&case, HOME_UNCONFIRMED));
     assert_eq!(case.called("messages.send").len(), 2);
 

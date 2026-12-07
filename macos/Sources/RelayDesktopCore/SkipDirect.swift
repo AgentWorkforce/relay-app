@@ -97,7 +97,8 @@ public struct SkipDirect: Equatable {
         /// composer.
         case rejected
         /// It may have reached the relay: kept, marked as not confirmed,
-        /// until a history read lists it. Never sent again on its own.
+        /// until the person dismisses it or sends it again by hand; a read
+        /// never settles it. Never sent again on its own.
         case unknown
     }
 
@@ -139,6 +140,13 @@ public struct SkipDirect: Equatable {
     public func lines(_ listed: [DirectMessage]) -> [Line] {
         listed.map { Line(id: $0.id, text: $0.text, mine: $0.mine, state: .listed) }
             + outgoing.map { Line(id: "outgoing-\($0.token)", text: $0.text, mine: true, state: $0.state) }
+    }
+
+    /// `text` put back into a composer holding `draft`: on its own in an
+    /// empty one, else before what is there, so neither is lost.
+    public static func restored(_ text: String, into draft: String) -> String {
+        let kept = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        return kept.isEmpty ? text : "\(text) \(kept)"
     }
 
     /// Whether the person's message is the last one listed: Skip has not

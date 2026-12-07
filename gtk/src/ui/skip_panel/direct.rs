@@ -9,14 +9,15 @@
 
 use super::{DIRECT_TICKS, STATE_TICKS, TICK};
 use crate::bridge::{CoreError, Failure};
-use crate::models::{skip_direct_never_sent, SkipSendOutcome, SKIP_DIRECT_ENDPOINT};
+use crate::models::{
+    skip_direct_marks_read, skip_direct_never_sent, skip_direct_restored, SkipSendOutcome,
+    SKIP_DIRECT_ENDPOINT,
+};
 use crate::ui::app::App;
 use crate::ui::state::Page;
 use agent_relay_desktop_core::contract::method as desktop;
 use agent_relay_desktop_core::contract::skip_panel::SkipVoiceState;
-use agent_relay_node::relay::contract::directory::{
-    HistoryParams, MarkReadParams, MessagingOwner, SendParams,
-};
+use agent_relay_node::relay::contract::directory::{HistoryParams, MessagingOwner, SendParams};
 use agent_relay_node::relay::contract::method;
 use agent_relay_node::relay::contract::NoParams;
 use gtk::{glib, prelude::*};
@@ -225,40 +226,35 @@ impl App {
     /// see it: Home shown, in the window in front. Reading the history does
     /// not mark it read, so the phone keeps showing what was not seen here.
     fn mark_skip_direct_read(&self) {
-        if !self.window().is_active()
-            || self.page() != Page::Home
-            || !self.bridge().offers(method::MessagesMarkRead::NAME)
-        {
+        if !skip_direct_marks_read(
+            self.window().is_active(),
+            self.page() == Page::Home,
+            self.bridge().offers(method::MessagesMarkRead::NAME),
+        ) {
             return;
         }
         let Some(expect) = self.skip_owner() else {
             return;
         };
-        let Some((owner, newest)) = self.update_state(|state| {
+        let Some((owner, params)) = self.update_state(|state| {
             let direct = &mut state.skip_direct;
-            let newest = direct.unmarked_newest()?;
-            direct.marked_read = Some(newest.clone());
-            Some((direct.owner.clone(), newest))
+            let params = direct.mark_read(expect)?;
+            Some((direct.owner.clone(), params))
         }) else {
             return;
         };
-        self.call::<method::MessagesMarkRead>(
-            MarkReadParams {
-                message_id: newest.clone(),
-                expect: Some(expect),
-            },
-            move |app, result| {
-                // Not marked: the next read tries again.
-                if result.is_err() {
-                    app.update_state(|state| {
-                        let direct = &mut state.skip_direct;
-                        if direct.owner == owner && direct.marked_read.as_ref() == Some(&newest) {
-                            direct.marked_read = None;
-                        }
-                    });
-                }
-            },
-        );
+        let newest = params.message_id.clone();
+        self.call::<method::MessagesMarkRead>(params, move |app, result| {
+            // Not marked: the next read tries again.
+            if result.is_err() {
+                app.update_state(|state| {
+                    let direct = &mut state.skip_direct;
+                    if direct.owner == owner && direct.marked_read.as_ref() == Some(&newest) {
+                        direct.marked_read = None;
+                    }
+                });
+            }
+        });
     }
 
     // Sending.
@@ -294,13 +290,13 @@ impl App {
                 expect: Some(expect),
             },
             move |app, result| {
-                // An answer from before a reconnect cannot tell whether the
-                // message arrived.
+                // Taken is taken, reconnect or not; a failure answered from
+                // before a reconnect cannot tell whether the message arrived.
                 let outcome = match result {
-                    _ if app.with_state(|state| state.generation) != generation => {
+                    Ok(sent) => SkipSendOutcome::Sent(sent.message_id),
+                    Err(_) if app.with_state(|state| state.generation) != generation => {
                         SkipSendOutcome::Unknown
                     }
-                    Ok(sent) => SkipSendOutcome::Sent(sent.message_id),
                     Err(error) if never_sent(&error) => {
                         app.update_state(|state| {
                             if state.skip_direct.owner == owner {
@@ -314,10 +310,13 @@ impl App {
                 let sent = matches!(outcome, SkipSendOutcome::Sent(_));
                 let back =
                     app.update_state(|state| state.skip_direct.answered(token, &owner, outcome));
+                // Back in the box, before anything typed since: nothing lost.
                 if let (Some(back), Some(shell)) = (back, app.shell()) {
-                    if shell.skip.entry.text().trim().is_empty() {
-                        shell.skip.entry.set_text(&back);
-                    }
+                    let typed = shell.skip.entry.text().to_string();
+                    shell
+                        .skip
+                        .entry
+                        .set_text(&skip_direct_restored(&back, &typed));
                 }
                 app.render_skip_panel();
                 if sent {
@@ -328,13 +327,22 @@ impl App {
     }
 
     /// The person chose to send a lost message again: its text goes to the
-    /// composer, to send by hand.
+    /// composer, before anything already typed there, to send by hand.
     pub(super) fn retract_skip_message(&self, token: u64) {
         let Some(text) = self.update_state(|state| state.skip_direct.retract(token)) else {
             return;
         };
         self.render_skip_panel();
-        self.compose_skip_message(&text);
+        let Some(shell) = self.shell() else {
+            return;
+        };
+        let typed = shell.skip.entry.text().to_string();
+        shell
+            .skip
+            .entry
+            .set_text(&skip_direct_restored(&text, &typed));
+        shell.skip.entry.grab_focus();
+        shell.skip.entry.set_position(-1);
     }
 
     /// The person dismissed a lost message: it may have reached Skip, and
