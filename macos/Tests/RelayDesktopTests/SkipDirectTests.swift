@@ -58,6 +58,12 @@ final class SkipDirectTests: XCTestCase {
         XCTAssertEqual(direct.outgoing, [])
     }
 
+    func testTextPutBackKeepsWhatWasTyped() {
+        XCTAssertEqual(SkipDirect.restored("Lost", into: ""), "Lost")
+        XCTAssertEqual(SkipDirect.restored("Lost", into: "  "), "Lost")
+        XCTAssertEqual(SkipDirect.restored("Lost", into: "typed since"), "Lost typed since")
+    }
+
     func testTwoLostSendsOfTheSameWordsStayApart() {
         var direct = SkipDirect(owner: "o")
         let first = direct.begin("deploy")!
@@ -145,8 +151,9 @@ final class SkipDirectTests: XCTestCase {
         let sends = core.callCount("messages.send")
         await relay.refreshConversation(SkipDirect.endpoint)
         XCTAssertEqual(core.callCount("messages.send"), sends, "never sent again on its own")
+        panel.draft = "typed since"
         panel.retractDirect(panel.direct.outgoing[0].token)
-        XCTAssertEqual(panel.draft, "Lost")
+        XCTAssertEqual(panel.draft, "Lost typed since", "sending again loses neither")
     }
 
     private static let ada = MessagingOwner(siteUrl: "https://agentrelay.example", userId: "ada", workspaceId: "ws")

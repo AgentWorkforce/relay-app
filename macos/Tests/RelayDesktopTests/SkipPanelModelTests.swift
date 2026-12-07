@@ -398,6 +398,43 @@ final class SkipPanelModelTests: XCTestCase {
         _ = await speaking.value
         XCTAssertEqual(model.draft, "")
     }
+
+    /// Home's model as the app makes it: a page shown is never summarized
+    /// on its own, so Skip is asked nothing until the person speaks.
+    func testHomeIsNotSummarizedOnItsOwn() async {
+        let core = core()
+        defer { core.stop() }
+        let model = SkipPanelModel(client: CoreClient(socketPath: core.path),
+                                   defaults: UserDefaults(suiteName: "skip-panel-\(UUID().uuidString)")!)
+        let running = Task { await model.run(identity: "site|me|ws") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled }
+        model.show(page)
+        try? await Task.sleep(for: SkipPanelModel.settle + .milliseconds(800))
+        XCTAssertEqual(core.callCount("skip_panel.ask"), 0)
+        XCTAssertNil(model.thread?.summary)
+    }
+
+    /// What is said on a call joins the page conversation shown under the
+    /// call strip, and never Home's direct messages with Skip.
+    func testACallsTurnsStayOutOfTheDirectMessages() async {
+        let core = core()
+        defer { core.stop() }
+        let model = SkipPanelModel(client: CoreClient(socketPath: core.path),
+                                   defaults: UserDefaults(suiteName: "skip-panel-\(UUID().uuidString)")!)
+        let running = Task { await model.run(identity: "site|me|ws") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled }
+        model.show(page)
+        model.draft = "A message to Skip"
+        let said = try? await model.askSpoken("Why is fix-ci stuck?")
+        XCTAssertEqual(said, "It waits on CI.")
+        XCTAssertEqual(model.thread?.turns.map(\.content), ["Why is fix-ci stuck?", "It waits on CI."])
+        XCTAssertEqual(core.lastParams("skip_panel.ask")?["spoken"] as? Bool, true)
+        XCTAssertEqual(model.draft, "A message to Skip", "the message draft is untouched")
+        XCTAssertEqual(model.direct.outgoing, [], "nothing became a direct message")
+        XCTAssertEqual(core.callCount("messages.send"), 0)
+    }
 }
 
 private final class Recorder: @unchecked Sendable {

@@ -491,17 +491,21 @@ final class SkipPanelModel {
             let sent = try await client.messagesSend(
                 SendParams(address: nil, expect: expect, text: text, to: SkipDirect.endpoint)
             )
-            guard current() else { return }
+            // The send is settled for its owner (`answered` drops another
+            // owner's), so a later send is never held back; what it reads
+            // and shows waits for the same account.
             _ = direct.answered(token, owner: owner, .sent(sent.messageId))
+            guard current() else { return }
             await relay.refreshConversation(SkipDirect.endpoint)
             guard current() else { return }
             if let listed = relay.shownHistory(at: SkipDirect.endpoint)?.messages { readDirect(listed) }
         } catch let error as CoreError where SkipDirect.neverSent(kind: error.kind) {
+            let back = direct.answered(token, owner: owner, .rejected)
             guard current() else { return }
-            if let text = direct.answered(token, owner: owner, .rejected), draft.isEmpty { draft = text }
+            // Back in the box, before anything typed since: nothing lost.
+            if let back { draft = SkipDirect.restored(back, into: draft) }
             directError = error.message
         } catch {
-            guard current() else { return }
             _ = direct.answered(token, owner: owner, .unknown)
         }
     }
@@ -512,10 +516,10 @@ final class SkipPanelModel {
     }
 
     /// The person chose to send a lost message again: its text goes to the
-    /// composer, to send by hand.
+    /// composer, before anything already typed there, to send by hand.
     func retractDirect(_ token: Int) {
         guard let text = direct.retract(token) else { return }
-        if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { draft = text }
+        draft = SkipDirect.restored(text, into: draft)
     }
 
     /// The person dismissed a lost message: it may have reached Skip, and
