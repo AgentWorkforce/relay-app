@@ -16,7 +16,7 @@ use crate::models::{
     SPAWN_MAX_AGENTS_DETAIL, SPAWN_MAX_AGENTS_TITLE, SPAWN_NATIVE_INPUT_DETAIL,
     SPAWN_NATIVE_INPUT_TITLE, SPAWN_NODE_NAME_DETAIL, SPAWN_NODE_NAME_INVALID,
     SPAWN_NODE_NAME_SAVE, SPAWN_NODE_NAME_TITLE, SPAWN_NO_LIMIT, SPAWN_REQUESTER_APPROVALS_DETAIL,
-    SPAWN_REQUESTER_APPROVALS_TITLE, SPAWN_TEAMMATES_DETAIL, SPAWN_TEAMMATES_TITLE, SPAWN_TITLE,
+    SPAWN_REQUESTER_APPROVALS_TITLE, SPAWN_SHARE_USAGE_DETAIL, SPAWN_SHARE_USAGE_TITLE, SPAWN_TEAMMATES_DETAIL, SPAWN_TEAMMATES_TITLE, SPAWN_TITLE,
 };
 use agent_relay_node::relay::contract::agents::{SettingsChange, SettingsValues};
 use agent_relay_node::relay::contract::{method, NoParams};
@@ -93,6 +93,30 @@ impl App {
         group.append(&self.spawn_teammates_row(settings.as_ref(), spawn.as_ref()));
         settings_divider(&group, 62);
         group.append(&self.spawn_node_name_row(settings.as_ref(), spawn.as_ref()));
+        settings_divider(&group, 62);
+        let weak = self.downgrade();
+        group.append(&organization_toggle_row(
+            SPAWN_SHARE_USAGE_TITLE,
+            SPAWN_SHARE_USAGE_DETAIL,
+            "power-profile-balanced-symbolic",
+            settings
+                .as_ref()
+                .and_then(|settings| settings.spawn_share_usage)
+                .unwrap_or(true),
+            self.with_state(|state| state.setting_pending("spawn_share_usage")),
+            self.organization("spawn_share_usage"),
+            move |enabled| {
+                if let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) {
+                    app.set_setting(
+                        SettingsChange {
+                            spawn_share_usage: Some(enabled),
+                            ..SettingsChange::default()
+                        },
+                        SettingRow::Pane,
+                    );
+                }
+            },
+        ));
         settings_divider(&group, 62);
         let weak = self.downgrade();
         group.append(&organization_toggle_row(

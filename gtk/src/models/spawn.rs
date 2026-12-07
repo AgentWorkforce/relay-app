@@ -81,6 +81,10 @@ pub fn spawn_node_name_note(spawn: Option<&SpawnStatus>) -> Option<String> {
     spawn.and_then(|spawn| spawn.name_note.clone())
 }
 
+/// `spawn_share_usage`, on unless turned off.
+pub const SPAWN_SHARE_USAGE_TITLE: &str = "Share subscription usage";
+pub const SPAWN_SHARE_USAGE_DETAIL: &str = "On: people and agents who can see this computer’s spawn capabilities in your workspace can see Claude’s usage percentages, reset times and plan. Account identifiers are omitted. Off: collection stops and the next update removes usage.";
+
 pub const SPAWN_MAX_AGENTS_TITLE: &str = "Max spawned agents";
 pub const SPAWN_MAX_AGENTS_DETAIL: &str = "Leave empty for no limit. An optional cap limits how many spawned agents may run here at once. An idle agent keeps its place until it is released; a spawn beyond the cap is refused, never queued.";
 /// The range the field accepts when filled in; the empty default (0) means no limit.
