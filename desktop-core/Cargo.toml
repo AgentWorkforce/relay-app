@@ -29,7 +29,9 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main 0a38478 (relay main): #2357 (keep authenticated owner input on native
+# main 5a49443 (relay main): #2369 (an idle Antigravity desktop chat stays
+# wakeable for relayed messages) and #2364 (Antigravity CLI, agy, chats join
+# the relay), over 0a38478: #2357 (keep authenticated owner input on native
 # routes) and #2355 (person messaging calls can be pinned to one account), over
 # 99b010fd: #2360 (a build no longer lists a chat another build holds among its
 # blocked sessions), over df5a649a: #2361 (open Antigravity chats
