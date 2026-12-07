@@ -130,25 +130,24 @@ fn sign_in_scroller(welcome: &impl IsA<gtk::Widget>) -> Option<gtk::ScrolledWind
     None
 }
 
-/// Scrolls `scroller` to `target`, or as near as its content allows, once
-/// it is first laid out with something to scroll; nothing when `target` is
-/// the top.
+/// Scrolls `scroller` to `target`, or as near as its content allows, on the
+/// first frame after it was laid out, once; nothing when `target` is the
+/// top. Waiting for a frame after the layout, rather than the adjustment's
+/// first change, reads the column's whole length: a layout can change the
+/// adjustment more than once.
 fn scroll_once_laid_out(scroller: &gtk::ScrolledWindow, target: f64) {
     if target <= 0.0 {
         return;
     }
-    let adjustment = scroller.vadjustment();
-    let handler = Rc::new(RefCell::new(None));
-    let pending = handler.clone();
-    let id = adjustment.connect_changed(move |adjustment| {
+    scroller.add_tick_callback(move |scroller, _| {
+        if scroller.height() <= 0 {
+            return glib::ControlFlow::Continue;
+        }
+        let adjustment = scroller.vadjustment();
         let end = adjustment.upper() - adjustment.page_size();
-        if end <= 0.0 {
-            return;
+        if end > 0.0 {
+            adjustment.set_value(target.min(end));
         }
-        adjustment.set_value(target.min(end));
-        if let Some(id) = pending.borrow_mut().take() {
-            adjustment.disconnect(id);
-        }
+        glib::ControlFlow::Break
     });
-    handler.replace(Some(id));
 }
