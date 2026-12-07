@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::client_telemetry;
-use agent_relay_node::relay::cloud_session::{OwnerInputAttestation, OwnerInputBinding};
+use agent_relay_node::relay::cloud_session::{OwnerInputBinding, OwnerInputVerdict};
 
 mod owner_input;
 
@@ -56,11 +56,8 @@ impl CloudAccess for Account {
         })
     }
 
-    fn attest_owner_input(
-        &self,
-        binding: OwnerInputBinding,
-    ) -> BoxFuture<'_, Option<OwnerInputAttestation>> {
-        Box::pin(owner_input::attest(self, binding))
+    fn attest_owner_input(&self, binding: OwnerInputBinding) -> BoxFuture<'_, OwnerInputVerdict> {
+        Box::pin(owner_input::verdict(self, binding))
     }
 
     fn credential(&self, refused: Option<Secret>) -> BoxFuture<'_, Option<(String, Secret)>> {

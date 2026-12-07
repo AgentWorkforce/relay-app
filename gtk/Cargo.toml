@@ -81,7 +81,13 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "d73dc26801ac8870428af09ce2f1f0dfdfcd197b", default-features = false }
+# TEMPORARY, NOT LANDABLE: pinned to 278a4cf8, the head of relay PR #2357
+# (the typed OwnerInputVerdict that CloudAccess::attest_owner_input returns).
+# 278a4cf8 is not on relay main and lacks 99b010fd: #2360 (clear a yielded
+# session's activation failure), which main pinned before this branch. So
+# this pin drops #2360. Before landing, move the pin to a relay main commit
+# that contains both #2357 and #2360.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "278a4cf80e5be5e293b7c1e27f7a96b1786bc21e", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:

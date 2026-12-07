@@ -4,27 +4,32 @@
 //! agent and native session (Cloud's owner-input attestation, cloud #6965
 //! @50333f061, `docs/owner-input-attestation.md`).
 //!
-//! Every outcome is classified into an `OwnerInputVerdict` whose variants
-//! are the core's coming typed trait result: `Verified` (200 `owner_bot`,
-//! accepted only when all six binding fields match the request and it
-//! expires in the future, no more than 60 s away), `NotOwner` (200
-//! `not_owner_bot`, an ordinary peer), `Refused` (200 `refused`, a mismatched
-//! or unusable proof, an unreadable body or unknown verdict, 400/401/403,
-//! signed out, or a binding this adapter will not send), `Unavailable`
-//! (503 `owner_input_unavailable`, other 5xx, a transport failure) and
-//! `Unsupported` (404: an older Cloud without the route). `Unavailable` and
-//! `Unsupported` are never a peer and never verified. Nothing is cached,
-//! so a revocation applies to the next call. The call is a read-only
-//! verdict request: it sends no message, so a retry (the core asks again
-//! for a pinned delivery) never re-sends anything. Names, hostnames and
-//! labels are never sent or consulted: only the immutable ids the core
-//! supplies.
+//! Every outcome is classified into the core's typed `OwnerInputVerdict`
+//! (relay 278a4cf8) and handed to the core unchanged. The mapping is the
+//! core author's (relay#2357), and everything but `Verified` fails closed:
+//! - `Verified`: a 200 `owner_bot` whose six binding fields match the request
+//!   and whose expiry is in the future and no more than 60 s away.
+//! - `NotOwner`: a 200 `not_owner_bot`, which makes the sender an ordinary peer.
+//! - `Refused`: an explicit 200 `refused`, a 401 (after the one renewal) or
+//!   403 (including gate-only), being signed out, or a binding this adapter
+//!   will not send.
+//! - `Unavailable`: anything else that establishes no verdict. That covers a
+//!   malformed body, an unknown verdict, a positive answer whose proof,
+//!   binding or expiry this request cannot use, a 400, a 404, a 408, a 429,
+//!   a 5xx, any other non-2xx status and a transport failure.
+//! - `Unsupported`: never produced here. It means an adapter that
+//!   deliberately classifies nothing, which is known separately and not
+//!   inferred from a 404.
 //!
-//! The core trait still returns `Option`, so `attest` collapses the verdict
-//! at that boundary (see `OwnerInputVerdict::into_core`).
+//! Nothing is cached, so a revocation applies to the next call. The call
+//! only asks for a verdict and sends no message, so a retry (the core asks
+//! again for a pinned delivery) never re-sends anything. Names, hostnames
+//! and labels are never sent or consulted, only the immutable ids the core
+//! supplies.
 
 use agent_relay_node::relay::cloud_session::{
     segment, CloudAccess, CloudAccount, CloudError, OwnerInputAttestation, OwnerInputBinding,
+    OwnerInputVerdict,
 };
 use serde_json::{json, Value};
 
@@ -91,55 +96,6 @@ mod contract {
 /// The longest proof accepted, matching the core's own 60-second bound.
 pub(super) const MAX_LIFETIME_MS: i64 = 60_000;
 
-/// What Cloud's attestation established for one binding. Provenance only:
-/// none of these grants an approval, permission answer or release. The
-/// variants are the core's typed trait result (relay#2357) one to one, so
-/// this maps onto it directly once the pin carries it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum OwnerInputVerdict {
-    /// 200 `owner_bot` naming exactly the requested binding, expiring in
-    /// the future and no more than `MAX_LIFETIME_MS` away.
-    Verified(OwnerInputAttestation),
-    /// 200 `not_owner_bot`: ordinary peer classification is permitted.
-    NotOwner,
-    /// Refuse owner input and never reinterpret an already selected native
-    /// delivery as a peer's: 200 `refused`; a positive answer whose binding
-    /// differs, or whose expiry is missing, past or over-long; an unknown
-    /// verdict or unreadable body; 400 and any other 4xx but 404, 408 and
-    /// 429; 401/403 (including gate-only); signed out; and a binding this
-    /// adapter will not send (an empty field, sender == recipient, or not
-    /// the signed-in owner's workspace and person).
-    Refused,
-    /// No verdict could be established: 503 `owner_input_unavailable`, any
-    /// other 5xx, 408/429, or a transport failure. Retry; never `NotOwner`
-    /// or `Verified`.
-    Unavailable,
-    /// 404: this Cloud has no attestation route (an older Cloud). Never
-    /// `NotOwner` or `Verified`.
-    Unsupported,
-}
-
-impl OwnerInputVerdict {
-    /// The core's `CloudAccess::attest_owner_input` answer.
-    ///
-    /// TEMPORARY COLLAPSE: the pinned core trait (relay d73dc268) returns
-    /// `Option<OwnerInputAttestation>`, so only `Verified` becomes `Some` and
-    /// `NotOwner`, `Refused`, `Unavailable` and `Unsupported` all become
-    /// `None` (which the core treats as unverified). Cloud's contract says
-    /// an `Option` that collapses these is insufficient; this goes away once
-    /// the core trait returns `OwnerInputVerdict` itself (relay#2357, whose
-    /// author has the contract brief).
-    pub(super) fn into_core(self) -> Option<OwnerInputAttestation> {
-        match self {
-            OwnerInputVerdict::Verified(proof) => Some(proof),
-            OwnerInputVerdict::NotOwner
-            | OwnerInputVerdict::Refused
-            | OwnerInputVerdict::Unavailable
-            | OwnerInputVerdict::Unsupported => None,
-        }
-    }
-}
-
 /// The verdict that stands without asking Cloud about `binding` with
 /// `account`, or `None` when it may be asked: every field set, and the
 /// workspace and owner exactly the signed-in account's.
@@ -190,16 +146,14 @@ pub(super) fn classify(
         Err(CloudError::Rejected | CloudError::SignedOut | CloudError::GateOnly { .. }) => {
             return OwnerInputVerdict::Refused
         }
-        Err(CloudError::Status { status: 404, .. }) => return OwnerInputVerdict::Unsupported,
-        // 503 `owner_input_unavailable`, any other 5xx, a timeout or a rate
-        // limit: worth asking again.
         Err(CloudError::Status {
-            status: 408 | 429 | 500..,
-            ..
-        }) => return OwnerInputVerdict::Unavailable,
-        // 400, 401, 403 and every other refusal status.
-        Err(CloudError::Status { .. }) => return OwnerInputVerdict::Refused,
-        Err(CloudError::Unreachable) => return OwnerInputVerdict::Unavailable,
+            status: 401 | 403, ..
+        }) => return OwnerInputVerdict::Refused,
+        // 400, 404, 408, 429, 5xx (503 `owner_input_unavailable` included),
+        // every other status and a transport failure: no verdict.
+        Err(CloudError::Status { .. } | CloudError::Unreachable) => {
+            return OwnerInputVerdict::Unavailable
+        }
     };
     // A 2xx body that is not JSON reaches here as `Null`: no verdict.
     match contract::verdict(answer) {
@@ -214,14 +168,14 @@ pub(super) fn classify(
                     expires_at_ms,
                 })
             }
-            // A positive answer this binding cannot use is refused, never a
-            // peer.
-            _ => OwnerInputVerdict::Refused,
+            // A positive answer this binding cannot use proves nothing:
+            // never verified, never a peer.
+            _ => OwnerInputVerdict::Unavailable,
         },
         Some(contract::NOT_OWNER_BOT) => OwnerInputVerdict::NotOwner,
         Some(contract::REFUSED) => OwnerInputVerdict::Refused,
         // An unknown verdict or a body with none.
-        _ => OwnerInputVerdict::Refused,
+        _ => OwnerInputVerdict::Unavailable,
     }
 }
 
@@ -231,7 +185,8 @@ fn now_ms() -> i64 {
         .map_or(0, |elapsed| elapsed.as_millis() as i64)
 }
 
-/// The account's verdict for `binding`; see the module comment.
+/// `CloudAccess::attest_owner_input`: the account's verdict for `binding`;
+/// see the module comment.
 pub(super) async fn verdict(
     access: &(impl CloudAccess + ?Sized),
     binding: OwnerInputBinding,
@@ -252,15 +207,6 @@ pub(super) async fn verdict(
         return verdict;
     }
     classify(&binding, outcome.as_ref(), now_ms())
-}
-
-/// `CloudAccess::attest_owner_input`: `verdict`, collapsed to the core's
-/// `Option` (temporarily; see `OwnerInputVerdict::into_core`).
-pub(super) async fn attest(
-    access: &(impl CloudAccess + ?Sized),
-    binding: OwnerInputBinding,
-) -> Option<OwnerInputAttestation> {
-    verdict(access, binding).await.into_core()
 }
 
 #[cfg(test)]
