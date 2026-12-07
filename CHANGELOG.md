@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+## v2026.12.1
+
 - **Session history keeps more ordinary text instead of redacting it.** On macOS, Linux and Windows, the scrub engine moves from relayscrubber 0.5.0-alpha.10 to 0.5.0-alpha.11 (still ruleset 10), so Chat and shared session history no longer redact ordinary text such as TypeScript type annotations (`context: { poolKey: string }`) and apostrophe-heavy prose as if it were a secret. Passwords and other credentials are redacted as before. Sessions held or queued on this computer are scrubbed again with the new engine before they are sent.
 
 - **Upload pacing for Agent Relay's internal agent fleet.** On macOS, Linux and Windows, the desktop now honours `periodic_publish_seconds` (1 to 3600), an internal-fleet setting that Agent Relay Cloud serves only for the designated internal workspace: it sets the least time between uploads of an active session's new transcript data once uploads have caught up. Catching up a backlog, such as after a restart, time offline or a failed upload, is never slowed, and the setting does not change the oops window or deleting from Cloud. It is off by default and absent for every other workspace, whose uploads run exactly as before.
