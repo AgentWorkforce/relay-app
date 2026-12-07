@@ -20,6 +20,12 @@ struct GlobalSessionSharingSettings: View {
         return .picker(lock: nil)
     }
 
+    /// The disclosure's upload policy: the one in effect, the organization's
+    /// when it sets one, else the person's.
+    static func disclosurePolicy(enforced: SharingMode?, chosen: SharingMode) -> String {
+        SharingDisclosureCopy.settingsPolicy(enforced ?? chosen, managed: enforced != nil)
+    }
+
     @Environment(AppModel.self) private var model
     @State private var pendingMode: SharingMode?
     /// Whether the core says the switch to `pendingMode` re-sends the whole
@@ -91,6 +97,11 @@ struct GlobalSessionSharingSettings: View {
                 description: "Applies to all providers. Shared sessions are visible to your workspace. Sessions you put on the relay are always shared."
             ) {
                 VStack(spacing: 0) {
+                    // Said before the rows that make the choice.
+                    SharingDisclosureView(policy: Self.disclosurePolicy(
+                        enforced: model.enforcedSharingMode, chosen: model.sharingMode))
+                        .zoomPadding(16)
+                    SettingsDivider(leadingInset: 0)
                     switch presentation {
                     case .managed(let mode):
                         EnforcedUploadPolicyRow(mode: mode)

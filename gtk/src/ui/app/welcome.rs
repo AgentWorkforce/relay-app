@@ -1,0 +1,153 @@
+//! The signed-out welcome: the Mac's split screen, a dark brand panel and a
+//! quiet light panel whose column scrolls, and the sign-in screen drawn in
+//! it. A redraw of the sign-in screen keeps the column where the person
+//! scrolled it, and shows an error said at its foot.
+
+use super::*;
+
+/// The scrolling sign-in column, found again when the screen is redrawn.
+const SCROLLER: &str = "signin-scroller";
+
+impl App {
+    /// The split welcome around `panel`: the brand panel and the light
+    /// sign-in panel, whose column scrolls when it is taller than the window.
+    pub(super) fn welcome(&self, panel: &gtk::Box) -> gtk::Box {
+        let root = hbox(0, &["welcome"]);
+        let splash = vbox(0, &["signin-splash"]);
+        crate::ui::zoom::size(&splash, 540, -1);
+        splash.set_hexpand(true);
+        splash.append(&widgets::login_ribbons());
+        root.append(&splash);
+        let surface = vbox(0, &["signin-panel"]);
+        surface.set_hexpand(true);
+        let form = vbox(0, &[]);
+        form.set_valign(gtk::Align::Center);
+        form.set_halign(gtk::Align::Center);
+        form.set_vexpand(true);
+        form.append(&widgets::signin_lockup());
+        if let Some(site) = self.site_brand() {
+            crate::ui::zoom::margins(&site, 12, 0, 0, 0);
+            form.append(&site);
+        }
+        crate::ui::zoom::margins(panel, 32, 0, 0, 0);
+        crate::ui::zoom::size(panel, 360, -1);
+        form.append(panel);
+        widgets::pad(&form, 40, None, None);
+        // The column scrolls when it is taller than the window, as the
+        // Mac's sign-in column does: the sharing disclosure above the
+        // sign-in buttons never pushes them out of reach.
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.add_css_class(SCROLLER);
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_propagate_natural_height(false);
+        scroller.set_vexpand(true);
+        scroller.set_child(Some(&form));
+        surface.append(&scroller);
+        // A core for another site than production says so, and which: the
+        // core's site once it reported one, else this build's own
+        // (AppModel.developmentBadge on macOS decides the same way).
+        let site = self.with_state(|state| state.account().site_url);
+        if let Some(site) = development_badge(site.as_deref()) {
+            let dev = text("Development", &["secondary"]).centered();
+            dev.set_tooltip_text(Some(site));
+            crate::ui::zoom::margins(&dev, 0, 0, 20, 0);
+            surface.append(&dev);
+        }
+        root.append(&surface);
+        root
+    }
+
+    /// The sign-in screen drawn from what is known, asking nothing.
+    pub(in crate::ui) fn draw_sign_in(&self) {
+        let (account, error, starting) = self.with_state(|state| {
+            let account = state.account();
+            let error = state.sign_in_error.clone().or(account.error.clone());
+            (account, error, state.starting_sign_in)
+        });
+        let panel = vbox(28, &[]);
+        // Signing in chooses to share only the sessions picked later: said
+        // before any button that makes that choice, as the Mac does.
+        panel.append(&crate::ui::sharing_disclosure::disclosure(
+            &crate::models::sign_in_disclosure_policy(),
+        ));
+        panel.append(&self.sign_in_choices(starting));
+        let works = vbox(0, &["signin-works-with"]);
+        crate::ui::zoom::margins(&works, 12, 0, 0, 0);
+        let divider = gtk::Separator::new(gtk::Orientation::Horizontal);
+        divider.add_css_class("signin-divider");
+        works.append(&divider);
+        let caption = text(
+            "Works with all your agents",
+            &["secondary", "signin-works-caption"],
+        );
+        crate::ui::zoom::margins(&caption, 24, 0, 14, 0);
+        works.append(&caption);
+        let agents = widgets::login_agent_strip();
+        agents.set_opacity(0.72);
+        works.append(&agents);
+        panel.append(&works);
+        self.append_account_action(&panel, account.action, starting);
+        let shows_error = error.is_some();
+        if let Some(error) = error {
+            panel.append(&text(&error, &["error"]).wrapped());
+        }
+        // Starting a sign-in or a site's login configuration arriving draws
+        // the screen again: the column stays where the person scrolled it,
+        // and scrolls to its foot to show an error said there.
+        let offset = self.sign_in_offset();
+        let welcome = self.welcome(&panel);
+        let target = if shows_error {
+            f64::INFINITY
+        } else {
+            offset.unwrap_or(0.0)
+        };
+        if let Some(scroller) = sign_in_scroller(&welcome) {
+            scroll_once_laid_out(&scroller, target);
+        }
+        self.replace(&welcome);
+    }
+
+    /// How far the sign-in column shown now is scrolled, if one is shown.
+    pub fn sign_in_offset(&self) -> Option<f64> {
+        let shown = self.window().child()?;
+        if !shown.has_css_class("welcome") {
+            return None;
+        }
+        sign_in_scroller(&shown).map(|scroller| scroller.vadjustment().value())
+    }
+}
+
+/// The welcome's scrolling column: its light panel's scroller.
+fn sign_in_scroller(welcome: &impl IsA<gtk::Widget>) -> Option<gtk::ScrolledWindow> {
+    let surface = welcome.as_ref().last_child()?;
+    let mut child = surface.first_child();
+    while let Some(widget) = child {
+        if widget.has_css_class(SCROLLER) {
+            return widget.downcast().ok();
+        }
+        child = widget.next_sibling();
+    }
+    None
+}
+
+/// Scrolls `scroller` to `target`, or as near as its content allows, on the
+/// first frame after it was laid out, once; nothing when `target` is the
+/// top. Waiting for a frame after the layout, rather than the adjustment's
+/// first change, reads the column's whole length: a layout can change the
+/// adjustment more than once.
+fn scroll_once_laid_out(scroller: &gtk::ScrolledWindow, target: f64) {
+    if target <= 0.0 {
+        return;
+    }
+    scroller.add_tick_callback(move |scroller, _| {
+        if scroller.height() <= 0 {
+            return glib::ControlFlow::Continue;
+        }
+        let adjustment = scroller.vadjustment();
+        let end = adjustment.upper() - adjustment.page_size();
+        if end > 0.0 {
+            adjustment.set_value(target.min(end));
+        }
+        glib::ControlFlow::Break
+    });
+}

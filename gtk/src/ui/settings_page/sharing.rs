@@ -67,6 +67,16 @@ impl App {
             "Upload policy",
             Some("Applies to all providers. Shared sessions are visible to your workspace. Sessions you put on the relay are always shared."),
         );
+        // Said before the rows that make the choice, naming the policy in
+        // effect, as the Mac does.
+        let disclosure =
+            crate::ui::sharing_disclosure::disclosure(&crate::models::settings_disclosure_policy(
+                status.enforced_sharing,
+                shown_mode.unwrap_or(status.sharing_mode),
+            ));
+        widgets::pad(&disclosure, 16, None, None);
+        group.append(&disclosure);
+        settings_divider(&group, 0);
         let lock = match upload_policy_shown(&status) {
             UploadPolicyShown::Managed(mode) => {
                 group.append(&enforced_policy_row(mode));
