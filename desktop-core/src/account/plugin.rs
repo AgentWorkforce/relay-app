@@ -51,19 +51,32 @@ impl Account {
         plugins.turn_end_advisories = Some(advisories.clone());
         let _ = self.coordination.advisories.set(advisories);
         // Like the operator policy read, the inbox never renews the session
-        // itself: it lists once supervision has a fresh one.
+        // itself: it lists once supervision has a fresh one, and asks for
+        // sign-in again once none can be had (not refreshable, or refused).
         let account = Arc::downgrade(self);
         let fresh = Box::new(move || {
-            account.upgrade().is_some_and(|account| {
-                account.env_token.is_some()
-                    || account.load_session().is_some_and(|session| {
-                        access_is_fresh(
-                            &session,
-                            FRESH_MARGIN,
-                            agent_relay_node::relay::state::now_ms(),
-                        )
-                    })
-            })
+            use crate::owner_inbox::Freshness;
+            let Some(account) = account.upgrade() else {
+                return Freshness::Renewing;
+            };
+            if account.env_token.is_some() {
+                return Freshness::Fresh;
+            }
+            if account.needs_sign_in_now() {
+                return Freshness::SignInAgain;
+            }
+            let fresh = account.load_session().is_some_and(|session| {
+                access_is_fresh(
+                    &session,
+                    FRESH_MARGIN,
+                    agent_relay_node::relay::state::now_ms(),
+                )
+            });
+            if fresh {
+                Freshness::Fresh
+            } else {
+                Freshness::Renewing
+            }
         });
         let inbox = crate::owner_inbox::for_account(config, cloud, fresh);
         let _ = self.coordination.owner_inbox.set(inbox);
