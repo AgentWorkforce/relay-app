@@ -1888,17 +1888,73 @@ final class AppModel {
         if identity != workGroupsIdentity {
             workGroupsIdentity = identity
             workGroupsRead = nil
+            workGroupsAnswer = nil
+            workGroupsFailed = false
         }
         workGroupsRequest += 1
         let request = workGroupsRequest
         guard let workspace = workspaceID, !workspace.isEmpty else { return }
-        guard let answer = try? await client.workGroupsRead(),
-              request == workGroupsRequest, identity == readIdentity, identity == workGroupsIdentity else { return }
+        let answer = try? await client.workGroupsRead()
+        guard request == workGroupsRequest, identity == readIdentity, identity == workGroupsIdentity else { return }
+        // An outage keeps Topics' topics; Your work says it can't be read
+        // until a read succeeds.
+        guard let answer else { workGroupsFailed = true; return }
+        workGroupsFailed = false
         workGroupsRead = WorkGroupTopic.topics(answer, workspace: workspace)
+        workGroupsAnswer = answer
     }
 
     /// What Topics lists: work groups when read, else Skip's projects.
     var topicsSource: TopicsSource { TopicsSource(workGroups: workGroupTopics) }
+
+    // MARK: Your work
+
+    /// The last `work_groups.read` answer, for Your work; whose it is is
+    /// `workGroupsIdentity`.
+    private var workGroupsAnswer: WorkGroupsAnswer?
+    /// The last read failed, or the core has no such method: Your work says
+    /// it can't be read until a read succeeds.
+    private var workGroupsFailed = false
+
+    /// Who the serving side attests the work groups are scoped to. The
+    /// core's `work_groups.read` attests none, so Your work says it can't
+    /// confirm which work is the person's, and Home reads nothing for it.
+    var workGroupsScope: WorkGroupsScope?
+
+    /// Home's Your work: the attested work groups, every session listed,
+    /// opening only the ones on this computer (`PersonalWork.swift`).
+    var personalWork: PersonalWorkView {
+        PersonalWork.view(
+            scope: workGroupsScope, answer: workGroupsAnswer, readFailed: workGroupsFailed, workspace: workspaceID ?? "",
+            identity: readIdentity, workGroupsIdentity: workGroupsIdentity,
+            chats: PersonalWorkChats(
+                local: personalWorkRows.map {
+                    PersonalWorkLocalSession(source: $0.source, sessionId: $0.sessionID, row: $0.id)
+                },
+                roster: relay.roster))
+    }
+
+    /// Every session row on this computer, whether or not the Sessions list
+    /// is on screen (its projection is fed only while it is).
+    private var personalWorkRows: [LocalSessionRow] {
+        LocalSessionRow.merge(uploads: sessions, sessions: relay.sessions)
+    }
+
+    /// Reads the work groups for Your work, only when they are attested as
+    /// the person's; the core attests none today, so nothing is read.
+    func refreshPersonalWork() async {
+        guard workGroupsScope == .person else { return }
+        await refreshWorkGroups()
+    }
+
+    /// Opens Your work's session on this computer, by its row: false when
+    /// the row is no longer listed.
+    func openPersonalWorkSession(row: String) -> Bool {
+        guard let found = personalWorkRows.first(where: { $0.id == row }) else { return false }
+        page = .sessions
+        selectedLocalSession = found
+        return true
+    }
 
     /// The sessions Skip says need the person, by session id.
     var needsYouSessionIDs: Set<String> {
