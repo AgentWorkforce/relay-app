@@ -290,7 +290,13 @@ impl System {
         }
         match notification.link.as_deref().filter(|link| !link.is_empty()) {
             Some(link) => {
-                shown.set_default_action_and_target_value("app.open-link", Some(&link.to_variant()))
+                // Needs your input opens its item through its own action.
+                let action = if link.starts_with(crate::models::OWNER_INBOX_LINK) {
+                    "app.open-owner-inbox"
+                } else {
+                    "app.open-link"
+                };
+                shown.set_default_action_and_target_value(action, Some(&link.to_variant()))
             }
             None => shown.set_default_action("app.show"),
         }

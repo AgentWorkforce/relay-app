@@ -1,10 +1,10 @@
-//! The window's left panel outside Settings: Home and Sessions, Your
+//! The window's left panel outside Settings: Home, Sessions, Needs your input, Your
 //! machines, and Saved views. The Mac's `WorkspaceNavigation.swift` is the
 //! reference, word for word.
 
 use crate::models::{
     MachineKind, SavedSessionView, SAVED_VIEW_DEFAULT, SAVED_VIEW_DELETE, SAVED_VIEW_NOT_BY_DEFAULT,
-    SAVED_VIEW_OPEN_BY_DEFAULT, SIDEBAR_HOME, SIDEBAR_MACHINES, SIDEBAR_NO_SAVED_VIEWS,
+    SAVED_VIEW_OPEN_BY_DEFAULT, OWNER_INBOX_TITLE, SIDEBAR_HOME, SIDEBAR_MACHINES, SIDEBAR_NO_SAVED_VIEWS,
     SIDEBAR_SAVED_VIEWS, SIDEBAR_SESSIONS, SIDEBAR_THIS_COMPUTER,
 };
 use crate::ui::app::App;
@@ -58,6 +58,17 @@ impl App {
                 app.go(Page::Sessions);
                 app.set_session_search("");
             }),
+        ));
+        let needs = self.with_state(|state| state.owner_inbox.count());
+        rows.append(&sidebar_row(
+            OWNER_INBOX_TITLE,
+            RowExtras {
+                icon: Some("dialog-question-symbolic"),
+                selected: page == Page::OwnerInbox,
+                count: Some(needs),
+                ..Default::default()
+            },
+            self.on(|app| app.go(Page::OwnerInbox)),
         ));
 
         let machines_open = !self.pref_bool(MACHINES_COLLAPSED).unwrap_or(false);

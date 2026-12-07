@@ -152,7 +152,8 @@ impl Page {
             Self::Home => Surface::Projects,
             Self::Sessions => Surface::Sessions,
             Self::Machine => Surface::Agents,
-            Self::Chat | Self::Messages => Surface::Messages,
+            // The surface set has no inbox of its own.
+            Self::Chat | Self::Messages | Self::OwnerInbox => Surface::Messages,
             Self::Settings(pane) => match pane {
                 Pane::General => Surface::SettingsGeneral,
                 Pane::Tools => Surface::SettingsTools,

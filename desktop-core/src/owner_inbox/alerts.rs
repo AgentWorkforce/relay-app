@@ -7,7 +7,9 @@
 //! [`TITLE`] and [`BODY`], the same for every item: no agent's name, no
 //! question, action or note. It is requested only while an app reported in
 //! the last [`DISPLAY_REPORT_LIVE`] that it can show one; otherwise the item
-//! waits, counted, and is notified once an app can.
+//! waits, counted, and is notified once an app can. Its link is
+//! [`LINK`] and the item's id, which only says which item to open: the apps
+//! open their inbox on it when the notification is clicked.
 
 use super::*;
 
@@ -15,6 +17,9 @@ use super::*;
 pub const TITLE: &str = "Needs your input";
 /// Every notification's body.
 pub const BODY: &str = "An agent is waiting for you in Agent Relay.";
+/// Every notification's link is this and the item's id. It is the apps'
+/// own: never a web link, so no browser opens it.
+pub const LINK: &str = "agent-relay-owner-inbox:";
 /// An app's report that it can show notifications counts for this long.
 pub const DISPLAY_REPORT_LIVE: Duration = Duration::from_secs(150);
 
@@ -33,8 +38,9 @@ pub struct NotRequested;
 pub trait Delivery: Send + Sync {
     /// Whether this platform shows the core's notifications at all.
     fn notifications_available(&self) -> bool;
-    /// Requests one; `Err` when it could not be.
-    fn notify(&self, title: &str, body: &str) -> Result<(), NotRequested>;
+    /// Requests one that opens `request_id` when clicked; `Err` when it
+    /// could not be.
+    fn notify(&self, title: &str, body: &str, request_id: &str) -> Result<(), NotRequested>;
 }
 
 /// The core's notify event, to every connected app.
@@ -45,12 +51,15 @@ impl Delivery for Local {
         platform_notifies()
     }
 
-    fn notify(&self, title: &str, body: &str) -> Result<(), NotRequested> {
-        // No link: the apps open themselves on a notification without one;
-        // opening the item itself is the apps' part.
-        self.0.hub.notify(title, body, None);
+    fn notify(&self, title: &str, body: &str, request_id: &str) -> Result<(), NotRequested> {
+        self.0.hub.notify(title, body, Some(&link(request_id)));
         Ok(())
     }
+}
+
+/// The link that opens `request_id` in the apps' inbox.
+pub fn link(request_id: &str) -> String {
+    format!("{LINK}{request_id}")
 }
 
 /// The platforms whose apps show the core's notifications.
@@ -112,7 +121,7 @@ impl Inbox {
                 status = STORE_FAILED;
                 break;
             }
-            if delivery.notify(TITLE, BODY).is_err() {
+            if delivery.notify(TITLE, BODY, &ids[0]).is_err() {
                 journal.unrecord(&scope, &ids);
                 debug(format_args!("a notification could not be requested"));
                 status = FAILED;

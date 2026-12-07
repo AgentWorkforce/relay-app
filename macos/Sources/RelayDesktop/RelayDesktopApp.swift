@@ -89,12 +89,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     /// A `notify` event's link (a provider's connect page, say) opens when
-    /// its notification is clicked.
+    /// its notification is clicked; Needs your input's link opens its item
+    /// in the window.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let link = response.notification.request.content.userInfo["link"] as? String
         Task { @MainActor in
-            if let link, let url = URL(string: link), ["https", "http"].contains(url.scheme ?? "") {
+            if let link, self.model.openOwnerInboxLink(link) {
+                // Opened in place; never handed to the browser.
+            } else if let link, let url = URL(string: link), ["https", "http"].contains(url.scheme ?? "") {
                 NSWorkspace.shared.open(url)
             }
             completionHandler()
