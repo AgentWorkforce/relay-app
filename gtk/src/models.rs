@@ -25,6 +25,7 @@
 //! | `spawn_handover` | Joining a spawned agent (its live transcript and message box) and taking it over |
 //! | `session_query_pages` | The session query's pages joined: the first kept fresh above the older ones read on scroll |
 //! | `work_groups` | The Topics list's pipeline source: work groups as topics, spawn nesting, open requests, presence |
+//! | `personal_work` | Your work: attested work groups, every member kept, a chat only where verifiably the person's |
 
 mod agent_settings;
 mod agents;
@@ -68,6 +69,7 @@ mod teammate_native_input;
 mod coordination_advisories;
 mod time;
 mod transcript_presentation;
+mod personal_work;
 mod work_groups;
 mod workspace_sidebar;
 
@@ -112,5 +114,6 @@ pub use teammate_native_input::*;
 pub use coordination_advisories::*;
 pub use time::*;
 pub use transcript_presentation::*;
+pub use personal_work::*;
 pub use work_groups::*;
 pub use workspace_sidebar::*;
