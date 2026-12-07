@@ -70,6 +70,9 @@ fn verdict(b: &OwnerInputBinding, in_ms: i64) -> String {
 #[derive(Clone)]
 enum Reply {
     Answer(u16, String),
+    /// Run the hook once the request has arrived, then answer: something
+    /// that happens here while Cloud is answering.
+    AnswerAfter(u16, String, Arc<dyn Fn() + Send + Sync>),
     /// Close the connection without answering.
     HangUp,
 }
@@ -154,6 +157,13 @@ impl FakeCloud {
                     } else {
                         Reply::Answer(404, "{}".into())
                     };
+                    let reply = match reply {
+                        Reply::AnswerAfter(status, body, hook) => {
+                            hook();
+                            Reply::Answer(status, body)
+                        }
+                        other => other,
+                    };
                     if let Reply::Answer(status, body) = reply {
                         let response = format!(
                             "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -199,9 +209,30 @@ impl FakeCloud {
     }
 }
 
+/// Sets the signed-in person's loaded identity to `user`; `None` is a
+/// sign-in whose identity has not loaded yet (before `whoami`).
+fn identify(account: &Account, user: Option<&str>) {
+    *account.identity.lock().unwrap() = user.map(|user_id| Identity {
+        user_id: user_id.into(),
+        email: None,
+        name: Some("Owner's bot on build-host-7".into()),
+        avatar_url: None,
+        current_workspace_id: None,
+        current_workspace_name: None,
+        workspace_count: None,
+        current_workspace_avatar_url: None,
+        current_workspace_plan: None,
+    });
+}
+
+/// Signs out of the person: the kept session is gone.
+fn sign_out(core: &Core) {
+    core.store.update(|s| s.cloud_session = None).unwrap();
+}
+
 struct Harness {
     cloud: FakeCloud,
-    _core: Arc<Core>,
+    core: Arc<Core>,
     account: Arc<Account>,
     _temp: tempfile::TempDir,
 }
@@ -264,7 +295,7 @@ impl Harness {
             .unwrap();
         let harness = Harness {
             cloud,
-            _core: core,
+            core,
             account,
             _temp: temp,
         };
@@ -273,17 +304,7 @@ impl Harness {
     }
 
     fn sign_in_as(&self, user: Option<&str>) {
-        *self.account.identity.lock().unwrap() = user.map(|user_id| Identity {
-            user_id: user_id.into(),
-            email: None,
-            name: Some("Owner's bot on build-host-7".into()),
-            avatar_url: None,
-            current_workspace_id: None,
-            current_workspace_name: None,
-            workspace_count: None,
-            current_workspace_avatar_url: None,
-            current_workspace_plan: None,
-        });
+        identify(&self.account, user);
     }
 
     /// The core trait's answer, `CloudAccess::attest_owner_input`.
@@ -601,6 +622,23 @@ async fn row_any_other_non_2xx_status_is_unavailable() {
 }
 
 #[tokio::test]
+async fn row_owner_bot_for_the_exact_binding_with_a_2xx_other_than_200_is_unavailable() {
+    let h = Harness::new().await;
+    for status in [201, 202, 203, 206] {
+        h.check(
+            &[Reply::Answer(status, verdict(&binding(), 30_000))],
+            &OwnerInputVerdict::Unavailable,
+        )
+        .await;
+    }
+    h.check(
+        &[Reply::Answer(204, String::new())],
+        &OwnerInputVerdict::Unavailable,
+    )
+    .await;
+}
+
+#[tokio::test]
 async fn a_verified_owner_bot_message_is_attested_for_exactly_its_binding() {
     let h = Harness::new().await;
     h.cloud
@@ -706,11 +744,62 @@ async fn a_binding_for_another_owner_workspace_or_with_a_missing_field_is_never_
         assert_eq!(h.verdict(b.clone()).await, expected, "{b:?}");
         assert_eq!(h.attest(b).await, OwnerInputVerdict::Refused);
     }
-    // Signed out of the person (no user id): nothing is asked either.
+    // Signed in, but the identity has not loaded yet (just after a
+    // restart, before `whoami`): no verdict yet, and nothing is asked.
     h.sign_in_as(None);
+    assert_eq!(h.verdict(binding()).await, OwnerInputVerdict::Unavailable);
+    assert_eq!(h.attest(binding()).await, OwnerInputVerdict::Unavailable);
+    // A binding this adapter will not send stays refused meanwhile.
+    let own_recipient = OwnerInputBinding {
+        sender_agent_id: "agent_recipient".into(),
+        ..binding()
+    };
+    assert_eq!(h.verdict(own_recipient).await, OwnerInputVerdict::Refused);
+    // Signed out of the person (no kept session): refused, nothing asked.
+    h.sign_in_as(Some(OWNER));
+    sign_out(&h.core);
     assert_eq!(h.verdict(binding()).await, OwnerInputVerdict::Refused);
     assert_eq!(h.attest(binding()).await, OwnerInputVerdict::Refused);
     assert!(h.cloud.attests().is_empty());
+}
+
+/// The account changes between sending and Cloud's answer: an
+/// `owner_bot` answer for the person who was signed in proves nothing for
+/// whoever is signed in now.
+#[tokio::test]
+async fn an_account_change_while_cloud_answers_is_never_verified() {
+    let h = Harness::new().await;
+    let account = h.account.clone();
+    let switch: Arc<dyn Fn() + Send + Sync> =
+        Arc::new(move || identify(&account, Some("user_other")));
+    let account = h.account.clone();
+    let unloaded: Arc<dyn Fn() + Send + Sync> = Arc::new(move || identify(&account, None));
+    let core = h.core.clone();
+    let signed_out: Arc<dyn Fn() + Send + Sync> = Arc::new(move || sign_out(&core));
+    for (hook, expected) in [
+        (switch, OwnerInputVerdict::Refused),
+        (unloaded, OwnerInputVerdict::Unavailable),
+        (signed_out, OwnerInputVerdict::Refused),
+    ] {
+        h.sign_in_as(Some(OWNER));
+        h.core
+            .store
+            .update(|s| {
+                s.cloud_session = Some(CloudSession {
+                    access_token: Secret::new("kept-access"),
+                    refresh_token: Some(Secret::new("kept-refresh")),
+                    site_url: h.cloud.site.clone(),
+                    access_token_expires_at: Some(FRESH.into()),
+                    refresh_token_expires_at: None,
+                });
+            })
+            .unwrap();
+        let asked = h.cloud.attests().len();
+        h.cloud
+            .script([Reply::AnswerAfter(200, verdict(&binding(), 30_000), hook)]);
+        assert_eq!(h.verdict(binding()).await, expected);
+        assert_eq!(h.cloud.attests().len(), asked + 1, "Cloud was asked");
+    }
 }
 
 #[tokio::test]
@@ -774,7 +863,9 @@ async fn a_retry_for_the_same_message_asks_again_with_the_same_binding_and_sends
 fn classify_maps_every_outcome_onto_the_core_verdicts() {
     let now = 1_800_000_000_000;
     let answer = |verdict: &str, b: &OwnerInputBinding, expires: i64| json!({"verdict": verdict, "binding": echoed(b), "expires_at": iso(expires)});
-    let c = |outcome: Result<&Value, &CloudError>| classify(&binding(), outcome, now);
+    let c = |outcome: Result<&Value, &CloudError>| {
+        classify(&binding(), outcome.map(|answer| (200, answer)), now)
+    };
     assert_eq!(
         c(Ok(&answer("owner_bot", &binding(), now + 30_000))),
         OwnerInputVerdict::Verified(OwnerInputAttestation {
@@ -809,6 +900,16 @@ fn classify_maps_every_outcome_onto_the_core_verdicts() {
             c(Ok(&unusable)),
             OwnerInputVerdict::Unavailable,
             "{unusable}"
+        );
+    }
+    // Only a 200 is Cloud's answer: the exact proof under any other 2xx
+    // is no verdict.
+    let exact = answer("owner_bot", &binding(), now + 30_000);
+    for status in [201, 202, 203, 204, 206, 299] {
+        assert_eq!(
+            classify(&binding(), Ok((status, &exact)), now),
+            OwnerInputVerdict::Unavailable,
+            "{status}"
         );
     }
     assert_eq!(

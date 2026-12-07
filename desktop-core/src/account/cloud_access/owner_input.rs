@@ -14,9 +14,10 @@
 //!   403 (including gate-only), being signed out, or a binding this adapter
 //!   will not send.
 //! - `Unavailable`: anything else that establishes no verdict. That covers a
-//!   malformed body, an unknown verdict, a positive answer whose proof,
-//!   binding or expiry this request cannot use, a 400, a 404, a 408, a 429,
-//!   a 5xx, any other non-2xx status and a transport failure.
+//!   signed-in account whose identity has not loaded yet, a malformed body,
+//!   an unknown verdict, a positive answer whose proof, binding or expiry
+//!   this request cannot use, any 2xx other than 200, a 400, a 404, a 408,
+//!   a 429, a 5xx, any other non-2xx status and a transport failure.
 //! - `Unsupported`: never produced here. It means an adapter that
 //!   deliberately classifies nothing, which is known separately and not
 //!   inferred from a 404.
@@ -27,6 +28,7 @@
 //! and labels are never sent or consulted, only the immutable ids the core
 //! supplies.
 
+use crate::account::Account;
 use agent_relay_node::relay::cloud_session::{
     segment, CloudAccess, CloudAccount, CloudError, OwnerInputAttestation, OwnerInputBinding,
     OwnerInputVerdict,
@@ -98,7 +100,10 @@ pub(super) const MAX_LIFETIME_MS: i64 = 60_000;
 
 /// The verdict that stands without asking Cloud about `binding` with
 /// `account`, or `None` when it may be asked: every field set, and the
-/// workspace and owner exactly the signed-in account's.
+/// workspace and owner exactly the signed-in account's. A signed-in
+/// account whose identity has not loaded yet (just after a restart, before
+/// `whoami`) cannot be compared with the owner: `Unavailable`, not a
+/// refusal.
 pub(super) fn unaskable(
     account: Option<&CloudAccount>,
     binding: &OwnerInputBinding,
@@ -125,22 +130,31 @@ pub(super) fn unaskable(
     // own recipient (200 `refused`), an owner that is not the bearer's and
     // a workspace the person is not a member of (403); signed out there is
     // no human bearer at all (401). All of these are `Refused`.
-    let own = account.is_some_and(|account| {
-        &account.workspace_id == workspace_id
-            && account.user_id.as_deref() == Some(owner_user_id.as_str())
-    });
-    (!filled || sender_agent_id == recipient_agent_id || !own).then_some(OwnerInputVerdict::Refused)
+    if !filled || sender_agent_id == recipient_agent_id {
+        return Some(OwnerInputVerdict::Refused);
+    }
+    let Some(account) = account.filter(|account| &account.workspace_id == workspace_id) else {
+        return Some(OwnerInputVerdict::Refused);
+    };
+    match account.user_id.as_deref() {
+        None => Some(OwnerInputVerdict::Unavailable),
+        Some(user_id) if user_id == owner_user_id => None,
+        Some(_) => Some(OwnerInputVerdict::Refused),
+    }
 }
 
-/// The verdict Cloud's `outcome` (the 2xx JSON, or why there was none)
-/// gives for the requested `binding` at `now_ms`.
+/// The verdict Cloud's `outcome` (the 2xx status and JSON, or why there
+/// was none) gives for the requested `binding` at `now_ms`.
 pub(super) fn classify(
     binding: &OwnerInputBinding,
-    outcome: Result<&Value, &CloudError>,
+    outcome: Result<(u16, &Value), &CloudError>,
     now_ms: i64,
 ) -> OwnerInputVerdict {
     let answer = match outcome {
-        Ok(answer) => answer,
+        Ok((200, answer)) => answer,
+        // Cloud answers every verdict 200; a 201, 202 or 204 is not its
+        // contract, whatever the body says.
+        Ok(_) => return OwnerInputVerdict::Unavailable,
         // 401 (after the one renewal `request` makes), a session that
         // cannot be renewed, and 403 including a gate-only workspace's.
         Err(CloudError::Rejected | CloudError::SignedOut | CloudError::GateOnly { .. }) => {
@@ -187,15 +201,12 @@ fn now_ms() -> i64 {
 
 /// `CloudAccess::attest_owner_input`: the account's verdict for `binding`;
 /// see the module comment.
-pub(super) async fn verdict(
-    access: &(impl CloudAccess + ?Sized),
-    binding: OwnerInputBinding,
-) -> OwnerInputVerdict {
+pub(super) async fn verdict(access: &Account, binding: OwnerInputBinding) -> OwnerInputVerdict {
     if let Some(verdict) = unaskable(access.account().as_ref(), &binding) {
         return verdict;
     }
     let outcome = access
-        .request(
+        .request_status(
             contract::METHOD,
             contract::path(&binding.workspace_id),
             Some(contract::body(&binding)),
@@ -206,7 +217,8 @@ pub(super) async fn verdict(
     if let Some(verdict) = unaskable(access.account().as_ref(), &binding) {
         return verdict;
     }
-    classify(&binding, outcome.as_ref(), now_ms())
+    let outcome = outcome.as_ref().map(|(status, answer)| (*status, answer));
+    classify(&binding, outcome, now_ms())
 }
 
 #[cfg(test)]
