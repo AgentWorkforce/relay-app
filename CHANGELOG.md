@@ -22,10 +22,6 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **An organization's "Automatically upload new sessions" no longer uploads your existing sessions.** When your organization locks sharing to new sessions, Agent Relay now keeps every session already on your computer local, also when the setting reaches a computer after you signed in or replaces your own choice, and also for sessions the session list had not listed yet. Uploads wait until the organization's mode is in place.
 
-- **An idle Antigravity chat wakes up for relayed messages.** On macOS, Linux (x64) and Windows, a message relayed to an Antigravity 2.38 or later chat that finished its turn and sits open is now delivered to it and starts its next turn, as it was meant to, instead of waiting there until you type in that chat again.
-
-- **Antigravity CLI chats join Agent Relay.** On macOS, Linux (x64) and Windows, chats you run with Antigravity's command-line tool, `agy`, now join Agent Relay as Antigravity agents, take relayed messages through the same Agent Relay hooks as the Antigravity app, and are online while `agy` has them open.
-
 - **Full-access switches for spawned agents are in Settings › Messages too.** On macOS, Linux and Windows, each harness's *full access* switch for spawned agents (such as *Codex: full access*) now also appears in Settings › Messages › Spawned agents, right after *Approvals from the spawning agent*, while spawns are accepted. It is the same setting as the switch on that provider's page, which stays where it was, and an organization policy that locks one locks both.
 
 - **Your own messages to a chat stay yours.** On macOS, Linux and Windows, a message you send to one of your own chats while its usual way of receiving is unavailable now waits for that way of receiving, or is turned away if the chat can't take it, instead of reaching the chat as an ordinary agent's message. Messages from other agents, including bots you run, are delivered as before.
@@ -37,6 +33,12 @@ whose `## Unreleased` section has no bullet stops before building.
 - **macOS: sign-in and Settings explain sharing before you choose.** The sign-in screen and Settings › Session sharing now show what Agent Relay reads from interactive CLI sessions, the upload policy in effect (and whether your organization sets it), what Antigravity conversations include, that your Upload session choices are kept when the policy changes, and how a hidden chat differs from one you delete from Cloud. `agent-relay-probe setup` and a first command-line install show it before asking for an upload policy.
 
 - **Linux and Windows: sign-in and Settings explain sharing before you choose.** The sign-in screen and Settings › Session sharing show the same explanation as macOS, and the sign-in column scrolls when the window is short. `agent-relay-probe setup` and a first command-line install show it before asking for an upload policy.
+
+## v2026.12.3
+
+- **An idle Antigravity chat wakes up for relayed messages.** On macOS, Linux (x64) and Windows, a message relayed to an Antigravity 2.38 or later chat that finished its turn and sits open is now delivered to it and starts its next turn, as it was meant to, instead of waiting there until you type in that chat again.
+
+- **Antigravity CLI chats join Agent Relay.** On macOS, Linux (x64) and Windows, chats you run with Antigravity's command-line tool, `agy`, now join Agent Relay as Antigravity agents, take relayed messages through the same Agent Relay hooks as the Antigravity app, and are online while `agy` has them open.
 
 ## v2026.12.2
 
