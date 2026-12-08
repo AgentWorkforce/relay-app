@@ -619,9 +619,10 @@ over() { [ "$(pct)" -gt "$cap" ] || { [ -n "$min_free" ] && [ $(( total - used )
 
 # Target trash of an interrupted run (or one kept while in use), inside the
 # checkouts. Only a real directory inside its checkout's real path, with
-# cargo's tag, no keep marker and no repository; and only when no process
-# works or has a file open in it. Hourly, a detached daemon in it is stopped
-# first; the pressure path leaves it, and the trash, alone.
+# cargo's tag, and regenerable as a live target must be (no keep marker, no
+# repository of its own, nothing its innermost repository tracks); and only
+# when no process works or has a file open in it. Hourly, a detached daemon
+# in it is stopped first; the pressure path leaves it, and the trash, alone.
 sweep_target_trash() {
   local t c creal rel real why stopped size
   while IFS= read -r t; do
@@ -631,9 +632,10 @@ sweep_target_trash() {
     creal=$(realpath -e -- "$c" 2>/dev/null) || continue
     [ -n "$creal" ] || continue
     case "$real/" in "$creal"/?*) ;; *) skipped+=("$rel:trash outside its checkout"); continue ;; esac
-    if [ -L "$c" ] || [ -L "$t" ] || ! cargo_tagged "$t" || [ -e "$t/$keep_marker" ] || [ -n "$(find "$t" -mindepth 1 -name .git -print -quit 2>/dev/null)" ]; then
+    if [ -L "$c" ] || [ -L "$t" ] || ! cargo_tagged "$t"; then
       skipped+=("$rel:not a cargo target trash"); continue
     fi
+    if ! regenerable "$t"; then skipped+=("$rel:trash holds tracked or kept content"); continue; fi
     stopped=""
     if [ "$targets_only" = true ]; then why=$(in_use "$t")
     else why=$(worked_in "$t"); fi

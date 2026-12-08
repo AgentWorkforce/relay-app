@@ -525,6 +525,45 @@ test("target trash left by an interrupted run is swept at the next run", () => {
   }
 });
 
+test("tagged target trash holding git-tracked files (also in a nested clone) survives the hourly run and --targets-only", () => {
+  const home = capHome();
+  const sig = "Signature: 8a477f597d28d172789f06886806bc55";
+  const untracked = "reviews/a/desktop-core/target.disk-cleanup-trash-99";
+  const plantUntracked = () => execFileSync("bash", ["-c", `set -e; mkdir -p "$1/debug"; echo '${sig}' > "$1/CACHEDIR.TAG"; head -c ${MiB} /dev/zero > "$1/debug/blob"`, "x", join(home, untracked)]);
+  try {
+    execFileSync("bash", ["-c", `set -e
+g() { git -c user.email=t@t -c user.name=t "$@"; }
+# a: tagged trash whose file the checkout itself tracks.
+t=$1/reviews/a/gtk/target.disk-cleanup-trash-77; mkdir -p "$t"; echo '${sig}' > "$t/CACHEDIR.TAG"
+cd "$1/reviews/a" && echo 'fn main() {}' > "$t/main.rs" && g add -f "$t/main.rs" && g commit -qm src
+# b: a nested clone vendor/x whose tagged trash holds a file it tracks.
+mkdir -p "$1/reviews/b/vendor/x" && cd "$1/reviews/b/vendor/x" && git init -q
+mkdir target.disk-cleanup-trash-88 && echo '${sig}' > target.disk-cleanup-trash-88/CACHEDIR.TAG
+echo data > target.disk-cleanup-trash-88/data.txt && g add -f target.disk-cleanup-trash-88/data.txt && g commit -qm nested`, "x", home]);
+    plantUntracked();
+    const kept = () => {
+      assert.equal(readFileSync(join(home, "reviews/a/gtk/target.disk-cleanup-trash-77/main.rs"), "utf8"), "fn main() {}\n");
+      assert.equal(readFileSync(join(home, "reviews/b/vendor/x/target.disk-cleanup-trash-88/data.txt"), "utf8"), "data\n");
+      assert.ok(present(home, "reviews/b/vendor/x/target.disk-cleanup-trash-88/CACHEDIR.TAG"));
+    };
+    const line = run(home, [], {});
+    kept();
+    assert.ok(!present(home, untracked), line);
+    assert.match(line, /reviews\/a\/desktop-core\/target\.disk-cleanup-trash-99\(\d+(?:\.\d+)?MiB leftover\)/, line);
+    assert.match(line, /reviews\/a\/gtk\/target\.disk-cleanup-trash-77:trash holds tracked or kept content/, line);
+    assert.match(line, /reviews\/b\/vendor\/x\/target\.disk-cleanup-trash-88:trash holds tracked or kept content/, line);
+    // The pressure path keeps them too, and still sweeps the untracked trash.
+    plantUntracked();
+    const r = runPressure(home, [], { DISK_CLEANUP_CAP: "0" }, 12 * MiB);
+    kept();
+    assert.ok(!present(home, untracked), r.line);
+    assert.match(r.line, /reviews\/a\/desktop-core\/target\.disk-cleanup-trash-99\(\d+(?:\.\d+)?MiB leftover\)/, r.line);
+    assert.match(r.line, /reviews\/a\/gtk\/target\.disk-cleanup-trash-77:trash holds tracked or kept content/, r.line);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("a process that enters between the scan and the rename moves the checkout back", () => {
   const { home, holders } = fakeHome();
   try {
