@@ -18,6 +18,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Your messages reach the Antigravity chats you opened.** On macOS, Linux and Windows, a direct message from you to an Antigravity chat you opened yourself, including one sent from the Relay phone app, now reaches that chat through its hooks, as other agents' messages do. Before, Agent Relay refused it for good because Antigravity owns that chat's input. Antigravity chats Agent Relay started through `agy` still take your messages as your own turns.
 
+- **`agent-relay-probe setup --providers` keeps Antigravity when you name it.** On macOS, Linux and Windows, a `--providers` list that names Antigravity now keeps it, and its messaging hooks stay on, where it is installed or already added, as in the provider chooser; before, the list could drop it and take its hooks out. A list that leaves it out still removes it. When a provider choice cannot be saved and Antigravity's hooks cannot be put back as they were, the error now says so.
+
 ## v2026.12.10
 
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.
