@@ -239,6 +239,12 @@ impl App {
     /// Every agent on this computer, then your agents elsewhere, as the
     /// page lists them now.
     pub(super) fn chat_agents(&self) -> Vec<ChatAgent> {
+        self.chat_agents_with_unlisted(false)
+    }
+
+    /// Links can open an agent before search, unread state, or selection
+    /// makes it visible in the sidebar.
+    fn chat_agents_with_unlisted(&self, include_unlisted: bool) -> Vec<ChatAgent> {
         // Someone else's agent is listed when the search finds it, while
         // it is the one shown, and whenever it sent you a message you have
         // not opened.
@@ -248,7 +254,8 @@ impl App {
         // So is the cloud Skip lead, which Chat always lists first; the
         // sessions list shows it only as it shows any other agent.
         let others = |agent: &ChatAgent| {
-            agent.is_skip_lead()
+            include_unlisted
+                || agent.is_skip_lead()
                 || (!query.trim().is_empty() && agent.matches(&query))
                 || shown.as_deref() == Some(agent.key().as_str())
                 || self.chat_unread(&agent.relay_names()) > 0

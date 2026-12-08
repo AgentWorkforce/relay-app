@@ -155,7 +155,7 @@ impl App {
             return false;
         };
         let key = self
-            .chat_agents()
+            .chat_agents_with_unlisted(true)
             .into_iter()
             .find(|agent: &ChatAgent| {
                 agent
