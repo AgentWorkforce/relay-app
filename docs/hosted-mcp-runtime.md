@@ -135,6 +135,47 @@ How the proof reaches Cloud depends on Cloud:
   timeout or the status Cloud answered, never the body or the proof. Claude
   Code's auto mode refuses any call whose input a hook changed, so with the
   handoff every hosted tool works in auto mode.
+- **Async handoff** (Cloud also advertises
+  `capabilities.claude_attestation_async_handoff: 1`): this app login first
+  declares it with `POST …/attestations {"async_handoff": true}`. Cloud keeps
+  the declaration for its token family for 2 hours, and the core renews it
+  every 30 minutes from the account's maintenance pass. While the last
+  declaration is under 90 minutes old, the core answers the hook at once with
+  `{"handoff": true, "pending": true, "attestation": null, "native_join"}`.
+  The hook prints nothing, as with the handoff. The core then, in the
+  background, syncs the chat's identity if Cloud lacks it, signs, and POSTs the
+  proof, retrying an unreachable or failing Cloud for up to 9 seconds. When the
+  call reaches Cloud before its proof, Cloud waits up to 10 seconds for it,
+  but only for tools that act as the chat and only for a login that declared.
+  When the core refuses a call from a verified chat before answering the
+  hook (the chat is not registered, its identity is stale, no key), it POSTs
+  `{"unattested": "<tool_use_id>"}`, so Cloud stops waiting for a proof that
+  will not come. A call already answered `pending` never gets a marker: if
+  its proof then cannot be made (for example, Cloud has not accepted the
+  chat's identity) or Cloud refuses it, nothing is sent, Cloud's wait times
+  out, and the call never runs without the chat's identity. This fail-closed
+  behaviour is the owner's decision (2026-11-28). Markers are sent while a declaration
+  might still be in force at Cloud (up to 2 h 15 min after it). The core keeps
+  declarations only in memory, so it counts one from the moment it is sent,
+  even when Cloud's answer is lost; and until this run has sent its first, it
+  marks refused calls whenever Cloud offers the async handoff, since an earlier
+  run may have declared for the same login. A slow Cloud
+  therefore delays a call rather than denying it in the hook's 5 seconds.
+  Without a recent declaration the core keeps the synchronous handoff.
+  `join_relay` always keeps it: a join goes out only after Cloud took its
+  proof, and the hook denies a join that has none. A background proof or
+  marker is dropped, not sent, once the account or its sync generation
+  changes (sign-out, another account or workspace). The core answers
+  `pending` only when its key is the one the chat's identity registered; a
+  mismatch denies the call. A refused marker is not sent again. A
+  declaration's age is the larger of its monotonic and wall-clock age, so it
+  does not stay fresh across a system suspend. Each background handoff writes
+  one line to the core's diagnostics log, `Claude proof background handoff for
+  <tool> <outcome> after <ms> ms`, where the outcome is `handed off`, `could
+  not sign`, `dropped`, `timed out`, or `refused:`/`failed:` with the status
+  Cloud answered. A marker that is not delivered logs `Claude proof marker
+  <outcome>`, and a declaration Cloud did not take logs `Claude async handoff
+  declaration failed: <status>`. No line carries the proof or the tool call id.
 - **In the arguments** (an older Cloud without the handoff): the hook returns
   `hookSpecificOutput.updatedInput`, the call's own arguments with
   `_agent_relay_attestation` set to the proof, replacing any value the model

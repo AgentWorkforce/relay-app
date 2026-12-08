@@ -185,6 +185,12 @@ enum Outcome {
     Unsigned,
 }
 
+/// The async handoff: the core hands the proof to Cloud in the background,
+/// and Cloud waits for it, so the call goes out unchanged now.
+fn pending_handoff(status: u16, response: &Value) -> bool {
+    status == 200 && response["data"]["handoff"] == true && response["data"]["pending"] == true
+}
+
 fn signed_output(
     input: &Value,
     socket: Option<&Path>,
@@ -216,6 +222,11 @@ fn signed_output(
         }
         200 | 400 | 403 | 409 => {}
         _ => return None,
+    }
+    if pending_handoff(status, &response) {
+        // A join is never pending: it waits for its proof, and is denied
+        // without one.
+        return (!is_join(input)).then_some(Outcome::HandedOff);
     }
     let Some(proof) = response["data"]["attestation"]
         .as_str()
