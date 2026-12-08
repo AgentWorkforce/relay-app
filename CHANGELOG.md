@@ -22,6 +22,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **A first MCP join can put a verified Copilot or Codex chat on the relay.** On macOS, a verified GitHub Copilot chat in VS Code or a Codex chat can say “go on the relay” without a separate local registration command. The chat's own hook registers it and syncs its Desktop identity before its MCP `join_relay` call. On Linux and Windows, Codex has the same first-join flow; Copilot's native chat verification remains unavailable there.
 
+- **macOS: Needs your input.** A *Needs your input* row under Sessions counts the questions and approval requests your own agents are waiting on, and opens them as one list, the most pressing first and then the oldest, with *All*, *Questions* and *Approvals* to choose a kind. Click an item to open it in place: type an answer to a question and send it, or Approve or Deny an approval request, and *Open session* opens the agent's chat. An item answered or decided somewhere else leaves the list; one that expired says *Request expired*. Clicking an item's notification opens it here. Signing out or switching account or workspace empties the list. What an item says and what you answer are shown only in your window and are never written to the app's logs.
+
+- **Linux and Windows: Needs your input.** The sidebar has the same *Needs your input* row and list as macOS, with the same kinds, answers, Approve and Deny, *Open session* and *Request expired*. Clicking an item's notification opens it in the window. Signing out or switching account or workspace empties the list, and nothing an item says or you answer is logged.
+
 ## v2026.12.6
 
 - **Skip on Home and Your work are back to beta only.** On macOS, Linux and Windows, Home no longer shows your direct messages with Skip, the call button (macOS) or the *Your work* section in this release; they stay in beta. The rest of what v2026.12.5 added is unchanged.
@@ -35,10 +39,6 @@ whose `## Unreleased` section has no bullet stops before building.
 - **Agents can spawn the Antigravity CLI.** On macOS, Linux and Windows, a computer that accepts spawns and has Antigravity's command-line tool (`agy`) installed now offers it to your workspace's agents. Settings › Messages › Spawned agents has an *Antigravity CLI: full access* switch while spawns are accepted, on by default; off, it runs in Antigravity's accept-edits mode.
 
 - **Antigravity chats take part in Relay Connect rooms.** On macOS, Linux and Windows, an Antigravity chat that joins a Relay Connect room now receives the room's messages at its next turn or while it waits after one, instead of having each refused, and joins through Agent Relay's own connection while the app is running. Joining a room as a guest also works while the app is running, and opening the app no longer closes an active room.
-
-- **macOS: Needs your input.** A *Needs your input* row under Sessions counts the questions and approval requests your own agents are waiting on, and opens them as one list, the most pressing first and then the oldest, with *All*, *Questions* and *Approvals* to choose a kind. Click an item to open it in place: type an answer to a question and send it, or Approve or Deny an approval request, and *Open session* opens the agent's chat. An item answered or decided somewhere else leaves the list; one that expired says *Request expired*. Clicking an item's notification opens it here. Signing out or switching account or workspace empties the list. What an item says and what you answer are shown only in your window and are never written to the app's logs.
-
-- **Linux and Windows: Needs your input.** The sidebar has the same *Needs your input* row and list as macOS, with the same kinds, answers, Approve and Deny, *Open session* and *Request expired*. Clicking an item's notification opens it in the window. Signing out or switching account or workspace empties the list, and nothing an item says or you answer is logged.
 
 - **Skip opens the chat you ask about from Home.** On macOS, when Skip offers to open one of your sessions while you are on Home or another page without the Sessions list, it now opens it, as it does on Linux and Windows, instead of doing nothing until you had visited Sessions.
 
