@@ -20,7 +20,15 @@ fn antigravity_repairs_empty_config_without_exposing_its_grant() {
     let file = ProviderFile::new(Provider::Antigravity, path.clone());
     let mut config = hosted();
     config.antigravity_stdio = Some(CopilotStdio {
-        command: PathBuf::from("/home/a/.local/bin/agent-relay-probe"),
+        command: root
+            .path()
+            .join(".local")
+            .join("bin")
+            .join(if cfg!(windows) {
+                "agent-relay-probe.exe"
+            } else {
+                "agent-relay-probe"
+            }),
         args: vec![
             "antigravity-mcp".into(),
             "--site".into(),

@@ -173,12 +173,15 @@ pub(crate) async fn route(
         installer.cursor_development(),
         installer.cursor_session_socket().as_deref(),
     );
+    let Some(helper) = hosted.antigravity_stdio.as_ref() else {
+        return Ok(refusal(&id, "helper_unverified"));
+    };
     let table = SystemProcesses::default();
     let peer = table.process(pid);
-    if !table.executable(pid).is_some_and(|actual| {
-        same_file::is_same_file(actual, &hosted.antigravity_stdio.as_ref().unwrap().command)
-            .unwrap_or(false)
-    }) || table.arguments(pid).get(1..) != Some(expected.as_slice())
+    if !table
+        .executable(pid)
+        .is_some_and(|actual| same_file::is_same_file(actual, &helper.command).unwrap_or(false))
+        || table.arguments(pid).get(1..) != Some(expected.as_slice())
         || peer.is_none()
     {
         return Ok(refusal(&id, "helper_unverified"));
