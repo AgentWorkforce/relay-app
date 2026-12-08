@@ -86,6 +86,61 @@ impl Installer {
         Ok(())
     }
 
+    fn rejects_provider(&self, id: &String, saved: &Option<Vec<String>>) -> bool {
+        let previously = |id: &String| saved.as_ref().is_some_and(|previous| previous.contains(id));
+        !Self::supported_provider(id) && external::host_providers(id).is_empty()
+            // A reopened chooser may retain an existing external sidebar
+            // choice, but cannot request a new unsupported installation.
+            && !(external::setup(id, &self.home).is_some() && previously(id))
+            // Antigravity has no MCP to install. A detected local copy
+            // can be chosen; the hooks are installed before saving.
+            && !(id == antigravity::ID
+                && (previously(id)
+                    || self.antigravity_delivery_on()
+                    || self.antigravity_detected()))
+    }
+
+    /// Turns Antigravity's hooks on or off to match the new choice. Returns
+    /// whether they were changed and whether they were on before.
+    fn apply_antigravity(&self, ids: &[String]) -> Result<(bool, bool), RpcError> {
+        let antigravity_was_on = self.antigravity_delivery_on();
+        let wants_antigravity = ids.iter().any(|id| id == antigravity::ID);
+        let enable_antigravity =
+            wants_antigravity && !antigravity_was_on && self.antigravity_detected();
+        let disable_antigravity = !wants_antigravity && antigravity_was_on;
+        if enable_antigravity && !self.choose_antigravity(true) {
+            return Err(RpcError::invalid_params(
+                "Antigravity messaging hooks could not be enabled. Check Settings › Providers.",
+            ));
+        }
+        if disable_antigravity && !self.choose_antigravity(false) {
+            return Err(RpcError::invalid_params(
+                "Antigravity messaging hooks could not be removed. Check Settings › Providers.",
+            ));
+        }
+        Ok((
+            enable_antigravity || disable_antigravity,
+            antigravity_was_on,
+        ))
+    }
+
+    fn remove_deselected(&self, previous: &[String], ids: &[String], binding: Option<&Binding>) {
+        for id in previous
+            .iter()
+            .filter(|id| Self::supported_provider(id) && !ids.contains(id))
+        {
+            let result = self.remove(id, binding);
+            let mut failures = self
+                .failures
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            failures.remove(id);
+            if let Err(error) = result {
+                failures.insert(id.clone(), error);
+            }
+        }
+    }
+
     /// Selection persists immediately. The lifecycle-owned refresh reconciles
     /// selected tools; onboarding never waits for a native CLI subprocess.
     pub fn select(
@@ -100,19 +155,7 @@ impl Installer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let saved = self.replaced_selection()?;
-        let previously = |id: &String| saved.as_ref().is_some_and(|previous| previous.contains(id));
-        if ids.iter().any(|id| {
-            !Self::supported_provider(id) && external::host_providers(id).is_empty()
-                // A reopened chooser may retain an existing external sidebar
-                // choice, but cannot request a new unsupported installation.
-                && !(external::setup(id, &self.home).is_some() && previously(id))
-                // Antigravity has no MCP to install. A detected local copy
-                // can be chosen; the hooks are installed before saving.
-                && !(id == antigravity::ID
-                    && (previously(id)
-                        || self.antigravity_delivery_on()
-                        || self.antigravity_detected()))
-        }) {
+        if ids.iter().any(|id| self.rejects_provider(id, &saved)) {
             return Err(RpcError::invalid_params(
                 "Agent Relay has not added automatic MCP setup for this provider yet.",
             ));
@@ -130,42 +173,14 @@ impl Installer {
                 .filter(|id| Self::supported_provider(id))
                 .collect()
         });
-        let antigravity_was_on = self.antigravity_delivery_on();
-        let wants_antigravity = ids.iter().any(|id| id == antigravity::ID);
-        let enable_antigravity = wants_antigravity
-            && !antigravity_was_on
-            && self.antigravity_detected();
-        let disable_antigravity = !wants_antigravity && antigravity_was_on;
-        if enable_antigravity && !self.choose_antigravity(true) {
-            return Err(RpcError::invalid_params(
-                "Antigravity messaging hooks could not be enabled. Check Settings › Providers.",
-            ));
-        }
-        if disable_antigravity && !self.choose_antigravity(false) {
-            return Err(RpcError::invalid_params(
-                "Antigravity messaging hooks could not be removed. Check Settings › Providers.",
-            ));
-        }
+        let (antigravity_changed, antigravity_was_on) = self.apply_antigravity(&ids)?;
         if let Err(error) = self.save_selection(&ids) {
-            if enable_antigravity || disable_antigravity {
+            if antigravity_changed {
                 self.choose_antigravity(antigravity_was_on);
             }
             return Err(error);
         }
-        for id in previous
-            .iter()
-            .filter(|id| Self::supported_provider(id) && !ids.contains(id))
-        {
-            let result = self.remove(id, binding);
-            let mut failures = self
-                .failures
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            failures.remove(id);
-            if let Err(error) = result {
-                failures.insert(id.clone(), error);
-            }
-        }
+        self.remove_deselected(&previous, &ids, binding);
         if ids.iter().any(|id| id == "cursor") && !cursor_was_selected {
             self.request_cursor_hooks();
         }
