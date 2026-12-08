@@ -946,3 +946,117 @@ fn a_key_file_the_person_named_is_left_for_the_core() {
 }
 
 mod web_session;
+
+/// The CLI against a real provider installer: the tool calls go to it, the
+/// rest to the fake core.
+struct WithInstaller {
+    app: crate::mcp_settings::Installer,
+    fake: Fake,
+}
+impl Backend for WithInstaller {
+    fn call(&mut self, method: &'static str, params: Value) -> Result<Value, ()> {
+        match method {
+            "tools.status" | "tools.check" => Ok(json!(self.app.report(None, None))),
+            "tools.select" => {
+                let ids = serde_json::from_value(params["tool_ids"].clone()).unwrap();
+                let report = self.app.select(ids, None, None).map_err(|_| ())?;
+                Ok(json!(report))
+            }
+            _ => self.fake.call(method, params),
+        }
+    }
+    fn pause(&mut self, duration: Duration) {
+        self.fake.pause(duration);
+    }
+    fn elapsed(&self) -> Duration {
+        self.fake.elapsed()
+    }
+    fn start_service(&mut self) -> bool {
+        false
+    }
+}
+/// Antigravity's hooks that are on stay on when `--providers` names it, and
+/// come out only when the named list leaves it out, as in the chooser.
+#[test]
+fn providers_naming_antigravity_keep_its_hooks_on() {
+    use crate::mcp_settings::Installer;
+    use agent_relay_node::relay::{
+        claude::ClaudeConfig, codex::CodexConfig, opencode::OpenCodeConfig,
+    };
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    std::fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+    std::fs::create_dir_all(home.join(".codex")).unwrap();
+    let app = Installer::new(
+        home.into(),
+        CodexConfig::from_env(&|_| None, home),
+        ClaudeConfig::resolve(&|_| None, home, &[]),
+        OpenCodeConfig::from_env(&|_| None, home),
+    );
+    let hooks = home.join(".gemini/config/hooks.json");
+    let off = std::fs::read_to_string(&hooks).unwrap_or_default();
+    if app.select(vec!["antigravity".into()], None, None).is_err() {
+        return; // No Antigravity hooks in this build.
+    }
+    let on = std::fs::read_to_string(&hooks).unwrap();
+    assert_ne!(on, off);
+    let mut core = WithInstaller {
+        app,
+        fake: Fake::default(),
+    };
+    let mut ui = Console::default();
+    setup(
+        &mut core,
+        &mut ui,
+        &options(&["--providers", "codex,antigravity"]),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(&hooks).unwrap(),
+        on,
+        "{:?}",
+        ui.events
+    );
+    let mut ui = Console::default();
+    setup(&mut core, &mut ui, &options(&["--providers", "codex"])).unwrap();
+    assert_ne!(std::fs::read_to_string(&hooks).unwrap_or_default(), on);
+}
+/// `--providers` takes Antigravity by the chooser's rule, not its MCP row's
+/// `supported`: added (selected, as hooks that are on make it) or installed
+/// (detected), it stays in the choice, so its hooks stay on; neither, it is
+/// left out of the choice as before.
+#[test]
+fn providers_take_antigravity_by_the_choosers_rule() {
+    for (detected, selected, named) in [
+        (false, true, true),
+        (true, false, true),
+        (false, false, false),
+    ] {
+        let mut core = Fake::default();
+        core.tools["tools"][0]["selected"] = json!(false);
+        core.tools["tools"].as_array_mut().unwrap().push(json!({"id":"antigravity","detected":detected,"supported":false,"selected":selected,"state":"configured"}));
+        let mut ui = Console::default();
+        setup(
+            &mut core,
+            &mut ui,
+            &options(&["--providers", "codex,antigravity"]),
+        )
+        .unwrap();
+        let chosen: Vec<_> = core
+            .calls
+            .iter()
+            .filter(|(method, _)| *method == "tools.select")
+            .map(|(_, params)| params["tool_ids"].clone())
+            .collect();
+        let expected = if named {
+            json!(["antigravity", "codex"])
+        } else {
+            json!(["codex"])
+        };
+        assert_eq!(
+            chosen,
+            vec![expected],
+            "detected {detected}, selected {selected}"
+        );
+    }
+}
