@@ -12,8 +12,8 @@
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn, type ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -158,4 +158,64 @@ test("a slot whose holder exited is reclaimed, and its reservation no longer cou
     assert.match(b.out(), /local CI admitted: build slot 1 of 2, 50 GiB free/);
     assert.equal(h.calls(), "", "only 35 GiB was needed: the dead holder holds nothing");
   } finally { await h.stop(); }
+});
+
+test("the slot wait: a third admission waits (WAIT=5, POLL=1) and takes the slot a finished build frees", async () => {
+  const h = host(500);
+  try {
+    const [a, b] = [h.admit(), h.admit()];
+    assert.deepEqual(await Promise.all([h.settle(a), h.settle(b)]), [true, true]);
+    const c = h.admit({ REVIEW_BUILD_SLOT_WAIT_SECONDS: "5", REVIEW_BUILD_SLOT_POLL_SECONDS: "1" });
+    for (let i = 0; i < 200 && !/waits for a build slot/.test(c.out()); i++) await new Promise((r) => setTimeout(r, 25));
+    assert.match(c.out(), /local CI waits for a build slot: two local builds are running \(up to 5s\)/);
+    assert.ok(!existsSync(c.ready), "not admitted while both slots are held");
+    const freed = /build slot (\d) of 2/.exec(a.out())?.[1];
+    a.p.kill("SIGKILL");
+    await a.exited;
+    assert.equal(await h.settle(c), true, c.out());
+    assert.match(c.out(), new RegExp(`local CI admitted: build slot ${freed} of 2`));
+  } finally { await h.stop(); }
+});
+
+test("the admission lock is not held across a cleanup: a second round is decided while the first one's cleanup runs, and the cleanup is bounded", async () => {
+  const h = host(20);
+  const release = join(h.root, "release");
+  const slow = join(h.root, "slow-cleanup.sh");
+  writeFileSync(slow, `#!/bin/bash\necho "$*" >> "${h.root}/cleanup.calls"\nwhile [ ! -e "${release}" ]; do sleep 0.1; done\n`);
+  chmodSync(slow, 0o755);
+  try {
+    const a = h.admit({ REVIEW_DISK_CLEANUP: slow });
+    for (let i = 0; i < 200 && h.calls() === ""; i++) await new Promise((r) => setTimeout(r, 25));
+    assert.notEqual(h.calls(), "", "the first round's cleanup is running");
+    // Needs no space: decided at once, not after the first round's cleanup.
+    const t0 = Date.now();
+    const b = h.admit({ REVIEW_MIN_FREE_GIB: "0" });
+    assert.equal(await h.settle(b), true, b.out());
+    assert.ok(Date.now() - t0 < 5000, "the second admission did not wait on the first one's cleanup");
+    assert.ok(!existsSync(a.ready), "the first is still in its cleanup");
+    writeFileSync(release, "");
+    assert.equal(await h.settle(a), false, a.out());
+    assert.match(a.out(), /^deferred: 20 GiB free, need 70 \(35 for this build and each of 1 running\)$/m);
+    // A cleanup that never ends is cut off: the round defers instead of hanging.
+    rmSync(release);
+    const c = h.admit({ REVIEW_DISK_CLEANUP: slow, REVIEW_DISK_CLEANUP_TIMEOUT: "1" });
+    assert.equal(await h.settle(c), false, c.out());
+    assert.match(c.out(), /note: disk-cleanup.sh exited 124 \(timed out after 1s\)/);
+    assert.match(c.out(), /^deferred: 20 GiB free, need 70 /m);
+  } finally {
+    writeFileSync(release, "");
+    await h.stop();
+  }
+});
+
+test("free space is measured on the volume holding ~/reviews, the one disk-cleanup.sh measures", () => {
+  const root = realpathSync(mkdtempSync(join(tmpBase, "review-admission-")));
+  mkdirSync(join(root, "reviews"));
+  const env: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("REVIEW_")) env[k] = v;
+  const r = spawnSync("bash", ["-c", `. "$1"; cd /; echo "$(build_free_bytes) $(df -P -B1 "$HOME/reviews" | awk 'NR == 2 { print $4 }')"`, "bash", script], { env: { ...env, HOME: root }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const [ours, df] = r.stdout.trim().split(" ").map(Number);
+  assert.ok(Math.abs(ours - df) < 64 * 1048576, `${ours} vs ${df}`);
+  assert.match(readFileSync(fileURLToPath(new URL("../disk-cleanup.sh", import.meta.url)), "utf8"), /^volume=\$HOME\/reviews$/m);
 });

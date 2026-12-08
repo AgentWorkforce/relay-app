@@ -59,7 +59,7 @@
 #     the cwd scan is repeated against the trash path: a process found there
 #     entered before the rename, the checkout is moved back and logged
 #     `now in use`. Nothing can enter by the old path after the rename.
-#  3. If the root volume is still above DISK_CLEANUP_CAP percent (70), the
+#  3. If ~/reviews' volume is still above DISK_CLEANUP_CAP percent (70), the
 #     cargo targets (target/ dirs up to three levels deep, outside .git,
 #     node_modules, .relayflow and .relayflowd, holding a CACHEDIR.TAG that
 #     begins with cargo's `Signature: 8a477f597d28d172789f06886806bc55`) of
@@ -185,11 +185,15 @@ declare -A pruned_bytes=() kept_why=()
 
 human() { numfmt --to=iec-i --suffix=B "$1" 2>/dev/null || echo "${1}B"; }
 size_of() { local s; s=$(du -sxB1 -- "$1" 2>/dev/null | cut -f1) || true; echo "${s:-0}"; }
-# The root volume's used and total bytes (or the test-only simulated
-# volume's); a dry run subtracts what it would free instead of measuring again.
+# The used and total bytes of the volume holding ~/reviews (the root volume
+# on the host; review.sh's admission measures the same one), or the
+# test-only simulated volume's; a dry run subtracts what it would free
+# instead of measuring again.
+volume=$HOME/reviews
+[ -d "$volume" ] || volume=$HOME
 usage() {
   if [ -n "$fake_fs" ]; then used=$(size_of "$fake_dir") total=$fake_cap; return; fi
-  read -r used total < <(df -P -B1 / | awk 'NR == 2 { print $3, $3 + $4 }')
+  read -r used total < <(df -P -B1 -- "$volume" | awk 'NR == 2 { print $3, $3 + $4 }')
 }
 usage
 pct() { echo $(( (used * 100 + total - 1) / total )); }
