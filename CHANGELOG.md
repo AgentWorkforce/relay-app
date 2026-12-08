@@ -20,8 +20,6 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Antigravity chats take part in Relay Connect rooms.** On macOS, Linux and Windows, an Antigravity chat that joins a Relay Connect room now receives the room's messages at its next turn or while it waits after one, instead of having each refused, and joins through Agent Relay's own connection while the app is running. Joining a room as a guest also works while the app is running, and opening the app no longer closes an active room.
 
-- **Windows: Claude Code chats are recognized reliably.** On Windows, Agent Relay now identifies a Claude Code chat while it is scanning for sessions, and behind a Git Bash command whose shell has just exited (relay #2374).
-
 - **Skip opens the chat you ask about from Home.** On macOS, when Skip offers to open one of your sessions while you are on Home or another page without the Sessions list, it now opens it, as it does on Linux and Windows, instead of doing nothing until you had visited Sessions.
 
 - **Agents can avoid spawning Claude where your plan is used up.** On macOS, Linux and Windows, a computer that accepts spawns now shares its current Claude usage with your workspace's spawn capabilities: each limit window's percentage and reset time, whether one is used up, and the plan. Account identifiers and your sign-in are never shared. Old readings are left out, and turning sharing off removes usage at the next update. **Settings › Spawned agents › Share subscription usage** is on by default; turn it off to stop collection. Codex usage is not shared, since its limits cannot be tied to the signed-in account.

@@ -29,7 +29,13 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main 5a49443 (relay main): #2369 (an idle Antigravity desktop chat stays
+# main e9169c3: #2382 (Codex chats can send messages with an apostrophe; a
+# refused session socket is reported as refused), #2375 (spawn agy, the
+# Antigravity CLI), #2376/#2377 (Antigravity chats in Relay Connect rooms;
+# unreadable hook records stop discovery), #2371 (Relay Connect guest core
+# isolated from Desktop), #2374 (Windows Claude Code identity),
+# #2366/#2370/#2378 (owner input to existing managed Claude conversations),
+# over 5a49443: #2369 (an idle Antigravity desktop chat stays
 # wakeable for relayed messages) and #2364 (Antigravity CLI, agy, chats join
 # the relay), over 0a38478: #2357 (keep authenticated owner input on native
 # routes) and #2355 (person messaging calls can be pinned to one account), over
