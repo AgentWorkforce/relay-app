@@ -102,6 +102,20 @@ test("disk cleanup: an hourly timer runs the hashed disk-cleanup.sh as the agent
   assert.match(timer, /^Persistent=true$/m);
   assert.match(timer, /^WantedBy=timers\.target$/m);
   assert.match(setup, /^systemctl enable --now agent-host-disk-cleanup\.timer$/m);
+  // The pressure path: targets only, every five minutes, same script and user.
+  const pressure = unit("agent-host-relay-app-target-pressure.service");
+  assert.match(pressure, /^Type=oneshot$/m);
+  assert.match(pressure, /^User=agent$/m);
+  assert.match(pressure, /^Environment=HOME=\/home\/agent$/m);
+  assert.match(pressure, /^ExecStart=\/opt\/agent-host\/disk-cleanup\.sh --targets-only$/m);
+  assert.doesNotMatch(pressure, /--dry-run/);
+  assert.match(unit("agent-host-relay-app-target-pressure.timer"), /^OnCalendar=\*:00\/5$/m);
+  assert.match(setup, /^systemctl enable --now agent-host-relay-app-target-pressure\.timer$/m);
+  // agent-host-disk-pressure.* is the shared kit's: never written, enabled or disabled here.
+  for (const line of setup.split("\n")) {
+    if (/^\s*#/.test(line)) continue;
+    assert.doesNotMatch(line, /agent-host-disk-pressure/, line);
+  }
   // The policy's fixed points; its behaviour is test/disk-cleanup.test.ts.
   const script = String(source("disk-cleanup.sh"));
   assert.match(script, /^set -euo pipefail$/m);
