@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **`agent-relay-probe setup --providers` keeps Antigravity when you name it.** On macOS, Linux and Windows, a `--providers` list that names Antigravity now keeps it, and its messaging hooks stay on, where it is installed or already added, as in the provider chooser; before, the list could drop it and take its hooks out. A list that leaves it out still removes it. When a provider choice cannot be saved and Antigravity's hooks cannot be put back as they were, the error now says so.
+
 ## v2026.12.10
 
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.
