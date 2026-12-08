@@ -174,6 +174,22 @@ final class ToolsModelTests: XCTestCase {
         XCTAssertEqual(core.callCount("tools.manage"), 0)
     }
 
+    func testDetectedAntigravityHasAChoiceThatContinueSaves() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let antigravity = tool("antigravity", supported: false)
+        core.on("tools.status") { _ in FakeCore.toolsReport(onboardingComplete: false, tools: [antigravity]) }
+        core.on("tools.select") { _ in FakeCore.toolsReport(tools: [self.tool("antigravity", supported: false, selected: true)]) }
+        let tools = model(core)
+        await tools.refresh()
+        let row = try XCTUnwrap(tools.report?.tools.first)
+        XCTAssertEqual(ToolsModel.onboardingAction(for: row), .checkbox)
+        XCTAssertTrue(tools.canChoose(row))
+        tools.setSelected("antigravity", true)
+        await tools.completeOnboarding(skip: false)
+        XCTAssertEqual(core.lastParams("tools.select")?["tool_ids"] as? [String], ["antigravity"])
+    }
+
     func testOnboardingRequiresAnInstalledWitnessDespiteOldDetectionAndChoices() async {
         let core = FakeCore()
         defer { core.stop() }

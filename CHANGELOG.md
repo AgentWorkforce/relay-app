@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Antigravity has a checkbox in Choose your providers.** On macOS, Linux and Windows, a detected Antigravity installation can now be selected during onboarding. Continuing installs its messaging hooks; clearing the choice removes them.
+
 ## v2026.12.5
 
 - **Codex chats can send messages with an apostrophe in them.** On macOS, Linux and Windows, a Codex chat on Agent Relay can now send a message such as *it's ready*. Before, such a message was refused inside Codex's sandbox and the chat reported Agent Relay as unavailable. When Codex's sandbox does refuse Agent Relay, the chat is now told so, instead of being told Agent Relay is not running.

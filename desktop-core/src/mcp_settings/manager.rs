@@ -106,10 +106,12 @@ impl Installer {
                 // A reopened chooser may retain an existing external sidebar
                 // choice, but cannot request a new unsupported installation.
                 && !(external::setup(id, &self.home).is_some() && previously(id))
-                // Antigravity has no MCP to install: a chooser keeps it once
-                // it was added or its hooks are on (both apps retain it).
+                // Antigravity has no MCP to install. A detected local copy
+                // can be chosen; the hooks are installed before saving.
                 && !(id == antigravity::ID
-                    && (previously(id) || self.antigravity_delivery_on()))
+                    && (previously(id)
+                        || self.antigravity_delivery_on()
+                        || self.antigravity_detected()))
         }) {
             return Err(RpcError::invalid_params(
                 "Agent Relay has not added automatic MCP setup for this provider yet.",
@@ -128,7 +130,28 @@ impl Installer {
                 .filter(|id| Self::supported_provider(id))
                 .collect()
         });
-        self.save_selection(&ids)?;
+        let antigravity_was_on = self.antigravity_delivery_on();
+        let wants_antigravity = ids.iter().any(|id| id == antigravity::ID);
+        let enable_antigravity = wants_antigravity
+            && !antigravity_was_on
+            && self.antigravity_detected();
+        let disable_antigravity = !wants_antigravity && antigravity_was_on;
+        if enable_antigravity && !self.choose_antigravity(true) {
+            return Err(RpcError::invalid_params(
+                "Antigravity messaging hooks could not be enabled. Check Settings › Providers.",
+            ));
+        }
+        if disable_antigravity && !self.choose_antigravity(false) {
+            return Err(RpcError::invalid_params(
+                "Antigravity messaging hooks could not be removed. Check Settings › Providers.",
+            ));
+        }
+        if let Err(error) = self.save_selection(&ids) {
+            if enable_antigravity || disable_antigravity {
+                self.choose_antigravity(antigravity_was_on);
+            }
+            return Err(error);
+        }
         for id in previous
             .iter()
             .filter(|id| Self::supported_provider(id) && !ids.contains(id))
