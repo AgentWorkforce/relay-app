@@ -45,17 +45,19 @@ struct HomePage: View {
 
     var body: some View {
         let panel = model.skipPanel
+        let home = BetaHome.thisBuild
         ScrollView {
             VStack(alignment: .leading, spacing: zoom.scale(28)) {
                 // Beta features (`docs/beta-features.md`): a stable build asks
                 // Skip about Home and has no Your work.
-                if BetaFeatures.enabled {
-                    HomeConversation(panel: panel, relay: model.relay)
-                } else {
+                switch home.conversation {
+                case .skipDirectMessages:
+                    HomeConversation(panel: panel, relay: model.relay, showsCallButton: home.showsCallButton)
+                case .pageSummary:
                     HomePageConversation(panel: panel)
                 }
                 HomeCurrentWork()
-                if BetaFeatures.enabled {
+                if home.showsYourWork {
                     HomePersonalWork()
                 }
             }
@@ -69,7 +71,7 @@ struct HomePage: View {
             // Read now and every few minutes while Home is shown.
             while !Task.isCancelled {
                 await model.refreshProjects()
-                if BetaFeatures.enabled { await model.refreshPersonalWork() }
+                if BetaHome.thisBuild.showsYourWork { await model.refreshPersonalWork() }
                 try? await Task.sleep(for: .seconds(180))
             }
         }
@@ -83,6 +85,8 @@ struct HomePage: View {
 private struct HomeConversation: View {
     @Bindable var panel: SkipPanelModel
     var relay: RelayModel
+    /// `BetaHome.showsCallButton`.
+    let showsCallButton: Bool
     @Environment(\.uiZoom) private var zoom
     @FocusState private var composerFocused: Bool
 
@@ -217,7 +221,7 @@ private struct HomeConversation: View {
                     .help(HomeCopy.dictate)
                     .accessibilityLabel(HomeCopy.dictate)
                     .disabled(!panel.isEnabled)
-                    callButton
+                    if showsCallButton { callButton }
                     Button { send() } label: {
                         Image(systemName: "arrow.up").zoomFont(size: 13, weight: .semibold)
                             .zoomFrame(width: 30, height: 30)

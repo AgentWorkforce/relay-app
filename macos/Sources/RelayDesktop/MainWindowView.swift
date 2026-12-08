@@ -46,7 +46,7 @@ struct MainWindowView: View {
         .task(id: skipIdentity) {
             model.skipPanel.perform = { [weak model] action in model?.performSkipAction(action) ?? false }
             // A stable build asks Skip about Home (`docs/beta-features.md`).
-            model.skipPanel.summarizesPages = !BetaFeatures.enabled
+            model.skipPanel.summarizesPages = BetaHome.thisBuild.summarizesPages
             await model.skipPanel.run(identity: skipIdentity)
         }
         .onChange(of: skipPage, initial: true) { if let page = skipPage { model.skipPanel.show(page) } }
