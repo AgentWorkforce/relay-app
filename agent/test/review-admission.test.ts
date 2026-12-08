@@ -215,7 +215,7 @@ test("free space is measured on the volume holding ~/reviews, the one disk-clean
   for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("REVIEW_")) env[k] = v;
   const r = spawnSync("bash", ["-c", `. "$1"; cd /; echo "$(build_free_bytes) $(df -P -B1 "$HOME/reviews" | awk 'NR == 2 { print $4 }')"`, "bash", script], { env: { ...env, HOME: root }, encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
-  const [ours, df] = r.stdout.trim().split(" ").map(Number);
+  const [ours, df] = r.stdout.trim().split(" ").map(Number) as [number, number];
   assert.ok(Math.abs(ours - df) < 64 * 1048576, `${ours} vs ${df}`);
   assert.match(readFileSync(fileURLToPath(new URL("../disk-cleanup.sh", import.meta.url)), "utf8"), /^volume=\$HOME\/reviews$/m);
 });
