@@ -1185,7 +1185,7 @@ struct RelaySettingsSection: View {
                     SettingsDivider()
                     SettingsToggleRow(
                         title: SkipPanelCopy.settingTitle,
-                        detail: SkipPanelCopy.settingDetail,
+                        detail: BetaFeatures.enabled ? SkipPanelCopy.settingDetail : SkipPanelCopy.settingDetailStable,
                         systemImage: "sparkles",
                         notice: model.skipPanel.state?.enabledByEnvironment == true
                             ? (model.skipPanel.isEnabled ? SkipPanelCopy.environmentOn : SkipPanelCopy.environmentOff)

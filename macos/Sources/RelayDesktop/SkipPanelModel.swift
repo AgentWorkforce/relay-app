@@ -13,6 +13,9 @@ enum SkipPanelCopy {
     static let title = "Skip"
     static let settingTitle = "Skip panel (preview)"
     static let settingDetail = "Home shows your direct messages with Skip on Agent Relay: the same conversation as in Skip and on your other devices. What you send there goes to Skip as you. On a call with Skip (macOS), what Home shows, your current work, machines and live agents, goes to Agent Relay Cloud with each question you ask out loud."
+    /// The setting's detail on a stable build, where Skip asks about Home
+    /// (`docs/beta-features.md`).
+    static let settingDetailStable = "Skip summarizes the page you're on and answers questions about it. What the page shows, including a session's latest transcript lines and tool calls, goes to Agent Relay Cloud, even for sessions you don't upload."
     static let settingKey = "skip_panel"
     static let environmentOn = "Turned on by AGENT_RELAY_SKIP_CHAT."
     static let environmentOff = "Turned off by AGENT_RELAY_SKIP_CHAT."
@@ -153,7 +156,8 @@ final class SkipPanelModel {
     private(set) var directError: String?
     /// Whether a page shown is summarized on its own. Home's conversation
     /// is the direct messages with Skip, so Home is not: its page is kept
-    /// only for calls, which ask about it when the person speaks.
+    /// only for calls, which ask about it when the person speaks. A stable
+    /// build, which has neither, summarizes it (`MainWindowView`).
     @ObservationIgnored var summarizesPages = false
     private(set) var isSettingPending = false
     /// The core's sentence for the last failed setting change.

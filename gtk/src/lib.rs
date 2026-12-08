@@ -3,6 +3,7 @@
 //!
 //! | Module | Owns |
 //! |---|---|
+//! | `beta_features` | Whether this build shows beta features: beta and development builds do, stable builds never |
 //! | `build_profile` | What the build's site profile fixed in the app: product name, releases repository, artifact prefix |
 //! | `prefs` | The app's own preferences (`desktop.json`): appearance, automatic update checks |
 //! | `install` (re-exported from the core's `agent_relay_desktop_core::install`) | Where this install lives: its kind, tree, per-user root and bundled core |
@@ -15,6 +16,7 @@
 //! | `ui` | The GTK 4 window, with the `gtk` feature |
 
 pub use agent_relay_desktop_core::install;
+pub mod beta_features;
 pub mod bridge;
 pub mod build_profile;
 pub mod fake_core;

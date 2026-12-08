@@ -45,6 +45,8 @@ struct MainWindowView: View {
         // clears it before anything of theirs is read.
         .task(id: skipIdentity) {
             model.skipPanel.perform = { [weak model] action in model?.performSkipAction(action) ?? false }
+            // A stable build asks Skip about Home (`docs/beta-features.md`).
+            model.skipPanel.summarizesPages = !BetaFeatures.enabled
             await model.skipPanel.run(identity: skipIdentity)
         }
         .onChange(of: skipPage, initial: true) { if let page = skipPage { model.skipPanel.show(page) } }

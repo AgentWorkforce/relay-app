@@ -4,6 +4,9 @@
 //! The Mac's `HomePersonalWork` in `HomePage.swift` is the reference, word
 //! for word. Nothing is read for it until the work groups are attested as
 //! the person's, which the core does not do today.
+//!
+//! Your work is a beta feature (`docs/beta-features.md`): a stable build
+//! neither reads nor shows it.
 
 use super::app::App;
 use super::home::{reading, HomePage};
@@ -22,10 +25,11 @@ use gtk4 as gtk;
 impl App {
     // Your work.
 
-    /// Whether Home reads the work groups for Your work: only while Home
-    /// is shown and they are attested as the person's.
+    /// Whether Home reads the work groups for Your work: only in a beta
+    /// build, while Home is shown and they are attested as the person's.
     pub(in crate::ui) fn personal_work_reads(&self) -> bool {
-        self.page() == Page::Home
+        crate::beta_features::enabled()
+            && self.page() == Page::Home
             && self.with_state(|state| state.work_groups_scope == Some(WorkGroupsScope::Person))
     }
 
@@ -75,6 +79,10 @@ impl App {
 
     /// Draws Your work under the current work.
     pub(in crate::ui) fn render_personal_work(&self, home: &HomePage) {
+        home.personal_work.set_visible(crate::beta_features::enabled());
+        if !crate::beta_features::enabled() {
+            return;
+        }
         let view = self.personal_work();
         let missing = self.with_state(|state| state.work_groups.personal_missing.clone());
         let now = chrono::Utc::now();
