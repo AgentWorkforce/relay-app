@@ -148,7 +148,32 @@ async fn initialize_dispatch_removes_unavailable_stream_capabilities_and_keeps_o
     assert_eq!(reply["result"]["protocolVersion"], "2025-11-25");
     assert_eq!(reply["result"]["serverInfo"], json!({"name":"fixture","version":"1"}));
     assert_eq!(reply["result"]["capabilities"], json!({"tools":{"extra":"kept"},"resources":{},"prompts":{},"experimental":{"fixture":true}}));
+    assert_eq!(reply["result"]["instructions"], protocol::JOIN_GUIDANCE);
     assert!(f.dispatch.call(&ticket, Instant::now()).is_ok());
+}
+
+#[test]
+fn initialize_join_guidance_follows_the_servers_own_instructions() {
+    let mut reply = json!({"result":{"instructions":"Hosted server guidance."}});
+    protocol::normalize_reply("initialize", &mut reply);
+    let text = reply["result"]["instructions"].as_str().unwrap();
+    assert!(text.starts_with("Hosted server guidance.\n\n"));
+    assert!(text.ends_with(protocol::JOIN_GUIDANCE));
+    assert!(text.contains("call join_relay"));
+    assert!(text.contains("Do not use socket commands, skills"));
+
+    // Only initialize carries it, and an error reply stays as it was.
+    for (method, original) in [
+        ("tools/list", json!({"result":{"tools":[]}})),
+        (
+            "initialize",
+            json!({"error":{"code":-32000,"message":"Refused"}}),
+        ),
+    ] {
+        let mut reply = original.clone();
+        protocol::normalize_reply(method, &mut reply);
+        assert_eq!(reply, original);
+    }
 }
 
 #[tokio::test]

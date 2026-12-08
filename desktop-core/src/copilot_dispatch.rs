@@ -69,7 +69,9 @@ pub(crate) fn issue(
     Ok(json!({"modifiedArgs":args}))
 }
 
-const UNAVAILABLE: &str = "Agent Relay could not verify this Copilot call. Reconnect the managed MCP server. Do not repeat an ambiguous send.";
+/// Names the repair for the common case, a chat that is not on the relay yet:
+/// its join is refused too, because the chat has no registration to prove.
+const UNAVAILABLE: &str = "Agent Relay could not verify this Copilot call. If this chat is not on the relay yet, ask the person to put it on the relay in Agent Relay, then call join_relay again. Otherwise reconnect the managed MCP server. Do not repeat an ambiguous send.";
 
 fn unavailable() -> agent_relay_node::relay::outbound::OutboundError {
     agent_relay_node::relay::outbound::OutboundError::new(

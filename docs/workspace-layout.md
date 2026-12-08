@@ -2166,8 +2166,8 @@ Grok Bot connection status uses the signed-in person’s connector rows from the
 
 After sign-in, **Choose your providers** lets the person select the integrations to
 install. Detected supported providers, Antigravity, and installed Conductor/Paseo
-hosts are offered. Selecting Antigravity adds its messaging hooks when the choice
-is saved; clearing it removes the hooks. Selecting Conductor also selects
+hosts are offered. Selecting Antigravity adds its messaging hooks and its MCP
+entry when the choice is saved; clearing it removes both. Selecting Conductor also selects
 detected Codex and Claude Code providers;
 selecting Paseo also selects detected Codex, Claude Code, Grok and Muse providers.
 An installed host can be enabled again from its page after being deselected. The host keeps using those providers’ settings, with
@@ -2203,9 +2203,15 @@ do Capy, Grok Bot, Dot and Amp once Agent Relay Cloud reports their connection.
 GitHub Copilot is the exception to detection: it is added explicitly (from **Add
 provider** or onboarding) and never appears only because VS Code was found.
 Antigravity is added explicitly too (`desktop-core/src/mcp_settings/antigravity.rs`):
-it has no hosted MCP entry, and adding it turns on the core's Antigravity hooks
-(`antigravity_direct_delivery`, `~/.gemini/config/hooks.json`) while removing it
-turns them off. Hooks that are already on report it selected, so it stays in
+adding it turns on the core's Antigravity hooks (`antigravity_direct_delivery`,
+`~/.gemini/config/hooks.json`) and installs the hosted MCP entry in
+`~/.gemini/config/mcp_config.json` under `mcpServers`, where a remote server's
+address is `serverUrl`, with a revocable provider grant like other credential
+providers. Uninstalling it, or clearing it in the chooser, takes both out and
+leaves other servers. Its one row merges the two: hooks on with no entry say
+**Tools not added**, a file that is not a JSON object is left unchanged and
+named, and a ready row tells the person a chat goes on the relay with
+`join_relay`. Hooks that are already on report it selected, so it stays in
 the sidebar. Where it applies follows the core's `antigravity::proof::SUPPORTED`
 (macOS, Linux x64 and Windows); elsewhere, and before Antigravity has run here,
 the provider page says so instead of showing its Turn On/Off row. **Add

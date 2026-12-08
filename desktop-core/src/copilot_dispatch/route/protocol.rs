@@ -146,9 +146,27 @@ pub(crate) fn transport_capabilities(reply: &mut Value) {
     }
 }
 
+/// How a fresh local Copilot chat goes on the relay: one tool call, with this
+/// computer's Desktop supplying the identity. Without it a model looks for a
+/// skill, socket commands or another Agent Relay connector.
+pub(crate) const JOIN_GUIDANCE: &str = "This server is the local Agent Relay Desktop on this computer. To go on the relay, call join_relay; Agent Relay supplies this chat's identity, so no name or address is needed. Then use send_relay_message and the other relay tools here. Do not use socket commands, skills or any other Agent Relay connector or app, which send as someone else.";
+
+/// Appends [`JOIN_GUIDANCE`] to the server's own instructions.
+fn join_guidance(reply: &mut Value) {
+    let Some(result) = reply.get_mut("result").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let text = match result.get("instructions").and_then(Value::as_str) {
+        Some(own) if !own.trim().is_empty() => format!("{own}\n\n{JOIN_GUIDANCE}"),
+        _ => JOIN_GUIDANCE.to_owned(),
+    };
+    result.insert("instructions".into(), Value::String(text));
+}
+
 pub(super) fn normalize_reply(method: &str, reply: &mut Value) {
     if method == "initialize" {
         transport_capabilities(reply);
+        join_guidance(reply);
     }
     catalog(reply);
 }

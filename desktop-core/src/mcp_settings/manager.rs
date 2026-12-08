@@ -86,20 +86,6 @@ impl Installer {
         Ok(())
     }
 
-    fn rejects_provider(&self, id: &String, saved: &Option<Vec<String>>) -> bool {
-        let previously = |id: &String| saved.as_ref().is_some_and(|previous| previous.contains(id));
-        !Self::supported_provider(id) && external::host_providers(id).is_empty()
-            // A reopened chooser may retain an existing external sidebar
-            // choice, but cannot request a new unsupported installation.
-            && !(external::setup(id, &self.home).is_some() && previously(id))
-            // Antigravity has no MCP to install. A detected local copy
-            // can be chosen; the hooks are installed before saving.
-            && !(id == antigravity::ID
-                && (previously(id)
-                    || self.antigravity_delivery_on()
-                    || self.antigravity_detected()))
-    }
-
     /// Turns Antigravity's hooks on or off to match the new choice. Returns
     /// whether they were changed and whether they were on before.
     fn apply_antigravity(&self, ids: &[String]) -> Result<(bool, bool), RpcError> {
@@ -155,7 +141,7 @@ impl Installer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let saved = self.replaced_selection()?;
-        if ids.iter().any(|id| self.rejects_provider(id, &saved)) {
+        if ids.iter().any(|id| !self.choosable(id, saved.as_deref())) {
             return Err(RpcError::invalid_params(
                 "Agent Relay has not added automatic MCP setup for this provider yet.",
             ));
@@ -187,6 +173,21 @@ impl Installer {
         Ok(self.report(binding, health))
     }
 
+    /// Whether a chooser may save `id`. Antigravity is chosen only where it
+    /// is installed or already added: its MCP entry and hooks go in together,
+    /// and a choice already saved stays, also where the core has no
+    /// Antigravity hooks. A reopened chooser may retain an existing external
+    /// sidebar choice, but cannot request a new unsupported installation.
+    fn choosable(&self, id: &str, saved: Option<&[String]>) -> bool {
+        let previously = saved.is_some_and(|previous| previous.iter().any(|p| p == id));
+        if id == antigravity::ID {
+            return previously || self.antigravity_delivery_on() || self.antigravity_detected();
+        }
+        Self::supported_provider(id)
+            || !external::host_providers(id).is_empty()
+            || (external::setup(id, &self.home).is_some() && previously)
+    }
+
     fn managed_selection(&self, id: &str, action: &str) -> Result<Vec<String>, RpcError> {
         // Damaged choices are replaced by this one action's result.
         let mut selected = self.replaced_selection()?.unwrap_or_default();
@@ -204,12 +205,12 @@ impl Installer {
         Ok(selected)
     }
 
-    /// Adding Antigravity is turning its hooks on, before the choice is
-    /// saved: when they cannot go on, it is not added, and its row stays
-    /// with Add beside the reason.
+    /// Adding Antigravity, or installing or repairing its MCP entry, turns
+    /// its hooks on before the choice is saved: when they cannot go on, it
+    /// is not added, and its row stays with Add beside the reason.
     fn hooks_refuse(&self, id: &str, action: &str) -> bool {
         id == antigravity::ID
-            && action == "enable"
+            && !matches!(action, "disable" | "uninstall")
             && antigravity::SUPPORTED
             && !self.choose_antigravity(true)
     }

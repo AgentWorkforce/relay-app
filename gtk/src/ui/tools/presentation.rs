@@ -180,8 +180,9 @@ impl Presentation {
                 label: None,
             });
         }
-        // Antigravity is set up by its hooks, never MCP: the core's status
-        // (Connected, Messaging off, never run) is the header.
+        // Where the core has no Antigravity hooks there is no MCP setup
+        // either, and the core's status is the header. Elsewhere Antigravity
+        // is a supported provider: its MCP entry and hooks share one row.
         if matches!(tool.id.as_str(), "cursor" | "copilot" | "antigravity") && !tool.supported {
             return Some(Self {
                 status: tool.status_label.clone(),

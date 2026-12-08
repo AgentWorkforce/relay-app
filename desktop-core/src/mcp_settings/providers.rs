@@ -34,6 +34,9 @@ pub(crate) enum Provider {
     Droid,
     /// GitHub Copilot in VS Code: the user `mcp.json` under `servers`.
     Copilot,
+    /// Antigravity: `~/.gemini/config/mcp_config.json` under `mcpServers`,
+    /// where a remote server's address is `serverUrl`, not `url`.
+    Antigravity,
 }
 
 impl Provider {
@@ -135,6 +138,12 @@ impl HostedConfig {
             Provider::Hermes => entry["enabled"] = json!(true),
             Provider::Droid => entry["type"] = json!("http"),
             Provider::Copilot => entry["type"] = json!("http"),
+            Provider::Antigravity => {
+                if let Some(object) = entry.as_object_mut() {
+                    let url = object.remove("url").unwrap_or_default();
+                    object.insert("serverUrl".into(), url);
+                }
+            }
         }
         entry
     }
@@ -402,17 +411,22 @@ fn managed_with_helper(entry: &Value, endpoint: Option<&str>, helper: Option<&Pa
         || owned_http(entry)
 }
 
+/// Agent Relay's own remote entry: its owner header and the hosted route, at
+/// `url`, or `serverUrl` where Antigravity keeps a remote server's address.
 fn owned_http(entry: &Value) -> bool {
     entry["headers"][OWNER_HEADER] == OWNER
-        && entry["url"].as_str().is_some_and(|value| {
-            url::Url::parse(value).is_ok_and(|url| {
-                matches!(url.scheme(), "http" | "https")
-                    && url.path() == super::ROUTE
-                    && url.host().is_some()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.query().is_none()
-                    && url.fragment().is_none()
+        && entry["url"]
+            .as_str()
+            .or_else(|| entry["serverUrl"].as_str())
+            .is_some_and(|value| {
+                url::Url::parse(value).is_ok_and(|url| {
+                    matches!(url.scheme(), "http" | "https")
+                        && url.path() == super::ROUTE
+                        && url.host().is_some()
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && url.query().is_none()
+                        && url.fragment().is_none()
+                })
             })
-        })
 }

@@ -19,6 +19,9 @@ pub(crate) struct Locations {
     pub pi: PathBuf,
     /// VS Code's user MCP file, which GitHub Copilot Chat reads.
     pub copilot: PathBuf,
+    /// Antigravity's global MCP file, beside the core's hooks in the same
+    /// `~/.gemini/config` folder (`AntigravityConfig::config_dir`).
+    pub antigravity: PathBuf,
 }
 
 impl Locations {
@@ -55,6 +58,7 @@ impl Locations {
                 .join("mcp.json"),
             pi: directory(env("PI_CODING_AGENT_DIR"), home, home.join(".pi/agent")),
             copilot: vscode_user_directory(home, env).join("mcp.json"),
+            antigravity: home.join(".gemini/config/mcp_config.json"),
         }
     }
 }

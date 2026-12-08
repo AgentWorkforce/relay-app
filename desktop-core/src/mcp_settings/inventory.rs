@@ -13,18 +13,19 @@ impl Installer {
         let mut tools: Vec<_> = manager::TOOLS
             .iter()
             .map(|(id, name)| {
-                // Antigravity has hooks, never an MCP entry: its own row.
-                if *id == antigravity::ID {
-                    return self.antigravity_report(name, &choices);
-                }
-                self.tool_report(
+                let row = self.tool_report(
                     id,
                     name,
                     binding,
                     &choices,
                     endpoint.as_deref(),
                     helper.as_deref(),
-                )
+                );
+                // Antigravity's row also carries its hooks.
+                if *id == antigravity::ID {
+                    return self.antigravity_report(row, &choices);
+                }
+                row
             })
             .collect();
         external::derive_host_connections(&mut tools, health.as_deref());
@@ -147,11 +148,12 @@ impl Installer {
         }
     }
 
-    /// Antigravity's row: its hooks, never a hosted MCP entry, so it has
-    /// nothing to install, repair or uninstall.
+    /// Antigravity's row: its MCP entry's row, with its hooks' state over
+    /// it where the hooks are what needs action. Where the core has no
+    /// hooks, there is no MCP entry either and the row only explains why.
     fn antigravity_report(
         &self,
-        name: &str,
+        mcp: ToolIntegration,
         choices: &Result<Option<Vec<String>>, String>,
     ) -> ToolIntegration {
         let selected = choices
@@ -159,20 +161,16 @@ impl Installer {
             .ok()
             .and_then(Option::as_ref)
             .is_some_and(|ids| ids.iter().any(|i| i == antigravity::ID));
-        let row = self.antigravity_row(selected);
+        let hooks = self.antigravity_row(selected);
+        let (state, label, detail) = antigravity::merge(&hooks, &mcp);
         ToolIntegration {
-            id: antigravity::ID.into(),
-            name: name.into(),
-            detected: row.detected,
+            detected: hooks.detected,
             onboarding_available: None,
-            supported: false,
-            selected: row.selected,
-            state: row.state.into(),
-            status_label: row.label.into(),
-            detail: self.development_detail(antigravity::ID, row.detail),
-            can_install: false,
-            can_repair: false,
-            can_uninstall: false,
+            selected: hooks.selected,
+            state,
+            status_label: label,
+            detail,
+            ..mcp
         }
     }
 

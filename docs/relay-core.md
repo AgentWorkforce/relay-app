@@ -1518,7 +1518,8 @@ in **Settings → Providers**. The core stores the selection in
 `tool-integrations.json` under its app data directory; this file contains tool
 IDs, never authentication credentials.
 Choosing a detected Antigravity installation adds its messaging hooks before
-the choice is saved; clearing the choice removes those hooks.
+the choice is saved, and its hosted MCP entry once signed in; clearing the
+choice removes both.
 
 The Providers page lists current configuration and authentication status, including
 unavailable integrations, and offers **Install**, **Repair**, **Reinstall** and
