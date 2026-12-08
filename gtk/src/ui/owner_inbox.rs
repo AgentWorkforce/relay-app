@@ -195,7 +195,9 @@ impl App {
             data.owner_inbox.settle(id);
             data.owner_inbox.apply(state);
         });
-        if let Some(shell) = self.shell() {
+        if let Some(shell) = self.shell().filter(|shell| {
+            shell.owner_inbox.answer_for.borrow().as_deref() == Some(id)
+        }) {
             shell.owner_inbox.set_answer_text("");
         }
         self.owner_inbox_changed();
