@@ -191,4 +191,100 @@ final class OwnerInboxTests: XCTestCase {
         await inbox.refresh()
         XCTAssertEqual(inbox.list.open, Self.pUrgent)
     }
+
+    func testALateAnswerKeepsTheDraftForTheNewlyOpenedQuestion() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.on("owner_inbox.status") { _ in Self.listing(Self.mixed(), 1) }
+        core.on("owner_inbox.answer") { _ in
+            release.wait()
+            return Self.listing(Self.mixed().filter { $0.requestId != Self.qOld }, 2)
+        }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        await inbox.refresh()
+        inbox.toggle(Self.qOld)
+        inbox.answer = "The first answer"
+        let pending = Task { await inbox.sendAnswer(Self.qOld) }
+        let sent = await eventually { core.callCount("owner_inbox.answer") == 1 }
+        XCTAssertTrue(sent)
+        inbox.toggle(Self.qNew)
+        inbox.answer = "The next draft"
+        release.signal()
+        await pending.value
+
+        XCTAssertEqual(inbox.list.open, Self.qNew)
+        XCTAssertEqual(inbox.answer, "The next draft")
+    }
+
+    func testAppModelClearsItsInboxOnWorkspaceAndPersonChangesAndSignOut() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        core.on("owner_inbox.status") { _ in Self.listing(Self.mixed(), 1) }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let app = appModel(for: core)
+        await app.bootstrapIfNeeded()
+        defer { app.shutdown() }
+        let attached = await eventually { app.phase == .attached }
+        XCTAssertTrue(attached)
+
+        var account = FakeCore.signedIn
+        account["workspace_id"] = "d43b2327-58fd-4cf1-a6bd-15cf1d6db3c0"
+        let changes: [[String: Any]] = [
+            account,
+            account.merging(["person": ["id": "user_2", "name": "Grace"]]) { _, new in new },
+            ["state": "signed_out"],
+        ]
+        for (index, next) in changes.enumerated() {
+            await app.ownerInbox.refresh()
+            XCTAssertEqual(app.ownerInbox.count, 3)
+            app.ownerInbox.toggle(Self.qOld)
+            app.ownerInbox.answer = "A private draft"
+            let revision = index + 3
+            core.setStatus(FakeCore.snapshot(revision: revision, account: next))
+            let received = await eventually { app.core?.revision == revision }
+            XCTAssertTrue(received)
+            XCTAssertEqual(app.ownerInbox.count, 0)
+            XCTAssertNil(app.ownerInbox.list.open)
+            XCTAssertTrue(app.ownerInbox.answer.isEmpty)
+        }
+    }
+
+    func testAppModelOpensTheNotifiedItemAndTheRequestersChat() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        core.on("owner_inbox.status") { _ in Self.listing(Self.mixed(), 1) }
+        core.on("roster.list") { _ in
+            var agent = AppModelTests.rosterAgent("live")
+            agent["name"] = "builder"
+            agent["address"] = "builder@box"
+            return ["agents": [agent], "fetched_at_ms": 1, "unread_statuses": []]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let app = appModel(for: core)
+        await app.bootstrapIfNeeded()
+        defer { app.shutdown() }
+        await app.relay.refresh(.roster)
+        let rosterLoaded = await eventually { app.relay.roster.contains { $0.name == "builder" } }
+        XCTAssertTrue(rosterLoaded)
+
+        var openedWindows: [String] = []
+        app.registerOpenWindow { openedWindows.append($0) }
+        XCTAssertTrue(app.openOwnerInboxLink(OwnerInbox.link + Self.qNew))
+        XCTAssertEqual(app.page, .ownerInbox)
+        XCTAssertEqual(openedWindows, [AppInfo.mainWindowID])
+        let opened = await eventually { app.ownerInbox.list.open == Self.qNew }
+        XCTAssertTrue(opened)
+
+        app.openOwnerInboxSession("BuILDER")
+        XCTAssertEqual(app.page, .chat)
+        XCTAssertEqual(app.selectedChatAgent, .elsewhere("builder@box"))
+    }
+
+    private func appModel(for core: FakeCore) -> AppModel {
+        AppModel(client: CoreClient(socketPath: core.path), service: FakeService(status: .enabled),
+                 bundledCoreVersion: "1.0.0", manageSystemServices: false,
+                 defaults: UserDefaults(suiteName: "owner-inbox-test-\(UUID())")!)
+    }
 }
