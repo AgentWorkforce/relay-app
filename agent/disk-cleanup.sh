@@ -4,6 +4,28 @@
 # (~/work/<slug>). The volume filled twice on 2026-11-04 from cargo targets.
 #
 #   disk-cleanup.sh [--dry-run]      --dry-run decides and logs, deletes nothing
+#   disk-cleanup.sh --targets-only [--min-free <bytes>] [--dry-run]
+#
+# --targets-only is the disk-pressure path, run every five minutes
+# (agent-host-relay-app-target-pressure.timer; agent-host-disk-pressure.* is
+# the shared kit's, not this lane's) and by review.sh before a local build: it
+# does nothing at all (no log line) while usage is at or below
+# DISK_CLEANUP_CAP; above it, it only prunes cargo targets (step 3 below),
+# oldest checkout first, measuring again after each, until usage is at or
+# below the cap. It deletes no checkout, stub or orphan daemon, signals no
+# process, and does not read the ledger: an open ledger entry (a parked
+# round) does not keep a target, since a regenerable target (step 3) is
+# rebuildable. What keeps one is live work: the checkout's held
+# .relayflow/.lock, or a process (other than a detached flows daemon) with its
+# cwd inside the checkout or a file open inside it; any process at all,
+# daemon included, inside a target or its trash keeps that trash.
+# --min-free <bytes> (review.sh's admission guard) also prunes while fewer
+# than <bytes> are free, and waits up to DISK_CLEANUP_LOCK_WAIT seconds (300)
+# for a running cleanup instead of giving up. Its log line's mode is
+# `targets-only` (`targets-only-dry-run`). Both modes take the same lock
+# (~/state/.disk-cleanup.lock), so the hourly run and the pressure run never
+# overlap: whichever comes second skips (exit 0, "disk cleanup already
+# running").
 #
 # Policy:
 #  1. A whole checkout idle for DISK_CLEANUP_MAX_AGE_HOURS (24) is deleted
@@ -38,11 +60,31 @@
 #     entered before the rename, the checkout is moved back and logged
 #     `now in use`. Nothing can enter by the old path after the rename.
 #  3. If the root volume is still above DISK_CLEANUP_CAP percent (70), the
-#     cargo targets (target/ dirs with a CACHEDIR.TAG, up to three levels
-#     deep) of the remaining unowned checkouts are pruned oldest first until
-#     usage is under the cap. Targets go at any age, since a target is always
-#     rebuildable. The cap never makes a whole checkout deletable: if it
-#     cannot be reached the line says `still over cap: N kept (reasons)`.
+#     cargo targets (target/ dirs up to three levels deep, outside .git,
+#     node_modules, .relayflow and .relayflowd, holding a CACHEDIR.TAG that
+#     begins with cargo's `Signature: 8a477f597d28d172789f06886806bc55`) of
+#     the remaining checkouts are pruned oldest first until usage is under the
+#     cap. The tag alone is not enough: a target that holds the keep marker
+#     `.disk-cleanup-keep`, a git repository of its own, or any file that its
+#     innermost repository (a nested clone or submodule included) tracks is
+#     never pruned, nor is one where git fails. Such a target goes at any age,
+#     since it is rebuildable. An open
+#     ledger entry or a borrowing clone keeps the checkout but not its targets;
+#     the round lock, a process with its cwd in the checkout, or a file open
+#     inside it (not a detached flows daemon's) keeps both. Oldest is by git
+#     activity only (.git, FETCH_HEAD, HEAD, logs/HEAD, index): a daemon's
+#     writes in .relayflow/ or .relayflowd/ do not make a checkout younger.
+#     Each target's parent keeps its mtime. A target is renamed to
+#     <target>.disk-cleanup-trash-<pid> under the round lock and removed after
+#     it; a process found in the trash then (one that got in before the
+#     rename) keeps it until it exits, logged `(kept as trash)`. Trash is swept
+#     at the start of later runs, only when it is a real directory inside its
+#     checkout's real path, with cargo's tag, no keep marker and no
+#     repository, and no process works or has a file open in it. Hourly, a
+#     detached daemon in trash is stopped; the pressure path (--targets-only)
+#     signals no process: a daemon in trash keeps it too. The cap never makes a whole
+#     checkout deletable: if it cannot be reached the line says `still over
+#     cap: N kept (reasons)`.
 #  4. One line per run in ~/state/disk-cleanup.log.
 # First of all, detached relayflowd daemons whose cwd under ~/reviews or
 # ~/work was deleted (they hold the deleted tree's space) are stopped, noted
@@ -56,6 +98,16 @@
 # An unreadable ledger deletes nothing; no ledger file at all (a fresh host:
 # ledger.py writes one only on the first entry) counts as an empty ledger,
 # noted on the line.
+#
+# The host-wide sweep lock: when /run/agent-host-disk-sweep.lock exists (the
+# shared kit's other sweepers take it), every run that deletes (hourly, the
+# pressure path and review.sh's call; not a --dry-run, and not a pressure run
+# with nothing to do) takes it, exclusive, before its first deletion and
+# holds it to the end. It is opened read-only, never created or written,
+# and waited for up to DISK_CLEANUP_SHARED_LOCK_WAIT seconds (60): a run that
+# does not get it deletes nothing and logs `skipped: disk-sweep lock ...
+# busy`. No file, no lock: the run goes on as without it.
+# DISK_CLEANUP_SHARED_LOCK replaces the path (tests).
 #
 # Test-only: DISK_CLEANUP_FAKE_FS=<dir>:<capacity_bytes> replaces the root
 # volume with a simulated one: used = the bytes under <dir> (du), total =
@@ -83,17 +135,29 @@
 # sleep. Never set it in production.
 set -euo pipefail
 
-dry_run=false
-case "${1:-}" in
-  "") ;;
-  --dry-run) dry_run=true ;;
-  *) echo "usage: disk-cleanup.sh [--dry-run]" >&2; exit 2 ;;
-esac
+dry_run=false targets_only=false min_free=""
+usage_line="usage: disk-cleanup.sh [--dry-run] | disk-cleanup.sh --targets-only [--min-free <bytes>] [--dry-run]"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) dry_run=true ;;
+    --targets-only) targets_only=true ;;
+    --min-free) [ $# -ge 2 ] || { echo "$usage_line" >&2; exit 2; }; min_free=$2; shift ;;
+    *) echo "$usage_line" >&2; exit 2 ;;
+  esac
+  shift
+done
+if [ -n "$min_free" ]; then
+  case "$min_free" in *[!0-9]*) echo "--min-free takes a byte count" >&2; exit 2 ;; esac
+  [ "$targets_only" = true ] || { echo "--min-free needs --targets-only" >&2; exit 2; }
+fi
+lock_wait=${DISK_CLEANUP_LOCK_WAIT:-300}
+shared_lock=${DISK_CLEANUP_SHARED_LOCK:-/run/agent-host-disk-sweep.lock}
+shared_wait=${DISK_CLEANUP_SHARED_LOCK_WAIT:-60}
 [ "$(id -u)" != 0 ] || { echo "disk-cleanup.sh runs as the agent user, not root" >&2; exit 2; }
 cap=${DISK_CLEANUP_CAP:-70}
 max_age_h=${DISK_CLEANUP_MAX_AGE_HOURS:-24}
 abandon_h=${DISK_CLEANUP_ABANDON_HOURS:-168}
-case "$cap$max_age_h$abandon_h" in *[!0-9]*) echo "DISK_CLEANUP_CAP, DISK_CLEANUP_MAX_AGE_HOURS and DISK_CLEANUP_ABANDON_HOURS must be integers" >&2; exit 2 ;; esac
+case "$cap$max_age_h$abandon_h$lock_wait$shared_wait" in *[!0-9]*) echo "DISK_CLEANUP_CAP, DISK_CLEANUP_MAX_AGE_HOURS, DISK_CLEANUP_ABANDON_HOURS, DISK_CLEANUP_LOCK_WAIT and DISK_CLEANUP_SHARED_LOCK_WAIT must be integers" >&2; exit 2 ;; esac
 daemon_comm=${DISK_CLEANUP_DAEMON_COMM:-relayflowd}
 fake_fs=${DISK_CLEANUP_FAKE_FS:-}
 if [ -n "$fake_fs" ]; then
@@ -106,7 +170,13 @@ state=$HOME/state
 log=$state/disk-cleanup.log
 mkdir -p "$state"
 exec 8>> "$state/.disk-cleanup.lock"
-flock -n 8 || { echo "disk cleanup already running"; exit 0; }
+# One run at a time, hourly or pressure. Only review.sh's --min-free call
+# waits for the other: it needs the space before its build.
+if [ -n "$min_free" ]; then
+  flock -w "$lock_wait" 8 || { echo "disk cleanup already running (waited ${lock_wait}s)"; exit 0; }
+else
+  flock -n 8 || { echo "disk cleanup already running"; exit 0; }
+fi
 
 now=$(date +%s)
 freed=0
@@ -130,7 +200,9 @@ before=$(pct)
 
 finish() {
   local mode=run
-  [ "$dry_run" = true ] && mode=dry-run
+  [ "$targets_only" = false ] || mode=targets-only
+  [ "$dry_run" = false ] || mode=$mode-dry-run
+  [ "$mode" != run-dry-run ] || mode=dry-run
   local IFS=,
   printf '%s %s freed=%s(%s) usage=%s%%->%s%% cap=%s%% deleted=[%s] targets=[%s] skipped=[%s] failed=[%s]%s\n' \
     "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$mode" "$freed" "$(human "$freed")" "$before" "$(pct)" "$cap" \
@@ -170,7 +242,8 @@ load_ledger() {
     open_slug[$(slug "$b")]=1
   done <<<"$branches"
 }
-if ! load_ledger; then
+# The pressure path never reads the ledger (it keeps no target).
+if [ "$targets_only" = false ] && ! load_ledger; then
   finish "aborted: no readable ledger in $state; nothing deleted"
   exit 1
 fi
@@ -188,7 +261,7 @@ load_borrowed() {
     fi
   done
 }
-load_borrowed
+[ "$targets_only" = true ] || load_borrowed
 
 activity() {  # newest mtime (epoch seconds) of the checkout's activity markers
   local d=$1 newest=0 t p g
@@ -208,6 +281,18 @@ activity() {  # newest mtime (epoch seconds) of the checkout's activity markers
   echo "$newest"
 }
 
+# Phase 3's order: the newest mtime of the checkout's git markers only. Not
+# the directory itself, .relayflow/ or .relayflowd/, which a round's daemon
+# writes (and recreates by path) long after the round.
+source_activity() {
+  local d=$1 newest=0 t p g
+  g=$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null) || g=$d/.git
+  for p in "$d/.git" "$g/FETCH_HEAD" "$g/HEAD" "$g/logs/HEAD" "$g/index"; do
+    if [ -e "$p" ]; then t=$(stat -c %Y -- "$p"); if [ "$t" -gt "$newest" ]; then newest=$t; fi; fi
+  done
+  echo "$newest"
+}
+
 # Why a checkout is owned, or nothing when it is not.
 owner() {
   local d=$1 name=${1##*/} head entry p cwd
@@ -220,17 +305,47 @@ owner() {
   cwd_in "$d"
 }
 # A process whose cwd is inside the directory, or nothing. A detached flows
-# daemon does not count (see the policy).
+# daemon does not count (see the policy), unless daemons_count is true.
+daemons_count=false
 cwd_in() {
   local d=$1 p cwd
   for p in /proc/[0-9]*; do
     cwd=$(readlink "$p/cwd" 2>/dev/null) || continue
     case "$cwd/" in
       "$d"/*)
-        if detached_daemon "${p#/proc/}"; then continue; fi
+        if [ "$daemons_count" = false ] && detached_daemon "${p#/proc/}"; then continue; fi
         echo "pid ${p#/proc/} ($(cat "$p/comm" 2>/dev/null)) works in it"; return ;;
     esac
   done
+}
+
+# A process with a file open inside the directory, or nothing. A detached
+# flows daemon does not count, nor does the round lock file itself (claim()
+# holds it here; a round holding it is caught by the lock).
+open_in() {
+  local d=$1 fd pid
+  while IFS= read -r fd; do
+    pid=${fd#/proc/}; pid=${pid%%/*}
+    if [ "$pid" = "$$" ] || [ "$pid" = "$BASHPID" ]; then continue; fi
+    if [ "$daemons_count" = false ] && detached_daemon "$pid"; then continue; fi
+    echo "pid $pid ($(cat "/proc/$pid/comm" 2>/dev/null)) has files open in it"; return
+  done < <(find /proc/[0-9]*/fd -mindepth 1 -maxdepth 1 -lname "$d/*" ! -lname "$d/.relayflow/.lock" -printf '%h\n' 2>/dev/null | sort -u)
+}
+
+# Any process at all with its cwd or a file open inside $1 (a detached daemon
+# included: the pressure path never signals one), or nothing.
+in_use() {
+  local daemons_count=true why
+  why=$(cwd_in "$1")
+  [ -n "$why" ] || why=$(open_in "$1")
+  echo "$why"
+}
+# A process other than a detached daemon in $1, or nothing.
+worked_in() {
+  local why
+  why=$(cwd_in "$1")
+  [ -n "$why" ] || why=$(open_in "$1")
+  echo "$why"
 }
 
 # Is pid $1 a live detached flows daemon (comm $daemon_comm, parent pid 1)? If so
@@ -297,9 +412,84 @@ claim() {
   flock -n -x 7
 }
 
+# The cargo targets of a checkout: a CACHEDIR.TAG that begins with cargo's
+# signature, at most three levels down, never in the evidence dirs, and only
+# ones that are regenerable (below).
+cachedir_sig="Signature: 8a477f597d28d172789f06886806bc55"
+keep_marker=.disk-cleanup-keep
+cargo_tagged() {
+  local sig=""
+  { [ -f "$1/CACHEDIR.TAG" ] && [ ! -L "$1/CACHEDIR.TAG" ] && IFS= read -r -n ${#cachedir_sig} sig < "$1/CACHEDIR.TAG"; } 2>/dev/null || true
+  [ "$sig" = "$cachedir_sig" ]
+}
+# A tag alone does not make a directory rebuildable. Not when it holds the
+# keep marker, or a git repository of its own, or anything its innermost
+# repository (a nested clone or submodule included) tracks. A git failure
+# counts as not regenerable.
+regenerable() {
+  local t=$1 top rel files
+  [ ! -e "$t/$keep_marker" ] && [ ! -L "$t/$keep_marker" ] || return 1
+  [ -z "$(find "$t" -mindepth 1 -name .git -print -quit 2>/dev/null)" ] || return 1
+  top=$(git -C "$t" rev-parse --show-toplevel 2>/dev/null) || return 1
+  rel=$(realpath --relative-to="$top" -- "$t") || return 1
+  files=$(git --literal-pathspecs -C "$top" ls-files -- "$rel" 2>/dev/null) || return 1
+  [ -z "$files" ]
+}
 targets_of() {
-  find "$1" -mindepth 1 -maxdepth 3 \( -name .git -o -name node_modules \) -prune -o -type d -name target -print -prune 2>/dev/null |
-    while IFS= read -r t; do [ -f "$t/CACHEDIR.TAG" ] && echo "$t"; done || true
+  local t
+  find "$1" -mindepth 1 -maxdepth 3 \( -name .git -o -name node_modules -o -name .relayflow -o -name .relayflowd \) -prune -o -type d -name target -print -prune 2>/dev/null |
+    while IFS= read -r t; do
+      if cargo_tagged "$t" && regenerable "$t"; then echo "$t"; fi
+    done || true
+}
+
+# Prune the cargo targets of checkout $1 (phase 3 and --targets-only). Under
+# the round lock only the cheap part: check for live work, rename each target
+# to a trash name beside it. The du and rm -rf (minutes for a big target) run
+# after the lock is released, so a review for this checkout is not turned
+# away. Ownership by the ledger or a borrowing clone does not matter here;
+# why a checkout was passed over goes to $busy.
+busy=""
+prune_targets() {
+  local d=$1 t p trash size stopped why moved=()
+  declare -A mtime=()
+  busy=""
+  if ! claim "$d"; then busy="round lock held"; return 1; fi
+  busy=$(cwd_in "$d")
+  [ -n "$busy" ] || busy=$(open_in "$d")
+  if [ -n "$busy" ]; then exec 7<&-; return 1; fi
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    if [ "$dry_run" = true ]; then moved+=("$t"); continue; fi
+    p=${t%/*}
+    [ -n "${mtime[$p]:-}" ] || mtime[$p]=$(stat -c %Y -- "$p")
+    trash=$t.disk-cleanup-trash-$$
+    if ! mv -T -- "$t" "$trash"; then failed+=("${t#"$HOME"/}"); continue; fi
+    moved+=("$t")
+  done < <(targets_of "$d")
+  # Renaming target/ touched its parent: keep its mtime (the checkout's is
+  # phase 1's idle evidence).
+  for p in "${!mtime[@]}"; do touch -m -d "@${mtime[$p]}" -- "$p" || true; done
+  exec 7<&-
+  # Test-only: runs right after the lock is released, before the removal.
+  if [ -n "${DISK_CLEANUP_AFTER_RENAME:-}" ]; then
+    DISK_CLEANUP_CHECKOUT=$d bash -c "$DISK_CLEANUP_AFTER_RENAME" >/dev/null 2>&1 || true
+  fi
+  for t in "${moved[@]+"${moved[@]}"}"; do
+    trash=$t.disk-cleanup-trash-$$ stopped=""
+    if [ "$dry_run" = true ]; then size=$(size_of "$t"); else
+      # Something that got in before the rename keeps the trash until it
+      # exits (a later sweep reclaims it). The pressure path signals no one.
+      if [ "$targets_only" = true ]; then why=$(in_use "$trash")
+      else stopped=$(stop_daemons_in "$trash"); why=$(worked_in "$trash"); fi
+      if [ -n "$why" ]; then skipped+=("${t#"$HOME"/}:$why (kept as trash)"); continue; fi
+      size=$(size_of "$trash")
+      if ! rm -rf -- "$trash"; then failed+=("${t#"$HOME"/}"); continue; fi
+    fi
+    freed=$(( freed + size )); measure "$size"
+    pruned_bytes[$d]=$(( ${pruned_bytes[$d]:-0} + size ))
+    pruned+=("${t#"$HOME"/}($(human "$size")$stopped)")
+  done
 }
 
 # What would be lost by deleting a checkout: "uncommitted changes", "stashed
@@ -420,6 +610,86 @@ remove_stub() {
   deleted+=("$label($(human "$size") leftover stub$stopped)")
 }
 
+# Over the cap, or (review.sh's --min-free) short of the free space asked for.
+over() { [ "$(pct)" -gt "$cap" ] || { [ -n "$min_free" ] && [ $(( total - used )) -lt "$min_free" ]; }; }
+
+# Target trash of an interrupted run (or one kept while in use), inside the
+# checkouts. Only a real directory inside its checkout's real path, with
+# cargo's tag, no keep marker and no repository; and only when no process
+# works or has a file open in it. Hourly, a detached daemon in it is stopped
+# first; the pressure path leaves it, and the trash, alone.
+sweep_target_trash() {
+  local t c creal rel real why stopped size
+  while IFS= read -r t; do
+    [ -n "$t" ] || continue
+    rel=${t#"$HOME"/}; c=${rel#*/}; c=$HOME/${rel%%/*}/${c%%/*}
+    real=$(realpath -e -- "$t" 2>/dev/null) || continue
+    creal=$(realpath -e -- "$c" 2>/dev/null) || continue
+    [ -n "$creal" ] || continue
+    case "$real/" in "$creal"/?*) ;; *) skipped+=("$rel:trash outside its checkout"); continue ;; esac
+    if [ -L "$c" ] || [ -L "$t" ] || ! cargo_tagged "$t" || [ -e "$t/$keep_marker" ] || [ -n "$(find "$t" -mindepth 1 -name .git -print -quit 2>/dev/null)" ]; then
+      skipped+=("$rel:not a cargo target trash"); continue
+    fi
+    stopped=""
+    if [ "$targets_only" = true ]; then why=$(in_use "$t")
+    else why=$(worked_in "$t"); fi
+    if [ -n "$why" ]; then skipped+=("$rel:$why"); continue; fi
+    if [ "$dry_run" = false ] && [ "$targets_only" = false ]; then stopped=$(stop_daemons_in "$t"); fi
+    size=$(size_of "$t")
+    if [ "$dry_run" = true ] || rm -rf -- "$t"; then freed=$(( freed + size )); measure "$size"; deleted+=("${t#"$HOME"/}($(human "$size") leftover$stopped)"); fi
+  done < <(find "$HOME"/reviews/* "$HOME"/work/* -maxdepth 3 \( -name .git -o -name node_modules -o -name .relayflow -o -name .relayflowd \) -prune -o -type d -name 'target.disk-cleanup-trash-*' -print -prune 2>/dev/null || true)
+}
+
+# The host-wide sweep lock (see the header), on fd 4 to the end of the run.
+# Read-only: the file is the kit's, never created here. Without it, nothing
+# is deleted: the run logs why and ends.
+take_shared_lock() {
+  [ "$dry_run" = false ] || return 0
+  [ -e "$shared_lock" ] || return 0
+  if ! exec 4< "$shared_lock"; then
+    finish "skipped: disk-sweep lock $shared_lock unreadable; nothing deleted"
+    exit 0
+  fi
+  if ! flock -w "$shared_wait" 4; then
+    finish "skipped: disk-sweep lock $shared_lock busy after ${shared_wait}s; nothing deleted"
+    exit 0
+  fi
+}
+
+# The pressure path: targets only, of any checkout with no live work.
+if [ "$targets_only" = true ]; then
+  if ! over; then
+    echo "targets-only: usage $(pct)% <= cap ${cap}%${min_free:+, $(human $(( total - used ))) free >= $(human "$min_free")}: nothing to do"
+    exit 0
+  fi
+  take_shared_lock
+  sweep_target_trash
+  candidates=()
+  for root in "$HOME/reviews" "$HOME/work"; do
+    if [ ! -d "$root" ] || [ -L "$root" ]; then continue; fi
+    for d in "$root"/*; do
+      if [ ! -d "$d" ] || [ -L "$d" ] || [ ! -e "$d/.git" ]; then continue; fi
+      candidates+=("$(source_activity "$d") $d")
+    done
+  done
+  mapfile -t candidates < <(printf '%s\n' "${candidates[@]+"${candidates[@]}"}" | sed '/^$/d' | sort -n)
+  for entry in "${candidates[@]+"${candidates[@]}"}"; do
+    over || break
+    d=${entry#* }
+    [ -n "$(targets_of "$d")" ] || continue
+    prune_targets "$d" || skipped+=("${d#"$HOME"/}:$busy")
+  done
+  note=""
+  if over; then note="still over: $(pct)% > cap ${cap}%"; fi
+  if [ -n "$min_free" ]; then
+    note="${note:+$note; }min-free $(human "$min_free"), $(human $(( total - used ))) free"
+  fi
+  finish "$note"
+  exit 0
+fi
+
+take_shared_lock
+
 # Detached daemons of finished rounds whose checkout is already gone: their
 # deleted cwd keeps the tree's space allocated. Only ones that worked under
 # ~/reviews or ~/work.
@@ -447,14 +717,7 @@ for t in "$HOME"/reviews/.disk-cleanup-trash.* "$HOME"/work/.disk-cleanup-trash.
   if [ "$dry_run" = true ] || rm -rf -- "$t"; then freed=$(( freed + size )); measure "$size"; deleted+=("${t#"$HOME"/}($(human "$size") leftover$stopped)"); fi
 done
 
-# Target trash of an interrupted run, inside the checkouts.
-while IFS= read -r t; do
-  [ -n "$t" ] || continue
-  stopped=""
-  if [ "$dry_run" = false ]; then stopped=$(stop_daemons_in "$t"); fi
-  size=$(size_of "$t")
-  if [ "$dry_run" = true ] || rm -rf -- "$t"; then freed=$(( freed + size )); measure "$size"; deleted+=("${t#"$HOME"/}($(human "$size") leftover$stopped)"); fi
-done < <(find "$HOME"/reviews/* "$HOME"/work/* -maxdepth 3 \( -name .git -o -name node_modules \) -prune -o -type d -name 'target.disk-cleanup-trash-*' -print -prune 2>/dev/null || true)
+sweep_target_trash
 
 # Candidates, with their activity, for phase 3 (oldest first).
 remaining=()
@@ -470,60 +733,33 @@ for root in "$HOME/reviews" "$HOME/work"; do
       continue
     fi
     why=$(owner "$d")
-    if [ -n "$why" ]; then skipped+=("$label:$why"); continue; fi
+    if [ -n "$why" ]; then
+      skipped+=("$label:$why")
+      # The ledger or a borrowing clone keeps the checkout, not its targets.
+      case "$why" in "open ledger"* | "used by"*) remaining+=("$(source_activity "$d") $d") ;; esac
+      continue
+    fi
     last=$(activity "$d")
     idle_h=$(( (now - last) / 3600 ))
     if judge "$d" "$idle_h"; then
       remove_checkout "$d" "$label" "$suffix" || true
     else
       kept_why[$d]=$reason
-      remaining+=("$last $d")
+      remaining+=("$(source_activity "$d") $d")
     fi
   done
 done
 
-mapfile -t remaining < <(printf '%s\n' "${remaining[@]}" | sed '/^$/d' | sort -n)
-over() { [ "$(pct)" -gt "$cap" ]; }
+mapfile -t remaining < <(printf '%s\n' "${remaining[@]+"${remaining[@]}"}" | sed '/^$/d' | sort -n)
 if over; then
   # Targets first, oldest checkout first.
-  for entry in "${remaining[@]}"; do
+  for entry in "${remaining[@]+"${remaining[@]}"}"; do
     over || break
-    d=${entry#* }
-    if ! claim "$d"; then continue; fi
-    if [ -n "$(owner "$d")" ]; then exec 7<&-; continue; fi
-    # Under the lock only the cheap part: rename each target to a trash name
-    # beside it. The du and rm -rf (minutes for a big target) run after the
-    # lock is released, so a review for this checkout is not turned away.
-    any=false moved=()
-    while IFS= read -r t; do
-      [ -n "$t" ] || continue
-      if [ "$dry_run" = true ]; then moved+=("$t"); continue; fi
-      trash=$t.disk-cleanup-trash-$$
-      if ! mv -T -- "$t" "$trash"; then failed+=("${t#"$HOME"/}"); continue; fi
-      moved+=("$t")
-    done < <(targets_of "$d")
-    exec 7<&-
-    # Test-only: runs right after the lock is released, before the removal.
-    if [ -n "${DISK_CLEANUP_AFTER_RENAME:-}" ]; then
-      DISK_CLEANUP_CHECKOUT=$d bash -c "$DISK_CLEANUP_AFTER_RENAME" >/dev/null 2>&1 || true
-    fi
-    for t in "${moved[@]+"${moved[@]}"}"; do
-      trash=$t.disk-cleanup-trash-$$ stopped=""
-      if [ "$dry_run" = true ]; then size=$(size_of "$t"); else
-        stopped=$(stop_daemons_in "$trash")
-        size=$(size_of "$trash")
-        if ! rm -rf -- "$trash"; then failed+=("${t#"$HOME"/}"); continue; fi
-      fi
-      freed=$(( freed + size )); measure "$size"; any=true
-      pruned_bytes[$d]=$(( ${pruned_bytes[$d]:-0} + size ))
-      pruned+=("${t#"$HOME"/}($(human "$size")$stopped)")
-    done
-    # Removing target/ touched the checkout: keep its idle time for phase 1.
-    if [ "$any" = true ] && [ "$dry_run" = false ]; then touch -m -d "@${entry%% *}" -- "$d" || true; fi
+    prune_targets "${entry#* }" || true
   done
 fi
 kept=0 kinds=()
-for entry in "${remaining[@]}"; do
+for entry in "${remaining[@]+"${remaining[@]}"}"; do
   d=${entry#* }
   [ -n "${kept_why[$d]:-}" ] || continue
   skipped+=("${d#"$HOME"/}:${kept_why[$d]}")

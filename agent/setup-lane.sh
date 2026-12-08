@@ -10,6 +10,12 @@
 #    (share-lead-session.sh), since the host shares selected sessions only.
 #  - Hourly disk cleanup of idle review checkouts and work trees, with a 70%
 #    cap on the root volume (disk-cleanup.sh, as the agent user).
+#  - Disk pressure every 5 minutes: above the 70% cap, prune cargo targets
+#    only (disk-cleanup.sh --targets-only, as the agent user; a no-op below
+#    the cap, and never at the same time as the hourly run):
+#    agent-host-relay-app-target-pressure.{service,timer}. The shared kit owns
+#    agent-host-disk-pressure.*; this script never writes, enables or
+#    disables those.
 #  - The lane scripts the user data does not carry (tick.sh, review.sh,
 #    release.sh, hotfix.sh, disk-cleanup.sh), installed from main's agent/.
 set -euo pipefail
@@ -174,10 +180,34 @@ Persistent=true
 [Install]
 WantedBy=timers.target
 UNIT
+# I/O best-effort, not idle: under pressure the builds that fill the disk
+# would starve an idle-class rm.
+cat > /etc/systemd/system/agent-host-relay-app-target-pressure.service <<'UNIT'
+[Unit]
+Description=relay-app disk pressure (cargo targets only, above the 70% cap)
+[Service]
+Type=oneshot
+User=agent
+Environment=HOME=/home/agent
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+ExecStart=/opt/agent-host/disk-cleanup.sh --targets-only
+UNIT
+cat > /etc/systemd/system/agent-host-relay-app-target-pressure.timer <<'UNIT'
+[Unit]
+Description=relay-app disk pressure check every 5 minutes
+[Timer]
+OnCalendar=*:00/5
+RandomizedDelaySec=30
+[Install]
+WantedBy=timers.target
+UNIT
 systemctl daemon-reload
 systemctl enable --now agent-host-tick.timer
 systemctl enable --now agent-host-share-lead.timer
 systemctl enable --now agent-host-disk-cleanup.timer
+systemctl enable --now agent-host-relay-app-target-pressure.timer
 # Last, so a failed install still leaves the units above in place for the
 # rerun that follows a red deploy; strict, so stale scripts make it red.
 LANE_SCRIPTS_STRICT=1
