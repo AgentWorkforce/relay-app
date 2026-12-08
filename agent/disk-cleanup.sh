@@ -79,8 +79,9 @@
 #     it; a process found in the trash then (one that got in before the
 #     rename) keeps it until it exits, logged `(kept as trash)`. Trash is swept
 #     at the start of later runs, only when it is a real directory inside its
-#     checkout's real path, with cargo's tag, no keep marker and no
-#     repository, and no process works or has a file open in it. Hourly, a
+#     checkout's real path, with cargo's tag and regenerable as a live target
+#     is (no keep marker, no repository, nothing its innermost repository
+#     tracks), and no process works or has a file open in it. Hourly, a
 #     detached daemon in trash is stopped; the pressure path (--targets-only)
 #     signals no process: a daemon in trash keeps it too. The cap never makes a whole
 #     checkout deletable: if it cannot be reached the line says `still over
