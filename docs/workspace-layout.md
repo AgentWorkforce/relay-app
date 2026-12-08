@@ -2165,8 +2165,10 @@ setup actions; app detection does not claim a verified cloud connection.
 Grok Bot connection status uses the signed-in person’s connector rows from the current workspace. Only a Cloud-verified owned agent with active message delivery shows Connected; app installation alone does not. Connection details offers Check again, and unavailable checks preserve saved setup. Dot also checks the person’s signed-in ChatGPT plugin connector; this verifies the plugin connection, not whether a particular chat has subscribed to incoming messages.
 
 After sign-in, **Choose your providers** lets the person select the integrations to
-install. Detected supported providers and installed Conductor/Paseo hosts are
-offered. Selecting Conductor also selects detected Codex and Claude Code providers;
+install. Detected supported providers, Antigravity, and installed Conductor/Paseo
+hosts are offered. Selecting Antigravity adds its messaging hooks when the choice
+is saved; clearing it removes the hooks. Selecting Conductor also selects
+detected Codex and Claude Code providers;
 selecting Paseo also selects detected Codex, Claude Code, Grok and Muse providers.
 An installed host can be enabled again from its page after being deselected. The host keeps using those providers’ settings, with
 no separate host MCP installation or claim of live connection health. Conductor

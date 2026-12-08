@@ -79,10 +79,11 @@ type Identity = (u64, Option<String>, Option<String>, Option<String>);
 fn chooser_eligible(
     tool: &agent_relay_desktop_core::contract::tool_integrations::ToolIntegration,
 ) -> bool {
-    // These are Cloud handoffs, never local MCP checkbox defaults.
+    // Antigravity is a local hook choice, even though it has no MCP setup.
+    // These are Cloud handoffs, never local checkbox defaults.
     !matches!(tool.id.as_str(), "amp" | "capy" | "factory")
         && tool.detected
-        && (tool.supported || matches!(tool.id.as_str(), "conductor" | "paseo"))
+        && (tool.supported || matches!(tool.id.as_str(), "antigravity" | "conductor" | "paseo"))
 }
 
 /// What one provider's row in the onboarding chooser offers.
@@ -846,6 +847,19 @@ mod tests {
         report.tools[0].selected = true;
         assert_eq!(ids(visible_providers(&report)), vec!["antigravity", "codex"]);
         assert!(available_providers(&report).is_empty());
+    }
+
+    #[test]
+    fn detected_antigravity_is_a_selectable_chooser_row() {
+        let mut ui = ToolsUi::default();
+        ui.read(ToolsReport {
+            tools: vec![tool("antigravity", true, false, false)],
+            ..Default::default()
+        });
+        let row = &ui.report.as_ref().unwrap().tools[0];
+        assert_eq!(onboarding_action(row), OnboardingAction::Checkbox);
+        ui.choose("antigravity", true);
+        assert_eq!(ui.selection_to_save(), vec!["antigravity"]);
     }
 
     /// The Mac's `testRefusedAddStaysAvailableWithItsReason`.
