@@ -272,6 +272,36 @@ mod tests {
         assert_eq!(ready.detail, READY);
     }
 
+    /// A choice that turned the hooks on but could not be saved puts them
+    /// back off and leaves the saved choices as they were.
+    #[cfg(unix)]
+    #[test]
+    fn an_unsaved_choice_puts_the_hooks_back() {
+        use std::os::unix::fs::PermissionsExt;
+        if !SUPPORTED {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        let app = fixture(home);
+        // A choices file others can write is never written to.
+        let choices = home.join(".agent-relay/tool-integrations.json");
+        fs::create_dir_all(choices.parent().unwrap()).unwrap();
+        fs::write(&choices, "[]").unwrap();
+        fs::set_permissions(&choices, fs::Permissions::from_mode(0o666)).unwrap();
+
+        let error = app.select(vec![ID.into()], None, None).unwrap_err();
+        assert!(
+            error.message.contains("could not be saved"),
+            "{}",
+            error.message
+        );
+        assert!(!error.message.contains("put back"), "{}", error.message);
+        assert!(!app.antigravity_delivery_on());
+        assert_eq!(fs::read_to_string(&choices).unwrap(), "[]");
+    }
+
     #[test]
     fn adding_antigravity_turns_its_hooks_on_and_deselecting_takes_them_out() {
         if !SUPPORTED {

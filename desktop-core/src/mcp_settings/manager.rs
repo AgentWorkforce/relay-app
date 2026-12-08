@@ -110,6 +110,18 @@ impl Installer {
         ))
     }
 
+    /// A choice that could not be saved puts Antigravity's hooks back as
+    /// they were. When they cannot go back, the error says so, and the row
+    /// keeps the reason.
+    fn undo_antigravity(&self, changed: bool, was_on: bool, error: RpcError) -> RpcError {
+        if !changed || self.choose_antigravity(was_on) {
+            return error;
+        }
+        RpcError::invalid_params(
+            "Provider choices could not be saved, and Antigravity messaging hooks could not be put back. Check Settings › Providers.",
+        )
+    }
+
     fn remove_deselected(&self, previous: &[String], ids: &[String], binding: Option<&Binding>) {
         for id in previous
             .iter()
@@ -160,12 +172,9 @@ impl Installer {
                 .collect()
         });
         let (antigravity_changed, antigravity_was_on) = self.apply_antigravity(&ids)?;
-        if let Err(error) = self.save_selection(&ids) {
-            if antigravity_changed {
-                self.choose_antigravity(antigravity_was_on);
-            }
-            return Err(error);
-        }
+        self.save_selection(&ids).map_err(|error| {
+            self.undo_antigravity(antigravity_changed, antigravity_was_on, error)
+        })?;
         self.remove_deselected(&previous, &ids, binding);
         if ids.iter().any(|id| id == "cursor") && !cursor_was_selected {
             self.request_cursor_hooks();
