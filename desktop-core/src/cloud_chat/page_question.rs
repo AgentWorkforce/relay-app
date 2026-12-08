@@ -57,13 +57,10 @@ pub(crate) async fn ask_once(
 
 /// [`ask_once`], with the answer read as Skip writes it: `progress` is told
 /// of each tool Skip runs and each part of the answer, until the whole
-/// answer returns. Setting `cancel` stops reading it. `spoken`: asked on a
-/// call, which Cloud answers without looking anything up first, or with a
-/// short line said before it does (`X-Skip-Spoken`).
+/// answer returns. Setting `cancel` stops reading it.
 pub(crate) async fn ask_streaming(
     core: &Arc<Core>,
     turns: Vec<(String, String)>,
-    spoken: bool,
     cancel: Arc<AtomicBool>,
     progress: OnProgress,
 ) -> Result<ChatReply, RpcError> {
@@ -74,7 +71,7 @@ pub(crate) async fn ask_streaming(
             .map(|(role, content)| ChatTurn::new(&role, content))
             .collect();
         let answer = chat
-            .post_streaming(&messages, spoken, cancel, progress)
+            .post_streaming(&messages, cancel, progress)
             .await
             .map_err(|error| match error {
                 StreamError::Cloud(error) => cloud_error(error),

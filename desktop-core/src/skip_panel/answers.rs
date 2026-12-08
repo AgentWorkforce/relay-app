@@ -103,9 +103,8 @@ impl SkipPanel {
     ) -> Result<SkipAskStream, RpcError> {
         let turns = self.turns_for(params)?;
         let core = core.clone();
-        let spoken = params.spoken;
         open(move |cancel, progress| async move {
-            crate::cloud_chat::ask_streaming(&core, turns, spoken, cancel, progress).await
+            crate::cloud_chat::ask_streaming(&core, turns, cancel, progress).await
         })
     }
 }

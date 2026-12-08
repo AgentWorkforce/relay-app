@@ -204,21 +204,17 @@ impl Harness {
     }
 
     fn ask(&self) -> SkipAskStream {
-        self.ask_about("- fix-ci (claude)", true)
-    }
-
-    fn ask_about(&self, page: &str, spoken: bool) -> SkipAskStream {
         self.panel
             .ask_stream(
                 &self.core,
                 &SkipAskParams {
                     page: SkipPage {
                         title: "Sessions".into(),
-                        text: page.into(),
+                        text: "- fix-ci (claude)".into(),
                     },
                     question: Some("Why is fix-ci stuck?".into()),
                     turns: vec![],
-                    spoken,
+                    spoken: true,
                 },
             )
             .unwrap()
@@ -301,8 +297,6 @@ async fn a_spoken_question_is_read_as_skip_writes_it() {
     assert!(sent.head.starts_with("POST /cloud/api/v1/workspaces/workspace/skip/chat "));
     assert!(sent.head.contains("Accept: text/event-stream"));
     assert!(sent.head.contains("Authorization: Bearer kept"));
-    // Asked on a call, so Cloud answers without looking anything up first.
-    assert!(sent.head.contains("X-Skip-Spoken: 1"));
     let asked = sent.body["messages"].as_array().unwrap().last().unwrap()["content"]
         .as_str()
         .unwrap()
@@ -330,20 +324,6 @@ async fn a_spoken_question_is_read_as_skip_writes_it() {
     .await
     .unwrap_err();
     assert_eq!(gone.data.kind, ErrorKind::NotFound);
-}
-
-#[tokio::test]
-async fn a_typed_question_is_not_marked_spoken() {
-    let _turn = serial();
-    let h = Harness::new(vec![vec![
-        head(200, "text/event-stream"),
-        stream(&[delta("Both are stuck."), done("Both are stuck.")]),
-    ]]);
-    let question = h.ask_about("- fix-ci (claude)", false);
-    let reads = h.read_all(&question.id).await.unwrap();
-    assert_eq!(reads.last().unwrap().answer.clone().unwrap().message, "Both are stuck.");
-    let sent = h.cloud.received.recv().unwrap();
-    assert!(!sent.head.to_ascii_lowercase().contains("x-skip-spoken"));
 }
 
 #[tokio::test]
