@@ -16,6 +16,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Antigravity chats get Agent Relay's tools.** On macOS, Linux and Windows, adding Antigravity now also puts Agent Relay's tools in Antigravity's `~/.gemini/config/mcp_config.json`, next to its messaging hooks, so a fresh chat can go on the relay with the `join_relay` tool instead of a skill or socket commands. Removing Antigravity takes both out, and other servers in the file are left as they were. The provider page says when the tools are missing or the file cannot be read.
 
+- **`agent-relay-probe setup --providers` keeps Antigravity when you name it.** On macOS, Linux and Windows, a `--providers` list that names Antigravity now keeps it, and its messaging hooks stay on, where it is installed or already added, as in the provider chooser; before, the list could drop it and take its hooks out. A list that leaves it out still removes it. When a provider choice cannot be saved and Antigravity's hooks cannot be put back as they were, the error now says so.
+
 - **GitHub Copilot chats are told how to go on the relay.** On macOS, Linux and Windows, Agent Relay's tools in a Copilot chat now tell it to call `join_relay`, with no name needed, and never to use socket commands or another Agent Relay connector. When a chat that is not on the relay yet tries a relay tool, it is told to have you put it on the relay in Agent Relay and then join, instead of only being told to reconnect the server.
 
 ## v2026.12.6
