@@ -853,6 +853,39 @@ test("targets-only goes oldest by source activity, not by .relayflowd writes, an
   }
 });
 
+/** Hold ~/state/.disk-cleanup.lock with `flock <lock> sleep <s>`; resolves once it is held. */
+async function holdCleanupLock(home: string, seconds: number) {
+  const lock = join(home, "state/.disk-cleanup.lock");
+  mkdirSync(join(home, "state"), { recursive: true });
+  const p = spawn("flock", [lock, "sleep", String(seconds)], { stdio: "ignore" });
+  const exited = new Promise((r) => p.on("exit", r));
+  for (let i = 0; i < 200; i++) {
+    try { execFileSync("flock", ["-n", lock, "true"], { stdio: "ignore" }); } catch { return { p, exited }; }
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  p.kill("SIGKILL");
+  throw new Error("the lock was never held");
+}
+
+test("--min-free waits for a running cleanup (DISK_CLEANUP_LOCK_WAIT) and then prunes; without it, a pressure run skips", async () => {
+  const home = capHome();
+  try {
+    let holder = await holdCleanupLock(home, 2);
+    const r = runPressure(home, ["--min-free", String(12 * MiB)], { DISK_CLEANUP_CAP: "70", DISK_CLEANUP_LOCK_WAIT: "10" }, 20 * MiB);
+    await holder.exited;
+    assert.doesNotMatch(r.out, /already running/);
+    assert.deepEqual(targetsOf(r.line).sort(), aTargets, r.line);
+    holder = await holdCleanupLock(home, 2);
+    try {
+      const again = runPressure(home, [], { DISK_CLEANUP_CAP: "0" }, 20 * MiB);
+      assert.match(again.out, /^disk cleanup already running$/m);
+      for (const rel of bTargets) assert.ok(present(home, rel), rel);
+    } finally { holder.p.kill("SIGKILL"); await holder.exited; }
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("targets-only --min-free prunes under the cap until that much is free", () => {
   const home = capHome();
   try {
