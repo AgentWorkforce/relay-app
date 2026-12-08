@@ -1681,6 +1681,46 @@ async fn an_agent_session_is_refused_every_owner_inbox_method() {
     .is_none());
 }
 
+#[tokio::test]
+async fn only_the_person_can_report_owner_inbox_notification_display() {
+    use crate::account::{plugin::AccountMethods, Account};
+    use crate::history::uploader::{ProcessRunner, Uploader};
+    use agent_relay_node::relay::daemon::{CallContext, MethodExtension, Plugins};
+
+    let home = tempfile::tempdir().unwrap();
+    let core = guarded_core(home.path());
+    let config = core.config();
+    let uploader = Arc::new(Uploader::new(Arc::new(ProcessRunner::new(
+        home.path().join("no-probe"),
+    ))));
+    let account = Arc::new(Account::new(&config.env, &config.app_data_dir, uploader));
+    account.register_coordination_advisories(config, &mut Plugins::default());
+    let methods = AccountMethods(account);
+    let display = "coordination_advisories.notifications.display";
+    let agent = CallContext {
+        peer_pid: Some(4105),
+        connection_id: Some(1),
+    };
+    let person = CallContext {
+        peer_pid: None,
+        connection_id: Some(2),
+    };
+
+    for permission in ["allowed", "denied"] {
+        let refused = methods
+            .call(&core, &agent, display, json!({"permission": permission}))
+            .await
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(refused.data.kind, ErrorKind::Refused);
+    }
+    methods
+        .call(&core, &person, display, json!({"permission": "allowed"}))
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 // Races between a listing and an action, and new sign-ins.
 
 #[tokio::test]
