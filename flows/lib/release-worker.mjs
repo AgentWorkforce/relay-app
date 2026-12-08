@@ -51,6 +51,86 @@ export function matchingRun(runs, title, sourceSha) {
   if (matches.length > 1) throw Error(`ambiguous workflow dispatch for ${title}; refusing another dispatch`);
   return matches[0];
 }
+// The beta-only release check, agent/release.sh's beta_guard for the Cloud
+// flow (docs/beta-features.md#the-release-check). Keys are the backticked
+// first cells of the `| Key | Feature |` table.
+export function betaFeatureKeys(doc) {
+  const keys = new Set(); let table = false;
+  for (const line of (doc ?? '').split('\n')) {
+    if (/^\| *Key *\| *Feature *\|/.test(line)) { table = true; continue; }
+    if (!table) continue;
+    if (!line.startsWith('|')) break;
+    const key = /^\| *`([a-z0-9-]*)` *\|/.exec(line);
+    if (key) keys.add(key[1]);
+  }
+  return keys;
+}
+// Values of one trailer key (case-insensitive), read as git does: the last
+// paragraph after the subject, when every line in it is a trailer or a
+// continuation, or a quarter are and one is a Signed-off-by or cherry-pick line.
+export function trailerValues(message, key) {
+  const paragraphs = message.replace(/\r/g, '').trimEnd().split(/\n[ \t]*\n/);
+  if (paragraphs.length < 2) return [];
+  const lines = paragraphs.at(-1).split('\n');
+  const trailer = /^([A-Za-z0-9-]+)[ \t]*:[ \t]*(.*)$/;
+  const entries = [];
+  let others = 0, generated = false;
+  for (const line of lines) {
+    if (/^[ \t]/.test(line) && entries.length) { entries.at(-1).value += ' ' + line.trim(); continue; }
+    if (line.startsWith('(cherry picked from commit ')) { generated = true; continue; }
+    const match = trailer.exec(line);
+    if (match) { entries.push({ key: match[1], value: match[2] }); if (/^signed-off-by$/i.test(match[1])) generated = true; }
+    else others++;
+  }
+  if (!entries.length || (others && !(generated && entries.length * 3 >= others))) return [];
+  return entries.filter(entry => entry.key.toLowerCase() === key.toLowerCase()).map(entry => entry.value.trim()).filter(Boolean);
+}
+/** commits newest first, [{ sha, message }]; returns [{ sha, subject, key }] that refuse stable. */
+export function betaGuardViolations(commits, doc) {
+  const keys = betaFeatureKeys(doc);
+  const cancelled = new Set(); const graduated = new Set(); const bad = [];
+  for (const { sha: commitSha, message } of commits) {
+    if ([...cancelled].some(revert => commitSha.startsWith(revert))) continue;
+    for (const match of message.matchAll(/This reverts commit ([0-9a-f]{7,40})/g)) cancelled.add(match[1]);
+    for (const key of trailerValues(message, 'Beta-graduated')) graduated.add(key);
+    for (const key of trailerValues(message, 'Beta-only')) {
+      if (!graduated.has(key) && !keys.has(key)) bad.push({ sha: commitSha, subject: message.split('\n')[0], key });
+    }
+  }
+  return bad;
+}
+const stableTag = /^refs\/tags\/released-v([0-9]{4})\.([0-9]+)\.([0-9]+)$/;
+function betaGuard(sourceSha) {
+  const refs = [];
+  for (let page = 1; ; page++) { const batch = api(`git/matching-refs/tags/released-v?per_page=100&page=${page}`); refs.push(...batch); if (batch.length < 100) break; }
+  const tags = refs.map(ref => ({ name: ref.ref.slice('refs/tags/'.length), version: stableTag.exec(ref.ref)?.slice(1).map(Number) }))
+    .filter(tag => tag.version).sort((a, b) => b.version[0] - a.version[0] || b.version[1] - a.version[1] || b.version[2] - a.version[2]);
+  let base; let commits = [];
+  for (const tag of tags) {
+    const first = api(`compare/${encodeURIComponent(tag.name)}...${sourceSha}?per_page=100&page=1`);
+    if (first.status !== 'ahead' && first.status !== 'identical') continue;
+    base = tag.name; commits = [...first.commits];
+    for (let page = 2; commits.length < first.total_commits; page++) {
+      const batch = api(`compare/${encodeURIComponent(tag.name)}...${sourceSha}?per_page=100&page=${page}`).commits;
+      if (!batch.length) throw Error(`beta check: compare ${base}...${sourceSha} listed ${commits.length} of ${first.total_commits} commits; refusing`);
+      commits.push(...batch);
+    }
+    commits.reverse(); // compare lists oldest first
+    break;
+  }
+  if (!base) {
+    for (let page = 1; page <= 10; page++) {
+      const batch = api(`commits?sha=${sourceSha}&per_page=100&page=${page}`);
+      commits.push(...batch);
+      if (batch.length < 100) break;
+    }
+  }
+  let doc = '';
+  try { doc = Buffer.from(api(`contents/docs/beta-features.md?ref=${sourceSha}`).content ?? '', 'base64').toString('utf8'); }
+  catch (error) { if (!String(error.stderr).includes('404')) throw error; }
+  const bad = betaGuardViolations(commits.map(entry => ({ sha: entry.sha, message: entry.commit.message })), doc);
+  if (bad.length) throw Error(`refusing stable: these beta-only commits since ${base ?? 'the last 1000 commits'} have no row in docs/beta-features.md at ${sourceSha} (ungated, or graduated without a Beta-graduated trailer): ${bad.map(entry => `${entry.sha.slice(0, 12)} ${entry.subject} (Beta-only: ${entry.key})`).join('; ')}`);
+}
 const env = () => {
   if (!process.env.DESKTOP_RELEASE_GH_TOKEN) throw Error('Cloud release credential DESKTOP_RELEASE_GH_TOKEN is not configured');
   const child = { ...process.env, GH_TOKEN: process.env.DESKTOP_RELEASE_GH_TOKEN };
@@ -110,6 +190,7 @@ export function perform(action, payload) {
       if (row.channel !== input.channel || row.profile !== (input.profile ?? '')) throw Error('candidate channel/profile mismatch');
       const sourceTree = commit(row.sourceSha).commit.tree.sha;
       assertReadiness(input.readiness, sourceTree);
+      if (row.channel === 'stable') betaGuard(row.sourceSha);
       return { ...row, sourceTree, gateRunId: input.gateRunId ?? row.gateRunId };
     }
     const source = commit(input.ref ?? 'main');

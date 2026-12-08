@@ -82,6 +82,22 @@ only failures are those lanes passes. Desktop CI on the push to `main` and
 the release candidate still require them, so fix a red x64 lane forward
 before the next release.
 
+## Beta-only features
+
+A feature meant for beta only lands on `main` only behind the beta gate, with
+a row in [docs/beta-features.md](beta-features.md). Its commit message, and
+the squashed message that lands, ends with the trailer
+`Beta-only: <key>`, the key of its row. Graduating it to stable deletes the
+row in a commit with the trailer `Beta-graduated: <key>`.
+
+The review checks every new user-visible feature for this: a feature meant
+for beta only that is ungated, has no row or has no trailer is a blocker.
+
+A stable promote checks it again (`agent/release.sh`, and the Cloud release
+flow): when a `Beta-only:` commit since the last stable release has no row at
+the candidate's source, stable is refused. See
+[the release check](beta-features.md#the-release-check). Beta is not checked.
+
 ## Releases
 
 Releases are `layered-relay-app`'s job:

@@ -3,11 +3,15 @@
 Some features ship to beta releases before stable ones. A stable build never
 shows them; a beta build, and every local or CI build, does.
 
-| Feature | Stable instead |
-|---|---|
-| Home's conversation is the person's direct messages with Skip on Agent Relay | Skip summarizes Home and answers questions about it (v2026.12.4's Home) |
-| The Skip call button on Home, and spoken questions marked for Cloud | No call button; Linux and Windows do not show their unavailable one either |
-| Home's *Your work* section | No section, and `work_groups.read` is not called for it |
+| Key | Feature | Stable instead |
+|---|---|---|
+| `home-skip-dm` | Home's conversation is the person's direct messages with Skip on Agent Relay | Skip summarizes Home and answers questions about it (v2026.12.4's Home) |
+| `home-skip-call` | The Skip call button on Home, and spoken questions marked for Cloud | No call button; Linux and Windows do not show their unavailable one either |
+| `home-your-work` | Home's *Your work* section | No section, and `work_groups.read` is not called for it |
+
+The key is lowercase letters, digits and hyphens, in backticks, and never
+reused. Commits name it in their `Beta-only:` and `Beta-graduated:` trailers
+(see [the release check](#the-release-check)).
 
 ## Which builds are beta
 
@@ -65,8 +69,11 @@ and the cases together.
      covers one test (`gtk/tests/linux_app_gtk/skip_panel_stable.rs`).
    - On macOS, test models in both modes with the model's own switch (for
      example `SkipPanelModel.summarizesPages`), not with the gate.
-4. Add a row to the table above. Add an Unreleased note only if what stable
-   users see changes.
+4. Add a row to the table above with a new key. Add an Unreleased note only
+   if what stable users see changes.
+5. End the commit message with the trailer `Beta-only: <key>`, one per
+   feature. When the change is squashed onto `main`, the trailer must be in
+   the squashed message.
 
 ## Graduating a feature
 
@@ -81,3 +88,24 @@ and the cases together.
    tests and `shared/beta-features/`.
 4. Add an Unreleased note saying stable now has the feature, on each platform
    that gets it.
+5. End the commit message with the trailer `Beta-graduated: <key>`. Without
+   it, the release check refuses stable while the feature's `Beta-only:`
+   commit is still in the range it checks.
+
+## The release check
+
+`agent/release.sh` refuses a stable promote, before it publishes anything,
+when a commit carries a `Beta-only:` trailer whose key has no row in this
+file at the candidate's source commit. It names each such commit and key and
+exits 1. The Cloud release flow (`flows/lib/release-worker.mjs`) runs the
+same check when it resolves a stable publication. Beta is never checked.
+
+- The commits checked are those after the newest stable `released-vYYYY.M.N`
+  tag (no `-beta` suffix) that is an ancestor of the source, up to the
+  source. A hotfix branched from a released tag is checked from that tag.
+  With no such tag, the source's last 1000 commits are checked.
+- A commit reverted in that range (`This reverts commit <sha>`, as
+  `git revert` writes it) does not count, unless the revert is itself
+  reverted.
+- A `Beta-graduated: <key>` trailer clears the key for the `Beta-only:`
+  commits before it.
