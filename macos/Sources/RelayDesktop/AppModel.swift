@@ -1685,11 +1685,13 @@ final class AppModel {
         defer { replayPendingLinks() }
         let before = phase
         let beforeAccount = core?.account
+        let accountChanged = beforeAccount?.workspaceId != snapshot.account.workspaceId
+            || beforeAccount?.person?.id != snapshot.account.person?.id
         if beforeAccount?.authCheckedAt != snapshot.account.authCheckedAt { accountHealthError = nil }
         core = snapshot
         let after = phase
         recordPageView()
-        if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
+        if accountChanged || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
             relaycastUpgrade = nil
             lastRelaycastUpgradeAt = nil
             requestIdentityRevision &+= 1
@@ -1731,9 +1733,12 @@ final class AppModel {
             ownerInbox.clear()
             showMainWindow()
         }
-        if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id {
-            relay.accountChanged()
-            ownerInbox.clear()
+        if accountChanged { relay.accountChanged() }
+        if beforeAccount == nil || accountChanged {
+            let firstSignedInSnapshot = beforeAccount == nil && snapshot.account.state == .signedIn
+                && snapshot.account.workspaceId != nil && snapshot.account.person != nil
+            ownerInbox.clear(preservePendingLink: firstSignedInSnapshot)
+            if ownerInbox.list.wanted != nil { Task { await ownerInbox.refresh() } }
         }
     }
 
