@@ -8,8 +8,14 @@
 //! `direct` reads, sends and marks the conversation read, and `render`
 //! draws it and Skip's switch in Settings › Messages. `actions` opens what
 //! Home's current work names.
+//!
+//! The direct messages and the call button are beta features
+//! (`docs/beta-features.md`). A stable build's Home asks Skip about what it
+//! shows instead (`ask`, desktop-core's `skip_panel.ask`), with no call
+//! button, as before them.
 
 mod actions;
+mod ask;
 mod direct;
 mod render;
 
@@ -17,10 +23,13 @@ use super::app::App;
 use super::widgets::{self, hbox, text, vbox, LabelStyle};
 use crate::models::{
     skip_visible_text, SkipDirectLine, SkipDirectState, HOME_DICTATE, HOME_DICTATION_UNAVAILABLE,
-    HOME_DISMISS, HOME_HEADING, HOME_PLACEHOLDER_NO_DICTATION, HOME_SEND, HOME_SCOPE, HOME_SEND_AGAIN,
-    HOME_SENDING, HOME_TURN_ON, HOME_UNCONFIRMED, SKIP_CALL, SKIP_TITLE, SKIP_YOU,
+    HOME_DISMISS, HOME_HEADING, HOME_PLACEHOLDER_NO_DICTATION, HOME_PLACEHOLDER_NO_DICTATION_STABLE,
+    HOME_SEND, HOME_SCOPE, HOME_SCOPE_STABLE, HOME_SEND_AGAIN, HOME_SENDING, HOME_TURN_ON,
+    HOME_UNCONFIRMED, SKIP_CALL, SKIP_TITLE, SKIP_YOU,
 };
-use gtk::prelude::*;
+use crate::beta_features;
+use agent_relay_desktop_core::contract::skip_panel::SkipTurn;
+use gtk::{glib, prelude::*};
 use gtk4 as gtk;
 use std::cell::RefCell;
 
@@ -42,8 +51,9 @@ pub struct SkipPanel {
     pub content: gtk::Box,
     pub entry: gtk::Entry,
     pub send: gtk::Button,
-    /// Calling Skip: insensitive here, with the core's reason as its tooltip.
-    pub call: gtk::Button,
+    /// Calling Skip: insensitive here, with the core's reason as its
+    /// tooltip. Beta builds only.
+    pub call: Option<gtk::Button>,
     /// What Skip answers from, while it is on.
     scope: gtk::Label,
     /// That Skip is off, and Turn on Skip.
@@ -54,6 +64,8 @@ pub struct SkipPanel {
     /// What the content was last drawn from, so a redraw with nothing new
     /// keeps it (and the person's selection).
     drawn: RefCell<String>,
+    /// A stable build's summary, asked for once Home rests (`ask`).
+    timer: RefCell<Option<glib::SourceId>>,
 }
 
 impl SkipPanel {
@@ -80,9 +92,14 @@ impl SkipPanel {
         entry.set_hexpand(true);
         // Linux and Windows have no dictation the app can start, so the
         // placeholder does not offer it.
-        entry.set_placeholder_text(Some(HOME_PLACEHOLDER_NO_DICTATION));
-        widgets::name(&entry, HOME_PLACEHOLDER_NO_DICTATION);
-        let send = app.on(App::send_skip_message);
+        let placeholder = if beta_features::enabled() {
+            HOME_PLACEHOLDER_NO_DICTATION
+        } else {
+            HOME_PLACEHOLDER_NO_DICTATION_STABLE
+        };
+        entry.set_placeholder_text(Some(placeholder));
+        widgets::name(&entry, placeholder);
+        let send = app.on(App::submit_skip);
         entry.connect_activate(move |_| send());
         card.append(&entry);
         let buttons = hbox(8, &[]);
@@ -94,13 +111,16 @@ impl SkipPanel {
         widgets::name(&dictate, &format!("{HOME_DICTATE}: {HOME_DICTATION_UNAVAILABLE}"));
         buttons.append(&dictate);
         // The Mac calls Skip from here; this app has no voice connection, so
-        // the button is shown unavailable with the core's reason (drawn in
-        // `render`).
-        let call = widgets::icon_button("call-start-symbolic", SKIP_CALL, &["flat"], || {});
-        call.set_sensitive(false);
-        buttons.append(&call);
+        // a beta build shows the button unavailable with the core's reason
+        // (drawn in `render`). A stable build has no calls.
+        let call = beta_features::enabled().then(|| {
+            let call = widgets::icon_button("call-start-symbolic", SKIP_CALL, &["flat"], || {});
+            call.set_sensitive(false);
+            buttons.append(&call);
+            call
+        });
         let send = widgets::icon_button("go-up-symbolic", HOME_SEND, &["suggested-action"], {
-            let send = app.on(App::send_skip_message);
+            let send = app.on(App::submit_skip);
             move || send()
         });
         send.set_sensitive(false);
@@ -109,7 +129,8 @@ impl SkipPanel {
         buttons.append(&send);
         card.append(&buttons);
         composer.append(&card);
-        let scope = text(HOME_SCOPE, &["caption", "secondary"]).wrapped();
+        let scope = if beta_features::enabled() { HOME_SCOPE } else { HOME_SCOPE_STABLE };
+        let scope = text(scope, &["caption", "secondary"]).wrapped();
         composer.append(&scope);
         let off = hbox(10, &[]);
         let off_text = text("", &["caption", "secondary"]).wrapped();
@@ -142,6 +163,7 @@ impl SkipPanel {
             turn_on,
             suggestions,
             drawn: RefCell::default(),
+            timer: RefCell::default(),
         }
     }
 }
@@ -165,8 +187,20 @@ fn heading(value: &str) -> gtk::Label {
     text(value, &["skip-small", "secondary"])
 }
 
-/// A question to start with: it goes into the composer, and nothing is
-/// sent until the person presses Send.
+impl App {
+    /// Send or Enter: a beta build sends the message to Skip, a stable
+    /// build asks Skip about Home.
+    fn submit_skip(&self) {
+        if beta_features::enabled() {
+            self.send_skip_message();
+        } else {
+            self.ask_skip(None);
+        }
+    }
+}
+
+/// A question to start with. In a beta build it goes into the composer, and
+/// nothing is sent until the person presses Send; a stable build asks it.
 fn suggestion(app: &App, question: &str) -> gtk::Button {
     let label = text(question, &["skip-small"]).wrapped();
     let button = gtk::Button::new();
@@ -175,26 +209,43 @@ fn suggestion(app: &App, question: &str) -> gtk::Button {
     widgets::action_cursor(&button);
     widgets::name(&button, question);
     let question = question.to_string();
-    let compose = app.on(move |app| app.compose_skip_message(&question));
+    let compose = app.on(move |app| {
+        if beta_features::enabled() {
+            app.compose_skip_message(&question);
+        } else {
+            app.ask_skip(Some(question.clone()));
+        }
+    });
     button.connect_clicked(move |_| compose());
     button
 }
 
-/// Skip's Markdown, or the person's message in a bubble, with what became
-/// of a message the relay does not list yet.
-fn line_row(app: &App, line: &SkipDirectLine) -> gtk::Box {
-    let mine = line.mine;
+/// Skip's Markdown, or the person's message in a bubble.
+fn message_row(mine: bool, body: &str) -> gtk::Box {
     let row = vbox(4, &[]);
     let who = text(if mine { SKIP_YOU } else { SKIP_TITLE }, &["skip-small", "secondary"]);
     who.set_halign(if mine { gtk::Align::End } else { gtk::Align::Start });
     row.append(&who);
     let bubble = vbox(6, &[if mine { "skip-bubble-mine" } else { "skip-bubble" }]);
     if mine {
-        bubble.append(&text(&line.text, &["skip-body"]).wrapped().copyable());
+        bubble.append(&text(body, &["skip-body"]).wrapped().copyable());
     } else {
-        bubble.append(&super::transcript::markdown_box(&skip_visible_text(&line.text)));
+        bubble.append(&super::transcript::markdown_box(&skip_visible_text(body)));
     }
     row.append(&bubble);
+    if mine {
+        row.set_halign(gtk::Align::End);
+        super::zoom::margins(&row, 0, 0, 0, 28);
+    } else {
+        super::zoom::margins(&row, 0, 28, 0, 0);
+    }
+    row
+}
+
+/// A message in the direct messages, with what became of one the relay
+/// does not list yet.
+fn line_row(app: &App, line: &SkipDirectLine) -> gtk::Box {
+    let row = message_row(line.mine, &line.text);
     match (line.state, line.token) {
         (SkipDirectState::Sending, _) => {
             let sending = busy(HOME_SENDING);
@@ -220,13 +271,12 @@ fn line_row(app: &App, line: &SkipDirectLine) -> gtk::Box {
         }
         _ => {}
     }
-    if mine {
-        row.set_halign(gtk::Align::End);
-        super::zoom::margins(&row, 0, 0, 0, 28);
-    } else {
-        super::zoom::margins(&row, 0, 28, 0, 0);
-    }
     row
+}
+
+/// A stable build's question or Skip's answer about Home.
+fn turn_row(turn: &SkipTurn) -> gtk::Box {
+    message_row(turn.role == "user", &turn.content)
 }
 
 /// A spinner beside `label`.

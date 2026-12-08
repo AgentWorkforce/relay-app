@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Home's direct messages with Skip, the Skip call button and Your work are beta features.** On macOS, Linux and Windows, stable releases no longer show them: on a stable release, Skip on Home summarizes what Home shows and answers questions about it, as in v2026.12.4, with dictation and no call button, and Home has no *Your work* section. Beta releases keep all three. Settings › Messages › *Skip panel (preview)* says what goes where on each.
+
 ## v2026.12.6
 
 - **Skip on Home and Your work are back to beta only.** On macOS, Linux and Windows, Home no longer shows your direct messages with Skip, the call button (macOS) or the *Your work* section in this release; they stay in beta. The rest of what v2026.12.5 added is unchanged.

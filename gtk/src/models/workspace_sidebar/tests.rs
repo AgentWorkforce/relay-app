@@ -121,6 +121,12 @@ fn topics_put_what_needs_the_person_first_then_the_newest() {
     assert_eq!(topic_age(topics[2].updated_at, now), "2h");
     assert_eq!(topic_age(Some(now - chrono::Duration::seconds(30)), now), "now");
     assert_eq!(topic_age(None, now), "");
+
+    let home = home_page(&topics, &[], 3);
+    assert_eq!(home.key, "home");
+    assert!(home.text.contains("- stuck (needs_you, 3 chats, 2 need you): "));
+    assert!(home.text.ends_with("Live agents on the relay: 3."));
+    assert!(!home.basis.contains("Live agents"));
 }
 
 /// Every word Linux and Windows show is the Mac's.
@@ -175,6 +181,8 @@ fn the_words_are_the_macs() {
         HOME_SEND,
         HOME_TURN_ON,
         HOME_OFF,
+        HOME_PLACEHOLDER_STABLE,
+        HOME_SCOPE_STABLE,
         HOME_LOADING,
         HOME_SENDING,
         HOME_AWAITING_REPLY,

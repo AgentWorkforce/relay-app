@@ -57,6 +57,8 @@ mod personal_work;
 mod session_queries;
 #[path = "linux_app_gtk/skip_panel.rs"]
 mod skip_panel;
+#[path = "linux_app_gtk/skip_panel_stable.rs"]
+mod skip_panel_stable;
 #[path = "linux_app_gtk/take_over.rs"]
 mod take_over;
 #[path = "linux_app_gtk/tools.rs"]
@@ -6652,6 +6654,7 @@ fn main() -> ExitCode {
         .chain(cobrand::TESTS)
         .chain(session_queries::TESTS)
         .chain(skip_panel::TESTS)
+        .chain(skip_panel_stable::TESTS)
         .chain(work_group_topics::TESTS)
         .chain(personal_work::TESTS)
         .chain(zoom::TESTS)

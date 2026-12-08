@@ -93,7 +93,7 @@ fn the_skip_panel_says_why_it_cannot_call(runtime: &tokio::runtime::Runtime) {
     });
     case.sign_in_home();
     case.pump(|case| case.app.with_state(|state| state.skip.state.is_some()));
-    let call = case.app.shell().unwrap().skip.call.clone();
+    let call = case.app.shell().unwrap().skip.call.clone().expect("a beta build has the call button");
     case.pump(|_| call.tooltip_text().as_deref() == Some(REASON));
     assert!(!call.is_sensitive());
     // Read with the panel's state, so as often as that is.

@@ -7,6 +7,9 @@ enum HomeCopy {
     static let heading = "Ask about your agents"
     static let placeholder = "Message Skip, or dictate with the microphone…"
     static let scope = "Your direct messages with Skip on Agent Relay: the same conversation in Skip and on your other devices."
+    /// A stable build's placeholder and scope (`HomePageConversation`).
+    static let pagePlaceholder = "Ask anything, or dictate with the microphone…"
+    static let pageScope = "Skip answers from what Home shows: your current work, machines and live agents."
     static let dictate = "Dictate"
     static let send = "Send"
     static let turnOn = "Turn on Skip"
@@ -44,9 +47,17 @@ struct HomePage: View {
         let panel = model.skipPanel
         ScrollView {
             VStack(alignment: .leading, spacing: zoom.scale(28)) {
-                HomeConversation(panel: panel, relay: model.relay)
+                // Beta features (`docs/beta-features.md`): a stable build asks
+                // Skip about Home and has no Your work.
+                if BetaFeatures.enabled {
+                    HomeConversation(panel: panel, relay: model.relay)
+                } else {
+                    HomePageConversation(panel: panel)
+                }
                 HomeCurrentWork()
-                HomePersonalWork()
+                if BetaFeatures.enabled {
+                    HomePersonalWork()
+                }
             }
             .padding(.horizontal, zoom.scale(28))
             .padding(.vertical, zoom.scale(36))
@@ -58,7 +69,7 @@ struct HomePage: View {
             // Read now and every few minutes while Home is shown.
             while !Task.isCancelled {
                 await model.refreshProjects()
-                await model.refreshPersonalWork()
+                if BetaFeatures.enabled { await model.refreshPersonalWork() }
                 try? await Task.sleep(for: .seconds(180))
             }
         }

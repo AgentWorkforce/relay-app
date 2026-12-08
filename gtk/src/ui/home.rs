@@ -197,13 +197,14 @@ impl App {
         }
     }
 
-    /// New projects: Home and Topics.
+    /// New projects: Home and Topics, and what a stable build's Skip reads.
     fn projects_changed(&self) {
         match self.page() {
             Page::Home => self.render_home(),
             Page::Sessions => self.render_agent_chats(),
             _ => {}
         }
+        self.skip_page_changed();
     }
 
     /// This computer, then every machine with agents on the relay.
