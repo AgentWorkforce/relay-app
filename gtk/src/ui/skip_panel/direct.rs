@@ -6,8 +6,13 @@
 //! made just before an account switch is refused with `conflict` rather
 //! than done as the next account). The Mac's `SkipPanelModel.sendDirect` and
 //! `RelayModel.showHomeConversation` do the same.
+//!
+//! The direct messages are a beta feature (`docs/beta-features.md`): in a
+//! stable build the shared lifecycle here hands Home to `ask.rs` and reads
+//! nothing.
 
 use super::{DIRECT_TICKS, STATE_TICKS, TICK};
+use crate::beta_features;
 use crate::bridge::{CoreError, Failure};
 use crate::models::{
     skip_direct_marks_read, skip_direct_never_sent, skip_direct_restored, SkipSendOutcome,
@@ -69,13 +74,19 @@ impl App {
     }
 
     /// Forgets the last person's conversation once someone else is signed
-    /// in, and reads theirs; the identity now.
+    /// in, and reads theirs (a stable build summarizes Home for them); the
+    /// identity now.
     pub(super) fn follow_skip_identity(&self) -> String {
         let identity = self.skip_identity();
-        let changed = self.update_state(|state| {
-            state.skip.follow(&identity);
-            state.skip_direct.follow(&identity)
+        let (page, changed) = self.update_state(|state| {
+            (state.skip.follow(&identity), state.skip_direct.follow(&identity))
         });
+        if !beta_features::enabled() {
+            if page {
+                self.schedule_skip_summary();
+            }
+            return identity;
+        }
         if changed {
             if let Some(shell) = self.shell() {
                 shell.skip.entry.set_text("");
@@ -121,12 +132,12 @@ impl App {
                     turned_on
                 });
                 app.settings_changed();
-                app.render_skip_panel();
-                if turned_on {
-                    app.read_skip_direct();
-                }
+                app.skip_switched(turned_on);
             },
         );
+        if !beta_features::enabled() {
+            return;
+        }
         // Whether this app can call Skip: the call button says why not.
         let voice = |app: &App, result: Result<SkipVoiceState, _>| {
             if let Ok(voice) = result {
@@ -142,8 +153,25 @@ impl App {
         );
     }
 
+    /// Skip's switch was read or changed: the panel is drawn, and once
+    /// turned on the conversation read (a stable build's Home summarized).
+    pub(super) fn skip_switched(&self, turned_on: bool) {
+        if !beta_features::enabled() {
+            self.skip_page_changed();
+            if turned_on {
+                self.schedule_skip_summary();
+            }
+            return;
+        }
+        self.render_skip_panel();
+        if turned_on {
+            self.read_skip_direct();
+        }
+    }
+
     /// The panel's poll (`TICK`): whether it is on every 30 s, and the
-    /// conversation every 10 s while Home shows.
+    /// conversation every 10 s while Home shows. A stable build looks at
+    /// Home on every tick, so what changes there reaches Skip.
     fn skip_panel_tick(&self, ticks: u32) {
         if !self.with_state(|state| state.connected()) {
             return;
@@ -151,14 +179,21 @@ impl App {
         if ticks % STATE_TICKS == 0 {
             self.load_skip_panel();
         }
-        if ticks % DIRECT_TICKS == 0 && self.window().is_visible() {
+        if !beta_features::enabled() {
+            self.skip_page_changed();
+        } else if ticks % DIRECT_TICKS == 0 && self.window().is_visible() {
             self.read_skip_direct();
         }
     }
 
     /// The page shown changed: on Home the conversation is read (and so
-    /// marked read), and the panel drawn for whoever is signed in now.
+    /// marked read), and the panel drawn for whoever is signed in now. A
+    /// stable build notes the page instead.
     pub(in crate::ui) fn skip_home_shown(&self) {
+        if !beta_features::enabled() {
+            self.skip_page_changed();
+            return;
+        }
         self.follow_skip_identity();
         self.render_skip_panel();
         self.read_skip_direct();
@@ -166,11 +201,11 @@ impl App {
 
     // Reading.
 
-    /// Reads the conversation while Home shows it and Skip is on. A read
-    /// asked for while one runs runs once more when it ends, since a reply
-    /// may have come in meanwhile.
+    /// Reads the conversation while Home shows it and Skip is on, in a beta
+    /// build. A read asked for while one runs runs once more when it ends,
+    /// since a reply may have come in meanwhile.
     pub(in crate::ui) fn read_skip_direct(&self) {
-        if self.page() != Page::Home || !self.skip_enabled() {
+        if !beta_features::enabled() || self.page() != Page::Home || !self.skip_enabled() {
             return;
         }
         let owner = self.follow_skip_identity();

@@ -956,6 +956,7 @@ other in the same commit:
 | `WorkspaceNavigation.swift` (left panel, `MachinePage`, `RemoteSessionView`) | `gtk/src/ui/shell/navigation.rs`, `gtk/src/ui/machine_page.rs` |
 | `HomePage.swift`, Skip in `SkipPanelModel.swift` and `RelayDesktopCore/SkipDirect.swift` | `gtk/src/ui/home.rs`, `gtk/src/ui/skip_panel.rs` and `skip_panel/direct.rs`, `gtk/src/models/skip_direct.rs` |
 | Your work: `HomePersonalWork` in `HomePage.swift`, `RelayDesktopCore/PersonalWork.swift` | `gtk/src/ui/personal_work.rs`, `gtk/src/models/personal_work.rs` |
+| Beta features: `RelayDesktopCore/BetaFeatures.swift`, Home's stable conversation in `HomePageConversation.swift` ([beta features](beta-features.md)) | `gtk/src/beta_features.rs`, `gtk/src/ui/skip_panel/ask.rs` |
 | `AgentChatsPanel.swift` | `gtk/src/ui/agent_chats.rs` |
 | `WorkGroupTopicRow.swift` (with `WorkGroupTopicHeader` and `WorkGroupSessionLabel`, shared with Your work), work groups in `AppModel.swift` (`refreshWorkGroups`, `topicsSource`) | `gtk/src/ui/work_group_topics.rs` (`work_group_header`, `work_group_session_content`) |
 | `RelayDesktopCore/WorkGroups.swift` | `gtk/src/models/work_groups.rs` |
@@ -1874,6 +1875,8 @@ the source app, without recreating Relay’s cleared reader cache.
 
 
 ### Your work
+
+Your work is a [beta feature](beta-features.md): stable builds neither show nor read it.
 
 Home shows **Your work** under **Current work**: the pipeline's work groups
 (`work_groups.read`, contract `session-intel-work-groups/1`) when they are

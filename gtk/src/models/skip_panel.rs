@@ -10,6 +10,9 @@ use agent_relay_node::relay::contract::transcript::LocalTranscriptEntry;
 pub const SKIP_TITLE: &str = "Skip";
 pub const SKIP_SETTING_TITLE: &str = "Skip panel (preview)";
 pub const SKIP_SETTING_DETAIL: &str = "Home shows your direct messages with Skip on Agent Relay: the same conversation as in Skip and on your other devices. What you send there goes to Skip as you. On a call with Skip (macOS), what Home shows, your current work, machines and live agents, goes to Agent Relay Cloud with each question you ask out loud.";
+/// A stable build's: Skip on Home asks about the page, with no direct
+/// messages or calls (`docs/beta-features.md`).
+pub const SKIP_SETTING_DETAIL_STABLE: &str = "Skip summarizes the page you're on and answers questions about it. What the page shows, including a session's latest transcript lines and tool calls, goes to Agent Relay Cloud, even for sessions you don't upload.";
 pub const SKIP_ENVIRONMENT_ON: &str = "Turned on by AGENT_RELAY_SKIP_CHAT.";
 pub const SKIP_ENVIRONMENT_OFF: &str = "Turned off by AGENT_RELAY_SKIP_CHAT.";
 pub const SKIP_COLLAPSE: &str = "Collapse Skip";

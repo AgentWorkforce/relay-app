@@ -47,6 +47,7 @@ fn the_copy_matches_the_mac_word_for_word() {
         ("title", SKIP_TITLE),
         ("settingTitle", SKIP_SETTING_TITLE),
         ("settingDetail", SKIP_SETTING_DETAIL),
+        ("settingDetailStable", SKIP_SETTING_DETAIL_STABLE),
         ("environmentOn", SKIP_ENVIRONMENT_ON),
         ("environmentOff", SKIP_ENVIRONMENT_OFF),
         ("collapse", SKIP_COLLAPSE),
