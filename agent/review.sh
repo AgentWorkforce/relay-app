@@ -42,7 +42,8 @@
 #     .relayflow/cloud/; context-review's state is saved for the next round's
 #     plan; .relayflow/sized-review/report.md gets the depth, the reviewers'
 #     CLI and lenses, the lanes, the Cloud run and each flow's verdict, CI's
-#     included. It is printed when the round ends: exit 0 green, 1 red.
+#     included. It is printed when the round ends: exit 0 green, 1 red, 4
+#     local CI deferred (see local-build admission below).
 #     A run that ended failed (or cancelled, or over budget) is reported the
 #     same way when it wrote its summary, its failed flows red; it is refused,
 #     exit 3, when no summary came back or the one that did is not in the
@@ -64,6 +65,34 @@
 # It needs no Cloud token; --depth, --lead and --lenses are errors with it,
 # and --intent is not used.
 # Fix pushes and rebases after the review round use --ci-only.
+#
+# Local-build admission. Before local CI (the cargo lanes) starts, the round
+# is admitted under one host-wide admission lock (~/state/review-build-admit.lock),
+# held only while it reads slots and free space and takes a slot: never
+# across the cleanup, a slot wait or the build:
+#  1. it counts the build slots held now (~/state/review-build-slot.1 and .2,
+#     each a flock tested with flock -n, so a slot whose holder exited is
+#     free again); with both held it lets the lock go and waits, polling every
+#     REVIEW_BUILD_SLOT_POLL_SECONDS (15) for up to
+#     REVIEW_BUILD_SLOT_WAIT_SECONDS (1800);
+#  2. it requires free space on the volume holding ~/reviews (the one
+#     disk-cleanup.sh measures) >= REVIEW_MIN_FREE_GIB (35; 0 skips the
+#     check) x (held slots + 1): each running build keeps its reservation, so
+#     two builds never count the same free 35 GiB. Short, it lets the lock
+#     go, runs `disk-cleanup.sh --targets-only --min-free <bytes>` once
+#     (cargo targets of checkouts with no live work), bounded by
+#     REVIEW_DISK_CLEANUP_TIMEOUT seconds (900), and starts again from 1;
+#  3. it takes a free slot, then lets the admission lock go. The slot is held
+#     until local CI ends.
+# Still short, or no slot in time, the local CI is deferred, not run:
+# "deferred: N GiB free, need 35". A deferred CI is never a pass: a review
+# round still submits, polls and reports its Cloud run as always, but its
+# report says `- DEFERRED ci:` and its head "local CI deferred", it writes no
+# release-readiness.json, and it exits 4 (1 if a flow is red). --ci-only
+# defers the whole CI flow, and with --final the GitHub gate in it, and exits
+# 4: nothing ran, so nothing can land on it; run it again once space frees.
+# Test-only: REVIEW_FREE_BYTES_CMD=<command> (bash -c) prints the free bytes
+# instead of df; REVIEW_DISK_CLEANUP replaces /opt/agent-host/disk-cleanup.sh.
 set -uo pipefail
 # A ref whose base predates main's flows/ (a hotfix from an old release)
 # carries reviewer tooling that may lack flows/sized-review.flow.ts or
@@ -458,6 +487,76 @@ cloud_sync_scratch() {
   cp -R "$tmp/cloud-review" cloud-review || { rm -rf cloud-review; cloud_sync_problem="cannot copy the results into the clone run $cloud_run_id"; return 1; }
 }
 
+# Local-build admission (see the header). On success the slot is held on
+# fd 6 until the caller closes it or exits; children that outlive the build
+# must not inherit it (the CI command closes it). On a defer, prints the
+# reason to stderr, records it in $RELAYFLOW_STATE_DIR/logs/ci-deferred and
+# returns 1.
+build_free_bytes() {
+  if [ -n "${REVIEW_FREE_BYTES_CMD:-}" ]; then bash -c "$REVIEW_FREE_BYTES_CMD"; return; fi
+  # The volume disk-cleanup.sh measures and prunes: the one holding ~/reviews.
+  local volume=$HOME/reviews
+  [ -d "$volume" ] || volume=$HOME
+  df -P -B1 -- "$volume" | awk 'NR == 2 { print $4 }'
+}
+build_defer() {
+  mkdir -p "$RELAYFLOW_STATE_DIR/logs"
+  echo "deferred: $*" | tee "$RELAYFLOW_STATE_DIR/logs/ci-deferred" >&2
+  echo "local CI not run: it is not a pass; run again with --ci-only --final once the host has room" >&2
+  return 1
+}
+build_admit() {
+  local need_gib=${REVIEW_MIN_FREE_GIB:-35} wait=${REVIEW_BUILD_SLOT_WAIT_SECONDS:-1800} poll=${REVIEW_BUILD_SLOT_POLL_SECONDS:-15}
+  local cleanup_timeout=${REVIEW_DISK_CLEANUP_TIMEOUT:-900}
+  local slots=$HOME/state waited=0 i held slot free need cleaned=false rc cleanup=${REVIEW_DISK_CLEANUP:-/opt/agent-host/disk-cleanup.sh}
+  rm -f "$RELAYFLOW_STATE_DIR/logs/ci-deferred"
+  case "$need_gib$wait$poll$cleanup_timeout" in *[!0-9]*) build_defer "bad REVIEW_MIN_FREE_GIB, REVIEW_BUILD_SLOT_WAIT_SECONDS, REVIEW_BUILD_SLOT_POLL_SECONDS or REVIEW_DISK_CLEANUP_TIMEOUT"; return ;; esac
+  mkdir -p "$slots"
+  while :; do
+    # The decision, one round at a time: no two count the same free space.
+    # Held only while slots and free space are read, never across the
+    # cleanup or a wait, so another round never waits on this one for long.
+    exec 5>> "$slots/review-build-admit.lock"
+    flock 5
+    # A slot is held while its flock is: a holder that exited frees it.
+    held=0 slot=""
+    for i in 1 2; do
+      if flock -n "$slots/review-build-slot.$i" true 5<&-; then slot=${slot:-$i}; else held=$(( held + 1 )); fi
+    done
+    if [ -z "$slot" ]; then
+      exec 5>&-
+      if [ "$waited" -ge "$wait" ]; then build_defer "no local build slot free after ${waited}s (two local builds are running)"; return; fi
+      [ "$waited" -gt 0 ] || echo "local CI waits for a build slot: two local builds are running (up to ${wait}s)" >&2
+      sleep "$poll"; waited=$(( waited + poll ))
+      continue
+    fi
+    [ "$need_gib" -gt 0 ] || break
+    # Each running build keeps its reservation: room for them and this one.
+    need=$(( need_gib * (held + 1) * 1073741824 ))
+    free=$(build_free_bytes 5<&-)
+    case "$free" in "" | *[!0-9]*) free=0 ;; esac
+    [ "$free" -lt "$need" ] || break
+    exec 5>&-
+    if [ "$cleaned" = false ]; then
+      # Once, outside the admission lock and bounded; then slots and free
+      # space are read again from the top, since both may have moved.
+      cleaned=true
+      echo "$(( free / 1073741824 )) GiB free, need $(( need_gib * (held + 1) )) ($need_gib for this build and each of $held running): pruning idle cargo targets (disk-cleanup.sh --targets-only, up to ${cleanup_timeout}s)" >&2
+      timeout -k 10 "$cleanup_timeout" "$cleanup" --targets-only --min-free "$need" 6<&- 9<&- >&2
+      rc=$?
+      [ "$rc" = 0 ] || echo "note: disk-cleanup.sh exited $rc$([ "$rc" != 124 ] || echo " (timed out after ${cleanup_timeout}s)")" >&2
+      continue
+    fi
+    if [ "$held" = 0 ]; then build_defer "$(( free / 1073741824 )) GiB free, need $need_gib"
+    else build_defer "$(( free / 1073741824 )) GiB free, need $(( need_gib * (held + 1) )) ($need_gib for this build and each of $held running)"; fi
+    return
+  done
+  exec 6>> "$slots/review-build-slot.$slot"
+  if ! flock -n 6; then exec 6>&- 5>&-; build_defer "build slot $slot was taken outside the admission lock"; return; fi
+  exec 5>&-
+  echo "local CI admitted: build slot $slot of 2${need:+, $(( free / 1073741824 )) GiB free}" >&2
+}
+
 # The round's report, in the shape the sized review gave it.
 cloud_report() {
   local ci_status=$1 state=$RELAYFLOW_STATE_DIR plan=$RELAYFLOW_STATE_DIR/plan/plan.json summary=$RELAYFLOW_STATE_DIR/cloud/summary.json
@@ -468,10 +567,19 @@ cloud_report() {
     | (($r.failed // "") != "" or ($r.blocking // 0) > 0) as $red
     | "- \(if $red then "FAIL" else "PASS" end) \($f): \($state)/\($f)/report.md (\($r.blocking // 0) blocker/major of \($r.total // 0) finding(s)\(if ($r.failed // "") != "" then "; \($r.failed)" else "" end))"' "$summary")
   if [ -f "$state/ci/report.md" ]; then ci_line="$state/ci/report.md"; else ci_line="(no report; see $state/logs/ci.log)"; fi
-  if [ "$ci_status" = 0 ]; then ci_line="- PASS ci: $ci_line"; else ci_line="- FAIL ci: $ci_line"; fi
+  local deferred=""
+  if [ "$ci_status" = 75 ]; then
+    deferred=$(cat "$state/logs/ci-deferred" 2>/dev/null) || true
+    deferred=${deferred#deferred: }
+    ci_line="- DEFERRED ci: not run (${deferred:-deferred}); not a pass: run again with --ci-only --final once the host has room"
+  elif [ "$ci_status" = 0 ]; then ci_line="- PASS ci: $ci_line"; else ci_line="- FAIL ci: $ci_line"; fi
   red=$(printf '%s\n%s\n' "$flow_lines" "$ci_line" | grep -c '^- FAIL ')
   if [ "$red" = 0 ]; then head="# Review: $depth, green"; else head="# Review: $depth, $red flow(s) red"; fi
-  if [ "$final" = true ]; then gate="GitHub gate: requested; the CI flow's report says whether any lane needed it"; else gate="GitHub gate: not run; before landing, run again with --ci-only --final"; fi
+  if [ "$ci_status" = 75 ]; then
+    if [ "$red" = 0 ]; then head="# Review: $depth, local CI deferred (${deferred:-deferred})"; else head="$head; local CI deferred"; fi
+  fi
+  if [ "$ci_status" = 75 ]; then gate="GitHub gate: not run (local CI deferred); before landing, run again with --ci-only --final"
+  elif [ "$final" = true ]; then gate="GitHub gate: requested; the CI flow's report says whether any lane needed it"; else gate="GitHub gate: not run; before landing, run again with --ci-only --final"; fi
   lead_line=$(jq -r --arg lead "$lead" --arg model "${cloud_model:-}" --argjson extra "$cloud_lenses" '
     def on($cli): if $cli == "claude" and $model != "" then "\($cli) on \($model)" else $cli end;
     "Reviewers on: \(on($lead)); extra lenses: \(($extra | keys | map(on(.)) | join(", ")) as $e | if $e == "" then "none" else $e end)"
@@ -491,7 +599,7 @@ cloud_report() {
     echo "$flow_lines"
     echo "$ci_line"
   } > "$state/sized-review/report.md"
-  if [ "$red" = 0 ]; then
+  if [ "$red" = 0 ] && [ "$ci_status" != 75 ]; then
     # A trusted lead receipt for Cloud release readiness. CI evidence is
     # independently fetched by the release flow/worker; this records only
     # the reported review and local CI for the exact reviewed tree. A fix
@@ -500,7 +608,21 @@ cloud_report() {
       '{sourceTree: $tree, reviewRunId: $run, reviewReported: true, openBlockers: 0,
         blockerFixesReviewed: true, localCiPassed: true}' > "$state/cloud/release-readiness.json"
   fi
-  [ "$red" = 0 ]
+  [ "$red" = 0 ] || return 1
+  # Deferred local CI is not green: 4, never 0.
+  [ "$ci_status" != 75 ] || return 4
+}
+
+# --ci-only from a prepared checkout: the CI flow (with --final, the GitHub
+# gate in it) once admitted. Returns 1 if deferred, with nothing run;
+# otherwise 0, with the flow's exit status in ci_status.
+ci_only_round() {
+  local input
+  input=$(jq -nc --argjson final "$final" '{base: "origin/main", github: $final}')
+  build_admit || return 1
+  env -u ANTHROPIC_API_KEY -u TYPESAFE_API_KEY -u FLOWS_CLOUD_TOKEN -u FLOWS_CLOUD_URL flows/node_modules/.bin/flows run --local-agent flows/ci.flow.ts --input "$input" > "$RELAYFLOW_STATE_DIR/logs/ci-only.log" 2>&1 6<&-
+  ci_status=$?
+  exec 6>&-
 }
 
 # One review round from a prepared checkout (the main body below, or the
@@ -576,7 +698,12 @@ cloud_round() {
   # CI refuses untracked files: cloud-review/ goes before it starts.
   rm -rf cloud-review
   ci_input=$(jq -nc --argjson final "$final" '{base: "origin/main", github: $final}')
-  env -u ANTHROPIC_API_KEY -u TYPESAFE_API_KEY -u FLOWS_CLOUD_TOKEN -u FLOWS_CLOUD_URL flows/node_modules/.bin/flows run --local-agent flows/ci.flow.ts --input "$ci_input" > "$state/logs/ci.log" 2>&1 &
+  # Admitted (a build slot, room on the volume) or deferred (75), beside
+  # the poll; the subshell holds the slot until CI ends.
+  (
+    build_admit || exit 75
+    env -u ANTHROPIC_API_KEY -u TYPESAFE_API_KEY -u FLOWS_CLOUD_TOKEN -u FLOWS_CLOUD_URL flows/node_modules/.bin/flows run --local-agent flows/ci.flow.ts --input "$ci_input" > "$state/logs/ci.log" 2>&1 6<&-
+  ) &
   ci_pid=$!
 
   cloud_poll "$budget" || return 3
@@ -695,10 +822,10 @@ if [ "$ci_only" = true ]; then
   # CI needs no keys (ci.flow.ts reads none): this script passes none and
   # strips the ones it knows, the Cloud token and URL among them.
   flow=ci
-  input=$(jq -nc --argjson final "$final" '{base: "origin/main", github: $final}')
-  env -u ANTHROPIC_API_KEY -u TYPESAFE_API_KEY -u FLOWS_CLOUD_TOKEN -u FLOWS_CLOUD_URL flows/node_modules/.bin/flows run --local-agent flows/ci.flow.ts --input "$input" > "$RELAYFLOW_STATE_DIR/logs/ci-only.log" 2>&1
-  status=$?
   log=$RELAYFLOW_STATE_DIR/logs/ci-only.log
+  # Deferred: nothing ran (the gate neither), so nothing is reported as run.
+  ci_only_round || exit 4
+  status=$ci_status
 else
   # The review round: planned here, reviewed in Cloud, CI here (cloud_round).
   # Its report keeps the sized review's place, .relayflow/sized-review/report.md.

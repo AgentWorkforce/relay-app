@@ -102,6 +102,20 @@ test("disk cleanup: an hourly timer runs the hashed disk-cleanup.sh as the agent
   assert.match(timer, /^Persistent=true$/m);
   assert.match(timer, /^WantedBy=timers\.target$/m);
   assert.match(setup, /^systemctl enable --now agent-host-disk-cleanup\.timer$/m);
+  // The pressure path: targets only, every five minutes, same script and user.
+  const pressure = unit("agent-host-relay-app-target-pressure.service");
+  assert.match(pressure, /^Type=oneshot$/m);
+  assert.match(pressure, /^User=agent$/m);
+  assert.match(pressure, /^Environment=HOME=\/home\/agent$/m);
+  assert.match(pressure, /^ExecStart=\/opt\/agent-host\/disk-cleanup\.sh --targets-only$/m);
+  assert.doesNotMatch(pressure, /--dry-run/);
+  assert.match(unit("agent-host-relay-app-target-pressure.timer"), /^OnCalendar=\*:00\/5$/m);
+  assert.match(setup, /^systemctl enable --now agent-host-relay-app-target-pressure\.timer$/m);
+  // agent-host-disk-pressure.* is the shared kit's: never written, enabled or disabled here.
+  for (const line of setup.split("\n")) {
+    if (/^\s*#/.test(line)) continue;
+    assert.doesNotMatch(line, /agent-host-disk-pressure/, line);
+  }
   // The policy's fixed points; its behaviour is test/disk-cleanup.test.ts.
   const script = String(source("disk-cleanup.sh"));
   assert.match(script, /^set -euo pipefail$/m);
@@ -384,8 +398,10 @@ test("review.sh runs main's flows/ against a ref whose flows/ predates them, and
   const run = review.indexOf("\n  cloud_round 2>&1 | tee");
   const refused = review.indexOf(`[ "$(flows_fingerprint)" != "$flows_before" ]`);
   assert.ok(review.indexOf("\n  overlay_main_flows ||") < hashed && hashed < run && run < refused, "hashed after the overlay, checked after the run");
-  const ciRun = review.lastIndexOf("env -u ANTHROPIC_API_KEY -u TYPESAFE_API_KEY -u FLOWS_CLOUD_TOKEN -u FLOWS_CLOUD_URL flows/node_modules/.bin/flows run --local-agent flows/ci.flow.ts");
+  const ciRun = review.indexOf("\n  ci_only_round || exit 4");
   assert.ok(ciRun > hashed && ciRun < refused, "the ci-only run sits between the hash and the check");
+  const ciOnlyRound = review.slice(review.indexOf("\nci_only_round() {"), review.indexOf("\n}\n", review.indexOf("\nci_only_round() {")));
+  assert.ok(ciOnlyRound.includes("env -u ANTHROPIC_API_KEY -u TYPESAFE_API_KEY -u FLOWS_CLOUD_TOKEN -u FLOWS_CLOUD_URL flows/node_modules/.bin/flows run --local-agent flows/ci.flow.ts"), "ci_only_round() runs the CI flow with keys stripped");
   // A refused round leaves no saved state, or an identical rerun reports it green unreviewed.
   const discard = review.slice(review.indexOf("\ndiscard_round_state() {"), review.indexOf("\n}\n", review.indexOf("\ndiscard_round_state() {")));
   assert.ok(discard.length > 0, "discard_round_state is defined");
@@ -420,7 +436,9 @@ test("review.sh --ci-only runs the CI flow alone, without keys, after stopping l
   assert.equal(review.match(/^  log=/gm)?.length, 2, "log is set in both branches");
   const stop = review.indexOf("for f in sized-review adversarial-review context-review ci; do");
   assert.ok(stop > 0 && review.includes('node flows/lib/fleet.mjs stop "$RELAYFLOW_STATE_DIR/$f/fleet" || true'));
-  assert.ok(stop < review.lastIndexOf(ciLine) && stop < review.indexOf("\n  cloud_round 2>&1 | tee"), "fleets are stopped before the ci run and the review round");
+  const ciCall = review.indexOf("\n  ci_only_round || exit 4");
+  assert.ok(ciCall > 0);
+  assert.ok(stop < ciCall && stop < review.indexOf("\n  cloud_round 2>&1 | tee"), "fleets are stopped before the ci run and the review round");
   // The round's own exit status (3 refused, 1 red), not tee's.
   assert.ok(review.includes('\n  cloud_round 2>&1 | tee "$RELAYFLOW_STATE_DIR/logs/sized-review.log"\n  status=${PIPESTATUS[0]}\n'), "status is cloud_round's, through the pipe");
   // A review round is followed by --ci-only --final, never a second review.

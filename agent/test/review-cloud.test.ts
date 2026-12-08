@@ -183,7 +183,7 @@ mkdir -p flows/node_modules/.bin ../tmp && cp -R "$LIB" flows/lib && ln -s "$LIB
 function childEnv(root: string, fake: string): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("GIT_") && !/API_KEY|FLOWS_CLOUD|REVIEW_/.test(k)) env[k] = v;
-  return { ...env, HOME: root, FAKE: fake, REVIEW_SECRETS_FILE: join(root, "secrets.env"), CLOUD_POLL_SECONDS: "0", TMPDIR: join(root, "tmp") };
+  return { ...env, HOME: root, FAKE: fake, REVIEW_SECRETS_FILE: join(root, "secrets.env"), CLOUD_POLL_SECONDS: "0", TMPDIR: join(root, "tmp"), REVIEW_MIN_FREE_GIB: "0" };
 }
 
 /** Source review.sh in the fixture repo and run one Cloud round with these arguments. */
@@ -545,4 +545,57 @@ test("the Cloud budget is the depth's cap: 30 minutes small, 60 standard, 90 dee
     assert.equal(inputOf(submit).depth, plan.depth);
     assert.match(r.out, new RegExp(`^Cloud run run-1 submitted \\(${plan.depth}, ${budget} budget minutes\\)`, "m"));
   }
+});
+
+test("local CI deferred for disk: the reviews still report, the round exits 4, says DEFERRED, and writes no release receipt", () => {
+  const fx = fixture({});
+  const cleanup = join(fx.root, "cleanup.sh");
+  writeFileSync(cleanup, `#!/bin/bash\necho "$*" >> "${join(fx.root, "cleanup.calls")}"\n`);
+  chmodSync(cleanup, 0o755);
+  const r = round(fx, ["review/x", "--intent", "x"], { REVIEW_MIN_FREE_GIB: "35", REVIEW_FREE_BYTES_CMD: `echo ${10 * 1073741824}`, REVIEW_DISK_CLEANUP: cleanup });
+  assert.equal(r.status, 4, r.out);
+  assert.equal(fx.read(join(fx.root, "cleanup.calls")), `--targets-only --min-free ${35 * 1073741824}\n`, "the cleanup ran once, asked for the reservation");
+  assert.ok(!fx.calls().some((c) => c.includes("flows/ci.flow.ts")), "the CI flow did not run");
+  assert.ok(fx.cloudCalls().some((c) => c.startsWith("run --cloud")), "the Cloud review still ran");
+  const report = fx.read(join(fx.state, "sized-review/report.md"));
+  assert.match(report, /^# Review: standard, local CI deferred \(10 GiB free, need 35\)$/m);
+  assert.match(report, /^GitHub gate: not run \(local CI deferred\); before landing, run again with --ci-only --final$/m);
+  assert.match(report, /^- DEFERRED ci: not run \(10 GiB free, need 35\); not a pass: /m);
+  assert.doesNotMatch(report, /^- PASS ci/m);
+  assert.ok(!existsSync(join(fx.state, "cloud/release-readiness.json")), "a deferred round is not release-ready");
+});
+
+/** A fake disk cleanup that logs its arguments and frees nothing. */
+function fakeCleanup(fx: ReturnType<typeof fixture>) {
+  const cleanup = join(fx.root, "cleanup.sh");
+  writeFileSync(cleanup, `#!/bin/bash\necho "$*" >> "${join(fx.root, "cleanup.calls")}"\n`);
+  chmodSync(cleanup, 0o755);
+  return { REVIEW_MIN_FREE_GIB: "35", REVIEW_FREE_BYTES_CMD: `echo ${10 * 1073741824}`, REVIEW_DISK_CLEANUP: cleanup };
+}
+
+test("--ci-only --final deferred for disk: exit 4, neither the CI flow nor the GitHub gate runs, the cleanup ran once", () => {
+  const fx = fixture({});
+  const r = spawnSync("bash", ["-c", `cd "$REPO" || exit 9
+. "$1"; shift
+export RELAYFLOW_STATE_DIR=$PWD/.relayflow
+parse_args "$@"
+ci_only_round || exit 4
+exit "$ci_status"`, "bash", script, "review/x", "--ci-only", "--final"], { cwd: fx.root, env: { ...fx.env, ...fakeCleanup(fx), REPO: fx.repo }, encoding: "utf8" });
+  assert.equal(r.status, 4, `${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, /^deferred: 10 GiB free, need 35$/m);
+  assert.deepEqual(fx.calls(), [], "no flows call: no ci.flow.ts, so no gate");
+  assert.equal(fx.read(join(fx.root, "cleanup.calls")), `--targets-only --min-free ${35 * 1073741824}\n`, "the cleanup ran exactly once");
+});
+
+test("a red Cloud flow with local CI deferred: exit 1, red head noting the defer, DEFERRED ci line, no release receipt", () => {
+  const summary = summaryOf(["adversarial-review", "context-review"]);
+  (summary.flows as Record<string, { blocking: number }>)["adversarial-review"]!.blocking = 1;
+  const fx = fixture({ summary });
+  const r = round(fx, ["review/x", "--intent", "x"], fakeCleanup(fx));
+  assert.equal(r.status, 1, r.out);
+  const report = fx.read(join(fx.state, "sized-review/report.md"));
+  assert.match(report, /^# Review: standard, 1 flow\(s\) red; local CI deferred$/m);
+  assert.match(report, /^- FAIL adversarial-review: /m);
+  assert.match(report, /^- DEFERRED ci: not run \(10 GiB free, need 35\); not a pass: /m);
+  assert.ok(!existsSync(join(fx.state, "cloud/release-readiness.json")));
 });
