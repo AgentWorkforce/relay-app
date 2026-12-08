@@ -10,8 +10,14 @@ pub(super) fn provider_ids(report: &Value) -> BTreeSet<String> {
         .filter_map(|tool| tool["id"].as_str().map(str::to_string))
         .collect()
 }
+/// Set up locally when named. Antigravity follows the core's chooser rule:
+/// installed here or already added (saved, or its hooks on), so a list that
+/// names it never takes its hooks out.
 fn eligible(tool: &Value) -> bool {
-    tool["supported"] == true || matches!(tool["id"].as_str(), Some("conductor" | "paseo"))
+    let added = tool["detected"] == true || tool["selected"] == true;
+    tool["supported"] == true
+        || matches!(tool["id"].as_str(), Some("conductor" | "paseo"))
+        || (tool["id"] == "antigravity" && added)
 }
 fn safe_state(value: &Value) -> &str {
     const STATES: &[&str] = &[
