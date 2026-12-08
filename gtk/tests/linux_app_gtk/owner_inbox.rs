@@ -181,10 +181,48 @@ fn an_answer_is_sent_and_an_expired_item_says_so(runtime: &tokio::runtime::Runti
     assert!(!page_labels(&case).contains(&OWNER_INBOX_EXPIRED.to_string()));
 }
 
-/// Approve decides through the core; Open session opens the agent's chat.
-fn an_approval_is_decided_and_its_session_opens(runtime: &tokio::runtime::Runtime) {
-    let (case, _) = signed_in_with(runtime, mixed());
+fn a_late_answer_keeps_the_next_questions_draft(runtime: &tokio::runtime::Runtime) {
+    let (case, held) = signed_in_with(runtime, mixed());
+    let release = Arc::new(tokio::sync::Notify::new());
+    let wait = release.clone();
+    let revision = Arc::new(Mutex::new(1));
+    case.answer(
+        "owner_inbox.answer",
+        Answer::with(move |params: Value| {
+            let (wait, held, revision) = (wait.clone(), held.clone(), revision.clone());
+            async move {
+                wait.notified().await;
+                Ok(settle(&held, &revision, &params))
+            }
+        }),
+    );
     case.pump(|case| count(case) == 3);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    page_button(&case, "normal-asker").emit_clicked();
+    shell.owner_inbox.set_answer_text("The first answer");
+    page_button(&case, OWNER_INBOX_SEND).emit_clicked();
+    case.pump(|case| !case.called("owner_inbox.answer").is_empty());
+
+    page_button(&case, "blocking-asker").emit_clicked();
+    shell.owner_inbox.set_answer_text("The next draft");
+    release.notify_one();
+    case.pump(|case| count(case) == 2);
+    assert_eq!(shell.owner_inbox.answer_text(), "The next draft");
+}
+
+/// Approve decides through the core; Open session selects the agent's chat.
+fn an_approval_is_decided_and_its_session_opens(runtime: &tokio::runtime::Runtime) {
+    let mut items = mixed();
+    items[0]["requester_name"] = json!("BoS");
+    let (case, _) = signed_in_with(runtime, items);
+    case.pump(|case| count(case) == 3);
+    case.app.refresh_roster();
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.roster.iter().any(|agent| agent.name == "bos"))
+    });
     case.app.go(Page::OwnerInbox);
     case.settle();
     page_button(&case, "urgent-asker").emit_clicked();
@@ -194,10 +232,15 @@ fn an_approval_is_decided_and_its_session_opens(runtime: &tokio::runtime::Runtim
     let decided = &case.called("owner_inbox.decide")[0];
     assert_eq!((&decided["request_id"], &decided["decision"]), (&json!(P_URGENT), &json!("approve")));
     case.pump(|case| count(case) == 2);
-    page_button(&case, "normal-asker").emit_clicked();
+    page_button(&case, "BoS").emit_clicked();
     page_button(&case, OWNER_INBOX_OPEN_SESSION).emit_clicked();
     case.settle();
     assert_eq!(case.app.page(), Page::Chat);
+    let shell = case.app.shell().unwrap();
+    assert_eq!(
+        shell.pages.chat.selected.borrow().as_deref(),
+        Some("elsewhere:bos@cloud")
+    );
 }
 
 /// A notification's click opens its item, through the Linux action and
@@ -244,6 +287,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "an_answer_is_sent_and_an_expired_item_says_so",
         an_answer_is_sent_and_an_expired_item_says_so,
+    ),
+    (
+        "a_late_answer_keeps_the_next_questions_draft",
+        a_late_answer_keeps_the_next_questions_draft,
     ),
     (
         "an_approval_is_decided_and_its_session_opens",

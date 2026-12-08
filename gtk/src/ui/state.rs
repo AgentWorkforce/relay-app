@@ -950,7 +950,30 @@ mod tests {
         state.work_groups.identity = "old".into();
         state.work_groups.topics = Some(Vec::new());
         state.work_groups.open.insert("g1".into());
+        let listing = serde_json::from_value(json!({
+            "signed_in": true,
+            "count": 1,
+            "items": [{
+                "kind": "question",
+                "request_id": "huq_synthetic1",
+                "severity": "normal",
+                "question": "Which branch should I use?",
+                "created_at": "2026-12-01T00:00:00Z",
+                "alerted": false
+            }],
+            "truncated": false,
+            "revision": 1,
+            "status": "ready",
+            "notification_status": "ready",
+            "withdrawn": []
+        }))
+        .unwrap();
+        state.owner_inbox.apply(listing);
+        assert!(state.owner_inbox.open_item("huq_synthetic1"));
         state.forget_account_view();
+        assert_eq!(state.owner_inbox.count(), 0);
+        assert!(state.owner_inbox.shown().is_empty());
+        assert!(state.owner_inbox.open.is_none());
         assert!(state.work_groups.topics.is_none());
         assert!(state.work_groups.identity.is_empty());
         assert!(state.work_groups.open.is_empty());

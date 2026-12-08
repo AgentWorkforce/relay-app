@@ -106,7 +106,7 @@ final class OwnerInboxModel {
     private func settled(_ id: String, _ state: OwnerInboxState) {
         list.settle(id)
         list.apply(state)
-        answer = ""
+        if answerFor == id { answer = "" }
         keepAnswer()
     }
 

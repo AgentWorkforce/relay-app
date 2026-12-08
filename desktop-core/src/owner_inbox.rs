@@ -58,8 +58,8 @@ pub const MIN_INTERVAL: Duration = Duration::from_secs(2);
 /// [`BACKOFF_MAX`].
 pub const BACKOFF: Duration = Duration::from_secs(60);
 pub const BACKOFF_MAX: Duration = Duration::from_secs(15 * 60);
-/// The wait after the site refuses the sign-in (401) or has no inbox for it
-/// (403, 404, 501, gate-only).
+/// The wait after the site refuses the sign-in (401 or 403) or has no inbox
+/// for it (404, 501 or gate-only).
 pub const ROUTE_OFF_BACKOFF: Duration = Duration::from_secs(10 * 60);
 /// A withdrawn id is reported this long.
 pub const WITHDRAWN_FOR: Duration = Duration::from_secs(10 * 60);

@@ -210,7 +210,9 @@ impl MethodExtension for AccountMethods {
             if let Some(answer) = login_item_call(core, method, raw.clone()).await {
                 return Some(answer);
             }
-            if let Some(answer) = coordination_call(&self.0, method, raw.clone()).await {
+            if let Some(answer) =
+                coordination::coordination_call(core, context, &self.0, method, raw.clone()).await
+            {
                 return Some(answer);
             }
             let inbox = self.0.coordination.owner_inbox.get().cloned();
@@ -278,75 +280,6 @@ async fn login_item_call(
             answer::<method::LoginItemStatus, _>(raw, |_| async {
                 crate::login_item::status(&config.home, &config.env)
                     .map(|enabled| LoginItemState { enabled })
-            })
-            .await,
-        ),
-        _ => None,
-    }
-}
-
-/// `coordination_advisories.status`, `.set`, `.notifications.set` and
-/// `.notifications.display`.
-async fn coordination_call(
-    account: &Arc<Account>,
-    method: &str,
-    raw: Value,
-) -> Option<Result<Value, RpcError>> {
-    use agent_relay_node::relay::protocol::ErrorKind;
-    let advisories = account.coordination.advisories.get().cloned();
-    let unavailable = || {
-        RpcError::new(
-            ErrorKind::Refused,
-            "Coordination advisories are not available in this build.",
-        )
-    };
-    match method {
-        method::CoordinationAdvisoriesStatus::NAME => Some(
-            answer::<method::CoordinationAdvisoriesStatus, _>(raw, |_| async move {
-                let advisories = advisories.ok_or_else(unavailable)?;
-                Ok(advisories.report())
-            })
-            .await,
-        ),
-        method::CoordinationAdvisoriesSet::NAME => Some(
-            answer::<method::CoordinationAdvisoriesSet, _>(raw, |request| async move {
-                let advisories = advisories.ok_or_else(unavailable)?;
-                let saved = tokio::task::spawn_blocking(move || {
-                    advisories.set_enabled(request.enabled)?;
-                    Ok::<_, String>(advisories.report())
-                })
-                .await
-                .unwrap_or_else(|_| {
-                    Err("The coordination advisories setting could not be saved.".into())
-                });
-                saved.map_err(|message| RpcError::new(ErrorKind::StoreFailed, message))
-            })
-            .await,
-        ),
-        method::CoordinationNotificationsSet::NAME => Some(
-            answer::<method::CoordinationNotificationsSet, _>(raw, |request| async move {
-                let advisories = advisories.ok_or_else(unavailable)?;
-                tokio::task::spawn_blocking(move || {
-                    advisories.set_notifications_enabled(request.enabled)?;
-                    Ok::<_, String>(advisories.report())
-                })
-                .await
-                .unwrap_or_else(|_| {
-                    Err("The urgent notification setting could not be saved.".into())
-                })
-                .map_err(|message| RpcError::new(ErrorKind::StoreFailed, message))
-            })
-            .await,
-        ),
-        method::CoordinationNotificationsDisplay::NAME => Some(
-            answer::<method::CoordinationNotificationsDisplay, _>(raw, |request| async move {
-                // The owner inbox's notifications go to the same apps.
-                if let Some(inbox) = account.coordination.owner_inbox.get() {
-                    inbox.report_display(request.permission);
-                }
-                let advisories = advisories.ok_or_else(unavailable)?;
-                advisories.report_display(request.permission);
-                Ok(advisories.report())
             })
             .await,
         ),
