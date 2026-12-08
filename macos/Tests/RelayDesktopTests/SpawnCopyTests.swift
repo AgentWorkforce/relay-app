@@ -167,6 +167,27 @@ final class SpawnCopyTests: XCTestCase {
         XCTAssertNil(SpawnCopy.fullAccessHarness(nil, "codex"))
     }
 
+    /// Antigravity's page shows the row of the harness its command-line tool
+    /// spawns as, `agy`, the same row as Settings › Messages lists.
+    func testAntigravitysPageShowsTheAgyFullAccessRow() throws {
+        let json = """
+        {"id": "agy", "label": "Antigravity CLI", "billing": true,
+         "full_access": {"detail": "Spawned agy runs with --dangerously-skip-permissions. Off uses its accept-edits mode, which lets it edit files; anything else that would ask for approval cannot be answered remotely.", "default_on": true}}
+        """
+        let agy = try JSONDecoder().decode(HarnessDescriptor.self, from: Data(json.utf8))
+        let descriptors = try descriptors() + [agy]
+        let status = SpawnStatus(harnessDescriptors: descriptors, harnesses: ["codex", "agy"], state: .live)
+        XCTAssertEqual(SpawnCopy.spawnHarness(forProvider: "antigravity"), "agy")
+        XCTAssertEqual(SpawnCopy.spawnHarness(forProvider: "codex"), "codex")
+        let row = try XCTUnwrap(SpawnCopy.fullAccessHarness(status, "antigravity"))
+        XCTAssertEqual(row, agy)
+        XCTAssertEqual(SpawnCopy.fullAccessTitle(row), "Antigravity CLI: full access")
+        XCTAssertTrue(SpawnCopy.fullAccessHarnesses(status).contains(row))
+        // Not offered: no row on the page.
+        let codexOnly = SpawnStatus(harnessDescriptors: descriptors, harnesses: ["codex"], state: .live)
+        XCTAssertNil(SpawnCopy.fullAccessHarness(codexOnly, "antigravity"))
+    }
+
     func testFullAccessIsTheChoiceMadeElseTheHarnessDefault() throws {
         XCTAssertFalse(SpawnCopy.fullAccess(nil, try descriptor("devin")))
         XCTAssertEqual(SpawnCopy.fullAccessTitle(try descriptor("devin")), "Devin: full access")
