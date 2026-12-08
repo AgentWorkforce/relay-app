@@ -247,7 +247,7 @@ struct SkipPanelView: View {
 
     private var composer: some View {
         HStack(alignment: .bottom, spacing: 8) {
-            TextField(SkipPanelCopy.placeholder, text: $panel.pageDraft, axis: .vertical)
+            TextField(SkipPanelCopy.placeholder, text: $panel.draft, axis: .vertical)
                 .textFieldStyle(.plain)
                 .zoomFont(size: 13)
                 .lineLimit(1...6)

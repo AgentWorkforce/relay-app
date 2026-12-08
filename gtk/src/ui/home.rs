@@ -1,6 +1,6 @@
-//! Home, the window's first page: the person's conversation with Skip,
-//! their direct messages with it on Agent Relay (`skip_panel.rs`), and the
-//! current work under it, Skip's projects, in place of a needs-you list. The Mac's
+//! Home, the window's first page: Skip's chat about everything the
+//! person's agents are doing (`skip_panel.rs`), and the current work under
+//! it, Skip's projects, in place of a needs-you list. The Mac's
 //! `HomePage.swift` is the reference, word for word.
 //!
 //! The projects are desktop-core's `chat.projects`; `chat.projects.refresh`
@@ -197,13 +197,14 @@ impl App {
         }
     }
 
-    /// New projects: Home and Topics.
+    /// New projects: Home, Topics and what Skip reads.
     fn projects_changed(&self) {
         match self.page() {
             Page::Home => self.render_home(),
             Page::Sessions => self.render_agent_chats(),
             _ => {}
         }
+        self.skip_page_changed();
     }
 
     /// This computer, then every machine with agents on the relay.

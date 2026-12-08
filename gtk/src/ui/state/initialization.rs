@@ -120,7 +120,6 @@ impl State {
             coordination_advisories: None,
             coordination_advisories_wanted: PendingValue::default(),
             skip: Default::default(),
-            skip_direct: Default::default(),
             workspace: Default::default(),
             work_groups: Default::default(),
             work_groups_scope: None,

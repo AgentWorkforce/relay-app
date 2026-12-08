@@ -15,46 +15,6 @@ is Home, Sessions, Your machines and Settings, with a left panel outside
 Settings (and, on Linux and Windows, the Messages page); the sessions table
 and the earlier My agents, Team and Projects pages are gone.
 
-Home's conversation is the signed-in person's direct messages with Skip on
-Agent Relay: `messages.history` and `messages.send` for the relay name `skip`,
-the name Skip.app messages, so both show one conversation, and it survives
-restarts and other devices. Home reads it when it opens, at once after an
-account or workspace switch, every 10 s and on `messages` invalidations
-while it shows, and marks Skip's newest reply read
-(`messages.mark_read`) only while Home is on screen in the window in front,
-as the Chat page does. On macOS `RelayModel` follows it as the Home endpoint
-(`showHomeConversation`); GTK reads it in `ui/skip_panel/direct.rs`. Every
-read, mark and send is pinned to the signed-in site, person and workspace
-twice. The app drops an answer for someone signed in before, and another
-account starts empty. The core is told the account too (`expect`, a
-`MessagingOwner` from the snapshot's `site_url`, `workspace_id` and
-`person.id`), so a call made just before an account switch is refused with
-`conflict` before it reaches Relaycast instead of reading or sending as the
-next account; Home treats that refusal as unsent. Nothing is read or sent
-until all three are known. Sending needs the history read first. A send refused as made (`invalid_params`,
-`not_found`, `relaycast_refused` and the like) puts the text back in the box;
-any other failure (the core going away, `relaycast_unreachable`, a timeout)
-may have delivered it, so it stays in the conversation as **Not confirmed**.
-It has no id to match, and the same words may be another message sent from
-another device, so no history read settles it: only **Dismiss** or **Edit and
-send again** (which moves it to the box) does, and it is never sent again on
-its own. A send the relay took stays as sent until a read lists its id.
-`messages.send` has no idempotency key yet, so Home claims no retrying outbox.
-Before the first message, Home offers starting questions, which go into the
-box. macOS Dictation types into the box; nothing is sent until **Send**, and
-dictated text is an ordinary message that never carries a voice request.
-Nothing on Home is labeled Fast. Home no longer asks `skip_panel.ask` for a
-page summary on its own (`SkipPanelModel.summarizesPages` is off). A call
-with Skip (macOS) stays apart from the direct messages: it keeps Home's page
-snapshot and asks `skip_panel.ask` about it when the person speaks, and its
-spoken questions and answers show under the call strip (**On calls with
-Skip**) only while the app runs; nothing from a call goes into the direct
-messages, so no voice request is sent there. Typed messages never use
-`skip_panel.ask`. Project conversation rows stay hidden until owner-bound
-project threads are verified (issue #11). The
-shared rules are `SkipDirect` (`RelayDesktopCore/SkipDirect.swift`) and
-`gtk/src/models/skip_direct.rs`.
-
 In desktop Settings one row, **Continue agents from mobile**, covers
 both native routes from the phone and is on unless turned off: Claude Code
 through `mobile_claude_handoff` and the other adapters through
@@ -954,7 +914,7 @@ other in the same commit:
 |---|---|
 | `macos/Sources/RelayDesktop/WorkspaceShell.swift`, `Navigation.swift` | `gtk/src/ui/shell.rs` |
 | `WorkspaceNavigation.swift` (left panel, `MachinePage`, `RemoteSessionView`) | `gtk/src/ui/shell/navigation.rs`, `gtk/src/ui/machine_page.rs` |
-| `HomePage.swift`, Skip in `SkipPanelModel.swift` and `RelayDesktopCore/SkipDirect.swift` | `gtk/src/ui/home.rs`, `gtk/src/ui/skip_panel.rs` and `skip_panel/direct.rs`, `gtk/src/models/skip_direct.rs` |
+| `HomePage.swift`, Skip in `SkipPanelModel.swift` | `gtk/src/ui/home.rs`, `gtk/src/ui/skip_panel.rs` |
 | Your work: `HomePersonalWork` in `HomePage.swift`, `RelayDesktopCore/PersonalWork.swift` | `gtk/src/ui/personal_work.rs`, `gtk/src/models/personal_work.rs` |
 | `AgentChatsPanel.swift` | `gtk/src/ui/agent_chats.rs` |
 | `WorkGroupTopicRow.swift` (with `WorkGroupTopicHeader` and `WorkGroupSessionLabel`, shared with Your work), work groups in `AppModel.swift` (`refreshWorkGroups`, `topicsSource`) | `gtk/src/ui/work_group_topics.rs` (`work_group_header`, `work_group_session_content`) |

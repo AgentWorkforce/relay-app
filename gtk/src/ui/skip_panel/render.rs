@@ -1,15 +1,14 @@
-//! Drawing Home's conversation with Skip, and Skip's switch in Settings ›
-//! Messages.
+//! Drawing Home's conversation, and Skip's switch in Settings › Messages.
 
-use super::{busy, heading, line_row, suggestion, MARK_ICON};
+use super::{busy, heading, suggestion, turn_row, MARK_ICON};
 use crate::models::{
-    HOME_AWAITING_REPLY, HOME_LOADING, HOME_OFF, HOME_SUGGESTIONS, HOME_SUGGESTIONS_TITLE,
-    HOME_TRY_AGAIN, SKIP_CALL, SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON, SKIP_SETTING_DETAIL,
-    SKIP_SETTING_TITLE,
+    skip_visible_text, SkipPageThread, HOME_OFF, HOME_SUGGESTIONS, HOME_SUGGESTIONS_TITLE,
+    SKIP_CALL, SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON, SKIP_SETTING_DETAIL, SKIP_SETTING_TITLE,
+    SKIP_THINKING,
 };
 use crate::ui::app::App;
 use crate::ui::settings_page::{switch_accessory, toggle_switch};
-use crate::ui::widgets::{self, clear, hbox, settings_divider, settings_row, text, LabelStyle};
+use crate::ui::widgets::{self, clear, settings_divider, settings_row, text, vbox, LabelStyle};
 use agent_relay_desktop_core::contract::method;
 use agent_relay_desktop_core::contract::skip_panel::SkipEnabledParams;
 use gtk::{glib, prelude::*};
@@ -24,18 +23,21 @@ impl App {
         };
         self.follow_skip_identity();
         let panel = &shell.skip;
-        let (enabled, direct, off, can_turn_on) = self.with_state(|state| {
+        let (enabled, thread, off, can_turn_on) = self.with_state(|state| {
             let skip = &state.skip;
+            let thread = skip.thread().filter(|_| skip.enabled()).cloned();
             let by_environment = skip.state.as_ref().is_some_and(|loaded| loaded.enabled_by_environment);
             (
                 skip.enabled(),
-                state.skip_direct.clone(),
+                thread,
                 skip.error.clone().unwrap_or_else(|| HOME_OFF.to_string()),
                 !skip.setting_pending && !by_environment,
             )
         });
-        let lines = if enabled { direct.lines() } else { Vec::new() };
-        panel.heading.set_visible(lines.is_empty());
+        let asking = thread.as_ref().is_some_and(|thread| thread.asking);
+        panel
+            .heading
+            .set_visible(thread.as_ref().is_none_or(|thread| thread.turns.is_empty()));
         panel.entry.set_sensitive(enabled);
         panel.scope.set_visible(enabled);
         panel.off.set_visible(!enabled);
@@ -47,61 +49,61 @@ impl App {
         panel.call.set_tooltip_text(Some(words));
         widgets::name(&panel.call, words);
         self.render_skip_composer();
-        let signature = format!(
-            "{enabled}|{lines:?}|{:?}|{:?}|{}|{}",
-            direct.read_error,
-            direct.send_error,
-            direct.messages.is_some(),
-            direct.awaiting_reply() && !direct.sending()
-        );
+        let signature = format!("{enabled}|{thread:?}");
         if *panel.drawn.borrow() == signature {
             return;
         }
         *panel.drawn.borrow_mut() = signature;
-        let content = &panel.content;
-        clear(content);
+        clear(&panel.content);
+        self.render_skip_thread(&panel.content, thread.as_ref());
         clear(&panel.suggestions);
-        if !enabled {
-            return;
-        }
-        for line in &lines {
-            content.append(&line_row(self, line));
-        }
-        if direct.messages.is_none() && direct.read_error.is_none() {
-            content.append(&busy(HOME_LOADING));
-        } else if direct.awaiting_reply() && !direct.sending() {
-            content.append(&text(HOME_AWAITING_REPLY, &["skip-small", "secondary"]).wrapped());
-        }
-        if let Some(error) = &direct.read_error {
-            let row = hbox(10, &[]);
-            row.append(&text(error, &["skip-small", "warn"]).wrapped().copyable());
-            row.append(&widgets::button(HOME_TRY_AGAIN, &["flat"], {
-                let again = self.on(App::read_skip_direct);
-                move || again()
-            }));
-            content.append(&row);
-        }
-        if let Some(error) = &direct.send_error {
-            content.append(&text(error, &["skip-small", "warn"]).wrapped().copyable());
-        }
-        // Questions to start with, before the conversation has any.
-        if direct.messages.as_ref().is_some_and(Vec::is_empty) && direct.outgoing.is_empty() {
-            panel.suggestions.append(&heading(HOME_SUGGESTIONS_TITLE));
-            for question in HOME_SUGGESTIONS {
-                panel.suggestions.append(&suggestion(self, question));
+        if enabled && !asking {
+            let shown: Vec<String> = match &thread {
+                Some(thread) if !(thread.suggestions.is_empty() && thread.turns.is_empty()) => {
+                    thread.suggestions.clone()
+                }
+                _ => HOME_SUGGESTIONS.iter().map(|question| question.to_string()).collect(),
+            };
+            if !shown.is_empty() {
+                panel.suggestions.append(&heading(HOME_SUGGESTIONS_TITLE));
+                for question in &shown {
+                    panel.suggestions.append(&suggestion(self, question));
+                }
             }
         }
     }
 
-    /// Send is offered for a typed message once the conversation has been
-    /// read, while no send is on its way.
+    /// Skip's summary of Home, the questions and answers, whether Skip is
+    /// thinking, and what went wrong.
+    fn render_skip_thread(&self, content: &gtk::Box, thread: Option<&SkipPageThread>) {
+        let Some(thread) = thread else {
+            return;
+        };
+        if let Some(summary) = &thread.summary {
+            let card = vbox(8, &["skip-card"]);
+            card.append(&crate::ui::transcript::markdown_box(&skip_visible_text(summary)));
+            content.append(&card);
+        }
+        for turn in &thread.turns {
+            content.append(&turn_row(turn));
+        }
+        if thread.asking {
+            content.append(&busy(SKIP_THINKING));
+        }
+        if let Some(error) = &thread.error {
+            content.append(&text(error, &["skip-small", "warn"]).wrapped().copyable());
+        }
+    }
+
+    /// Ask is offered for a typed question while Skip is not answering.
     pub(super) fn render_skip_composer(&self) {
         let Some(shell) = self.shell() else {
             return;
         };
         let can = self.with_state(|state| {
-            state.skip.enabled() && state.skip_direct.messages.is_some() && !state.skip_direct.sending()
-        }) && !shell.skip.entry.text().trim().is_empty();
+            state.skip.enabled() && state.skip.page.is_some() && !state.skip.asking()
+        })
+            && !shell.skip.entry.text().trim().is_empty();
         shell.skip.send.set_sensitive(can);
     }
 
@@ -166,9 +168,9 @@ impl App {
                 }
             });
             app.settings_changed();
-            app.render_skip_panel();
+            app.skip_page_changed();
             if enabled {
-                app.read_skip_direct();
+                app.schedule_skip_summary();
             }
         });
     }

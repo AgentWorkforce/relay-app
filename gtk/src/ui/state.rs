@@ -375,10 +375,6 @@ pub struct State {
     /// The Skip panel: whether it is on, the page shown and its
     /// conversations (`ui/skip_panel.rs`).
     pub skip: crate::models::SkipPanelData,
-    /// Home's conversation with Skip: the person's direct messages with
-    /// `skip` as last read, and sends the relay does not list yet
-    /// (`ui/skip_panel/direct.rs`).
-    pub skip_direct: crate::models::SkipDirectData,
     /// Home and Your machines (`ui/home.rs`, `ui/machine_page.rs`): Skip's
     /// projects as last read, the machine shown, and the session of one
     /// of its agents opened there.
