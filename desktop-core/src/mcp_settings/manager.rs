@@ -101,13 +101,19 @@ impl Installer {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let saved = self.replaced_selection()?;
         let previously = |id: &String| saved.as_ref().is_some_and(|previous| previous.contains(id));
+        if ids
+            .iter()
+            .any(|id| id == antigravity::ID && !self.antigravity_detected() && !previously(id))
+        {
+            return Err(RpcError::invalid_params(antigravity::NEVER_RUN));
+        }
         if ids.iter().any(|id| {
             !Self::supported_provider(id) && external::host_providers(id).is_empty()
                 // A reopened chooser may retain an existing external sidebar
                 // choice, but cannot request a new unsupported installation.
                 && !(external::setup(id, &self.home).is_some() && previously(id))
-                // Antigravity has no MCP to install. A detected local copy
-                // can be chosen; the hooks are installed before saving.
+                // A detected Antigravity can be selected even before its
+                // managed MCP configuration is written by refresh.
                 && !(id == antigravity::ID
                     && (previously(id)
                         || self.antigravity_delivery_on()
@@ -132,9 +138,8 @@ impl Installer {
         });
         let antigravity_was_on = self.antigravity_delivery_on();
         let wants_antigravity = ids.iter().any(|id| id == antigravity::ID);
-        let enable_antigravity = wants_antigravity
-            && !antigravity_was_on
-            && self.antigravity_detected();
+        let enable_antigravity =
+            wants_antigravity && !antigravity_was_on && self.antigravity_detected();
         let disable_antigravity = !wants_antigravity && antigravity_was_on;
         if enable_antigravity && !self.choose_antigravity(true) {
             return Err(RpcError::invalid_params(
@@ -189,12 +194,10 @@ impl Installer {
         Ok(selected)
     }
 
-    /// Adding Antigravity is turning its hooks on, before the choice is
-    /// saved: when they cannot go on, it is not added, and its row stays
-    /// with Add beside the reason.
+    /// Adding or repairing Antigravity requires message delivery hooks too.
     fn hooks_refuse(&self, id: &str, action: &str) -> bool {
         id == antigravity::ID
-            && action == "enable"
+            && matches!(action, "enable" | "install" | "repair" | "reinstall")
             && antigravity::SUPPORTED
             && !self.choose_antigravity(true)
     }

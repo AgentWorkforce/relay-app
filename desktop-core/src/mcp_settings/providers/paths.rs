@@ -4,6 +4,8 @@ use super::*;
 /// profile environment; resolving paths never falls back to the process HOME.
 #[derive(Clone, Debug)]
 pub(crate) struct Locations {
+    /// Antigravity App and CLI share this global MCP configuration.
+    pub antigravity: PathBuf,
     pub cursor: PathBuf,
     pub copilot_harness: PathBuf,
     pub grok: PathBuf,
@@ -35,6 +37,7 @@ impl Locations {
         }
         let openclaw_home = directory(env("OPENCLAW_STATE_DIR"), home, openclaw_default(home, env));
         Self {
+            antigravity: home.join(".gemini/config/mcp_config.json"),
             cursor: home.join(".cursor/mcp.json"),
             copilot_harness: directory(env("COPILOT_HOME"), home, home.join(".copilot"))
                 .join("mcp-config.json"),

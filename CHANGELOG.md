@@ -14,6 +14,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Antigravity can join from its own MCP tools.** On macOS, Linux and Windows, adding Antigravity installs a managed Relay MCP connection as well as message delivery hooks. The provider page checks both parts, offers Repair when MCP is missing, and points to the per-chat Receive messages switch in Sessions. A verified chat's first MCP `join_relay` call registers that chat and links its Desktop identity when the signed-in workspace supports it.
+
+- **A first MCP join can put a verified Copilot or Codex chat on the relay.** On macOS, a verified GitHub Copilot chat in VS Code or a Codex chat can say “go on the relay” without a separate local registration command. The chat's own hook registers it and syncs its Desktop identity before its MCP `join_relay` call. On Linux and Windows, Codex has the same first-join flow; Copilot's native chat verification remains unavailable there.
+
 - **Antigravity has a checkbox in Choose your providers.** On macOS, Linux and Windows, a detected Antigravity installation can now be selected during onboarding. Continuing installs its messaging hooks; clearing the choice removes them.
 
 ## v2026.12.5

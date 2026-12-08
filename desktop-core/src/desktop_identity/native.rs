@@ -27,6 +27,7 @@ pub(super) struct Capability {
     claude_active_alias: bool,
     copilot_attestation: bool,
     cursor_attestation: bool,
+    antigravity: bool,
 }
 /// Which native session kinds Cloud accepts for this account generation.
 #[derive(Clone, Copy, Default)]
@@ -40,6 +41,8 @@ pub(super) struct Support {
     pub(super) copilot: bool,
     /// Cursor chats, named by their conversation id.
     pub(super) cursor: bool,
+    /// Antigravity chats whose calls reach the managed native MCP bridge.
+    pub(super) antigravity: bool,
 }
 impl DesktopIdentitySync {
     pub(super) fn native_providers_supported(
@@ -142,6 +145,13 @@ impl DesktopIdentitySync {
                 c.account == *account && c.generation == generation && c.cursor_attestation
             })
     }
+    pub(crate) fn antigravity_supported(&self, account: &CloudAccount, generation: u64) -> bool {
+        self.native_capability
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|c| c.account == *account && c.generation == generation && c.antigravity)
+    }
     pub(super) fn native_supported(&self, account: &CloudAccount, generation: u64) -> bool {
         self.native_capability
             .lock()
@@ -195,6 +205,8 @@ impl DesktopIdentitySync {
                 == Some(1),
             cursor_attestation: response["capabilities"]["cursor_session_attestation"].as_u64()
                 == Some(1),
+            antigravity: response["capabilities"]["antigravity_session_identity"].as_u64()
+                == Some(1),
         });
         let mut capability = self
             .native_capability
@@ -239,6 +251,7 @@ impl Identities {
                 && sync.claude_active_alias_supported(account, generation),
             copilot: key.is_some() && copilot,
             cursor: key.is_some() && cursor && self.cursor_transport_attested(),
+            antigravity: sync.antigravity_supported(account, generation),
         };
         (support, key)
     }
@@ -297,6 +310,14 @@ impl Identities {
         cloud.account().is_some_and(|account| {
             self.state
                 .cursor_attestation_supported(&account, cloud.identity_sync_generation())
+        })
+    }
+    /// Cloud accepts Antigravity native IDs only for this account generation.
+    pub fn antigravity_identity_verified(&self) -> bool {
+        let cloud = &self.plugins.cloud;
+        cloud.account().is_some_and(|account| {
+            self.state
+                .antigravity_supported(&account, cloud.identity_sync_generation())
         })
     }
 
@@ -391,6 +412,7 @@ pub(super) fn attach(identity: &mut Value, target: &Target, support: Support) {
         SessionKind::ClaudeTerminal if support.claude => Some("claude"),
         SessionKind::Copilot if support.copilot => Some("copilot"),
         SessionKind::CursorCli if support.cursor => Some("cursor"),
+        SessionKind::Antigravity if support.antigravity => Some("antigravity"),
         SessionKind::Pi if support.providers => Some("pi"),
         SessionKind::Grok | SessionKind::GrokOpen if support.providers => Some("grok"),
         SessionKind::OpenCode | SessionKind::OpenCodeOpen if support.providers => Some("opencode"),
@@ -422,6 +444,7 @@ mod tests {
             claude_active_alias: false,
             copilot: false,
             cursor: false,
+            antigravity: false,
         }
     }
     #[test]

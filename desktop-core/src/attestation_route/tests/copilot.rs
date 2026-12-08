@@ -65,7 +65,15 @@ impl crate::copilot_dispatch::peer::Verifier for NativeFixture {
 struct CopilotDirectory;
 impl SessionDirectory for CopilotDirectory {
     fn sessions(&self) -> Vec<DiscoveredSession> {
-        Vec::new()
+        vec![DiscoveredSession {
+            target: Target::new(SessionKind::Copilot, REGISTERED.to_ascii_lowercase()),
+            title: "Copilot chat".into(),
+            directory: None,
+            updated_at_ms: None,
+            host: None,
+            live: true,
+            holder: None,
+        }]
     }
     fn copilot_hook(&self, pid: i32, input: &Value) -> Option<Value> {
         let sid = match pid {
@@ -180,6 +188,19 @@ pub(crate) async fn registered_copilot() -> anyhow::Result<Fixture> {
     f.negotiate(json!({"native_session_identity":1,"copilot_session_attestation":1}))
         .await;
     Ok(f)
+}
+
+#[tokio::test]
+async fn first_verified_join_does_not_issue_an_mcp_ticket_if_registration_fails() -> anyhow::Result<()> {
+    let f = fixture_with(|_| Arc::new(CopilotDirectory));
+    f.core.rediscover_workspace();
+    f.negotiate(json!({"native_session_identity":1,"copilot_session_attestation":1})).await;
+    let request = hook_request("agentrelay-join_relay", json!({}))?;
+    let error = f.outbound.handle(IN_REGISTERED, agent_relay_node::relay::peer::current_uid(), &request).await.unwrap_err();
+    assert_eq!(error.code, "attestation_unavailable");
+    let target = Target::new(SessionKind::Copilot, REGISTERED.to_ascii_lowercase());
+    assert!(f.core.store.read(|store| store.registration_for(&target).is_none()));
+    Ok(())
 }
 /// The fixture with a Cursor chat registered under `REGISTERED` and Cloud
 /// verifying Cursor proofs.

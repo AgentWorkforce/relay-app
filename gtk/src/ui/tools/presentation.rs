@@ -352,7 +352,7 @@ mod tests {
     #[test]
     fn antigravity_header_is_the_cores_status() {
         let rows = [
-            (true, "configured", "Connected", "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json."),
+            (true, "configured", "Hooks connected", "Agent Relay's hooks can deliver messages. Relay MCP setup is shown in Connection details. In a new Antigravity chat, say ‘go on the relay’ to join; open Sessions, select that chat, then choose Details to check Receive messages."),
             (true, "action_required", "Messaging off", "Agent Relay's Antigravity hooks are off, so messages to Antigravity conversations wait unheard."),
             (false, "action_required", "Action needed", "Antigravity has never run on this computer. Open Antigravity once, then add it again."),
         ];

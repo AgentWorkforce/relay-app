@@ -202,6 +202,7 @@ fn hosted(binding: &Binding, credential: &str) -> HostedConfig {
         bearer_token_file: None,
         copilot_stdio: None,
         cursor_stdio: None,
+        antigravity_stdio: None,
     }
 }
 #[test]

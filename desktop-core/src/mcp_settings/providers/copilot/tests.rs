@@ -17,6 +17,7 @@ fn config(helper: PathBuf) -> HostedConfig {
             args: crate::copilot_dispatch::peer::arguments(&binding, false),
         }),
         cursor_stdio: None,
+        antigravity_stdio: None,
     }
 }
 

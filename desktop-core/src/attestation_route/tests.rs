@@ -19,6 +19,7 @@ pub(crate) const CAST: &str = "https://cast.agentrelay.com";
 const KEY: &str = "rk_live_cloudcloud";
 pub(crate) const REGISTERED: &str = "0C6B1F0E-2F2A-4B7E-9D3C-5A1E8F7B6C4D";
 const UNREGISTERED: &str = "11111111-2222-4333-8444-555555555555";
+const FIRST_CODEX_JOIN: &str = "22222222-3333-4444-8555-666666666666";
 /// The hook process below the registered chat, and one below another chat.
 pub(crate) const IN_REGISTERED: i32 = 4100;
 const IN_UNREGISTERED: i32 = 4200;
@@ -123,6 +124,39 @@ impl SessionDirectory for Directory {
             holder: None,
         })
     }
+}
+
+struct CodexJoinDirectory;
+impl SessionDirectory for CodexJoinDirectory {
+    fn sessions(&self) -> Vec<DiscoveredSession> {
+        vec![DiscoveredSession {
+            target: Target::new(SessionKind::Codex, FIRST_CODEX_JOIN),
+            title: "Fresh Codex chat".into(),
+            directory: None,
+            updated_at_ms: None,
+            host: None,
+            live: true,
+            holder: None,
+        }]
+    }
+
+    fn codex_hook_turn_matches(&self, pid: i32, thread: &str, turn: &str) -> bool {
+        pid == IN_REGISTERED && thread == FIRST_CODEX_JOIN && turn == "turn-first"
+    }
+}
+
+#[tokio::test]
+async fn first_codex_mcp_join_denies_the_tool_if_registration_fails() {
+    let f = fixture_with(|_| Arc::new(CodexJoinDirectory));
+    let fields = json!({"session_id": FIRST_CODEX_JOIN, "turn_id":"turn-first"});
+    let failed = crate::codex_join::route(&f.outbound, IN_REGISTERED,
+        agent_relay_node::relay::peer::current_uid(), fields.clone()).await.unwrap();
+    assert_eq!(failed["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert!(f.core.store.read(|store| store.registration_for(&Target::new(
+        SessionKind::Codex, FIRST_CODEX_JOIN)).is_none()));
+    let refused = crate::codex_join::route(&f.outbound, IN_UNREGISTERED,
+        agent_relay_node::relay::peer::current_uid(), fields).await.unwrap();
+    assert_eq!(refused["hookSpecificOutput"]["permissionDecision"], "deny");
 }
 
 struct NoDirect;

@@ -1,10 +1,6 @@
-//! Antigravity as a provider. Antigravity has no hosted MCP entry here: its
-//! route in is the core's lifecycle hooks in `~/.gemini/config/hooks.json`
-//! (`antigravity_direct_delivery`, `relay::antigravity`). Adding the provider
-//! turns them on, and deselecting it takes them out. The hooks run the core
-//! executable itself, the same file the core checks a hook caller against.
-//! Where the core has them follows the core (`proof::SUPPORTED`): macOS,
-//! Linux (x64) and Windows.
+//! Antigravity's managed MCP bridge and incoming delivery hooks. The bridge
+//! keeps its provider grant inside Core; the hooks in
+//! `~/.gemini/config/hooks.json` wake conversations for incoming messages.
 use super::*;
 use agent_relay_node::relay::antigravity::{proof, AntigravityConfig, AntigravitySettings};
 
@@ -13,7 +9,7 @@ pub(super) const ID: &str = "antigravity";
 /// Where the core has no Antigravity hooks (`proof::UNSUPPORTED`), such as
 /// Linux on arm64.
 pub(super) const SUPPORTED: bool = proof::SUPPORTED;
-const NEVER_RUN: &str =
+pub(super) const NEVER_RUN: &str =
     "Antigravity has never run on this computer. Open Antigravity once, then add it again.";
 
 /// An add or removal of the hooks that failed: what it asked the hooks to
@@ -24,17 +20,33 @@ pub(super) struct HookFailure {
     error: String,
 }
 
-/// The row's state, label and detail, decided before the MCP states every
-/// other provider goes through.
-pub(super) struct Row {
-    pub state: &'static str,
-    pub label: &'static str,
-    pub detail: String,
-    pub detected: bool,
-    pub selected: bool,
-}
-
 impl Installer {
+    pub fn set_antigravity_attestation_source(&self, verified: super::claude_hook::Verified) {
+        *self.antigravity_attestation.lock().unwrap_or_else(|e| e.into_inner()) = Some(verified);
+    }
+
+    pub fn antigravity_attestation(&self) -> bool {
+        self.antigravity_attestation.lock().unwrap_or_else(|e| e.into_inner())
+            .as_ref().is_some_and(|verified| verified())
+    }
+    /// The selected managed transport, whose provider grant stays in Core.
+    pub(crate) fn antigravity_dispatch_hosted(
+        &self,
+        binding: Option<&Binding>,
+    ) -> Option<providers::HostedConfig> {
+        if !self.selection().ok().flatten()?.iter().any(|id| id == ID) {
+            return None;
+        }
+        let config = self.hosted(ID, binding)?;
+        self.native_files(ID)
+            .ok()?
+            .into_iter()
+            .next()?
+            .inspect(Some(&config))
+            .ok()?
+            .configured
+            .then_some(config)
+    }
     /// The hooks run the running core, as the core's own
     /// `AntigravitySettings` does: a development build's probe copy is
     /// not the executable the core accepts a hook caller from.
@@ -92,7 +104,7 @@ impl Installer {
     /// The last failed add or removal. Once the hooks have become what it
     /// asked for, it is over for good: turning them back later is not that
     /// failure again.
-    fn antigravity_failure(&self, delivery: bool) -> Option<String> {
+    pub(super) fn antigravity_failure(&self, delivery: bool) -> Option<String> {
         let mut failure = self
             .antigravity_failure
             .lock()
@@ -105,42 +117,10 @@ impl Installer {
         }
         failure.as_ref().map(|failure| failure.error.clone())
     }
-
-    /// A provider row for Antigravity. Delivery that is on counts as
-    /// selected, so hooks turned on in Settings or by an earlier build keep
-    /// the row in the sidebar.
-    pub(super) fn antigravity_row(&self, selected: bool) -> Row {
-        let detected = self.antigravity_detected();
-        let delivery = self.antigravity_delivery_on();
-        let failure = self.antigravity_failure(delivery);
-        let selected = selected || delivery;
-        let (state, label, detail) = if !SUPPORTED {
-            (
-                "unavailable",
-                "Not available on this platform",
-                unavailable(),
-            )
-        } else if let Some(failure) = failure {
-            ("action_required", "Action needed", failure)
-        } else if delivery {
-            ("configured", "Connected", "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json. A message reaches an Antigravity conversation at its next step or when its turn ends.".to_string())
-        } else if selected {
-            ("action_required", "Messaging off", "Agent Relay's Antigravity hooks are off, so messages to Antigravity conversations wait unheard. Turn messaging on to add them back.".to_string())
-        } else {
-            ("not_installed", "Not added", "Add Antigravity to put Agent Relay's hooks in its ~/.gemini/config/hooks.json, so Antigravity conversations can be messaged.".to_string())
-        };
-        Row {
-            state,
-            label,
-            detail,
-            detected,
-            selected,
-        }
-    }
 }
 
 /// The unsupported platform's row: the core's reason, and what still works.
-fn unavailable() -> String {
+pub(super) fn unavailable() -> String {
     format!(
         "{} Antigravity sessions are still listed and uploaded.",
         proof::UNSUPPORTED
@@ -169,13 +149,49 @@ mod tests {
     }
 
     #[test]
-    fn antigravity_is_listed_and_never_offers_mcp_setup() {
+    fn antigravity_is_listed_with_mcp_setup_when_detected() {
         let root = tempfile::tempdir().unwrap();
         let app = fixture(root.path());
         let row = row(&app);
         assert_eq!(row.name, "Antigravity");
-        assert!(!row.supported && !row.selected && !row.detected);
+        assert_eq!(row.supported, SUPPORTED);
+        assert!(!row.selected && !row.detected);
         assert!(!row.can_install && !row.can_repair && !row.can_uninstall);
+    }
+
+    #[test]
+    fn selected_antigravity_installs_token_free_mcp_beside_delivery_hooks() {
+        if !SUPPORTED {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        fs::create_dir_all(home.join(".gemini/config")).unwrap();
+        fs::write(home.join(".gemini/config/mcp_config.json"), "").unwrap();
+        let app = fixture(home);
+        let binding = Binding {
+            site_url: "https://agentrelay.com".into(),
+            workspace_id: "workspace".into(),
+            account_id: "account".into(),
+        };
+        app.set_provider_credentials(
+            &binding,
+            std::collections::BTreeMap::from([(ID.into(), "fixture-only-grant".into())]),
+        );
+        app.select(vec![ID.into()], Some(&binding), None).unwrap();
+        assert!(app.refresh(Some(&binding)).is_empty());
+        let config = fs::read_to_string(home.join(".gemini/config/mcp_config.json")).unwrap();
+        let mcp: Value = serde_json::from_str(&config).unwrap();
+        assert!(!config.contains("fixture-only-grant"));
+        assert_eq!(mcp["mcpServers"][NAME]["args"][0], "antigravity-mcp");
+        assert!(app.antigravity_delivery_on());
+        assert!(app.antigravity_dispatch_hosted(Some(&binding)).is_some());
+        let before = app.report(Some(&binding), None).tools.into_iter().find(|tool| tool.id == ID).unwrap();
+        assert_eq!(before.status_label, "Messaging unavailable");
+        app.set_antigravity_attestation_source(std::sync::Arc::new(|| true));
+        let ready = app.report(Some(&binding), None).tools.into_iter().find(|tool| tool.id == ID).unwrap();
+        assert_eq!(ready.status_label, "MCP installed, hooks on");
     }
 
     #[test]
@@ -200,7 +216,7 @@ mod tests {
         let tool = report.tools.iter().find(|tool| tool.id == ID).unwrap();
         assert_eq!(
             (tool.state.as_str(), tool.selected, tool.detected),
-            ("configured", true, true)
+            ("action_required", true, true)
         );
         let hooks: Value =
             serde_json::from_slice(&fs::read(home.join(".gemini/config/hooks.json")).unwrap())
@@ -210,7 +226,7 @@ mod tests {
             .unwrap()
             .contains("antigravity-hook --event stop"));
 
-        let report = app.manage(ID, "disable", None, None).unwrap();
+        let report = app.manage(ID, "uninstall", None, None).unwrap();
         let tool = report.tools.iter().find(|tool| tool.id == ID).unwrap();
         assert_eq!(
             (tool.state.as_str(), tool.selected),
@@ -256,14 +272,17 @@ mod tests {
         fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
         app.antigravity_settings().set_enabled(true).unwrap();
         let tool = row(&app);
-        assert_eq!((tool.state.as_str(), tool.selected), ("configured", true));
+        assert_eq!(
+            (tool.state.as_str(), tool.selected),
+            ("action_required", true)
+        );
 
         // Turned off again later, the old failure does not come back.
         app.antigravity_settings().set_enabled(false).unwrap();
         let tool = row(&app);
         assert_eq!(
             (tool.state.as_str(), tool.selected),
-            ("not_installed", false)
+            ("onboarding_needed", false)
         );
         assert_ne!(tool.detail, NEVER_RUN);
     }
@@ -279,12 +298,14 @@ mod tests {
         let app = fixture(home);
         app.set_antigravity_delivery(true).unwrap();
         let tool = row(&app);
-        assert_eq!((tool.state.as_str(), tool.selected), ("configured", true));
+        assert_eq!(
+            (tool.state.as_str(), tool.selected),
+            ("action_required", true)
+        );
     }
 
     /// A reopened provider chooser submits the providers it retains, and
-    /// both apps retain an added Antigravity: saving that choice keeps it,
-    /// and installs no MCP for it.
+    /// both apps retain an added Antigravity: saving that choice keeps it.
     #[test]
     fn choosing_providers_again_keeps_an_added_antigravity() {
         let root = tempfile::tempdir().unwrap();
@@ -297,7 +318,7 @@ mod tests {
             .expect("an added Antigravity is kept");
         let tool = report.tools.iter().find(|tool| tool.id == ID).unwrap();
         assert!(tool.selected);
-        assert!(!tool.can_install && !tool.can_uninstall);
+        assert!(tool.can_uninstall);
         assert_eq!(app.selection().unwrap(), Some(vec![ID.to_string()]));
     }
 
@@ -329,7 +350,10 @@ mod tests {
         fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
         let app = fixture(home);
         let report = app.select(vec![ID.into()], None, None).unwrap();
-        assert!(report.tools.iter().any(|tool| tool.id == ID && tool.selected));
+        assert!(report
+            .tools
+            .iter()
+            .any(|tool| tool.id == ID && tool.selected));
         assert!(app.antigravity_delivery_on());
         assert_eq!(app.selection().unwrap(), Some(vec![ID.into()]));
         app.select(vec![], None, None).unwrap();

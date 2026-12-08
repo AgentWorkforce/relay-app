@@ -9,7 +9,7 @@ import Foundation
 /// Windows (`antigravity::proof::SUPPORTED`).
 public enum AntigravityHooks {
     public static let title = "Antigravity conversations"
-    public static let onExplanation = "Agent Relay's hooks are in ~/.gemini/config/hooks.json. An Antigravity conversation gets its messages at its next step or when its turn ends."
+    public static let onExplanation = "Agent Relay's hooks can deliver messages. Relay MCP setup is shown in Connection details. In a new Antigravity chat, say ‘go on the relay’ to join; open Sessions, select that chat, then choose Details to check Receive messages."
     public static let offExplanation = "Without Agent Relay's hooks, messages for an Antigravity conversation wait in its inbox, unheard. Turn this on to add them to ~/.gemini/config/hooks.json, so an Antigravity conversation gets its messages at its next step or when its turn ends."
     /// Shown when the core reports no hooks setting: before Antigravity has
     /// run here, or where the core has no hooks (Linux on arm64).

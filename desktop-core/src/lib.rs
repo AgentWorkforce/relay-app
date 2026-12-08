@@ -20,6 +20,8 @@ pub mod coordination_advisories;
 mod copilot_attestation;
 pub mod copilot_dispatch;
 pub mod cursor_dispatch;
+pub mod antigravity_dispatch;
+mod codex_join;
 pub mod cursor_guide;
 pub mod desktop_identity;
 pub mod executable_identity;

@@ -79,6 +79,7 @@ impl Installer {
 
     pub fn credential_provider(id: &str) -> bool {
         manager::CREDENTIAL_PROVIDERS.contains(&id)
+            || id == "antigravity"
             || (copilot::COPILOT_CONNECTION_READY && id == "copilot")
     }
 
@@ -256,7 +257,17 @@ impl Installer {
                     ),
                 }
             }),
-            cursor_stdio: (id == "cursor").then(|| self.cursor_stdio(pinned)).flatten(),
+            cursor_stdio: (id == "cursor")
+                .then(|| self.cursor_stdio(pinned))
+                .flatten(),
+            antigravity_stdio: (id == "antigravity").then(|| providers::CopilotStdio {
+                command: self.cursor_helper(),
+                args: crate::antigravity_dispatch::arguments(
+                    pinned,
+                    self.cursor_development(),
+                    self.cursor_session_socket().as_deref(),
+                ),
+            }),
         })
     }
 
@@ -430,6 +441,9 @@ impl Installer {
     }
 
     pub(super) fn native_detected(&self, id: &str) -> bool {
+        if id == "antigravity" {
+            return self.antigravity_detected();
+        }
         if id == "cursor" {
             return super::external::cursor_installed(&self.native.cursor_detection_home);
         }
@@ -443,6 +457,8 @@ impl Installer {
         let locations = &self.native.locations;
         let file = |kind, path: &PathBuf| ProviderFile::new(kind, path.clone());
         let files = match id {
+            "antigravity" => vec![file(Provider::Antigravity, &locations.antigravity)
+                .with_copilot_helper(self.cursor_helper())],
             "cursor" => vec![self.cursor_file()],
             "copilot" => self.copilot_files(),
             "grok" => vec![file(Provider::Grok, &locations.grok)],

@@ -97,6 +97,52 @@ pub(super) fn managed_cursor_stdio(
         .is_some_and(|url| endpoint.is_none_or(|expected| expected == url))
 }
 
+/// Antigravity's managed stdio entry carries no bearer, and must name this
+/// helper and its exact account binding before it can be replaced or removed.
+pub(super) fn managed_antigravity_stdio(
+    entry: &Value,
+    endpoint: Option<&str>,
+    helper: Option<&Path>,
+) -> bool {
+    if entry.as_object().is_none_or(|object| {
+        object.len() != 2 || !object.contains_key("command") || !object.contains_key("args")
+    }) || !entry["command"]
+        .as_str()
+        .is_some_and(|p| known_helper(Path::new(p), helper))
+    {
+        return false;
+    }
+    let Some(args) = entry["args"]
+        .as_array()
+        .and_then(|a| a.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+    else {
+        return false;
+    };
+    if args.len() < 7
+        || args[0] != "antigravity-mcp"
+        || args[1] != "--site"
+        || args[3] != "--workspace"
+        || args[5] != "--account"
+    {
+        return false;
+    }
+    let rest = match &args[7..] {
+        ["--socket", socket, rest @ ..] if Path::new(socket).is_absolute() => rest,
+        rest => rest,
+    };
+    if !matches!(rest, [] | ["--dev"]) {
+        return false;
+    }
+    let binding = super::super::Binding {
+        site_url: args[2].into(),
+        workspace_id: args[4].into(),
+        account_id: args[6].into(),
+    };
+    binding
+        .endpoint()
+        .is_some_and(|url| endpoint.is_none_or(|expected| expected == url))
+}
+
 fn known_helper(path: &Path, current: Option<&Path>) -> bool {
     path.is_absolute()
         && (current == Some(path)

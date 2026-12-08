@@ -13,9 +13,15 @@ impl Installer {
         let mut tools: Vec<_> = manager::TOOLS
             .iter()
             .map(|(id, name)| {
-                // Antigravity has hooks, never an MCP entry: its own row.
+                // Antigravity needs both its MCP entry and delivery hooks.
                 if *id == antigravity::ID {
-                    return self.antigravity_report(name, &choices);
+                    return self.antigravity_report(
+                        name,
+                        binding,
+                        &choices,
+                        endpoint.as_deref(),
+                        helper.as_deref(),
+                    );
                 }
                 self.tool_report(
                     id,
@@ -128,7 +134,11 @@ impl Installer {
             id: id.into(),
             name: name.into(),
             detected,
-            onboarding_available: external::onboarding_available(id, &self.home, Path::new("/Applications")),
+            onboarding_available: external::onboarding_available(
+                id,
+                &self.home,
+                Path::new("/Applications"),
+            ),
             supported,
             selected,
             state: state.into(),
@@ -147,33 +157,61 @@ impl Installer {
         }
     }
 
-    /// Antigravity's row: its hooks, never a hosted MCP entry, so it has
-    /// nothing to install, repair or uninstall.
+    /// MCP status and incoming delivery are separate checks.
     fn antigravity_report(
         &self,
         name: &str,
+        binding: Option<&Binding>,
         choices: &Result<Option<Vec<String>>, String>,
+        endpoint: Option<&str>,
+        helper: Option<&str>,
     ) -> ToolIntegration {
-        let selected = choices
-            .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
-            .is_some_and(|ids| ids.iter().any(|i| i == antigravity::ID));
-        let row = self.antigravity_row(selected);
-        ToolIntegration {
-            id: antigravity::ID.into(),
-            name: name.into(),
-            detected: row.detected,
-            onboarding_available: None,
-            supported: false,
-            selected: row.selected,
-            state: row.state.into(),
-            status_label: row.label.into(),
-            detail: self.development_detail(antigravity::ID, row.detail),
-            can_install: false,
-            can_repair: false,
-            can_uninstall: false,
+        let mut tool = self.tool_report(antigravity::ID, name, binding, choices, endpoint, helper);
+        let hooks = self.antigravity_delivery_on();
+        if let Some(failure) = self.antigravity_failure(hooks) {
+            tool.state = "action_required".into();
+            tool.status_label = "Action needed".into();
+            tool.detail = failure;
+            tool.can_repair = tool.detected;
+            return tool;
         }
+        tool.selected |= hooks;
+        if !antigravity::SUPPORTED {
+            tool.supported = false;
+            tool.state = "unavailable".into();
+            tool.status_label = "Not available on this platform".into();
+            tool.detail = antigravity::unavailable();
+            tool.can_install = false;
+            tool.can_repair = false;
+        } else if (tool.state == "configured" || tool.state == "installed")
+            && !self.antigravity_attestation()
+        {
+            tool.state = "action_required".into();
+            tool.status_label = "Messaging unavailable".into();
+            tool.detail = if hooks {
+                "Relay MCP and Antigravity's delivery hooks are installed, but this account has not enabled verified Antigravity chat identity yet. Availability refreshes automatically."
+            } else {
+                "Relay MCP is installed, but Antigravity's delivery hooks are off and this account has not enabled verified Antigravity chat identity yet. Availability refreshes automatically."
+            }.into();
+            tool.can_repair = !hooks;
+        } else if tool.state == "configured" || tool.state == "installed" {
+            if hooks {
+                tool.status_label = "MCP installed, hooks on".into();
+                tool.detail = "Relay MCP is installed and Antigravity's message delivery hooks are on. Start a new Antigravity chat or reload its MCP servers, then say ‘go on the relay’. Open Sessions → chat → Details to check Receive messages for that chat.".into();
+            } else {
+                tool.state = "action_required".into();
+                tool.status_label = "Delivery off".into();
+                tool.detail = "Relay MCP is installed, but Antigravity's message delivery hooks are off. Repair this provider to receive replies in its chats.".into();
+                tool.can_repair = true;
+            }
+        } else if hooks {
+            tool.state = "action_required".into();
+            tool.status_label = "MCP setup needed".into();
+            tool.detail = "Antigravity's delivery hooks are on, but its Relay MCP tools are not ready. Repair this provider, then reload MCP servers or start a new chat.".into();
+            tool.can_repair = true;
+            tool.selected = true;
+        }
+        tool
     }
 
     /// Checking shows only while setup will verify the helper: `install`
