@@ -5,12 +5,20 @@ import Vision
 @testable import RelayDesktop
 @testable import RelayDesktopCore
 
-@MainActor func titleText(in host: NSView) throws -> [String: CGRect] {
+@MainActor func titleText(in host: NSView, topHeight: CGFloat? = nil) throws -> [String: CGRect] {
     let bitmap = try SessionRenderFixture.bitmap(for: host)
+    let image = try XCTUnwrap(bitmap.cgImage)
+    let scale = CGFloat(image.width) / host.bounds.width
+    // Recognize the header on its own so labels in the sidebar do not affect
+    // how Vision groups the session title and its adjacent controls.
+    let headerHeight = min((topHeight ?? host.bounds.height) * scale, CGFloat(image.height))
+    let header = try XCTUnwrap(image.cropping(to: CGRect(
+        x: 0, y: 0, width: CGFloat(image.width), height: headerHeight)))
+    let headerHeightInPoints = CGFloat(header.height) / scale
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.recognitionLanguages = ["en-US"]
-    try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
+    try VNImageRequestHandler(cgImage: header, options: [:]).perform([request])
     var result: [String: CGRect] = [:]
     for observation in request.results ?? [] {
         guard let text = observation.topCandidates(1).first else { continue }
@@ -18,16 +26,14 @@ import Vision
         for label in ["Rename title", "Done", "Cancel", "Polish session titles", "Codex", "Back to sessions"] {
             guard let range = text.string.range(of: label), let box = try text.boundingBox(for: range) else { continue }
             result[label] = CGRect(x: box.boundingBox.minX * host.bounds.width,
-                y: box.boundingBox.minY * host.bounds.height,
-                width: box.boundingBox.width * host.bounds.width, height: box.boundingBox.height * host.bounds.height)
+                y: host.bounds.height - (1 - box.boundingBox.minY) * headerHeightInPoints,
+                width: box.boundingBox.width * host.bounds.width, height: box.boundingBox.height * headerHeightInPoints)
         }
     }
     if let title = result["Polish session titles"] {
         // Vision interpolates substring bounds when it groups the title with
         // Rename or Done/Cancel. Measure the title as a complete observation
         // in its own crop so changing those controls cannot move its OCR box.
-        let image = try XCTUnwrap(bitmap.cgImage)
-        let scale = CGFloat(image.width) / host.bounds.width
         let crop = CGRect(x: (title.minX - 12) * scale,
             y: (host.bounds.height - title.maxY - 4) * scale,
             width: (title.width + 24) * scale, height: (title.height + 8) * scale)
@@ -72,6 +78,7 @@ import Vision
         let app = AppModel(client: client, manageSystemServices: false, defaults: defaults)
         let updater = AppUpdater(defaults: defaults, currentVersion: "1.0.0", terminate: {})
         let title = "Polish session titles"
+        let headerHeight: CGFloat = 64
         let row = LocalSessionRow.merge(uploads: [Fixture.uploadSession(sessionId: "header", title: title, cwd: "/work/relay-desktop", status: .uploaded)], sessions: [])[0]
         app.page = .sessions
         app.selectedLocalSession = row
@@ -96,7 +103,7 @@ import Vision
                 let bitmap = try SessionRenderFixture.bitmap(for: host)
                 let image = try XCTUnwrap(bitmap.cgImage)
                 let scale = CGFloat(image.width) / width
-                let header = try XCTUnwrap(image.cropping(to: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: 64 * scale)))
+                let header = try XCTUnwrap(image.cropping(to: CGRect(x: 0, y: 0, width: CGFloat(image.width), height: headerHeight * scale)))
                 let png = try XCTUnwrap(NSBitmapImageRep(cgImage: header).representation(using: .png, properties: [:]))
                 let theme = dark ? "dark" : "light"
                 try png.write(to: directory.appendingPathComponent("\(theme)-\(Int(width))-\(state).png"))
@@ -107,7 +114,7 @@ import Vision
             }
             XCTAssertEqual(app.relay.titleState(for: row).supported, true)
             XCTAssertEqual(app.relay.titleState(for: row).generatedTitle, "Polish the session title editor")
-            let resting = try titleText(in: host)
+            let resting = try titleText(in: host, topHeight: headerHeight)
             let rename = try XCTUnwrap(resting["Rename title"])
             XCTAssertNotNil(resting["Back to sessions"])
             XCTAssertNotNil(resting["Codex"])
@@ -119,7 +126,7 @@ import Vision
             let field = try XCTUnwrap(window.firstResponder as? NSTextView)
             XCTAssertEqual(field.string, title)
             field.setSelectedRange(NSRange(location: 0, length: 0))
-            let editing = try titleText(in: host)
+            let editing = try titleText(in: host, topHeight: headerHeight)
             let editedTitle = try XCTUnwrap(editing[title])
             XCTAssertEqual(editedTitle.minX, beforeTitle.minX, accuracy: 2)
             XCTAssertEqual(editedTitle.midY, beforeTitle.midY, accuracy: 3)
@@ -138,7 +145,7 @@ import Vision
                 app.selectedLocalSession = row.withTitle("A longer session title about polishing the native editor and preserving the subtitle position")
                 try await settle()
                 try snapshot("long-title")
-                let labels = try titleText(in: host)
+                let labels = try titleText(in: host, topHeight: headerHeight)
                 XCTAssertNotNil(labels["Rename title"], "Long titles must leave the edit control visible")
                 XCTAssertNotNil(labels["Codex"], "The subtitle remains visible below a truncated title")
             }
