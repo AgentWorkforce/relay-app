@@ -162,7 +162,7 @@ impl Installer {
 }
 
 /// The row once the MCP entry is ready and the hooks are on.
-pub(super) const READY: &str = "Agent Relay's tools are in Antigravity's ~/.gemini/config/mcp_config.json and its hooks are in ~/.gemini/config/hooks.json. Ask an Antigravity chat to go on the relay: it joins with the join_relay tool. A chat already open gets the tools once Antigravity reloads its MCP servers. Messages reach a chat at its next step or when its turn ends.";
+pub(super) const READY: &str = "Agent Relay's tools are in Antigravity's ~/.gemini/config/mcp_config.json and its hooks are in ~/.gemini/config/hooks.json. If Antigravity was open when you added it, restart Antigravity to load the tools. Then ask a chat to ‘go on the relay’: it joins with the join_relay tool. Messages reach a chat at its next step or when its turn ends.";
 /// Messaging is on, from Settings or an earlier build, without the tools.
 pub(super) const NO_TOOLS: &str = "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json, but its tools are not in ~/.gemini/config/mcp_config.json, so Antigravity chats cannot go on the relay. Add Antigravity to put them there.";
 /// A config file the entry cannot be written into safely.
