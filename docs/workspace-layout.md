@@ -2204,10 +2204,11 @@ GitHub Copilot is the exception to detection: it is added explicitly (from **Add
 provider** or onboarding) and never appears only because VS Code was found.
 Antigravity is added explicitly too (`desktop-core/src/mcp_settings/antigravity.rs`):
 adding it turns on the core's Antigravity hooks (`antigravity_direct_delivery`,
-`~/.gemini/config/hooks.json`) and installs the hosted MCP entry in
-`~/.gemini/config/mcp_config.json` under `mcpServers`, where a remote server's
-address is `serverUrl`, with a revocable provider grant like other credential
-providers. Uninstalling it, or clearing it in the chooser, takes both out and
+`~/.gemini/config/hooks.json`) and installs a managed stdio MCP bridge in
+`~/.gemini/config/mcp_config.json` under `mcpServers`. The bridge keeps its
+revocable provider grant inside Core and forwards calls with the current
+conversation's identity; the configuration contains no grant. Uninstalling it,
+or clearing it in the chooser, takes both out and
 leaves other servers. Its one row merges the two: hooks on with no entry say
 **Tools not added**, a file that is not a JSON object is left unchanged and
 named, and a ready row tells the person a chat goes on the relay with
