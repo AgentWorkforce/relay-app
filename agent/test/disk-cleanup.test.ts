@@ -41,7 +41,8 @@ const tmpBase = (() => {
 function envFor(root: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   for (const [k, v] of Object.entries(process.env)) if (!k.startsWith("GIT_")) env[k] = v;
-  return { ...env, HOME: root, DISK_CLEANUP_TEST_TMP: tmpBase, ...extra };
+  // The host's shared sweep lock never applies: a test that wants one names it.
+  return { ...env, HOME: root, DISK_CLEANUP_TEST_TMP: tmpBase, DISK_CLEANUP_SHARED_LOCK: join(root, "no-disk-sweep.lock"), ...extra };
 }
 
 // A fresh fixture root under the temp dir, asserted to be there.
@@ -499,8 +500,21 @@ test("target trash left by an interrupted run is swept at the next run", () => {
     for (const left of lefts) {
       mkdirSync(join(left, "debug"), { recursive: true });
       writeFileSync(join(left, "debug/blob"), Buffer.alloc(MiB));
+      writeFileSync(join(left, "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
     }
+    // Not cargo trash: no tag, and a symlink out of the checkout. Both stay.
+    const untagged = join(home, "reviews/b/desktop-core/target.disk-cleanup-trash-4242");
+    mkdirSync(untagged, { recursive: true });
+    writeFileSync(join(untagged, "notes.txt"), "mine\n");
+    const outside = join(home, "outside-target");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55\n");
+    writeFileSync(join(outside, "keep.txt"), "outside\n");
+    execFileSync("ln", ["-s", outside, join(home, "reviews/c/target.disk-cleanup-trash-4242")]);
     const line = run(home, [], {});
+    assert.equal(readFileSync(join(untagged, "notes.txt"), "utf8"), "mine\n", line);
+    assert.equal(readFileSync(join(outside, "keep.txt"), "utf8"), "outside\n", line);
+    assert.ok(present(home, "reviews/c/target.disk-cleanup-trash-4242"), "the symlink itself stays");
     for (const left of lefts) assert.ok(!existsSync(left), left);
     assert.match(line, /reviews\/b\/target\.disk-cleanup-trash-4242\(\d+(?:\.\d+)?MiB leftover\)/, line);
     assert.match(line, /reviews\/b\/gtk\/target\.disk-cleanup-trash-4242\(\d+(?:\.\d+)?MiB leftover\)/, line);
@@ -746,6 +760,238 @@ find "$d" -exec touch -h -d '3 days ago' {} +
     const line = run(home, []);
     assert.doesNotMatch(line, /unpushed commits/, line);
     assert.match(line, /deleted=\[reviews\/review-sha\([^)]*idle 72h\)\]/, line);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+// --targets-only (the 5-minute agent-host-relay-app-target-pressure timer,
+// and review.sh's admission guard). runPressure returns stdout and the log's
+// lines (none when there is no log).
+function runPressure(home: string, args: string[], env: Record<string, string>, capacity: number) {
+  assertTemp(home);
+  const out = execFileSync("bash", [script, "--targets-only", ...args], {
+    cwd: home,
+    env: envFor(home, { DISK_CLEANUP_FAKE_FS: `${home}:${capacity}`, ...env }),
+    stdio: ["ignore", "pipe", "pipe"],
+    encoding: "utf8",
+  });
+  const logFile = join(home, "state/disk-cleanup.log");
+  const lines = existsSync(logFile) ? readFileSync(logFile, "utf8").trim().split("\n") : [];
+  return { out, lines, line: lines[lines.length - 1] ?? "" };
+}
+
+// sha256 of every file under dir outside the paths `skip` names (prefixes).
+function filesOf(dir: string, skip: string[]): string {
+  const list = execFileSync("bash", ["-c", 'cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum', "files", dir], { encoding: "utf8" });
+  return list.split("\n").filter((l) => !skip.some((s) => l.includes(`  ./${s}`))).join("\n");
+}
+
+const pressureSkip = ["gtk/target/", "desktop-core/target/", "target/", ".relayflowd/"];
+
+test("targets-only at or below the cap is a no-op: no log line, nothing touched", () => {
+  const home = capHome();
+  try {
+    const r = runPressure(home, [], { DISK_CLEANUP_CAP: "70" }, 100 * MiB);
+    assert.match(r.out, /^targets-only: usage \d+% <= cap 70%: nothing to do$/m);
+    assert.deepEqual(r.lines, [], "no log line");
+    for (const rel of [...aTargets, ...bTargets, "reviews/c/target"]) assert.ok(present(home, rel), rel);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("targets-only over the cap: an open ledger entry does not keep a target; a builder or a held round lock does; evidence and source stay", async () => {
+  const home = capHome();
+  // a: open ledger entry, a .relayflow round record, a .relayflowd written
+  // during the run. b: a builder works in its target. c: a round holds its lock.
+  writeFileSync(join(home, "state/ledger.json"), JSON.stringify([{ agent: "x", status: "working", task: "t", branch: "a", updated: "x" }]));
+  execFileSync("bash", ["-c", 'mkdir -p "$1/reviews/a/.relayflow/logs" "$1/reviews/a/.relayflowd" "$1/reviews/c/.relayflow" && echo round > "$1/reviews/a/.relayflow/logs/ci.log" && touch "$1/reviews/c/.relayflow/.lock"', "x", home]);
+  const before = { a: filesOf(join(home, "reviews/a"), pressureSkip), b: filesOf(join(home, "reviews/b"), pressureSkip), c: filesOf(join(home, "reviews/c"), pressureSkip) };
+  const holders = [
+    spawn("sleep", ["60"], { cwd: join(home, "reviews/b/gtk/target"), stdio: "ignore" }),
+    spawn("flock", [join(home, "reviews/c/.relayflow/.lock"), "sleep", "60"], { cwd: home, stdio: "ignore" }),
+  ];
+  try {
+    await settle();
+    const r = runPressure(home, [], { DISK_CLEANUP_CAP: "0", DISK_CLEANUP_AFTER_RENAME: 'echo daemon >> "$DISK_CLEANUP_CHECKOUT/.relayflowd/daemon.log"' }, 12 * MiB);
+    assert.equal(r.lines.length, 1);
+    assert.match(r.line, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ targets-only freed=\d+\(/, r.line);
+    assert.deepEqual(targetsOf(r.line).sort(), aTargets, r.line);
+    assert.match(r.line, /skipped=\[[^\]]*reviews\/b:pid \d+ \(sleep\) works in it/, r.line);
+    assert.match(r.line, /skipped=\[[^\]]*reviews\/c:round lock held/, r.line);
+    assert.match(r.line, / deleted=\[\] /);
+    assert.match(r.line, /still over: \d+% > cap 0%/);
+    for (const rel of aTargets) assert.ok(!present(home, rel), rel);
+    for (const rel of [...bTargets, "reviews/c/target/debug/blob"]) assert.ok(present(home, rel), rel);
+    // Everything outside the cargo targets is as it was, the decoys included.
+    assert.equal(filesOf(join(home, "reviews/a"), pressureSkip), before.a);
+    assert.equal(filesOf(join(home, "reviews/b"), pressureSkip), before.b);
+    assert.equal(filesOf(join(home, "reviews/c"), pressureSkip), before.c);
+    for (const rel of decoys) assert.ok(present(home, rel), rel);
+    assert.equal(readFileSync(join(home, "reviews/a/.relayflowd/daemon.log"), "utf8"), "daemon\n", "the evidence written during the run stays");
+    assert.equal(readFileSync(join(home, "reviews/a/.relayflow/logs/ci.log"), "utf8"), "round\n");
+  } finally {
+    for (const p of holders) p.kill();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("targets-only goes oldest by source activity, not by .relayflowd writes, and stops once under the cap", () => {
+  const home = capHome();
+  try {
+    // a is the oldest checkout; a fresh .relayflowd write must not make it the newest.
+    execFileSync("bash", ["-c", 'mkdir -p "$1/reviews/a/.relayflowd" && echo x > "$1/reviews/a/.relayflowd/state"', "x", home]);
+    // ~9.8 MiB on 12 MiB: 82%; less a's 2 MiB of targets, 65%: under 70.
+    const r = runPressure(home, [], { DISK_CLEANUP_CAP: "70" }, 12 * MiB);
+    assert.deepEqual(targetsOf(r.line).sort(), aTargets, r.line);
+    assert.doesNotMatch(r.line, /still over/);
+    for (const rel of [...bTargets, "reviews/c/target"]) assert.ok(present(home, rel), rel);
+    assert.ok(present(home, "reviews/a/.relayflowd/state"));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("targets-only --min-free prunes under the cap until that much is free", () => {
+  const home = capHome();
+  try {
+    // ~9.8 MiB on 20 MiB: under the cap, ~10.2 MiB free; 12 MiB asked: a's targets go, then enough.
+    const r = runPressure(home, ["--min-free", String(12 * MiB)], { DISK_CLEANUP_CAP: "70" }, 20 * MiB);
+    assert.deepEqual(targetsOf(r.line).sort(), aTargets, r.line);
+    assert.match(r.line, /min-free 12(\.0)?MiB, \d+(\.\d+)?MiB free/, r.line);
+    for (const rel of [...bTargets, "reviews/c/target"]) assert.ok(present(home, rel), rel);
+    // Without --targets-only, --min-free is refused.
+    assert.throws(() => execFileSync("bash", [script, "--min-free", "1"], { cwd: home, env: envFor(home), stdio: "pipe" }));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("shared sweep lock held by another process: nothing is deleted and the pass is skipped with a log line (both modes)", async () => {
+  const home = capHome();
+  const lock = join(home, "sweep.lock");
+  writeFileSync(lock, "");
+  chmodSync(lock, 0o444);
+  const holder = spawn("flock", ["-s", lock, "sleep", "60"], { cwd: home, stdio: "ignore" });
+  try {
+    await settle();
+    const env = { DISK_CLEANUP_CAP: "0", DISK_CLEANUP_SHARED_LOCK: lock, DISK_CLEANUP_SHARED_LOCK_WAIT: "1" };
+    const r = runPressure(home, [], env, 12 * MiB);
+    assert.match(r.line, new RegExp(` targets-only freed=0\\(.* targets=\\[\\] .* skipped: disk-sweep lock ${lock} busy after 1s; nothing deleted$`), r.line);
+    const hourly = run(home, [], env, 12 * MiB);
+    assert.match(hourly, new RegExp(` run freed=0\\(.* deleted=\\[\\] targets=\\[\\] .* skipped: disk-sweep lock ${lock} busy after 1s; nothing deleted$`), hourly);
+    for (const rel of [...aTargets, ...bTargets, "reviews/c/target"]) assert.ok(present(home, rel), rel);
+  } finally {
+    holder.kill();
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("shared sweep lock free: the pass proceeds, and the read-only file is left as it was", () => {
+  const home = capHome();
+  const lock = join(home, "sweep.lock");
+  writeFileSync(lock, "kit\n");
+  chmodSync(lock, 0o444);
+  try {
+    const r = runPressure(home, [], { DISK_CLEANUP_CAP: "70", DISK_CLEANUP_SHARED_LOCK: lock }, 12 * MiB);
+    assert.deepEqual(targetsOf(r.line).sort(), aTargets, r.line);
+    assert.equal(readFileSync(lock, "utf8"), "kit\n");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("shared sweep lock absent: the pass proceeds and does not create the file", () => {
+  const home = capHome();
+  const lock = join(home, "absent-sweep.lock");
+  try {
+    const r = runPressure(home, [], { DISK_CLEANUP_CAP: "70", DISK_CLEANUP_SHARED_LOCK: lock }, 12 * MiB);
+    assert.deepEqual(targetsOf(r.line).sort(), aTargets, r.line);
+    const line = run(home, [], { DISK_CLEANUP_SHARED_LOCK: lock }, 100 * MiB);
+    assert.match(line, / run freed=/);
+    assert.ok(!existsSync(lock), "the lock file is the kit's: never created here");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+const SIG = "Signature: 8a477f597d28d172789f06886806bc55\n";
+
+test("targets-only: trash a process still uses is kept until it exits, then reclaimed; no daemon is signalled", async () => {
+  const home = capHome();
+  const pids: number[] = [];
+  const holders: ChildProcess[] = [];
+  try {
+    // Old trash of an interrupted run: one a builder works in, one a detached
+    // daemon works in, one with a file open by a process.
+    const trash = ["reviews/a/gtk/target.disk-cleanup-trash-111", "reviews/b/gtk/target.disk-cleanup-trash-222", "reviews/b/desktop-core/target.disk-cleanup-trash-333"].map((r) => join(home, r));
+    for (const t of trash) {
+      mkdirSync(join(t, "debug"), { recursive: true });
+      writeFileSync(join(t, "CACHEDIR.TAG"), SIG);
+      writeFileSync(join(t, "debug/blob"), Buffer.alloc(MiB));
+    }
+    holders.push(spawn("sleep", ["60"], { cwd: join(trash[0]!, "debug"), stdio: "ignore" }));
+    const daemon = await detachedDaemon(home, trash[1]!);
+    pids.push(daemon);
+    holders.push(spawn("bash", ["-c", 'exec 3< "$1"; sleep 60', "x", join(trash[2]!, "debug/blob")], { cwd: home, stdio: "ignore" }));
+    await settle();
+    // A process that gets into a target between the scan and the rename keeps that trash too.
+    const late = join(home, "late.pid");
+    const hook = `[ "$(basename "$DISK_CLEANUP_CHECKOUT")" = c ] || exit 0; cd "$DISK_CLEANUP_CHECKOUT"/target.disk-cleanup-trash-* && { setsid sleep 60 </dev/null >/dev/null 2>&1 & echo $! > '${late}'; }`;
+    const r = runPressure(home, [], { ...daemonEnv, DISK_CLEANUP_CAP: "0", DISK_CLEANUP_AFTER_RENAME: hook }, 12 * MiB);
+    pids.push(Number(readFileSync(late, "utf8")));
+    for (const t of trash) assert.ok(existsSync(join(t, "debug/blob")), `${t}: ${r.line}`);
+    assert.match(r.line, /reviews\/a\/gtk\/target\.disk-cleanup-trash-111:pid \d+ \(sleep\) works in it/, r.line);
+    assert.match(r.line, new RegExp(`reviews/b/gtk/target\\.disk-cleanup-trash-222:pid ${daemon} \\(${COMM}\\) works in it`), r.line);
+    assert.match(r.line, /reviews\/b\/desktop-core\/target\.disk-cleanup-trash-333:pid \d+ \(sleep\) has files open in it/, r.line);
+    assert.match(r.line, /reviews\/c\/target:pid \d+ \(sleep\) works in it \(kept as trash\)/, r.line);
+    assert.equal(readdirSync(join(home, "reviews/c")).filter((n) => n.startsWith("target.disk-cleanup-trash-")).length, 1, "c's target is kept, as trash");
+    assert.ok(!dead(daemon), "the pressure path signals no daemon");
+    // Once they exit, the next pressure run reclaims all of it.
+    for (const p of holders) p.kill("SIGKILL");
+    reap(pids);
+    for (const pid of pids) assert.ok(await gone(pid), `pid ${pid} still runs`);
+    await settle();
+    const again = runPressure(home, [], { ...daemonEnv, DISK_CLEANUP_CAP: "0" }, 12 * MiB);
+    for (const t of trash) assert.ok(!existsSync(t), `${t}: ${again.line}`);
+    assert.deepEqual(readdirSync(join(home, "reviews/c")).filter((n) => n.includes("trash")), [], again.line);
+    assert.match(again.line, /reviews\/c\/target\.disk-cleanup-trash-\d+\(\d+(?:\.\d+)?MiB leftover\)/, again.line);
+  } finally {
+    for (const p of holders) p.kill("SIGKILL");
+    reap(pids);
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
+test("pressure keeps a tagged target/ that holds git-tracked source (also in a nested clone), a keep marker or a repository", () => {
+  const home = capHome();
+  try {
+    execFileSync("bash", ["-c", `set -e
+g() { git -c user.email=t@t -c user.name=t "$@"; }
+# a: source tracked under a tagged gtk/target of the checkout itself.
+cd "$1/reviews/a" && echo 'fn main() {}' > gtk/target/main.rs && g add -f gtk/target/main.rs && g commit -qm src
+# b: a nested clone vendor/x whose tagged target/ holds a tracked file.
+mkdir -p "$1/reviews/b/vendor/x" && cd "$1/reviews/b/vendor/x" && git init -q && mkdir -p target && printf '${SIG.trim()}\\n' > target/CACHEDIR.TAG && echo data > target/data.txt && g add -f target/data.txt && g commit -qm nested
+# b: the keep marker in desktop-core/target.
+touch "$1/reviews/b/desktop-core/target/.disk-cleanup-keep"
+# c: a repository inside the target.
+git init -q "$1/reviews/c/target/inner"`, "x", home]);
+    const before = filesOf(join(home, "reviews"), []);
+    const r = runPressure(home, [], { DISK_CLEANUP_CAP: "0" }, 12 * MiB);
+    // Only the untracked, unmarked a/desktop-core/target and b/gtk/target are prunable.
+    assert.deepEqual(targetsOf(r.line).sort(), ["reviews/a/desktop-core/target", "reviews/b/gtk/target"], r.line);
+    assert.equal(readFileSync(join(home, "reviews/a/gtk/target/main.rs"), "utf8"), "fn main() {}\n");
+    assert.equal(readFileSync(join(home, "reviews/b/vendor/x/target/data.txt"), "utf8"), "data\n");
+    assert.ok(present(home, "reviews/b/vendor/x/target/CACHEDIR.TAG"));
+    const after = filesOf(join(home, "reviews"), []);
+    const lost = before.split("\n").filter((l) => !after.includes(l));
+    assert.ok(lost.length > 0 && lost.every((l) => l.includes("  ./a/desktop-core/target/") || l.includes("  ./b/gtk/target/")), lost.join("\n"));
+    for (const rel of ["reviews/b/desktop-core/target/debug/blob", "reviews/c/target/debug/blob", "reviews/c/target/inner/.git"]) assert.ok(present(home, rel), rel);
+    // The hourly cap pass keeps them too.
+    const hourly = run(home, [], { DISK_CLEANUP_CAP: "0" }, 12 * MiB);
+    assert.match(hourly, / targets=\[\] /, hourly);
+    assert.equal(readFileSync(join(home, "reviews/a/gtk/target/main.rs"), "utf8"), "fn main() {}\n");
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
