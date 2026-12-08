@@ -564,3 +564,38 @@ test("local CI deferred for disk: the reviews still report, the round exits 4, s
   assert.doesNotMatch(report, /^- PASS ci/m);
   assert.ok(!existsSync(join(fx.state, "cloud/release-readiness.json")), "a deferred round is not release-ready");
 });
+
+/** A fake disk cleanup that logs its arguments and frees nothing. */
+function fakeCleanup(fx: ReturnType<typeof fixture>) {
+  const cleanup = join(fx.root, "cleanup.sh");
+  writeFileSync(cleanup, `#!/bin/bash\necho "$*" >> "${join(fx.root, "cleanup.calls")}"\n`);
+  chmodSync(cleanup, 0o755);
+  return { REVIEW_MIN_FREE_GIB: "35", REVIEW_FREE_BYTES_CMD: `echo ${10 * 1073741824}`, REVIEW_DISK_CLEANUP: cleanup };
+}
+
+test("--ci-only --final deferred for disk: exit 4, neither the CI flow nor the GitHub gate runs, the cleanup ran once", () => {
+  const fx = fixture({});
+  const r = spawnSync("bash", ["-c", `cd "$REPO" || exit 9
+. "$1"; shift
+export RELAYFLOW_STATE_DIR=$PWD/.relayflow
+parse_args "$@"
+ci_only_round || exit 4
+exit "$ci_status"`, "bash", script, "review/x", "--ci-only", "--final"], { cwd: fx.root, env: { ...fx.env, ...fakeCleanup(fx), REPO: fx.repo }, encoding: "utf8" });
+  assert.equal(r.status, 4, `${r.stdout}${r.stderr}`);
+  assert.match(r.stderr, /^deferred: 10 GiB free, need 35$/m);
+  assert.deepEqual(fx.calls(), [], "no flows call: no ci.flow.ts, so no gate");
+  assert.equal(fx.read(join(fx.root, "cleanup.calls")), `--targets-only --min-free ${35 * 1073741824}\n`, "the cleanup ran exactly once");
+});
+
+test("a red Cloud flow with local CI deferred: exit 1, red head noting the defer, DEFERRED ci line, no release receipt", () => {
+  const summary = summaryOf(["adversarial-review", "context-review"]);
+  (summary.flows as Record<string, { blocking: number }>)["adversarial-review"].blocking = 1;
+  const fx = fixture({ summary });
+  const r = round(fx, ["review/x", "--intent", "x"], fakeCleanup(fx));
+  assert.equal(r.status, 1, r.out);
+  const report = fx.read(join(fx.state, "sized-review/report.md"));
+  assert.match(report, /^# Review: standard, 1 flow\(s\) red; local CI deferred$/m);
+  assert.match(report, /^- FAIL adversarial-review: /m);
+  assert.match(report, /^- DEFERRED ci: not run \(10 GiB free, need 35\); not a pass: /m);
+  assert.ok(!existsSync(join(fx.state, "cloud/release-readiness.json")));
+});
