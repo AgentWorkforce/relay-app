@@ -263,23 +263,41 @@ final class OwnerInboxTests: XCTestCase {
         }
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let app = appModel(for: core)
+        var openedWindows: [String] = []
+        app.registerOpenWindow { openedWindows.append($0) }
+        // A notification can launch the app before the first status snapshot.
+        XCTAssertTrue(app.openOwnerInboxLink(OwnerInbox.link + Self.qNew))
+        XCTAssertEqual(app.page, .ownerInbox)
+        XCTAssertEqual(openedWindows, [AppInfo.mainWindowID])
+        XCTAssertEqual(core.callCount("owner_inbox.status"), 0)
         await app.bootstrapIfNeeded()
         defer { app.shutdown() }
+        let attached = await eventually { app.phase == .attached }
+        XCTAssertTrue(attached)
         await app.relay.refresh(.roster)
         let rosterLoaded = await eventually { app.relay.roster.contains { $0.name == "builder" } }
         XCTAssertTrue(rosterLoaded)
 
-        var openedWindows: [String] = []
-        app.registerOpenWindow { openedWindows.append($0) }
-        XCTAssertTrue(app.openOwnerInboxLink(OwnerInbox.link + Self.qNew))
-        XCTAssertEqual(app.page, .ownerInbox)
-        XCTAssertEqual(openedWindows, [AppInfo.mainWindowID])
         let opened = await eventually { app.ownerInbox.list.open == Self.qNew }
         XCTAssertTrue(opened)
 
         app.openOwnerInboxSession("BuILDER")
         XCTAssertEqual(app.page, .chat)
         XCTAssertEqual(app.selectedChatAgent, .elsewhere("builder@box"))
+    }
+
+    func testAppModelDiscardsALaunchNotificationWhenSignedOut() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        core.on("owner_inbox.status") { _ in Self.listing(Self.mixed(), 1) }
+        let app = appModel(for: core)
+        XCTAssertTrue(app.openOwnerInboxLink(OwnerInbox.link + Self.qNew))
+        await app.bootstrapIfNeeded()
+        defer { app.shutdown() }
+        let signedOut = await eventually { app.core?.account.state == .signedOut }
+        XCTAssertTrue(signedOut)
+        XCTAssertNil(app.ownerInbox.list.wanted)
+        XCTAssertEqual(core.callCount("owner_inbox.status"), 0)
     }
 
     private func appModel(for core: FakeCore) -> AppModel {

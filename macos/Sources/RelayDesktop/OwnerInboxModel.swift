@@ -87,10 +87,13 @@ final class OwnerInboxModel {
         }
     }
 
-    /// Signed out, or another person or workspace: nothing is kept.
-    func clear() {
+    /// Clears the previous account's inbox. Only the first signed-in
+    /// snapshot may retain a notification link received at launch.
+    func clear(preservePendingLink: Bool = false) {
+        let wanted = preservePendingLink ? list.wanted : nil
         generation += 1
         list = OwnerInboxList()
+        list.wanted = wanted
         answer = ""
         answerFor = nil
     }
@@ -138,7 +141,9 @@ extension AppModel {
         guard ownerInbox.open(link: link) else { return false }
         showOwnerInbox()
         showMainWindow()
-        Task { await ownerInbox.refresh() }
+        // A notification can launch the app before it has an account
+        // snapshot. The first signed-in snapshot resolves the pending link.
+        if core != nil { Task { await ownerInbox.refresh() } }
         return true
     }
 
