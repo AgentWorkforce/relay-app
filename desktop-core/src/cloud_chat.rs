@@ -1497,7 +1497,7 @@ pub async fn call(core: &Arc<Core>, method: &str, raw: Value) -> Option<Result<V
 
 mod history_page;
 mod page_question;
-pub(crate) use page_question::{ask_once, ask_streaming, stream};
+pub(crate) use page_question::ask_once;
 pub use history_page::HistoryEventsPage;
 
 #[cfg(test)]

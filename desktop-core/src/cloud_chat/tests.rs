@@ -1202,32 +1202,3 @@ async fn a_page_question_goes_to_skip_chat_with_the_briefing_and_saves_nothing()
     assert!(!body["messages"].to_string().contains("Earlier"));
     assert_eq!(std::fs::read(h.conversation_path()).unwrap(), before);
 }
-
-#[tokio::test]
-async fn a_spoken_page_question_asks_skip_for_a_short_answer_over_the_bridge() {
-    let h = Harness::new();
-    let panel = crate::skip_panel::for_core(&h.core);
-    panel.set_enabled(true).unwrap();
-    h.answer_chat(reply("It's waiting on CI."));
-    let last_question = |params: Value| {
-        let panel = &panel;
-        let h = &h;
-        async move {
-            crate::skip_panel::call(&h.core, panel, "skip_panel.ask", params)
-                .await
-                .unwrap()
-                .unwrap();
-            let body = h.cloud.last_body("POST /workspaces/workspace/skip/chat");
-            body["messages"].as_array().unwrap().last().unwrap()["content"]
-                .as_str()
-                .unwrap()
-                .to_string()
-        }
-    };
-    let page = json!({"title": "Sessions", "text": "- fix-ci · claude"});
-    let typed = last_question(json!({"page": page, "question": "Why?"})).await;
-    let spoken = last_question(json!({"page": page, "question": "Why?", "spoken": true})).await;
-    assert_eq!(typed, format!("Why?\n\n{}", crate::skip_panel::QUESTION_SUFFIX));
-    assert_eq!(spoken, format!("Why?\n\n{}", crate::skip_panel::SPOKEN_SUFFIX));
-    assert_ne!(typed, spoken);
-}

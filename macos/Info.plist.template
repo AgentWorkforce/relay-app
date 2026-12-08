@@ -4,8 +4,6 @@
 <dict>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Agent Relay selects the terminal tab or pane where your session is already running.</string>
-	<key>NSMicrophoneUsageDescription</key>
-	<string>Agent Relay uses the microphone while you are on a call with Skip.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
