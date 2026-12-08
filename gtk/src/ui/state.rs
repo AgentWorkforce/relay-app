@@ -381,10 +381,6 @@ pub struct State {
     pub workspace: WorkspaceData,
     /// Topics' pipeline source: the work groups as last read.
     pub work_groups: WorkGroupTopicsData,
-    /// Who the serving side attests the work groups are scoped to. The
-    /// core's `work_groups.read` attests none, so Home's Your work says it
-    /// can't confirm which work is the person's and reads nothing for it.
-    pub work_groups_scope: Option<crate::models::WorkGroupsScope>,
     /// The shown statuses: the core's last answer under the changes on their way.
     pub claude_delivery: Option<ClaudeDeliveryStatus>,
     pub claude_delivery_pending: PendingStatuses<ClaudeDeliveryStatus>,

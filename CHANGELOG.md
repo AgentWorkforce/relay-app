@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **Skip on Home is back to beta only.** On macOS, Linux and Windows, Home no longer shows your direct messages with Skip or the call button (macOS) in this release; both stay in beta. Home works as it did in v2026.12.4.
+- **Skip on Home and Your work are back to beta only.** On macOS, Linux and Windows, Home no longer shows your direct messages with Skip, the call button (macOS) or the *Your work* section in this release; they stay in beta. Home works as it did in v2026.12.4.
 
 - **Antigravity has a checkbox in Choose your providers.** On macOS, Linux and Windows, a detected Antigravity installation can now be selected during onboarding. Continuing installs its messaging hooks; clearing the choice removes them.
 

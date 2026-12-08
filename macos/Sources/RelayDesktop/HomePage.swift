@@ -39,7 +39,6 @@ struct HomePage: View {
             VStack(alignment: .leading, spacing: zoom.scale(28)) {
                 HomeConversation(panel: panel)
                 HomeCurrentWork()
-                HomePersonalWork()
             }
             .padding(.horizontal, zoom.scale(28))
             .padding(.vertical, zoom.scale(36))
@@ -51,7 +50,6 @@ struct HomePage: View {
             // Read now and every few minutes while Home is shown.
             while !Task.isCancelled {
                 await model.refreshProjects()
-                await model.refreshPersonalWork()
                 try? await Task.sleep(for: .seconds(180))
             }
         }
@@ -227,78 +225,6 @@ private struct HomeCurrentWork: View {
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(CloudTheme.border, lineWidth: 1))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             }
-        }
-    }
-}
-
-/// Your work: the work groups attested as the person's, read-only and
-/// always open, each session opening here only when it is on this
-/// computer; every other session stays listed with why it does not open.
-/// `gtk/src/ui/personal_work.rs` draws the same.
-private struct HomePersonalWork: View {
-    @Environment(AppModel.self) private var model
-    @Environment(\.uiZoom) private var zoom
-    @State private var missing: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: zoom.scale(10)) {
-            Text(PersonalWorkCopy.title).zoomFont(size: 15, weight: .semibold)
-            switch model.personalWork {
-            case .reading:
-                HStack(spacing: 6) { ProgressView().controlSize(.mini); Text(PersonalWorkCopy.reading) }
-                    .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-            case .unavailableScope:
-                note(PersonalWorkCopy.unavailableScope)
-            case .unavailableRead:
-                note(PersonalWorkCopy.unavailableRead)
-            case .ok(let topics) where topics.isEmpty:
-                note(PersonalWorkCopy.empty)
-            case .ok(let topics):
-                // Presence lapses at its expiry without another read.
-                TimelineView(.periodic(from: .now, by: 30)) { context in
-                    VStack(spacing: 0) {
-                        ForEach(Array(topics.enumerated()), id: \.element.id) { index, topic in
-                            if index > 0 { Divider().overlay(CloudTheme.border) }
-                            card(topic, now: context.date)
-                        }
-                    }
-                    .background(RoundedRectangle(cornerRadius: 10).fill(CloudTheme.card))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(CloudTheme.border, lineWidth: 1))
-                    .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
-            }
-        }
-    }
-
-    private func note(_ text: String) -> some View {
-        Text(text).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-            .fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func card(_ work: PersonalWorkTopic, now: Date) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            WorkGroupTopicHeader(topic: work.topic, now: now)
-            VStack(alignment: .leading, spacing: 2) {
-                ForEach(work.sessions) { session in
-                    let present = session.node.isPresent(at: now)
-                    switch session.chat {
-                    case .local(let row):
-                        Button {
-                            missing = model.openPersonalWorkSession(row: row) ? nil : "\(work.id)|\(session.id)"
-                        } label: {
-                            WorkGroupSessionLabel(
-                                node: session.node, depth: session.depth, present: present,
-                                note: missing == "\(work.id)|\(session.id)" ? HomeCopy.notOnThisComputer : nil)
-                        }
-                        .buttonStyle(NavButtonStyle(kind: .sidebar))
-                    case .none:
-                        WorkGroupSessionLabel(node: session.node, depth: session.depth, present: present,
-                                              note: PersonalWorkCopy.ownerNotAttested)
-                            .accessibilityElement(children: .combine)
-                    }
-                }
-            }
-            .zoomPadding(.horizontal, 14).zoomPadding(.bottom, 12)
         }
     }
 }

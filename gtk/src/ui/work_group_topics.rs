@@ -53,7 +53,7 @@ impl App {
     /// agree, show Skip's projects instead. Another person or workspace
     /// starts over, and an answer for the last one is dropped.
     pub(in crate::ui) fn refresh_work_groups(&self) {
-        if !self.agent_chats_topics() && !self.personal_work_reads() {
+        if !self.agent_chats_topics() {
             return;
         }
         let identity = self.projects_identity();
@@ -72,14 +72,8 @@ impl App {
         if dropped {
             self.render_topics();
         }
-        if workspace.is_empty() || reading {
-            return;
-        }
         // A core without the method has no work groups to read.
-        if !self.bridge().offers(method::WorkGroupsRead::NAME) {
-            if !self.update_state(|state| std::mem::replace(&mut state.work_groups.failed, true)) {
-                self.render_topics();
-            }
+        if workspace.is_empty() || reading || !self.bridge().offers(method::WorkGroupsRead::NAME) {
             return;
         }
         self.update_state(|state| state.work_groups.reading = true);
@@ -92,21 +86,12 @@ impl App {
                     return false;
                 }
                 groups.reading = false;
-                if current != identity {
+                let (Ok(answer), true) = (result, current == identity) else {
                     return false;
-                }
-                // An outage keeps Topics' topics; Your work says it can't
-                // be read until a read succeeds.
-                let Ok(answer) = result else {
-                    return !std::mem::replace(&mut groups.failed, true);
                 };
                 let topics = WorkGroupTopic::from_answer(&answer, &workspace);
-                let changed = groups.topics != topics
-                    || groups.answer.as_ref() != Some(&answer)
-                    || groups.failed;
+                let changed = groups.topics != topics;
                 groups.topics = topics;
-                groups.answer = Some(answer);
-                groups.failed = false;
                 changed
             });
             if changed {
@@ -233,49 +218,6 @@ fn work_group_row(
     header.add_css_class("flat");
     header.add_css_class("topic-header");
     widgets::action_cursor(&header);
-    let content = work_group_header(topic, present);
-    header.set_child(Some(&content));
-    widgets::name(
-        &header,
-        &format!("{}, {}", topic.label, if open { "Expanded" } else { "Collapsed" }),
-    );
-    header.set_widget_name(&format!("work-group {}", topic.id));
-    let id = topic.id.clone();
-    let toggle = app.on(move |app| {
-        app.update_state(|state| {
-            let open = &mut state.work_groups.open;
-            if !open.remove(&id) {
-                open.insert(id.clone());
-            }
-        });
-        app.render_topics();
-    });
-    header.connect_clicked(move |_| toggle());
-    root.append(&header);
-
-    if open {
-        let sessions = vbox(2, &[]);
-        widgets::pad(&sessions, 0, Some(14), Some(12));
-        for ((depth, node), present) in topic.outline().into_iter().zip(present) {
-            sessions.append(&work_group_session(
-                app,
-                &topic.id,
-                node,
-                depth,
-                *present,
-                missing == Some(node.session.key().as_str()),
-            ));
-        }
-        root.append(&sessions);
-    }
-    root
-}
-
-/// A work group's summary, tags, pull requests, sessions, how many are
-/// active (`present`, in outline order) and the requests still open:
-/// Topics' row header and Home's Your work card header. The Mac's
-/// `WorkGroupTopicHeader` draws the same.
-pub(in crate::ui) fn work_group_header(topic: &WorkGroupTopic, present: &[bool]) -> gtk::Box {
     let content = vbox(6, &[]);
     widgets::pad(&content, 14, None, None);
 
@@ -320,40 +262,41 @@ pub(in crate::ui) fn work_group_header(topic: &WorkGroupTopic, present: &[bool])
     }
     content.append(&line);
 
-    content
-}
+    header.set_child(Some(&content));
+    widgets::name(
+        &header,
+        &format!("{}, {}", topic.label, if open { "Expanded" } else { "Collapsed" }),
+    );
+    header.set_widget_name(&format!("work-group {}", topic.id));
+    let id = topic.id.clone();
+    let toggle = app.on(move |app| {
+        app.update_state(|state| {
+            let open = &mut state.work_groups.open;
+            if !open.remove(&id) {
+                open.insert(id.clone());
+            }
+        });
+        app.render_topics();
+    });
+    header.connect_clicked(move |_| toggle());
+    root.append(&header);
 
-/// One of a work group's sessions, `depth` spawns down, with `note` under
-/// its name when there is one to say. The Mac's `WorkGroupSessionLabel`
-/// draws the same.
-pub(in crate::ui) fn work_group_session_content(
-    node: &WorkGroupNode,
-    depth: usize,
-    present: bool,
-    note: Option<&str>,
-) -> gtk::Box {
-    let row = hbox(8, &[]);
-    let indent = INDENT * depth.min(DEEPEST) as i32;
-    super::zoom::margins(&row, 6, 6, 6, 6 + indent);
-    let badge = widgets::agent_badge(&node.session.source, 16);
-    badge.set_valign(gtk::Align::Start);
-    row.append(&badge);
-    let words = vbox(2, &[]);
-    words.set_hexpand(true);
-    words.append(&text(&node.name, &["caption", "row-title"]).ellipsized());
-    if let Some(note) = note {
-        words.append(&text(note, &["caption", "secondary"]).wrapped());
+    if open {
+        let sessions = vbox(2, &[]);
+        widgets::pad(&sessions, 0, Some(14), Some(12));
+        for ((depth, node), present) in topic.outline().into_iter().zip(present) {
+            sessions.append(&work_group_session(
+                app,
+                &topic.id,
+                node,
+                depth,
+                *present,
+                missing == Some(node.session.key().as_str()),
+            ));
+        }
+        root.append(&sessions);
     }
-    row.append(&words);
-    if present {
-        let dot = Dot::colored(7, Color::Green);
-        dot.widget.set_valign(gtk::Align::Start);
-        let active = work_group_active(1);
-        dot.widget.set_tooltip_text(Some(&active));
-        widgets::name(&dot.widget, &active);
-        row.append(&dot.widget);
-    }
-    row
+    root
 }
 
 /// Suggested, Completed: a word in an outlined capsule.
@@ -377,8 +320,27 @@ fn work_group_session(
     button.add_css_class("flat");
     button.add_css_class("topic-chat");
     widgets::action_cursor(&button);
-    let note = missing.then_some(HOME_NOT_ON_THIS_COMPUTER);
-    let row = work_group_session_content(node, depth, present, note);
+    let row = hbox(8, &[]);
+    let indent = INDENT * depth.min(DEEPEST) as i32;
+    super::zoom::margins(&row, 6, 6, 6, 6 + indent);
+    let badge = widgets::agent_badge(&node.session.source, 16);
+    badge.set_valign(gtk::Align::Start);
+    row.append(&badge);
+    let words = vbox(2, &[]);
+    words.set_hexpand(true);
+    words.append(&text(&node.name, &["caption", "row-title"]).ellipsized());
+    if missing {
+        words.append(&text(HOME_NOT_ON_THIS_COMPUTER, &["caption", "secondary"]));
+    }
+    row.append(&words);
+    if present {
+        let dot = Dot::colored(7, Color::Green);
+        dot.widget.set_valign(gtk::Align::Start);
+        let active = work_group_active(1);
+        dot.widget.set_tooltip_text(Some(&active));
+        widgets::name(&dot.widget, &active);
+        row.append(&dot.widget);
+    }
     button.set_child(Some(&row));
     widgets::name(&button, &node.name);
     button.set_widget_name(&format!("work-group-session {}", node.session.key()));
