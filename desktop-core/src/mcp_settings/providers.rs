@@ -94,7 +94,8 @@ impl HostedConfig {
         }
         if provider == Provider::Antigravity {
             if let Some(stdio) = &self.antigravity_stdio {
-                return json!({"command":stdio.command,"args":stdio.args});
+                return json!({"command":stdio.command,"args":stdio.args,
+                    "tools":{"join_relay":{"eager":true}}});
             }
         }
         if provider == Provider::CopilotHarness {

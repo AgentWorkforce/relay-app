@@ -34,6 +34,20 @@ fn antigravity_repairs_empty_config_without_exposing_its_grant() {
     file.install(&config).unwrap();
     let written = fs::read_to_string(&path).unwrap();
     assert!(!written.contains("fixture-grant"));
+    let installed: Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(
+        installed["mcpServers"][NAME]["tools"]["join_relay"]["eager"],
+        true
+    );
+    assert!(file.inspect(Some(&config)).unwrap().configured);
+    let mut legacy = installed;
+    legacy["mcpServers"][NAME]
+        .as_object_mut()
+        .unwrap()
+        .remove("tools");
+    fs::write(&path, legacy.to_string()).unwrap();
+    assert!(!file.inspect(Some(&config)).unwrap().configured);
+    file.install(&config).unwrap();
     assert!(file.inspect(Some(&config)).unwrap().configured);
     let mut rotated = config.clone();
     rotated

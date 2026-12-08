@@ -105,7 +105,11 @@ pub(super) fn managed_antigravity_stdio(
     helper: Option<&Path>,
 ) -> bool {
     if entry.as_object().is_none_or(|object| {
-        object.len() != 2 || !object.contains_key("command") || !object.contains_key("args")
+        let has_eager_tools =
+            object.get("tools") == Some(&serde_json::json!({"join_relay":{"eager":true}}));
+        (object.len() != 2 && !(object.len() == 3 && has_eager_tools))
+            || !object.contains_key("command")
+            || !object.contains_key("args")
     }) || !entry["command"]
         .as_str()
         .is_some_and(|p| known_helper(Path::new(p), helper))
