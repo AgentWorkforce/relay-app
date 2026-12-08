@@ -33,7 +33,10 @@ disagree with the version, so the version is the only input.
   `macos/Sources/RelayDesktopCore/BetaFeatures.swift`. The app's
   `BetaFeatures.enabled`, in `HomePageConversation.swift`, reads
   `AppInfo.version`, the bundle's `CFBundleShortVersionString`, which
-  `scripts/build-app.sh --version` sets.
+  `scripts/build-app.sh --version` sets. Home's decisions (which
+  conversation, the call button, Your work, page summaries) are one value,
+  `BetaFeatures.home(version:)`, which the app reads as `BetaHome.thisBuild`
+  and `BetaFeaturesTests` checks for a stable and a beta version.
 - Linux and Windows: `beta_features::enabled()` in `gtk/src/beta_features.rs`.
   It reads `agent_relay_node::VERSION`, which `scripts/build-gtk.sh` and
   `scripts/build-windows.sh` set from the release version.
@@ -47,8 +50,8 @@ and the cases together.
 1. Check the gate where the feature enters the UI, not in models or the core.
    Models, the core and its RPCs stay the same in both channels, so beta keeps
    all of it and graduating changes only the UI.
-   - macOS: check `BetaFeatures.enabled` in views and in `MainWindowView`'s
-     wiring only. Under `swift test`, `Bundle.main` is the test runner, whose
+   - macOS: check `BetaFeatures.enabled`, or a decision in
+     `BetaHome.thisBuild`, in views and in `MainWindowView`'s wiring only. Under `swift test`, `Bundle.main` is the test runner, whose
      version says nothing about the channel, so model code must not read the
      gate.
    - GTK: check `crate::beta_features::enabled()` with one early return or
@@ -70,8 +73,8 @@ and the cases together.
 
 ## Graduating a feature
 
-1. Delete the feature's checks: search for `BetaFeatures.enabled` and
-   `beta_features::enabled` next to it.
+1. Delete the feature's checks: search for `BetaFeatures.enabled`,
+   `BetaHome` and `beta_features::enabled` next to it.
 2. Delete its stable path, its stable-only words and its stable tests (for
    Home's Skip: `HomePageConversation.swift`, `skip_panel/ask.rs`,
    `skip_panel_stable.rs`, `settingDetailStable` / `SKIP_SETTING_DETAIL_STABLE`,

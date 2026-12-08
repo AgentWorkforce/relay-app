@@ -191,6 +191,61 @@ fn stable_skip_panel_starts_over_for_another_workspace(runtime: &tokio::runtime:
     assert!(case.app.with_state(|state| state.skip.thread().is_some_and(|t| t.turns.is_empty())));
 }
 
+/// Words typed for the last site never stay in the composer for the next
+/// one, and a question asked there that fails afterwards is not put back.
+/// Another site with the same person and workspace keeps the window (another
+/// person or workspace draws it again), so the composer is the same one.
+fn stable_skip_panel_keeps_no_words_for_another_site(runtime: &tokio::runtime::Runtime) {
+    let _stable = StableForTests::start();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let failed = Arc::new(AtomicUsize::new(0));
+    let case = Case::with(runtime, |core| {
+        on(core, true);
+        let (release, failed) = (release.clone(), failed.clone());
+        core.answer(
+            "skip_panel.ask",
+            Answer::with(move |params: Value| {
+                let (release, failed) = (release.clone(), failed.clone());
+                async move {
+                    if params["question"].is_null() {
+                        return Ok(json!({"message": SUMMARY, "suggestions": [], "actions": []}));
+                    }
+                    release.notified().await;
+                    failed.fetch_add(1, Ordering::SeqCst);
+                    Err(RpcError::new(ErrorKind::Internal, "The core is busy."))
+                }
+            }),
+        );
+    });
+    case.sign_in_home();
+    case.pump(|case| says(case, SUMMARY));
+    let entry = case.app.shell().unwrap().skip.entry.clone();
+    entry.set_text("Who is stuck?");
+    entry.emit_activate();
+    case.pump(|case| case.app.with_state(|state| state.skip.asking()));
+    entry.set_text("A draft for this site");
+
+    let mut next = workspace_snapshot();
+    next["account"]["site_url"] = json!("http://localhost:3100");
+    case.set_state(next);
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.account().site_url.as_deref() == Some("http://localhost:3100"))
+    });
+    // Home is read again for the next site once it has followed it.
+    let summaries = |case: &Case| {
+        let asked = case.called("skip_panel.ask");
+        asked.iter().filter(|ask| ask["question"].is_null()).count()
+    };
+    case.pump(|case| summaries(case) == 2);
+    assert!(case.app.shell().unwrap().skip.entry == entry, "the same composer");
+    assert_eq!(entry.text(), "", "the last site's draft is gone");
+    release.notify_one();
+    case.pump(|_| failed.load(Ordering::SeqCst) == 1);
+    case.settle();
+    assert_eq!(entry.text(), "", "the last site's failed question is not put back");
+}
+
 /// Your work is neither read nor shown on a stable build, even attested.
 fn stable_home_has_no_your_work(runtime: &tokio::runtime::Runtime) {
     let _stable = StableForTests::start();
@@ -218,6 +273,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "stable_skip_panel_starts_over_for_another_workspace",
         stable_skip_panel_starts_over_for_another_workspace,
+    ),
+    (
+        "stable_skip_panel_keeps_no_words_for_another_site",
+        stable_skip_panel_keeps_no_words_for_another_site,
     ),
     ("stable_home_has_no_your_work", stable_home_has_no_your_work),
 ];

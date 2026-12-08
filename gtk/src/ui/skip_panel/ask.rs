@@ -137,11 +137,12 @@ impl App {
         }
         self.render_skip_panel();
         self.call::<method::SkipPanelAsk>(ask_params(&asked, Some(&text)), move |app, result| {
-            app.follow_skip_identity();
+            let now = app.follow_skip_identity();
             let failed = result.is_err();
             let answer = result.map_err(|error| error.message);
             let actions = app.update_state(|state| state.skip.question_answered(&identity, &asked, answer));
-            if failed && typed {
+            // Only for whoever asked it: never into someone else's composer.
+            if failed && typed && now == identity {
                 app.restore_skip_draft(&text);
             }
             app.render_skip_panel();
@@ -151,7 +152,8 @@ impl App {
         });
     }
 
-    /// Puts a question that failed back in an empty composer.
+    /// Puts a question that failed back in an empty composer, for the
+    /// site, person and workspace that asked it.
     fn restore_skip_draft(&self, text: &str) {
         if let Some(shell) = self.shell() {
             if shell.skip.entry.text().is_empty() {
