@@ -245,7 +245,10 @@ fn a_named_join_gives_a_quoted_local_command_without_running_it() {
     }
     let command = hook::registration_command_for(Path::new("/Apps/Agent Relay/helper"), Path::new("/tmp/a'b.sock"), &json!({"name":"claude-assistant", "description":"$(not-executed) ' text"})).unwrap();
     assert!(command.starts_with("'/Apps/Agent Relay/helper' socket-request"));
-    assert!(command.contains("'\\''"));
+    // relay#2382: an apostrophe is written `'"'"'`, which Codex's sandbox
+    // rules can read literally, rather than `'\''`.
+    assert!(command.contains(r#"'/tmp/a'"'"'b.sock'"#), "{command}");
+    assert!(!command.contains("'\\''"), "{command}");
     assert!(command.contains("--body '{"));
 }
 

@@ -29,7 +29,13 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main 5a49443 (relay main): #2369 (an idle Antigravity desktop chat stays
+# main e9169c3: #2382 (Codex chats can send messages with an apostrophe; a
+# refused session socket is reported as refused), #2375 (spawn agy, the
+# Antigravity CLI), #2376/#2377 (Antigravity chats in Relay Connect rooms;
+# unreadable hook records stop discovery), #2371 (Relay Connect guest core
+# isolated from Desktop), #2374 (Windows Claude Code identity),
+# #2366/#2370/#2378 (owner input to existing managed Claude conversations),
+# over 5a49443: #2369 (an idle Antigravity desktop chat stays
 # wakeable for relayed messages) and #2364 (Antigravity CLI, agy, chats join
 # the relay), over 0a38478: #2357 (keep authenticated owner input on native
 # routes) and #2355 (person messaging calls can be pinned to one account), over
@@ -88,7 +94,7 @@ service-callers-dev-attest = []
 # unsupported_owner_does_not_hold_a_later_peer_in_the_delivery_loop,
 # mobile_owner_lookup_failure_waits_without_enqueuing_or_permanent_refusal).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "5a4944372ff2d4f13050de300eb7c1a296724959", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "e9169c397761bfd4fe0e95f7f000401670727957", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
