@@ -317,16 +317,60 @@ mod tests {
         assert!(app.antigravity_delivery_on());
     }
 
-    /// Choosing it is not how it is added: never added and hooks off, the
-    /// chooser still refuses it, as any provider without setup.
+    /// A chooser can add a detected Antigravity by installing its hooks, and
+    /// clearing that choice removes them again.
     #[test]
-    fn choosing_providers_cannot_add_antigravity() {
+    fn choosing_providers_adds_and_removes_antigravity_hooks() {
+        if !SUPPORTED {
+            return;
+        }
         let root = tempfile::tempdir().unwrap();
         let home = root.path();
         fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
         let app = fixture(home);
+        let report = app.select(vec![ID.into()], None, None).unwrap();
+        assert!(report.tools.iter().any(|tool| tool.id == ID && tool.selected));
+        assert!(app.antigravity_delivery_on());
+        assert_eq!(app.selection().unwrap(), Some(vec![ID.into()]));
+        app.select(vec![], None, None).unwrap();
+        assert!(!app.antigravity_delivery_on());
+        assert_eq!(app.selection().unwrap(), Some(vec![]));
+    }
+
+    #[test]
+    fn choosing_absent_antigravity_cannot_install_hooks() {
+        let root = tempfile::tempdir().unwrap();
+        let app = fixture(root.path());
         assert!(app.select(vec![ID.into()], None, None).is_err());
-        assert!(!home.join(".gemini/config/hooks.json").exists());
+        assert!(!root.path().join(".gemini/config/hooks.json").exists());
+    }
+
+    #[test]
+    fn choosing_saved_antigravity_restores_turned_off_hooks() {
+        if !SUPPORTED {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join(".gemini/antigravity")).unwrap();
+        let app = fixture(root.path());
+        app.manage(ID, "enable", None, None).unwrap();
+        app.set_antigravity_delivery(false).unwrap();
+        assert!(!app.antigravity_delivery_on());
+        app.select(vec![ID.into()], None, None).unwrap();
+        assert!(app.antigravity_delivery_on());
+    }
+
+    #[test]
+    fn a_chooser_hook_failure_does_not_save_the_choice() {
+        if !SUPPORTED {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        fs::create_dir_all(root.path().join(".gemini/antigravity")).unwrap();
+        fs::create_dir_all(root.path().join(".gemini/config/hooks.json")).unwrap();
+        let app = fixture(root.path());
+        assert!(app.select(vec![ID.into()], None, None).is_err());
+        assert_eq!(app.selection().unwrap(), None);
     }
 
     #[test]

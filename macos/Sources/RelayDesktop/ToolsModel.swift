@@ -116,9 +116,10 @@ final class ToolsModel {
         return isChooserEligible(tool) ? .checkbox : .noChoice
     }
     static func isChooserEligible(_ tool: ToolIntegration) -> Bool {
-        // These are Cloud handoffs, never local MCP checkbox defaults.
+        // Antigravity is a local hook choice, even though it has no MCP setup.
+        // These are Cloud handoffs, never local checkbox defaults.
         !["amp", "capy", "factory"].contains(tool.id)
-            && tool.detected && (tool.supported || ["conductor", "paseo"].contains(tool.id))
+            && tool.detected && (tool.supported || ["antigravity", "conductor", "paseo"].contains(tool.id))
     }
     var eligibleIDs: Set<String> { Set(report?.tools.filter(Self.isChooserEligible).map(\.id) ?? []) }
     func canChoose(_ tool: ToolIntegration) -> Bool { Self.isChooserEligible(tool) && !isWorking }
