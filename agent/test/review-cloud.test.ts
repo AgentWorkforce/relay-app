@@ -589,7 +589,7 @@ exit "$ci_status"`, "bash", script, "review/x", "--ci-only", "--final"], { cwd: 
 
 test("a red Cloud flow with local CI deferred: exit 1, red head noting the defer, DEFERRED ci line, no release receipt", () => {
   const summary = summaryOf(["adversarial-review", "context-review"]);
-  (summary.flows as Record<string, { blocking: number }>)["adversarial-review"].blocking = 1;
+  (summary.flows as Record<string, { blocking: number }>)["adversarial-review"]!.blocking = 1;
   const fx = fixture({ summary });
   const r = round(fx, ["review/x", "--intent", "x"], fakeCleanup(fx));
   assert.equal(r.status, 1, r.out);
