@@ -14,9 +14,11 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **Antigravity chats get Agent Relay's tools.** On macOS, Linux and Windows, adding Antigravity now also puts Agent Relay's tools in Antigravity's `~/.gemini/config/mcp_config.json`, next to its messaging hooks, so a fresh chat can go on the relay with the `join_relay` tool instead of a skill or socket commands. Removing Antigravity takes both out, and other servers in the file are left as they were. The provider page says when the tools are missing or the file cannot be read.
+- **Antigravity chats get Agent Relay's tools.** On macOS, Linux and Windows, adding Antigravity now puts a managed MCP bridge in Antigravity's `~/.gemini/config/mcp_config.json`, next to its messaging hooks. The bridge keeps the provider credential in Agent Relay and lets a verified chat join on its first `join_relay` call, without a skill or socket commands. Removing Antigravity takes both parts out and leaves other servers in the file alone. The provider page shows when setup or chat identity needs attention.
 
 - **GitHub Copilot chats are told how to go on the relay.** On macOS, Linux and Windows, Agent Relay's tools in a Copilot chat now tell it to call `join_relay`, with no name needed, and never to use socket commands or another Agent Relay connector. When a chat that is not on the relay yet tries a relay tool, it is told to have you put it on the relay in Agent Relay and then join, instead of only being told to reconnect the server.
+
+- **A first MCP join can put a verified Copilot or Codex chat on the relay.** On macOS, a verified GitHub Copilot chat in VS Code or a Codex chat can say “go on the relay” without a separate local registration command. The chat's own hook registers it and syncs its Desktop identity before its MCP `join_relay` call. On Linux and Windows, Codex has the same first-join flow; Copilot's native chat verification remains unavailable there.
 
 ## v2026.12.6
 

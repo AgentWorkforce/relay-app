@@ -5,9 +5,43 @@ fn hosted() -> HostedConfig {
         bearer_token_file: None,
         copilot_stdio: None,
         cursor_stdio: None,
+        antigravity_stdio: None,
         endpoint: "https://agentrelay.com/cloud/api/v1/mcp/shared-sessions".into(),
         headers: BTreeMap::from([("Authorization".into(), "Bearer fixture-grant".into())]),
     }
+}
+
+#[test]
+fn antigravity_repairs_empty_config_without_exposing_its_grant() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join(".gemini/config/mcp_config.json");
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, "").unwrap();
+    let file = ProviderFile::new(Provider::Antigravity, path.clone());
+    let mut config = hosted();
+    config.antigravity_stdio = Some(CopilotStdio {
+        command: PathBuf::from("/home/a/.local/bin/agent-relay-probe"),
+        args: vec![
+            "antigravity-mcp".into(),
+            "--site".into(),
+            "https://agentrelay.com".into(),
+            "--workspace".into(),
+            "w".into(),
+            "--account".into(),
+            "a".into(),
+        ],
+    });
+    file.install(&config).unwrap();
+    let written = fs::read_to_string(&path).unwrap();
+    assert!(!written.contains("fixture-grant"));
+    assert!(file.inspect(Some(&config)).unwrap().configured);
+    let mut rotated = config.clone();
+    rotated
+        .headers
+        .insert("Authorization".into(), "Bearer rotated-grant".into());
+    assert!(file.inspect(Some(&rotated)).unwrap().configured);
+    file.remove(Some(&config.endpoint)).unwrap();
+    assert!(!file.inspect(None).unwrap().present);
 }
 
 #[test]

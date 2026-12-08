@@ -4,6 +4,8 @@ use super::*;
 /// profile environment; resolving paths never falls back to the process HOME.
 #[derive(Clone, Debug)]
 pub(crate) struct Locations {
+    /// Antigravity App and CLI share this global MCP configuration.
+    pub antigravity: PathBuf,
     pub cursor: PathBuf,
     pub copilot_harness: PathBuf,
     pub grok: PathBuf,
@@ -19,9 +21,6 @@ pub(crate) struct Locations {
     pub pi: PathBuf,
     /// VS Code's user MCP file, which GitHub Copilot Chat reads.
     pub copilot: PathBuf,
-    /// Antigravity's global MCP file, beside the core's hooks in the same
-    /// `~/.gemini/config` folder (`AntigravityConfig::config_dir`).
-    pub antigravity: PathBuf,
 }
 
 impl Locations {
@@ -38,6 +37,7 @@ impl Locations {
         }
         let openclaw_home = directory(env("OPENCLAW_STATE_DIR"), home, openclaw_default(home, env));
         Self {
+            antigravity: home.join(".gemini/config/mcp_config.json"),
             cursor: home.join(".cursor/mcp.json"),
             copilot_harness: directory(env("COPILOT_HOME"), home, home.join(".copilot"))
                 .join("mcp-config.json"),
@@ -58,7 +58,6 @@ impl Locations {
                 .join("mcp.json"),
             pi: directory(env("PI_CODING_AGENT_DIR"), home, home.join(".pi/agent")),
             copilot: vscode_user_directory(home, env).join("mcp.json"),
-            antigravity: home.join(".gemini/config/mcp_config.json"),
         }
     }
 }

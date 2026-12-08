@@ -129,7 +129,11 @@ impl Installer {
             id: id.into(),
             name: name.into(),
             detected,
-            onboarding_available: external::onboarding_available(id, &self.home, Path::new("/Applications")),
+            onboarding_available: external::onboarding_available(
+                id,
+                &self.home,
+                Path::new("/Applications"),
+            ),
             supported,
             selected,
             state: state.into(),
@@ -163,7 +167,7 @@ impl Installer {
             .is_some_and(|ids| ids.iter().any(|i| i == antigravity::ID));
         let hooks = self.antigravity_row(selected);
         let (state, label, detail) = antigravity::merge(&hooks, &mcp);
-        ToolIntegration {
+        let mut tool = ToolIntegration {
             detected: hooks.detected,
             onboarding_available: None,
             selected: hooks.selected,
@@ -171,7 +175,14 @@ impl Installer {
             status_label: label,
             detail,
             ..mcp
+        };
+        if matches!(tool.state.as_str(), "configured" | "installed")
+            && !self.antigravity_attestation() {
+            tool.state = "action_required".into();
+            tool.status_label = "Messaging unavailable".into();
+            tool.detail = "Relay MCP and Antigravity's delivery hooks are installed, but this account has not enabled Antigravity chat identity yet. Availability refreshes automatically.".into();
         }
+        tool
     }
 
     /// Checking shows only while setup will verify the helper: `install`

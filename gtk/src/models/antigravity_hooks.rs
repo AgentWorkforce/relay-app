@@ -6,7 +6,7 @@
 //! word.
 
 pub const ANTIGRAVITY_HOOKS_TITLE: &str = "Antigravity conversations";
-pub const ANTIGRAVITY_HOOKS_ON_DETAIL: &str = "Agent Relay's hooks are in ~/.gemini/config/hooks.json. An Antigravity conversation gets its messages at its next step or when its turn ends.";
+pub const ANTIGRAVITY_HOOKS_ON_DETAIL: &str = "Agent Relay's hooks can deliver messages. Relay MCP setup is shown in Connection details. In a new Antigravity chat, say ‘go on the relay’ to join; open Sessions, select that chat, then choose Details to check Receive messages.";
 pub const ANTIGRAVITY_HOOKS_OFF_DETAIL: &str = "Without Agent Relay's hooks, messages for an Antigravity conversation wait in its inbox, unheard. Turn this on to add them to ~/.gemini/config/hooks.json, so an Antigravity conversation gets its messages at its next step or when its turn ends.";
 pub const ANTIGRAVITY_HOOKS_UNAVAILABLE: &str = "Open Antigravity once on this computer, then return here to connect its messages. Messaging Antigravity conversations is available on macOS, Linux (x64) and Windows; Antigravity sessions are listed and uploaded everywhere.";
 pub const ANTIGRAVITY_HOOKS_TURN_ON_HELP: &str = "Add Agent Relay's hooks to Antigravity";

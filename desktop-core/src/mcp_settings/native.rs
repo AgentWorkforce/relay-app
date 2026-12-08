@@ -79,6 +79,7 @@ impl Installer {
 
     pub fn credential_provider(id: &str) -> bool {
         manager::CREDENTIAL_PROVIDERS.contains(&id)
+            || id == "antigravity"
             || (copilot::COPILOT_CONNECTION_READY && id == "copilot")
             || (antigravity::SUPPORTED && id == antigravity::ID)
     }
@@ -257,7 +258,17 @@ impl Installer {
                     ),
                 }
             }),
-            cursor_stdio: (id == "cursor").then(|| self.cursor_stdio(pinned)).flatten(),
+            cursor_stdio: (id == "cursor")
+                .then(|| self.cursor_stdio(pinned))
+                .flatten(),
+            antigravity_stdio: (id == "antigravity").then(|| providers::CopilotStdio {
+                command: self.cursor_helper(),
+                args: crate::antigravity_dispatch::arguments(
+                    pinned,
+                    self.cursor_development(),
+                    self.cursor_session_socket().as_deref(),
+                ),
+            }),
         })
     }
 
@@ -406,6 +417,8 @@ impl Installer {
         let locations = &self.native.locations;
         let file = |kind, path: &PathBuf| ProviderFile::new(kind, path.clone());
         let files = match id {
+            "antigravity" => vec![file(Provider::Antigravity, &locations.antigravity)
+                .with_copilot_helper(self.cursor_helper())],
             "cursor" => vec![self.cursor_file()],
             "copilot" => self.copilot_files(),
             "grok" => vec![file(Provider::Grok, &locations.grok)],
@@ -413,7 +426,6 @@ impl Installer {
             "openclaw" => vec![file(Provider::OpenClaw, &locations.openclaw)],
             "hermes" => vec![file(Provider::Hermes, &locations.hermes)],
             "droid" => vec![file(Provider::Droid, &locations.droid)],
-            antigravity::ID => vec![file(Provider::Antigravity, &locations.antigravity)],
             "opencode" => self.opencode_files()?,
             "devin" => {
                 let modern = self

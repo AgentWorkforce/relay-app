@@ -145,10 +145,15 @@ pub(crate) async fn route_with_presence_budget(
         return Err(unavailable());
     }
     trace_gate("account capability verified");
-    // The verified hook refreshed this exact chat's native runtime record.
-    // Ordinary lifecycle reconciliation may still hold its previous inactive
-    // state after a restart. Wait for that existing registration; never create
-    // one or clear inactivity ourselves, which would bypass normal eligibility.
+    // A person's first join can be this verified hook call. The runtime
+    // already proved it holds this exact chat, so register it before syncing
+    // the native identity that Cloud will require for the MCP call.
+    if tool == "join_relay" && outbound.core.store.read(|store| store.registration_for(&target).is_none()) {
+        outbound.core.register_target(&target, None, None).await.map_err(|_| unavailable())?;
+        Identities::new(outbound.core.clone()).sync_desktop_identities().await;
+    }
+    // Ordinary lifecycle reconciliation may still hold the previous inactive
+    // state after a restart. Wait for the eligible registration.
     let deadline = Instant::now() + presence_budget;
     presence::wait_for_active(
         || presence::active_registration(outbound, &target, &account, generation),

@@ -21,6 +21,7 @@ pub(crate) use paths::Locations;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Provider {
+    Antigravity,
     Cursor,
     CopilotHarness,
     Grok,
@@ -34,9 +35,6 @@ pub(crate) enum Provider {
     Droid,
     /// GitHub Copilot in VS Code: the user `mcp.json` under `servers`.
     Copilot,
-    /// Antigravity: `~/.gemini/config/mcp_config.json` under `mcpServers`,
-    /// where a remote server's address is `serverUrl`, not `url`.
-    Antigravity,
 }
 
 impl Provider {
@@ -60,6 +58,8 @@ pub(crate) struct HostedConfig {
     /// `endpoint` with `headers` held in Core: none of them is written to
     /// Cursor's `mcp.json`.
     pub cursor_stdio: Option<CopilotStdio>,
+    /// Antigravity's app-owned bridge; its provider grant remains in Core.
+    pub antigravity_stdio: Option<CopilotStdio>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -89,6 +89,11 @@ impl HostedConfig {
     fn entry(&self, provider: Provider) -> Value {
         if provider == Provider::Cursor {
             if let Some(stdio) = &self.cursor_stdio {
+                return json!({"command":stdio.command,"args":stdio.args});
+            }
+        }
+        if provider == Provider::Antigravity {
+            if let Some(stdio) = &self.antigravity_stdio {
                 return json!({"command":stdio.command,"args":stdio.args});
             }
         }
@@ -188,6 +193,7 @@ impl ProviderFile {
             hosted
                 .and_then(|h| match self.provider {
                     Provider::Cursor => h.cursor_stdio.as_ref(),
+                    Provider::Antigravity => h.antigravity_stdio.as_ref(),
                     _ => h.copilot_stdio.as_ref(),
                 })
                 .map(|s| s.command.as_path())
@@ -249,7 +255,10 @@ impl ProviderFile {
                     .get(self.provider.server_name())
                     .is_some_and(|entry| {
                         let expected = h.entry(self.provider);
-                        if matches!(self.provider, Provider::CopilotHarness | Provider::Cursor) {
+                        if matches!(
+                            self.provider,
+                            Provider::CopilotHarness | Provider::Cursor | Provider::Antigravity
+                        ) {
                             copilot::entry_matches(entry, &expected)
                         } else {
                             entry == &expected
@@ -397,7 +406,9 @@ fn managed_for(
     endpoint: Option<&str>,
     helper: Option<&Path>,
 ) -> bool {
-    if provider == Provider::Copilot {
+    if provider == Provider::Antigravity {
+        copilot::managed_antigravity_stdio(entry, endpoint, helper)
+    } else if provider == Provider::Copilot {
         copilot::managed_legacy(entry)
     } else {
         managed_with_helper(entry, endpoint, helper)
