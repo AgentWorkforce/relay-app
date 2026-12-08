@@ -81,6 +81,12 @@ impl App {
         let (page, changed) = self.update_state(|state| {
             (state.skip.follow(&identity), state.skip_direct.follow(&identity))
         });
+        // The last person's unsent words never stay for the next one.
+        if changed {
+            if let Some(shell) = self.shell() {
+                shell.skip.entry.set_text("");
+            }
+        }
         if !beta_features::enabled() {
             if page {
                 self.schedule_skip_summary();
@@ -88,9 +94,6 @@ impl App {
             return identity;
         }
         if changed {
-            if let Some(shell) = self.shell() {
-                shell.skip.entry.set_text("");
-            }
             glib::idle_add_local_once(self.on(App::read_skip_direct));
         }
         identity

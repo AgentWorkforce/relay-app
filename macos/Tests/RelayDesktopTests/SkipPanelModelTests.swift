@@ -71,6 +71,27 @@ final class SkipPanelModelTests: XCTestCase {
         XCTAssertTrue(again, "the page is summarized again, not left reading")
         XCTAssertEqual(model.thread?.turns ?? [], [], "the earlier person's questions are gone")
     }
+
+    /// A layout saved as collapsed, by the old side panel or a Skip `panel`
+    /// action, never stops Home's summary on a stable build: nothing can
+    /// change the layout back any more.
+    func testACollapsedSavedLayoutStillSummarizesThePage() async {
+        let core = core()
+        defer { core.stop() }
+        let defaults = UserDefaults(suiteName: "skip-panel-\(UUID().uuidString)")!
+        defaults.set(SkipPanelLayout.collapsed.rawValue, forKey: SkipPanelModel.layoutKey)
+        let model = SkipPanelModel(client: CoreClient(socketPath: core.path), defaults: defaults)
+        model.summarizesPages = true
+        XCTAssertEqual(model.layout, .collapsed)
+        let running = Task { await model.run(identity: "site|me|ws") }
+        defer { running.cancel() }
+        let enabled = await eventually { model.isEnabled }
+        XCTAssertTrue(enabled)
+        model.show(page)
+        let summarized = await eventually(5) { model.thread?.summary == "Summary 1" }
+        XCTAssertTrue(summarized)
+    }
+
     /// An answer from before a core reconnect is dropped, the page's
     /// conversation stays, and an unanswered question goes back into the
     /// draft.

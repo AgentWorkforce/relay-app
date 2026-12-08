@@ -268,12 +268,15 @@ final class SkipPanelModel {
         transcript = (id, Array(entries.suffix(SkipPageDescriber.transcriptLines * 2)))
     }
 
-    /// Asks for the page's summary once it has rested, when the panel is
-    /// open and Skip has not summarized this page, or summarized it a while
-    /// ago and it has changed since.
+    /// Asks for the page's summary once it has rested, when pages are
+    /// summarized and Skip has not summarized this page, or summarized it a
+    /// while ago and it has changed since.
     private func scheduleSummary() {
         summaryTask?.cancel()
-        guard summarizesPages, isEnabled, layout != .collapsed, let page else { return }
+        // Not the saved layout: nothing shows the side panel or changes its
+        // layout any more, so a `.collapsed` one would stop every summary
+        // for good. GTK has no such check either.
+        guard summarizesPages, isEnabled, let page else { return }
         if let thread = threads[page.key] {
             guard !thread.asking else { return }
             // Time passing alone is no change: only what the page shows counts.

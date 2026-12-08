@@ -8,6 +8,12 @@ extension BetaFeatures {
     static var enabled: Bool { isBeta(version: AppInfo.version) }
 }
 
+extension BetaHome {
+    /// Home on this build, from its bundle version (`AppInfo.version`).
+    /// Read in views and `MainWindowView`'s wiring only.
+    static var thisBuild: BetaHome { BetaFeatures.home(version: AppInfo.version) }
+}
+
 /// Home's conversation on a stable build: Skip summarizes Home and answers
 /// questions about it (`SkipPanelModel.ask`), with dictation and no call
 /// button. `gtk/src/ui/skip_panel/ask.rs` does the same. When Home's direct
