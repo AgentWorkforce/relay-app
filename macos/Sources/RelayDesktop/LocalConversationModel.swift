@@ -45,6 +45,7 @@ final class LocalConversationModel {
     @ObservationIgnored private var speech: LocalSpeechDriver?
     @ObservationIgnored private var epoch = 0
     @ObservationIgnored private var availabilityRevision = 0
+    @ObservationIgnored private var confirmedUnavailable: String? = "This background service has not enabled local conversations."
     @ObservationIgnored private var turn = 0
     @ObservationIgnored private var listener = 0
     @ObservationIgnored private var asking: Task<Void, Never>?
@@ -65,9 +66,9 @@ final class LocalConversationModel {
         availabilityRevision += 1
         let revision = availabilityRevision
         if !localReady {
-            unavailable = "A verified local Claude or Codex provider is required."
+            qualify("A verified local Claude or Codex provider is required.")
             if isOnCall { end() }
-        } else {
+        } else if confirmedUnavailable != nil && !isOnCall {
             unavailable = "Checking local conversation support…"
         }
         let current = epoch
@@ -75,11 +76,11 @@ final class LocalConversationModel {
             let state = try await services.capability()
             guard current == epoch, revision == availabilityRevision else { return }
             guard localReady else { return }
-            unavailable = Self.unavailable(state, native: state.mode == "local_turns" ? services.nativeUnavailable() : nil)
+            qualify(Self.unavailable(state, native: state.mode == "local_turns" ? services.nativeUnavailable() : nil))
         } catch {
             guard current == epoch, revision == availabilityRevision else { return }
             guard localReady else { return }
-            unavailable = "Could not verify local conversation support."
+            qualify("Could not verify local conversation support.")
         }
         if unavailable != nil && isOnCall { end() }
     }
@@ -91,25 +92,25 @@ final class LocalConversationModel {
         let current = epoch
         phase = .authorizing
         error = nil
+        heard = ""
+        partial = ""
         do {
             let state = try await services.capability()
             guard current == epoch, isCurrent() else { endIfCurrent(current); return }
-            unavailable = Self.unavailable(state, native: state.mode == "local_turns" ? services.nativeUnavailable() : nil)
+            qualify(Self.unavailable(state, native: state.mode == "local_turns" ? services.nativeUnavailable() : nil))
             guard unavailable == nil else { endIfCurrent(current); return }
             let driver = services.driver()
             speech = driver
             let allowed = await driver.authorize()
             guard current == epoch, isCurrent() else { endIfCurrent(current); return }
             guard allowed else {
-                error = "Allow microphone and on-device speech recognition in System Settings to start a conversation."
-                endIfCurrent(current)
+                fail("Allow microphone and on-device speech recognition in System Settings to start a conversation.")
                 return
             }
             try listen(current)
         } catch {
             guard current == epoch else { return }
-            self.error = error.localizedDescription
-            end()
+            fail(error.localizedDescription)
         }
     }
 
@@ -118,6 +119,7 @@ final class LocalConversationModel {
         listener += 1
         let activeListener = listener
         phase = .listening
+        error = nil
         heard = ""
         try speech.listen { [weak self] event in
             guard let self, current == self.epoch, activeListener == self.listener, self.isOnCall else { return }
@@ -142,8 +144,16 @@ final class LocalConversationModel {
             guard !text.isEmpty else { return }
             submit(text, epoch: current)
         case .failed(let message):
-            error = message
-            end()
+            // A fresh recognition task may time out while a provider answer
+            // is pending. End this utterance without cancelling that answer.
+            listener += 1
+            speech?.stopListening()
+            heard = ""
+            if phase == .thinking || phase == .speaking {
+                error = message
+            } else {
+                fail(message)
+            }
         }
     }
 
@@ -153,7 +163,7 @@ final class LocalConversationModel {
         turn += 1
         let request = turn
         do { try listen(current) }
-        catch { self.error = error.localizedDescription; end(); return }
+        catch { fail(error.localizedDescription); return }
         heard = text
         phase = .thinking
         asking = Task { [weak self] in
@@ -164,7 +174,7 @@ final class LocalConversationModel {
                 let state = try await self.services.capability()
                 guard self.matches(current, request) else { return }
                 guard state.mode == "local_turns" else {
-                    self.unavailable = state.reason ?? "Local conversations are no longer available."
+                    self.qualify(state.reason ?? "Local conversations are no longer available.")
                     self.end()
                     return
                 }
@@ -174,18 +184,19 @@ final class LocalConversationModel {
                 }
                 guard self.matches(current, request) else { return }
                 self.partial = ""
+                self.error = nil
                 self.listener += 1
                 self.speech?.stopListening()
                 self.phase = .speaking
                 try self.speech?.speak(answer) { [weak self] in
                     guard let self, self.matches(current, request) else { return }
                     do { try self.listen(current) }
-                    catch { self.error = error.localizedDescription; self.end() }
+                    catch { self.fail(error.localizedDescription) }
                 }
             } catch {
                 guard self.matches(current, request) else { return }
-                if !(error is CancellationError) { self.error = error.localizedDescription }
-                self.end()
+                if error is CancellationError { self.end() }
+                else { self.fail(error.localizedDescription) }
             }
         }
     }
@@ -202,11 +213,13 @@ final class LocalConversationModel {
         speech?.stopSpeaking()
         partial = ""
         do { try listen(epoch) }
-        catch { self.error = error.localizedDescription; end() }
+        catch { fail(error.localizedDescription) }
     }
 
     func end() {
         epoch += 1
+        availabilityRevision += 1
+        unavailable = confirmedUnavailable
         turn += 1
         listener += 1
         asking?.cancel()
@@ -215,7 +228,22 @@ final class LocalConversationModel {
         speech?.stopSpeaking()
         speech = nil
         partial = ""
+        heard = ""
+        error = nil
         phase = .idle
+    }
+
+    private func qualify(_ reason: String?) {
+        confirmedUnavailable = reason
+        unavailable = reason
+    }
+
+    /// A same-owner failure may be shown until dismissed; explicit End and
+    /// every owner/context retirement erase that feedback as well as audio.
+    private func fail(_ message: String) {
+        let owned = isCurrent()
+        end()
+        if owned { error = message }
     }
 
     private func endIfCurrent(_ current: Int) {

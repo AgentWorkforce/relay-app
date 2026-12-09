@@ -26,12 +26,50 @@ final class NativeLocalSpeech: NSObject, LocalSpeechDriver, AVSpeechSynthesizerD
         ["com.apple.voice.", "com.apple.speech.synthesis.voice.", "com.apple.ttsbundle."].contains { identifier.hasPrefix($0) }
     }
 
-    private static func voice() -> AVSpeechSynthesisVoice? {
-        let language = Locale.current.language.languageCode?.identifier ?? "en"
-        return AVSpeechSynthesisVoice.speechVoices().first {
-            isInstalledAppleVoice($0.identifier) && $0.language.split(separator: "-").first == Substring(language)
+    struct VoiceCandidate {
+        let identifier: String
+        let language: String
+        let novelty: Bool
+        let personal: Bool
+        init(identifier: String, language: String, novelty: Bool, personal: Bool = false) {
+            self.identifier = identifier
+            self.language = language
+            self.novelty = novelty
+            self.personal = personal
         }
     }
+
+    /// Honor the system's default voice within this exact locale. An absent
+    /// regional voice disables synthesis instead of silently changing accents.
+    static func voiceIdentifier(in voices: [VoiceCandidate], defaultIdentifier: String?, locale: String) -> String? {
+        let requested = Locale(identifier: locale)
+        let language = requested.language.languageCode?.identifier
+        let region = requested.region?.identifier
+        let script = requested.language.script?.identifier
+        let eligible = voices.filter { voice in
+            guard isInstalledAppleVoice(voice.identifier), !voice.novelty, !voice.personal else { return false }
+            let offered = Locale(identifier: voice.language)
+            guard language != nil, offered.language.languageCode?.identifier == language else { return false }
+            if let region, offered.region?.identifier != region { return false }
+            if let script, offered.language.script?.identifier != script { return false }
+            return true
+        }
+        return eligible.first(where: { $0.identifier == defaultIdentifier })?.identifier ?? eligible.first?.identifier
+    }
+
+    private static func voice() -> AVSpeechSynthesisVoice? {
+        let installed = AVSpeechSynthesisVoice.speechVoices()
+        let choices = installed.map { VoiceCandidate(identifier: $0.identifier, language: $0.language,
+                                                     novelty: $0.voiceTraits.contains(.isNoveltyVoice),
+                                                     personal: $0.voiceTraits.contains(.isPersonalVoice)) }
+        let language = AVSpeechSynthesisVoice.currentLanguageCode()
+        let selected = voiceIdentifier(in: choices,
+                                      defaultIdentifier: AVSpeechSynthesisVoice(language: language)?.identifier,
+                                      locale: language)
+        return installed.first { $0.identifier == selected }
+    }
+
+    static let recognitionStopped = "On-device speech recognition stopped. Try again when you're ready."
 
     static func unavailableReason() -> String? {
         if let reason = recognitionUnavailableReason() { return reason }
@@ -80,7 +118,7 @@ final class NativeLocalSpeech: NSObject, LocalSpeechDriver, AVSpeechSynthesizerD
         recognition = recognizer.recognitionTask(with: request) { [weak self] result, error in
             let words = result?.bestTranscription.formattedString
             let final = result?.isFinal ?? false
-            let failure = error?.localizedDescription
+            let failed = error != nil
             Task { @MainActor [weak self] in
                 guard let self, self.listening == current else { return }
                 if let words, !words.isEmpty {
@@ -93,7 +131,7 @@ final class NativeLocalSpeech: NSObject, LocalSpeechDriver, AVSpeechSynthesizerD
                         self.finish(words, current: current, receive: receive)
                     }
                 }
-                if let failure { self.stopListening(); receive(.failed(failure)) }
+                if failed { self.stopListening(); receive(.failed(Self.recognitionStopped)) }
             }
         }
         do { engine.prepare(); try engine.start() }

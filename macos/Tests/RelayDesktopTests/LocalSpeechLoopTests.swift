@@ -257,4 +257,126 @@ final class LocalSpeechLoopTests: XCTestCase {
         stale?(.utterance("Do not append this"))
         XCTAssertEqual(appended, ["Keep these words"])
     }
+
+    func testEndAndOwnerDriftEraseHeardWordsAndErrors() async {
+        let speech = FakeLocalSpeech()
+        let model = conversation(speech)
+        var current = true
+        model.isCurrent = { current }
+        await model.start()
+        speech.receive?(.partial("Private old words"))
+        speech.receive?(.failed("Private old error"))
+        XCTAssertNotNil(model.error)
+        model.end()
+        XCTAssertTrue(model.heard.isEmpty)
+        XCTAssertTrue(model.partial.isEmpty)
+        XCTAssertNil(model.error)
+        await model.start()
+        let stale = speech.receive
+        speech.receive?(.partial("Another owner's words"))
+        current = false
+        stale?(.partial("Retired words"))
+        XCTAssertFalse(model.isOnCall)
+        XCTAssertTrue(model.heard.isEmpty)
+        XCTAssertNil(model.error)
+    }
+
+    func testDictationCancelAndOwnerDriftEraseHeardWordsAndErrors() async {
+        let speech = FakeLocalSpeech()
+        let model = LocalDictationModel(services: LocalDictationServices(unavailable: { nil }, driver: { speech }))
+        var current = true
+        await model.start(current: { current }, append: { _ in XCTFail("retired dictation must not append") })
+        speech.receive?(.partial("Private old words"))
+        model.cancel()
+        XCTAssertTrue(model.heard.isEmpty)
+        XCTAssertNil(model.error)
+        await model.start(current: { current }, append: { _ in XCTFail("failed dictation must not append") })
+        speech.receive?(.failed("Private old error"))
+        XCTAssertNotNil(model.error)
+        model.cancel()
+        XCTAssertNil(model.error)
+        await model.start(current: { current }, append: { _ in XCTFail("next owner must not receive old words") })
+        speech.receive?(.partial("More private words"))
+        current = false
+        speech.receive?(.partial("Late private words"))
+        XCTAssertTrue(model.heard.isEmpty)
+        XCTAssertNil(model.error)
+    }
+
+    func testEndImmediatelyRetiresPendingCapabilityChecks() async {
+        for starting in [false, true] {
+            let speech = FakeLocalSpeech()
+            var release: CheckedContinuation<SkipVoiceState, Never>?
+            let model = LocalConversationModel(services: LocalConversationServices(
+                capability: { await withCheckedContinuation { release = $0 } }, nativeUnavailable: { nil }, driver: { speech }))
+            model.isCurrent = { true }
+            let pending = Task {
+                if starting { await model.start() }
+                else { await model.refreshAvailability(localReady: true) }
+            }
+            let checking = await eventually { release != nil }
+            XCTAssertTrue(checking)
+            model.end()
+            XCTAssertEqual(model.phase, .idle)
+            XCTAssertFalse(model.unavailable?.contains("Checking") == true)
+            XCTAssertTrue(model.heard.isEmpty)
+            XCTAssertNil(model.error)
+            release?.resume(returning: SkipVoiceState(available: false, mode: "local_turns"))
+            await pending.value
+            XCTAssertFalse(model.canStart)
+            XCTAssertEqual(speech.authorizations, 0)
+            XCTAssertEqual(speech.listens, 0)
+        }
+    }
+
+    func testAvailabilityRefreshKeepsAnActiveCallsTooltipStable() async {
+        let speech = FakeLocalSpeech()
+        var reads = 0
+        var release: CheckedContinuation<SkipVoiceState, Never>?
+        let model = LocalConversationModel(services: LocalConversationServices(capability: {
+            reads += 1
+            if reads == 1 { return SkipVoiceState(available: false, mode: "local_turns") }
+            return await withCheckedContinuation { release = $0 }
+        }, nativeUnavailable: { nil }, driver: { speech }))
+        model.isCurrent = { true }
+        await model.start()
+        let pending = Task { await model.refreshAvailability(localReady: true) }
+        let checking = await eventually { release != nil }
+        XCTAssertTrue(checking)
+        XCTAssertNil(model.unavailable)
+        XCTAssertEqual(model.phase, .listening)
+        release?.resume(returning: SkipVoiceState(available: false, mode: "local_turns"))
+        await pending.value
+        XCTAssertNil(model.unavailable)
+        model.end()
+    }
+
+    func testRecognitionTimeoutDoesNotCancelAnInflightAnswer() async {
+        let speech = FakeLocalSpeech()
+        let model = conversation(speech)
+        var answer: CheckedContinuation<String, Never>?
+        var cancelled = false
+        model.ask = { _, _ in
+            let text = await withCheckedContinuation { answer = $0 }
+            cancelled = Task.isCancelled
+            return text
+        }
+        await model.start()
+        speech.receive?(.utterance("Question already submitted"))
+        let asked = await eventually { answer != nil }
+        XCTAssertTrue(asked)
+        speech.receive?(.failed("On-device speech recognition stopped. Try again when you're ready."))
+        XCTAssertEqual(model.phase, .thinking)
+        XCTAssertTrue(model.heard.isEmpty)
+        XCTAssertNotNil(model.error)
+        answer?.resume(returning: "The current answer")
+        let spoken = await eventually { speech.said == ["The current answer"] }
+        XCTAssertTrue(spoken)
+        XCTAssertFalse(cancelled)
+        XCTAssertNil(model.error)
+        speech.finished?()
+        XCTAssertEqual(model.phase, .listening)
+        model.end()
+    }
+
 }

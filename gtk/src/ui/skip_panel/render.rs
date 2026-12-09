@@ -41,10 +41,10 @@ impl App {
         panel
             .scope
             .set_text(&format!("Using {name} on this computer"));
-        panel.call.set_tooltip_text(Some(
-            "On-device speech recognition and synthesis are not implemented in this app on Linux or Windows. Local text assistance remains available.",
-        ));
-        widgets::name(&panel.call, "Voice conversation unavailable");
+        panel
+            .call
+            .set_tooltip_text(Some(super::CONVERSATION_UNAVAILABLE));
+        widgets::name(&panel.call, "Start local conversation");
         self.render_skip_composer();
         let (thread, partial) =
             self.with_state(|state| (state.skip.thread().cloned(), state.skip.partial.clone()));

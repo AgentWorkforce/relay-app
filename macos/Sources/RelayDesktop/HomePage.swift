@@ -61,6 +61,7 @@ private struct HomeConversation: View {
 
     var body: some View {
         let turns = panel.thread?.turns ?? []
+        let ownsSpeech = panel.speechFeedbackIsCurrent(owner: model.readIdentity) && model.isCoreConnected
         VStack(alignment: .leading, spacing: zoom.scale(16)) {
             if turns.isEmpty {
                 HStack(spacing: zoom.scale(10)) {
@@ -83,7 +84,7 @@ private struct HomeConversation: View {
                 Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            if panel.conversation.isOnCall {
+            if ownsSpeech && panel.conversation.isOnCall {
                 HStack(spacing: 8) {
                     Text(conversationStatus).zoomFont(size: 12)
                     if panel.conversation.phase == .thinking || panel.conversation.phase == .speaking {
@@ -98,12 +99,12 @@ private struct HomeConversation: View {
                     Text(panel.conversation.partial).zoomFont(size: 13).textSelection(.enabled)
                 }
             }
-            if panel.dictation.isOn {
+            if ownsSpeech && panel.dictation.isOn {
                 Text(panel.dictation.phase == .authorizing ? "Waiting for microphone and on-device speech permission…" : "Dictating on this Mac. Recognized words enter the draft; press Send when ready.")
                     .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
                 if !panel.dictation.heard.isEmpty { Text(panel.dictation.heard).zoomFont(size: 12) }
             }
-            if let error = panel.conversation.error ?? panel.dictation.error {
+            if ownsSpeech, let error = panel.conversation.error ?? panel.dictation.error {
                 Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
             }
             composer
@@ -117,6 +118,10 @@ private struct HomeConversation: View {
                 await panel.conversation.refreshAvailability(localReady: panel.isEnabled)
                 try? await Task.sleep(for: .seconds(30))
             }
+        }
+        .onChange(of: model.readIdentity) { panel.conversation.end(); panel.dictation.cancel() }
+        .onChange(of: model.isCoreConnected) { _, connected in
+            if !connected { panel.conversation.end(); panel.dictation.cancel() }
         }
         .onDisappear { panel.conversation.end(); panel.dictation.cancel() }
     }
@@ -148,15 +153,15 @@ private struct HomeConversation: View {
                 }
                 .buttonStyle(ComposerVoiceButtonStyle(conversation: false))
                 .help(panel.dictation.unavailable ?? "Dictate on this Mac; Send stays explicit.")
-                .accessibilityLabel(panel.dictation.isOn ? "Stop dictation" : "Dictate on this Mac")
+                .accessibilityLabel(panel.dictation.isOn ? "Stop dictation" : "Dictate")
                 .disabled(panel.conversation.isOnCall || (!panel.dictation.isOn && !panel.dictation.canStart))
                 Button { converse(token: token) } label: {
                     Image(systemName: "waveform").zoomFont(size: 14).zoomFrame(width: 30, height: 30)
                 }
                 .buttonStyle(ComposerVoiceButtonStyle(conversation: true))
-                .help(panel.conversation.unavailable ?? "Talk using on-device speech and your local Claude or Codex. Interrupt stops an answer; End stops the microphone.")
+                .help(panel.localConversationHelp)
                 .accessibilityLabel(panel.conversation.isOnCall ? "End local conversation" : "Start local conversation")
-                .disabled(panel.dictation.isOn || (!panel.conversation.isOnCall && !panel.conversation.canStart))
+                .disabled(panel.dictation.isOn || (!panel.conversation.isOnCall && !panel.canStartLocalConversation))
                 Button { send() } label: {
                     Image(systemName: "arrow.up").zoomFont(size: 13, weight: .semibold).zoomFrame(width: 30, height: 30)
                 }

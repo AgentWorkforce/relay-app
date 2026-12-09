@@ -206,6 +206,18 @@ final class SkipPanelModel {
     }
     var thread: SkipPageThread? { page.flatMap { threads[$0.key] } }
     var isAsking: Bool { thread?.asking ?? false }
+    /// Rendering can precede the new owner's run task by a frame. Never show
+    /// the retired owner's transient audio text or errors during that gap.
+    func speechFeedbackIsCurrent(owner: String) -> Bool { isEnabled && owner == identity }
+    var canStartLocalConversation: Bool {
+        isEnabled && !isAsking && !dictation.isOn && conversation.canStart
+    }
+    var localConversationHelp: String {
+        if !conversation.isOnCall && isAsking {
+            return "Wait for the current answer before starting a conversation."
+        }
+        return conversation.unavailable ?? "Talk using on-device speech and your local Claude or Codex. Interrupt stops an answer; End stops the microphone."
+    }
     var canAsk: Bool {
         isEnabled && page != nil && !isAsking && !pageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }

@@ -147,26 +147,25 @@ fn local_answer_from_previous_workspace_is_discarded(runtime: &tokio::runtime::R
     no_skip_messages(&case);
 }
 fn local_voice_is_unavailable_without_hosted_fallback(runtime: &tokio::runtime::Runtime) {
-    for mode in [Value::Null, json!("local_turns")] {
-        let case = Case::with(runtime, |core| {
-            local(core);
-            core.answer(
-                "skip_panel.voice_state",
-                json!({"available":true,"mode":mode}),
-            );
-        });
-        open(&case);
-        let call = case.app.shell().unwrap().skip.call.clone();
-        assert!(
-            !call.is_sensitive(),
-            "A capability never replaces a missing native speech driver"
-        );
-        assert_eq!(call.tooltip_text().as_deref(), Some("On-device speech recognition and synthesis are not implemented in this app on Linux or Windows. Local text assistance remains available."));
-        call.emit_clicked();
-        assert!(case.called("skip_panel.voice_start").is_empty());
-        assert!(case.called("skip_panel.voice_usage").is_empty());
-        no_skip_messages(&case);
-    }
+    let case = Case::with(runtime, local);
+    open(&case);
+    let shell = case.app.shell().unwrap();
+    let call = shell.skip.call.clone();
+    let dictate = shell.skip.dictate.clone();
+    assert!(!call.is_sensitive());
+    assert!(!dictate.is_sensitive());
+    assert_eq!(call.tooltip_text().as_deref(), Some("On-device speech recognition and synthesis are not implemented in this app on Linux or Windows. Local text assistance remains available."));
+    assert_eq!(dictate.tooltip_text().as_deref(), Some("On-device speech recognition is not implemented in this app on Linux or Windows. Recognized words cannot enter the draft here."));
+    call.emit_clicked();
+    dictate.emit_clicked();
+    assert!(
+        case.called("skip_panel.voice_state").is_empty(),
+        "An unavailable native driver needs no unused capability fixture"
+    );
+    assert!(case.called("skip_panel.voice_start").is_empty());
+    assert!(case.called("skip_panel.voice_usage").is_empty());
+    assert!(shell.skip.entry.text().is_empty());
+    no_skip_messages(&case);
 }
 
 fn local_stream_cancels_and_restores_on_core_disconnect(runtime: &tokio::runtime::Runtime) {

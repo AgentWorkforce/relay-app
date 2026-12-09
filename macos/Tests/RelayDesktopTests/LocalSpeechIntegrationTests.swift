@@ -135,4 +135,94 @@ final class LocalSpeechIntegrationTests: XCTestCase {
         XCTAssertEqual(core.callCount("messages.send"), 0)
         XCTAssertTrue(speech.said.isEmpty)
     }
+
+    func testVoiceSelectionHonorsTheDefaultLocaleAndRejectsNoveltyOrOtherRegions() {
+        let voices = [
+            NativeLocalSpeech.VoiceCandidate(identifier: "com.apple.voice.novelty", language: "en-US", novelty: true),
+            NativeLocalSpeech.VoiceCandidate(identifier: "com.apple.voice.personal", language: "en-US", novelty: false, personal: true),
+            NativeLocalSpeech.VoiceCandidate(identifier: "com.apple.voice.british", language: "en-GB", novelty: false),
+            NativeLocalSpeech.VoiceCandidate(identifier: "com.apple.voice.standard", language: "en-US", novelty: false),
+            NativeLocalSpeech.VoiceCandidate(identifier: "com.apple.voice.preferred", language: "en-US", novelty: false),
+            NativeLocalSpeech.VoiceCandidate(identifier: "com.example.online", language: "en-US", novelty: false),
+        ]
+        let choose = { (preferred: String?, locale: String) in
+            NativeLocalSpeech.voiceIdentifier(in: voices, defaultIdentifier: preferred, locale: locale)
+        }
+        XCTAssertEqual(choose("com.apple.voice.preferred", "en_US"), "com.apple.voice.preferred")
+        XCTAssertEqual(choose("com.apple.voice.british", "en_US"), "com.apple.voice.standard")
+        XCTAssertEqual(choose(nil, "en_GB"), "com.apple.voice.british")
+        XCTAssertEqual(choose("com.example.online", "en_US_POSIX"), "com.apple.voice.standard")
+        XCTAssertNil(choose(nil, "en_AU"))
+        XCTAssertNil(choose(nil, "de_DE"))
+        for excluded in voices.prefix(2) {
+            XCTAssertNil(NativeLocalSpeech.voiceIdentifier(in: [excluded], defaultIdentifier: excluded.identifier, locale: "en_US"))
+        }
+    }
+
+    func testPendingTypedAnswerDisablesAndExplainsTheConversationControl() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let speech = FakeLocalSpeech()
+        let model = panel(core, speech: speech)
+        core.on("skip_panel.voice_state") { _ in ["available":false,"mode":"local_turns"] }
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.on("skip_panel.ask") { _ in
+            release.wait()
+            return ["message":"Typed answer","suggestions":[],"actions":[]]
+        }
+        let running = Task { await model.run(identity: "owner|workspace") }
+        defer { running.cancel() }
+        let ready = await eventually { model.canStartLocalConversation }
+        XCTAssertTrue(ready)
+        model.show(SkipPageSnapshot(key: "local-assistant", title: "Skip", text: "Visible facts"))
+        model.draft = "Typed question"
+        let pending = Task { await model.sendLocal() }
+        let asked = await eventually { core.callCount("skip_panel.ask") == 1 }
+        XCTAssertTrue(asked)
+        XCTAssertFalse(model.canStartLocalConversation)
+        XCTAssertEqual(model.localConversationHelp, "Wait for the current answer before starting a conversation.")
+        await model.startLocalConversation(owner: "owner|workspace", current: { true }, taskTopics: { nil })
+        XCTAssertEqual(speech.authorizations, 0)
+        release.signal()
+        await pending.value
+        XCTAssertTrue(model.canStartLocalConversation)
+    }
+
+
+    func testOwnerChangesClearRetainedDictationAndConversationFeedback() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let speech = FakeLocalSpeech()
+        let model = panel(core, speech: speech)
+        core.on("skip_panel.voice_state") { _ in ["available":false,"mode":"local_turns"] }
+        var running = Task { await model.run(identity: "first|workspace") }
+        _ = await eventually { model.isEnabled }
+        await model.startLocalDictation(owner: "first|workspace", current: { true })
+        speech.receive?(.partial("First owner's private words"))
+        XCTAssertFalse(model.dictation.heard.isEmpty)
+        XCTAssertTrue(model.speechFeedbackIsCurrent(owner: "first|workspace"))
+        XCTAssertFalse(model.speechFeedbackIsCurrent(owner: "second|workspace"), "Rendering the next owner cannot expose old words before run retires them")
+        let first = model.contextSelectionToken
+        running.cancel()
+        running = Task { await model.run(identity: "second|workspace") }
+        _ = await eventually { model.isEnabled && model.contextSelectionToken != first }
+        XCTAssertTrue(model.dictation.heard.isEmpty)
+        XCTAssertNil(model.dictation.error)
+        await model.startLocalConversation(owner: "second|workspace", current: { true }, taskTopics: { nil })
+        speech.receive?(.partial("Second owner's private words"))
+        speech.receive?(.failed("Second owner's private error"))
+        XCTAssertNotNil(model.conversation.error)
+        let second = model.contextSelectionToken
+        running.cancel()
+        running = Task { await model.run(identity: "third|workspace") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled && model.contextSelectionToken != second }
+        XCTAssertTrue(model.conversation.heard.isEmpty)
+        XCTAssertTrue(model.conversation.partial.isEmpty)
+        XCTAssertNil(model.conversation.error)
+        XCTAssertTrue(model.dictation.heard.isEmpty)
+        XCTAssertNil(model.dictation.error)
+    }
+
 }

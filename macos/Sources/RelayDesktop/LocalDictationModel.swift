@@ -47,8 +47,7 @@ final class LocalDictationModel {
         let allowed = await driver.authorize()
         guard requested == epoch, current() else { if requested == epoch { cancel() }; return }
         guard allowed else {
-            error = "Allow microphone and on-device speech recognition in System Settings to dictate."
-            cancel()
+            fail("Allow microphone and on-device speech recognition in System Settings to dictate.")
             return
         }
         do {
@@ -59,10 +58,10 @@ final class LocalDictationModel {
                 switch event {
                 case .partial(let text): self.heard = text
                 case .utterance(let text): self.heard = text; self.stop()
-                case .failed(let message): self.error = message; self.cancel()
+                case .failed(let message): self.fail(message)
                 }
             }
-        } catch { self.error = error.localizedDescription; cancel() }
+        } catch { fail(error.localizedDescription) }
     }
 
     func stop() {
@@ -73,10 +72,18 @@ final class LocalDictationModel {
         if deliver, !text.isEmpty { append(text) }
     }
 
+    private func fail(_ message: String) {
+        let owned = current()
+        cancel()
+        if owned { error = message }
+    }
+
     func cancel() {
         epoch += 1
         speech?.stopListening()
         speech = nil
+        heard = ""
+        error = nil
         phase = .idle
         current = { false }
         append = { _ in }
