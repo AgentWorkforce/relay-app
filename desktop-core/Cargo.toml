@@ -29,6 +29,9 @@ service-callers-dev-attest = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
+# main 74aec4b: #2386 (fresh Codex chats use Relay MCP for their first join;
+# renamed chats link with their original registered address), over
+# e67c832: #2384 (Codex's first MCP join reaches the trusted hook), over
 # main e9169c3: #2382 (Codex chats can send messages with an apostrophe; a
 # refused session socket is reported as refused), #2375 (spawn agy, the
 # Antigravity CLI), #2376/#2377 (Antigravity chats in Relay Connect rooms;
@@ -94,7 +97,7 @@ service-callers-dev-attest = []
 # unsupported_owner_does_not_hold_a_later_peer_in_the_delivery_loop,
 # mobile_owner_lookup_failure_waits_without_enqueuing_or_permanent_refusal).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "e67c832d2a15f4c004015b048e87c2f5804c436b", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "74aec4b283e3bc4f2c4a86c3f20d7cfe976c48c3", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }

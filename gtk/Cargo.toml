@@ -36,6 +36,9 @@ gtk = ["dep:gtk4", "dep:ksni"]
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
+# main 74aec4b: #2386 (fresh Codex chats use Relay MCP for their first join;
+# renamed chats link with their original registered address), over
+# e67c832: #2384 (Codex's first MCP join reaches the trusted hook), over
 # main e9169c3: #2382 (Codex chats can send messages with an apostrophe; a
 # refused session socket is reported as refused), #2375 (spawn agy, the
 # Antigravity CLI), #2376/#2377 (Antigravity chats in Relay Connect rooms;
@@ -91,7 +94,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "e67c832d2a15f4c004015b048e87c2f5804c436b", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "74aec4b283e3bc4f2c4a86c3f20d7cfe976c48c3", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
