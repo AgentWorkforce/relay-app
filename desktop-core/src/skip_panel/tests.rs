@@ -70,11 +70,11 @@ async fn with_no_provider_the_panel_is_unavailable_and_asks_nothing() {
     assert!(!state.enabled && !state.available);
     assert_eq!(state.backend.as_deref(), Some(local::BACKEND));
     assert_eq!(state.provider, None);
-    let refused = panel.ask(None, &ask("rows", vec![], None)).await.unwrap_err();
+    let refused = panel.ask(answers::tests::by(None), &ask("rows", vec![], None)).await.unwrap_err();
     assert_eq!(refused.data.kind, ErrorKind::Refused);
     assert!(refused.message.contains("Claude Code isn't installed"));
     assert!(refused.message.contains("Codex isn't installed"));
-    let refused = panel.ask_stream(None, &ask("rows", vec![], None)).await.unwrap_err();
+    let refused = panel.ask_stream(answers::tests::by(None), &ask("rows", vec![], None)).await.unwrap_err();
     assert_eq!(refused.data.kind, ErrorKind::Refused);
 }
 

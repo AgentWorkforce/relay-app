@@ -38,9 +38,17 @@ struct Snapshot {
     end: Option<Result<SkipAnswer, RpcError>>,
 }
 
+/// Who asked a question: the core (by its account, one per core) and its
+/// bridge connection, none for the core's own calls. Connection ids are
+/// unique within one core only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Owner {
+    pub(crate) core: usize,
+    pub(crate) connection: Option<u64>,
+}
+
 struct Question {
-    /// The bridge connection that asked it; none for the core's own calls.
-    owner: Option<u64>,
+    owner: Owner,
     state: watch::Sender<Snapshot>,
     cancel: Arc<AtomicBool>,
     read: Mutex<Instant>,
@@ -105,20 +113,20 @@ impl SkipPanel {
     /// for `ask_read`.
     pub(crate) async fn ask_stream(
         &self,
-        owner: Option<u64>,
+        owner: Owner,
         params: &SkipAskParams,
     ) -> Result<SkipAskStream, RpcError> {
         let turns = self.turns_for(params)?;
         let status = self.provider().await?;
         let local = self.local.clone();
         open(owner, move |cancel, progress| async move {
-            local.ask(&status, &turns, cancel, progress).await
+            local.ask(&status, &turns, &cancel, &*progress).await
         })
     }
 }
 
 /// Starts `ask`, told of its progress, as a question named for `owner`.
-pub(crate) fn open<F, A>(owner: Option<u64>, ask: F) -> Result<SkipAskStream, RpcError>
+pub(crate) fn open<F, A>(owner: Owner, ask: F) -> Result<SkipAskStream, RpcError>
 where
     F: FnOnce(Arc<AtomicBool>, Arc<dyn Fn(Progress) + Send + Sync>) -> A,
     A: Future<Output = Result<String, RpcError>> + Send + 'static,
@@ -167,7 +175,7 @@ where
 /// The answer so far, once there is more of it than `params.seen` or the
 /// answer is whole, or after [`READ_WAIT`] as it is.
 pub(crate) async fn read(
-    owner: Option<u64>,
+    owner: Owner,
     params: &SkipAskReadParams,
 ) -> Result<SkipAskProgress, RpcError> {
     sweep();
@@ -203,7 +211,7 @@ pub(crate) async fn read(
 
 /// Stops the question, if it is still open. It is forgotten once its run
 /// has ended.
-pub(crate) fn cancel(owner: Option<u64>, params: &SkipAskCancelParams) -> Done {
+pub(crate) fn cancel(owner: Owner, params: &SkipAskCancelParams) -> Done {
     let mut open = questions();
     if open
         .get(&params.id)
@@ -216,16 +224,11 @@ pub(crate) fn cancel(owner: Option<u64>, params: &SkipAskCancelParams) -> Done {
 
 /// A bridge connection closed: every question it asked is stopped, and
 /// forgotten once its run has ended.
-pub(crate) fn connection_closed(connection: Option<u64>) {
-    let Some(connection) = connection else {
+pub(crate) fn connection_closed(closed: Owner) {
+    if closed.connection.is_none() {
         return;
-    };
-    questions().retain(|_, question| {
-        if question.owner != Some(connection) {
-            return true;
-        }
-        !question.stop()
-    });
+    }
+    questions().retain(|_, question| question.owner != closed || !question.stop());
 }
 
 #[cfg(test)]

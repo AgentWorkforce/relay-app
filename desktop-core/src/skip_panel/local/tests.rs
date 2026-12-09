@@ -258,11 +258,12 @@ mod processes {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     }
 
-    const CLAUDE_SIGNED_IN: &str = r#"if [ "$1" = auth ]; then echo x >> "$d/checks"; echo '{"loggedIn": true, "authMethod": "claude.ai"}'; exit 0; fi"#;
+    const CLAUDE_SIGNED_IN: &str = r#"if [ "$1" = --help ]; then echo '  -p, --print  --output-format <f>  --verbose  --include-partial-messages  --tools <t...>  --permission-mode <m>  --strict-mcp-config  --no-session-persistence  --disable-slash-commands  --settings <s>'; exit 0; fi
+if [ "$1" = auth ]; then echo x >> "$d/checks"; echo '{"loggedIn": true, "authMethod": "claude.ai"}'; exit 0; fi"#;
     const CODEX_SIGNED_OUT: &str =
         r#"if [ "$1" = login ]; then echo 'Not logged in' >&2; exit 1; fi"#;
-    const CODEX_SIGNED_IN: &str =
-        r#"if [ "$1" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi"#;
+    const CODEX_SIGNED_IN: &str = r#"if [ "$1 $2" = "exec --help" ]; then echo '  --json  -s, --sandbox <MODE>  --skip-git-repo-check  --ephemeral  --color <C>  -C, --cd <DIR>  -c, --config <k=v>'; exit 0; fi
+if [ "$1" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi"#;
 
     #[tokio::test]
     async fn a_provider_is_usable_only_installed_and_signed_in() {
@@ -325,6 +326,41 @@ mod processes {
     }
 
     #[tokio::test]
+    async fn an_older_command_line_without_the_answer_only_options_is_not_offered() {
+        let dir = tempfile::tempdir().unwrap();
+        // Signed in, but its help has no `--tools` or `--settings`.
+        fake(
+            dir.path(),
+            "claude",
+            r#"if [ "$1" = --help ]; then echo '  -p, --print  --output-format <f>  --verbose  --include-partial-messages  --toolsets  --permission-mode <m>  --strict-mcp-config  --no-session-persistence  --disable-slash-commands'; exit 0; fi
+echo '{"loggedIn": true}'"#,
+        );
+        let status = local_with(dir.path(), &[]).availability().await;
+        let claude = &status.providers[0];
+        assert!(!claude.usable);
+        assert_eq!(
+            claude.reason.as_deref(),
+            Some("Claude Code on this computer is too old for Skip (it has no --tools, --settings): update it.")
+        );
+        // A help that cannot be read is no better.
+        let broken = tempfile::tempdir().unwrap();
+        fake(
+            broken.path(),
+            "codex",
+            r#"if [ "$1" = login ]; then exit 0; fi; exit 2"#,
+        );
+        let codex = local_with(broken.path(), &[])
+            .availability()
+            .await
+            .providers[1]
+            .clone();
+        assert_eq!(
+            codex.reason.as_deref(),
+            Some("Codex's options could not be read here.")
+        );
+    }
+
+    #[tokio::test]
     async fn a_check_is_reused_until_forgotten() {
         let dir = tempfile::tempdir().unwrap();
         fake(dir.path(), "claude", CLAUDE_SIGNED_IN);
@@ -361,12 +397,7 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"fix-ci is
         let status = local.availability().await.chosen().unwrap().clone();
         let (progress, seen) = collect();
         let reply = local
-            .ask(
-                &status,
-                &turns(),
-                Arc::new(AtomicBool::new(false)),
-                progress,
-            )
+            .ask(&status, &turns(), &AtomicBool::new(false), &*progress)
             .await
             .unwrap();
         assert_eq!(reply, "fix-ci is stuck.\nSUGGESTIONS: Why?");
@@ -408,12 +439,7 @@ echo '{{"type":"turn.completed","usage":{{}}}}'"#
         assert_eq!(status.provider, Provider::Codex);
         let (progress, _) = collect();
         let reply = local
-            .ask(
-                &status,
-                &turns(),
-                Arc::new(AtomicBool::new(false)),
-                progress,
-            )
+            .ask(&status, &turns(), &AtomicBool::new(false), &*progress)
             .await
             .unwrap();
         assert_eq!(reply, "fix-ci is stuck.");
@@ -444,12 +470,7 @@ echo '{{"type":"result","subtype":"success","is_error":true,"result":"Not logged
         let status = local.availability().await.chosen().unwrap().clone();
         let (progress, _) = collect();
         let error = local
-            .ask(
-                &status,
-                &turns(),
-                Arc::new(AtomicBool::new(false)),
-                progress,
-            )
+            .ask(&status, &turns(), &AtomicBool::new(false), &*progress)
             .await
             .unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::Internal);
@@ -492,7 +513,7 @@ sleep 60"#
         let (progress, seen) = collect();
         let asked = {
             let (local, cancel) = (local.clone(), cancel.clone());
-            tokio::spawn(async move { local.ask(&status, &turns(), cancel, progress).await })
+            tokio::spawn(async move { local.ask(&status, &turns(), &cancel, &*progress).await })
         };
         while seen.lock().unwrap().is_empty() {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -559,13 +580,19 @@ sleep 60"#
             lingering(dir.path());
             let panel = SkipPanel::new(dir.path(), Some("1".into()), local_with(dir.path(), &[]));
             assert_eq!(panel.state().await.provider.as_deref(), Some("claude"));
-            let question = panel.ask_stream(Some(41), &params).await.unwrap();
+            let question = panel
+                .ask_stream(answers::tests::by(Some(41)), &params)
+                .await
+                .unwrap();
             let child = child_of(dir.path()).await;
             assert!(agent_relay_node::platform::process::exists(child));
             if closes {
-                answers::connection_closed(Some(41));
+                answers::connection_closed(answers::tests::by(Some(41)));
             } else {
-                answers::cancel(Some(41), &SkipAskCancelParams { id: question.id });
+                answers::cancel(
+                    answers::tests::by(Some(41)),
+                    &SkipAskCancelParams { id: question.id },
+                );
             }
             gone(child).await;
         }
