@@ -9,6 +9,7 @@ struct OwnerInboxPage: View {
     @Environment(AppModel.self) private var model
     @Environment(\.uiZoom) private var zoom
     let inbox: OwnerInboxModel
+    @State private var review: OwnerApprovalReview?
 
     var body: some View {
         let list = inbox.list
@@ -44,6 +45,14 @@ struct OwnerInboxPage: View {
             }
         }
         .background(CloudTheme.background)
+        .onChange(of: model.readIdentity) { _, _ in review = nil }
+        .onChange(of: inbox.list.items) { _, items in
+            if let review, !items.contains(review.item) { self.review = nil }
+        }
+        .sheet(item: $review) { staged in
+            OwnerApprovalReviewSheet(review: staged, inbox: inbox) { review = nil }
+                .environment(model)
+        }
     }
 
     @ViewBuilder
@@ -82,6 +91,11 @@ struct OwnerInboxPage: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { value in
+            let x = value.translation.width, y = value.translation.height
+            guard item.kind == .approval, abs(x) >= 80, abs(x) > abs(y) * 1.5 else { return }
+            stage(item, x > 0 ? .approve : .deny)
+        })
         .accessibilityLabel("\(OwnerInbox.requester(item)), \(OwnerInbox.kindWords(item))")
     }
 
@@ -95,7 +109,7 @@ struct OwnerInboxPage: View {
             if !item.actions.isEmpty {
                 Text(OwnerInboxCopy.actions).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
                 ForEach(Array(item.actions.enumerated()), id: \.offset) { _, action in
-                    Text(OwnerInbox.actionText(action)).zoomFont(size: 12, design: .monospaced)
+                    Text(OwnerApprovalReview.actionDetails(action)).zoomFont(size: 12, design: .monospaced)
                         .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -109,7 +123,7 @@ struct OwnerInboxPage: View {
             if OwnerInbox.isExpired(item) {
                 Text(OwnerInboxCopy.expired).zoomFont(size: 11, weight: .medium).foregroundStyle(CloudTheme.warning)
             } else if item.kind == .approval {
-                decision(item.requestId, sending: sending)
+                decision(item, sending: sending)
             } else {
                 answerBox(item.requestId, sending: sending)
             }
@@ -136,16 +150,19 @@ struct OwnerInboxPage: View {
         }
     }
 
-    private func decision(_ id: String, sending: Bool) -> some View {
+    private func stage(_ item: OwnerInboxItem, _ decision: OwnerInboxDecision) {
+        guard inbox.list.sending == nil, !OwnerInbox.isExpired(item), item.kind == .approval else { return }
+        if inbox.list.open != item.requestId { inbox.toggle(item.requestId) }
+        review = OwnerApprovalReview(item: item, decision: decision, identity: model.readIdentity)
+    }
+
+    private func decision(_ item: OwnerInboxItem, sending: Bool) -> some View {
         HStack(spacing: 8) {
-            Button(OwnerInboxCopy.approve) { Task { await inbox.decide(id, .approve) } }
+            Button("Review approval") { stage(item, .approve) }
                 .buttonStyle(AgentRelayPrimaryButtonStyle())
-            Button(OwnerInboxCopy.deny, role: .destructive) { Task { await inbox.decide(id, .deny) } }
+            Button("Review denial") { stage(item, .deny) }
                 .buttonStyle(CloudControlStyle())
-            if sending {
-                Text(OwnerInboxCopy.sending).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
-            }
-        }
-        .disabled(sending)
+            if sending { Text(OwnerInboxCopy.sending).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary) }
+        }.disabled(sending)
     }
 }

@@ -33,6 +33,21 @@ final class OwnerInboxTests: XCTestCase {
 
     private func ids(_ list: OwnerInboxList) -> [String] { list.shown.map(\.requestId) }
 
+    func testApprovalReviewPreservesExactActionsAndBindsItsSnapshot() throws {
+        let action: JSONValue = .object(["summary": .string("Publish change"), "command": .string("git push origin test"), "conditions": .object(["head_sha": .string(String(repeating: "0", count: 40))])])
+        let item = OwnerInboxItem(actions: [action], alerted: false, createdAt: "2026-12-01T00:00:00Z", expiresAt: "2026-12-02T00:00:00Z", kind: .approval, requestId: Self.pUrgent, severity: .urgent)
+        let review = OwnerApprovalReview(item: item, decision: .approve, identity: "site|owner|workspace")
+        let formatter = ISO8601DateFormatter()
+        let before = try XCTUnwrap(formatter.date(from: "2026-12-01T12:00:00Z"))
+        let after = try XCTUnwrap(formatter.date(from: "2026-12-03T00:00:00Z"))
+        XCTAssertTrue(review.canConfirm(current: item, identity: review.identity, now: before))
+        XCTAssertFalse(review.canConfirm(current: item, identity: "another-site|owner|workspace", now: before))
+        XCTAssertFalse(review.canConfirm(current: nil, identity: review.identity, now: before))
+        XCTAssertFalse(review.canConfirm(current: item, identity: review.identity, now: after))
+        let details = OwnerApprovalReview.actionDetails(action)
+        XCTAssertTrue(details.contains("git push origin test") && details.contains("head_sha"))
+    }
+
     func testMostSevereFirstThenOldestAndTheFilterPicksAKind() {
         var list = OwnerInboxList()
         XCTAssertTrue(list.apply(Self.state(Self.mixed(), 1)))

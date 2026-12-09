@@ -51,7 +51,12 @@ fn mixed() -> Vec<Value> {
     vec![
         item(Q_NORMAL, "normal", "2026-12-01T00:00:00Z", "normal-asker"),
         item(P_URGENT, "urgent", "2026-12-01T00:00:02Z", "urgent-asker"),
-        item(Q_BLOCKING, "blocking", "2026-12-01T00:00:05Z", "blocking-asker"),
+        item(
+            Q_BLOCKING,
+            "blocking",
+            "2026-12-01T00:00:05Z",
+            "blocking-asker",
+        ),
     ]
 }
 
@@ -112,15 +117,24 @@ fn page_labels(case: &Case) -> Vec<String> {
 
 fn page_button(case: &Case, label: &str) -> gtk::Button {
     let root = case.app.shell().unwrap().owner_inbox.root.clone();
-    buttons(&root, label).into_iter().next().unwrap_or_else(|| panic!("no {label} in {:?}", labels(&root)))
+    buttons(&root, label)
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("no {label} in {:?}", labels(&root)))
 }
 
 /// The requesters as the list shows them, in order.
 fn askers(case: &Case) -> Vec<String> {
-    page_labels(case).into_iter().filter(|label| label.ends_with("-asker")).collect()
+    page_labels(case)
+        .into_iter()
+        .filter(|label| label.ends_with("-asker"))
+        .collect()
 }
 
-fn signed_in_with(runtime: &tokio::runtime::Runtime, items: Vec<Value>) -> (Case, Arc<Mutex<Vec<Value>>>) {
+fn signed_in_with(
+    runtime: &tokio::runtime::Runtime,
+    items: Vec<Value>,
+) -> (Case, Arc<Mutex<Vec<Value>>>) {
     let mut held = None;
     let case = Case::with(runtime, |core| held = Some(inbox(core, items)));
     case.sign_in_home();
@@ -137,8 +151,14 @@ fn needs_your_input_counts_and_lists_by_severity_then_age(runtime: &tokio::runti
     case.settle();
     assert_eq!(case.app.page(), Page::OwnerInbox);
     let shell = case.app.shell().unwrap();
-    assert_eq!(shell.page_stack.visible_child_name().unwrap(), "owner-inbox");
-    assert_eq!(askers(&case), ["blocking-asker", "urgent-asker", "normal-asker"]);
+    assert_eq!(
+        shell.page_stack.visible_child_name().unwrap(),
+        "owner-inbox"
+    );
+    assert_eq!(
+        askers(&case),
+        ["blocking-asker", "urgent-asker", "normal-asker"]
+    );
     page_button(&case, OWNER_INBOX_QUESTIONS).emit_clicked();
     assert_eq!(askers(&case), ["blocking-asker", "normal-asker"]);
 }
@@ -152,21 +172,46 @@ fn an_answer_is_sent_and_an_expired_item_says_so(runtime: &tokio::runtime::Runti
     case.settle();
     page_button(&case, "normal-asker").emit_clicked();
     assert!(page_labels(&case).contains(&"Which branch should I use?".to_string()));
-    case.app.shell().unwrap().owner_inbox.set_answer_text("Use the test branch.");
+    case.app
+        .shell()
+        .unwrap()
+        .owner_inbox
+        .set_answer_text("Use the test branch.");
     page_button(&case, OWNER_INBOX_SEND).emit_clicked();
     case.pump(|case| !case.called("owner_inbox.answer").is_empty());
     let sent = &case.called("owner_inbox.answer")[0];
-    assert_eq!((&sent["request_id"], &sent["answer"]), (&json!(Q_NORMAL), &json!("Use the test branch.")));
+    assert_eq!(
+        (&sent["request_id"], &sent["answer"]),
+        (&json!(Q_NORMAL), &json!("Use the test branch."))
+    );
     case.pump(|case| count(case) == 2);
     assert_eq!(askers(&case), ["blocking-asker", "urgent-asker"]);
-    assert!(case.app.shell().unwrap().owner_inbox.answer_text().is_empty());
+    assert!(case
+        .app
+        .shell()
+        .unwrap()
+        .owner_inbox
+        .answer_text()
+        .is_empty());
 
     // The site says the next one expired.
-    case.answer("owner_inbox.answer", fail(ErrorKind::Conflict, agent_relay_desktop_core::owner_inbox::EXPIRED));
-    held.lock().unwrap().retain(|item| item["request_id"] != Q_BLOCKING);
+    case.answer(
+        "owner_inbox.answer",
+        fail(
+            ErrorKind::Conflict,
+            agent_relay_desktop_core::owner_inbox::EXPIRED,
+        ),
+    );
+    held.lock()
+        .unwrap()
+        .retain(|item| item["request_id"] != Q_BLOCKING);
     let reads = case.called("owner_inbox.status").len();
     page_button(&case, "blocking-asker").emit_clicked();
-    case.app.shell().unwrap().owner_inbox.set_answer_text("Too late.");
+    case.app
+        .shell()
+        .unwrap()
+        .owner_inbox
+        .set_answer_text("Too late.");
     page_button(&case, OWNER_INBOX_SEND).emit_clicked();
     case.pump(|case| page_labels(case).contains(&OWNER_INBOX_EXPIRED.to_string()));
     assert_eq!(askers(&case), ["urgent-asker"]);
@@ -174,8 +219,16 @@ fn an_answer_is_sent_and_an_expired_item_says_so(runtime: &tokio::runtime::Runti
     assert_eq!(count(&case), 1);
 
     // An answer already given elsewhere (another conflict) just leaves.
-    case.answer("owner_inbox.decide", fail(ErrorKind::Conflict, "Someone already decided this."));
+    case.answer(
+        "owner_inbox.decide",
+        fail(ErrorKind::Conflict, "Someone already decided this."),
+    );
     page_button(&case, "urgent-asker").emit_clicked();
+    page_button(&case, "Review approval").emit_clicked();
+    assert!(
+        case.called("owner_inbox.decide").is_empty(),
+        "Opening review never decides"
+    );
     page_button(&case, OWNER_INBOX_APPROVE).emit_clicked();
     case.pump(|case| count(case) == 0);
     assert!(!page_labels(&case).contains(&OWNER_INBOX_EXPIRED.to_string()));
@@ -227,10 +280,18 @@ fn an_approval_is_decided_and_its_session_opens(runtime: &tokio::runtime::Runtim
     case.settle();
     page_button(&case, "urgent-asker").emit_clicked();
     assert!(page_labels(&case).contains(&"Push to the test branch".to_string()));
+    page_button(&case, "Review approval").emit_clicked();
+    assert!(
+        case.called("owner_inbox.decide").is_empty(),
+        "Opening review never decides"
+    );
     page_button(&case, OWNER_INBOX_APPROVE).emit_clicked();
     case.pump(|case| !case.called("owner_inbox.decide").is_empty());
     let decided = &case.called("owner_inbox.decide")[0];
-    assert_eq!((&decided["request_id"], &decided["decision"]), (&json!(P_URGENT), &json!("approve")));
+    assert_eq!(
+        (&decided["request_id"], &decided["decision"]),
+        (&json!(P_URGENT), &json!("approve"))
+    );
     case.pump(|case| count(case) == 2);
     page_button(&case, "BoS").emit_clicked();
     page_button(&case, OWNER_INBOX_OPEN_SESSION).emit_clicked();
@@ -260,26 +321,97 @@ fn a_notification_opens_its_item_and_sign_out_clears(runtime: &tokio::runtime::R
     application.activate_action("open-owner-inbox", Some(&link.to_variant()));
     case.settle();
     assert_eq!(case.app.page(), Page::OwnerInbox);
-    assert_eq!(case.app.with_state(|state| state.owner_inbox.open.clone()).as_deref(), Some(P_URGENT));
+    assert_eq!(
+        case.app
+            .with_state(|state| state.owner_inbox.open.clone())
+            .as_deref(),
+        Some(P_URGENT)
+    );
     assert!(page_labels(&case).contains(&"Push to the test branch".to_string()));
 
     case.app.go(Page::Home);
     case.settle();
-    application.activate_action("open-link", Some(&format!("{OWNER_INBOX_LINK}{Q_NORMAL}").to_variant()));
+    application.activate_action(
+        "open-link",
+        Some(&format!("{OWNER_INBOX_LINK}{Q_NORMAL}").to_variant()),
+    );
     case.settle();
     assert_eq!(case.app.page(), Page::OwnerInbox);
-    assert_eq!(case.app.with_state(|state| state.owner_inbox.open.clone()).as_deref(), Some(Q_NORMAL));
-    assert!(!case.app.open_owner_inbox_link(&format!("{OWNER_INBOX_LINK}../{Q_NORMAL}")));
-    assert!(case.desktop.opened.borrow().is_empty(), "the link never reaches the browser");
+    assert_eq!(
+        case.app
+            .with_state(|state| state.owner_inbox.open.clone())
+            .as_deref(),
+        Some(Q_NORMAL)
+    );
+    assert!(!case
+        .app
+        .open_owner_inbox_link(&format!("{OWNER_INBOX_LINK}../{Q_NORMAL}")));
+    assert!(
+        case.desktop.opened.borrow().is_empty(),
+        "the link never reaches the browser"
+    );
     case.app.window().set_application(None::<&gtk::Application>);
 
     case.set_state(fake_core::snapshot(json!({})));
     case.pump(|case| case.app.view() == Some(View::SignIn));
     assert_eq!(count(&case), 0);
-    assert!(case.app.with_state(|state| state.owner_inbox.shown().is_empty()));
+    assert!(case
+        .app
+        .with_state(|state| state.owner_inbox.shown().is_empty()));
+}
+
+fn a_swipe_stages_exact_actions_and_replaces_a_changed_review(runtime: &tokio::runtime::Runtime) {
+    let mut approval = item(P_URGENT, "urgent", "2026-12-01T00:00:00Z", "urgent-asker");
+    approval["actions"] = json!([{"summary":"Publish change", "command":"git push origin test", "conditions":{"head_sha":"0000000000000000000000000000000000000000"}}]);
+    let (case, _) = signed_in_with(runtime, vec![approval.clone()]);
+    case.pump(|case| count(case) == 1);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    let row = page_button(&case, "urgent-asker");
+    let controllers = row.observe_controllers();
+    let drag = (0..controllers.n_items())
+        .filter_map(|index| controllers.item(index))
+        .find_map(|item| item.downcast::<gtk::GestureDrag>().ok())
+        .unwrap();
+    drag.emit_by_name::<()>("drag-end", &[&120.0f64, &0.0f64]);
+    case.settle();
+    assert!(
+        case.called("owner_inbox.decide").is_empty(),
+        "Swipe only opens review"
+    );
+    let shown = page_labels(&case);
+    assert!(
+        shown
+            .iter()
+            .any(|text| text.contains("git push origin test") && text.contains("head_sha")),
+        "{shown:?}"
+    );
+    assert!(!buttons(
+        &case.app.shell().unwrap().owner_inbox.root,
+        OWNER_INBOX_APPROVE
+    )
+    .is_empty());
+    approval["actions"][0]["command"] = json!("git push origin another");
+    case.answer("owner_inbox.status", listing(&[approval], 2));
+    case.app.refresh_owner_inbox();
+    case.pump(|case| {
+        buttons(
+            &case.app.shell().unwrap().owner_inbox.root,
+            OWNER_INBOX_APPROVE,
+        )
+        .is_empty()
+    });
+    assert!(
+        case.called("owner_inbox.decide").is_empty(),
+        "Changed actions require a new explicit review"
+    );
 }
 
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "a_swipe_stages_exact_actions_and_replaces_a_changed_review",
+        a_swipe_stages_exact_actions_and_replaces_a_changed_review,
+    ),
     (
         "needs_your_input_counts_and_lists_by_severity_then_age",
         needs_your_input_counts_and_lists_by_severity_then_age,

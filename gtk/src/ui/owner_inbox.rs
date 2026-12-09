@@ -24,6 +24,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 use std::cell::RefCell;
 
+mod review;
 mod view;
 
 /// The page's widgets.
@@ -36,6 +37,7 @@ pub struct OwnerInboxPage {
     answer: gtk::TextBuffer,
     /// The item `answer` is for.
     answer_for: RefCell<Option<String>>,
+    review: RefCell<Option<review::Staged>>,
 }
 
 impl OwnerInboxPage {
@@ -48,6 +50,7 @@ impl OwnerInboxPage {
             drawn: RefCell::default(),
             answer: gtk::TextBuffer::new(None),
             answer_for: RefCell::default(),
+            review: RefCell::default(),
         }
     }
 
@@ -195,9 +198,10 @@ impl App {
             data.owner_inbox.settle(id);
             data.owner_inbox.apply(state);
         });
-        if let Some(shell) = self.shell().filter(|shell| {
-            shell.owner_inbox.answer_for.borrow().as_deref() == Some(id)
-        }) {
+        if let Some(shell) = self
+            .shell()
+            .filter(|shell| shell.owner_inbox.answer_for.borrow().as_deref() == Some(id))
+        {
             shell.owner_inbox.set_answer_text("");
         }
         self.owner_inbox_changed();

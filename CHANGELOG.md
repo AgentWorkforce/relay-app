@@ -14,6 +14,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS: review an Inbox approval before confirming it.** Swipe an approval right to review approval or left to review denial, or use the review buttons. The review shows every requested action field, its request ID and expiry. Only the final Approve or Deny button sends a decision; a changed, expired or removed request must be reviewed again.
+
+- **Linux and Windows: review Inbox approvals.** Approval rows offer the same review buttons and horizontal swipe gestures as macOS. Review keeps every action field visible and requires a final Approve or Deny; changing accounts or the request invalidates the staged decision.
+
 - **Codex uses Relay MCP when you ask a new chat to go on the relay.** On macOS, Linux and Windows, a new Codex chat with Agent Relay connected calls `join_relay` without asking you for a name or socket command. It then uses Relay MCP to find agents, send messages and check its inbox. If the MCP tools are missing, the chat points you to its Codex connection in Agent Relay Settings so you can repair it and restart the chat. A renamed chat links with its original Relay address while showing its current name.
 
 - **Antigravity chats get Agent Relay's tools.** On macOS, Linux and Windows, adding Antigravity now puts a managed MCP bridge in Antigravity's `~/.gemini/config/mcp_config.json`, next to its messaging hooks. The bridge keeps the provider credential in Agent Relay and lets a verified chat join on its first `join_relay` call, without a skill or socket commands. Removing Antigravity takes both parts out and leaves other servers in the file alone. The provider page shows when setup or chat identity needs attention.

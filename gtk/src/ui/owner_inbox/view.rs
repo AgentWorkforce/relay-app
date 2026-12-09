@@ -5,10 +5,9 @@ use super::super::widgets::{self, clear, hbox, text, vbox, LabelStyle, Tone};
 use crate::models::{
     owner_inbox_action_text, owner_inbox_expired, owner_inbox_requester, OwnerInboxData,
     OwnerInboxFilter, OWNER_INBOX_ACTIONS, OWNER_INBOX_ANSWER_PLACEHOLDER, OWNER_INBOX_APPROVAL,
-    OWNER_INBOX_APPROVE, OWNER_INBOX_BLOCKING, OWNER_INBOX_DENY, OWNER_INBOX_EMPTY,
-    OWNER_INBOX_EMPTY_FILTERED, OWNER_INBOX_EXPIRED, OWNER_INBOX_OPEN_SESSION,
-    OWNER_INBOX_QUESTION, OWNER_INBOX_SEND, OWNER_INBOX_SENDING, OWNER_INBOX_SINGLE_USE,
-    OWNER_INBOX_TRUNCATED, OWNER_INBOX_URGENT,
+    OWNER_INBOX_BLOCKING, OWNER_INBOX_EMPTY, OWNER_INBOX_EMPTY_FILTERED, OWNER_INBOX_EXPIRED,
+    OWNER_INBOX_OPEN_SESSION, OWNER_INBOX_QUESTION, OWNER_INBOX_SEND, OWNER_INBOX_SENDING,
+    OWNER_INBOX_SINGLE_USE, OWNER_INBOX_TRUNCATED, OWNER_INBOX_URGENT,
 };
 use agent_relay_desktop_core::contract::owner_inbox::{
     OwnerInboxDecision, OwnerInboxItem, OwnerInboxKind, OwnerInboxSeverity,
@@ -26,8 +25,20 @@ impl App {
         let page = &shell.owner_inbox;
         let data = self.with_state(|state| state.owner_inbox.clone());
         let now = Utc::now();
-        let expired: Vec<bool> = data.shown().iter().map(|item| owner_inbox_expired(item, now)).collect();
-        let signature = format!("{data:?}|{expired:?}");
+        if page
+            .review
+            .borrow()
+            .as_ref()
+            .is_some_and(|review| !self.owner_review_matches(review))
+        {
+            page.review.replace(None);
+        }
+        let expired: Vec<bool> = data
+            .shown()
+            .iter()
+            .map(|item| owner_inbox_expired(item, now))
+            .collect();
+        let signature = format!("{data:?}|{expired:?}|{:?}", page.review.borrow());
         if *page.drawn.borrow() == signature {
             return;
         }
@@ -38,7 +49,8 @@ impl App {
         }
         clear(&page.root);
         page.root.append(&self.owner_inbox_filters(data.filter));
-        page.root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        page.root
+            .append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let list = vbox(0, &[]);
         widgets::pad(&list, 12, Some(24), Some(24));
         if let Some(notice) = &data.notice {
@@ -89,7 +101,11 @@ impl App {
             list.append(&self.owner_inbox_row(item, open));
             if open {
                 let sending = data.sending.as_deref() == Some(item.request_id.as_str());
-                list.append(&self.owner_inbox_detail(item, owner_inbox_expired(item, now), sending));
+                list.append(&self.owner_inbox_detail(
+                    item,
+                    owner_inbox_expired(item, now),
+                    sending,
+                ));
             }
             list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         }
@@ -114,6 +130,26 @@ impl App {
         let id = item.request_id.clone();
         let toggle = self.on(move |app| app.toggle_owner_inbox_item(&id));
         button.connect_clicked(move |_| toggle());
+        if item.kind == OwnerInboxKind::Approval {
+            let drag = gtk::GestureDrag::new();
+            let id = item.request_id.clone();
+            let weak = self.downgrade();
+            drag.connect_drag_end(move |_, x, y| {
+                if x.abs() >= 80.0 && x.abs() > y.abs() * 1.5 {
+                    if let Some(app) = weak.upgrade() {
+                        app.stage_owner_inbox_decision(
+                            &id,
+                            if x > 0.0 {
+                                OwnerInboxDecision::Approve
+                            } else {
+                                OwnerInboxDecision::Deny
+                            },
+                        );
+                    }
+                }
+            });
+            button.add_controller(drag);
+        }
         button
     }
 
@@ -127,7 +163,9 @@ impl App {
         if !item.actions.is_empty() {
             detail.append(&text(OWNER_INBOX_ACTIONS, &["caption", "secondary"]));
             for action in &item.actions {
-                detail.append(&text(&owner_inbox_action_text(action), &["monospace"]).wrapped());
+                detail.append(
+                    &text(&super::review::action_details(action), &["monospace"]).wrapped(),
+                );
             }
         }
         if let Some(note) = &item.note {
@@ -141,7 +179,15 @@ impl App {
         } else if item.kind == OwnerInboxKind::Question {
             detail.append(&self.owner_inbox_answer_box(&item.request_id, sending));
         } else {
-            detail.append(&self.owner_inbox_decision(&item.request_id, sending));
+            if let Some(review) = self
+                .shell()
+                .and_then(|shell| shell.owner_inbox.review.borrow().clone())
+                .filter(|review| review.item.request_id == item.request_id)
+            {
+                detail.append(&self.owner_inbox_review(&review, sending));
+            } else {
+                detail.append(&self.owner_inbox_decision(&item.request_id, sending));
+            }
         }
         if let Some(requester) = item.requester_name.clone() {
             let link = gtk::Button::with_label(OWNER_INBOX_OPEN_SESSION);
@@ -169,7 +215,11 @@ impl App {
         typed.set_sensitive(!sending);
         widgets::name(&typed, OWNER_INBOX_ANSWER_PLACEHOLDER);
         compose.append(&typed);
-        let send = gtk::Button::with_label(if sending { OWNER_INBOX_SENDING } else { OWNER_INBOX_SEND });
+        let send = gtk::Button::with_label(if sending {
+            OWNER_INBOX_SENDING
+        } else {
+            OWNER_INBOX_SEND
+        });
         widgets::action_cursor(&send);
         send.add_css_class("primary");
         send.set_valign(gtk::Align::End);
@@ -184,8 +234,8 @@ impl App {
     fn owner_inbox_decision(&self, id: &str, sending: bool) -> gtk::Box {
         let buttons = hbox(8, &[]);
         let choices = [
-            (OWNER_INBOX_APPROVE, OwnerInboxDecision::Approve, "primary"),
-            (OWNER_INBOX_DENY, OwnerInboxDecision::Deny, "destructive-action"),
+            ("Review approval", OwnerInboxDecision::Approve, "primary"),
+            ("Review denial", OwnerInboxDecision::Deny, "flat"),
         ];
         for (label, decision, class) in choices {
             let button = gtk::Button::with_label(label);
@@ -193,7 +243,7 @@ impl App {
             widgets::action_cursor(&button);
             button.set_sensitive(!sending);
             let id = id.to_string();
-            let decide = self.on(move |app| app.decide_owner_inbox(&id, decision));
+            let decide = self.on(move |app| app.stage_owner_inbox_decision(&id, decision));
             button.connect_clicked(move |_| decide());
             buttons.append(&button);
         }
@@ -219,7 +269,10 @@ fn kind_words(item: &OwnerInboxItem) -> String {
 
 /// The row's one line: the question, or the first action asked for.
 fn summary(item: &OwnerInboxItem) -> String {
-    let first = item.question.clone().or_else(|| item.actions.first().map(owner_inbox_action_text));
+    let first = item
+        .question
+        .clone()
+        .or_else(|| item.actions.first().map(owner_inbox_action_text));
     first
         .or_else(|| item.note.clone())
         .unwrap_or_default()
