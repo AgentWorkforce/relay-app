@@ -68,7 +68,7 @@ import XCTest
         }
     }
 
-    func testDefaultHomeListsNewSessionAndAcknowledgesItsHistoryAfterIdle() async throws {
+    func testDefaultSessionsListsNewSessionAndAcknowledgesItsHistoryAfterIdle() async throws {
         guard let executable = ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_HOST"],
               ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_PROBE"] != nil else {
             throw XCTSkip("Run explicitly with built native host and immutable collector; a skip is not acceptance evidence")
@@ -87,18 +87,22 @@ import XCTest
         let suite = "native-visibility-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
+        // Preserve the full 64-row backfill publication cue despite the
+        // production table's new 10-row default page. All UI preferences stay
+        // in this fixture's isolated suite.
+        defaults.set(100, forKey: "sessions.rowsPerPage")
         let client = CoreClient(socketPath: fixture.socket)
         let model = AppModel(client: client, service: FakeService(status: .enabled), bundledCoreVersion: nil,
                              manageSystemServices: false, defaults: defaults)
         defer { model.shutdown() }
-        // Home is the app's default page; agent chats are listed under Sessions,
-        // and messaging is switched on in an open chat's Details.
-        XCTAssertEqual(model.page, .home, "Start on the app's default page")
-        model.showLocalSessions()
+        XCTAssertEqual(model.page, .sessions, "Start on the app's default page")
+        // Details now starts expanded; explicitly close it so this case still
+        // proves the rendered Details control opens the selected chat's panel.
+        model.showsSessionDetails = false
         let id = UUID().uuidString.lowercased()
         let title = kind == "codex" ? "Fresh Codex Orchard" : "Fresh Claude Orchard"
         let projectedRows = Locked<Int?>(nil)
-        let host = NSHostingView(rootView: MainWindowView().environment(model)
+        let host = NSHostingView(rootView: MainWindowView().environment(model).defaultAppStorage(defaults)
             .onPreferenceChange(LocalSessionCountPreference.self) { projectedRows.value = $0 })
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1280, height: 800),
                               styleMask: [.titled], backing: .buffered, defer: false)
@@ -173,7 +177,7 @@ import XCTest
         XCTAssertTrue(committed, "Actual query page must admit the new relay-only target before native rendering")
         let visibilityDeadline = created + (mode == "blocked-other-provider" ? 7 : 10)
         let imageURL = ProcessInfo.processInfo.environment["RELAY_NATIVE_VISIBILITY_ARTIFACTS"].map {
-            URL(fileURLWithPath: $0).appendingPathComponent("\(kind)-\(mode)-\(listOnly ? "home-sessions" : "sessions").png")
+            URL(fileURLWithPath: $0).appendingPathComponent("\(kind)-\(mode)-\(listOnly ? "default-sessions" : "sessions").png")
         }
         if listOnly {
             XCTAssertEqual(model.page, .sessions)
@@ -200,7 +204,7 @@ import XCTest
             return
         }
         // Publication is only a readiness hint: the retained exact row pixels
-        // below, then the open chat's Off switch, still decide acceptance.
+        // below, then the open chat's Messages row reading Off, still decide acceptance.
         let expectedRows = seededHistoryRows + 1
         var projectionReadyAt: TimeInterval?
         let frame = try await renderedRowFrame(title: title, deadline: visibilityDeadline, output: imageURL,
@@ -252,12 +256,12 @@ import XCTest
         try Self.click(NSPoint(x: detailsButton.midX * host.bounds.width, y: detailsButton.midY * host.bounds.height), in: window)
         let detailsShown = await eventually(5) { model.showsSessionDetails }
         XCTAssertTrue(detailsShown, "Details must open beside the chat")
-        let panel = try await Self.renderedFrame(title: "Receive messages", deadline: ProcessInfo.processInfo.systemUptime + 5,
+        let panel = try await Self.renderedFrame(title: "Messages", deadline: ProcessInfo.processInfo.systemUptime + 5,
             output: imageURL?.deletingPathExtension().appendingPathExtension("details.png"),
             accepts: { $0.messagingSwitch() != nil }, region: Self.detailsRegion, capture: capture)
         if let imageURL { try Self.save(panel.bitmap, to: imageURL.deletingPathExtension().appendingPathExtension("details.png")) }
-        let label = try XCTUnwrap(panel.messagingSwitch(), "Details' Receive messages switch, Off, missing from one frame: \(panel.words.map(\.0))")
-        try Self.click(NSPoint(x: host.bounds.width - Self.switchCenterInset, y: label.midY * host.bounds.height), in: window)
+        let label = try XCTUnwrap(panel.messagingSwitch(), "Details' Messages switch, Off, missing from one frame: \(panel.words.map(\.0))")
+        try Self.click(NSPoint(x: Self.switchCenterX, y: label.midY * host.bounds.height), in: window)
         let registered = await eventually(mode == "blocked-other-provider" ? 1 : 10) { model.relay.sessions.first(where: { $0.target.id == id })?.registration != nil }
         XCTAssertTrue(registered, "The rendered row must register its exact target")
         let row = try XCTUnwrap(model.relay.sessions.first { $0.target.id == id })
@@ -321,14 +325,13 @@ import XCTest
     }
     /// The window's header, where an open chat's Details button sits.
     static let headerRegion = CGRect(x: 0.6, y: 0.88, width: 0.4, height: 0.12)
-    /// An open chat's Details panel, at the window's trailing edge.
+    /// Details sits immediately after navigation, on the chat's leading edge.
     static var detailsRegion: CGRect {
-        CGRect(x: 1 - detailsWidth / windowWidth, y: 0, width: detailsWidth / windowWidth, height: 0.9)
+        CGRect(x: WorkspaceNavigation.width / windowWidth, y: 0, width: detailsWidth / windowWidth, height: 0.9)
     }
-    static let detailsWidth: CGFloat = 264
-    /// The Receive messages switch's centre from the window's trailing edge:
-    /// the Details panel's padding plus half the switch's width.
-    static let switchCenterInset: CGFloat = 16 + 15
+    static let detailsWidth = CGFloat(SessionDetailsLayout.defaultWidth)
+    /// The switch is at the panel's trailing padding (20), with width 30.
+    static var switchCenterX: CGFloat { WorkspaceNavigation.width + detailsWidth - 20 - 15 }
 
     @MainActor struct RenderedFrame {
         let bitmap: NSBitmapImageRep
@@ -355,14 +358,15 @@ import XCTest
                     && box.maxX <= NativeVisibilityTests.chatListRegion.maxX
             }?.1
         }
-        /// Details' Receive messages label, with its status reading Off
-        /// directly under it: the switch is off for the open chat.
+        /// Exact Messages and Off words on the same row inside the left
+        /// Details panel; a label in navigation or another status never passes.
         func messagingSwitch() -> CGRect? {
-            guard let label = title("Receive messages"),
-                  label.minX >= NativeVisibilityTests.detailsRegion.minX else { return nil }
+            let region = NativeVisibilityTests.detailsRegion
+            guard let label = title("Messages"), label.minX >= region.minX,
+                  label.maxX <= region.maxX else { return nil }
             let off = words.first { word, box in
-                word.trimmingCharacters(in: .whitespacesAndNewlines) == "Off" && abs(box.minX - label.minX) < 0.02
-                    && label.midY - box.midY > 0 && label.midY - box.midY < 0.06
+                word == "Off" && box.minX > label.maxX && box.maxX <= region.maxX
+                    && abs(box.midY - label.midY) < 0.015
             }
             return off == nil ? nil : label
         }
@@ -421,12 +425,22 @@ import XCTest
         request.recognitionLevel = .accurate
         request.regionOfInterest = region
         try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
-        return (request.results ?? []).compactMap { result in
-            result.topCandidates(1).first.map { candidate in
-                let box = result.boundingBox
-                return (candidate.string, CGRect(x: region.minX + box.minX * region.width,
-                    y: region.minY + box.minY * region.height, width: box.width * region.width, height: box.height * region.height))
+        return (request.results ?? []).flatMap { result -> [(String, CGRect)] in
+            guard let candidate = result.topCandidates(1).first else { return [] }
+            func global(_ box: CGRect) -> CGRect {
+                CGRect(x: region.minX + box.minX * region.width,
+                       y: region.minY + box.minY * region.height,
+                       width: box.width * region.width, height: box.height * region.height)
             }
+            var words = [(candidate.string, global(result.boundingBox))]
+            // Same-row labels/status can be one Vision line. Keep its original
+            // text and obtain exact word pixels from that same immutable frame.
+            candidate.string.enumerateSubstrings(in: candidate.string.startIndex..<candidate.string.endIndex, options: .byWords) { word, range, _, _ in
+                if let word, let rectangle = try? candidate.boundingBox(for: range) {
+                    words.append((word, global(rectangle.boundingBox)))
+                }
+            }
+            return words
         }
     }
     /// A fixture-sized frame with each text drawn at its point.
@@ -459,22 +473,27 @@ import XCTest
         XCTAssertEqual(label.minX, 300.0 / 1280, accuracy: 0.02, "ROI bounds must return to the global frame before clicking")
         XCTAssertEqual(label.midY, 612.0 / 800, accuracy: 0.02)
         func details(_ texts: [(String, CGFloat, CGFloat)]) async throws -> RenderedFrame {
-            try await Self.renderedFrame(title: "Receive messages", deadline: ProcessInfo.processInfo.systemUptime + 0.01,
+            try await Self.renderedFrame(title: "Messages", deadline: ProcessInfo.processInfo.systemUptime + 0.01,
                 accepts: { $0.messagingSwitch() != nil }, region: Self.detailsRegion) { try self.frameBitmap(texts) }
         }
-        let left: CGFloat = 1032
-        for texts in [[("Receive messages", left, 500)],
-                      [("Receive messages", left, 500), ("Off", left, 300)],
-                      [("Receive messages", left, 500), ("On", left, 470)],
-                      [("Receive messages", left, 500), ("Off", left, 530)],
-                      [("Receive messages", 700, 500), ("Off", 700, 470)]] as [[(String, CGFloat, CGFloat)]] {
+        let left = WorkspaceNavigation.width + 20
+        let status = left + 140
+        for texts in [[("Messages", left, 500)],
+                      [("Messages", left, 500), ("Off", status, 300)],
+                      [("Messages", left, 500), ("On", status, 500)],
+                      [("Messages", left, 500), ("Off", status, 530)],
+                      [("Messages", 40, 500), ("Off", 180, 500)],
+                      [("Messages", left, 500), ("Off", 1050, 500)],
+                      [("Messages", left + 140, 500), ("Off", left, 500)]] as [[(String, CGFloat, CGFloat)]] {
             let frame = try await details(texts)
-            XCTAssertNil(frame.messagingSwitch(), "Only Off directly under Details' Receive messages proves the switch is off: \(frame.words)")
+            XCTAssertNil(frame.messagingSwitch(), "Only Off to the right of Messages on the same row inside Details proves the switch is off: \(frame.words)")
         }
-        let valid = try await details([("Receive messages", left, 500), ("Off", left, 470)])
+        let valid = try await details([("Messages", left, 500), ("Off", status, 500)])
         let receive = try XCTUnwrap(valid.messagingSwitch())
-        XCTAssertEqual(receive.minX, left / 1280, accuracy: 0.02)
+        XCTAssertEqual(receive.minX, left / Self.windowWidth, accuracy: 0.02)
         XCTAssertEqual(receive.midY, 512.0 / 800, accuracy: 0.02, "The switch is clicked on its label's row")
+        XCTAssertGreaterThan(Self.switchCenterX, receive.maxX * Self.windowWidth)
+        XCTAssertLessThan(Self.switchCenterX, Self.detailsRegion.maxX * Self.windowWidth)
     }
     func testRenderedRowWaitsForExactFreshFrameWithinOriginalDeadline() async throws {
         let title = "Fresh Claude Orchard"

@@ -3,13 +3,13 @@
 //! (`RelayDesktopCore`) has the same rows in the same words.
 
 use super::elsewhere_activity;
-use agent_relay_desktop_core::contract::chat::{Project, ProjectSession, ProjectsReport};
 use agent_relay_desktop_core::cloud_chat::SkipWorkState;
+use agent_relay_desktop_core::contract::chat::{Project, ProjectSession, ProjectsReport};
 use agent_relay_node::relay::people::{RosterAgent, RosterWhere};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, HashSet};
 
-pub const SIDEBAR_HOME: &str = "Home";
+pub const SIDEBAR_HOME: &str = "Skip";
 pub const SIDEBAR_SESSIONS: &str = "Sessions";
 pub const SIDEBAR_MACHINES: &str = "Your machines";
 pub const SIDEBAR_SAVED_VIEWS: &str = "Saved views";
@@ -22,11 +22,11 @@ pub const MACHINE_SUBTITLE: &str = "Agents on the relay";
 
 // Home's words, as the Mac's `HomeCopy`.
 pub const HOME_HEADING: &str = "Ask about your agents";
-pub const HOME_PLACEHOLDER: &str = "Message Skip, or dictate with the microphone…";
+pub const HOME_PLACEHOLDER: &str =
+    "Ask anything, or type @ to point at a person, agent or session…";
 /// Linux and Windows have no system dictation the app can start.
-pub const HOME_PLACEHOLDER_NO_DICTATION: &str = "Message Skip…";
-pub const HOME_SCOPE: &str =
-    "Your direct messages with Skip on Agent Relay: the same conversation in Skip and on your other devices.";
+pub const HOME_PLACEHOLDER_NO_DICTATION: &str = HOME_PLACEHOLDER;
+pub const HOME_SCOPE: &str = "Uses Claude or Codex signed in on this computer.";
 pub const HOME_DICTATE: &str = "Dictate";
 pub const HOME_DICTATION_UNAVAILABLE: &str = "Dictation isn't available on this computer.";
 pub const HOME_SEND: &str = "Send";
@@ -66,7 +66,8 @@ pub const AGENT_CHATS_SHOW_HIDDEN: &str = "Show hidden";
 pub const AGENT_CHATS_HIDDEN: &str = "Hidden";
 pub const AGENT_CHATS_UNHIDE: &str = "Unhide";
 pub const TOPICS_GROUPING: &str = "Skip is grouping your chats into topics…";
-pub const TOPICS_EMPTY: &str = "No topics yet. Skip groups your chats into topics as your agents work.";
+pub const TOPICS_EMPTY: &str =
+    "No topics yet. Skip groups your chats into topics as your agents work.";
 pub const TOPICS_GROUP: &str = "Group my chats";
 
 // Saved views' menu, as the Mac's `WorkspaceNavigation`.
@@ -180,7 +181,9 @@ impl WorkspaceMachine {
             if server_address(&name).is_some() {
                 let entry = machines
                     .entry(Self::CLOUD_SERVERS.into())
-                    .or_insert_with(|| (vec![SIDEBAR_CLOUD_SERVERS.into()], MachineKind::Servers, 0));
+                    .or_insert_with(|| {
+                        (vec![SIDEBAR_CLOUD_SERVERS.into()], MachineKind::Servers, 0)
+                    });
                 entry.2 += 1;
                 continue;
             }
@@ -229,7 +232,10 @@ impl WorkspaceMachine {
     /// The roster agents this row stands for, in groups: one untitled
     /// group, or under Cloud servers one group per server titled
     /// `Server <address>`, in address order.
-    pub fn agent_groups<'a>(&self, roster: &'a [RosterAgent]) -> Vec<(Option<String>, Vec<&'a RosterAgent>)> {
+    pub fn agent_groups<'a>(
+        &self,
+        roster: &'a [RosterAgent],
+    ) -> Vec<(Option<String>, Vec<&'a RosterAgent>)> {
         if self.kind == MachineKind::ThisComputer {
             return Vec::new();
         }
@@ -247,7 +253,11 @@ impl WorkspaceMachine {
                 .filter(|agent| machine_key(&machine_host_name(agent)) == self.id)
                 .collect();
             agents.sort_by(order);
-            return if agents.is_empty() { Vec::new() } else { vec![(None, agents)] };
+            return if agents.is_empty() {
+                Vec::new()
+            } else {
+                vec![(None, agents)]
+            };
         }
         let mut servers: BTreeMap<[u8; 4], (String, Vec<&RosterAgent>)> = BTreeMap::new();
         for agent in elsewhere {
@@ -256,7 +266,11 @@ impl WorkspaceMachine {
                 for (slot, part) in octets.iter_mut().zip(address.split('.')) {
                     *slot = part.parse().unwrap_or(0);
                 }
-                servers.entry(octets).or_insert_with(|| (address, Vec::new())).1.push(agent);
+                servers
+                    .entry(octets)
+                    .or_insert_with(|| (address, Vec::new()))
+                    .1
+                    .push(agent);
             }
         }
         servers
@@ -342,13 +356,13 @@ fn without_desktop(name: &str) -> &str {
 fn readable_machine_name(names: &[String]) -> String {
     let trimmed: Vec<&str> = names.iter().map(|name| without_desktop(name)).collect();
     let capitals = |name: &str| name.chars().filter(|c| c.is_uppercase()).count();
-    let cased = trimmed
-        .iter()
-        .filter(|name| capitals(name) > 0)
-        .fold(None::<&str>, |best, name| match best {
+    let cased = trimmed.iter().filter(|name| capitals(name) > 0).fold(
+        None::<&str>,
+        |best, name| match best {
             Some(best) if capitals(best) >= capitals(name) => Some(best),
             _ => Some(name),
-        });
+        },
+    );
     if let Some(cased) = cased {
         return if cased.contains(' ') {
             cased.to_string()
@@ -410,10 +424,7 @@ impl WorkTopic {
             id: project.id.clone(),
             name: project.name.clone(),
             summary: project.summary.clone(),
-            next: project
-                .next
-                .clone()
-                .filter(|next| !next.trim().is_empty()),
+            next: project.next.clone().filter(|next| !next.trim().is_empty()),
             state: project.state,
             sessions: project.sessions.clone(),
             sources: project

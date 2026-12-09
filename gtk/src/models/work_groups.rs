@@ -4,6 +4,7 @@
 //! Mac's `macos/Sources/RelayDesktopCore/WorkGroups.swift` is the reference;
 //! the words and the nesting match it.
 
+mod v2;
 use agent_relay_desktop_core::contract::work_groups::{WorkGroupsAnswer, WorkGroupsOutcome};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
@@ -67,6 +68,7 @@ pub struct WorkGroupsPage {
     pub snapshot_id: String,
     pub as_of: String,
     pub groups: Vec<WorkGroup>,
+    pub labels: Option<serde_json::Value>,
     pub next_cursor: Option<String>,
 }
 
@@ -85,8 +87,7 @@ impl WorkGroupSessionRef {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq)]
 pub struct WorkGroup {
     pub id: String,
     pub kind: String,
@@ -97,6 +98,7 @@ pub struct WorkGroup {
     pub edges: Vec<WorkGroupEdge>,
     pub pull_requests: Vec<WorkGroupPullRequestRef>,
     pub decisions: Vec<WorkGroupDecision>,
+    raw: serde_json::Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -105,6 +107,39 @@ pub struct WorkGroupMember {
     pub session: WorkGroupSessionRef,
     pub display_name: Option<String>,
     pub presence: Option<WorkGroupPresenceRef>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkGroupFields {
+    pub id: String,
+    pub kind: String,
+    pub summary: Option<String>,
+    pub state: String,
+    pub member_count: usize,
+    pub members: Vec<WorkGroupMember>,
+    pub edges: Vec<WorkGroupEdge>,
+    pub pull_requests: Vec<WorkGroupPullRequestRef>,
+    pub decisions: Vec<WorkGroupDecision>,
+}
+impl<'de> Deserialize<'de> for WorkGroup {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        let raw = serde_json::Value::deserialize(decoder)?;
+        let f: WorkGroupFields =
+            serde_json::from_value(raw.clone()).map_err(serde::de::Error::custom)?;
+        Ok(Self {
+            id: f.id,
+            kind: f.kind,
+            summary: f.summary,
+            state: f.state,
+            member_count: f.member_count,
+            members: f.members,
+            edges: f.edges,
+            pull_requests: f.pull_requests,
+            decisions: f.decisions,
+            raw,
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -145,6 +180,7 @@ pub enum WorkGroupsInvalid {
     MemberCount,
     RepeatedGroup,
     Empty,
+    Metadata,
 }
 
 impl std::fmt::Display for WorkGroupsInvalid {
@@ -156,6 +192,7 @@ impl std::fmt::Display for WorkGroupsInvalid {
             Self::MemberCount => "a group's members do not match its member count",
             Self::RepeatedGroup => "a group appears more than once",
             Self::Empty => "no pages were read",
+            Self::Metadata => "a v2 group has inconsistent display or membership metadata",
         })
     }
 }
@@ -173,16 +210,11 @@ pub fn work_groups_traversal(
     let mut seen = HashSet::new();
     let mut groups = Vec::new();
     for page in pages {
-        if page.contract != WORK_GROUPS_CONTRACT {
-            return Err(WorkGroupsInvalid::Contract);
-        }
-        if page.workspace != workspace {
-            return Err(WorkGroupsInvalid::Workspace);
-        }
-        if page.snapshot_id != first.snapshot_id || page.as_of != first.as_of {
-            return Err(WorkGroupsInvalid::Snapshot);
-        }
+        validate_page(page, first, workspace)?;
         for group in &page.groups {
+            if page.contract.ends_with("/2") {
+                v2::validate(&group.raw)?;
+            }
             let members: HashSet<_> = group.members.iter().map(|m| &m.session).collect();
             if members.len() != group.members.len()
                 || group.members.len() != group.member_count
@@ -197,6 +229,33 @@ pub fn work_groups_traversal(
         }
     }
     Ok(groups)
+}
+
+fn validate_page(
+    page: &WorkGroupsPage,
+    first: &WorkGroupsPage,
+    workspace: &str,
+) -> Result<(), WorkGroupsInvalid> {
+    if ![WORK_GROUPS_CONTRACT, "session-intel-work-groups/2"].contains(&page.contract.as_str())
+        || page.contract != first.contract
+    {
+        return Err(WorkGroupsInvalid::Contract);
+    }
+    if page.workspace != workspace {
+        return Err(WorkGroupsInvalid::Workspace);
+    }
+    if page.snapshot_id != first.snapshot_id || page.as_of != first.as_of {
+        return Err(WorkGroupsInvalid::Snapshot);
+    }
+    if page.contract.ends_with("/2")
+        && (!matches!(
+            page.labels.as_ref().and_then(|v| v["state"].as_str()),
+            Some("on" | "off")
+        ) || page.labels != first.labels)
+    {
+        return Err(WorkGroupsInvalid::Metadata);
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -262,6 +321,11 @@ pub enum WorkGroupState {
 pub struct WorkGroupTopic {
     pub id: String,
     pub label: String,
+    pub generated_summary: String,
+    label_expires_at: Option<DateTime<Utc>>,
+    fallback_label: String,
+    model_title: bool,
+    pub expires_at: Option<DateTime<Utc>>,
     pub suggested: bool,
     pub state: WorkGroupState,
     pub pull_requests: Vec<WorkGroupPullRequest>,
@@ -275,6 +339,20 @@ pub struct WorkGroupTopic {
 
 impl WorkGroupTopic {
     pub fn new(group: &WorkGroup) -> Self {
+        Self::at(group, Utc::now())
+    }
+
+    pub fn at(group: &WorkGroup, now: DateTime<Utc>) -> Self {
+        Self::with_generated_labels(group, now, false)
+    }
+
+    /// Future contract qualification only; beta callers keep generated labels off.
+    pub fn with_generated_labels(group: &WorkGroup, now: DateTime<Utc>, enabled: bool) -> Self {
+        let display = if enabled {
+            v2::display(&group.raw, now)
+        } else {
+            (None, None)
+        };
         let summary = group.summary.as_deref().map(str::trim).unwrap_or("");
         let mut repositories = HashSet::new();
         let pull_requests = group
@@ -301,12 +379,27 @@ impl WorkGroupTopic {
             .len();
         Self {
             id: group.id.clone(),
-            label: if summary.is_empty() {
+            label: display.0.unwrap_or_else(|| {
+                if summary.is_empty() {
+                    WORK_GROUP_UNTITLED.into()
+                } else {
+                    summary.into()
+                }
+            }),
+            generated_summary: display.1.unwrap_or_default(),
+            label_expires_at: v2::label_expiry(&group.raw),
+            fallback_label: if summary.is_empty() {
                 WORK_GROUP_UNTITLED.into()
             } else {
                 summary.into()
             },
-            suggested: group.kind == "suggested",
+            model_title: group.raw["titleSource"] == "model",
+            expires_at: if group.kind == "semantic" {
+                v2::expiry(&group.raw)
+            } else {
+                None
+            },
+            suggested: group.kind == "suggested" || group.kind == "semantic",
             state: match group.state.as_str() {
                 "open" => WorkGroupState::Open,
                 "completed" => WorkGroupState::Completed,
@@ -317,6 +410,18 @@ impl WorkGroupTopic {
             member_count: group.member_count,
             members: work_group_tree(group),
         }
+    }
+
+    /// Hide generated labels when a cached snapshot crosses their expiry.
+    pub fn refreshed(&self, now: DateTime<Utc>) -> Self {
+        let mut topic = self.clone();
+        if self.label_expires_at.is_some_and(|expiry| now >= expiry) {
+            if self.model_title {
+                topic.label.clone_from(&self.fallback_label);
+            }
+            topic.generated_summary.clear();
+        }
+        topic
     }
 
     /// Sessions present at `now`.
@@ -374,6 +479,12 @@ impl WorkGroupTopic {
             .map(|page| serde_json::from_value::<WorkGroupsPage>(page.clone()))
             .collect::<Result<Vec<_>, _>>()
             .ok()?;
+        if pages
+            .iter()
+            .any(|page| page.contract != WORK_GROUPS_CONTRACT)
+        {
+            return None;
+        }
         work_groups_traversal(&pages, workspace)
             .ok()
             .map(|groups| Self::list(&groups))
@@ -391,7 +502,11 @@ impl WorkGroupTopic {
                 1
             }
         };
-        let mut topics: Vec<Self> = groups.iter().map(Self::new).collect();
+        let mut topics: Vec<Self> = groups
+            .iter()
+            .filter(|group| group.kind != "semantic")
+            .map(Self::new)
+            .collect();
         topics.sort_by_key(rank);
         topics
     }
@@ -475,28 +590,8 @@ fn parse_time(text: &str) -> Option<DateTime<Utc>> {
         .map(|t| t.with_timezone(&Utc))
 }
 
-/// Where the Topics list reads from: the pipeline's work groups when they
-/// can be read for this person, else Skip's projects, labeled as Skip's.
-#[derive(Debug, Clone, PartialEq)]
-pub enum TopicsSource {
-    WorkGroups(Vec<WorkGroupTopic>),
-    SkipProjects,
-}
-
-impl TopicsSource {
-    /// Work groups only when a read succeeded; an unavailable or refused
-    /// read never widens to other data, it falls back to Skip's projects.
-    pub fn new(work_groups: Option<Vec<WorkGroupTopic>>) -> Self {
-        work_groups.map_or(Self::SkipProjects, Self::WorkGroups)
-    }
-
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::WorkGroups(_) => TOPICS_FROM_PIPELINE,
-            Self::SkipProjects => TOPICS_FROM_SKIP,
-        }
-    }
-}
+mod source;
+pub use source::TopicsSource;
 
 #[cfg(test)]
 mod tests;

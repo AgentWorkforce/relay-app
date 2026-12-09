@@ -47,7 +47,8 @@ final class SpawnTakeOverTests: XCTestCase {
             try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
             let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: " ")
             XCTAssertEqual(text.contains("Still working"), selected.id == first.id, text)
-            XCTAssertTrue(text.contains("End Agent"), text)
+            XCTAssertTrue(text.contains("Take over in"), text)
+            XCTAssertTrue(SpawnHandover.canEnd(selected), "The More actions menu must still offer ending this owned session")
         }
     }
 

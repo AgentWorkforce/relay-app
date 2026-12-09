@@ -33,6 +33,7 @@ import Vision
         let row = LocalSessionRow.merge(uploads: [Fixture.uploadSession(sessionId: "reader", title: "Read a session")], sessions: [])[0]
         app.page = .sessions
         app.selectedLocalSession = row
+        app.showsSessionDetails = false
         let host = NSHostingView(rootView: WorkspaceShell(relay: app.relay, updater: updater) {
             LocalTranscriptView(row: row, client: client, relay: app.relay)
         }.environment(app))
@@ -74,7 +75,10 @@ import Vision
         XCTAssertTrue(try recognized(in: host).contains { $0.text.contains("Image unavailable") })
         try await click("Details", in: host, window: window)
         XCTAssertTrue(app.showsSessionDetails)
-        XCTAssertTrue(try recognized(in: host).contains { $0.text.contains("Refresh transcript") })
+        let details = try recognized(in: host).map(\.text).joined(separator: "\n")
+        for label in ["Sharing", "Messages", "Upload"] {
+            XCTAssertTrue(details.contains(label), "Missing details control: \(label)\n\(details)")
+        }
     }
 
     /// Crops of the reader's leading columns, right of the window's side

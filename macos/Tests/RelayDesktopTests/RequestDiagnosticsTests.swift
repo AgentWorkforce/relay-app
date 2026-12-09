@@ -108,9 +108,27 @@ final class RequestDiagnosticsTests: XCTestCase {
         }, "Request failures must stay out of the footer: \(recognized)")
         XCTAssertFalse(initial.contains { $0.topCandidates(1).first?.string.contains("Recent Agent Relay") == true })
         let header = try XCTUnwrap(initial.first { $0.topCandidates(1).first?.string.contains("GET https://cast.agentrelay.com") == true })
+        // The prototype centers a compact settings card; the window's far
+        // right is outside it. Locate the row's trailing timestamp instead.
+        // Locate the rendered numeric clock independently of the host's
+        // locale. Vision can split an AM/PM suffix onto another line.
+        let timestamp = try XCTUnwrap(initial.compactMap { observation -> CGRect? in
+            guard let candidate = observation.topCandidates(1).first,
+                  let range = candidate.string.range(of: #"\d{1,2}:\d{2}:\d{2}"#, options: .regularExpression),
+                  let box = try? candidate.boundingBox(for: range)?.boundingBox,
+                  box.minX > header.boundingBox.maxX,
+                  abs(box.midY - header.boundingBox.midY) < 0.03 else { return nil }
+            return box
+        }.first)
+        XCTAssertGreaterThan(timestamp.maxX, header.boundingBox.maxX)
+        let trailingEdge = initial.filter {
+            abs($0.boundingBox.midY - header.boundingBox.midY) < 0.03
+        }.map { $0.boundingBox.maxX }.max() ?? timestamp.maxX
         func clickHeader() {
-            // Stay inside the row when macOS reserves width for its scroll bar.
-            let point = NSPoint(x: host.bounds.width - 65, y: header.boundingBox.midY * host.bounds.height)
+            // Exercise blank padding beyond the row's trailing text, even
+            // when locale or column order changes which label ends the row.
+            let point = NSPoint(x: trailingEdge * host.bounds.width + 8,
+                                y: header.boundingBox.midY * host.bounds.height)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!)
             }

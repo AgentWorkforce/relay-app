@@ -10,8 +10,6 @@ struct ToolsSettingsView: View {
                 ProviderConnectionView(provider: provider, tools: tools).id(provider.id)
             } else {
                 ProviderEnablePanel(tools: tools)
-                Button("Choose providers…") { tools.requestOnboarding() }
-                    .disabled(tools.isWorking || tools.report == nil)
             }
             if let error = tools.error {
                 Label(error, systemImage: "exclamationmark.circle")

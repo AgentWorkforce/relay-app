@@ -4,7 +4,7 @@
 use super::Shell;
 use crate::ui::app::{Action, App};
 use crate::ui::state::{Page, Pane};
-use crate::ui::widgets::{self, avatar, hbox, text, vbox, with_dot, Dot, LabelStyle};
+use crate::ui::widgets::{self, avatar, hbox, text, vbox, Dot, LabelStyle};
 use gtk::prelude::*;
 use gtk4 as gtk;
 
@@ -24,12 +24,18 @@ impl App {
 
     pub(super) fn render_account_button(&self, shell: &Shell) {
         let (name, email, avatar_url) = self.person();
-        let dot = Dot::colored(7, self.with_state(|state| state.connection().color));
-        let user = with_dot(&avatar(&name, avatar_url.as_deref(), 30), &dot);
+        let user = avatar(&name, avatar_url.as_deref(), 20);
         user.set_widget_name("header-person-avatar");
         user.set_halign(gtk::Align::Center);
         user.set_valign(gtk::Align::Center);
-        shell.account_button.set_child(Some(&user));
+        let row = hbox(8, &[]);
+        row.set_widget_name("account-footer-content");
+        row.append(&user);
+        let label = text(&name, &[]).ellipsized();
+        label.set_hexpand(true);
+        row.append(&label);
+        row.append(&widgets::icon("pan-down-symbolic", 10));
+        shell.account_button.set_child(Some(&row));
         let email = email.unwrap_or_else(|| "Signed in".into());
         shell
             .account_button

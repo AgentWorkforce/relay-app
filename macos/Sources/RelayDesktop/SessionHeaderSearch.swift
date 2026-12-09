@@ -42,7 +42,7 @@ struct SessionHeaderSearch: View {
                     }
                     Button { showsFilters = true } label: {
                         let words = query.terms.filter { $0.field == nil }.map(\.raw).joined(separator: " ")
-                        Text(words.isEmpty ? (query.terms.isEmpty ? "Search or filter sessions…" : "Add filters…") : words)
+                        Text(words.isEmpty ? (query.terms.isEmpty ? "Search or filter…" : "Add filters…") : words)
                             .lineLimit(1).zoomPadding(.horizontal, 4).zoomFrame(minHeight: 26)
                     }.buttonStyle(.plain).keyboardShortcut("f", modifiers: .command)
                 }
@@ -68,11 +68,13 @@ struct SessionHeaderSearch: View {
                     .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(CloudTheme.border))
             }.buttonStyle(.plain).help("Search and filter sessions (/ or ⌘F)")
         }
-        .foregroundStyle(CloudTheme.secondary)
-        .zoomPadding(.horizontal, 14).zoomPadding(.vertical, 9)
+        .zoomFont(size: 13, weight: .regular)
+        .foregroundStyle(CloudTheme.placeholder)
+        .zoomPadding(.horizontal, 10).zoomPadding(.vertical, 2)
+        .zoomFrame(height: 32)
         .zoomFrame(minWidth: 250, maxWidth: .infinity)
-        .background(CloudTheme.background, in: RoundedRectangle(cornerRadius: 7))
-        .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(showsFilters ? CloudTheme.input : CloudTheme.border))
+        .background(CloudTheme.card, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(showsFilters ? CloudTheme.input : .clear))
         .coordinateSpace(name: "sessionSearchBar")
         .backgroundPreferenceValue(SearchBarRemoveBounds.self) { exclusions in
             SearchBarClickRouter(exclusions: exclusions) { showsFilters = true }

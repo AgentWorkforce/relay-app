@@ -530,6 +530,8 @@ install -m 0755 "$PROBE_BINARY" "$APP_BUNDLE/Contents/Helpers/$HELPER_NAME"
 install -m 0644 "$PROBE_CHECKSUM" "$APP_BUNDLE/Contents/Resources/$PROBE_NAME.sha256"
 # The project license and the bundled agent icons' license ship with the app.
 install -m 0644 "$REPO_ROOT/LICENSE" "$APP_BUNDLE/Contents/Resources/LICENSE"
+install -m 0644 "$REPO_ROOT/NOTICE" "$APP_BUNDLE/Contents/Resources/NOTICE"
+install -m 0644 "$REPO_ROOT/assets/fonts/Inter-OFL.txt" "$APP_BUNDLE/Contents/Resources/Inter-OFL.txt"
 install -m 0644 "$REPO_ROOT/assets/agent-icons-LICENSE.txt" "$APP_BUNDLE/Contents/Resources/agent-icons-LICENSE.txt"
 
 # Both release diagnostics and local builds identify the desktop source revision.

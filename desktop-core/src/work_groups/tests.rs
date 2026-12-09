@@ -147,3 +147,116 @@ fn the_route_is_under_the_workspace_with_the_cursor_encoded() {
         "/workspaces/ws-1/session-intel/work-groups?cursor=a%2Bb%2Fc%3D"
     );
 }
+
+async fn negotiated(
+    answers: Vec<Result<Value, CloudError>>,
+) -> (
+    Result<WorkGroupsAnswer, RpcError>,
+    Vec<(u8, Option<String>)>,
+) {
+    let answers = RefCell::new(VecDeque::from(answers));
+    let asked = RefCell::new(Vec::new());
+    let result = read_negotiated(|version, cursor| {
+        asked.borrow_mut().push((version, cursor));
+        let answer = answers
+            .borrow_mut()
+            .pop_front()
+            .expect("one answer per request");
+        async move { answer }
+    })
+    .await;
+    (result, asked.into_inner())
+}
+
+#[tokio::test]
+async fn negotiation_downgrades_only_after_explicit_first_page_unsupported() {
+    let (answer, asked) = negotiated(vec![
+        Err(status(501, "param_contract")),
+        Ok(page("page-one")),
+        Ok(page("page-two")),
+    ])
+    .await;
+    assert_eq!(answer.unwrap().outcome, WorkGroupsOutcome::Ok);
+    assert_eq!(
+        asked,
+        [
+            (2, None),
+            (1, None),
+            (1, Some("synthetic-continuation".into()))
+        ]
+    );
+    for (code, message) in [
+        (401, "param_contract"),
+        (403, "param_contract"),
+        (404, "param_contract"),
+        (501, "unavailable"),
+        (501, "not served by this backend: param_contract"),
+    ] {
+        let (answer, asked) = negotiated(vec![Err(status(code, message))]).await;
+        assert!(answer.unwrap().pages.is_empty());
+        assert_eq!(asked.len(), 1, "no downgrade for {code} {message}");
+    }
+    let (answer, asked) = negotiated(vec![Ok(page("page-one"))]).await;
+    assert_eq!(answer.unwrap().outcome, WorkGroupsOutcome::Unavailable);
+    assert_eq!(
+        asked,
+        [(2, None)],
+        "a stripped negotiation is never a v1 fallback"
+    );
+}
+
+#[tokio::test]
+async fn continuation_never_crosses_contracts_or_downgrades() {
+    let mut first: Value = serde_json::from_str(include_str!(
+        "../../../shared/work-groups/v2-a-exact-labelled.json"
+    ))
+    .unwrap();
+    first["nextCursor"] = serde_json::json!("v2-cursor");
+    let (answer, asked) =
+        negotiated(vec![Ok(first.clone()), Err(status(501, "param_contract"))]).await;
+    assert!(answer.unwrap().pages.is_empty());
+    assert_eq!(asked, [(2, None), (2, Some("v2-cursor".into()))]);
+    let (answer, _) = negotiated(vec![Ok(first), Ok(page("page-two"))]).await;
+    assert_eq!(answer.unwrap().outcome, WorkGroupsOutcome::Unavailable);
+    assert_eq!(
+        versioned_path("example", 2, Some("a+b/c=")),
+        "/workspaces/example/session-intel/work-groups?cursor=a%2Bb%2Fc%3D&contract=2"
+    );
+}
+
+#[tokio::test]
+async fn canonical_v2_continuation_passes_opaque_cursor_unchanged_on_the_same_contract() {
+    let first: Value = serde_json::from_str(include_str!(
+        "../../../shared/work-groups/v2-i-continuation-page1.json"
+    ))
+    .unwrap();
+    let second: Value = serde_json::from_str(include_str!(
+        "../../../shared/work-groups/v2-i-continuation-page2.json"
+    ))
+    .unwrap();
+    let request: Value = serde_json::from_str(include_str!(
+        "../../../shared/work-groups/v2-i-continuation-request2.json"
+    ))
+    .unwrap();
+    let cursor = first["nextCursor"].as_str().unwrap().to_owned();
+    assert_eq!(request["query"]["cursor"], cursor);
+    let (answer, asked) = negotiated(vec![Ok(first.clone()), Ok(second.clone())]).await;
+    let answer = answer.unwrap();
+    assert_eq!(answer.outcome, WorkGroupsOutcome::Ok);
+    assert_eq!(asked, [(2, None), (2, Some(cursor))]);
+    assert_eq!(answer.pages, [first, second]);
+    assert_eq!(answer.pages[0]["groups"].as_array().unwrap().len(), 50);
+    assert_eq!(answer.pages[1]["groups"].as_array().unwrap().len(), 2);
+    assert!(answer.pages[1]["nextCursor"].is_null());
+}
+
+#[tokio::test]
+async fn beta_read_refuses_unexpected_contract_two_without_negotiating() {
+    let unexpected = serde_json::from_str(include_str!(
+        "../../../shared/work-groups/v2-a-exact-labelled.json"
+    ))
+    .unwrap();
+    let (answer, cursors) = run(vec![Ok(unexpected)]).await;
+    assert_eq!(answer.unwrap().outcome, WorkGroupsOutcome::Unavailable);
+    assert_eq!(cursors, [None]);
+}

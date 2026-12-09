@@ -284,6 +284,8 @@ public final class CoreClient: @unchecked Sendable {
     public let socketPath: String
     private let lock = NSLock()
     private var idle: [CoreConnection] = []
+    private var owned: [UUID: CoreConnection] = [:]
+    private var connectionGeneration = 0
     private var methods: Set<String> = []
     private static let poolLimit = 4
     private static let readRecoveryWindow: TimeInterval = 5
@@ -342,7 +344,7 @@ public final class CoreClient: @unchecked Sendable {
         return 11 * 60
     }
 
-    private func deadline(_ method: String) -> TimeInterval { requestTimeout ?? Self.timeout(for: method) }
+    func deadline(_ method: String) -> TimeInterval { requestTimeout ?? Self.timeout(for: method) }
 
     private var recoveryError: CoreError {
         lock.withLock { methods.isEmpty } ? .starting : .reconnecting
@@ -499,11 +501,33 @@ public final class CoreClient: @unchecked Sendable {
         return receipt.sent
     }
 
-    /// Closes every pooled connection.
+    /// A question gets a fresh socket, registered so an account/core reset
+    /// closes it even when its view is hidden. It never enters the pool.
+    func openOwnedConnection() throws -> (UUID, CoreConnection) {
+        let generation = lock.withLock { connectionGeneration }
+        let connection = try CoreConnection(path: socketPath)
+        let id = UUID()
+        let admitted = lock.withLock { () -> Bool in
+            guard generation == connectionGeneration else { return false }
+            owned[id] = connection
+            return true
+        }
+        guard admitted else { connection.close(); throw CoreError.interrupted }
+        return (id, connection)
+    }
+
+    func closeOwnedConnection(_ id: UUID) {
+        let connection = lock.withLock { owned.removeValue(forKey: id) }
+        connection?.close()
+    }
+
+    /// Closes pooled connections and every active owned question.
     public func reset() {
         lock.lock()
-        let connections = idle
+        connectionGeneration += 1
+        let connections = idle + Array(owned.values)
         idle = []
+        owned = [:]
         lock.unlock()
         connections.forEach { $0.close() }
     }

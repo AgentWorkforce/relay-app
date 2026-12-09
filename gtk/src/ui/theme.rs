@@ -51,40 +51,40 @@ pub const LIGHT: Palette = Palette([
 ]);
 
 pub const DARK: Palette = Palette([
-    ("window", "#14191f"),
-    ("panel", "#1a2129"),
-    ("panel_alt", "#1d252e"),
-    ("card", "#1a2129"),
+    ("window", "#121b28"),
+    ("panel", "#1b2430"),
+    ("panel_alt", "#1c2a39"),
+    ("card", "#1b2430"),
     ("border", "rgba(168, 184, 200, 0.13)"),
-    ("text", "#edf4fb"),
-    ("secondary", "#a8b8c8"),
-    ("tertiary", "#a8b8c8"),
-    ("accent", "#74b8e2"),
+    ("text", "#eef4fa"),
+    ("secondary", "#abb7c6"),
+    ("tertiary", "#abb7c6"),
+    ("accent", "#83b6de"),
     ("accent_text", "#08111a"),
-    ("accent_soft", "#223e58"),
-    ("hover", "#223e58"),
-    ("pressed", "#223e58"),
+    ("accent_soft", "#1d2633"),
+    ("hover", "#1d2633"),
+    ("pressed", "#1d2633"),
     ("green", "#63d18b"),
     ("message_connecting", "#e5bf55"),
     ("orange", "#ce9178"),
     ("red", "#f0727f"),
-    ("input", "#14191f"),
+    ("input", "#121b28"),
     ("warn_soft", "rgba(206, 145, 120, 0.14)"),
     ("error_soft", "rgba(240, 114, 127, 0.14)"),
-    ("selection", "#223e58"),
+    ("selection", "#1d2633"),
     ("switch_off", "rgba(116, 184, 226, 0.32)"),
-    ("switch_thumb", "#edf4fb"),
+    ("switch_thumb", "#eef4fa"),
     ("hero", "#0a1a26"),
-    ("sidebar", "#10151b"),
+    ("sidebar", "#101b29"),
     ("input_border", "rgba(116, 184, 226, 0.32)"),
-    ("ring", "#74b8e2"),
+    ("ring", "#83b6de"),
     ("code_bg", "#0d1723"),
     ("code_fg", "#dbe5f0"),
 ]);
 
 /// The stylesheet, with `$name` for each palette color.
 const TEMPLATE: &str = r#"
-window, window.background, popover > contents { background-color: $window; color: $text; font-size: 13px; }
+window, window.background, popover > contents { background-color: $window; color: $text; font-family: Inter, sans-serif; font-size: 13px; }
 /* The Mac hides its title bar: GTK's own decoration is flat, in the window's color, with the window controls and no title. */
 window > .titlebar, headerbar.default-decoration { background: $window; color: $text; border: none; box-shadow: none; min-height: 34px; padding: 0 4px; }
 /* Signed in, the Mac's header runs to the top edge under the window controls: the decoration takes the header's color, so the two read as one 64-point band. */
@@ -95,7 +95,7 @@ windowcontrols button:hover:not(:disabled) { background-color: $hover; }
 windowcontrols button:active:not(:disabled) { background-color: $pressed; }
 /* Over the signed-out split the decoration continues both halves: the brand panel's color, then the light sign-in panel's, whose controls are dark. */
 window.welcome > .titlebar, window.welcome headerbar.default-decoration { background: linear-gradient(to right, #03070d 56.5%, #071016 56.5%); }
-window.welcome windowcontrols button { color: #edf4fb; }
+window.welcome windowcontrols button { color: #eef4fa; }
 window.welcome windowcontrols button:hover:not(:disabled) { background-color: #172836; }
 window.welcome windowcontrols button:active:not(:disabled) { background-color: #d9e6f2; }
 tooltip { font-size: 13px; }
@@ -116,19 +116,19 @@ separator { background-color: $border; min-width: 1px; min-height: 1px; }
 .workspace-menu > button:hover { background-color: $hover; }
 .workspace-badge { background-color: $accent_soft; color: $accent; border-radius: 8px; min-width: 32px; min-height: 32px; }
 .section-title { font-size: 11px; font-weight: 500; color: $secondary; }
-.sidebar button.sidebar-row { background: transparent; border: 0; border-radius: 7px; padding: 0 10px; min-height: 34px; box-shadow: none; }
+.sidebar button.sidebar-row { background: transparent; border: 0; border-radius: 8px; padding: 0 8px; min-height: 30px; font-size: 14px; box-shadow: none; }
 .sidebar button.sidebar-row:hover:not(:disabled) { background-color: $hover; }
 .sidebar button.sidebar-row.selected { background-color: $accent_soft; }
-.sidebar button.sidebar-row.selected label.row-title { font-weight: 600; }
+.sidebar button.sidebar-row.selected label.row-title { font-weight: 400; }
 .sidebar button.sidebar-row image { color: $secondary; }
 .sidebar button.sidebar-row.selected image { color: $accent; }
 .count { font-size: 11px; color: $secondary; }
 .badge { background-color: $accent; color: $accent_text; border-radius: 8px; padding: 0 6px; font-size: 10px; font-weight: 600; }
 
 .topbar { min-height: 64px; }
-button.header-account { padding: 5px; }
+button.header-account { padding: 0; min-height: 34px; box-shadow: none; border: 0; background: transparent; }
 /* Full bleed, like the Mac's: the 24-point gutters are padding inside the band, not margins around it. */
-.global-header { min-height: 64px; background: $sidebar; padding: 0 24px; }
+.global-header { min-height: 40px; background: $sidebar; padding: 0 24px; }
 .page-title { font-size: 15px; font-weight: 600; }
 .page-scope { font-size: 15px; color: $secondary; }
 .page-subtitle { font-size: 11px; color: $secondary; }
@@ -216,10 +216,53 @@ button.skip-suggestion { background-color: $card; border: 1px solid $border; bor
 button.skip-suggestion:hover { background-color: $hover; }
 button.skip-link { padding: 2px 4px; color: $accent; }
 button.skip-link label, button.skip-link image { color: $accent; }
+.skip-dictation, .skip-conversation { border-radius: 999px; min-width: 32px; min-height: 32px; padding: 0; }
+.skip-dictation { background: $panel_alt; color: $secondary; border: 1px solid $border; }
+.skip-conversation { background: #cc3b40; color: white; border: none; }
+.skip-conversation:hover { background: #b93338; }
+.orchestrator-chip { background: $panel_alt; border: 1px solid $border; border-radius: 5px; padding: 3px 6px; }
+.session-table-pager { min-height: 48px; border-top: 1px solid $border; padding: 0 18px; font-size: 13px; }
+.session-table-pager dropdown > button { min-height: 26px; border: 0; background: $card; border-radius: 6px; padding: 0 8px; font-size: 13px; box-shadow: none; }
+.session-table-pager button.flat { min-width: 28px; min-height: 28px; padding: 0; }
+/* Prototype table geometry and typography, matching SessionTableAppearance.swift. */
+.sessions-table { background: $window; }
+.session-table-header { min-height: 32px; padding: 0 18px; border-bottom: 1px solid $border; }
+.session-table-header button { padding: 0; border: 0; box-shadow: none; min-height: 0; background: transparent; font-size: 12px; font-weight: 400; color: $tertiary; }
+.session-table-header button.sort-active { color: $text; }
+.session-table-row { min-height: 56px; padding: 0 18px; color: $secondary; }
+.session-table-row.stripe { background: $card; }
+.session-table-row:hover, .session-table-row.selected { background: $hover; }
+.session-table-remote { min-height: 56px; padding: 0; border: 0; }
+.session-table-remote label.row-title { font-size: 14px; font-weight: 500; }
+.session-table-row label { font-size: 13px; font-weight: 400; }
+.session-table-row label.row-title { font-size: 14px; font-weight: 500; color: $text; }
+.session-table-row label.caption { font-size: 13px; }
+.session-table-row button { padding: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; min-height: 0; }
+.session-table-row checkbutton, .session-table-header checkbutton { min-width: 28px; min-height: 20px; padding: 0; margin: 0; }
+.session-table-row checkbutton check, .session-table-header checkbutton check { min-width: 9px; min-height: 9px; margin: 0; padding: 0; border: 1px solid $tertiary; border-radius: 2px; background: transparent; }
+.session-table-row checkbutton check:checked, .session-table-header checkbutton check:checked { background: $accent; }
+.session-table-row switch { min-width: 30px; min-height: 18px; border: 0; background: alpha($text, 0.16); margin: 0; padding: 0; }
+.session-table-row switch:checked { background: $accent; }
+.session-table-row switch:disabled { opacity: 0.4; }
+.session-table-row switch slider { min-width: 14px; min-height: 14px; border: 0; margin: 2px; background: white; padding: 0; }
+.session-table-avatar { background: white; border-radius: 100%; }
+.agent-tile.session-table-badge { min-width: 11px; min-height: 11px; padding: 0; border-radius: 100%; border: 1.5px solid white; background: $window; }
+.session-table-status.idle .dot { background: #7cab95; }
+.session-table-status.active .dot { box-shadow: 0 0 0 3px rgba(99,209,139,0.25); }
+.session-display-options { font-size: 13px; }
+.session-display-options flowboxchild { padding: 0; margin: 0; border: 0; }
+.session-display-options button.session-column-chip { min-height: 22px; padding: 0 7px; border-radius: 6px; font-size: 12px; color: $secondary; background: transparent; border: 1px solid $border; }
+.session-display-options button.session-column-chip:checked { background: $card; color: $text; }
+.session-display-options dropdown > button { min-height: 26px; padding: 0 8px; border-radius: 6px; border: 0; }
+.session-display-options switch { min-width: 30px; min-height: 18px; padding: 0; border: 0; }
+.session-display-options switch slider { min-width: 14px; min-height: 14px; margin: 2px; border: 0; }
+.session-table-search { padding: 24px 18px 16px 18px; }
+.session-table-search entry { min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: $card; font-size: 13px; box-shadow: none; }
+.session-table-search menubutton > button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: $card; font-size: 14px; font-weight: 400; box-shadow: none; }
 /* Home, Sessions' agent chats and Your machines (ui/home.rs, ui/agent_chats.rs, ui/machine_page.rs), as the Mac's HomePage, AgentChatsPanel and WorkspaceNavigation. */
 .home-page { background-color: $window; }
-.home-heading { font-size: 24px; font-weight: 600; }
-.home-composer { background-color: $card; border: 1px solid $input_border; border-radius: 12px; }
+.home-heading { font-size: 24px; font-weight: 500; }
+.home-composer { padding: 14px; background-color: $card; border: 1px solid $input_border; border-radius: 12px; }
 .home-composer:focus-within { border-color: $accent; }
 .home-composer entry.flat, .home-composer entry.flat:focus { background: transparent; border: 0; box-shadow: none; outline: none; font-size: 14px; }
 .home-section-title { font-size: 15px; font-weight: 600; }
@@ -237,18 +280,37 @@ button.sidebar-disclosure image { color: $secondary; }
 .machine-page button.sidebar-row:hover:not(:disabled) { background-color: $hover; }
 .agent-chats button.sidebar-row { padding: 0 6px; }
 .warn label, .warn image, image.warn { color: $orange; }
-.settings-section-title { font-size: 13px; font-weight: 600; }
+.settings-page-title { font-size: 18px; font-weight: 500; }
+.settings-page-description { font-size: 13px; color: $secondary; }
+.settings-section-title { font-size: 14px; font-weight: 500; }
 .settings-section-description { font-size: 12px; color: $secondary; }
-.settings-group { background-color: $card; border: 1px solid $border; border-radius: 8px; }
+.settings-group { background-color: $card; border: 0; border-radius: 12px; }
 .settings-icon { color: $secondary; min-width: 24px; min-height: 28px; }
 .settings-profile-name { font-size: 15px; font-weight: 600; }
-.settings-content button:not(.flat) { min-height: 32px; }
-/* The Mac's settings actions are 32 points tall overall, 12-point medium labels: the height is the border box, not the content. */
-.settings-content button.text-button:not(.flat) { min-height: 30px; padding-top: 0; padding-bottom: 0; font-size: 12px; font-weight: 500; }
-.settings-content button:not(.flat):not(.primary) { border-radius: 6px; }
-.settings-content button.text-button:not(.flat):not(.primary):not(.destructive) { background-color: $window; border-color: $input_border; }
-.settings-content button.text-button:not(.flat):not(.primary):hover:not(:disabled) { background-color: $hover; }
+.settings-provider-name { font-size: 18px; font-weight: 500; }
+.settings-content button.text-button:not(.flat) { min-height: 28px; padding: 0 10px; font-size: 13px; font-weight: 400; border: 0; border-radius: 6px; background: $hover; color: $text; }
+.settings-content button.text-button:not(.flat):hover:not(:disabled) { background: $hover; }
+.settings-content button.text-button.primary { padding: 0 12px; background: $text; color: $window; font-weight: 500; }
+.settings-content button.text-button.primary label { color: inherit; }
+.settings-content button.text-button:disabled { opacity: 0.35; }
+.request-compact { border-bottom: 1px solid $border; }
+.request-compact:last-child { border-bottom: 0; }
+.request-compact > title { padding: 8px 16px; min-height: 24px; }
+.request-compact > title > expander { min-width: 0; min-height: 0; opacity: 0; margin: 0; }
+.request-compact-row label { font-size: 12px; }
+.request-failed-dot { background: $red; }
+.request-compact > box { padding: 0 16px 12px; }
 .diagnostic-disclosure { background: $card; border: 1px solid $border; border-radius: 8px; padding: 16px; }
+.settings-content switch { min-width: 30px; min-height: 18px; padding: 0; border: 0; background: alpha($text, 0.16); }
+.settings-content switch:checked { background: $accent; }
+.settings-content switch:disabled { opacity: 0.4; }
+.settings-content switch slider { min-width: 14px; min-height: 14px; margin: 2px; padding: 0; border: 0; background: white; }
+.settings-row { min-height: 28px; }
+.settings-segment { background: $hover; border-radius: 8px; padding: 2px; }
+.settings-segment button { min-height: 24px; padding: 0 10px; margin: 0; border: 0; border-radius: 6px; font-size: 13px; font-weight: 400; color: $secondary; }
+.settings-stepper button, .settings-stepper menubutton { min-width: 26px; min-height: 24px; padding: 0; }
+.settings-stepper menubutton button { min-width: 44px; padding: 0; }
+.settings-segment button:checked { background: $window; color: $text; box-shadow: 0 1px 2px alpha(#000000, 0.08); }
 .settings-row-title { font-weight: 500; }
 .settings-row-detail { font-size: 12px; color: $secondary; }
 .policy-row { border-radius: 0; }
@@ -291,7 +353,31 @@ label.chat-message-placeholder { font-size: 15px; margin-top: 6px; }
 .chat-composer.chat-composer-stacked { border-radius: 16px; padding: 8px 8px 6px 14px; }
 .chat-attachment { background-color: $panel_alt; border: 1px solid $border; border-radius: 6px; padding: 2px 4px 2px 8px; }
 picture.chat-inline-image { border-radius: 8px; border: 1px solid $border; }
-.chat-details { background-color: $panel; padding: 18px 20px; }
+.chat-details { background-color: $window; padding: 24px 20px; font-size: 13px; }
+.session-details-resizer { background-image: linear-gradient(to right, transparent 3px, $border 3px, $border 4px, transparent 4px); }
+.session-details-resizer:hover, .session-details-resizer:focus { background-image: linear-gradient(to right, transparent 2px, $ring 2px, $ring 5px, transparent 5px); }
+.session-details-section { color: $tertiary; font-size: 12px; font-weight: 500; margin-bottom: 8px; }
+.session-details-property { min-height: 32px; font-size: 13px; }
+.session-details-label { color: $secondary; }
+.session-details-primary button.session-action { min-height: 32px; padding: 0 14px; border-radius: 8px; font-size: 13px; font-weight: 500; background-color: $text; color: $window; border: none; }
+.session-details-primary button.session-action:hover { opacity: 0.9; }
+.session-details-menu { min-width: 32px; min-height: 32px; padding: 0; }
+.session-details-primary button.session-details-menu, .session-details-primary menubutton.session-details-menu > button { min-width: 32px; min-height: 32px; padding: 0; border: none; border-radius: 6px; }
+button.session-details-fold { min-width: 28px; min-height: 28px; padding: 0; border: none; border-radius: 8px; margin-top: 24px; margin-right: 16px; background: transparent; color: $secondary; }
+button.session-details-fold:hover { background-color: $hover; color: $text; }
+.session-details-compact button.session-details-fold { margin-top: 16px; margin-right: 12px; }
+.session-details-compact .chat-details { padding: 16px 16px 24px; }
+.session-details-name { border-radius: 6px; padding: 0 6px; min-height: 28px; }
+.session-details-name:hover, .session-details-name:focus-within { background-color: $hover; }
+.session-details-name entry { background: transparent; border: none; box-shadow: none; padding: 0; min-height: 28px; font-size: 13px; }
+.session-details-name image { opacity: 0; color: $tertiary; }
+.session-details-name:hover image, .session-details-name:focus-within image { opacity: 1; }
+.session-details-ask { min-height: 36px; border-radius: 8px; padding: 0 5px 0 10px; background-color: $window; box-shadow: inset 0 0 0 1px $border; }
+.session-details-ask.focused { box-shadow: inset 0 0 0 1px alpha($ring, 0.55), 0 0 0 4px alpha($ring, 0.16); }
+.session-details-ask-entry { min-height: 0; padding: 0; border: none; box-shadow: none; background: transparent; font-size: 14px; }
+.session-details-ask-entry:focus { border: none; box-shadow: none; outline: none; }
+button.session-details-ask-send { min-width: 26px; min-height: 26px; padding: 0; border: none; border-radius: 6px; }
+button.session-details-ask-key { min-height: 18px; padding: 0 5px; border: 1px solid $border; border-radius: 4px; font-size: 12px; color: $secondary; background: transparent; }
 button.chat-jump { border-radius: 999px; min-width: 36px; min-height: 36px; padding: 0; background-color: $card; border: 1px solid $border; box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
 label.chat-unread { background-color: $accent; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; min-width: 8px; }
 .relay-turn { border-left: 3px solid $accent; padding-left: 10px; }
@@ -306,6 +392,8 @@ label.relay-marker { font-size: 11px; font-weight: 600; color: $accent; }
 .chat-composer.typing { border-color: $ring; box-shadow: inset 0 0 0 1px $ring; }
 textview.chat-input, textview.chat-input text { background: transparent; color: $text; border: 0; outline: none; box-shadow: none; padding: 0; caret-color: $text; }
 textview.chat-input { padding-top: 5px; padding-bottom: 5px; }
+textview.home-message-input { font-size: 14px; padding: 0; }
+label.home-message-placeholder { font-size: 14px; }
 .presence-badge { border-radius: 9px; padding: 0 7px; font-size: 10px; font-weight: 600; color: $secondary; background-color: alpha($secondary, 0.14); }
 .presence-badge.online { color: $green; background-color: alpha($green, 0.14); }
 .transcript-latest-row { border-top: 1px solid $border; }
@@ -373,7 +461,7 @@ switch slider { background-image: none; background-color: $switch_thumb; border:
 dropdown > button { padding: 2px 8px; }
 .cloud-select > button, button.cloud-control { background: $window; border: 1px solid $input_border; border-radius: 6px; font-size: 12px; min-height: 24px; padding: 1px 10px; box-shadow: none; }
 .cloud-select > button:hover:not(:disabled), button.cloud-control:hover:not(:disabled), .cloud-option:hover:not(:disabled) { background: $hover; }
-.session-search-bar { background-color: $window; border: 1px solid $border; border-radius: 7px; padding: 9px 14px; min-height: 26px; }
+.session-search-bar { background-color: $card; border: 0; border-radius: 8px; padding: 0 10px; min-height: 32px; }
 .bookmarked > button { color: $accent; }
 .saved-view-delete { opacity: 0.6; }
 .saved-view-row:hover .saved-view-delete, .saved-view-delete:focus { opacity: 1; }
@@ -404,7 +492,7 @@ expander title arrow { color: $secondary; }
 .signin-splash .harness { background-color: alpha(#ffffff, 0.1); border-radius: 9px; min-width: 40px; min-height: 40px; font-weight: 700; color: #ffffff; }
 .signin-panel { background-color: #071016; }
 .signin-panel button.primary label { font-size: 15px; }
-.signin-panel label { color: #edf4fb; }
+.signin-panel label { color: #eef4fa; }
 .signin-panel label.secondary { color: #7c8a9b; }
 .signin-panel label.error { color: #d93025; }
 .signin-title { font-size: 28px; font-weight: 600; letter-spacing: -0.5px; }
@@ -427,8 +515,8 @@ button.primary:focus-visible { outline: 2px solid $ring; outline-offset: 3px; }
 .signin-panel button.provider-signin label { color: #0d1a27; font-size: 15px; font-weight: 600; }
 .signin-panel button.provider-signin:hover:not(:disabled) { background: #eef4f9; }
 .signin-panel button.provider-signin:active:not(:disabled) { background: #e4edf5; }
-.signin-panel button.workspace-choice { background: #13202b; border-color: alpha(#edf4fb, 0.18); border-radius: 8px; padding: 14px; }
-.signin-panel button.workspace-choice label { color: #edf4fb; }
+.signin-panel button.workspace-choice { background: #13202b; border-color: alpha(#eef4fa, 0.18); border-radius: 8px; padding: 14px; }
+.signin-panel button.workspace-choice label { color: #eef4fa; }
 .signin-panel button.workspace-choice:hover:not(:disabled) { background: #1c3040; }
 .signin-panel button.workspace-choice:active:not(:disabled) { background: #243d50; }
 .signin-works-caption { font-family: monospace; font-size: 11px; letter-spacing: 0.4px; }
@@ -563,6 +651,7 @@ impl Styling {
     /// Installs the stylesheet on the default display and starts following
     /// the portal.
     pub fn start(choice: Appearance, zoom: UiZoom) -> Styling {
+        super::fonts::register();
         let settings = gtk::Settings::default();
         let desktop_theme = settings
             .as_ref()
@@ -852,7 +941,7 @@ mod tests {
             let text = css(theme);
             assert!(!text.contains('$'), "{theme:?} leaves a $name");
         }
-        assert!(css(Theme::Dark).contains("#14191f"));
+        assert!(css(Theme::Dark).contains("#121b28"));
         assert!(css(Theme::Light).contains("#ffffff"));
     }
 
@@ -860,13 +949,11 @@ mod tests {
     fn primary_buttons_keep_brand_color_and_tail_in_both_themes() {
         for theme in [Theme::Light, Theme::Dark] {
             let css = css(theme);
-            let primary = css
-                .split("button.primary {")
-                .nth(1)
-                .unwrap()
-                .split('}')
-                .next()
-                .unwrap();
+            let primary_rules = rules_for(&css, "button.primary");
+            assert_eq!(primary_rules.len(), 1, "Only the global brand rule is tested here");
+            let primary = primary_rules[0];
+            assert!(rules_for(&css, ".settings-content button.text-button.primary label")[0]
+                .contains("color: inherit;"), "Compact settings labels inherit their ink/surface contrast");
             assert!(primary.contains("background: #2d6a9c;"));
             assert!(primary.contains("color: #ffffff;"));
             assert!(primary.contains("border: 1.5px solid #234969;"));
@@ -938,7 +1025,7 @@ mod tests {
                     .unwrap()
         );
         assert!(css.contains(
-            ".global-header { min-height: 64px; background: #ffffff; padding: 0 24px; }"
+            ".global-header { min-height: 40px; background: #ffffff; padding: 0 24px; }"
         ));
     }
 

@@ -28,11 +28,11 @@ impl App {
         let presentation = Presentation::with_workspace_error(tool, health, workspace_error);
         let connection = ProviderStatus::for_tool(tool, health);
         let heading = hbox(12, &[]);
-        heading.append(&widgets::agent_badge(&tool.id, 32));
-        let title = vbox(3, &[]);
+        heading.append(&widgets::agent_badge(&tool.id, 36));
+        let title = vbox(2, &[]);
         title.set_hexpand(true);
         title.set_valign(gtk::Align::Center);
-        title.append(&text(&tool.name, &["settings-profile-name"]));
+        title.append(&text(&tool.name, &["settings-provider-name"]));
         let status = hbox(6, &[]);
         let dot = Dot::colored(6, connection.color()).widget;
         dot.set_valign(gtk::Align::Center);

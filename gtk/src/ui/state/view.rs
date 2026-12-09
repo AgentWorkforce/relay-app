@@ -91,7 +91,9 @@ impl State {
     pub fn relay_error_of(&self, session: &LocalSession) -> Option<String> {
         let error = self.relay_errors.get(&session.target.key())?;
         let stale = error == not_running_message(session.target.kind)
-            && self.not_running_reason(session, self.presence_of(session)).is_none();
+            && self
+                .not_running_reason(session, self.presence_of(session))
+                .is_none();
         (!stale).then(|| error.clone())
     }
 
@@ -105,10 +107,13 @@ impl State {
             "Start this session to put it on the relay"
         } else if !self.has_workspace() {
             "Connect a relay workspace first"
-        } else if session.upload_key().is_none() {
-            "Put on the relay to message it by name"
         } else {
-            "Put on the relay to message it by name. This doesn't upload it."
+            crate::models::sharing_disclosure_copy::session_relay_help(
+                session.upload_key().is_some(),
+                self.status
+                    .as_ref()
+                    .and_then(|status| status.auto_connect_follows_upload_policy),
+            )
         }
     }
 
@@ -227,7 +232,7 @@ impl State {
         self.workspace = Default::default();
         self.work_groups = Default::default();
         // Rebuilding the signed-in shell lands where a fresh launch does.
-        self.page = Page::Home;
+        self.page = Page::Sessions;
         self.page_error = None;
     }
 }

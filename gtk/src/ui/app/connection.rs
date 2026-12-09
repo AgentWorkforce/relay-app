@@ -49,6 +49,7 @@ impl App {
     }
 
     pub(super) fn forget_account_view(&self) {
+        self.cancel_local_assistant(false);
         self.update_state(|state| {
             state.forget_account_view();
             state.claude_delivery = None;
@@ -87,6 +88,10 @@ impl App {
 
     /// The event connection came up or went down.
     pub fn on_connection(&self, connected: bool, error: Option<String>) {
+        if !connected {
+            self.cancel_local_assistant(true);
+            self.update_state(|state| state.skip.state = None);
+        }
         let claude_interrupted = !connected && self.inner.claude_delivery_changes.replace(0) > 0;
         // A core still running another build, as a manual install can leave
         // behind, is said, as on macOS.
@@ -142,7 +147,7 @@ impl App {
             if self.with_state(State::connected) {
                 self.render_chrome();
                 self.refresh_session_title_cells();
-                if self.page() == Page::Settings(Pane::Relay) {
+                if matches!(self.page(), Page::Settings(Pane::Relay | Pane::Starting)) {
                     self.render_settings();
                 }
             }

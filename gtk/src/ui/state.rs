@@ -13,16 +13,16 @@ mod initialization;
 mod pending;
 pub mod view;
 mod workspace;
-pub use workspace::{RemoteSession, WorkGroupTopicsData, WorkspaceData};
 use crate::models::{
     apply_settings_change, Overview, PendingStatuses, PendingValue, Presence, SessionFilter,
     SessionUploadState, StatusView,
 };
 use crate::service::ServiceState;
 use crate::updates::Release;
+use agent_relay_desktop_core::contract::account::UploadSession;
+use agent_relay_desktop_core::contract::account::{SharingMode, Stage};
 use agent_relay_desktop_core::install::InstallKind;
 use agent_relay_node::relay::contract::account::SignInLink;
-use agent_relay_desktop_core::contract::account::UploadSession;
 use agent_relay_node::relay::contract::agents::{
     ArchivedAgent, LocalAgent, LocalSession, SettingsChange, SettingsValues,
 };
@@ -32,8 +32,8 @@ use agent_relay_node::relay::push::PushState;
 use agent_relay_node::relay::state::{
     AccountAction, AccountStatus, SignInState, Status, WorkspaceState, WorkspaceStatus,
 };
-use agent_relay_desktop_core::contract::account::{SharingMode, Stage};
 use std::collections::{BTreeSet, HashMap, HashSet};
+pub use workspace::{RemoteSession, WorkGroupTopicsData, WorkspaceData};
 
 /// The window's top-level content areas, shared with macOS.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -588,7 +588,8 @@ impl State {
         self.busy
             || self.status.as_ref().is_none_or(|status| {
                 status.upgrading
-                    || status.sharing_mode == agent_relay_desktop_core::contract::account::SharingMode::All
+                    || status.sharing_mode
+                        == agent_relay_desktop_core::contract::account::SharingMode::All
             })
             || self.account_state() != SignInState::SignedIn
     }
@@ -837,7 +838,7 @@ mod tests {
         assert_eq!(
             help,
             [
-                "Put on the relay to message it by name. This doesn't upload it.",
+                "Put on the relay to message it by name. Sessions on the relay are uploaded.",
                 "Put on the relay to message it by name",
                 "Start this session to put it on the relay",
                 "Take off the relay",
@@ -880,7 +881,9 @@ mod tests {
         // is no longer shown, while any other relay error still is.
         let reason = reasons[0].unwrap().to_string();
         state.relay_errors.insert("codex:a".into(), reason.clone());
-        state.relay_errors.insert("codex:c".into(), "Could not register".into());
+        state
+            .relay_errors
+            .insert("codex:c".into(), "Could not register".into());
         assert_eq!(state.relay_error_of(&state.local_sessions[0]), Some(reason));
         state.local_sessions[0].live = true;
         assert_eq!(state.relay_error_of(&state.local_sessions[0]), None);
@@ -892,7 +895,10 @@ mod tests {
         // Without a workspace, connecting one is the next step instead.
         state.snapshot.as_mut().unwrap().workspace.state = WorkspaceState::Missing;
         let first = &state.local_sessions[0];
-        assert_eq!(state.not_running_reason(first, state.presence_of(first)), None);
+        assert_eq!(
+            state.not_running_reason(first, state.presence_of(first)),
+            None
+        );
     }
 
     #[test]
@@ -903,7 +909,7 @@ mod tests {
             true,
             serde_json::Value::Null
         )]));
-        assert_eq!(state.page, Page::Home);
+        assert_eq!(state.page, Page::Sessions);
         state.page = Page::Settings(Pane::About);
         state.hiding_sessions.insert("codex:a".into());
         state
@@ -943,7 +949,7 @@ mod tests {
         assert!(state.work_groups.topics.is_none());
         assert!(state.work_groups.identity.is_empty());
         assert!(state.work_groups.open.is_empty());
-        assert_eq!(state.page, Page::Home);
+        assert_eq!(state.page, Page::Sessions);
         assert!(state.hiding_sessions.is_empty());
         assert!(state.session_query.hidden_confirmed.is_empty());
         assert!(!state.session_query.hidden_retry_scheduled);

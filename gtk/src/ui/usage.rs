@@ -64,7 +64,11 @@ impl App {
         outcome: TelemetryOutcome,
         failure: Option<TelemetryFailure>,
     ) {
-        if !self.inner.bridge.offers(agent_relay_desktop_core::contract::method::TelemetryRecord::NAME) {
+        if !self
+            .inner
+            .bridge
+            .offers(agent_relay_desktop_core::contract::method::TelemetryRecord::NAME)
+        {
             return;
         }
         let mut event = TelemetryEvent::new(operation, outcome);
@@ -80,7 +84,11 @@ impl App {
         outcome: TelemetryOutcome,
         surface: TelemetrySurface,
     ) {
-        if self.inner.bridge.offers(agent_relay_desktop_core::contract::method::TelemetryRecord::NAME) {
+        if self
+            .inner
+            .bridge
+            .offers(agent_relay_desktop_core::contract::method::TelemetryRecord::NAME)
+        {
             self.call::<agent_relay_desktop_core::contract::method::TelemetryRecord>(
                 TelemetryEvent::new(operation, outcome).surface(surface),
                 |_, _| {},
@@ -157,7 +165,7 @@ impl Page {
                 Pane::General => Surface::SettingsGeneral,
                 Pane::Tools => Surface::SettingsTools,
                 Pane::Opening => Surface::SettingsOpening,
-                Pane::Relay => Surface::SettingsRelay,
+                Pane::Relay | Pane::Starting => Surface::SettingsRelay,
                 Pane::Sharing => Surface::SettingsSharing,
                 Pane::Account => Surface::SettingsAccount,
                 Pane::About => Surface::SettingsAbout,

@@ -992,9 +992,9 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(caughtUp, "shown again, the table and the log catch up at once")
     }
 
-    /// The chat list stays beside an open transcript, so session changes
-    /// meanwhile still reach it.
-    func testOpenTranscriptKeepsTheChatListCurrent() async throws {
+    /// The transcript replaces the table. Keep its projection idle while
+    /// reading, then catch up when returning to the current session list.
+    func testOpenTranscriptPausesTheTableAndReturningCatchesUp() async throws {
         core.on("sessions.transcript") { _ in ["entries": [], "next_cursor": NSNull()] }
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
@@ -1021,14 +1021,18 @@ final class AppModelTests: XCTestCase {
         }
         await model.refreshSessions()
         XCTAssertEqual(model.sessions.count, 1)
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(model.sessionResults.generation, generation, "A replaced table does no hidden projection work")
+        XCTAssertFalse(model.sessionResults.rows.contains { $0.sessionID == "c" })
+        model.selectedLocalSession = nil
         let caughtUp = await eventually { model.sessionResults.generation > generation && model.sessionResults.rows.contains { $0.sessionID == "c" } }
-        XCTAssertTrue(caughtUp, "the chat list beside the transcript shows the current sessions")
+        XCTAssertTrue(caughtUp, "Returning to the table projects the latest sessions immediately")
     }
 
-    func testAccountReattachmentLandsOnHome() async {
+    func testAccountReattachmentLandsOnSessions() async {
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
-        XCTAssertEqual(model.page, .home)
+        XCTAssertEqual(model.page, .sessions)
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
         let ready = await eventually { model.phase == .attached }
@@ -1041,7 +1045,7 @@ final class AppModelTests: XCTestCase {
         core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
         let reattached = await eventually { model.phase == .attached }
         XCTAssertTrue(reattached)
-        XCTAssertEqual(model.page, .home)
+        XCTAssertEqual(model.page, .sessions)
     }
 
     func testSessionSearchClosesOnNavigationAndAccountReset() async {
@@ -2944,7 +2948,7 @@ final class AppModelTests: XCTestCase {
         defer { model.shutdown() }
         let ready = await eventually { model.localSessionRows.contains { $0.sessionID == "a" } }
         XCTAssertTrue(ready)
-        XCTAssertEqual(model.page, .home)
+        XCTAssertEqual(model.page, .sessions)
         XCTAssertTrue(model.sessionResults.sourceRows.isEmpty)
         for id in ["codex:a", "a"] {
             model.page = .home
@@ -3058,7 +3062,7 @@ final class AppModelTests: XCTestCase {
         }]
     }
 
-    func testFilteredViewportLoadsOlderSessionsAutomatically() async {
+    func testEmptyFilteredViewportWaitsForExplicitPagination() async throws {
         core.on("uploader.sessions.list") { params in
             Self.history(min(params["limit"] as? Int ?? 500, 503))
         }
@@ -3074,9 +3078,20 @@ final class AppModelTests: XCTestCase {
         window.contentView = NSHostingView(rootView: LocalSessionsView(relay: model.relay).environment(model))
         window.orderFront(nil)
         defer { window.close(); model.shutdown() }
-        let loaded = await eventually { model.sessions.count == 503 }
-        XCTAssertTrue(loaded, "An empty filtered viewport must fetch older matching sessions without a button")
+        // Rendering an empty filter and its layout never fetches older
+        // query pages; Next calls this explicit model action.
+        window.contentView?.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(model.sessions.count, 500)
+        XCTAssertEqual(model.sessionLimit, 500)
+        XCTAssertFalse(core.allParams("uploader.sessions.list").contains { ($0["limit"] as? Int ?? 500) > 500 })
+        await model.loadMoreSessions()
+        let loaded = await eventually { model.sessionResults.rows.contains { $0.sessionID == "history-502" } }
+        XCTAssertTrue(loaded, "Explicit pagination reads and shows the older matching session")
+        XCTAssertEqual(model.sessions.count, 503)
         XCTAssertEqual(model.sessionLimit, 1000)
+        XCTAssertEqual(core.allParams("uploader.sessions.list").filter { ($0["limit"] as? Int) == 1000 }.count, 1)
+        XCTAssertFalse(model.canLoadMoreSessions, "A short core page ends pagination")
     }
 
     func testPaginationCoalescesRequestsAndStopsAtEnd() async {
@@ -3135,7 +3150,7 @@ final class AppModelTests: XCTestCase {
 
     func testLocalSessionLanding() async throws {
         let model = model()
-        XCTAssertEqual(model.page, .home)
+        XCTAssertEqual(model.page, .sessions)
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         await model.bootstrapIfNeeded()
         await model.refreshVisibleState()

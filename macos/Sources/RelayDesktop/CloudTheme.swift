@@ -6,18 +6,21 @@ import SwiftUI
 /// Session spacing and grouping: dashboard/sessions/sessions.module.css.
 /// Dynamic NSColors preserve the existing Light / Dark / Match system setting.
 enum CloudTheme {
-    static let background = color(0xf9fafb, 0x14191f)
-    static let foreground = color(0x111827, 0xedf4fb)
-    static let card = color(0xffffff, 0x1a2129)
-    static let sidebar = color(0xffffff, 0x10151b)
-    static let muted = color(0xf3f4f6, 0x1d252e)
-    static let secondary = color(0x4b5563, 0xa8b8c8)
-    static let primary = color(0x2d6a9c, 0x74b8e2)
-    static let hover = color(0xe7eff7, 0x223e58)
+    static let background = color(0xf9fafb, 0x121b28)
+    static let foreground = color(0x111827, 0xeef4fa)
+    static let card = color(0xffffff, 0x1b2430)
+    static let tableStripe = color(0xf3f6f9, 0x1b2430)
+    static let tableHover = color(0xe7eff7, 0x1d2633)
+    static let sidebar = color(0xffffff, 0x101b29)
+    static let muted = color(0xf3f4f6, 0x1c2a39)
+    static let secondary = color(0x4b5563, 0xabb7c6)
+    static let placeholder = color(0x64748b, 0x768292)
+    static let primary = color(0x2d6a9c, 0x83b6de)
+    static let hover = color(0xe7eff7, 0x1d3042)
     static let selectedText = color(0x26557e, 0x99c2e0)
-    static let border = color(0x4a90c2, 0xa8b8c8, lightAlpha: 0.16, darkAlpha: 0.13)
-    static let input = color(0xc9ddee, 0x74b8e2, darkAlpha: 0.32)
-    static let ring = color(0x4a90c2, 0x74b8e2)
+    static let border = color(0x4a90c2, 0xabb7c6, lightAlpha: 0.16, darkAlpha: 0.13)
+    static let input = color(0xc9ddee, 0x84b8dc, darkAlpha: 0.32)
+    static let ring = color(0x4a90c2, 0x84b8dc)
     static let messageConnecting = color(0xaa7d12, 0xe5bf55)
     static let success = color(0x1d9f73, 0x63d18b)
     static let warning = Color(nsColor: warningColor)
@@ -31,8 +34,8 @@ enum CloudTheme {
     static let codeForeground = Color(nsColor: rgb(0xdbe5f0))
     static let codeMuted = Color(nsColor: rgb(0x7c8a9b))
 
-    static func previewBackground(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x14191f : 0xf9fafb)) }
-    static func previewPanel(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x1d252e : 0xf3f4f6)) }
+    static func previewBackground(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x111c28 : 0xf9fafb)) }
+    static func previewPanel(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x1c2a39 : 0xf3f4f6)) }
     static func previewBorder(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x39434d : 0xdde9f2)) }
 
     private static func color(_ light: UInt32, _ dark: UInt32, lightAlpha: Double = 1, darkAlpha: Double = 1) -> Color {

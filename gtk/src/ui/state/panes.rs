@@ -8,6 +8,7 @@ pub enum Pane {
     Opening,
     About,
     Relay,
+    Starting,
     Sharing,
     Account,
     Diagnostics,
@@ -15,38 +16,41 @@ pub enum Pane {
 
 impl Pane {
     /// The sidebar's groups, in order.
-    pub const GROUPS: [(&'static str, &'static [Pane]); 3] = [
-        ("Preferences", &[Pane::General]),
-        ("Sessions", &[Pane::Relay]),
+    pub const GROUPS: [(&'static str, &'static [Pane]); 4] = [
+        ("", &[Pane::General]),
+        ("Agents", &[]),
+        ("Relay", &[Pane::Relay, Pane::Starting]),
         (
             "Account & app",
-            &[Pane::Account, Pane::About, Pane::Diagnostics],
+            &[Pane::Sharing, Pane::Account, Pane::About, Pane::Diagnostics],
         ),
     ];
 
     pub fn title(self) -> &'static str {
         match self {
             Pane::General => "General",
-            Pane::Tools => "Providers",
+            Pane::Tools => "Agents",
             Pane::Opening => "Opening sessions",
             Pane::About => "Updates",
             Pane::Diagnostics => "Diagnostics",
             Pane::Relay => "Messages",
-            Pane::Sharing => "Session sharing",
+            Pane::Starting => "Starting agents",
+            Pane::Sharing => "Sharing & privacy",
             Pane::Account => "Account",
         }
     }
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Pane::General => "Appearance, startup, sharing, privacy and session history.",
+            Pane::General => "How Agent Relay looks and runs on this computer.",
             // Each provider page names itself; a pane subtitle would repeat it.
-            Pane::Tools => "",
+            Pane::Tools => "The coding agents on this computer that Agent Relay reads, messages and starts.",
             Pane::Opening => "Choose where local sessions open.",
             Pane::About => "Keep Agent Relay up to date.",
             Pane::Diagnostics => "Troubleshoot connections and collect a diagnostic report.",
-            Pane::Relay => "The workspace your agents join and how messages reach them.",
-            Pane::Sharing => "Which coding sessions Agent Relay shares with your workspace.",
+            Pane::Relay => "How messages between you, your teammates and your agents get through.",
+            Pane::Starting => "Whether agents can be started on this computer — by your agents, by you from elsewhere, or by teammates.",
+            Pane::Sharing => "What leaves this computer, and what stays.",
             Pane::Account => "Your profile and connected workspace.",
         }
     }
@@ -59,6 +63,7 @@ impl Pane {
             Pane::About => "software-update-available-symbolic",
             Pane::Diagnostics => "help-about-symbolic",
             Pane::Relay => "network-wireless-symbolic",
+            Pane::Starting => "system-run-symbolic",
             Pane::Sharing => "send-to-symbolic",
             Pane::Account => "avatar-default-symbolic",
         }

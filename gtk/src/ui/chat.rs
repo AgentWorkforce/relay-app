@@ -18,6 +18,7 @@ use gtk::{glib, prelude::*};
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 
+mod ask;
 mod composer;
 mod controls;
 mod filters;
@@ -56,11 +57,17 @@ pub struct ChatPage {
     pub header_meta: gtk::Label,
     pub header_summary: gtk::Label,
     pub header_presence: gtk::Label,
+    pub session_heading: gtk::Box,
+    header_title_line: gtk::Box,
     /// The session's name, Receives messages and Upload.
     pub controls: Controls,
     /// Shows or hides `controls` beside the conversation.
     pub details: gtk::ToggleButton,
+    details_body: gtk::Overlay,
+    conversation: gtk::Box,
     pub thread: Thread,
+    ask: gtk::Entry,
+    ask_root: widgets::Column,
     /// The message box: attachments, input, Send and the note under them.
     pub composer: composer::Composer,
     /// The agent shown (`Target::key`).
@@ -82,6 +89,7 @@ impl ChatPage {
         super::zoom::size(&side, 260, -1);
         // Its rows' names expand within it; the list itself stays narrow.
         side.set_hexpand(false);
+        side.set_visible(false);
         // Back to the sessions list, at the head of the list as in Claude's
         // and Codex's apps, above the page's title.
         let back = super::session_open::back_to_sessions_button();
@@ -133,6 +141,8 @@ impl ChatPage {
         let words = vbox(2, &[]);
         words.set_hexpand(true);
         words.set_valign(gtk::Align::Center);
+        let session_heading = vbox(0, &[]);
+        words.append(&session_heading);
         let name_line = hbox(8, &[]);
         let header_name = text("", &["row-title"]).ellipsized();
         name_line.append(&header_name);
@@ -154,26 +164,20 @@ impl ChatPage {
         details.set_active(true);
         details.set_valign(gtk::Align::Center);
         widgets::action_cursor(&details);
-        let shown = controls.root.clone();
-        details.connect_toggled(move |toggle| shown.set_visible(toggle.is_active()));
         header.append(&details);
         view.append(&header);
         view.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let body = hbox(0, &[]);
+        let body = gtk::Overlay::new();
         body.set_vexpand(true);
         let conversation = vbox(0, &[]);
         conversation.set_hexpand(true);
-        body.append(&conversation);
-        let edge = gtk::Separator::new(gtk::Orientation::Vertical);
-        controls
-            .root
-            .bind_property("visible", &edge, "visible")
-            .sync_create()
-            .build();
-        body.append(&edge);
-        body.append(&controls.root);
+
+        body.set_child(Some(&conversation));
+        body.add_overlay(&controls.pane);
         view.append(&body);
         let thread = Thread::build();
+        let ask = ask::SessionAsk::build();
+        conversation.append(&ask.root);
         conversation.append(&thread.view);
 
         let composer = composer::Composer::build();
@@ -196,9 +200,15 @@ impl ChatPage {
             header_meta,
             header_summary,
             header_presence,
+            session_heading,
+            header_title_line: name_line,
             controls,
             details,
+            details_body: body,
+            conversation,
             thread,
+            ask: ask.entry,
+            ask_root: ask.root,
             composer,
             selected: RefCell::default(),
             drawn: RefCell::default(),
@@ -212,13 +222,61 @@ impl ChatPage {
 impl App {
     /// Connects the page's own controls; built once with the shell.
     pub(super) fn connect_chat_page(&self, page: &ChatPage) {
+        let question = page.ask.clone();
+        let app = self.clone();
+        page.ask.connect_activate(move |_| {
+            let text = question.text().trim().to_string();
+            if text.is_empty() || !app.skip_enabled() {
+                return;
+            }
+            if let (Some(agent), Some(shell)) = (app.shown_chat_agent(), app.shell()) {
+                if let Some(row) = agent.row() {
+                    if app.session_hidden(&row.key()) {
+                        return;
+                    }
+                    let scope = crate::models::OrchestratorScope {
+                        kind: "Session".into(),
+                        title: row.title(),
+                        reference: format!("{}:{}", row.source(), row.session_id()),
+                    };
+                    shell.skip.captured_context.borrow_mut().insert(
+                        scope.reference.clone(),
+                        crate::models::skip_session_page(
+                            row,
+                            &shell.pages.chat.thread.latest_entries(40),
+                        )
+                        .text,
+                    );
+                    shell
+                        .skip
+                        .captured_session_keys
+                        .borrow_mut()
+                        .insert(scope.reference.clone(), vec![row.key()]);
+                    {
+                        let mut scopes = shell.skip.scopes.borrow_mut();
+                        if !scopes.contains(&scope) {
+                            scopes.push(scope);
+                        }
+                    }
+                    shell
+                        .skip
+                        .entry
+                        .set_text(&crate::models::skip_direct_restored(
+                            &text,
+                            &shell.skip.entry.text(),
+                        ));
+                }
+            }
+            question.set_text("");
+            app.go(Page::Home);
+        });
         page.filters.connect_changed(self.on(App::render_chat));
         self.connect_chat_composer(&page.composer);
         let send = self.on(App::send_chat_message);
         page.composer.input.connect_activate(send);
         let send = self.on(App::send_chat_message);
         page.composer.send.connect_clicked(move |_| send());
-        self.connect_chat_controls(&page.controls);
+        self.connect_chat_controls(page);
         let home = self.on(|app| app.open_section(super::state::Section::Mine));
         page.back.connect_clicked(move |_| home());
         let home = self.on(|app| app.open_section(super::state::Section::Mine));
@@ -245,11 +303,10 @@ impl App {
         let (query, shown) = self
             .with_chat(|page| (page.filters.read().query, page.selected.borrow().clone()))
             .unwrap_or_default();
-        // So is the cloud Skip lead, which Chat always lists first; the
-        // sessions list shows it only as it shows any other agent.
+        // Workspace agents have no special assistant admission. In
+        // particular, the workspace's Skip is never a local-provider fallback.
         let others = |agent: &ChatAgent| {
-            agent.is_skip_lead()
-                || (!query.trim().is_empty() && agent.matches(&query))
+            (!query.trim().is_empty() && agent.matches(&query))
                 || shown.as_deref() == Some(agent.key().as_str())
                 || self.chat_unread(&agent.relay_names()) > 0
         };
@@ -350,6 +407,14 @@ impl App {
             return;
         };
         let page = &shell.pages.chat;
+        page.ask_root.set_visible(self.skip_enabled());
+        super::zoom::margins(
+            &page.thread.view,
+            if self.skip_enabled() { 0 } else { 40 },
+            0,
+            0,
+            0,
+        );
         let agents = self.chat_agents();
         let (harnesses, projects, machines) = chat_filter_choices(&agents);
         page.filters.offer(&harnesses, &projects, &machines);
@@ -404,6 +469,10 @@ impl App {
         clear(&page.header_badge);
         page.header_badge.append(&agent_badge(agent, 32));
         self.render_chat_controls(&page.controls, Some(agent));
+        let local = agent.row().is_some();
+        page.session_heading.set_visible(local);
+        page.header_title_line.set_visible(!local);
+        page.header_meta.set_visible(!local);
         page.header_name.set_text(&agent.name());
         let mut meta = agent.meta();
         if let Some(address) = agent.address() {

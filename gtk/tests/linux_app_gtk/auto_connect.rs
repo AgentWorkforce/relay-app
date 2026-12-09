@@ -72,7 +72,7 @@ fn auto_connect_changes_only_enrollment_and_confirms_the_core_result(
         );
     });
     case.sign_in();
-    case.app.go(Page::Settings(Pane::General));
+    case.app.go(Page::Settings(Pane::Sharing));
     assert!(!toggle(&case).is_active());
     toggle(&case).set_active(true);
     case.pump(|case| case.called("settings.set").len() == 1);
@@ -112,7 +112,7 @@ fn auto_connect_failed_write_restores_the_confirmed_value(runtime: &tokio::runti
         );
     });
     case.sign_in();
-    case.app.go(Page::Settings(Pane::General));
+    case.app.go(Page::Settings(Pane::Sharing));
     assert!(toggle(&case).is_active());
     toggle(&case).set_active(false);
     case.pump(|case| {
@@ -133,7 +133,7 @@ fn auto_connect_failed_write_restores_the_confirmed_value(runtime: &tokio::runti
     uploads_unchanged(&case);
 }
 
-fn auto_connect_detail_follows_the_core_marker(runtime: &tokio::runtime::Runtime) {
+fn auto_connect_disclosure_tracks_the_background_service(runtime: &tokio::runtime::Runtime) {
     for marker in [None, Some(true), Some(false)] {
         let case = Case::with(runtime, |core| {
             let mut status = uploader();
@@ -143,7 +143,7 @@ fn auto_connect_detail_follows_the_core_marker(runtime: &tokio::runtime::Runtime
             core.answer("uploader.status", check::<agent_relay_desktop_core::contract::method::UploaderStatus>(status));
         });
         case.sign_in();
-        case.app.go(Page::Settings(Pane::General));
+        case.app.go(Page::Settings(Pane::Sharing));
         let expected = match marker {
             None => "This core connects only sessions included by Upload policy.",
             Some(true) => {
@@ -156,6 +156,12 @@ fn auto_connect_detail_follows_the_core_marker(runtime: &tokio::runtime::Runtime
                 .iter()
                 .any(|line| line.contains(expected))
         });
+        let labels = case.settings_labels();
+        let warning = "On this background service, connecting a session to Relay can also upload its history.";
+        assert_eq!(
+            labels.iter().any(|line| line.contains(warning)),
+            marker.is_none()
+        );
         assert!(case.called("settings.set").is_empty());
         uploads_unchanged(&case);
     }
@@ -163,8 +169,8 @@ fn auto_connect_detail_follows_the_core_marker(runtime: &tokio::runtime::Runtime
 
 pub const TESTS: &[(&str, Test)] = &[
     (
-        "auto_connect_detail_follows_the_core_marker",
-        auto_connect_detail_follows_the_core_marker,
+        "auto_connect_disclosure_tracks_the_background_service",
+        auto_connect_disclosure_tracks_the_background_service,
     ),
     (
         "auto_connect_changes_only_enrollment_and_confirms_the_core_result",

@@ -6,7 +6,7 @@
 use super::app::App;
 use super::spawn_end::end_button;
 use super::transcript::TranscriptPage;
-use super::widgets::{self, text, vbox, LabelStyle};
+use super::widgets::{self, hbox, text, vbox, LabelStyle};
 use crate::bridge::CoreError;
 use crate::models::*;
 use agent_relay_node::relay::contract::agents::LocalSession;
@@ -29,6 +29,8 @@ pub struct SpawnJoin {
     pub take_over: gtk::Button,
     pub end: gtk::Button,
     pub note: gtk::Label,
+    pub end_progress: gtk::Spinner,
+    feedback: gtk::Box,
     pub interrupt: gtk::Button,
     pub(super) taking: RefCell<Option<PendingTakeOver>>,
     pub(super) ending: RefCell<HashSet<String>>,
@@ -73,7 +75,15 @@ impl SpawnJoin {
         let note = text("", &["caption"]).wrapped();
         note.set_max_width_chars(28);
         note.set_visible(false);
-        actions.append(&note);
+        let end_progress = gtk::Spinner::new();
+        end_progress.set_visible(false);
+        end_progress.set_size_request(16, 16);
+        end_progress.set_valign(gtk::Align::Center);
+        let feedback = hbox(6, &[]);
+        feedback.append(&end_progress);
+        feedback.append(&note);
+        feedback.set_visible(false);
+        actions.append(&feedback);
         let interrupt = gtk::Button::with_label(SPAWN_INTERRUPT_NOW);
         widgets::action_cursor(&interrupt);
         interrupt.set_halign(gtk::Align::Start);
@@ -84,6 +94,8 @@ impl SpawnJoin {
             take_over,
             end,
             note,
+            end_progress,
+            feedback,
             interrupt,
             taking: RefCell::default(),
             ending: RefCell::default(),
@@ -101,6 +113,7 @@ impl SpawnJoin {
     pub(super) fn show_note(&self, value: &str) {
         self.note.set_text(value);
         self.note.set_visible(!value.is_empty());
+        self.feedback.set_visible(!value.is_empty() || self.end_progress.is_visible());
     }
 }
 
@@ -176,7 +189,7 @@ impl App {
         let opening = SessionOpening::for_session(&row, session.as_ref(), listed.as_ref());
         let spawned_plan = SessionOpening::spawned_live_plan(&row, session.as_ref());
         let can_open = SessionOpening::may_request_plan(&row, session.as_ref()) || spawned_plan.is_some();
-        page.open.set_visible(can_open);
+        page.open.set_visible(can_open && SpawnHandover::of(session.as_ref()) != Some(SpawnHandover::TakeOver));
         page.open
             .set_sensitive(!page.join.opening.borrow().contains(&row.key()));
         if can_open {
@@ -205,6 +218,8 @@ impl App {
         let pending = taking.as_ref().filter(|pending| pending.key == row.key());
         let pending_end = join.ending.borrow().contains(&row.key());
         join.end.set_sensitive(!pending_end);
+        join.end_progress.set_visible(pending_end);
+        join.end_progress.set_spinning(pending_end);
         join.end.set_label(if pending_end {
             SPAWN_ENDING
         } else {

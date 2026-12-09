@@ -16,6 +16,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 mod account;
+mod history;
 mod navigation;
 mod notices;
 mod providers;
@@ -33,6 +34,7 @@ pub struct Shell {
     /// Home's and a machine's title, in the header beside the brand.
     pub header_title: gtk::Label,
     pub header: gtk::Box,
+    navigation: history::Navigation,
     pub header_search: gtk::Box,
     pub settings_back: gtk::Button,
     pub account_button: gtk::Button,
@@ -45,6 +47,8 @@ pub struct Shell {
     pub page_error: gtk::Label,
     pub page_stack: gtk::Stack,
     pub session_summary: gtk::Box,
+    status_bar: gtk::Box,
+    status_separator: gtk::Separator,
     pub upgrade_notice: gtk::Box,
     /// The notice's title and message, set for its reason.
     pub upgrade_text: (gtk::Label, gtk::Label),
@@ -80,7 +84,8 @@ impl Shell {
         widgets::name(&sessions_button, crate::models::SIDEBAR_HOME);
         let home = app.on(|app| app.go(Page::Home));
         sessions_button.connect_clicked(move |_| home());
-        header.append(&sessions_button);
+        let navigation = history::Navigation::build(app);
+        header.append(&navigation.root);
         let header_title = text("", &["header-title"]).ellipsized();
         header_title.set_valign(gtk::Align::Center);
         header_title.set_hexpand(true);
@@ -93,25 +98,30 @@ impl Shell {
         let settings_back = super::session_open::back_to_sessions_button();
         let back_home = app.on(|app| app.open_section(Section::Mine));
         settings_back.connect_clicked(move |_| back_home());
-        header.insert_child_after(&settings_back, Some(&sessions_button));
+        header.insert_child_after(&settings_back, Some(&navigation.root));
         let account_button = gtk::Button::new();
         account_button.add_css_class("flat");
         account_button.add_css_class("header-account");
-        super::zoom::size(&account_button, 40, 40);
+        super::zoom::size(&account_button, -1, 34);
         account_button.set_valign(gtk::Align::Center);
         widgets::action_cursor(&account_button);
         let menu = app.on(App::show_account_menu);
         account_button.connect_clicked(move |_| menu());
-        header.append(&account_button);
+
         root.prepend(&gtk::Separator::new(gtk::Orientation::Horizontal));
         root.prepend(&header);
 
         let sidebar = vbox(0, &["sidebar"]);
-        super::zoom::size(&sidebar, 244, -1);
+        super::zoom::size(&sidebar, 272, -1);
         sidebar.set_hexpand(false);
         let sidebar_rows = vbox(2, &[]);
         widgets::pad(&sidebar_rows, 10, None, None);
         sidebar.append(&widgets::scrolled(&sidebar_rows));
+        sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let account_footer = hbox(10, &[]);
+        widgets::pad(&account_footer, 4, Some(16), None);
+        account_footer.append(&account_button);
+        sidebar.append(&account_footer);
         body.append(&sidebar);
 
         let main = vbox(0, &[]);
@@ -146,6 +156,10 @@ impl Shell {
         app.connect_sessions_page(&pages.sessions, &root);
         app.connect_messages_page(&pages.messages);
         app.connect_chat_page(&pages.chat);
+        // The existing editable session title belongs in the page header.
+        // Keeping it mapped also retains its one click-away observer.
+        pages.chat.session_heading.append(&pages.sessions.transcript.title_group);
+        pages.chat.controls.pane.add_overlay(&pages.sessions.transcript.hide_details);
         // The selected session's controls sit in Chat's details panel.
         pages
             .chat
@@ -160,7 +174,8 @@ impl Shell {
         let (upgrade_notice, upgrade_text) = upgrade_notice::build(app);
         root.append(&upgrade_notice);
 
-        root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let status_separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+        root.append(&status_separator);
         let (bar, relay_count_dot, relay_count_text) = status_bar(app);
         widgets::pad(&pages.sessions.count, 0, Some(8), None);
         let session_summary = hbox(4, &[]);
@@ -186,6 +201,7 @@ impl Shell {
             sessions_button,
             header_title,
             header,
+            navigation,
             header_search,
             settings_back,
             account_button,
@@ -197,6 +213,8 @@ impl Shell {
             page_error,
             page_stack,
             session_summary,
+            status_bar: bar,
+            status_separator,
             upgrade_notice,
             upgrade_text,
             relay_count_dot,
@@ -229,6 +247,11 @@ impl App {
 
     /// Shows `page`.
     pub fn go(&self, page: Page) {
+        let page = if page == Page::Home && !self.skip_enabled() {
+            Page::Sessions
+        } else {
+            page
+        };
         // SearchEntry debounces search-changed. Save its current text before
         // navigation destroys the entry and cancels that pending notification.
         let pending = self.shell().and_then(|shell| {
@@ -299,11 +322,16 @@ impl App {
         };
         let page = self.page();
         let section = page.section();
+        shell.status_bar.set_visible(section == Section::Settings);
+        shell
+            .status_separator
+            .set_visible(section == Section::Settings);
+        shell.navigation.record(self);
         shell
             .settings_back
             .set_visible(section == Section::Settings);
         // Home and a machine's page show their title where the search is.
-        let titled = matches!(page, Page::Home | Page::Machine);
+        let titled = section != Section::Settings;
         if let Some(search) = shell.header_search.first_child() {
             search.set_visible(section != Section::Settings && !titled);
         }
@@ -327,8 +355,11 @@ impl App {
             return;
         };
         let page = self.page();
-        shell.header_search.set_visible(page != Page::Chat); // The sessions' search.
-        let headed = !matches!(page, Page::Home | Page::Sessions | Page::Machine | Page::Chat);
+        shell.header_search.set_visible(false); // Search lives above the table.
+        let headed = !matches!(
+            page,
+            Page::Home | Page::Sessions | Page::Machine | Page::Chat
+        );
         shell.topbar.set_visible(headed);
         shell.topbar_separator.set_visible(headed);
         // A status refresh must not take the search field from someone

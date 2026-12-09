@@ -184,7 +184,7 @@ final class ProvidersTests: XCTestCase {
         let unsupported = ProviderConnectionPresentation(provider("opencode", selected: false, state: "unavailable", supported: false), health: "ready")
         XCTAssertEqual(unsupported.summary, "Agent Relay hasn’t added automatic setup for this provider yet.")
         XCTAssertNil(unsupported.action)
-        XCTAssertEqual(SettingsPane.tools.subtitle, "", "Provider pages name themselves")
+        XCTAssertEqual(SettingsPane.tools.subtitle, "The coding agents on this Mac that Agent Relay reads, messages and starts.", "The Agents overview explains its scope")
     }
 
     func testAWorkspaceThisComputerCouldNotJoinIsNamedInsteadOfTheConnection() {
@@ -328,8 +328,8 @@ final class ProvidersTests: XCTestCase {
         XCTAssertEqual(model.displayedProviderID, "opencode")
         model.showProvidersOverview()
         await model.refresh()
-        XCTAssertNil(model.displayedProvider, "Opening the Providers heading keeps the overview across background refresh")
-        XCTAssertEqual(SettingsPane.tools.title, "Providers")
+        XCTAssertNil(model.displayedProvider, "Opening All agents keeps the overview across background refresh")
+        XCTAssertEqual(SettingsPane.tools.title, "Agents")
         XCTAssertFalse(SettingsPane.groups.flatMap(\.panes).contains(.tools))
     }
 
@@ -413,7 +413,7 @@ final class ProvidersTests: XCTestCase {
         XCTAssertEqual(ToolsModel.addedExplicitly, ["copilot", "antigravity"])
         XCTAssertEqual(ToolsModel.cloudConfigured, ["capy", "grok-bot", "dot", "amp", "factory"])
         XCTAssertEqual(ProviderEnablePanel.detail,
-                       "Installed providers appear in the sidebar automatically. Add others here, including Antigravity, GitHub Copilot and Amp.")
+                       "The coding agents on this Mac that Agent Relay reads, messages and starts.")
         await model.manage("copilot", action: "enable")
         XCTAssertEqual(core.lastParams("tools.manage")?["tool_id"] as? String, "copilot")
         XCTAssertEqual(model.sidebarProviders.map(\.id), ["codex", "copilot"])

@@ -13,9 +13,9 @@ struct ProviderConnectionView: View {
         let state = ProviderConnectionState(provider, accountHealth: tools.report?.accountHealth)
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .center, spacing: 12) {
-                AgentIconView(source: provider.id, size: 32).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(provider.name).zoomFont(size: 20, weight: .semibold).accessibilityAddTraits(.isHeader)
+                AgentIconView(source: provider.id, size: 36).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(provider.name).zoomFont(size: 18, weight: .medium).accessibilityAddTraits(.isHeader)
                     HStack(spacing: 6) {
                         Circle().fill(state.color).zoomFrame(width: 6, height: 6).accessibilityHidden(true)
                         Text(presentation.status).zoomFont(size: 12, weight: .medium)
@@ -25,13 +25,13 @@ struct ProviderConnectionView: View {
                 Spacer(minLength: 16)
                 if let action = presentation.action, let title = presentation.actionTitle {
                     Button(tools.isWorking ? "Working…" : title) { perform(action) }
-                        .buttonStyle(AgentRelayPrimaryButtonStyle()).disabled(tools.isWorking)
+                        .buttonStyle(SettingsActionStyle(prominent: true)).disabled(tools.isWorking)
                 } else if let setup = CloudProviderSetup(rawValue: provider.id) {
                     Button(setup.action) { model.setUpCloudProvider(setup) }
-                        .buttonStyle(AgentRelayPrimaryButtonStyle())
+                        .buttonStyle(SettingsActionStyle(prominent: true))
                 } else if ["amp", "factory"].contains(provider.id) {
                     Button(AmpConnections.action) { model.openAmpConnections() }
-                        .buttonStyle(AgentRelayPrimaryButtonStyle())
+                        .buttonStyle(SettingsActionStyle(prominent: true))
                 }
                 if provider.canRepair || provider.canUninstall || tools.actions(for: provider).contains("disable") { maintenance }
             }

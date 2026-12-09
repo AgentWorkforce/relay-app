@@ -9,51 +9,44 @@ route applies on macOS, Linux and Windows; no separate Codex host is launched
 for the chat. A host with its own verified delivery route keeps using it.
 
 
-Home is the desktop landing page on macOS, Linux and Windows, including
-when the signed-in window is rebuilt after an update or sign-in. The window
-is Home, Sessions, Your machines and Settings, with a left panel outside
-Settings (and, on Linux and Windows, the Messages page); the sessions table
-and the earlier My agents, Team and Projects pages are gone.
+Sessions is the desktop landing page on macOS, Linux and Windows. The workspace
+sidebar has Sessions and Saved views, with the account menu at its foot.
+Skip appears only when the connected core verifies an installed, signed-in
+local Claude Code or Codex provider. An older core without the explicit
+`available`, `backend: "local_provider"` and recognized `provider` markers
+cannot expose Skip, its settings row or any Ask entry point. Your machines,
+the global Message action and composer suggestions are omitted.
+The header has sidebar visibility, Back, Forward and session search;
+history is cleared for another account or workspace.
 
-Home's conversation is the signed-in person's direct messages with Skip on
-Agent Relay: `messages.history` and `messages.send` for the relay name `skip`,
-the name Skip.app messages, so both show one conversation, and it survives
-restarts and other devices. Home reads it when it opens, at once after an
-account or workspace switch, every 10 s and on `messages` invalidations
-while it shows, and marks Skip's newest reply read
-(`messages.mark_read`) only while Home is on screen in the window in front,
-as the Chat page does. On macOS `RelayModel` follows it as the Home endpoint
-(`showHomeConversation`); GTK reads it in `ui/skip_panel/direct.rs`. Every
-read, mark and send is pinned to the signed-in site, person and workspace
-twice. The app drops an answer for someone signed in before, and another
-account starts empty. The core is told the account too (`expect`, a
-`MessagingOwner` from the snapshot's `site_url`, `workspace_id` and
-`person.id`), so a call made just before an account switch is refused with
-`conflict` before it reaches Relaycast instead of reading or sending as the
-next account; Home treats that refusal as unsent. Nothing is read or sent
-until all three are known. Sending needs the history read first. A send refused as made (`invalid_params`,
-`not_found`, `relaycast_refused` and the like) puts the text back in the box;
-any other failure (the core going away, `relaycast_unreachable`, a timeout)
-may have delivered it, so it stays in the conversation as **Not confirmed**.
-It has no id to match, and the same words may be another message sent from
-another device, so no history read settles it: only **Dismiss** or **Edit and
-send again** (which moves it to the box) does, and it is never sent again on
-its own. A send the relay took stays as sent until a read lists its id.
-`messages.send` has no idempotency key yet, so Home claims no retrying outbox.
-Before the first message, Home offers starting questions, which go into the
-box. macOS Dictation types into the box; nothing is sent until **Send**, and
-dictated text is an ordinary message that never carries a voice request.
-Nothing on Home is labeled Fast. Home no longer asks `skip_panel.ask` for a
-page summary on its own (`SkipPanelModel.summarizesPages` is off). A call
-with Skip (macOS) stays apart from the direct messages: it keeps Home's page
-snapshot and asks `skip_panel.ask` about it when the person speaks, and its
-spoken questions and answers show under the call strip (**On calls with
-Skip**) only while the app runs; nothing from a call goes into the direct
-messages, so no voice request is sent there. Typed messages never use
-`skip_panel.ask`. Project conversation rows stay hidden until owner-bound
-project threads are verified (issue #11). The
-shared rules are `SkipDirect` (`RelayDesktopCore/SkipDirect.swift`) and
-`gtk/src/models/skip_direct.rs`.
+Skip runs the person's own provider headlessly through `skip_panel.ask_stream`
+and `skip_panel.ask_read`. Each question gets a dedicated greeted socket: its
+state check, start, reads and cancellation share that owning connection and
+never enter the general RPC pool. Closing the conversation, resetting the
+client or changing accounts closes that socket. Late results are discarded.
+The desktop's Skip surface neither reads nor sends workspace Skip direct
+messages and has no hosted chat or voice fallback. This describes the new
+build; older clients' hosted routes have separate server-side policy.
+Provider availability is shared by concurrent checks of the same configured
+backend, not by other homes/profiles. Codex must report every configured safety
+feature disabled through its non-model feature listing; an unknown or ignored
+override makes it unavailable. Provider stderr is drained with only its first
+16 KiB retained. More than 16 MiB of stdout stops the whole run with an explicit
+error, rather than returning a partial answer or waiting for the answer timeout.
+Codex's final reply retains each streamed agent message. The page prompt asks
+for answers and optional follow-up questions, never app action commands.
+
+The centered composer has a + picker, also opened by typing @, with Task,
+Person, Agent, Session and Time. Removable chips capture bounded context
+already visible to the person, including qualified session text when selected.
+The next question sends that snapshot as `page.text`; references alone do not
+grant tools or access. Conversations stay in app memory, bound to the signed-in
+site, person and workspace. A failed question restores the draft and chips,
+and never retries the prompt automatically. Gray microphone dictation on
+macOS types into the composer without sending. The red waveform conversation
+control remains separate and unavailable while the local backend has no
+conversation capability. GTK reports dictation and conversation unavailable.
+Provider-specific desktop app opening preferences remain unchanged.
 
 In desktop Settings one row, **Continue agents from mobile**, covers
 both native routes from the phone and is on unless turned off: Claude Code
@@ -1812,50 +1805,33 @@ when clicking outside. Escape and the close button also dismiss it.
 
 ### Sessions
 
-Sessions lists the agent chats on this computer beside the one opened
-(**Pick a chat to read it.** until one is): **Chats** with **All**, **Needs
-you** and **Active**, or **Topics** grouped by Skip's projects. The list reads
-the same session query and search as before; the header search and saved
-views filter it, and a saved view's sort orders it. The list draws 300 chats
-and, when its end is reached, the next 300 already read. Once every chat read
-is drawn, reaching the end of **All** reads older sessions: the next page of
-the core's paged `uploader.sessions.query`, kept below the pages already read,
-or a longer list from a core without that query. The first page is read again
-after every change and the older pages stay below it; a new search, sort or
-**Show hidden** choice starts again from the first page, and so does a page
-the core can no longer continue from. The macOS list is 380 points wide; the GTK list keeps 380 when there
-is room and scrolls sideways in a narrow or zoomed window.
+Sessions shows the prototype's full table: session title and agent/project,
+machine, status, updated time, Messages and Upload, with optional columns under
+Display. Display also controls grouping and hidden sessions. **By thread** is
+the initial grouping; saved views retain their own grouping. A task's sessions
+are expanded initially and can be collapsed. Sessions not assigned to a task
+remain under **Other sessions**. The table keeps search, sorting, selection,
+sharing and upload controls; deleting cloud copies still requires confirmation.
+Rows per page offers 10, 25, 50 and 100. Next and Previous move through
+presentation pages; Next requests one more bounded core page only after the
+cached rows are exhausted. Scrolling does not drain history. Search, sort,
+grouping, account and row-count changes reset presentation paging.
 
-**Topics** says where it reads from under the picker. When the core's
-`work_groups.read` succeeds for the signed-in person and its pages are one
-snapshot for the account's workspace, it lists the pipeline's work groups
-under **From your sessions**: summary (or **Untitled work**), **Suggested**
-and **Completed** tags, pull requests, session count, how many are active now
-(rechecked every 30 seconds, so presence lapses at its expiry without another
-read) and an open-requests count. A topic opens to its sessions, indented
-under the session that spawned them; a session opens here or says **Not on
-this computer**. A core without the method, an unavailable or refused read, or
-pages that do not agree show Skip's projects under **Skip's projects**; an
-outage keeps what is shown. The groups are read on entering Topics, whenever
-Sessions is shown or refreshed with Topics chosen, and every minute while
-Topics stays open; they are dropped at once for another person or workspace. macOS and GTK behave the same
-(`WorkGroupTopicRow.swift`, `gtk/src/ui/work_group_topics.rs`).
+Thread data comes only from `work_groups.read` and its scoped, consistent
+traversal. The desktop requests contract /2, and downgrades to /1 only after
+an exact first-page unsupported-contract response. Contract /1 shows evidenced
+spawns and identical task titles without presenting them as generated labels.
+Contract /2 accepts separate task titles, summaries and semantic membership
+from the authorized pipeline snapshot, validates their provenance and freshness,
+and drops inconsistent traversals. Producers and serving routes still require
+their own rollout. An unavailable source lists ordinary local sessions;
+it never falls back to workspace Skip projects.
 
-The sessions table is gone on macOS, Linux and Windows, with its column
-headers, sorting by header, column choice, order and widths, grouping, row and
-group checkboxes, the bulk Messaging/Upload/Hide bar, the row menu (Hide,
-Upload, Delete cloud copies, Open in Cloud), the paging buttons and the
-**Table display** control. One session at a time, the transcript's sidebar
-keeps **Receive messages**, **Upload session** (with the cloud-copy deletion
-confirmation) and **Don't upload**. Saved views still store and restore their
-column layout and grouping unchanged, so views saved by earlier releases keep
-working. Sessions hidden by an earlier release stay omitted from the list
-until **Show hidden** is ticked. That checkbox sits under the **All**, **Needs
-you** and **Active** filters while any session is hidden or hidden sessions
-are shown, and is the same setting a saved view stores. With it ticked, a
-hidden session's row is marked **Hidden** and carries **Unhide**, which shows
-the session again without turning its sharing back on; the pages already read
-stay in the list.
+Opening a local session shows details on the left and its transcript on the
+right, with an **Ask Skip** field scoped to that session. The provider-aware
+opening button keeps Codex/Claude desktop defaults. More actions holds web
+viewing, transcript refresh and copying an agent name. The session's receive
+messages and upload controls retain their existing owner and deletion checks.
 
 Search expands from and collapses into its toolbar anchor with a 200 ms eased
 transition. Reduced-motion preferences skip the animated close.
