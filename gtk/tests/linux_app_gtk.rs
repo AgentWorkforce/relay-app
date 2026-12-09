@@ -1554,6 +1554,30 @@ fn a_sign_in_redraw_keeps_the_column_where_it_was_scrolled(runtime: &tokio::runt
     });
 }
 
+/// A second async redraw can arrive before the first replacement is laid
+/// out. It must keep the user's scroll intent rather than read zero from
+/// the first replacement's still-unallocated adjustment.
+fn consecutive_sign_in_redraws_keep_the_pending_scroll(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.pump(|case| case.app.with_state(|state| state.preview_count == 1));
+    case.app.window().set_default_size(980, 650);
+    case.app.show_window();
+    case.pump(|case| sign_in_scroll_end(case) > 40.0);
+    case.settle();
+    sign_in_scroller(&case).vadjustment().set_value(40.0);
+    case.app.show_sign_in();
+    case.app.show_sign_in();
+    case.pump(|case| sign_in_scroller(case).vadjustment().value() == 40.0);
+    case.app
+        .update_state(|state| state.sign_in_error = Some("Synthetic sign-in failure".into()));
+    case.app.show_sign_in();
+    case.app.show_sign_in();
+    case.pump(|case| {
+        let end = sign_in_scroll_end(case);
+        end > 40.0 && sign_in_scroller(case).vadjustment().value() == end
+    });
+}
+
 /// The sign-in screen's scrolling column.
 fn sign_in_scroller(case: &Case) -> gtk::ScrolledWindow {
     let mut found = None;
@@ -6267,6 +6291,10 @@ fn libtest_arguments_select_cases(_: &tokio::runtime::Runtime) {
 }
 
 const TESTS: &[(&str, Test)] = &[
+    (
+        "consecutive_sign_in_redraws_keep_the_pending_scroll",
+        consecutive_sign_in_redraws_keep_the_pending_scroll,
+    ),
     ("session_details_width_and_fold_survive_actions", session_details::width_and_fold_survive_actions),
     ("session_details_inline_rename_drops_stale_blur", session_details::inline_rename_drops_stale_blur),
     (
@@ -6889,6 +6917,9 @@ fn main() -> ExitCode {
     }
     if let Err(error) = gtk::init() {
         eprintln!("linux_app_gtk needs a display: {error}");
+        return ExitCode::FAILURE;
+    }
+    if !session_table_resize::ci_display_ready() {
         return ExitCode::FAILURE;
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()

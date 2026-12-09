@@ -8,7 +8,19 @@ use super::*;
 /// The scrolling sign-in column, found again when the screen is redrawn.
 const SCROLLER: &str = "signin-scroller";
 
+/// A replacement has no useful adjustment value until it has been laid out.
+/// Preserve its intended offset if another redraw arrives before then.
+pub(super) struct SignInScroll {
+    scroller: glib::WeakRef<gtk::ScrolledWindow>,
+    target: f64,
+}
+
 impl App {
+    pub fn sign_in_with_provider(&self, provider: SignInProvider) {
+        self.inner.sign_in_provider.set(provider);
+        self.start_sign_in(false, None, Some(provider));
+    }
+
     /// The split welcome around `panel`: the brand panel and the light
     /// sign-in panel, whose column scrolls when it is taller than the window.
     pub(super) fn welcome(&self, panel: &gtk::Box) -> gtk::Box {
@@ -94,7 +106,9 @@ impl App {
         // Starting a sign-in or a site's login configuration arriving draws
         // the screen again: the column stays where the person scrolled it,
         // and scrolls to its foot to show an error said there.
-        let offset = self.sign_in_offset();
+        let offset = self
+            .pending_sign_in_offset()
+            .or_else(|| self.sign_in_offset());
         let welcome = self.welcome(&panel);
         let target = if shows_error {
             f64::INFINITY
@@ -102,9 +116,72 @@ impl App {
             offset.unwrap_or(0.0)
         };
         if let Some(scroller) = sign_in_scroller(&welcome) {
-            scroll_once_laid_out(&scroller, target);
+            self.scroll_sign_in_once_laid_out(&scroller, target);
         }
         self.replace(&welcome);
+    }
+
+    fn pending_sign_in_offset(&self) -> Option<f64> {
+        let shown = self.window().child()?;
+        let scroller = sign_in_scroller(&shown)?;
+        let pending = self.inner.sign_in_scroll.borrow();
+        let pending = pending.as_ref()?;
+        (pending.scroller.upgrade().as_ref() == Some(&scroller)).then_some(pending.target)
+    }
+
+    fn owns_sign_in_scroll(&self, scroller: &gtk::ScrolledWindow) -> bool {
+        self.inner
+            .sign_in_scroll
+            .borrow()
+            .as_ref()
+            .and_then(|pending| pending.scroller.upgrade())
+            .as_ref()
+            == Some(scroller)
+    }
+
+    /// Frame callbacks run before layout. Observe the same allocated bounds
+    /// in consecutive frames before restoring, and let the next redraw inherit
+    /// the target meanwhile. A genuinely shorter column still clamps to its end.
+    fn scroll_sign_in_once_laid_out(&self, scroller: &gtk::ScrolledWindow, target: f64) {
+        if target <= 0.0 {
+            self.inner.sign_in_scroll.borrow_mut().take();
+            return;
+        }
+        self.inner.sign_in_scroll.replace(Some(SignInScroll {
+            scroller: scroller.downgrade(),
+            target,
+        }));
+        let weak = self.downgrade();
+        let previous = Cell::new(None);
+        scroller.add_tick_callback(move |scroller, _| {
+            let Some(app) = weak.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if !app.owns_sign_in_scroll(scroller) {
+                return glib::ControlFlow::Break;
+            }
+            let adjustment = scroller.vadjustment();
+            let bounds = (
+                scroller.width(),
+                scroller.height(),
+                adjustment.upper(),
+                adjustment.page_size(),
+            );
+            if bounds.0 <= 0 || bounds.1 <= 0 || bounds.3 <= 0.0 {
+                previous.set(None);
+                return glib::ControlFlow::Continue;
+            }
+            if previous.replace(Some(bounds)) != Some(bounds) {
+                return glib::ControlFlow::Continue;
+            }
+            let end = (bounds.2 - bounds.3).max(0.0);
+            adjustment.set_value(target.min(end));
+            // An obsolete scroller never clears its replacement's pending work.
+            if app.owns_sign_in_scroll(scroller) {
+                app.inner.sign_in_scroll.borrow_mut().take();
+            }
+            glib::ControlFlow::Break
+        });
     }
 
     /// How far the sign-in column shown now is scrolled, if one is shown.
@@ -128,26 +205,4 @@ fn sign_in_scroller(welcome: &impl IsA<gtk::Widget>) -> Option<gtk::ScrolledWind
         child = widget.next_sibling();
     }
     None
-}
-
-/// Scrolls `scroller` to `target`, or as near as its content allows, on the
-/// first frame after it was laid out, once; nothing when `target` is the
-/// top. Waiting for a frame after the layout, rather than the adjustment's
-/// first change, reads the column's whole length: a layout can change the
-/// adjustment more than once.
-fn scroll_once_laid_out(scroller: &gtk::ScrolledWindow, target: f64) {
-    if target <= 0.0 {
-        return;
-    }
-    scroller.add_tick_callback(move |scroller, _| {
-        if scroller.height() <= 0 {
-            return glib::ControlFlow::Continue;
-        }
-        let adjustment = scroller.vadjustment();
-        let end = adjustment.upper() - adjustment.page_size();
-        if end > 0.0 {
-            adjustment.set_value(target.min(end));
-        }
-        glib::ControlFlow::Break
-    });
 }

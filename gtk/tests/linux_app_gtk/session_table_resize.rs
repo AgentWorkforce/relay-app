@@ -2,10 +2,41 @@
 use super::*;
 use agent_relay_app::models::{SessionColumn, SessionColumnLayout, SESSION_COLUMNS_KEY};
 
-// Leave room for the native frame within Windows CI's monitor work area.
-// Other backends keep the exact 1008-pixel table regression: a 1280-pixel
-// client window minus its 272-pixel sidebar.
-pub(super) const WIDE_WINDOW_WIDTH: i32 = if cfg!(windows) { 1200 } else { 1280 };
+// Every platform must exercise the real 1008-pixel table at 1280 client pixels.
+// Windows CI provisions a supported display mode before this harness starts.
+pub(super) const WIDE_WINDOW_WIDTH: i32 = 1280;
+
+/// USER32 setup verifies physical work area and DPI; also check the actual
+/// GDK application's coordinate space before running Windows CI fixtures.
+pub(super) fn ci_display_ready() -> bool {
+    if !cfg!(windows) || std::env::var("GITHUB_ACTIONS").as_deref() != Ok("true") {
+        return true;
+    }
+    let Some(display) = gtk::gdk::Display::default() else {
+        return false;
+    };
+    let monitors = display.monitors();
+    for index in 0..monitors.n_items() {
+        if let Some(monitor) = monitors.item(index).and_downcast::<gtk::gdk::Monitor>() {
+            eprintln!(
+                "Windows CI GDK monitor {index}: application_pixels={:?}, scale_factor={}",
+                monitor.geometry(),
+                monitor.scale_factor()
+            );
+        }
+    }
+    let ready = monitors
+        .item(0)
+        .and_downcast::<gtk::gdk::Monitor>()
+        .is_some_and(|monitor| {
+            // geometry() already uses application pixels; do not divide by scale again.
+            monitor.geometry().width() >= 1440 && monitor.geometry().height() >= 900
+        });
+    if !ready {
+        eprintln!("Windows GUI CI requires logical monitor space for 1280x800 plus native frame; display setup failed");
+    }
+    ready
+}
 
 #[track_caller]
 pub(super) fn set_window_size(case: &Case, width: i32, height: i32) {
@@ -210,9 +241,11 @@ fn optional_columns_fit_1008_and_keep_saved_display(runtime: &tokio::runtime::Ru
     case.pump(|case| case.app.window().width() == WIDE_WINDOW_WIDTH && !case.chats().is_empty());
     case.settle();
     let shell = case.app.shell().unwrap();
-    // This is an exact real allocation assertion on EVERY platform. The
-    // shared layout model keeps exact 1008-pixel coverage on Windows.
-    assert_eq!(shell.agent_chats.root.width(), WIDE_WINDOW_WIDTH - 272);
+    assert_eq!(
+        shell.agent_chats.root.width(),
+        1008,
+        "Every platform must allocate the actual full-width table"
+    );
     let outer = shell
         .agent_chats
         .root
@@ -282,7 +315,7 @@ fn optional_columns_fit_1008_and_keep_saved_display(runtime: &tokio::runtime::Ru
             .any(|choice| choice.label().as_deref() == Some("Model")),
         "Display retains the selected-but-temporarily-hidden Model column"
     );
-    // At a 928-pixel Windows table more than one selected optional column can
+    // More than one selected optional column can
     // be hidden. Clear ALL hidden selections, then restore EACH of them;
     // the note describes any hidden selection, not specifically Model.
     for choice in &hidden_choices {

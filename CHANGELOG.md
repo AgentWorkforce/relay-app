@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Linux and Windows:** Sign-in redraws preserve a scroll position that is still being restored, including when settings arrive before the replacement has finished its layout. Errors still scroll into view.
+
 - **macOS:** The Sessions table keeps its main columns visible at the minimum window size, with compact upload icons and optional columns restored when the window widens. Your Display choices are kept.
 - **Linux and Windows:** The Sessions table uses the same compact columns and upload icons at narrow widths.
 - **Session details show when an agent is ending.** On macOS, Linux and Windows, ending a spawned agent shows a progress indicator and “Ending agent…” in its details until the operation finishes. Switching to another session keeps that feedback and any failure with the session being ended.
