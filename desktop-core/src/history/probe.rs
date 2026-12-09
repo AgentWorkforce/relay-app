@@ -8,6 +8,8 @@ macro_rules! humanln {
 mod bridge;
 mod cloud_commands;
 mod collector;
+mod collector_root;
+use collector_root::{root, root_in};
 mod control;
 mod flush;
 mod history;
@@ -272,7 +274,7 @@ fn directory(site: &str, account: &str, workspace: &str) -> Result<PathBuf> {
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(site, account, workspace))?)
     );
-    Ok(home()?.join(".agentworkforce/probe").join(key))
+    Ok(root()?.join(key))
 }
 fn private_directory(path: &Path) -> Result<()> {
     fs::create_dir_all(path)?;
