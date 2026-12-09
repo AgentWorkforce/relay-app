@@ -262,6 +262,9 @@ fn panel(identity: &str) -> SkipPanelData {
         state: Some(agent_relay_desktop_core::contract::skip_panel::SkipPanelState {
             enabled: true,
             enabled_by_environment: false,
+            available: true,
+            backend: Some("local_provider".into()),
+            provider: Some("claude".into()),
         }),
         page: Some(SkipPageSnapshot::new("sessions|".into(), "Sessions".into(), "rows".into())),
         ..SkipPanelData::default()

@@ -213,7 +213,7 @@ impl MethodExtension for AccountMethods {
             }
             if method.starts_with("skip_panel.") {
                 let panel = crate::skip_panel::for_core(core);
-                if let Some(answer) = crate::skip_panel::call(core, &panel, method, raw.clone()).await {
+                if let Some(answer) = crate::skip_panel::call(core, context, &panel, method, raw.clone()).await {
                     return Some(answer);
                 }
             }
@@ -237,9 +237,12 @@ impl MethodExtension for AccountMethods {
     }
 
     /// A bridge connection ended: the service callers release what it held
-    /// (`docs/service-callers-auth.md`, `connection_closed`).
+    /// (`docs/service-callers-auth.md`, `connection_closed`), and Skip's
+    /// questions it asked stop.
     fn connection_closed(&self, context: &CallContext) {
         self.0.service_callers.callers.connection_closed(context);
+        // Skip's questions it asked stop, with their provider runs.
+        crate::skip_panel::answers::connection_closed(context.connection_id);
     }
 }
 
