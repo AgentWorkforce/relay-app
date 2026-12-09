@@ -62,10 +62,10 @@ mod tests {
         assert!(MAC_COPY.contains("let line = \"Your upload policy is “\\(mode.title)”.\""));
     }
 
-    /// The disclosure names the Unhide action hidden chats offer.
+    /// The disclosure names the Unhide action the sessions table offers hidden sessions.
     #[test]
     fn the_hidden_chats_point_names_unhide() {
-        assert!(copy::HIDE_DELETE_DETAIL.contains(crate::models::AGENT_CHATS_UNHIDE));
+        assert!(copy::HIDE_DELETE_DETAIL.contains("Unhide"));
         assert!(copy::HIDE_DELETE_DETAIL.contains("Delete from Cloud"));
     }
 

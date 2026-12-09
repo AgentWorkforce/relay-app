@@ -61,8 +61,6 @@ mod skip_panel;
 mod take_over;
 #[path = "linux_app_gtk/tools.rs"]
 mod tools;
-#[path = "linux_app_gtk/work_group_topics.rs"]
-mod work_group_topics;
 #[path = "linux_app_gtk/zoom.rs"]
 mod zoom;
 
@@ -833,44 +831,7 @@ impl Case {
         self.core.answer(method, answer);
     }
 
-    /// Signs in, then opens Sessions, where most of these tests work: the
-    /// window itself opens on Home.
     fn sign_in(&self) {
-        self.sign_in_home();
-        self.app.go(Page::Sessions);
-        self.settle();
-    }
-
-    /// The agent chats Sessions lists, by `SOURCE:ID`, in order.
-    fn chats(&self) -> Vec<String> {
-        self.app.shell().unwrap().agent_chats.row_keys()
-    }
-
-    /// Opens `key`'s chat from Sessions' agent chats, as a click does.
-    #[track_caller]
-    fn open_chat(&self, key: &str) {
-        if self.app.page() != Page::Sessions {
-            self.app.go(Page::Sessions);
-            self.settle();
-        }
-        let shell = self.app.shell().unwrap();
-        let name = format!("agent-chat {key}");
-        let mut found = Vec::new();
-        walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
-            if widget.widget_name() == name.as_str() {
-                if let Some(button) = widget.downcast_ref::<gtk::Button>() {
-                    found.push(button.clone());
-                }
-            }
-        });
-        let button = found
-            .pop()
-            .unwrap_or_else(|| panic!("no chat {key} among {:?}", self.chats()));
-        button.emit_clicked();
-    }
-
-    /// Signs in and stays on Home, where the window opens.
-    fn sign_in_home(&self) {
         self.set_state(workspace_snapshot());
         self.pump(|case| {
             case.app.with_state(|state| {
@@ -1648,35 +1609,19 @@ fn an_account_without_a_workspace_offers_the_dashboard_and_try_again(
 
 fn signed_in_lands_on_local_sessions(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
-    case.sign_in_home();
-    // The window opens on Home, with the left panel's Home, Sessions, Your
-    // machines and Saved views.
-    assert_eq!(case.app.page(), Page::Home);
-    let shell = case.app.shell().unwrap();
-    assert_eq!(shell.page_stack.visible_child_name().unwrap(), "home");
-    assert!(shell.sidebar.get_visible());
-    let panel = labels(&shell.sidebar_rows);
-    for row in ["Home", "Sessions", "Your machines", "Saved views"] {
-        assert!(panel.contains(&row.to_string()), "{row} in {panel:?}");
-    }
-    assert!(shell.header_title.get_visible());
-    assert!(shell
-        .header_search
-        .first_child()
-        .is_none_or(|search| !search.get_visible()));
-    buttons(&shell.sidebar_rows, "Sessions")[0].emit_clicked();
-    case.settle();
+    case.sign_in();
     assert_eq!(case.app.page(), Page::Sessions);
+    let shell = case.app.shell().unwrap();
     assert_eq!(shell.page_stack.visible_child_name().unwrap(), "sessions");
-    assert!(!shell.header_title.get_visible());
+    assert!(!shell.sidebar.is_visible());
     assert!(shell.header.is_ancestor(&shell.root));
     assert!(shell.account_button.is_ancestor(&shell.header));
     assert!(shell.sessions_button.is_ancestor(&shell.header));
-    // Sessions lists the agent chats.
-    let rows = labels(&shell.agent_chats.root);
+    let rows = labels(&shell.pages.sessions.list);
+    assert!(rows.contains(&"Active".into()));
     assert!(rows.contains(&"API work".into()));
     assert!(rows.contains(&"Web".into()));
-    assert!(!rows.contains(&"Active agents".into()));
+    assert!(!labels(&shell.pages.sessions.root).contains(&"Active agents".into()));
     assert!(
         shell
             .pages
@@ -1689,9 +1634,17 @@ fn signed_in_lands_on_local_sessions(runtime: &tokio::runtime::Runtime) {
     assert!(labels(&shell.header_search).contains(&"/".to_string()));
     assert!(buttons(&shell.header, "All sessions").is_empty());
     assert!(buttons(&shell.header, "On relay").is_empty());
+    assert!(shell
+        .pages
+        .sessions
+        .controls
+        .is_ancestor(&shell.header_grouping));
     assert!(!shell.topbar.is_visible());
     assert!(!shell.topbar_separator.is_visible());
     assert!(!labels(&shell.topbar).contains(&"Open Cloud".to_string()));
+    let rows = labels(&shell.pages.sessions.root);
+    assert!(rows.contains(&"Messages".into()));
+    assert!(rows.contains(&"Upload".into()));
     assert!(!rows.contains(&"Other machines".into()));
     assert_eq!(
         shell.pages.sessions.count.text(),
@@ -1703,12 +1656,14 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
     let shell = case.app.shell().unwrap();
-    let all = case.chats();
+    let page = &shell.pages.sessions;
+    buttons(&page.root, "Session")[0].emit_clicked();
+    let all = page.row_keys();
     assert!(all.contains(&"codex:thread-1".into()));
     // Exercise actual menu choices, not a second hidden scope.
     buttons(&shell.header_search, "Receives messages")[0].emit_clicked();
     case.settle();
-    let enabled = case.chats();
+    let enabled = page.row_keys();
     assert_eq!(
         enabled
             .iter()
@@ -1722,7 +1677,7 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
     buttons(&shell.header_search, "Does not receive messages")[0].emit_clicked();
     case.settle();
     assert_eq!(
-        case.chats(),
+        page.row_keys(),
         all.iter()
             .filter(|id| !enabled.contains(id))
             .cloned()
@@ -1734,15 +1689,15 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
     // Toggling the selected choice off restores the complete list and sort.
     buttons(&shell.header_search, "Does not receive messages")[0].emit_clicked();
     case.settle();
-    assert_eq!(case.chats(), all);
+    assert_eq!(page.row_keys(), all);
     case.app.set_session_search("title:API is:active ");
     case.settle();
     buttons(&shell.header_search, "Receives messages")[0].emit_clicked();
     case.settle();
-    assert!(case.chats().is_empty());
+    assert!(page.row_keys().is_empty());
     buttons(&shell.header_search, "Does not receive messages")[0].emit_clicked();
     case.settle();
-    assert_eq!(case.chats(), vec!["codex:thread-1".to_string()]);
+    assert_eq!(page.row_keys(), vec!["codex:thread-1".to_string()]);
     assert!(case
         .app
         .with_state(|state| state.session_search.contains("title:API is:active")));
@@ -1862,10 +1817,7 @@ fn settings_and_back_to_sessions_navigate(runtime: &tokio::runtime::Runtime) {
     shell.settings_back.emit_clicked();
     assert!(!shell.settings_back.is_visible());
     assert_eq!(case.app.page(), Page::Sessions);
-    // Outside Settings the left panel is Home, Sessions, Your machines and
-    // Saved views.
-    assert!(shell.sidebar.is_visible());
-    assert!(labels(&shell.sidebar_rows).contains(&"Your machines".to_string()));
+    assert!(!shell.sidebar.is_visible());
     assert!(!shell.topbar.is_visible());
     assert!(!shell.topbar_separator.is_visible());
 }
@@ -5705,7 +5657,7 @@ fn a_message_link_opens_messages_to_its_agent(runtime: &tokio::runtime::Runtime)
     case.pump(|case| {
         case.called("telemetry.record")
             .iter()
-            .any(|event| event["operation"] == "page_view" && event["surface"] == "projects")
+            .any(|event| event["operation"] == "page_view" && event["surface"] == "sessions")
     });
     let before = case.called("telemetry.record").len();
     case.app.open_link("agentrelay://message?to=web%40desk");
@@ -5824,7 +5776,7 @@ fn a_failed_sign_out_returns_to_the_account(runtime: &tokio::runtime::Runtime) {
     case.app.confirm_logout();
     case.pump(|case| case.app.with_state(|state| state.sign_out_answered));
     case.pump(|case| case.app.view() == Some(View::Connected));
-    assert_eq!(case.app.page(), Page::Home);
+    assert_eq!(case.app.page(), Page::Sessions);
     assert_eq!(
         case.app
             .shell()
@@ -5832,7 +5784,7 @@ fn a_failed_sign_out_returns_to_the_account(runtime: &tokio::runtime::Runtime) {
             .page_stack
             .visible_child_name()
             .as_deref(),
-        Some("home")
+        Some("sessions")
     );
     assert!(case
         .app
@@ -5865,12 +5817,11 @@ fn leaving_the_account_for_a_new_approval_forgets_its_view(runtime: &tokio::runt
         assert_eq!(state.relay_load_error, None);
     });
     assert!(case.app.in_flight().is_empty());
-    // When the core finishes signing in again, rebuild the normal shell on
-    // Home, where the window opens, not the otherwise unreachable My agents
-    // page.
+    // When the core finishes signing in again, rebuild the normal Sessions
+    // shell, not the otherwise unreachable My agents page.
     case.set_state(workspace_snapshot());
     case.pump(|case| case.app.view() == Some(View::Connected));
-    assert_eq!(case.app.page(), Page::Home);
+    assert_eq!(case.app.page(), Page::Sessions);
     assert_eq!(
         case.app
             .shell()
@@ -5878,7 +5829,7 @@ fn leaving_the_account_for_a_new_approval_forgets_its_view(runtime: &tokio::runt
             .page_stack
             .visible_child_name()
             .as_deref(),
-        Some("home")
+        Some("sessions")
     );
 }
 
@@ -6705,7 +6656,6 @@ fn main() -> ExitCode {
         .chain(auto_connect::TESTS)
         .chain(session_queries::TESTS)
         .chain(skip_panel::TESTS)
-        .chain(work_group_topics::TESTS)
         .chain(zoom::TESTS)
         .chain(native_tests)
         .filter(|(name, _)| arguments.selects(name))
@@ -6716,16 +6666,6 @@ fn main() -> ExitCode {
     // with STATUS_FATAL_USER_CALLBACK_EXCEPTION. The cases type no CJK text.
     if cfg!(windows) && std::env::var_os("GTK_IM_MODULE").is_none() {
         std::env::set_var("GTK_IM_MODULE", "gtk-im-context-simple");
-    }
-    // Without a session bus, as under Xvfb, GTK 4.6 looks for the
-    // accessibility bus again for every widget it creates and starts
-    // `dbus-launch` each time, so drawing a few hundred rows takes longer
-    // than a case waits. No case reads the accessibility bus.
-    if cfg!(target_os = "linux")
-        && std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none()
-        && std::env::var_os("GTK_A11Y").is_none()
-    {
-        std::env::set_var("GTK_A11Y", "none");
     }
     if let Err(error) = gtk::init() {
         eprintln!("linux_app_gtk needs a display: {error}");

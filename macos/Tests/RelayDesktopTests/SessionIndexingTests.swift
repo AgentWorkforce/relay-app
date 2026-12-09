@@ -7,7 +7,7 @@ import RelayDesktopCore
 
 @MainActor
 final class SessionIndexingTests: XCTestCase {
-    func testDiscoveredSessionIndexesThenShowsCatalogStateInSidebar() async throws {
+    func testDiscoveredSessionIndexesThenShowsCatalogStateInListAndSidebar() async throws {
         let suite = "session-indexing-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -20,6 +20,7 @@ final class SessionIndexingTests: XCTestCase {
         func content(indexed: Bool) -> some View {
             let row = LocalSessionRow.merge(uploads: indexed ? [upload] : [], sessions: [local])[0]
             return VStack {
+                SessionRowHost(model: model, relay: relay, row: row, selected: .constant(false), open: {})
                 LocalSessionSidebar(row: row, relay: relay, loading: false, refresh: {})
                     .frame(width: 300, height: 420)
             }.environment(model).background(CloudTheme.background)
@@ -46,7 +47,7 @@ final class SessionIndexingTests: XCTestCase {
             let text = words.joined(separator: " ")
             XCTAssertFalse(text.contains("Upload unavailable"), text)
             let expected = indexed ? "Local only" : "Indexing"
-            XCTAssertEqual(words.filter { $0.contains(expected) }.count, 1, "Sidebar: \(text)")
+            XCTAssertEqual(words.filter { $0.contains(expected) }.count, 2, "List and sidebar: \(text)")
             if indexed { XCTAssertFalse(text.contains("Indexing"), text) }
         }
     }

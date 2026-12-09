@@ -9,8 +9,8 @@
 //! questions are a conversation of their own that the app keeps on screen;
 //! the core saves none of it, and the saved Skip conversation is untouched.
 //!
-//! On unless `AGENT_RELAY_SKIP_CHAT` is off, or the person turned it off
-//! when the environment does not say. Home's chat is Skip.
+//! Off unless `AGENT_RELAY_SKIP_CHAT` is on, or the setting is when the
+//! environment does not say.
 
 use crate::contract::method;
 use crate::contract::skip_panel::*;
@@ -65,21 +65,9 @@ const PANES: [&str; 8] = [
 ];
 const LAYOUTS: [&str; 3] = ["collapsed", "expanded", "full_window"];
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Setting {
-    #[serde(default = "on")]
     enabled: bool,
-}
-
-fn on() -> bool {
-    true
-}
-
-/// No saved setting is on: Skip is Home's chat.
-impl Default for Setting {
-    fn default() -> Self {
-        Self { enabled: true }
-    }
 }
 
 /// Whether the panel is on: the environment when it says, else the setting.

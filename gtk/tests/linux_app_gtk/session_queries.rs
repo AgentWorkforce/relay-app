@@ -1,6 +1,51 @@
 use super::pages::named;
 use super::*;
 
+fn empty_continuation_page_does_not_claim_history_is_exhausted(runtime: &tokio::runtime::Runtime) {
+    let (release, held) = tokio::sync::watch::channel(false);
+    let case = Case::with(runtime, move |core| {
+        core.answer("uploader.sessions.query", Answer::with(move |_| {
+            let mut held = held.clone();
+            async move {
+                held.wait_for(|released| *released).await.unwrap();
+                Ok(json!({"sessions":[],"local_sessions":[],"revision":1,"unchanged":false,"verification_pending":false,"candidates_scanned":200,"next_cursor":"next"}))
+            }
+        }));
+    });
+    case.set_state(workspace_snapshot());
+    case.app.show_window();
+    case.pump(|case| {
+        case.app.window().is_mapped()
+            && case
+                .app
+                .with_state(|s| !s.local_sessions.is_empty() && !s.roster.is_empty())
+            && !case.called("uploader.sessions.query").is_empty()
+    });
+    let shell = case.app.shell().unwrap();
+    assert!(case.app.with_state(|s| s.refreshing_sessions));
+    // Mapping and Relay's independent startup reads do not finish the query.
+    // Release it only once they have arrived, then await the actual rendered page.
+    release.send(true).unwrap();
+    case.pump(|case| {
+        case.app
+            .with_state(|s| s.session_query.next_cursor.is_some() && !s.refreshing_sessions)
+            && labels(&shell.pages.sessions.empty).contains(&"No matches on this page.".into())
+    });
+    let empty = labels(&shell.pages.sessions.empty);
+    assert!(empty.contains(&"No matches on this page.".into()));
+    assert!(empty.contains(&"Continue to search older local history.".into()));
+    assert!(!empty.contains(&"No sessions found yet".into()));
+    assert!(buttons(&shell.pages.sessions.root, "Next page")
+        .iter()
+        .any(|b| b.is_visible()));
+    assert!(
+        case.called("uploader.sessions.query")
+            .iter()
+            .all(|params| params["cursor"].is_null()),
+        "An empty intermediate page must not automatically scan the next candidates"
+    );
+}
+
 fn expired_facet_cursor_restarts_without_another_session_query(runtime: &tokio::runtime::Runtime) {
     let (release_facets, held_facets) = tokio::sync::watch::channel(false);
     let rounds = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -20,10 +65,9 @@ fn expired_facet_cursor_restarts_without_another_session_query(runtime: &tokio::
         }));
     });
     case.set_state(workspace_snapshot());
-    // The window opens on Home; these read Sessions.
-    case.app.go(Page::Sessions);
     case.app.show_window();
     case.pump(|case| case.app.shell().is_some());
+    let shell = case.app.shell().unwrap();
     // Initial Relay/roster replies can legitimately restart the session query.
     // Hold the facet read until those query inputs and the rendered page settle.
     case.pump(|case| {
@@ -36,7 +80,7 @@ fn expired_facet_cursor_restarts_without_another_session_query(runtime: &tokio::
                     && s.session_query.facets_loading
             })
             && case.called("uploader.sessions.facets").len() == 1
-            && case.chats().contains(&"codex:old-archive".into())
+            && labels(&shell.pages.sessions.list).contains(&"Archived".into())
     });
     let queries_before_repair = case.called("uploader.sessions.query").len();
     release_facets.send(true).unwrap();
@@ -55,11 +99,7 @@ fn expired_facet_cursor_restarts_without_another_session_query(runtime: &tokio::
         ["complete"]
     );
     assert!(
-        case.app.with_state(|s| s
-            .session_query
-            .archived_keys
-            .as_ref()
-            .is_some_and(|keys| keys.contains("codex:old-archive"))),
+        labels(&case.app.shell().unwrap().pages.sessions.list).contains(&"Archived".into()),
         "Page archive classification must survive the bounded recent-agent list"
     );
     assert_eq!(rounds.load(std::sync::atomic::Ordering::SeqCst), 2);
@@ -75,6 +115,87 @@ fn expired_facet_cursor_restarts_without_another_session_query(runtime: &tokio::
         queries_before_repair,
         "Repairing an expired facet cursor must not restart the session query"
     );
+}
+
+fn query_pages_replace_working_set_and_unchanged_replies_keep_rows(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let case = Case::with(runtime, |core| {
+        core.answer("uploader.sessions.query", Answer::with(|params| async move {
+            let unchanged = params["known_revision"] == 42;
+            let first = params["cursor"].is_null();
+            let rows = if unchanged { vec![] } else { vec![upload_row("codex", if first { "first" } else { "old-match" }, "CPU history", "/work/relay", true, "uploaded")] };
+            Ok(json!({"sessions":rows,"local_sessions":[],"revision":42,"unchanged":unchanged,"candidates_scanned":if unchanged{0}else{200},"next_cursor":if first{json!("next")}else{Value::Null}}))
+        }));
+    });
+    case.set_state(workspace_snapshot());
+    case.pump(|case| {
+        case.app.with_state(|s| {
+            s.sessions
+                .first()
+                .is_some_and(|row| row.session_id == "first")
+        })
+    });
+    case.app.show_window();
+    case.pump(|case| case.app.window().is_mapped());
+    // The window opens on Chat, which reads the sessions and the roster;
+    // what those change starts the query again from its first page. Paging
+    // starts once they are in and that read is answered.
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let next = buttons(&shell.pages.sessions.root, "Next page")
+        .into_iter()
+        .find(|button| button.label().as_deref() == Some("Next page"))
+        .unwrap();
+    case.pump(|case| next.is_visible() && case.app.with_state(|s| !s.refreshing_sessions));
+    assert!(next.is_visible());
+    case.app.update_state(|s| {
+        s.session_selection.insert("codex:first".into());
+    });
+    next.emit_clicked();
+    case.pump(|case| {
+        case.app.with_state(|s| {
+            s.sessions
+                .first()
+                .is_some_and(|row| row.session_id == "old-match")
+        })
+    });
+    case.app.with_state(|s| {
+        assert_eq!(s.sessions.len(), 1);
+        assert!(
+            s.session_selection.is_empty(),
+            "Previous-page selection cannot survive page replacement"
+        );
+        assert_eq!(s.session_query.limit, 500);
+        assert_eq!(s.session_query.local_sessions.as_ref().unwrap().len(), 0);
+    });
+    let before = case.called("uploader.sessions.query").len();
+    case.app.refresh_uploader(true);
+    case.pump(|case| {
+        case.called("uploader.sessions.query").len() > before
+            && case.app.with_state(|s| !s.refreshing_sessions)
+    });
+    assert_eq!(
+        case.app.with_state(|s| s.sessions[0].session_id.clone()),
+        "old-match"
+    );
+    assert!(case.called("uploader.sessions.list").is_empty());
+    case.pump(|case| case.app.with_state(|s| !s.local_sessions.is_empty()));
+    let local = case.app.with_state(|s| s.local_sessions[0].clone());
+    let before = case.called("uploader.sessions.query").len();
+    case.app.toggle_relay(&local, true);
+    case.pump(|case| case.called("uploader.sessions.query").len() > before);
+    assert!(
+        case.called("uploader.sessions.query")[before..]
+            .iter()
+            .all(|p| p["cursor"].is_null()),
+        "Own toggle intent resets retained cursor before requesting new global order"
+    );
+
+    assert!(case
+        .called("uploader.sessions.query")
+        .iter()
+        .all(|p| p["limit"] == 200));
 }
 
 fn an_earlier_query_response_cannot_replace_the_new_search(runtime: &tokio::runtime::Runtime) {
@@ -127,265 +248,6 @@ fn an_earlier_query_response_cannot_replace_the_new_search(runtime: &tokio::runt
         .called("uploader.sessions.query")
         .iter()
         .any(|p| p["query"] == "new" && p["sort"] == "updated"));
-}
-
-/// A paged core: 200 newer chats, 200 older ones and 3 oldest, each page
-/// ending on the cursor of the next.
-fn three_query_pages(core: &FakeCore) {
-    core.answer(
-        "uploader.sessions.query",
-        Answer::with(|params| async move { Ok(query_page(&params)) }),
-    );
-}
-
-/// The page of [`three_query_pages`] that `params` asks for.
-fn query_page(params: &Value) -> Value {
-    let (name, count, next) = match params["cursor"].as_str() {
-        None => ("newer", 200, json!("older")),
-        Some("older") => ("older", 200, json!("oldest")),
-        Some(_) => ("oldest", 3, Value::Null),
-    };
-    let rows: Vec<Value> = (0..count)
-        .map(|i| {
-            upload_row(
-                "codex",
-                &format!("{name}-{i}"),
-                &format!("Chat {name} {i}"),
-                "/work/relay",
-                false,
-                "not_shared",
-            )
-        })
-        .collect();
-    json!({"sessions":rows,"local_sessions":[],"revision":1,"unchanged":false,"verification_pending":false,"candidates_scanned":count,"next_cursor":next})
-}
-
-/// The chats drawn shrink and grow back to as many before the list is laid
-/// out again, as when the first page is read again and the older page below
-/// it follows before the next frame: the list keeps its length, and reaching
-/// its end still draws the next chats.
-fn chats_drawn_again_to_the_same_length_still_draw_more_at_the_end(
-    runtime: &tokio::runtime::Runtime,
-) {
-    let case = Case::with(runtime, three_query_pages);
-    case.set_state(workspace_snapshot());
-    case.app.go(Page::Sessions);
-    case.app.show_window();
-    case.app.window().present();
-    case.pump(|case| case.app.shell().is_some());
-    let shell = case.app.shell().unwrap();
-    let adjustment = shell.agent_chats.scroller.vadjustment();
-    case.pump(|case| {
-        shell.agent_chats.scroller.is_mapped()
-            && case.chats().len() == 200
-            && adjustment.upper() > adjustment.page_size() * 2.0
-            && case
-                .app
-                .with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
-    });
-    // The older page is read and 300 of its 400 chats are drawn.
-    adjustment.set_value(adjustment.upper() - adjustment.page_size());
-    case.pump(|case| {
-        case.chats().len() == 300
-            && shell.agent_chats.laid_out()
-            && case
-                .app
-                .with_state(|s| !s.refreshing_sessions && s.session_query.older_pages == 1)
-    });
-    case.settle();
-    let length = adjustment.upper();
-    // Fewer chats, then as many as before, with no frame in between.
-    let read = case.app.with_state(|s| s.sessions.clone());
-    case.app.update_state(|s| s.sessions.truncate(200));
-    case.app.render_sessions();
-    assert_eq!(case.chats().len(), 200);
-    case.app.update_state(|s| s.sessions = read);
-    case.app.render_sessions();
-    assert_eq!(case.chats().len(), 300);
-    case.settle();
-    assert_eq!(
-        adjustment.upper(),
-        length,
-        "The same chats are laid out as long"
-    );
-    case.pump(|case| {
-        adjustment.set_value(adjustment.upper() - adjustment.page_size());
-        case.chats().len() == 400
-    });
-}
-
-/// A chat list replaced before the frame that lays it out leaves nothing
-/// waiting on the window's frame clock: signing out and in builds a new list,
-/// and the old one's handler would otherwise run on every frame.
-fn a_chat_list_replaced_before_its_frame_leaves_no_paint_handler(
-    runtime: &tokio::runtime::Runtime,
-) {
-    let case = Case::with(runtime, three_query_pages);
-    case.set_state(workspace_snapshot());
-    case.app.go(Page::Sessions);
-    case.app.show_window();
-    case.app.window().present();
-    case.pump(|case| case.app.shell().is_some());
-    let shell = case.app.shell().unwrap();
-    let adjustment = shell.agent_chats.scroller.vadjustment();
-    case.pump(|case| {
-        shell.agent_chats.scroller.is_mapped()
-            && case.chats().len() == 200
-            && adjustment.upper() > adjustment.page_size() * 2.0
-            && shell.agent_chats.laid_out()
-            && case
-                .app
-                .with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
-    });
-    case.settle();
-    let clock = shell.agent_chats.scroller.frame_clock().unwrap();
-    let after_paint = unsafe {
-        use glib::translate::IntoGlib;
-        glib::gobject_ffi::g_signal_lookup(c"after-paint".as_ptr(), clock.type_().into_glib())
-    };
-    assert_ne!(after_paint, 0);
-    // How many handlers the clock has on its after-paint signal: each one
-    // found unblocked is blocked until none is left, then all are unblocked.
-    // Blocking by signal alone counts nothing before GLib 2.78, which
-    // matches handlers by signal only with a closure, function or data.
-    let handlers = || unsafe {
-        use glib::translate::ToGlibPtr;
-        let instance = clock.as_object_ref().to_glib_none().0;
-        let unblocked =
-            glib::gobject_ffi::G_SIGNAL_MATCH_ID | glib::gobject_ffi::G_SIGNAL_MATCH_UNBLOCKED;
-        let mut found = Vec::new();
-        loop {
-            let handler = glib::gobject_ffi::g_signal_handler_find(
-                instance,
-                unblocked,
-                after_paint,
-                0,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            );
-            if handler == 0 {
-                break;
-            }
-            glib::gobject_ffi::g_signal_handler_block(instance, handler);
-            found.push(handler);
-        }
-        for handler in &found {
-            glib::gobject_ffi::g_signal_handler_unblock(instance, *handler);
-        }
-        found.len()
-    };
-    let idle = handlers();
-    assert!(shell.agent_chats.laid_out(), "Nothing waits for a frame yet");
-    // More chats are drawn into the overflowing list with no frame yet.
-    let read = case.app.with_state(|s| s.sessions.clone());
-    case.app.update_state(|s| s.sessions.truncate(100));
-    case.app.render_sessions();
-    case.app.update_state(|s| s.sessions = read);
-    case.app.render_sessions();
-    assert!(!shell.agent_chats.laid_out(), "The new chats are not laid out");
-    assert_eq!(handlers(), idle + 1, "The list waits for the frame");
-    // Signing out and in builds a new list before that frame.
-    drop(adjustment);
-    drop(shell);
-    case.app.update_state(|s| s.signing_out = true);
-    case.app.render();
-    case.app.update_state(|s| s.signing_out = false);
-    case.app.render();
-    assert_eq!(handlers(), idle, "The replaced list no longer waits for a frame");
-    case.settle();
-    assert_eq!(handlers(), idle, "No handler is left on the clock");
-}
-
-fn the_chat_list_reads_older_query_pages_and_unhides(runtime: &tokio::runtime::Runtime) {
-    let hidden = "codex:older-5";
-    let case = Case::seeded(
-        runtime,
-        three_query_pages,
-        Arc::new(FakeService::default()),
-        |prefs| prefs.set("hiddenSessions.v1", json!([hidden])).unwrap(),
-    );
-    case.set_state(workspace_snapshot());
-    case.app.go(Page::Sessions);
-    case.app.show_window();
-    case.app.window().present();
-    case.pump(|case| case.app.shell().is_some());
-    let shell = case.app.shell().unwrap();
-    let adjustment = shell.agent_chats.scroller.vadjustment();
-    case.pump(|case| {
-        shell.agent_chats.scroller.is_mapped()
-            && case.chats().len() == 200
-            && adjustment.upper() > adjustment.page_size() * 2.0
-            && case.app.with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
-    });
-    assert_eq!(
-        case.app.with_state(|s| s.session_query.older_pages),
-        0,
-        "The first laid-out viewport must not read older pages before scrolling"
-    );
-    // Scrolling to the end draws the next chats read and reads the next
-    // page, until the last one; the hidden chat is left out.
-    let to_the_end = |shown: usize| {
-        case.pump(|case| {
-            adjustment.set_value(adjustment.upper() - adjustment.page_size());
-            case.chats().len() == shown && case.app.with_state(|s| !s.refreshing_sessions)
-        });
-    };
-    to_the_end(402);
-    assert!(!case.chats().contains(&hidden.to_string()));
-    assert_eq!(case.app.with_state(|s| s.session_query.older_pages), 2);
-    let cursors: Vec<Value> = case
-        .called("uploader.sessions.query")
-        .iter()
-        .map(|params| params["cursor"].clone())
-        .filter(|cursor| !cursor.is_null())
-        .collect();
-    assert_eq!(cursors, [json!("older"), json!("oldest")]);
-    assert!(case
-        .called("uploader.sessions.query")
-        .iter()
-        .all(|params| params["hidden"] == json!([hidden]) && params["limit"] == 200));
-    // A first page read again keeps the older pages below it.
-    case.app.refresh_uploader(true);
-    case.pump(|case| case.app.with_state(|s| !s.refreshing_sessions && !s.stale_sessions));
-    case.settle();
-    assert_eq!(case.chats().len(), 402);
-    assert_eq!(case.app.with_state(|s| s.session_query.older_pages), 2);
-
-    // Show hidden asks again from the first page, with no chat left out.
-    assert!(buttons(&shell.agent_chats.root, "Unhide").is_empty());
-    let mut checks = Vec::new();
-    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
-        if let Some(check) = widget.downcast_ref::<gtk::CheckButton>() {
-            if check.label().as_deref() == Some("Show hidden") {
-                checks.push(check.clone());
-            }
-        }
-    });
-    let show = checks.pop().expect("Show hidden");
-    assert!(!show.is_active());
-    show.set_active(true);
-    to_the_end(403);
-    assert!(case.app.show_hidden_sessions());
-    assert!(case
-        .called("uploader.sessions.query")
-        .iter()
-        .any(|params| params["hidden"] == json!([]) && params["cursor"].is_null()));
-    assert!(labels(&shell.agent_chats.root).contains(&"Hidden".into()));
-    let unhide = buttons(&shell.agent_chats.root, "Unhide");
-    assert_eq!(unhide.len(), 1);
-
-    // Unhide shows the chat again and keeps the pages read.
-    unhide[0].emit_clicked();
-    assert!(case.app.hidden_sessions().is_empty());
-    assert_eq!(saved_hidden(&case), Some(json!([])));
-    case.pump(|case| {
-        buttons(&shell.agent_chats.root, "Unhide").is_empty()
-            && case.app.with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
-    });
-    assert!(!labels(&shell.agent_chats.root).contains(&"Hidden".into()));
-    assert_eq!(case.chats().len(), 403);
-    assert_eq!(case.app.with_state(|s| s.session_query.older_pages), 2);
 }
 
 fn hiding_an_offpage_key_stops_upload_once(runtime: &tokio::runtime::Runtime) {
@@ -2147,18 +2009,6 @@ fn agent_prefix_refusals_show_unavailable_without_text_fallback(_: &tokio::runti
 
 pub const TESTS: &[(&str, Test)] = &[
     (
-        "the_chat_list_reads_older_query_pages_and_unhides",
-        the_chat_list_reads_older_query_pages_and_unhides,
-    ),
-    (
-        "a_chat_list_replaced_before_its_frame_leaves_no_paint_handler",
-        a_chat_list_replaced_before_its_frame_leaves_no_paint_handler,
-    ),
-    (
-        "chats_drawn_again_to_the_same_length_still_draw_more_at_the_end",
-        chats_drawn_again_to_the_same_length_still_draw_more_at_the_end,
-    ),
-    (
         "an_old_cursor_hide_turns_sharing_off_once_then_shows_and_sharing_can_be_turned_on",
         an_old_cursor_hide_turns_sharing_off_once_then_shows_and_sharing_can_be_turned_on,
     ),
@@ -2283,6 +2133,10 @@ pub const TESTS: &[(&str, Test)] = &[
         hidden_offpage_policy_change_stops_external_upload_without_idle_queries,
     ),
     (
+        "empty_continuation_page_does_not_claim_history_is_exhausted",
+        empty_continuation_page_does_not_claim_history_is_exhausted,
+    ),
+    (
         "expired_facet_cursor_restarts_without_another_session_query",
         expired_facet_cursor_restarts_without_another_session_query,
     ),
@@ -2297,6 +2151,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "hiding_an_offpage_key_stops_upload_once",
         hiding_an_offpage_key_stops_upload_once,
+    ),
+    (
+        "query_pages_replace_working_set_and_unchanged_replies_keep_rows",
+        query_pages_replace_working_set_and_unchanged_replies_keep_rows,
     ),
     (
         "an_earlier_query_response_cannot_replace_the_new_search",

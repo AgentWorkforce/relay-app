@@ -89,6 +89,25 @@ final class SessionTitleEditsTests: XCTestCase {
         return condition()
     }
 
+    func testRowUsesLatestConfirmedTitleBeforeSearchProjectionCatchesUp() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        core.on("sessions.list") { _ in
+            ["sessions": [["target": ["kind": "codex", "id": "a"], "title": "Confirmed native title",
+                "live": true, "suggested_name": "session"]]]
+        }
+        let client = CoreClient(socketPath: core.path)
+        let relay = RelayModel(client: client)
+        let defaults = UserDefaults(suiteName: "session-title-stale-\(UUID())")!
+        let app = AppModel(client: client, manageSystemServices: false, defaults: defaults)
+        let old = LocalSession(live: true, suggestedName: "session", target: Target(id: "a", kind: .codex), title: "Old projected title")
+        let projected = LocalSessionRow.merge(uploads: [], sessions: [old])[0].withTitle("Old optimistic title")
+        try await relay.loadSessions()
+        let state = SessionRowIndex(model: app, relay: relay).state(for: projected)
+        XCTAssertEqual(state.title, "Confirmed native title")
+        XCTAssertEqual(state.row.title, "Old optimistic title", "Projection is intentionally still stale")
+    }
+
     func testPreloadUsesSavedBriefAndDeduplicatesWithoutGeneratingOrRenaming() async throws {
         let core = FakeCore()
         defer { core.stop() }

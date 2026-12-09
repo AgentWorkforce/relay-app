@@ -12,8 +12,6 @@ mod diagnostics;
 mod initialization;
 mod pending;
 pub mod view;
-mod workspace;
-pub use workspace::{RemoteSession, WorkGroupTopicsData, WorkspaceData};
 use crate::models::{
     apply_settings_change, Overview, PendingStatuses, PendingValue, Presence, SessionFilter,
     SessionUploadState, StatusView,
@@ -48,12 +46,7 @@ pub use panes::Pane;
 /// A signed-in page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
-    /// Skip's chat about the person's agents and their current work.
-    Home,
     Sessions,
-    /// Your machines' row for another computer: its agents on the relay
-    /// (`State::machine` names which).
-    Machine,
     Chat,
     Messages,
     Settings(Pane),
@@ -62,9 +55,7 @@ pub enum Page {
 impl Page {
     pub fn section(self) -> Section {
         match self {
-            Page::Home | Page::Sessions | Page::Machine | Page::Chat | Page::Messages => {
-                Section::Mine
-            }
+            Page::Sessions | Page::Chat | Page::Messages => Section::Mine,
             Page::Settings(_) => Section::Settings,
         }
     }
@@ -72,9 +63,7 @@ impl Page {
     /// The page stack's child for this page.
     pub fn stack_name(self) -> &'static str {
         match self {
-            Page::Home => "home",
             Page::Sessions => "sessions",
-            Page::Machine => "machine",
             Page::Chat => "chat",
             Page::Messages => "messages",
             Page::Settings(_) => "settings",
@@ -83,10 +72,7 @@ impl Page {
 
     pub fn title(self) -> &'static str {
         match self {
-            Page::Home => crate::models::SIDEBAR_HOME,
-            Page::Sessions => crate::models::SIDEBAR_SESSIONS,
-            // The machine's own name heads its page.
-            Page::Machine => "",
+            Page::Sessions => "Sessions",
             Page::Chat => crate::models::CHAT_TITLE,
             Page::Messages => "Messages",
             Page::Settings(pane) => pane.title(),
@@ -95,9 +81,7 @@ impl Page {
 
     pub fn subtitle(self) -> &'static str {
         match self {
-            Page::Home => "",
             Page::Sessions => "This machine",
-            Page::Machine => crate::models::MACHINE_SUBTITLE,
             Page::Chat => crate::models::CHAT_SUBTITLE,
             Page::Messages => "Message an agent by name or exact address.",
             Page::Settings(pane) => pane.subtitle(),
@@ -375,12 +359,6 @@ pub struct State {
     /// The Skip panel: whether it is on, the page shown and its
     /// conversations (`ui/skip_panel.rs`).
     pub skip: crate::models::SkipPanelData,
-    /// Home and Your machines (`ui/home.rs`, `ui/machine_page.rs`): Skip's
-    /// projects as last read, the machine shown, and the session of one
-    /// of its agents opened there.
-    pub workspace: WorkspaceData,
-    /// Topics' pipeline source: the work groups as last read.
-    pub work_groups: WorkGroupTopicsData,
     /// The shown statuses: the core's last answer under the changes on their way.
     pub claude_delivery: Option<ClaudeDeliveryStatus>,
     pub claude_delivery_pending: PendingStatuses<ClaudeDeliveryStatus>,
@@ -895,7 +873,7 @@ mod tests {
             true,
             serde_json::Value::Null
         )]));
-        assert_eq!(state.page, Page::Home);
+        assert_eq!(state.page, Page::Sessions);
         state.page = Page::Settings(Pane::About);
         state.hiding_sessions.insert("codex:a".into());
         state
@@ -920,22 +898,8 @@ mod tests {
         );
         state.title_overview_reads.insert("codex:a".into(), 123);
         state.loading_title_overviews.insert("codex:a".into());
-        state.workspace.machine = Some("laptop".into());
-        let agent = serde_json::from_value(json!({"name": "remote", "address": "remote@laptop",
-            "kind": "agent", "where": "other_desktop", "status": "active", "liveness": "live",
-            "last_seen_ms": null, "description": "", "host": "laptop", "owner_hash": null,
-            "session_id": "s1", "is_self": false}))
-        .unwrap();
-        state.workspace.remote = Some(RemoteSession::new(agent, "old".into()));
-        state.workspace.projects_identity = "old".into();
-        state.work_groups.identity = "old".into();
-        state.work_groups.topics = Some(Vec::new());
-        state.work_groups.open.insert("g1".into());
         state.forget_account_view();
-        assert!(state.work_groups.topics.is_none());
-        assert!(state.work_groups.identity.is_empty());
-        assert!(state.work_groups.open.is_empty());
-        assert_eq!(state.page, Page::Home);
+        assert_eq!(state.page, Page::Sessions);
         assert!(state.hiding_sessions.is_empty());
         assert!(state.session_query.hidden_confirmed.is_empty());
         assert!(!state.session_query.hidden_retry_scheduled);
@@ -947,9 +911,6 @@ mod tests {
         assert!(state.requesting.is_empty());
         assert!(!state.reading_requests);
         assert_eq!(state.spawn_cap, Default::default());
-        assert!(state.workspace.machine.is_none());
-        assert!(state.workspace.remote.is_none());
-        assert!(state.workspace.projects_identity.is_empty());
         assert_eq!(state.spawn_node_name, Default::default());
     }
 }

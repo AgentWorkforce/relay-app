@@ -74,26 +74,13 @@ impl App {
         }
     }
 
-    /// The query itself changed: its pages start over from the first.
     pub(in crate::ui) fn session_query_changed(&self) {
-        self.update_state(|state| state.session_query.forget_older_pages());
-        self.session_first_page_changed();
-        if let Some(shell) = self.shell() {
-            shell.agent_chats.draw_from_the_start();
-        }
-    }
-
-    /// What the rows show changed, not which rows the query asks for: the
-    /// first page is read again and the older pages below it are kept.
-    pub(in crate::ui) fn session_first_page_changed(&self) {
         self.update_state(|state| {
             state.session_query.revision += 1;
             state.session_query.known_revision = None;
             state.session_query.verification_pending = false;
             state.session_query.cursor = None;
-            if state.session_query.older_pages == 0 {
-                state.session_query.forget_older_pages();
-            }
+            state.session_query.next_cursor = None;
             state.stale_sessions = true;
         });
     }
@@ -166,9 +153,9 @@ impl App {
         });
         if changed {
             // Preserve a first page in flight; refresh_session_query coalesces
-            // one follow-up read. Completed pages read the first again.
+            // one follow-up read. Completed pages restart from the beginning.
             if self.with_state(|state| state.session_query.local_sessions.is_some()) {
-                self.session_first_page_changed();
+                self.session_query_changed();
             }
             self.refresh_upload_sessions();
         }
@@ -245,14 +232,8 @@ impl App {
                     }
                     .into(),
                     ascending: sort.ascending,
-                    // An older page is read once, below the pages kept;
-                    // the first is read again after every change, so only
-                    // it sends the revision.
                     cursor: state.session_query.cursor.clone(),
-                    known_revision: state
-                        .session_query
-                        .known_revision
-                        .filter(|_| state.session_query.cursor.is_none()),
+                    known_revision: state.session_query.known_revision,
                     limit: Some(200),
                     hidden,
                 },
@@ -261,7 +242,6 @@ impl App {
         let Some((generation, query_revision, selection, title, request)) = request else {
             return;
         };
-        let older = request.cursor.is_some();
         self.call::<agent_relay_desktop_core::contract::method::UploaderSessionsQuery>(request, move |app, result| {
             if app.with_state(|state| state.generation) != generation {
                 return;
@@ -278,101 +258,54 @@ impl App {
                 current
             });
             if current {
-                app.session_query_answered(result, older);
+                match result {
+                    Ok(page) => {
+                        app.accept_session_query_page(page);
+                        app.reconcile_hidden_sessions();
+                        app.refresh_session_facets();
+                        app.update_uploader_views();
+                    }
+                    Err(error)
+                        if error.kind() == Some(ErrorKind::Busy)
+                            && app.with_state(|state| state.session_query.cursor.is_some()) =>
+                    {
+                        app.session_query_changed();
+                    }
+                    Err(error) => app.refresh_failed(&error),
+                }
             }
             app.refresh_if_stale();
         });
     }
 
-    /// Handles the core's answer to a current session query read.
-    fn session_query_answered(
-        &self,
-        result: Result<
-            agent_relay_desktop_core::contract::account::SessionQueryPage,
-            crate::bridge::CoreError,
-        >,
-        older: bool,
-    ) {
-        match result {
-            Ok(page) => {
-                self.accept_session_query_page(page, older);
-                self.reconcile_hidden_sessions();
-                self.refresh_session_facets();
-                self.update_uploader_views();
-            }
-            // The pages' snapshot is gone: start over from the first.
-            Err(error)
-                if error.kind() == Some(ErrorKind::Busy)
-                    && self.with_state(|state| state.session_query.cursor.is_some()) =>
-            {
-                self.session_query_changed();
-            }
-            Err(error) => {
-                // A failed older page is not asked for again until the
-                // first page has been read.
-                if older {
-                    self.update_state(|state| {
-                        state.session_query.cursor = None;
-                        state.session_query.older_page_waiting = true;
-                    });
-                }
-                self.refresh_failed(&error)
-            }
-        }
-    }
-
-    /// Keeps a page the core answered: the first page, or an `older` one
-    /// read from the cursor the pages kept ended on.
     fn accept_session_query_page(
         &self,
         page: agent_relay_desktop_core::contract::account::SessionQueryPage,
-        older: bool,
     ) {
-        use crate::models::SessionQueryPages;
         self.update_state(|state| {
-            if !older {
-                state.session_query.known_revision = if page.verification_pending {
-                    None
-                } else {
-                    Some(page.revision)
-                };
-                state.session_query.verification_pending = page.verification_pending;
-                state.session_query.older_page_waiting = false;
-            }
+            state.session_query.known_revision = if page.verification_pending {
+                None
+            } else {
+                Some(page.revision)
+            };
+            state.session_query.verification_pending = page.verification_pending;
             if !page.unchanged {
-                let read = SessionQueryPages {
-                    sessions: page.sessions,
-                    local_sessions: page.local_sessions,
-                    archived_keys: page.archived_keys.map(|keys| keys.into_iter().collect()),
-                };
-                // Older pages stay below the first; every row is sorted and
-                // searched again here, so a row both hold shows once.
-                let pages = if older || state.session_query.older_pages > 0 {
-                    let kept = SessionQueryPages {
-                        sessions: std::mem::take(&mut state.sessions),
-                        local_sessions: state.session_query.local_sessions.take().unwrap_or_default(),
-                        archived_keys: state.session_query.archived_keys.take(),
-                    };
-                    if older {
-                        state.session_query.cursor = None;
-                        state.session_query.older_page_waiting = page.verification_pending
-                            && read.sessions.is_empty()
-                            && read.local_sessions.is_empty();
-                        state.session_query.older_pages += 1;
-                        state.session_query.next_cursor = page.next_cursor;
-                        kept.extended(read)
-                    } else {
-                        kept.refreshed(read)
-                    }
-                } else {
-                    state.session_query.next_cursor = page.next_cursor;
-                    read
-                };
-                let keys = pages.keys();
+                let keys: std::collections::BTreeSet<_> = page
+                    .sessions
+                    .iter()
+                    .map(session_key)
+                    .chain(
+                        page.local_sessions
+                            .iter()
+                            .map(|s| s.upload_key().unwrap_or_else(|| s.target.key())),
+                    )
+                    .collect();
                 state.session_selection.retain(|key| keys.contains(key));
-                state.sessions = pages.sessions;
-                state.session_query.archived_keys = pages.archived_keys;
-                state.session_query.local_sessions = Some(pages.local_sessions);
+                state.sessions = page.sessions;
+                state.session_query.archived_keys =
+                    page.archived_keys.map(|keys| keys.into_iter().collect());
+                state.session_query.local_sessions = Some(page.local_sessions);
+                state.session_query.next_cursor = page.next_cursor;
             }
             state.sessions_refreshed = Some(crate::ui::now_ms());
             state.session_error = None;

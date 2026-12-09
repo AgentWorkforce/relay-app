@@ -1,7 +1,8 @@
 //! What Skip opens in the app: navigation only.
 
 use crate::models::{
-    merge_local_sessions, skip_action_done, skip_action_label, LocalSessionRow,
+    merge_local_sessions, skip_action_done, skip_action_label, skip_settings_page, LocalSessionRow,
+    SkipPageSnapshot, SkipPanelLayout,
 };
 use crate::ui::app::App;
 use crate::ui::state::{Page, Pane};
@@ -46,15 +47,19 @@ impl App {
                 self.go(Page::Settings(pane));
             }
             SkipAppActionKind::SessionDetails => return self.show_skip_session_details(action.show),
-            // Skip lives on Home now: there is no panel to lay out.
-            SkipAppActionKind::Panel => return false,
+            SkipAppActionKind::Panel => {
+                let Some(layout) = action.layout.as_deref().and_then(SkipPanelLayout::from_name)
+                else {
+                    return false;
+                };
+                self.set_skip_layout(layout);
+            }
         }
         true
     }
 
-    /// Opens the conversation or session Skip named by `id`: the row's
-    /// key, its session id, or `source:session_id`.
-    pub(in crate::ui) fn open_skip_session(&self, id: Option<&str>) -> bool {
+    /// Opens the conversation or session Skip named by `id`.
+    fn open_skip_session(&self, id: Option<&str>) -> bool {
         let Some(id) = id else {
             return false;
         };
@@ -110,6 +115,11 @@ fn names(row: &LocalSessionRow, id: &str) -> bool {
         || (!session_id.is_empty() && (session_id == id || format!("{}:{session_id}", row.source()) == id))
 }
 
+/// A Settings pane as Skip is told about it.
+pub(super) fn settings_page(pane: Pane) -> SkipPageSnapshot {
+    skip_settings_page(pane_name(pane), pane.title(), pane.subtitle())
+}
+
 /// A Settings pane by the name the core and the Mac use.
 fn pane_named(name: &str) -> Option<Pane> {
     Some(match name {
@@ -125,7 +135,6 @@ fn pane_named(name: &str) -> Option<Pane> {
     })
 }
 
-#[cfg(test)]
 fn pane_name(pane: Pane) -> &'static str {
     match pane {
         Pane::General => "general",

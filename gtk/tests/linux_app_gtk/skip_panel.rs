@@ -1,10 +1,12 @@
-//! Skip on Home (`ui/skip_panel.rs`): off, Home offers to turn it on and
-//! asks nothing; on, it summarizes Home, answers questions and runs Skip's
-//! navigation, and has its switch in Settings › Messages. The Mac's
-//! `HomeConversation` and `SkipPanelModel` behave the same.
+//! The Skip panel (`ui/skip_panel.rs`): off unless the core says it is on;
+//! on, it summarizes the page shown, offers and runs Skip's navigation,
+//! answers questions, collapses, and has its switch in Settings › Messages.
+//! The Mac's `SkipPanelModel` behaves the same.
 
 use super::*;
-use agent_relay_app::models::{HOME_HEADING, HOME_OFF, HOME_TURN_ON, SKIP_SETTING_TITLE};
+use agent_relay_app::models::{
+    SkipPanelLayout, SKIP_NOT_FOUND, SKIP_NO_PAGE, SKIP_SETTING_TITLE, SKIP_TITLE,
+};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
@@ -49,6 +51,11 @@ fn answers(core: &FakeCore) {
     );
 }
 
+/// Whether `widget` is set to show, whether or not the window is.
+fn shown(widget: &impl IsA<gtk::Widget>) -> bool {
+    widget.property::<bool>("visible")
+}
+
 fn panel_labels(case: &Case) -> Vec<String> {
     labels(&case.app.shell().unwrap().skip.root)
 }
@@ -57,45 +64,56 @@ fn says(case: &Case, line: &str) -> bool {
     panel_labels(case).iter().any(|label| label.contains(line))
 }
 
-/// Off, or with a core that has no Skip, Home offers to turn it on and
-/// asks nothing.
+/// A core without the panel, or with it off, shows none.
 fn the_skip_panel_is_hidden_until_turned_on(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.settle();
+    assert!(!shown(&case.app.shell().unwrap().skip.root));
     let case = Case::with(runtime, |core| on(core, false));
-    case.sign_in_home();
+    case.sign_in();
     case.pump(|case| case.app.with_state(|state| state.skip.state.is_some()));
     case.settle();
-    assert_eq!(case.app.page(), Page::Home);
-    let shell = case.app.shell().unwrap();
-    assert!(panel_labels(&case).contains(&HOME_HEADING.to_string()));
-    assert!(says(&case, HOME_OFF));
-    assert_eq!(buttons(&shell.skip.root, HOME_TURN_ON).len(), 1);
-    assert!(!shell.skip.entry.is_sensitive());
-    assert!(case.called("skip_panel.ask").is_empty());
-    // A Settings pane is never read to Skip.
-    case.app.go(Page::Settings(Pane::Relay));
-    case.settle();
+    assert!(!shown(&case.app.shell().unwrap().skip.root));
     assert!(case.called("skip_panel.ask").is_empty());
 }
 
 fn the_skip_panel_summarizes_answers_and_navigates(runtime: &tokio::runtime::Runtime) {
     let case = Case::with(runtime, answers);
-    case.sign_in_home();
-    assert_eq!(case.app.page(), Page::Home);
+    case.sign_in();
+    case.pump(|case| shown(&case.app.shell().unwrap().skip.root));
+    assert!(panel_labels(&case).contains(&SKIP_TITLE.to_string()));
 
-    // Home is summarized once it rests, with what Skip suggests asking.
+    // The page is summarized once it rests; a summary only offers to go
+    // somewhere.
     case.pump(|case| says(case, SUMMARY));
     let asked = case.called("skip_panel.ask");
     assert_eq!(asked.len(), 1, "{asked:?}");
-    assert_eq!(asked[0]["page"]["title"], "Home");
+    assert_eq!(asked[0]["page"]["title"], "Sessions");
     assert!(asked[0]["question"].is_null());
     assert!(asked[0]["page"]["text"]
         .as_str()
         .unwrap()
-        .starts_with("Home: the person's current work across their agents."));
+        .starts_with("Sessions on this computer"));
+    assert_eq!(case.app.page(), Page::Sessions);
     let skip = case.app.shell().unwrap().skip.root.clone();
+    let offered = buttons(&skip, "Open Settings › Messages");
+    assert_eq!(offered.len(), 1);
     assert_eq!(buttons(&skip, "Why is fix-ci stuck?").len(), 1);
 
-    // A question's actions run at once and are noted on Home.
+    // A click goes there, and the switch is in that pane.
+    offered[0].emit_clicked();
+    case.pump(|case| case.app.page() == Page::Settings(Pane::Relay));
+    assert!(case.settings_labels().contains(&SKIP_SETTING_TITLE.to_string()));
+    case.pump(|case| case.called("skip_panel.ask").len() == 2);
+    assert_eq!(
+        case.called("skip_panel.ask")[1]["page"]["title"],
+        "Settings › Messages"
+    );
+
+    // A question's actions run at once and are noted on the page asked
+    // from.
+    case.pump(|case| case.app.with_state(|state| !state.skip.asking()));
     let entry = case.app.shell().unwrap().skip.entry.clone();
     entry.set_text("Find fix-ci");
     entry.emit_activate();
@@ -106,25 +124,30 @@ fn the_skip_panel_summarizes_answers_and_navigates(runtime: &tokio::runtime::Run
     assert_eq!(question["turns"][0]["role"], "assistant");
     assert!(case.app.with_state(|state| state.session_search == "fix-ci"));
     assert!(entry.text().is_empty());
-    let done = case.app.with_state(|state| state.skip.threads["home"].done.clone());
+    let done = case.app.with_state(|state| state.skip.threads["settings|relay"].done.clone());
     assert_eq!(done, ["Skip: Search sessions for “fix-ci”"]);
 
-    // Only Home is read to Skip: Sessions and Settings never are.
-    case.settle();
-    assert_eq!(case.called("skip_panel.ask").len(), 2);
-    case.app.go(Page::Settings(Pane::Relay));
-    assert!(case.settings_labels().contains(&SKIP_SETTING_TITLE.to_string()));
-    case.settle();
-    assert_eq!(case.called("skip_panel.ask").len(), 2);
-
-    // Back on Home, the conversation is still there, and a session Skip
-    // names that is not here leaves the page as it is.
-    case.app.go(Page::Home);
-    assert!(says(&case, ANSWER));
+    // Skip reads where it went at once; a session it names that is not here
+    // is said so, under the answer.
+    let page_key = |case: &Case| case.app.with_state(|state| state.skip.page.clone().map(|page| page.key));
+    assert_eq!(page_key(&case).as_deref(), Some("sessions|fix-ci"));
+    case.pump(|case| case.app.with_state(|state| state.skip.thread().is_some_and(|t| t.summary.is_some())));
     entry.set_text("Open ghost");
     entry.emit_activate();
-    case.pump(|case| says(case, "Opening it."));
-    assert_eq!(case.app.page(), Page::Home);
+    case.pump(|case| says(case, SKIP_NOT_FOUND));
+    assert!(says(&case, "Opening it."));
+    assert_eq!(case.app.page(), Page::Sessions);
+
+    // Collapsed, it is a rail that opens it again, and stays collapsed.
+    case.app.set_skip_layout(SkipPanelLayout::Collapsed);
+    let shell = case.app.shell().unwrap();
+    assert!(!shown(&shell.skip.column));
+    assert_eq!(case.app.skip_layout(), SkipPanelLayout::Collapsed);
+    case.app.set_skip_layout(SkipPanelLayout::FullWindow);
+    assert!(!shown(&shell.root), "the panel fills the window");
+    case.app.set_skip_layout(SkipPanelLayout::Expanded);
+    assert!(shown(&shell.root) && shown(&shell.skip.column));
+    assert!(!panel_labels(&case).contains(&SKIP_NO_PAGE.to_string()));
 }
 
 /// Another person or workspace never sees the last one's pages, nor an
@@ -150,7 +173,7 @@ fn the_skip_panel_starts_over_for_another_workspace(runtime: &tokio::runtime::Ru
             }),
         );
     });
-    case.sign_in_home();
+    case.sign_in();
     case.pump(|case| says(case, "Summary 1"));
     let entry = case.app.shell().unwrap().skip.entry.clone();
     entry.set_text("Who is stuck?");

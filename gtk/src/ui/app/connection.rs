@@ -125,11 +125,6 @@ impl App {
         }
         if resumed {
             self.refresh_all();
-            // Open Topics reads its work groups again from the core that
-            // came back, as the Mac's panel does on a reconnect.
-            if self.page() == Page::Sessions {
-                self.refresh_work_groups();
-            }
             self.preload_session_titles();
         }
         if connected {

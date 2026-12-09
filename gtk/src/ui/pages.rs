@@ -25,10 +25,12 @@ impl Pages {
         }
     }
 
-    /// Chat and Messages; Sessions is the agent chats
-    /// (`super::agent_chats`), which the shell adds.
-    pub fn named(&self) -> [(&'static str, gtk::Widget); 2] {
+    pub fn named(&self) -> [(&'static str, gtk::Widget); 3] {
         [
+            (
+                Page::Sessions.stack_name(),
+                self.sessions.root.clone().upcast(),
+            ),
             (Page::Chat.stack_name(), self.chat.root.clone().upcast()),
             (
                 Page::Messages.stack_name(),

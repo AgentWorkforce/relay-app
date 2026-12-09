@@ -59,3 +59,40 @@ struct UploadActivityGlyph: View {
             }
     }
 }
+
+/// Message availability uses both a symbol and a label, independent of color.
+struct MessageAvailabilityButton: View {
+    let title: String
+    let presence: RelayPresence
+    let enabled: Bool
+    let help: String
+    let action: () -> Void
+
+    private var color: Color {
+        switch presence {
+        case .online: return CloudTheme.success
+        case .joining, .connecting: return CloudTheme.messageConnecting
+        case .off, .offline, .leaving: return CloudTheme.secondary.opacity(0.45)
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: presence.messageSymbol).foregroundStyle(color)
+                    .zoomFrame(width: 14)
+                Text(presence.messageStatus).zoomFont(size: 11, weight: .medium).lineLimit(1)
+                    .foregroundStyle(CloudTheme.foreground)
+            }
+            .zoomPadding(.horizontal, 8).zoomFrame(height: 30)
+            .background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(color.opacity(0.3)))
+            .contentShape(RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(HoverPlainButtonStyle(shape: RoundedRectangle(cornerRadius: 6)))
+        .disabled(!enabled)
+        .help(help)
+        .accessibilityLabel("Receive messages: \(title)")
+        .accessibilityValue(presence.messageStatus)
+    }
+}

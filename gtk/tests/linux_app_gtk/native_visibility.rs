@@ -235,21 +235,26 @@ pub fn production_discovery_renders_and_native_switch_registers(runtime: &tokio:
             let target: agent_relay_node::relay::store::Target =
                 serde_json::from_value(json!({"kind":kind,"id":id})).unwrap();
             let control_key = target.upload_key().unwrap_or_else(|| target.key());
-            let mut chats = Vec::new();
-            let mut chat_names = Vec::new();
+            let mut controls = Vec::new();
+            let mut control_names = Vec::new();
             walk(app.window().upcast_ref(), &mut |widget| {
-                if widget.widget_name().starts_with("agent-chat ") {
-                    chat_names.push(widget.widget_name().to_string());
+                if widget.widget_name().starts_with("receive-messages ") {
+                    control_names.push(widget.widget_name().to_string());
                 }
-                if widget.widget_name() == format!("agent-chat {control_key}") {
-                    if let Some(chat) = widget.downcast_ref::<gtk::Button>() {
-                        chats.push(chat.clone());
+                if widget.widget_name() == format!("receive-messages {control_key}") {
+                    if let Some(control) = widget.downcast_ref::<gtk::Button>() {
+                        controls.push(control.clone());
                     }
                 }
             });
             // Lookup through the actual rendered widget tree, not local_sessions.
-            let chat = chats.pop().unwrap_or_else(|| panic!("rendered exact-target chat {control_key}; present={chat_names:?}"));
-            pump(|| chat.is_mapped() && chat.allocated_width() > 0);
+            let control = controls.pop().unwrap_or_else(||panic!("rendered exact-target Receives messages control {control_key}; present={control_names:?}"));
+            pump(|| control.is_mapped() && control.allocated_width() > 0);
+            assert!(control.is_sensitive());
+            assert!(labels(&control).contains(&"Off".to_string()));
+            let bounds = control.compute_bounds(app.window()).unwrap();
+            assert!(bounds.x() >= 0.0 && bounds.x() + bounds.width() <= app.window().allocated_width() as f32,
+                "The real control must be inside the visible window, not clipped in the horizontal scroll area");
             assert!(
                 app.with_state(|state| !state.sessions.iter().any(|row| row.session_id == id)),
                 "Primary row must be relay-only before history capture"
@@ -259,13 +264,7 @@ pub fn production_discovery_renders_and_native_switch_registers(runtime: &tokio:
                 "gtk_native_rendered",
                 json!({"id":id,"mode":mode,"creation_to_ms":rendered_ms,"open_to_ms":opened.elapsed().as_millis()}),
             );
-            // The chat opens with its Receives messages switch in its details.
-            chat.emit_clicked();
-            let control = app.shell().unwrap().pages.sessions.transcript.receive.clone();
-            pump(|| control.is_mapped() && control.allocated_width() > 0);
-            assert!(control.is_sensitive());
-            assert!(!control.is_active());
-            control.set_active(true);
+            control.emit_clicked();
             pump(|| {
                 app.with_state(|state| {
                     state
