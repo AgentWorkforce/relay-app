@@ -180,8 +180,9 @@ impl Presentation {
                 label: None,
             });
         }
-        // Antigravity is set up by its hooks, never MCP: the core's status
-        // (Connected, Messaging off, never run) is the header.
+        // Where the core has no Antigravity hooks there is no MCP setup
+        // either, and the core's status is the header. Elsewhere Antigravity
+        // is a supported provider: its MCP entry and hooks share one row.
         if matches!(tool.id.as_str(), "cursor" | "copilot" | "antigravity") && !tool.supported {
             return Some(Self {
                 status: tool.status_label.clone(),
@@ -352,7 +353,7 @@ mod tests {
     #[test]
     fn antigravity_header_is_the_cores_status() {
         let rows = [
-            (true, "configured", "Connected", "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json."),
+            (true, "configured", "Hooks connected", "Agent Relay's hooks can deliver messages. Relay MCP setup is shown in Connection details. In a new Antigravity chat, say ‘go on the relay’ to join; open Sessions, select that chat, then choose Details to check Receive messages."),
             (true, "action_required", "Messaging off", "Agent Relay's Antigravity hooks are off, so messages to Antigravity conversations wait unheard."),
             (false, "action_required", "Action needed", "Antigravity has never run on this computer. Open Antigravity once, then add it again."),
         ];

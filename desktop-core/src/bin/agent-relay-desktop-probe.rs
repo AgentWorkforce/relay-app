@@ -52,6 +52,9 @@ fn main() {
             agent_relay_desktop_core::cursor_dispatch::SUBCOMMAND => {
                 std::process::exit(agent_relay_desktop_core::cursor_dispatch::main(rest))
             }
+            agent_relay_desktop_core::antigravity_dispatch::SUBCOMMAND => {
+                std::process::exit(agent_relay_desktop_core::antigravity_dispatch::main(rest))
+            }
             agent_relay_desktop_core::cursor_guide::SUBCOMMAND => {
                 std::process::exit(agent_relay_desktop_core::cursor_guide::main(rest))
             }

@@ -79,7 +79,8 @@ type Identity = (u64, Option<String>, Option<String>, Option<String>);
 fn chooser_eligible(
     tool: &agent_relay_desktop_core::contract::tool_integrations::ToolIntegration,
 ) -> bool {
-    // Antigravity is a local hook choice, even though it has no MCP setup.
+    // Antigravity has MCP setup where the core has its hooks; the name
+    // stays listed for a choice saved before that.
     // These are Cloud handoffs, never local checkbox defaults.
     !matches!(tool.id.as_str(), "amp" | "capy" | "factory")
         && tool.detected

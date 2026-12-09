@@ -156,6 +156,12 @@ impl Account {
                     crate::desktop_identity::Identities::new(core).cursor_attestation_verified()
                 })
             }));
+            let antigravity = core.clone();
+            installer.set_antigravity_attestation_source(Arc::new(move || {
+                antigravity.upgrade().is_some_and(|core| {
+                    crate::desktop_identity::Identities::new(core).antigravity_identity_verified()
+                })
+            }));
             installer.set_claude_attestation_source(Arc::new(move || {
                 core.upgrade().is_some_and(|core| {
                     crate::desktop_identity::Identities::new(core).claude_attestation_verified()
@@ -449,6 +455,20 @@ impl AccountPlugin for Plugin {
         uid: u32,
         request: &'a Request,
     ) -> Option<BoxFuture<'a, Result<Value, OutboundError>>> {
+        if request.path == "/codex/stop-hook" && request.method == "POST" {
+            if let Ok(fields) = serde_json::from_slice::<Value>(&request.body) {
+                if fields["hook_event_name"] == "PreToolUse"
+                    && matches!(fields["tool_name"].as_str(), Some("mcp__agent_relay__join_relay" | "mcp__agent-relay__join_relay"))
+                {
+                    return Some(Box::pin(crate::codex_join::route(outbound, pid, uid, fields)));
+                }
+            }
+        }
+        if crate::antigravity_dispatch::which(request) {
+            return Some(Box::pin(crate::antigravity_dispatch::route(
+                self.0.clone(), outbound, pid, uid, request,
+            )));
+        }
         if let Some(cursor) = crate::cursor_dispatch::which(request) {
             use crate::cursor_dispatch::Route;
             let account = self.0.clone();

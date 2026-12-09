@@ -50,6 +50,11 @@ existing non-desktop integrations; the new desktop helper fails closed.
 These boundaries are not evidence that the user's session needs restarting:
 they are missing integration capabilities. Do not simulate success with a new
 sidecar, a model instruction to run `join_relay`, or a connection-wide chat ID.
+The local Copilot helper's `initialize` reply does name `join_relay` as the way
+on the relay (`copilot_dispatch/route/protocol.rs`, `JOIN_GUIDANCE`), so a fresh
+chat does not reach for a skill, socket commands or another connector. That is
+guidance, not identity: the join is attested like any other native call, and a
+chat Agent Relay has not registered is still refused, now with the repair named.
 
 Codex supplies `threadId` from its runtime outside model-visible arguments:
 [pinned call-site source](https://github.com/openai/codex/blob/970111f6cb62cc02fe36a82ea7d71b37a2889c97/codex-rs/core/src/mcp_tool_call.rs#L550)

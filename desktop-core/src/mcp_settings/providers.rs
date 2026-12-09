@@ -21,6 +21,7 @@ pub(crate) use paths::Locations;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Provider {
+    Antigravity,
     Cursor,
     CopilotHarness,
     Grok,
@@ -57,6 +58,8 @@ pub(crate) struct HostedConfig {
     /// `endpoint` with `headers` held in Core: none of them is written to
     /// Cursor's `mcp.json`.
     pub cursor_stdio: Option<CopilotStdio>,
+    /// Antigravity's app-owned bridge; its provider grant remains in Core.
+    pub antigravity_stdio: Option<CopilotStdio>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -87,6 +90,12 @@ impl HostedConfig {
         if provider == Provider::Cursor {
             if let Some(stdio) = &self.cursor_stdio {
                 return json!({"command":stdio.command,"args":stdio.args});
+            }
+        }
+        if provider == Provider::Antigravity {
+            if let Some(stdio) = &self.antigravity_stdio {
+                return json!({"command":stdio.command,"args":stdio.args,
+                    "tools":{"join_relay":{"eager":true}}});
             }
         }
         if provider == Provider::CopilotHarness {
@@ -135,6 +144,12 @@ impl HostedConfig {
             Provider::Hermes => entry["enabled"] = json!(true),
             Provider::Droid => entry["type"] = json!("http"),
             Provider::Copilot => entry["type"] = json!("http"),
+            Provider::Antigravity => {
+                if let Some(object) = entry.as_object_mut() {
+                    let url = object.remove("url").unwrap_or_default();
+                    object.insert("serverUrl".into(), url);
+                }
+            }
         }
         entry
     }
@@ -179,6 +194,7 @@ impl ProviderFile {
             hosted
                 .and_then(|h| match self.provider {
                     Provider::Cursor => h.cursor_stdio.as_ref(),
+                    Provider::Antigravity => h.antigravity_stdio.as_ref(),
                     _ => h.copilot_stdio.as_ref(),
                 })
                 .map(|s| s.command.as_path())
@@ -240,7 +256,10 @@ impl ProviderFile {
                     .get(self.provider.server_name())
                     .is_some_and(|entry| {
                         let expected = h.entry(self.provider);
-                        if matches!(self.provider, Provider::CopilotHarness | Provider::Cursor) {
+                        if matches!(
+                            self.provider,
+                            Provider::CopilotHarness | Provider::Cursor | Provider::Antigravity
+                        ) {
                             copilot::entry_matches(entry, &expected)
                         } else {
                             entry == &expected
@@ -388,7 +407,9 @@ fn managed_for(
     endpoint: Option<&str>,
     helper: Option<&Path>,
 ) -> bool {
-    if provider == Provider::Copilot {
+    if provider == Provider::Antigravity {
+        copilot::managed_antigravity_stdio(entry, endpoint, helper)
+    } else if provider == Provider::Copilot {
         copilot::managed_legacy(entry)
     } else {
         managed_with_helper(entry, endpoint, helper)
@@ -402,17 +423,22 @@ fn managed_with_helper(entry: &Value, endpoint: Option<&str>, helper: Option<&Pa
         || owned_http(entry)
 }
 
+/// Agent Relay's own remote entry: its owner header and the hosted route, at
+/// `url`, or `serverUrl` where Antigravity keeps a remote server's address.
 fn owned_http(entry: &Value) -> bool {
     entry["headers"][OWNER_HEADER] == OWNER
-        && entry["url"].as_str().is_some_and(|value| {
-            url::Url::parse(value).is_ok_and(|url| {
-                matches!(url.scheme(), "http" | "https")
-                    && url.path() == super::ROUTE
-                    && url.host().is_some()
-                    && url.username().is_empty()
-                    && url.password().is_none()
-                    && url.query().is_none()
-                    && url.fragment().is_none()
+        && entry["url"]
+            .as_str()
+            .or_else(|| entry["serverUrl"].as_str())
+            .is_some_and(|value| {
+                url::Url::parse(value).is_ok_and(|url| {
+                    matches!(url.scheme(), "http" | "https")
+                        && url.path() == super::ROUTE
+                        && url.host().is_some()
+                        && url.username().is_empty()
+                        && url.password().is_none()
+                        && url.query().is_none()
+                        && url.fragment().is_none()
+                })
             })
-        })
 }

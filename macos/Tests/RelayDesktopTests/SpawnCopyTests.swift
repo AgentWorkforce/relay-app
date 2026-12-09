@@ -35,7 +35,7 @@ final class SpawnCopyTests: XCTestCase {
     private static let coreDescriptors = """
     [
       {"id": "codex", "label": "Codex", "billing": true,
-       "full_access": {"detail": "Full access removes the sandbox for spawned Codex. Approval requests can be answered remotely; off keeps Codex in its workspace folder.", "default_on": true}},
+       "full_access": {"detail": "Full access lets spawned Codex run outside the sandbox and use tools without approval prompts. Off uses the workspace sandbox and allows remote approvals.", "default_on": true}},
       {"id": "claude", "label": "Claude", "billing": true,
        "full_access": {"detail": "Spawned Claude runs with --dangerously-skip-permissions. Off lets it edit files; anything else that would ask can be answered remotely.", "default_on": true}},
       {"id": "muse", "label": "Muse Code", "billing": true,
@@ -74,7 +74,7 @@ final class SpawnCopyTests: XCTestCase {
         XCTAssertEqual(SpawnCopy.fullAccessTitle(try descriptor("codex")), "Codex: full access")
         XCTAssertEqual(
             SpawnCopy.fullAccessDetail(try descriptor("codex")),
-            "Full access removes the sandbox for spawned Codex. Approval requests can be answered remotely; off keeps Codex in its workspace folder."
+            "Full access lets spawned Codex run outside the sandbox and use tools without approval prompts. Off uses the workspace sandbox and allows remote approvals."
         )
         XCTAssertEqual(SpawnCopy.fullAccessTitle(try descriptor("claude")), "Claude: full access")
         XCTAssertEqual(

@@ -54,7 +54,7 @@ fn spawn_wording_matches_the_mac() {
     );
     assert_eq!(
         spawn_full_access_detail(&descriptor("codex")),
-        "Full access removes the sandbox for spawned Codex. Approval requests can be answered remotely; off keeps Codex in its workspace folder."
+        "Full access lets spawned Codex run outside the sandbox and use tools without approval prompts. Off uses the workspace sandbox and allows remote approvals."
     );
     assert_eq!(
         spawn_full_access_title(&descriptor("claude")),

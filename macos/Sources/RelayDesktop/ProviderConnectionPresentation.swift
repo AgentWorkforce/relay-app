@@ -49,8 +49,9 @@ struct ProviderConnectionPresentation {
         case "paseo": external = ("Uses your coding agents", "Manage each agent’s connection below.")
         case "cursor" where !provider.supported: external = (provider.statusLabel, provider.detail)
         case "copilot" where !provider.supported: external = (provider.statusLabel, provider.detail)
-        // Antigravity is set up by its hooks, never MCP: the core's status
-        // (Connected, Messaging off, never run) is the header.
+        // Where the core has no Antigravity hooks there is no MCP setup
+        // either, and the core's status is the header. Elsewhere Antigravity
+        // is a supported provider: its MCP entry and hooks share one row.
         case "antigravity" where !provider.supported: external = (provider.statusLabel, provider.detail)
         case "grok-bot", "dot", "muse-assistant": external = (provider.statusLabel, provider.detail)
         case "capy": external = provider.statusLabel == "Cloud integration"

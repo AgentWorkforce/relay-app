@@ -79,7 +79,9 @@ impl Installer {
 
     pub fn credential_provider(id: &str) -> bool {
         manager::CREDENTIAL_PROVIDERS.contains(&id)
+            || id == "antigravity"
             || (copilot::COPILOT_CONNECTION_READY && id == "copilot")
+            || (antigravity::SUPPORTED && id == antigravity::ID)
     }
 
     pub(super) fn supported_provider(id: &str) -> bool {
@@ -256,7 +258,17 @@ impl Installer {
                     ),
                 }
             }),
-            cursor_stdio: (id == "cursor").then(|| self.cursor_stdio(pinned)).flatten(),
+            cursor_stdio: (id == "cursor")
+                .then(|| self.cursor_stdio(pinned))
+                .flatten(),
+            antigravity_stdio: (id == "antigravity").then(|| providers::CopilotStdio {
+                command: self.cursor_helper(),
+                args: crate::antigravity_dispatch::arguments(
+                    pinned,
+                    self.cursor_development(),
+                    self.cursor_session_socket().as_deref(),
+                ),
+            }),
         })
     }
 
@@ -401,48 +413,12 @@ impl Installer {
             .join("mcp/providers/pi.json")
     }
 
-    /// A row's detected flag and, for Copilot, the one detection behind both
-    /// that flag and its detail, so the two never disagree.
-    pub(super) fn row_detection(&self, id: &str) -> (bool, Option<copilot::Detection>) {
-        if id != "copilot" {
-            return (self.detected(id), None);
-        }
-        let detection = self.native.copilot.detect();
-        (detection.ready(), Some(detection))
-    }
-
-    pub(super) fn detected(&self, id: &str) -> bool {
-        if let Some(setup) = external::setup(id, &self.home) {
-            return setup.detected;
-        }
-        if Self::credential_provider(id) || id == "copilot" {
-            return self.native_detected(id);
-        }
-        match id {
-            "codex" => self.codex.executable.is_some() || self.codex.home.is_dir(),
-            "claude" => self.claude.executable.is_some() || self.claude.home.is_dir(),
-            "opencode" => self.opencode.installed(),
-            _ => {
-                self.home.join(format!(".{id}")).is_dir()
-                    || self.home.join(".config").join(id).is_dir()
-            }
-        }
-    }
-
-    pub(super) fn native_detected(&self, id: &str) -> bool {
-        if id == "cursor" {
-            return super::external::cursor_installed(&self.native.cursor_detection_home);
-        }
-        if id == "copilot" {
-            return self.native.copilot.detect().ready();
-        }
-        self.native.executables.resolve(id).is_some()
-    }
-
     pub(super) fn native_files(&self, id: &str) -> Result<Vec<ProviderFile>, String> {
         let locations = &self.native.locations;
         let file = |kind, path: &PathBuf| ProviderFile::new(kind, path.clone());
         let files = match id {
+            "antigravity" => vec![file(Provider::Antigravity, &locations.antigravity)
+                .with_copilot_helper(self.cursor_helper())],
             "cursor" => vec![self.cursor_file()],
             "copilot" => self.copilot_files(),
             "grok" => vec![file(Provider::Grok, &locations.grok)],

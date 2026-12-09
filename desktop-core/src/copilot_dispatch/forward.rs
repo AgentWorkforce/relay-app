@@ -31,6 +31,7 @@ fn in_doubt(phase: &'static str) -> &'static str {
 pub(crate) enum Client {
     Copilot,
     Cursor,
+    Antigravity,
 }
 
 pub(crate) fn error(id: &Value, code: i32, message: &'static str) -> Value {
@@ -243,6 +244,12 @@ fn status_error(
         }
         (Client::Cursor, 400) => {
             "Agent Relay rejected this MCP call. Repair Cursor in Agent Relay's tool integrations before another call."
+        }
+        (Client::Antigravity, 401 | 403) => {
+            "Agent Relay authentication changed. Repair Antigravity in Agent Relay's Providers settings."
+        }
+        (Client::Antigravity, 400) => {
+            "Agent Relay rejected this MCP call. Repair Antigravity in Agent Relay's Providers settings before another call."
         }
         _ => return Err(IN_DOUBT),
     };
