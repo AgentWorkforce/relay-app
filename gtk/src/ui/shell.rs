@@ -60,6 +60,8 @@ pub struct Shell {
     pub skip: super::skip_panel::SkipPanel,
     pub home: super::home::HomePage,
     pub machine: super::machine_page::MachinePage,
+    /// Needs your input.
+    pub owner_inbox: super::owner_inbox::OwnerInboxPage,
     /// Sessions: the agent chats beside the one to pick.
     pub agent_chats: super::agent_chats::AgentChatsPanel,
 }
@@ -153,6 +155,8 @@ impl Shell {
         app.connect_agent_chats(&agent_chats);
         let machine = super::machine_page::MachinePage::build();
         page_stack.add_named(&machine.root, Some(Page::Machine.stack_name()));
+        let owner_inbox = super::owner_inbox::OwnerInboxPage::build();
+        page_stack.add_named(&owner_inbox.root, Some(Page::OwnerInbox.stack_name()));
         app.connect_sessions_page(&pages.sessions, &root);
         app.connect_messages_page(&pages.messages);
         app.connect_chat_page(&pages.chat);
@@ -224,6 +228,7 @@ impl Shell {
             skip,
             home,
             machine,
+            owner_inbox,
             agent_chats,
         })
     }

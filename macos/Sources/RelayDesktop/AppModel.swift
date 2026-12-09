@@ -387,6 +387,8 @@ final class AppModel {
 
     let relay: RelayModel
     let claudeDelivery: ClaudeDeliveryModel
+    /// Needs your input (`OwnerInboxModel`).
+    let ownerInbox: OwnerInboxModel
 
     static let sessionPage = 500
     /// The core binary the LaunchAgent was last registered with. Read off
@@ -679,6 +681,7 @@ final class AppModel {
         self.devinSetupDismissed = defaults.bool(forKey: DevinSetup.dismissedKey)
         relay = RelayModel(client: client)
         claudeDelivery = ClaudeDeliveryModel(client: client)
+        ownerInbox = OwnerInboxModel(client: client)
         if manageSystemServices {
             AppUpdater.shared.recordTelemetry = { [weak self] event in
                 guard let self else { return }
@@ -1696,11 +1699,13 @@ final class AppModel {
         defer { replayPendingLinks() }
         let before = phase
         let beforeAccount = core?.account
+        let accountChanged = beforeAccount?.workspaceId != snapshot.account.workspaceId
+            || beforeAccount?.person?.id != snapshot.account.person?.id
         if beforeAccount?.authCheckedAt != snapshot.account.authCheckedAt { accountHealthError = nil }
         core = snapshot
         let after = phase
         recordPageView()
-        if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
+        if accountChanged || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
             relaycastUpgrade = nil
             lastRelaycastUpgradeAt = nil
             requestIdentityRevision &+= 1
@@ -1739,10 +1744,15 @@ final class AppModel {
         }
         if after == .signedOut && before != .signedOut && before != .launching {
             resetUploader()
+            ownerInbox.clear()
             showMainWindow()
         }
-        if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id {
-            relay.accountChanged()
+        if accountChanged { relay.accountChanged() }
+        if beforeAccount == nil || accountChanged {
+            let firstSignedInSnapshot = beforeAccount == nil && snapshot.account.state == .signedIn
+                && snapshot.account.workspaceId != nil && snapshot.account.person != nil
+            ownerInbox.clear(preservePendingLink: firstSignedInSnapshot)
+            if ownerInbox.list.wanted != nil { Task { await ownerInbox.refresh() } }
         }
     }
 

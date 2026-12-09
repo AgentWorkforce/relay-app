@@ -1,0 +1,357 @@
+import Foundation
+import XCTest
+@testable import RelayDesktop
+@testable import RelayDesktopCore
+
+/// Needs your input's rules (`OwnerInboxList`, `OwnerInboxModel`): the same
+/// cases as `gtk/src/models/owner_inbox_tests.rs` and
+/// `gtk/tests/linux_app_gtk/owner_inbox.rs`. Every item is synthetic.
+@MainActor
+final class OwnerInboxTests: XCTestCase {
+    private static let qOld = "huq_normalold01"
+    private static let qNew = "huq_blocking001"
+    private static let pUrgent = "apq_urgent00001"
+
+    private static func item(_ id: String, _ kind: OwnerInboxKind, _ severity: OwnerInboxSeverity,
+                             _ at: String) -> OwnerInboxItem {
+        OwnerInboxItem(alerted: false, createdAt: at, kind: kind,
+                       question: kind == .question ? "Synthetic question?" : nil, requestId: id,
+                       requesterName: "builder", severity: severity)
+    }
+
+    private static func mixed() -> [OwnerInboxItem] {
+        [item(qOld, .question, .normal, "2026-12-01T00:00:00Z"),
+         item(pUrgent, .approval, .urgent, "2026-12-01T00:00:02Z"),
+         item(qNew, .question, .blocking, "2026-12-01T00:00:05Z")]
+    }
+
+    private static func state(_ items: [OwnerInboxItem], _ revision: Int, signedIn: Bool = true,
+                              status: String = "ready") -> OwnerInboxState {
+        OwnerInboxState(count: items.count, items: items, notificationStatus: "ready", revision: revision,
+                        signedIn: signedIn, status: status, truncated: false, withdrawn: [])
+    }
+
+    private func ids(_ list: OwnerInboxList) -> [String] { list.shown.map(\.requestId) }
+
+    func testApprovalReviewPreservesExactActionsAndBindsItsSnapshot() throws {
+        let action: JSONValue = .object(["summary": .string("Publish change"), "command": .string("git push origin test"), "conditions": .object(["head_sha": .string(String(repeating: "0", count: 40))])])
+        let item = OwnerInboxItem(actions: [action], alerted: false, createdAt: "2026-12-01T00:00:00Z", expiresAt: "2026-12-02T00:00:00Z", kind: .approval, requestId: Self.pUrgent, severity: .urgent)
+        let review = OwnerApprovalReview(item: item, decision: .approve, identity: "site|owner|workspace")
+        let formatter = ISO8601DateFormatter()
+        let before = try XCTUnwrap(formatter.date(from: "2026-12-01T12:00:00Z"))
+        let after = try XCTUnwrap(formatter.date(from: "2026-12-03T00:00:00Z"))
+        XCTAssertTrue(review.canConfirm(current: item, identity: review.identity, now: before))
+        XCTAssertFalse(review.canConfirm(current: item, identity: "another-site|owner|workspace", now: before))
+        XCTAssertFalse(review.canConfirm(current: nil, identity: review.identity, now: before))
+        XCTAssertFalse(review.canConfirm(current: item, identity: review.identity, now: after))
+        let details = OwnerApprovalReview.actionDetails(action)
+        XCTAssertTrue(details.contains("git push origin test") && details.contains("head_sha"))
+    }
+
+    func testMostSevereFirstThenOldestAndTheFilterPicksAKind() {
+        var list = OwnerInboxList()
+        XCTAssertTrue(list.apply(Self.state(Self.mixed(), 1)))
+        XCTAssertEqual(list.count, 3)
+        XCTAssertEqual(ids(list), [Self.qNew, Self.pUrgent, Self.qOld])
+        list.filter = .questions
+        XCTAssertEqual(ids(list), [Self.qNew, Self.qOld])
+        list.filter = .approvals
+        XCTAssertEqual(ids(list), [Self.pUrgent])
+        // The same revision changes nothing.
+        XCTAssertFalse(list.apply(Self.state(Self.mixed(), 1)))
+    }
+
+    func testSigningOutClearsTheListAndCount() {
+        var list = OwnerInboxList()
+        list.apply(Self.state(Self.mixed(), 1))
+        list.openItem(Self.qNew)
+        XCTAssertTrue(list.apply(Self.state([], 0, signedIn: false, status: "signed_out")))
+        XCTAssertEqual(list.count, 0)
+        XCTAssertTrue(list.shown.isEmpty)
+        XCTAssertNil(list.open)
+    }
+
+    func testALateListingCannotRestoreADecidedRequest() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let item = Self.item(Self.pUrgent, .approval, .urgent, "2026-12-01T00:00:00Z")
+        func wire(_ state: OwnerInboxState) throws -> [String: Any] {
+            try XCTUnwrap(try JSONSerialization.jsonObject(with: JSONEncoder().encode(state)) as? [String: Any])
+        }
+        let listed = try wire(Self.state([item], 1))
+        let settled = try wire(Self.state([], 2))
+        core.on("owner_inbox.status") { _ in listed }
+        let model = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        await model.refresh()
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.on("owner_inbox.status") { _ in release.wait(); return listed }
+        let late = Task { await model.refresh() }
+        defer { late.cancel() }
+        let waiting = await eventually { core.callCount("owner_inbox.status") == 2 }
+        XCTAssertTrue(waiting)
+        core.on("owner_inbox.decide") { _ in ["status": "approved", "state": settled] }
+        await model.decide(item.requestId, .approve)
+        XCTAssertEqual(model.count, 0)
+        release.signal()
+        await late.value
+        XCTAssertEqual(model.count, 0)
+        XCTAssertTrue(model.list.items.isEmpty)
+        XCTAssertEqual(core.callCount("owner_inbox.decide"), 1)
+        model.clear()
+        let restarted = try wire(Self.state([item], 0))
+        core.on("owner_inbox.status") { _ in restarted }
+        await model.refresh()
+        XCTAssertEqual(model.count, 1, "A new core or owner starts a fresh revision scope")
+    }
+
+    func testAnItemAnsweredElsewhereLeavesAndCloses() {
+        var list = OwnerInboxList()
+        list.apply(Self.state(Self.mixed(), 1))
+        XCTAssertTrue(list.openItem(Self.qOld))
+        list.apply(Self.state(Self.mixed().filter { $0.requestId != Self.qOld }, 2))
+        XCTAssertNil(list.open)
+        XCTAssertEqual(list.count, 2)
+    }
+
+    func testConflictsAndGoneLeaveButExpiredSaysSo() {
+        var list = OwnerInboxList()
+        list.apply(Self.state(Self.mixed(), 1))
+        let answered = CoreError(kind: "conflict", message: "This question was already answered differently.")
+        XCTAssertEqual(list.failed(Self.qOld, answered), .leave)
+        XCTAssertNil(list.notice)
+        let gone = CoreError(kind: "not_found", message: "This question is no longer waiting for you.")
+        XCTAssertEqual(list.failed(Self.pUrgent, gone), .leave)
+        let expired = CoreError(kind: "conflict", message: OwnerInbox.expiredMessage)
+        XCTAssertEqual(list.failed(Self.qNew, expired), .expired)
+        XCTAssertEqual(list.notice, OwnerInboxCopy.expired)
+        XCTAssertTrue(list.shown.isEmpty)
+        XCTAssertEqual(list.count, 0)
+        let busy = CoreError(kind: "rate_limited", message: "Try again in a moment.")
+        XCTAssertEqual(list.failed(Self.qNew, busy), .failed("Try again in a moment."))
+    }
+
+    func testANotificationOpensItsItemOnceListed() {
+        XCTAssertEqual(OwnerInbox.linkItem(OwnerInbox.link + Self.pUrgent), Self.pUrgent)
+        for bad in ["https://example.com", "agent-relay-owner-inbox:", "agent-relay-owner-inbox:huq_../x",
+                    "agent-relay-owner-inbox:xyz_abcdefgh"] {
+            XCTAssertNil(OwnerInbox.linkItem(bad), bad)
+        }
+        var list = OwnerInboxList()
+        list.filter = .questions
+        list.wanted = Self.pUrgent
+        list.apply(Self.state(Self.mixed(), 1))
+        XCTAssertEqual(list.open, Self.pUrgent)
+        XCTAssertEqual(list.filter, .all)
+        XCTAssertNil(list.wanted)
+    }
+
+    func testExpiryIsOptionalAndAnswersAreBounded() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
+        let held = Self.item(Self.pUrgent, .approval, .urgent, "2026-12-01T00:00:00Z")
+        XCTAssertFalse(OwnerInbox.isExpired(held, now: now))
+        func expiring(_ at: String) -> OwnerInboxItem {
+            OwnerInboxItem(alerted: false, createdAt: held.createdAt, expiresAt: at, kind: .approval,
+                           requestId: held.requestId, severity: .urgent)
+        }
+        XCTAssertTrue(OwnerInbox.isExpired(expiring("2026-12-01T12:00:00Z"), now: now))
+        XCTAssertFalse(OwnerInbox.isExpired(expiring("2026-12-03T00:00:00Z"), now: now))
+        XCTAssertTrue(OwnerInbox.answerOK("yes"))
+        XCTAssertFalse(OwnerInbox.answerOK("   "))
+        XCTAssertFalse(OwnerInbox.answerOK(String(repeating: "x", count: OwnerInbox.maxAnswer + 1)))
+        XCTAssertEqual(OwnerInbox.actionText(.string("deploy")), "deploy")
+        XCTAssertEqual(OwnerInbox.actionText(.object(["summary": .string("Push main")])), "Push main")
+    }
+
+    // MARK: Through the core
+
+    private static func listing(_ items: [OwnerInboxItem], _ revision: Int) -> [String: Any] {
+        ["signed_in": true, "count": items.count, "truncated": false, "revision": revision, "status": "ready",
+         "notification_status": "ready", "withdrawn": [String](),
+         "items": items.map { item -> [String: Any] in
+             var row: [String: Any] = ["kind": item.kind.rawValue, "request_id": item.requestId,
+                                       "severity": item.severity.rawValue, "requester_name": item.requesterName ?? "",
+                                       "actions": [Any](), "created_at": item.createdAt, "alerted": false]
+             if let question = item.question { row["question"] = question }
+             return row
+         }]
+    }
+
+    /// An answer goes with the item's id and the item leaves; an expired one
+    /// says so, leaves, and the list is read again; a decision answered
+    /// elsewhere just leaves; clearing drops everything.
+    func testAnswersAndDecisionsGoThroughTheCore() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let lock = NSLock()
+        var held = Self.mixed()
+        var revision = 1
+        core.on("owner_inbox.status") { _ in lock.withLock { Self.listing(held, revision) } }
+        core.on("owner_inbox.answer") { params in
+            lock.withLock {
+                held.removeAll { $0.requestId == params["request_id"] as? String }
+                revision += 1
+                return Self.listing(held, revision)
+            }
+        }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        await inbox.refresh()
+        XCTAssertEqual(inbox.count, 3)
+
+        inbox.toggle(Self.qOld)
+        inbox.answer = "Use the test branch."
+        await inbox.sendAnswer(Self.qOld)
+        let sent = try XCTUnwrap(core.lastParams("owner_inbox.answer"))
+        XCTAssertEqual(sent["request_id"] as? String, Self.qOld)
+        XCTAssertEqual(sent["answer"] as? String, "Use the test branch.")
+        XCTAssertEqual(inbox.count, 2)
+        XCTAssertEqual(inbox.answer, "")
+        XCTAssertNil(inbox.list.open)
+
+        core.on("owner_inbox.answer") { _ in throw FakeCore.Failure(kind: "conflict", message: OwnerInbox.expiredMessage) }
+        lock.withLock { held.removeAll { $0.requestId == Self.qNew }; revision += 1 }
+        let reads = core.callCount("owner_inbox.status")
+        inbox.toggle(Self.qNew)
+        inbox.answer = "Too late."
+        await inbox.sendAnswer(Self.qNew)
+        XCTAssertEqual(inbox.list.notice, OwnerInboxCopy.expired)
+        XCTAssertGreaterThan(core.callCount("owner_inbox.status"), reads)
+        XCTAssertEqual(inbox.list.shown.map(\.requestId), [Self.pUrgent])
+
+        core.on("owner_inbox.decide") { _ in throw FakeCore.Failure(kind: "conflict", message: "Someone already decided this.") }
+        await inbox.decide(Self.pUrgent, .approve)
+        XCTAssertEqual(core.lastParams("owner_inbox.decide")?["decision"] as? String, "approve")
+        XCTAssertEqual(inbox.count, 0)
+
+        inbox.clear()
+        XCTAssertEqual(inbox.count, 0)
+        XCTAssertTrue(inbox.list.shown.isEmpty)
+        XCTAssertEqual(inbox.list.status, "")
+    }
+
+    func testANotificationLinkOpensTheItemAndAnyOtherLinkDoesNot() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        core.on("owner_inbox.status") { _ in Self.listing(Self.mixed(), 1) }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        XCTAssertFalse(inbox.open(link: "https://example.com"))
+        XCTAssertTrue(inbox.open(link: OwnerInbox.link + Self.pUrgent))
+        XCTAssertNil(inbox.list.open, "not listed yet")
+        await inbox.refresh()
+        XCTAssertEqual(inbox.list.open, Self.pUrgent)
+    }
+
+    func testALateAnswerKeepsTheDraftForTheNewlyOpenedQuestion() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.on("owner_inbox.status") { _ in Self.listing(Self.mixed(), 1) }
+        core.on("owner_inbox.answer") { _ in
+            release.wait()
+            return Self.listing(Self.mixed().filter { $0.requestId != Self.qOld }, 2)
+        }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        await inbox.refresh()
+        inbox.toggle(Self.qOld)
+        inbox.answer = "The first answer"
+        let pending = Task { await inbox.sendAnswer(Self.qOld) }
+        let sent = await eventually { core.callCount("owner_inbox.answer") == 1 }
+        XCTAssertTrue(sent)
+        inbox.toggle(Self.qNew)
+        inbox.answer = "The next draft"
+        release.signal()
+        await pending.value
+
+        XCTAssertEqual(inbox.list.open, Self.qNew)
+        XCTAssertEqual(inbox.answer, "The next draft")
+    }
+
+    func testAppModelClearsItsInboxOnWorkspaceAndPersonChangesAndSignOut() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        core.on("owner_inbox.status") { _ in Self.listing(Self.mixed(), 1) }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let app = appModel(for: core)
+        await app.bootstrapIfNeeded()
+        defer { app.shutdown() }
+        let attached = await eventually { app.phase == .attached }
+        XCTAssertTrue(attached)
+
+        var account = FakeCore.signedIn
+        account["workspace_id"] = "d43b2327-58fd-4cf1-a6bd-15cf1d6db3c0"
+        let changes: [[String: Any]] = [
+            account,
+            account.merging(["person": ["id": "user_2", "name": "Grace"]]) { _, new in new },
+            ["state": "signed_out"],
+        ]
+        for (index, next) in changes.enumerated() {
+            await app.ownerInbox.refresh()
+            XCTAssertEqual(app.ownerInbox.count, 3)
+            app.ownerInbox.toggle(Self.qOld)
+            app.ownerInbox.answer = "A private draft"
+            let revision = index + 3
+            core.setStatus(FakeCore.snapshot(revision: revision, account: next))
+            let received = await eventually { app.core?.revision == revision }
+            XCTAssertTrue(received)
+            XCTAssertEqual(app.ownerInbox.count, 0)
+            XCTAssertNil(app.ownerInbox.list.open)
+            XCTAssertTrue(app.ownerInbox.answer.isEmpty)
+        }
+    }
+
+    func testAppModelOpensTheNotifiedItemAndTheRequestersChat() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        core.on("owner_inbox.status") { _ in Self.listing(Self.mixed(), 1) }
+        core.on("roster.list") { _ in
+            var agent = AppModelTests.rosterAgent("live")
+            agent["name"] = "builder"
+            agent["address"] = "builder@box"
+            return ["agents": [agent], "fetched_at_ms": 1, "unread_statuses": []]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let app = appModel(for: core)
+        var openedWindows: [String] = []
+        app.registerOpenWindow { openedWindows.append($0) }
+        // A notification can launch the app before the first status snapshot.
+        XCTAssertTrue(app.openOwnerInboxLink(OwnerInbox.link + Self.qNew))
+        XCTAssertEqual(app.page, .ownerInbox)
+        XCTAssertEqual(openedWindows, [AppInfo.mainWindowID])
+        XCTAssertEqual(core.callCount("owner_inbox.status"), 0)
+        await app.bootstrapIfNeeded()
+        defer { app.shutdown() }
+        let attached = await eventually { app.phase == .attached }
+        XCTAssertTrue(attached)
+        await app.relay.refresh(.roster)
+        let rosterLoaded = await eventually { app.relay.roster.contains { $0.name == "builder" } }
+        XCTAssertTrue(rosterLoaded)
+
+        let opened = await eventually { app.ownerInbox.list.open == Self.qNew }
+        XCTAssertTrue(opened)
+
+        app.openOwnerInboxSession("BuILDER")
+        XCTAssertEqual(app.page, .chat)
+        XCTAssertEqual(app.selectedChatAgent, .elsewhere("builder@box"))
+    }
+
+    func testAppModelDiscardsALaunchNotificationWhenSignedOut() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        core.on("owner_inbox.status") { _ in Self.listing(Self.mixed(), 1) }
+        let app = appModel(for: core)
+        XCTAssertTrue(app.openOwnerInboxLink(OwnerInbox.link + Self.qNew))
+        await app.bootstrapIfNeeded()
+        defer { app.shutdown() }
+        let signedOut = await eventually { app.core?.account.state == .signedOut }
+        XCTAssertTrue(signedOut)
+        XCTAssertNil(app.ownerInbox.list.wanted)
+        XCTAssertEqual(core.callCount("owner_inbox.status"), 0)
+    }
+
+    private func appModel(for core: FakeCore) -> AppModel {
+        AppModel(client: CoreClient(socketPath: core.path), service: FakeService(status: .enabled),
+                 bundledCoreVersion: "1.0.0", manageSystemServices: false,
+                 defaults: UserDefaults(suiteName: "owner-inbox-test-\(UUID())")!)
+    }
+}

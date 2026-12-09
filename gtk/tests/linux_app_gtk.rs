@@ -66,6 +66,8 @@ mod take_over;
 mod tools;
 #[path = "linux_app_gtk/work_group_topics.rs"]
 mod work_group_topics;
+#[path = "linux_app_gtk/owner_inbox.rs"]
+mod owner_inbox;
 #[path = "linux_app_gtk/zoom.rs"]
 mod zoom;
 #[path = "linux_app_gtk/session_details.rs"]
@@ -6866,6 +6868,7 @@ fn main() -> ExitCode {
         .chain(skip_scopes::TESTS)
         .chain(work_group_topics::TESTS)
         .chain(personal_work::TESTS)
+        .chain(owner_inbox::TESTS)
         .chain(zoom::TESTS)
         .chain(native_tests)
         .filter(|(name, _)| arguments.selects(name))

@@ -482,23 +482,6 @@ impl App {
         self.replay_links();
     }
 
-    pub fn notify(&self, notification: &CoreNotification) {
-        self.inner.desktop.notify(notification);
-    }
-
-    /// A link from a notification: the app's own links are parsed by the
-    /// core; web links open in the browser.
-    pub fn open_url(&self, url: &str) {
-        if self.open_chat_link(url) {
-            return;
-        }
-        if crate::launch::is_app_link(url) {
-            self.open_link(url);
-        } else if web_link(url) {
-            self.inner.desktop.open_uri(url);
-        }
-    }
-
     // Which screen.
 
     /// Shows the screen the state calls for.
@@ -854,6 +837,7 @@ impl App {
             Page::Machine => self.render_machine_page(),
             Page::Chat => self.render_chat(),
             Page::Messages => self.render_messages(),
+            Page::OwnerInbox => self.render_owner_inbox(),
             Page::Settings(_) => self.render_settings(),
         }
     }
@@ -867,6 +851,7 @@ impl App {
                 self.refresh_topic_sources();
             }
             Page::Machine => self.refresh_roster(),
+            Page::OwnerInbox => self.refresh_owner_inbox(),
             Page::Chat => self.refresh_chat_page(),
             Page::Messages => {
                 if let Some(shown) = self.shown_chat() {
@@ -907,6 +892,7 @@ impl App {
             self.refresh_request_log();
         }
         self.roster_tick(ticks, visible, page);
+        self.refresh_owner_inbox();
         if visible && ticks % 6 == 0 {
             self.refresh_settings_delivery(page);
         }

@@ -161,7 +161,7 @@ struct WorkspaceShell<Content: View>: View {
             .buttonStyle(CloudControlStyle(flat: true, height: 28, horizontalPadding: 0))
             .zoomPadding(.leading, 58).zoomPadding(.trailing, 12)
             .zoomFrame(width: showsSidebar ? WorkspaceNavigation.width - 18 : 230)
-            if model.page == .home || model.page.isMachine {
+            if model.page == .home || model.page.isMachine || model.page == .ownerInbox {
                 Text(model.page.title).zoomFont(size: 14, weight: .medium).lineLimit(1)
                 Spacer(minLength: 0)
             } else if model.page == .chat {
