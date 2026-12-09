@@ -171,7 +171,10 @@ pub(super) fn hook(
         .process(pid)
         .filter(|p| p.uid == uid)
         .ok_or("native_peer_unavailable")?;
-    let runtime = proof::runtime(&table, hook.parent, uid).ok_or("native_peer_unavailable")?;
+    // Windows launches managed hooks through PowerShell; the public proof
+    // verifies that shell and resolves the runtime which started it.
+    let launcher = proof::hook_launcher(&table, &hook).ok_or("native_peer_unavailable")?;
+    let runtime = proof::runtime(&table, launcher, uid).ok_or("native_peer_unavailable")?;
     let peer = held(installer, runtime, sid)?;
     if table.process(pid) != Some(hook) {
         return Err("native_peer_changed");

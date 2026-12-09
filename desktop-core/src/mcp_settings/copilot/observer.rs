@@ -113,17 +113,29 @@ impl Backup {
         Ok(())
     }
 }
-fn quote(path: &Path) -> String {
+fn shell_quote(path: &Path) -> String {
     format!("'{}'", path.to_string_lossy().replace('\'', "'\"'\"'"))
 }
+fn powershell_quote(path: &Path) -> String {
+    let mut quoted = String::from("'");
+    for c in path.to_string_lossy().chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
+}
 fn value(helper: &Path, development: bool) -> Value {
-    let command = format!(
-        "exec {} copilot-mcp-observe{}",
-        quote(helper),
-        if development { " --dev" } else { "" }
-    );
+    let suffix = if development { " --dev" } else { "" };
+    let hook = if cfg!(windows) {
+        json!({"type":"command","powershell":format!("& {} copilot-mcp-observe{suffix}", powershell_quote(helper)),"timeoutSec":5})
+    } else {
+        json!({"type":"command","command":format!("exec {} copilot-mcp-observe{suffix}", shell_quote(helper)),"timeoutSec":5})
+    };
     json!({"version":1,"agentRelayManagedBy":"agent-relay-desktop","hooks":{
-        "preMcpToolCall":[{"type":"command","command":command,"timeoutSec":5}]}})
+        "preMcpToolCall":[hook]}})
 }
 fn valid_path(path: &Path) -> bool {
     path.is_absolute()
@@ -169,12 +181,30 @@ fn hook_helper(document: &Value, development: bool) -> Option<PathBuf> {
     } else {
         " copilot-mcp-observe"
     };
-    let encoded = document["hooks"]["preMcpToolCall"][0]["command"]
-        .as_str()?
-        .strip_prefix("exec ")?
-        .strip_suffix(suffix)?;
+    let entry = &document["hooks"]["preMcpToolCall"][0];
+    let encoded = if cfg!(windows) {
+        entry["powershell"].as_str()?.strip_prefix("& ")?
+    } else {
+        entry["command"].as_str()?.strip_prefix("exec ")?
+    }
+    .strip_suffix(suffix)?;
     let inner = encoded.strip_prefix('\'')?.strip_suffix('\'')?;
-    Some(PathBuf::from(inner.replace("'\"'\"'", "'")))
+    let decoded = if cfg!(windows) {
+        let mut decoded = String::new();
+        let mut chars = inner.chars().peekable();
+        while let Some(c) = chars.next() {
+            if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{201b}') {
+                if chars.next_if_eq(&c).is_none() {
+                    return None;
+                }
+            }
+            decoded.push(c);
+        }
+        decoded
+    } else {
+        inner.replace("'\"'\"'", "'")
+    };
+    Some(PathBuf::from(decoded))
 }
 fn read(path: &Path) -> Result<Bytes, String> {
     providers::safe_parent(path)?;
