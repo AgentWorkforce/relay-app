@@ -151,8 +151,6 @@ final class RelayModel {
     @ObservationIgnored private var sheetEndpoint: String?
     @ObservationIgnored private var transcriptEndpoint: String?
     @ObservationIgnored private var chatEndpoint: String?
-    /// Home's conversation with Skip (`SkipDirect.endpoint`) while Home shows.
-    @ObservationIgnored private var homeEndpoint: String?
     @ObservationIgnored private var inboxRequest = 0
     private(set) var chatUnread: [String: Int] = [:]
     /// Reads the open composer's recipient and conversation: once To
@@ -184,15 +182,9 @@ final class RelayModel {
     /// Reads the conversation shown when Agent Relay comes to the front.
     @ObservationIgnored private var activation: NSObjectProtocol?
 
-    /// Who is signed in, as `messagingOwner` names them; nil reads the app's
-    /// account.
-    @ObservationIgnored private let owner: (@MainActor () -> MessagingOwner?)?
-
-    init(client: CoreClient, isApplicationActive: @escaping @MainActor () -> Bool = { NSApp?.isActive == true },
-         owner: (@MainActor () -> MessagingOwner?)? = nil) {
+    init(client: CoreClient, isApplicationActive: @escaping @MainActor () -> Bool = { NSApp?.isActive == true }) {
         self.client = client
         self.isApplicationActive = isApplicationActive
-        self.owner = owner
         activation = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -439,9 +431,6 @@ final class RelayModel {
         pendingMessages = [:]
         readBackoff = nil
         roster = []
-        // A conversation still shown (Home's with Skip stays) is the next
-        // person's now: read it at once rather than at the next poll.
-        syncComposer(reopen: true)
         Task { await refresh(.roster) }
     }
 
@@ -812,29 +801,8 @@ final class RelayModel {
         }
     }
 
-    /// The account the core must read, mark and send as for Home's
-    /// conversation with Skip (`expect`): a call made just before an account
-    /// switch is then refused with `conflict` rather than done as the next
-    /// account. nil until the site, the person's Cloud id and the workspace
-    /// are known.
-    var messagingOwner: MessagingOwner? {
-        if let owner { return owner() }
-        guard let account = model?.account, let site = account.siteUrl, let person = account.person?.id,
-              let workspace = account.workspaceId else { return nil }
-        return MessagingOwner(siteUrl: site, userId: person, workspaceId: workspace)
-    }
-
-    /// Home's conversation is read and marked read only as its owner; one
-    /// without a known owner is not read at all.
-    private func expectation(for endpoint: String) -> (pinned: Bool, owner: MessagingOwner?) {
-        guard endpoint == homeEndpoint else { return (false, nil) }
-        return (true, messagingOwner)
-    }
-
     private func readConversation(_ endpoint: String) async -> ReadOutcome {
         guard !endpoint.isEmpty, !Task.isCancelled else { return .dropped }
-        let expect = expectation(for: endpoint)
-        if expect.pinned, expect.owner == nil { return .dropped }
         if conversation?.endpoint != endpoint { conversation = nil }
         // The newest read wins: an older one finishing later is dropped.
         conversationReads += 1
@@ -843,7 +811,7 @@ final class RelayModel {
         isLoadingConversation = true
         defer { if read == conversationReads { isLoadingConversation = false } }
         do {
-            let history = try await client.messagesHistory(HistoryParams(endpoint: endpoint, expect: expect.owner))
+            let history = try await client.messagesHistory(HistoryParams(endpoint: endpoint))
             guard read == conversationReads, current == account, !Task.isCancelled else { return .dropped }
             conversation = (endpoint, history)
             conversationError = nil
@@ -868,8 +836,6 @@ final class RelayModel {
         guard let newest = history.messages.filter({ !$0.mine }).map(\.id)
             .max(by: { ($0.count, $0) < ($1.count, $1) }),
             markedRead[endpoint] != newest else { return }
-        let expect = expectation(for: endpoint)
-        if expect.pinned, expect.owner == nil { return }
         markedRead[endpoint] = newest
         let current = account
         Task { [weak self] in
@@ -879,7 +845,7 @@ final class RelayModel {
                     if self.markedRead[endpoint] == newest { self.markedRead[endpoint] = nil }
                     return
                 }
-                _ = try await self.client.messagesMarkRead(MarkReadParams(expect: expect.owner, messageId: newest))
+                _ = try await self.client.messagesMarkRead(MarkReadParams(messageId: newest))
                 if self.account == current, self.model?.page == .chat { await self.refreshChatInbox() }
             } catch {
                 // Not marked: the next read tries again.
@@ -944,7 +910,7 @@ final class RelayModel {
     }
 
     private func syncComposer(reopen: Bool = false) {
-        let endpoint = sheetEndpoint ?? chatEndpoint ?? homeEndpoint ?? transcriptEndpoint
+        let endpoint = sheetEndpoint ?? chatEndpoint ?? transcriptEndpoint
         guard endpoint != composerEndpoint || reopen else { return }
         composerEndpoint = endpoint
         conversationReads += 1
@@ -1027,13 +993,6 @@ final class RelayModel {
     /// message sheet owns reads while it covers Chat.
     func showChatConversation(_ address: String?) {
         chatEndpoint = address.map(Self.endpoint)
-        syncComposer()
-    }
-
-    /// Home follows the person's conversation with Skip while it shows:
-    /// read, kept current and marked read as the Chat page's is.
-    func showHomeConversation(_ endpoint: String?) {
-        homeEndpoint = endpoint.map(Self.endpoint)
         syncComposer()
     }
 

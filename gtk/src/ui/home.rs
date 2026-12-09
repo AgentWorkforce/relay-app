@@ -1,14 +1,12 @@
-//! Home, the window's first page: the person's conversation with Skip,
-//! their direct messages with it on Agent Relay (`skip_panel.rs`), and the
-//! current work under it, Skip's projects, in place of a needs-you list. The Mac's
+//! Home, the window's first page: Skip's chat about everything the
+//! person's agents are doing (`skip_panel.rs`), and the current work under
+//! it, Skip's projects, in place of a needs-you list. The Mac's
 //! `HomePage.swift` is the reference, word for word.
 //!
 //! The projects are desktop-core's `chat.projects`; `chat.projects.refresh`
 //! asks Cloud to group the sessions again. Topics on Sessions
 //! (`agent_chats.rs`) lists the same projects with [`topic_row`] when the
 //! pipeline's work groups (`work_group_topics.rs`) could not be read.
-//!
-//! Your work, under the current work, is `personal_work.rs`'s.
 
 use super::app::App;
 use super::state::Page;
@@ -28,9 +26,6 @@ use std::time::Duration;
 
 /// How often Home reads the projects again while it is shown.
 const PROJECTS_EVERY: Duration = Duration::from_secs(180);
-/// How often a shown session's presence in Your work is checked again, so
-/// it lapses at its expiry without another read; the Mac's 30 seconds.
-const PRESENCE_EVERY: Duration = Duration::from_secs(30);
 /// While Cloud builds the projects, they are read this often…
 const BUILDING_EVERY: Duration = Duration::from_secs(5);
 /// …this many times at most: two minutes.
@@ -44,9 +39,6 @@ pub struct HomePage {
     current_work: gtk::Box,
     /// What the current work was last drawn from.
     drawn: RefCell<String>,
-    pub(in crate::ui) personal_work: gtk::Box,
-    /// What Your work was last drawn from.
-    pub(in crate::ui) personal_drawn: RefCell<String>,
 }
 
 impl HomePage {
@@ -59,8 +51,6 @@ impl HomePage {
         column.append(conversation);
         let current_work = vbox(10, &[]);
         column.append(&current_work);
-        let personal_work = vbox(10, &[]);
-        column.append(&personal_work);
         let root = widgets::scrolled(&column);
         root.add_css_class("home-page");
         let (weak, page) = (app.downgrade(), root.downgrade());
@@ -70,17 +60,6 @@ impl HomePage {
             };
             if app.page() == Page::Home && app.window().is_visible() {
                 app.refresh_projects(false);
-                app.refresh_personal_work();
-            }
-            glib::ControlFlow::Continue
-        });
-        let (weak, page) = (app.downgrade(), root.downgrade());
-        glib::timeout_add_local(PRESENCE_EVERY, move || {
-            let (Some(app), Some(_)) = (weak.upgrade(), page.upgrade()) else {
-                return glib::ControlFlow::Break;
-            };
-            if app.page() == Page::Home && app.window().is_visible() {
-                app.render_home();
             }
             glib::ControlFlow::Continue
         });
@@ -88,8 +67,6 @@ impl HomePage {
             root,
             current_work,
             drawn: RefCell::default(),
-            personal_work,
-            personal_drawn: RefCell::default(),
         }
     }
 }
@@ -109,13 +86,6 @@ impl App {
                 account.workspace_id.unwrap_or_default()
             )
         })
-    }
-
-    /// Reads what Home shows: Skip's projects, and Your work's work groups
-    /// when they are attested as the person's.
-    pub(in crate::ui) fn refresh_home(&self) {
-        self.refresh_projects(false);
-        self.refresh_personal_work();
     }
 
     /// Reads Skip's projects, or with `refresh` asks Cloud to group the
@@ -197,13 +167,14 @@ impl App {
         }
     }
 
-    /// New projects: Home and Topics.
+    /// New projects: Home, Topics and what Skip reads.
     fn projects_changed(&self) {
         match self.page() {
             Page::Home => self.render_home(),
             Page::Sessions => self.render_agent_chats(),
             _ => {}
         }
+        self.skip_page_changed();
     }
 
     /// This computer, then every machine with agents on the relay.
@@ -231,7 +202,6 @@ impl App {
         };
         self.render_skip_panel();
         let home = &shell.home;
-        self.render_personal_work(home);
         let (topics, projects, error, loading, open, missing) = self.with_state(|state| {
             let workspace = &state.workspace;
             (

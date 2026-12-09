@@ -27,7 +27,6 @@ impl App {
             Listing::Messages => {
                 self.refresh_chats();
                 self.refresh_chat_inbox();
-                self.read_skip_direct();
             }
             // Skip chat, projects and CLI fleet brokers are not read by this
             // window.

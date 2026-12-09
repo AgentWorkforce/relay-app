@@ -451,6 +451,7 @@ impl App {
         }
         self.render_chat();
         page.composer.input.view.grab_focus();
+        self.skip_page_changed();
     }
 
     /// Reads the sessions, the roster and the conversation shown again.

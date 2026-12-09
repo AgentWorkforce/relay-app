@@ -9,7 +9,7 @@ use agent_relay_node::relay::contract::transcript::LocalTranscriptEntry;
 
 pub const SKIP_TITLE: &str = "Skip";
 pub const SKIP_SETTING_TITLE: &str = "Skip panel (preview)";
-pub const SKIP_SETTING_DETAIL: &str = "Home shows your direct messages with Skip on Agent Relay: the same conversation as in Skip and on your other devices. What you send there goes to Skip as you. On a call with Skip (macOS), what Home shows, your current work, machines and live agents, goes to Agent Relay Cloud with each question you ask out loud.";
+pub const SKIP_SETTING_DETAIL: &str = "Skip summarizes the page you're on and answers questions about it. What the page shows, including a session's latest transcript lines and tool calls, goes to Agent Relay Cloud, even for sessions you don't upload.";
 pub const SKIP_ENVIRONMENT_ON: &str = "Turned on by AGENT_RELAY_SKIP_CHAT.";
 pub const SKIP_ENVIRONMENT_OFF: &str = "Turned off by AGENT_RELAY_SKIP_CHAT.";
 pub const SKIP_COLLAPSE: &str = "Collapse Skip";
@@ -17,9 +17,6 @@ pub const SKIP_EXPAND: &str = "Open Skip";
 pub const SKIP_FULL_WINDOW: &str = "Fill the window";
 pub const SKIP_EXIT_FULL_WINDOW: &str = "Back beside the page";
 pub const SKIP_REFRESH: &str = "Summarize this page again";
-/// The call button; GTK has no voice connection, so it shows the core's
-/// reason instead (`skip_panel.voice_state`). The Mac's `SkipVoiceCopy`.
-pub const SKIP_CALL: &str = "Call Skip";
 pub const SKIP_PLACEHOLDER: &str = "Ask Skip about this page";
 pub const SKIP_SEND: &str = "Ask";
 pub const SKIP_ON_THIS_PAGE: &str = "On this page";

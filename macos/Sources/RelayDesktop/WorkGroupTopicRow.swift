@@ -10,6 +10,7 @@ import SwiftUI
 struct WorkGroupTopicRow: View {
     let topic: WorkGroupTopic
     @Environment(AppModel.self) private var model
+    @Environment(\.uiZoom) private var zoom
     @State private var open = false
     @State private var missing: String?
 
@@ -17,7 +18,7 @@ struct WorkGroupTopicRow: View {
         // Presence lapses at its expiry without another read.
         TimelineView(.periodic(from: .now, by: 30)) { context in
             VStack(alignment: .leading, spacing: 0) {
-                Button { open.toggle() } label: { WorkGroupTopicHeader(topic: topic, now: context.date) }
+                Button { open.toggle() } label: { header(now: context.date) }
                     .buttonStyle(NavButtonStyle(kind: .sidebar))
                     .accessibilityValue(open ? "Expanded" : "Collapsed")
                 if open {
@@ -37,22 +38,7 @@ struct WorkGroupTopicRow: View {
         }
     }
 
-    private func member(_ row: WorkGroupOutlineRow, now: Date) -> some View {
-        WorkGroupSessionLabel(node: row.node, depth: row.depth, present: row.node.isPresent(at: now),
-                              note: missing == row.id ? HomeCopy.notOnThisComputer : nil)
-    }
-}
-
-/// A work group's summary, tags, pull requests, sessions, how many are
-/// active and the requests still open: Topics' row header and Home's Your
-/// work card header. `gtk/src/ui/work_group_topics.rs` (`work_group_header`)
-/// draws the same.
-struct WorkGroupTopicHeader: View {
-    let topic: WorkGroupTopic
-    let now: Date
-    @Environment(\.uiZoom) private var zoom
-
-    var body: some View {
+    private func header(now: Date) -> some View {
         VStack(alignment: .leading, spacing: zoom.scale(6)) {
             HStack(alignment: .firstTextBaseline, spacing: zoom.scale(6)) {
                 Text(topic.label).zoomFont(size: 14, weight: .semibold).lineLimit(2)
@@ -93,26 +79,15 @@ struct WorkGroupTopicHeader: View {
             .zoomPadding(.horizontal, 6).zoomPadding(.vertical, 2)
             .background(Capsule().stroke(CloudTheme.border, lineWidth: 1))
     }
-}
 
-/// One of a work group's sessions, `depth` spawns down, with a line under
-/// its name when there is one to say. `work_group_session_content` in
-/// `gtk/src/ui/work_group_topics.rs` draws the same.
-struct WorkGroupSessionLabel: View {
-    let node: WorkGroupNode
-    let depth: Int
-    let present: Bool
-    let note: String?
-    @Environment(\.uiZoom) private var zoom
-
-    var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            AgentIconView(source: node.session.source, size: 16)
+    private func member(_ row: WorkGroupOutlineRow, now: Date) -> some View {
+        let present = row.node.isPresent(at: now)
+        return HStack(alignment: .top, spacing: 8) {
+            AgentIconView(source: row.node.session.source, size: 16)
             VStack(alignment: .leading, spacing: 2) {
-                Text(node.name).zoomFont(size: 12, weight: .medium).lineLimit(1).foregroundStyle(CloudTheme.foreground)
-                if let note {
-                    Text(note).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                Text(row.node.name).zoomFont(size: 12, weight: .medium).lineLimit(1).foregroundStyle(CloudTheme.foreground)
+                if missing == row.id {
+                    Text(HomeCopy.notOnThisComputer).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
                 }
             }
             Spacer(minLength: 4)
@@ -122,7 +97,7 @@ struct WorkGroupSessionLabel: View {
             }
         }
         .zoomPadding(.vertical, 6).zoomPadding(.horizontal, 6)
-        .padding(.leading, zoom.scale(CGFloat(min(depth, 6) * 14)))
+        .padding(.leading, zoom.scale(CGFloat(min(row.depth, 6) * 14)))
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
     }

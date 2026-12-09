@@ -2,7 +2,7 @@
 //! and what Home shows. The Mac's `WorkspaceSidebar.swift`
 //! (`RelayDesktopCore`) has the same rows in the same words.
 
-use super::elsewhere_activity;
+use super::{elsewhere_activity, SkipPageSnapshot};
 use agent_relay_desktop_core::contract::chat::{Project, ProjectSession, ProjectsReport};
 use agent_relay_desktop_core::cloud_chat::SkipWorkState;
 use agent_relay_node::relay::people::{RosterAgent, RosterWhere};
@@ -22,23 +22,16 @@ pub const MACHINE_SUBTITLE: &str = "Agents on the relay";
 
 // Home's words, as the Mac's `HomeCopy`.
 pub const HOME_HEADING: &str = "Ask about your agents";
-pub const HOME_PLACEHOLDER: &str = "Message Skip, or dictate with the microphone…";
+pub const HOME_PLACEHOLDER: &str = "Ask anything, or dictate with the microphone…";
 /// Linux and Windows have no system dictation the app can start.
-pub const HOME_PLACEHOLDER_NO_DICTATION: &str = "Message Skip…";
+pub const HOME_PLACEHOLDER_NO_DICTATION: &str = "Ask anything…";
 pub const HOME_SCOPE: &str =
-    "Your direct messages with Skip on Agent Relay: the same conversation in Skip and on your other devices.";
+    "Skip answers from what Home shows: your current work, machines and live agents.";
 pub const HOME_DICTATE: &str = "Dictate";
 pub const HOME_DICTATION_UNAVAILABLE: &str = "Dictation isn't available on this computer.";
 pub const HOME_SEND: &str = "Send";
 pub const HOME_TURN_ON: &str = "Turn on Skip";
 pub const HOME_OFF: &str = "Skip is off. Turn it on to ask about your agents.";
-pub const HOME_LOADING: &str = "Reading your conversation with Skip…";
-pub const HOME_SENDING: &str = "Sending…";
-pub const HOME_AWAITING_REPLY: &str = "Sent. Skip's reply shows here.";
-pub const HOME_UNCONFIRMED: &str =
-    "Not confirmed: this may have reached Skip. Check the conversation before you send it again.";
-pub const HOME_SEND_AGAIN: &str = "Edit and send again";
-pub const HOME_DISMISS: &str = "Dismiss";
 pub const HOME_SUGGESTIONS_TITLE: &str = "Suggestions";
 pub const HOME_SUGGESTIONS: [&str; 4] = [
     "What did the agents get done today?",
@@ -483,6 +476,68 @@ pub fn topic_date(text: &str) -> Option<DateTime<Utc>> {
     DateTime::parse_from_rfc3339(text)
         .ok()
         .map(|date| date.with_timezone(&Utc))
+}
+
+fn work_state_name(state: SkipWorkState) -> &'static str {
+    match state {
+        SkipWorkState::NeedsYou => "needs_you",
+        SkipWorkState::Ready => "ready",
+        SkipWorkState::Working => "working",
+        SkipWorkState::Idle => "idle",
+        SkipWorkState::Done => "done",
+    }
+}
+
+pub const HOME_PAGE_KEY: &str = "home";
+
+/// What Home tells Skip it is showing: the projects, then this computer's
+/// sessions and the agents elsewhere, so a question about either has
+/// something to read. The basis leaves out the counts that move with the
+/// roster, so they alone never ask for a new summary.
+pub fn home_page(
+    topics: &[WorkTopic],
+    machines: &[WorkspaceMachine],
+    live_on_relay: usize,
+) -> SkipPageSnapshot {
+    let mut lines = vec!["Home: the person's current work across their agents.".to_string()];
+    if topics.is_empty() {
+        lines.push("No projects reported yet.".into());
+    } else {
+        lines.push(format!("Projects: {}.", topics.len()));
+        for topic in topics.iter().take(20) {
+            let mut line = format!(
+                "- {} ({}, {}",
+                topic.name,
+                work_state_name(topic.state),
+                topic.chats_text()
+            );
+            if topic.needs_you > 0 {
+                line.push_str(&format!(", {} need you", topic.needs_you));
+            }
+            line.push_str(&format!("): {}", topic.summary));
+            if let Some(next) = &topic.next {
+                line.push_str(&format!(" Next: {next}"));
+            }
+            lines.push(line);
+        }
+    }
+    let basis = lines.join("\n");
+    lines.push("Machines:".into());
+    for machine in machines {
+        let what = if machine.kind == MachineKind::ThisComputer {
+            "sessions on this computer"
+        } else {
+            "agents on the relay"
+        };
+        lines.push(format!("- {}: {} {what}", machine.name, machine.count));
+    }
+    lines.push(format!("Live agents on the relay: {live_on_relay}."));
+    SkipPageSnapshot {
+        key: HOME_PAGE_KEY.into(),
+        title: SIDEBAR_HOME.into(),
+        text: lines.join("\n"),
+        basis,
+    }
 }
 
 #[cfg(test)]

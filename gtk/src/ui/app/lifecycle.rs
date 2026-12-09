@@ -5,7 +5,6 @@ impl App {
     pub(super) fn prepare_window(&self) {
         self.prepare_zoom();
         self.read_chats_when_active();
-        self.read_skip_when_active();
     }
 
     /// Stops following the core. The core keeps agents connected after

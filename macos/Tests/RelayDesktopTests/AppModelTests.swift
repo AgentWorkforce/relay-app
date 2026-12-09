@@ -2980,69 +2980,6 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.selectedLocalSession?.sessionID, "a")
     }
 
-    /// Home's Your work (T630). Nothing attests the work groups as the
-    /// person's, so it says so; attested, every session is listed and only
-    /// the one on this computer opens; another person drops it at once.
-    func testYourWorkWaitsForAttestedScopeAndOpensOnlyThisComputersSessions() async throws {
-        let workspace = try XCTUnwrap(FakeCore.signedIn["workspace_id"] as? String)
-        func member(_ source: String, _ id: String) -> [String: Any] {
-            ["session": ["source": source, "sessionId": id], "displayName": "\(source) \(id)", "presence": NSNull()]
-        }
-        let group: [String: Any] = [
-            "id": "explicit.export", "kind": "explicit", "summary": "Review the export changes", "state": "open",
-            "memberCount": 2, "members": [member("codex", "a"), member("claude", "elsewhere")],
-            "edges": [], "pullRequests": [], "decisions": [],
-        ]
-        core.on("work_groups.read") { _ in
-            ["outcome": "ok", "reason": NSNull(), "pages": [[
-                "contract": "session-intel-work-groups/1", "workspace": workspace, "snapshotId": "s1",
-                "asOf": "2000-01-01T00:01:00Z", "nextCursor": NSNull(), "groups": [group],
-            ]]]
-        }
-        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
-        let model = model()
-        await model.bootstrapIfNeeded()
-        defer { model.shutdown() }
-        model.windowVisibilityChanged(true)
-        let ready = await eventually {
-            model.workspaceID == workspace && model.localSessionRows.contains { $0.sessionID == "a" }
-        }
-        XCTAssertTrue(ready)
-
-        XCTAssertNil(model.workGroupsScope, "The core attests no person scope")
-        await model.refreshPersonalWork()
-        XCTAssertEqual(core.callCount("work_groups.read"), 0, "Nothing is read for Your work without an attestation")
-        XCTAssertEqual(model.personalWork, .unavailableScope)
-
-        model.workGroupsScope = .person
-        await model.refreshPersonalWork()
-        XCTAssertEqual(core.callCount("work_groups.read"), 1)
-        guard case let .ok(topics) = model.personalWork else { return XCTFail("\(model.personalWork)") }
-        XCTAssertEqual(topics.map(\.id), ["explicit.export"])
-        XCTAssertEqual(topics[0].sessions.map(\.id), ["codex/a", "claude/elsewhere"])
-        // Home shows no Sessions list, so its projection is never fed:
-        // Your work reads the session rows themselves.
-        XCTAssertTrue(model.sessionResults.sourceRows.isEmpty)
-        let row = try XCTUnwrap(model.localSessionRows.first { $0.sessionID == "a" }).id
-        XCTAssertEqual(topics[0].sessions.map(\.chat), [.local(row: row), .none(.ownerNotAttested)])
-        XCTAssertTrue(model.openPersonalWorkSession(row: row))
-        XCTAssertEqual(model.page, .sessions)
-        XCTAssertEqual(model.selectedLocalSession?.id, row)
-        XCTAssertFalse(model.openPersonalWorkSession(row: "codex:gone"))
-
-        // A failed read says the work can't be read; the next answer shows it again.
-        core.on("work_groups.read") { _ in throw FakeCore.Failure(kind: "cloud_failed", message: "Unreachable.") }
-        await model.refreshPersonalWork()
-        XCTAssertEqual(model.personalWork, .unavailableRead)
-
-        var another = FakeCore.signedIn
-        another["person"] = ["id": "other-person", "email": "other@example.com"]
-        core.setStatus(FakeCore.snapshot(revision: 3, account: another))
-        let switched = await eventually { model.accountID == "other-person" }
-        XCTAssertTrue(switched)
-        XCTAssertEqual(model.personalWork, .reading, "Another person never sees the last one's work")
-    }
-
     private func model(service: FakeService = FakeService(status: .enabled), version: String? = "1.0.0", unregisterSettle: UInt64 = 0,
                        startupTimeout: UInt64 = 20_000_000_000,
                        coreVersionRecheckDelay: UInt64 = 30_000_000_000) -> AppModel {

@@ -23,10 +23,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub mod answers;
 #[cfg(test)]
 mod tests;
-pub mod voice;
 
 /// Turns the panel on (`1`, `true`) or off (`0`, `false`) whatever the
 /// setting says.
@@ -52,10 +50,6 @@ pub const SUMMARY_REQUEST: &str = "Summarize what's on this page in a few short 
 
 /// Added to each question so the reply keeps offering next steps.
 pub const QUESTION_SUFFIX: &str = "(Answer about this page. If it helps, end with ACTIONS: and SUGGESTIONS: lines as before.)";
-
-/// Added instead to a question spoken on a call: the answer is said aloud,
-/// so it is asked for in a sentence or two rather than as a panel answer.
-pub const SPOKEN_SUFFIX: &str = "(I asked this out loud on a call, and your answer will be spoken. Answer about this page in one or two short sentences, as you would say them: no lists, no Markdown, no links, no SUGGESTIONS: line. If I asked you to open something, you may still end with an ACTIONS: line.)";
 
 /// What Skip is told it can do in the app. The core takes only these
 /// (`action_of`); the app runs them.
@@ -182,19 +176,10 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
         expected = "user";
     }
     for turn in earlier {
-        // The conversation alternates. A later question with no answer
-        // before it gets a placeholder answer so it is kept; any other turn
-        // out of step, or with a role Skip does not take, is left out rather
-        // than sent as the person's.
+        // The conversation alternates; a turn out of step (or with a role
+        // Skip does not take) is left out rather than sent as the person's.
         let role = turn.role.as_str();
-        if turn.content.trim().is_empty() {
-            continue;
-        }
-        if role == "user" && expected == "assistant" {
-            turns.push(("assistant".into(), "(No answer.)".into()));
-            expected = "user";
-        }
-        if role != expected {
+        if role != expected || turn.content.trim().is_empty() {
             continue;
         }
         turns.push((role.to_string(), turn.content.clone()));
@@ -205,8 +190,7 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
         // own, unanswered: Skip needs an answer before the new question.
         turns.push(("assistant".into(), "(No answer.)".into()));
     }
-    let suffix = if params.spoken { SPOKEN_SUFFIX } else { QUESTION_SUFFIX };
-    turns.push(("user".into(), format!("{question}\n\n{suffix}")));
+    turns.push(("user".into(), format!("{question}\n\n{QUESTION_SUFFIX}")));
     Ok(turns)
 }
 
@@ -367,42 +351,6 @@ pub(crate) async fn call(
                 let turns = panel.turns_for(&p)?;
                 let reply = crate::cloud_chat::ask_once(core, turns).await?;
                 Ok(answer_of(&reply.message))
-            })
-            .await
-        }
-        method::SkipPanelAskStream::NAME => {
-            answer::<method::SkipPanelAskStream, _>(raw, |p: SkipAskParams| async move {
-                panel.ask_stream(core, &p)
-            })
-            .await
-        }
-        method::SkipPanelAskRead::NAME => {
-            answer::<method::SkipPanelAskRead, _>(raw, |p: SkipAskReadParams| async move {
-                answers::read(&p).await
-            })
-            .await
-        }
-        method::SkipPanelAskCancel::NAME => {
-            answer::<method::SkipPanelAskCancel, _>(raw, |p: SkipAskCancelParams| async move {
-                Ok(answers::cancel(&p))
-            })
-            .await
-        }
-        method::SkipPanelVoiceState::NAME => {
-            answer::<method::SkipPanelVoiceState, _>(raw, |_: NoParams| async {
-                Ok(panel.voice_state_now(core).await)
-            })
-            .await
-        }
-        method::SkipPanelVoiceStart::NAME => {
-            answer::<method::SkipPanelVoiceStart, _>(raw, |p: SkipVoiceStartParams| async move {
-                panel.voice_start(core, &p).await
-            })
-            .await
-        }
-        method::SkipPanelVoiceUsage::NAME => {
-            answer::<method::SkipPanelVoiceUsage, _>(raw, |p: SkipVoiceUsageParams| async move {
-                panel.voice_usage(core, &p).await
             })
             .await
         }
