@@ -432,7 +432,7 @@ final class SkipPanelModelTests: XCTestCase {
         XCTAssertEqual(model.thread?.turns.map(\.content), ["Why is fix-ci stuck?", "It's waiting on CI."])
         XCTAssertEqual(core.lastParams("skip_panel.ask")?["spoken"] as? Bool, true)
         XCTAssertEqual(model.draft, "A message to Skip", "the message draft is untouched")
-        XCTAssertEqual(model.direct.outgoing, [], "nothing became a direct message")
+        XCTAssertEqual(core.callCount("skip_panel.ask"), 1, "one spoken question uses the local assistant")
         XCTAssertEqual(core.callCount("messages.send"), 0)
     }
 }
