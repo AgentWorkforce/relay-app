@@ -2,7 +2,7 @@
 """Temporary display setup for ephemeral Windows GUI CI; never product code.
 
 USER32 contracts: learn.microsoft.com/windows/win32/api/{wingdi/ns-wingdi-devmodew,
-winuser/nf-winuser-enumdisplaysettingsw,winuser/nf-winuser-changedisplaysettingsexw}.
+winuser/nf-winuser-enumdisplaysettingsexw,winuser/nf-winuser-changedisplaysettingsexw}.
 No registry flags, mode injection, driver install or external dependencies.
 """
 import argparse
@@ -12,6 +12,7 @@ from dataclasses import asdict, dataclass
 import json
 import math
 import os
+import re
 from pathlib import Path
 import sys
 
@@ -57,7 +58,7 @@ def decode_mode(raw):
         raise ValueError("Invalid saved DEVMODEW length")
     mode = DevMode.from_buffer_copy(raw)
     if mode.size != 220 or mode.driver_extra != 0:
-        raise ValueError("Unsupported DEVMODEW size/private driver data")
+        raise ValueError(f"Unsupported DEVMODEW header: size={mode.size}, driver_extra={mode.driver_extra}, buffer={len(raw)}")
     return mode
 
 
@@ -104,7 +105,7 @@ class WindowsDisplay:
         self.api = ct.WinDLL("user32", use_last_error=True)
         signatures = {
             "EnumDisplayDevicesW": ([ct.c_wchar_p, U32, ct.POINTER(DisplayDevice), U32], I32),
-            "EnumDisplaySettingsW": ([ct.c_wchar_p, U32, ct.POINTER(DevMode)], I32),
+            "EnumDisplaySettingsExW": ([ct.c_wchar_p, U32, ct.POINTER(DevMode), U32], I32),
             "ChangeDisplaySettingsExW": ([ct.c_wchar_p, ct.POINTER(DevMode), ct.c_void_p, U32, ct.c_void_p], I32),
             "SetThreadDpiAwarenessContext": ([ct.c_void_p], ct.c_void_p),
             "CreateWindowExW": ([U32, ct.c_wchar_p, ct.c_wchar_p, U32, I32, I32, I32, I32,
@@ -129,7 +130,10 @@ class WindowsDisplay:
 
     def read(self, device, index=0xFFFFFFFF):
         mode = DevMode(size=ct.sizeof(DevMode))
-        if not self.api.EnumDisplaySettingsW(device, index, ct.byref(mode)):
+        # The legacy EnumDisplaySettingsW wrapper can return its older
+        # public structure size. Ex preserves the full caller-sized ABI.
+        # Flags zero: only monitor-compatible, current-orientation modes.
+        if not self.api.EnumDisplaySettingsExW(device, index, ct.byref(mode), 0):
             return None
         decode_mode(bytes(mode))
         return bytes(mode)
@@ -191,9 +195,19 @@ class WindowsDisplay:
 def check_context(environment, platform, preparing):
     if platform != "win32" or environment.get("GITHUB_ACTIONS") != "true" or environment.get("RUNNER_OS") != "Windows":
         raise RuntimeError("Display helper is restricted to Windows Actions CI")
+    # Blacksmith's check-run id belongs to its setup hook's environment,
+    # not later steps. Its per-job Windows runner name, boot measurements
+    # and matching repository binding persist in the job itself. Restrict
+    # the fallback to that exact provider family, never arbitrary self-hosted.
+    blacksmith = bool(re.fullmatch(r"blacksmith-(?:2|4|8|16|32)vcpu-windows-2025-[a-z0-9]+",
+                                  environment.get("RUNNER_NAME", "")))
+    boot = all(environment.get(key, "").isdigit() for key in (
+        "BLACKSMITH_RUNNER_MESSAGE_WAIT_MS", "BLACKSMITH_RUNNER_ACQUIRE_JOB_MS"))
+    repository = environment.get("GITHUB_REPOSITORY", "")
+    bound = bool(repository and environment.get("GITHUB_REPO_NAME") == repository)
     ephemeral = (environment.get("RUNNER_ENVIRONMENT") == "github-hosted" or
-                 (environment.get("RUNNER_NAME", "").startswith("blacksmith-")
-                  and environment.get("BLACKSMITH_CHECK_RUN_ID", "").isdigit()))
+                 (blacksmith and (environment.get("BLACKSMITH_CHECK_RUN_ID", "").isdigit()
+                                  or (boot and bound))))
     if preparing and not ephemeral:
         raise RuntimeError("Refusing display changes on an unrecognized/non-ephemeral runner")
 
