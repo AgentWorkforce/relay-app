@@ -22,8 +22,11 @@ struct GlobalSessionSharingSettings: View {
 
     /// The disclosure's upload policy: the one in effect, the organization's
     /// when it sets one, else the person's.
-    static func disclosurePolicy(enforced: SharingMode?, chosen: SharingMode) -> String {
-        SharingDisclosureCopy.settingsPolicy(enforced ?? chosen, managed: enforced != nil)
+    static func disclosurePolicy(enforced: SharingMode?, chosen: SharingMode, independent: Bool) -> String {
+        let policy = SharingDisclosureCopy.policyLine(enforced ?? chosen, managed: enforced != nil)
+        let relay = independent ? SharingDisclosureCopy.relayNotUploaded
+            : "On this background service, connecting a session to Relay can also upload its history."
+        return "\(policy) \(relay)"
     }
 
     @Environment(AppModel.self) private var model
@@ -94,12 +97,14 @@ struct GlobalSessionSharingSettings: View {
         if model.phase == .attached {
             SettingsSection(
                 title: "Upload policy",
-                description: "Applies to all providers. Shared sessions are visible to your workspace. Putting a session on the relay doesn't upload it."
+                description: model.status?.autoConnect == nil
+                    ? "Applies to all providers. Shared sessions are visible to your workspace. On this background service, connecting a session to Relay can also upload its history."
+                    : "Applies to all providers. Shared sessions are visible to your workspace. Putting a session on the relay doesn't upload it."
             ) {
                 VStack(spacing: 0) {
                     // Said before the rows that make the choice.
                     SharingDisclosureView(policy: Self.disclosurePolicy(
-                        enforced: model.enforcedSharingMode, chosen: model.sharingMode))
+                        enforced: model.enforcedSharingMode, chosen: model.sharingMode, independent: model.status?.autoConnect != nil))
                         .zoomPadding(16)
                     SettingsDivider(leadingInset: 0)
                     switch presentation {

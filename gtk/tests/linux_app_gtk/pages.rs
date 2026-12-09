@@ -3828,7 +3828,8 @@ fn an_upload_policy_the_organization_sets_replaces_the_rows(runtime: &tokio::run
     assert!(
         labels.contains(&agent_relay_app::models::settings_disclosure_policy(
             Some(SharingMode::All),
-            SharingMode::All
+            SharingMode::All,
+            false
         ))
     );
     // The other modes are not offered: the rows are removed, not locked.
@@ -3882,7 +3883,7 @@ fn uploads_waiting_for_the_organization_policy_lock_the_rows(runtime: &tokio::ru
         .expect("the first upload policy row");
     assert!(disclosure < first_row, "the disclosure follows the rows");
     for (title, detail) in agent_relay_app::models::sharing_disclosure_copy::points(
-        &agent_relay_app::models::settings_disclosure_policy(None, SharingMode::Selected),
+        &agent_relay_app::models::settings_disclosure_policy(None, SharingMode::Selected, false),
     ) {
         assert!(labels.contains(&title.to_string()), "{title} is missing");
         assert!(labels.contains(&detail), "{title}'s detail is missing");

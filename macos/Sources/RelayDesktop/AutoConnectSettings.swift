@@ -4,7 +4,7 @@ import SwiftUI
 /// Messaging enrollment and transcript upload are separate owner choices.
 struct AutoConnectSettings: View {
     @Environment(AppModel.self) private var model
-    var followsUploadPolicy: Bool? = nil
+    private var followsUploadPolicy: Bool? { model.status?.autoConnect?.followsUploadPolicy }
 
     var body: some View {
         SettingsSection(title: "Relay messaging") {

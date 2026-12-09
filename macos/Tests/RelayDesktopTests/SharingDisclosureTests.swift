@@ -29,14 +29,19 @@ final class SharingDisclosureTests: XCTestCase {
     /// one, else the person's choice.
     func testSettingsNamesTheEffectivePolicy() {
         XCTAssertEqual(
-            GlobalSessionSharingSettings.disclosurePolicy(enforced: nil, chosen: .new),
+            GlobalSessionSharingSettings.disclosurePolicy(enforced: nil, chosen: .new, independent: true),
             "Your upload policy is “Automatically upload new sessions”. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         )
         XCTAssertEqual(
-            GlobalSessionSharingSettings.disclosurePolicy(enforced: .selected, chosen: .all),
+            GlobalSessionSharingSettings.disclosurePolicy(enforced: .selected, chosen: .all, independent: true),
             "Your upload policy is “Only sessions I choose”. Managed by your organization. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         )
         XCTAssertEqual(SharingDisclosureCopy.managed, OrganizationPolicy.managed)
+    }
+
+    func testOlderCoreKeepsTheCoupledUploadWarning() {
+        XCTAssertEqual(GlobalSessionSharingSettings.disclosurePolicy(enforced: nil, chosen: .selected, independent: false),
+                       "Your upload policy is “Only sessions I choose”. On this background service, connecting a session to Relay can also upload its history.")
     }
 
     /// The disclosure's Unhide and Delete from Cloud are the actions it
