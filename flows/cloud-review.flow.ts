@@ -1,7 +1,7 @@
-// cloud-review: one review round as an Agent Relay Cloud flow run. agent/review.sh
+// cloud-review: optional review backend as an Agent Relay Cloud flow run. agent/review.sh
 // sizes the round on the host (plan-review.flow.ts: Jev, the floors, the
 // author's depth), writes the change under cloud-review/input/, and submits
-// this flow with `flows run --cloud --sync-code`; reviews never run on the host.
+// this flow with `flows run --cloud --sync-code`; this backend never reviews on the host.
 // It runs the planned review flows (adversarial-review, context-review) with
 // their lenses, briefs, preambles and verifier copied from lib/review.ts,
 // adversarial-review.flow.ts and context-review.flow.ts, so a Cloud round

@@ -165,7 +165,8 @@ for flows/cloud-release.flow.ts. The switch defaults to legacy until then.
 Cloud owns the request's readiness, gate reuse, retry and candidate state; do
 not run a competing host waiter for it or fall back locally on a refusal.
 Prepare prints a Cloud run ID. Publish needs --readiness pointing at the clean
-round's cloud/release-readiness.json for the exact source tree; after fixes or
+round's cloud/release-readiness.json for the exact source tree (the historical
+path is shared by packet and Cloud review; inspect its backend/provenance); after fixes or
 a rebase, reconcile findings and local CI before issuing a new lead receipt.
 Stable parks for the owner's direct Cloud answer; a relay quote never answers it.
 Delegated stable is legacy-orchestrator only.

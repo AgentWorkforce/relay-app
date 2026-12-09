@@ -26,8 +26,15 @@ reviews of the same change are not the process.
    - It runs one review round at the size the change needs, together with
      local CI, and sends back the findings. It picks the size; you may ask
      for one.
-   - Reviews run as Agent Relay Cloud flow runs, and the Cloud run ID and
-     report are kept with the round. Claude is the persistent lead and
+   - `agent/review.sh` supports two review backends, selected **before** a
+     round: `--backend packet` (the default) or `--backend cloud`. Daytona
+     and Agent Relay Cloud are optional infrastructure, not landing gates.
+     The selected backend must finish a genuine independent review; a
+     backend refusal is never a clean report or permission to skip review.
+     No backend is silently retried or substituted after admission.
+     The round keeps the backend, controller commit, reviewed base/head,
+     packet digest or Cloud run ID, reviewer identities and reports.
+     Claude is the persistent lead and
      orchestrates by default. Review workers are chosen per task or lens
      from Codex, Grok (headless included) and Claude Sonnet or Opus; the
      lead does not force every worker lens onto Claude. `--lead codex|claude`
@@ -35,8 +42,42 @@ reviews of the same change are not the process.
      `--lead codex` runs them on Codex workers instead; `--lenses` adds
      others. Fable is kept for the persistent lead and is never a worker
      lens. A worker selected explicitly must run, or the round reports that
-     provider as unavailable. If Cloud refuses a run, that is reported as a
-     failed round. It is never run locally as a fallback.
+     provider as unavailable. An unavailable required lens makes packet
+     review incomplete; it does not silently shrink the fleet.
+   - Packet review uses trusted `origin/main` controller/validators even
+     when `--trust-ref-flows` is given. Reviewed ref code is immutable git
+     data sent on stdin, never loaded as executable review tooling. Workers
+     have no tools, MCP, plugins, hooks, branch configuration or host file
+     access through reviewer tools. They use fresh empty working/home
+     directories, no persisted session, allowlisted environments and
+     stdout-only findings. The existing `readonly` preset is advisory and
+     is **not** the isolation boundary.
+   - The packet adapter requires Claude Code 2.1.286 or newer
+     in major version 2, in bare/restricted mode, with all tools removed
+     **before startup**. It requires a separately provisioned, authorized
+     `ANTHROPIC_API_KEY` in the review host's secrets file. An inherited
+     lead-session key is not used. The runner does not provision keys,
+     copy OAuth credentials, invoke helpers or repair logins. Missing auth
+     refuses; this source option alone does not unblock a host without that
+     authorized credential. Codex/Grok selections require the Cloud backend
+     until a comparably tool-free adapter is qualified. CLI flag parsing,
+     model/session identity, empty tool/MCP/plugin metadata and any tool/hook
+     events are checked; provider failure is distinct from no findings.
+   - Packet review can satisfy small, standard and deep source-review
+     rounds with the same required lenses and independent verifier per
+     flow. It supplies full before/after changed text blobs and explicit
+     additional tracked paths via repeated `--context path` (512 KiB per
+     blob, 2 MiB for the complete packet; no truncation). Missing
+     required context, binary/symlink/oversized input, malformed findings,
+     omitted verifier dispositions, source/packet mutation or incomplete
+     output refuses the round. Its proof is source inspection, **not**
+     reviewer-executed tests. Local CI and the exact-head GitHub gate remain
+     separate mandatory evidence. Packet results are not applied as patches;
+     only the trusted controller writes bounded, fixed artifact paths.
+   - Explicit Cloud rounds retain their auth, sandbox, manifest, artifact
+     path/sync guards and run provenance. A refused Cloud round never starts
+     a local review automatically. Choosing a different backend is a new
+     deliberate round after the previous admission is reconciled.
    - Fix all the findings together and push once, not once per finding. A fix
      push fixes the reported findings and nothing else; anything unrelated
      goes in its own branch with its own round.
@@ -47,7 +88,7 @@ reviews of the same change are not the process.
 4. **Landing.** `layered-relay-app` squashes the change onto `main` when
    all three hold:
    - the change's one review round has reported. A refused or unfinished
-     round is not a report; a refused Cloud run is retried or escalated to
+     round is not a report; a refused backend is reconciled or escalated to
      the owner, never skipped;
    - no blocker is open, and the fix for any blocker has been re-reviewed;
    - local CI and the GitHub gate are green on the commit being landed.

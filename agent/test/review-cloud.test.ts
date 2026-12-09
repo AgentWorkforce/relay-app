@@ -203,9 +203,9 @@ const inputOf = (call: string) => JSON.parse(call.slice(call.indexOf("--input ")
 
 test("(a) no FLOWS_CLOUD_TOKEN: the whole script refuses with cloud_auth_missing, exit 3, before it clones", () => {
   const fx = fixture({ secrets: "TYPESAFE_API_KEY=ts\nFLOWS_CLOUD_TOKEN=\n" });
-  const r = spawnSync("bash", [script, "review/x", "--intent", "x"], { cwd: fx.root, env: fx.env, encoding: "utf8" });
+  const r = spawnSync("bash", [script, "review/x", "--backend", "cloud", "--intent", "x"], { cwd: fx.root, env: fx.env, encoding: "utf8" });
   assert.equal(r.status, 3, r.stderr);
-  assert.equal(r.stderr.trim(), "round refused: cloud_auth_missing (no FLOWS_CLOUD_TOKEN on this host; reviews run only as Agent Relay Cloud flow runs, never locally)");
+  assert.equal(r.stderr.trim(), "round refused: cloud_auth_missing (the selected cloud backend requires FLOWS_CLOUD_TOKEN; select --backend packet before starting a different round)");
   assert.ok(!existsSync(join(fx.root, "reviews")), "no clone was made");
   assert.deepEqual(fx.calls(), [], "no flows call");
   // --ci-only needs no token: it gets past the check (and fails later, at the clone, here).
@@ -294,7 +294,7 @@ test("(d) a completed run is synced through a scratch dir, its reports moved, an
   assert.equal(fx.read(join(fx.state, "sized-review/report.md")), [
     "# Review: standard, green",
     "",
-    "Depth: standard (Jev, confidence 0.90); the whole change is reviewed in every Cloud round",
+    "Depth: standard (Jev, confidence 0.90); the whole change is reviewed in every round",
     "Reviewers on: claude on claude-opus-5-5; extra lenses: none",
     "Change: 1 file(s), 1 line(s), 1 commit(s); merge base MB",
     "Lanes selected: agent, linux; Windows runners: no",

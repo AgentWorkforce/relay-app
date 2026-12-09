@@ -1,15 +1,21 @@
 #!/bin/bash
-# One review round for a pushed relay-app change. The reviewers run only
-# as an Agent Relay Cloud flow run (flows/cloud-review.flow.ts), never on this
-# host; local CI (flows/ci.flow.ts) runs here, beside the Cloud run.
+# One review round for a pushed relay-app change. Default: tool-free packet
+# review, with controller code from trusted origin/main. --backend cloud opts
+# into the existing isolated Cloud flow. Local CI remains a separate gate.
+# Missing auth, context, required providers or valid findings is a refusal.
+# No automatic backend fallback/retry; see docs/maintainer-workflow.md.
+# Packet requires the review host API key, NOT an inherited lead-session key.
+# Worker flags disable tools/hooks/MCP before startup; readonly alone is NOT
+# isolation. Only immutable git source data is sent; no ref controller runs.
 #
 #   review.sh <ref> [--intent "<what was asked>"] [--depth small|standard|deep] [--final] [--trust-ref-flows]
 #                   [--lead codex|claude] [--lenses claude,codex,grok]
+#                   [--backend packet|cloud] [--context tracked-path]
 #   review.sh <ref> --ci-only [--final] [--trust-ref-flows]
 #
 # <ref> is a pushed branch or sha on AgentWorkforce/relay-app, prepared in
 # its own clone (~/reviews/<slug>) with flow state in its git-ignored
-# .relayflow/. A round:
+# .relayflow/. The following describes the explicit CLOUD backend only:
 #  1. refuses at once, exit 3, when this host has no FLOWS_CLOUD_TOKEN
 #     (secrets.env): there is no local fallback;
 #  2. sizes the change here with flows/plan-review.flow.ts (Jev over
@@ -239,13 +245,15 @@ parse_args() {
   # would read as an option (`--upload-pack=...` would run a command here).
   case "$ref" in -*) echo "refusing ref $ref: a ref must not start with -" >&2; exit 2 ;; esac
   git check-ref-format --allow-onelevel "$ref" || { echo "refusing ref $ref: not a valid ref name" >&2; exit 2; }
-  intent="" depth="" final=false trust_ref_flows=false ci_only=false flows_before="" lead="" lenses=""
+  intent="" depth="" final=false trust_ref_flows=false ci_only=false flows_before="" lead="" lenses="" backend=packet contexts='[]' backend_explicit=false
   while [ $# -gt 0 ]; do
     case "$1" in
       --intent) intent=${2:?--intent needs the text of what was asked}; shift 2 ;;
       --depth) depth=${2:?--depth needs small, standard or deep}; shift 2 ;;
       --lead) lead=${2:?--lead needs codex or claude}; shift 2 ;;
       --lenses) lenses=${2:?--lenses needs a comma-separated list of claude, codex and grok}; shift 2 ;;
+      --backend) backend=${2:?--backend needs packet or cloud}; backend_explicit=true; shift 2 ;;
+      --context) contexts=$(jq -nc --argjson old "$contexts" --arg path "${2:?--context needs a tracked path}" '$old + [$path]'); shift 2 ;;
       --final) final=true; shift ;;
       --trust-ref-flows) trust_ref_flows=true; shift ;;
       --ci-only) ci_only=true; shift ;;
@@ -253,6 +261,9 @@ parse_args() {
     esac
   done
   case "$depth" in ""|small|standard|deep) ;; *) echo "bad depth $depth" >&2; exit 2 ;; esac
+  case "$backend" in packet|cloud) ;; *) echo "bad backend $backend: use packet or cloud" >&2; exit 2 ;; esac
+  [ "$ci_only" = false ] || { [ "$backend_explicit" = false ] && [ "$contexts" = '[]' ]; } || { echo "--backend and --context do not apply with --ci-only" >&2; exit 2; }
+  [ "$backend" = packet ] || [ "$contexts" = '[]' ] || { echo "--context is for the packet backend only" >&2; exit 2; }
   [ "$ci_only" = false ] || [ -z "$depth" ] || { echo "--depth does not apply with --ci-only: no reviewers run" >&2; exit 2; }
   [ "$ci_only" = false ] || [ -z "$lead$lenses" ] || { echo "--lead and --lenses do not apply with --ci-only: no reviewers run" >&2; exit 2; }
   local lens
@@ -264,12 +275,12 @@ parse_args() {
   case "$lead" in ""|claude|codex) ;; *) echo "bad lead $lead: the lead is codex or claude (--lead, or REVIEW_LEAD in secrets.env)" >&2; exit 2 ;; esac
 }
 
-# Fail closed: a review round runs only as a Cloud flow run.
+# Fail closed for explicitly selected Cloud review; packet never calls this.
 cloud_credentials() {
   cloud_token=$(secret FLOWS_CLOUD_TOKEN)
   cloud_url=$(secret FLOWS_CLOUD_URL)
   if [ -z "$cloud_token" ]; then
-    echo "round refused: cloud_auth_missing (no FLOWS_CLOUD_TOKEN on this host; reviews run only as Agent Relay Cloud flow runs, never locally)" >&2
+    echo "round refused: cloud_auth_missing (the selected cloud backend requires FLOWS_CLOUD_TOKEN; select --backend packet before starting a different round)" >&2
     exit 3
   fi
 }
@@ -560,7 +571,12 @@ build_admit() {
 # The round's report, in the shape the sized review gave it.
 cloud_report() {
   local ci_status=$1 state=$RELAYFLOW_STATE_DIR plan=$RELAYFLOW_STATE_DIR/plan/plan.json summary=$RELAYFLOW_STATE_DIR/cloud/summary.json
-  local depth flow_lines ci_line red head gate lead_line
+  local depth flow_lines ci_line red head gate lead_line reported_backend
+  reported_backend=$(jq -r '.backend // "cloud"' "$summary")
+  if [ "$reported_backend" = packet ] && ! jq -e --arg head "$(git rev-parse HEAD)" --arg tree "$(git rev-parse 'HEAD^{tree}')" '.head == $head and .tree == $tree' "$summary" > /dev/null; then
+    echo "round refused: packet_source_changed (CI changed the reviewed head/tree)" >&2
+    return 3
+  fi
   depth=$(jq -r '.depth' "$plan")
   flow_lines=$(jq -r --arg state "$state" --argjson planned "$(jq -c '.flows' "$plan")" '
     . as $s | $planned[] | . as $f | ($s.flows[$f] // {failed: "no result came back from the run"}) as $r
@@ -587,14 +603,18 @@ cloud_report() {
   {
     echo "$head"
     echo
-    jq -r '"Depth: \(.depth) (\(.origin)); the whole change is reviewed in every Cloud round"' "$plan"
+    jq -r '"Depth: \(.depth) (\(.origin)); the whole change is reviewed in every round"' "$plan"
     echo "$lead_line"
     jq -r '.change | "Change: \(.fileCount) file(s), \(.lines) line(s), \(.commitCount) commit(s); merge base \(.mergeBase[0:12])"
       + (if (.redacted // 0) > 0 then "; \(.redacted) secret-shaped line(s) redacted before sizing" else "" end)
       + (if (.redactedSubjects // 0) > 0 then "; \(.redactedSubjects) subject(s) redacted" else "" end)' "$plan"
     jq -r '"Lanes selected: \(.lanes | to_entries | map(select(.value) | .key) | join(", ") | if . == "" then "none (always-on checks only)" else . end); Windows runners: \(if .windows then "yes" else "no" end)"' "$plan"
     echo "$gate"
-    echo "Cloud run: $cloud_run_id $cloud_api_url$(if [ "${cloud_end_status:-completed}" != completed ]; then echo " (ended $cloud_end_status${cloud_end_reason:+: $cloud_end_reason}; reported from its summary)"; fi)"
+    if [ "$reported_backend" = packet ]; then
+      jq -r '"Backend: packet; round \(.runId)\nController: \(.controller)\nReviewed head: \(.head)\nReview base: \(.mergeBase)\nPacket SHA-256: \(.packetSha256)\nProof: \(.proof)"' "$summary"
+    else
+      echo "Cloud run: $cloud_run_id $cloud_api_url$(if [ "${cloud_end_status:-completed}" != completed ]; then echo " (ended $cloud_end_status${cloud_end_reason:+: $cloud_end_reason}; reported from its summary)"; fi)"
+    fi
     echo
     echo "$flow_lines"
     echo "$ci_line"
@@ -604,9 +624,9 @@ cloud_report() {
     # independently fetched by the release flow/worker; this records only
     # the reported review and local CI for the exact reviewed tree. A fix
     # that changes the tree needs the lead to reconcile the findings first.
-    jq -n --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$cloud_run_id" \
+    jq -n --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$cloud_run_id" --arg backend "$reported_backend" --argjson provenance "$(jq '{controller,head,mergeBase,packetSha256}' "$summary")" \
       '{sourceTree: $tree, reviewRunId: $run, reviewReported: true, openBlockers: 0,
-        blockerFixesReviewed: true, localCiPassed: true}' > "$state/cloud/release-readiness.json"
+        blockerFixesReviewed: true, localCiPassed: true, backend:$backend} + (if $backend == "packet" then $provenance else {} end)' > "$state/cloud/release-readiness.json"
   fi
   [ "$red" = 0 ] || return 1
   # Deferred local CI is not green: 4, never 0.
@@ -627,11 +647,15 @@ ci_only_round() {
 
 # One review round from a prepared checkout (the main body below, or the
 # tests): plan here, review in Cloud, CI here, report.
-cloud_round() {
-  local state=$RELAYFLOW_STATE_DIR plan plan_input input flows_json pdepth pmodel budget ci_input ci_status flow
+reset_round() {
+  local state=$RELAYFLOW_STATE_DIR
   cloud_run_id="" cloud_api_url="" ci_pid="" cloud_model="" cloud_end_status="" cloud_end_reason=""
-  rm -rf -- "${state:?}/plan" "${state:?}/cloud" "${state:?}/sized-review" "${state:?}/adversarial-review" "${state:?}/context-review" cloud-review
+  rm -rf -- "${state:?}/plan" "${state:?}/cloud" "${state:?}/packet" "${state:?}/sized-review" "${state:?}/adversarial-review" "${state:?}/context-review" cloud-review
   mkdir -p "$state/logs" "$state/cloud" "$state/sized-review"
+}
+
+plan_round() {
+  local state=$RELAYFLOW_STATE_DIR plan_input
   plan_input=$(jq -nc --arg intent "$intent" --arg depth "$depth" \
     '{base: "origin/main"} + (if $intent == "" then {} else {intent: $intent} end) + (if $depth == "" then {} else {depth: $depth} end)')
   (
@@ -640,7 +664,7 @@ cloud_round() {
     export TYPESAFE_API_KEY
     exec flows/node_modules/.bin/flows run --local-agent flows/plan-review.flow.ts --input "$plan_input"
   ) > "$state/logs/plan-review.log" 2>&1
-  plan=$state/plan/plan.json
+  local plan=$state/plan/plan.json
   if ! jq -e 'type == "object"' "$plan" > /dev/null 2>&1; then
     echo "no plan: see $state/logs/plan-review.log" >&2
     tail -20 "$state/logs/plan-review.log" >&2
@@ -658,6 +682,12 @@ cloud_round() {
     claude-sonnet-*|claude-opus-*) ;;
     *) echo "refusing the plan's model $pmodel: Claude reviewers run on Sonnet or Opus only" >&2; return 1 ;;
   esac
+}
+
+cloud_round() {
+  local state=$RELAYFLOW_STATE_DIR plan=$RELAYFLOW_STATE_DIR/plan/plan.json input budget ci_input ci_status flow
+  reset_round
+  plan_round || return 1
   # Extra lenses on the lead's own CLI are dropped; only claude takes a model.
   cloud_lenses=$(jq -nc --arg l "$lenses" --arg lead "$lead" '[$l | split(",")[] | select(. != "" and . != $lead)] | unique | map({(.): true}) | add // {}')
   if [ "$lead" = claude ] || jq -e '.claude' <<< "$cloud_lenses" > /dev/null; then cloud_model=$pmodel; fi
@@ -746,11 +776,56 @@ cloud_round() {
   cloud_report "$ci_status"
 }
 
+# Materialize ONLY known controller modules from trusted origin/main. Neither
+# --trust-ref-flows nor the ref's working tree can supply executable review code.
+packet_round() {
+  local state=$RELAYFLOW_STATE_DIR control controller command input key status ci_status file
+  reset_round
+  plan_round || return 1
+  controller=$(git rev-parse origin/main) || return 3
+  control=$(mktemp -d "${TMPDIR:-/tmp}/relay-review-controller.XXXXXX") || return 3
+  for file in packet-review.mjs packet-data.mjs packet-claude.mjs; do
+    if ! git show "$controller:flows/lib/$file" > "$control/$file"; then
+      rm -rf -- "$control"
+      echo "round refused: packet_controller_missing (trusted main must contain the packet backend)" >&2
+      return 3
+    fi
+  done
+  command=$(command -v claude) || command=""
+  case "$command" in /*) ;; *) rm -rf -- "$control"; echo "round refused: packet_provider_unavailable (Claude executable not found)" >&2; return 3 ;; esac
+  cloud_lenses=$(jq -nc --arg l "$lenses" --arg lead "$lead" '[$l | split(",")[] | select(. != "" and . != $lead)] | unique | map({(.): true}) | add // {}')
+  cloud_model=$pmodel
+  input=$state/packet-input.json
+  jq -n --arg depth "$pdepth" --argjson flows "$flows_json" --arg lead "$lead" --argjson lenses "$cloud_lenses" --arg model "$pmodel" --arg intent "$intent" --argjson context "$contexts" \
+    '{depth:$depth, flows:$flows, lead:$lead, lenses:$lenses, model:$model, intent:$intent, context:$context}' > "$input"
+  key=$(secret ANTHROPIC_API_KEY)
+  # Bare mode reads no OAuth/keychain. Only this provisioned review credential
+  # reaches the controller; it constructs a fresh allowlisted worker env.
+  (
+    unset TYPESAFE_API_KEY FLOWS_CLOUD_TOKEN FLOWS_CLOUD_URL
+    export ANTHROPIC_API_KEY="$key"
+    exec node "$control/packet-review.mjs" "$PWD" "$state" "$input" "$state/plan/plan.json" "$controller" "$command"
+  )
+  status=$?
+  key=""
+  rm -rf -- "$control" "$input"
+  [ "$status" = 0 ] || return 3
+  # No readiness or CI until every requested independent lens/verifier reported.
+  ci_status=75
+  if build_admit; then
+    env -u ANTHROPIC_API_KEY -u TYPESAFE_API_KEY -u FLOWS_CLOUD_TOKEN -u FLOWS_CLOUD_URL flows/node_modules/.bin/flows run --local-agent flows/ci.flow.ts --input "$(jq -nc --argjson final "$final" '{base:"origin/main", github:$final}')" > "$state/logs/ci.log" 2>&1 6<&-
+    ci_status=$?
+    exec 6>&-
+  fi
+  cloud_run_id=$(jq -r '.runId' "$state/cloud/summary.json")
+  cloud_report "$ci_status"
+}
+
 # Sourced (the tests): stop after the definitions above.
 if (return 0 2>/dev/null); then return 0; fi
 
 parse_args "$@"
-[ "$ci_only" = true ] || cloud_credentials
+[ "$ci_only" = true ] || [ "$backend" != cloud ] || cloud_credentials
 
 slug=$(printf '%s' "$ref" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-60)
 dir=$HOME/reviews/$slug
@@ -787,7 +862,11 @@ fi
 tracked=$(git ls-tree -r --name-only HEAD -- .relayflow .relayflowd flows/node_modules)
 [ -z "$tracked" ] || { echo "refusing $ref: it tracks review state or installed packages ($(echo "$tracked" | head -3 | tr '\n' ' '))" >&2; exit 2; }
 base=$(git merge-base origin/main HEAD) || { echo "cannot find the merge base of $ref and main" >&2; exit 1; }
-if ! git diff --quiet "$base" HEAD -- flows; then
+if [ "$ci_only" = false ] && [ "$backend" = packet ]; then
+  # The ref cannot select its local review controller, even with --trust-ref-flows.
+  overlay_main_flows || { echo "cannot overlay trusted main tooling" >&2; exit 3; }
+  flows_before=$(flows_fingerprint) || exit 3
+elif ! git diff --quiet "$base" HEAD -- flows; then
   if [ "$trust_ref_flows" = true ]; then
     echo "note: this change edits flows/; its flow code runs this round because --trust-ref-flows was given"
   else
@@ -827,10 +906,10 @@ if [ "$ci_only" = true ]; then
   ci_only_round || exit 4
   status=$ci_status
 else
-  # The review round: planned here, reviewed in Cloud, CI here (cloud_round).
+  # The chosen backend runs once; both retain the independent CI/report gates.
   # Its report keeps the sized review's place, .relayflow/sized-review/report.md.
   flow=sized-review
-  cloud_round 2>&1 | tee "$RELAYFLOW_STATE_DIR/logs/sized-review.log"
+  "${backend}_round" 2>&1 | tee "$RELAYFLOW_STATE_DIR/logs/sized-review.log"
   status=${PIPESTATUS[0]}
   log=$RELAYFLOW_STATE_DIR/logs/sized-review.log
 fi
