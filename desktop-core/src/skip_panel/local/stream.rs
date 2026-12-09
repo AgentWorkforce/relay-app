@@ -14,8 +14,8 @@ pub(crate) struct Reader {
     result: Option<Result<String, String>>,
     /// Codex: each agent message's text so far, in order.
     messages: Vec<(String, String)>,
-    /// Codex: the last whole agent message.
-    last: Option<String>,
+    /// Codex: at least one agent message completed.
+    completed: bool,
     /// Codex: why its turn failed, and its latest error.
     failed: Option<String>,
     error: Option<String>,
@@ -29,7 +29,7 @@ impl Reader {
             streamed: false,
             result: None,
             messages: Vec::new(),
-            last: None,
+            completed: false,
             failed: None,
             error: None,
         }
@@ -103,24 +103,31 @@ impl Reader {
                         let at = match self.messages.iter().position(|(known, _)| *known == id) {
                             Some(at) => at,
                             None => {
-                                if self.messages.iter().any(|(_, said)| !said.is_empty())
-                                    && !text.is_empty()
-                                {
-                                    progress(Progress::Text("\n\n".into()));
-                                }
                                 self.messages.push((id, String::new()));
                                 self.messages.len() - 1
                             }
                         };
-                        let said = &mut self.messages[at].1;
+                        let said = &self.messages[at].1;
+                        if said.is_empty()
+                            && !text.is_empty()
+                            && self.messages[..at]
+                                .iter()
+                                .any(|(_, earlier)| !earlier.is_empty())
+                        {
+                            progress(Progress::Text("\n\n".into()));
+                        }
                         if let Some(more) =
                             text.strip_prefix(said.as_str()).filter(|m| !m.is_empty())
                         {
                             progress(Progress::Text(more.to_string()));
-                            *said = text.to_string();
+                        }
+                        // A completed item may correct a streamed prefix. Keep
+                        // its current whole text for the authoritative reply.
+                        if !text.is_empty() {
+                            self.messages[at].1 = text.to_string();
                         }
                         if kind == "item.completed" {
-                            self.last = Some(text.to_string());
+                            self.completed = true;
                         }
                     }
                     "command_execution" if kind == "item.started" => {
@@ -170,11 +177,23 @@ impl Reader {
                 Some(Err(why)) => Err(why),
                 None => Err(stderr()),
             },
-            Provider::Codex => match (self.failed.take(), self.last.take()) {
-                (Some(why), _) => Err(why),
-                (None, Some(text)) if !text.trim().is_empty() => Ok(text),
-                _ => Err(self.error.take().unwrap_or_else(stderr)),
-            },
+            Provider::Codex => {
+                if let Some(why) = self.failed.take() {
+                    return Err(why);
+                }
+                let answer = self
+                    .messages
+                    .iter()
+                    .map(|(_, text)| text.as_str())
+                    .filter(|text| !text.trim().is_empty())
+                    .collect::<Vec<_>>()
+                    .join("\n\n");
+                if finished.success && self.completed && !answer.is_empty() {
+                    Ok(answer)
+                } else {
+                    Err(self.error.take().unwrap_or_else(stderr))
+                }
+            }
         }
     }
 }

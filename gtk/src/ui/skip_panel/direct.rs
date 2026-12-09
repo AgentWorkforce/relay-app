@@ -50,6 +50,7 @@ impl App {
                 shell.skip.entry.set_text("");
                 shell.skip.scopes.borrow_mut().clear();
                 shell.skip.captured_context.borrow_mut().clear();
+                shell.skip.captured_session_keys.borrow_mut().clear();
             }
         }
         identity
@@ -72,8 +73,12 @@ impl App {
                 {
                     return;
                 }
+                // A failed status read does not retire an independent owned answer.
+                let Ok(loaded) = result else {
+                    return;
+                };
                 let was_enabled = app.skip_enabled();
-                app.update_state(|state| state.skip.state = result.ok());
+                app.update_state(|state| state.skip.state = Some(loaded));
                 if was_enabled && !app.skip_enabled() {
                     app.cancel_local_assistant(true);
                 }
@@ -123,6 +128,14 @@ impl App {
             .scopes
             .borrow()
             .iter()
+            .filter(|scope| {
+                !shell
+                    .skip
+                    .captured_session_keys
+                    .borrow()
+                    .get(&scope.reference)
+                    .is_some_and(|keys| keys.iter().any(|key| self.session_hidden(key)))
+            })
             .map(|scope| {
                 if scope.kind == "Task" {
                     let (current, detail) = super::context::task_evidence(self, scope);

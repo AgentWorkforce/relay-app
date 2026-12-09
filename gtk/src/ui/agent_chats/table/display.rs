@@ -2,14 +2,16 @@
 use super::*;
 
 const GROUPS: [&str; 7] = [
+    "By thread",
     "No grouping",
     "Agent tool",
     "Project",
     "Status",
-    "Week",
-    "By thread",
     "Machine",
+    "Week",
 ];
+// Keep stored saved-view indices stable while matching the macOS menu order.
+const GROUP_VALUES: [u32; 7] = [5, 0, 1, 2, 3, 6, 4];
 
 pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
     let ask = gtk::Entry::new();
@@ -58,6 +60,10 @@ pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
                         chrono::Utc::now().timestamp_millis(),
                     )
                     .text,
+                );
+                shell.skip.captured_session_keys.borrow_mut().insert(
+                    scope.reference.clone(),
+                    rows.iter().map(|row| row.key()).collect(),
                 );
                 {
                     let mut scopes = shell.skip.scopes.borrow_mut();
@@ -128,16 +134,26 @@ fn display_options(app: &App, pop: &gtk::Popover) {
     title.set_hexpand(true);
     row.append(&title);
     let grouping = gtk::DropDown::from_strings(&GROUPS);
+    let current = app
+        .shell()
+        .map(|s| s.pages.sessions.grouping.get())
+        .unwrap_or(5);
     grouping.set_selected(
-        app.shell()
-            .map(|s| s.pages.sessions.grouping.get())
-            .unwrap_or(5),
+        GROUP_VALUES
+            .iter()
+            .position(|value| *value == current)
+            .unwrap_or(0) as u32,
     );
     let weak = app.downgrade();
     grouping.connect_selected_notify(move |choice| {
         if let Some(app) = weak.upgrade() {
             if let Some(shell) = app.shell() {
-                shell.pages.sessions.grouping.set(choice.selected());
+                shell.pages.sessions.grouping.set(
+                    GROUP_VALUES
+                        .get(choice.selected() as usize)
+                        .copied()
+                        .unwrap_or(5),
+                );
             }
             app.refresh_topic_sources();
             app.render_agent_chats();

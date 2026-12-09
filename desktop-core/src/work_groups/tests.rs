@@ -226,9 +226,18 @@ async fn continuation_never_crosses_contracts_or_downgrades() {
 
 #[tokio::test]
 async fn canonical_v2_continuation_passes_opaque_cursor_unchanged_on_the_same_contract() {
-    let first: Value = serde_json::from_str(include_str!("../../../shared/work-groups/v2-i-continuation-page1.json")).unwrap();
-    let second: Value = serde_json::from_str(include_str!("../../../shared/work-groups/v2-i-continuation-page2.json")).unwrap();
-    let request: Value = serde_json::from_str(include_str!("../../../shared/work-groups/v2-i-continuation-request2.json")).unwrap();
+    let first: Value = serde_json::from_str(include_str!(
+        "../../../shared/work-groups/v2-i-continuation-page1.json"
+    ))
+    .unwrap();
+    let second: Value = serde_json::from_str(include_str!(
+        "../../../shared/work-groups/v2-i-continuation-page2.json"
+    ))
+    .unwrap();
+    let request: Value = serde_json::from_str(include_str!(
+        "../../../shared/work-groups/v2-i-continuation-request2.json"
+    ))
+    .unwrap();
     let cursor = first["nextCursor"].as_str().unwrap().to_owned();
     assert_eq!(request["query"]["cursor"], cursor);
     let (answer, asked) = negotiated(vec![Ok(first.clone()), Ok(second.clone())]).await;
@@ -239,4 +248,15 @@ async fn canonical_v2_continuation_passes_opaque_cursor_unchanged_on_the_same_co
     assert_eq!(answer.pages[0]["groups"].as_array().unwrap().len(), 50);
     assert_eq!(answer.pages[1]["groups"].as_array().unwrap().len(), 2);
     assert!(answer.pages[1]["nextCursor"].is_null());
+}
+
+#[tokio::test]
+async fn beta_read_refuses_unexpected_contract_two_without_negotiating() {
+    let unexpected = serde_json::from_str(include_str!(
+        "../../../shared/work-groups/v2-a-exact-labelled.json"
+    ))
+    .unwrap();
+    let (answer, cursors) = run(vec![Ok(unexpected)]).await;
+    assert_eq!(answer.unwrap().outcome, WorkGroupsOutcome::Unavailable);
+    assert_eq!(cursors, [None]);
 }

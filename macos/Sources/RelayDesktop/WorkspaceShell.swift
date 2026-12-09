@@ -20,10 +20,29 @@ struct WorkspaceShell<Content: View>: View {
     }
     private var destination: Destination { Destination(page: model.page, session: model.selectedLocalSession) }
     private func navigate(_ index: Int) {
-        guard history.indices.contains(index) else { return }
-        historyIndex = index
-        model.page = history[index].page
-        model.selectedLocalSession = history[index].session
+        let direction = index < historyIndex ? -1 : 1
+        var index = index
+        while history.indices.contains(index) {
+            let target = history[index]
+            if target.page == .home && !model.skipPanel.isEnabled {
+                index += direction
+                continue
+            }
+            if let session = target.session {
+                guard !model.hiddenSessionIDs.contains(session.id),
+                      let current = model.localSessionRows.first(where: { $0.id == session.id }) else {
+                    index += direction
+                    continue
+                }
+                historyIndex = index
+                model.selectedLocalSession = current
+            } else {
+                historyIndex = index
+                model.selectedLocalSession = nil
+            }
+            model.page = target.page
+            return
+        }
     }
     private func remember() {
         guard history.indices.contains(historyIndex) == false || history[historyIndex] != destination else { return }

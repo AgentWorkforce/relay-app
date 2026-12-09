@@ -4,12 +4,39 @@
 
 use super::*;
 
-/// Checks reused for [`FRESH`], by the executables they checked.
-type Checked = HashMap<(Provider, Option<PathBuf>), (Instant, ProviderStatus)>;
-static CHECKED: LazyLock<Mutex<Checked>> = LazyLock::new(Default::default);
+/// Shared only by clones of this configured Local: two different homes or
+/// environments must not reuse another provider's credential check.
+#[derive(Debug, Default)]
+pub(super) struct Checks {
+    claude: Check,
+    codex: Check,
+}
 
-fn checked() -> std::sync::MutexGuard<'static, Checked> {
-    CHECKED.lock().unwrap_or_else(|p| p.into_inner())
+#[derive(Debug, Default)]
+struct Check {
+    running: tokio::sync::Mutex<()>,
+    state: Mutex<Checked>,
+}
+
+#[derive(Debug, Default)]
+struct Checked {
+    generation: u64,
+    status: Option<(Instant, Option<PathBuf>, ProviderStatus)>,
+}
+
+impl Checks {
+    fn provider(&self, provider: Provider) -> &Check {
+        match provider {
+            Provider::Claude => &self.claude,
+            Provider::Codex => &self.codex,
+        }
+    }
+}
+
+impl Check {
+    fn state(&self) -> std::sync::MutexGuard<'_, Checked> {
+        self.state.lock().unwrap_or_else(|p| p.into_inner())
+    }
 }
 
 impl Local {
@@ -24,21 +51,34 @@ impl Local {
 
     async fn status(&self, provider: Provider) -> ProviderStatus {
         let executable = self.executable(provider);
-        let key = (provider, executable.clone());
-        if let Some((at, status)) = checked().get(&key) {
-            if at.elapsed() < FRESH {
-                return status.clone();
+        let check = self.checks.provider(provider);
+        // A single caller probes this configured provider at a time. Waiters
+        // recheck freshness after the first probe, including a failed probe.
+        let _running = check.running.lock().await;
+        let generation = {
+            let checked = check.state();
+            if let Some((at, path, status)) = &checked.status {
+                if path == &executable && at.elapsed() < FRESH {
+                    return status.clone();
+                }
             }
+            checked.generation
+        };
+        let status = self.check(provider, executable.clone()).await;
+        let mut checked = check.state();
+        // An answer may invalidate a probe while it was running. Its result
+        // can finish that caller, but must not restore the forgotten cache.
+        if checked.generation == generation {
+            checked.status = Some((Instant::now(), executable, status.clone()));
         }
-        let status = self.check(provider, executable).await;
-        checked().insert(key, (Instant::now(), status.clone()));
         status
     }
 
-    /// Forgets `provider`'s check, so the next one runs it again: after a
-    /// failed answer, the sign-in may have lapsed.
+    /// Forgets this configured provider's check after a failed answer.
     pub fn forget(&self, provider: Provider) {
-        checked().retain(|(checked, _), _| *checked != provider);
+        let mut checked = self.checks.provider(provider).state();
+        checked.generation = checked.generation.wrapping_add(1);
+        checked.status = None;
     }
 
     async fn check(&self, provider: Provider, executable: Option<PathBuf>) -> ProviderStatus {
@@ -99,15 +139,54 @@ impl Local {
         let missing: Vec<String> = provider
             .ask_args(Path::new("."))
             .into_iter()
-            .filter(|arg| arg.starts_with("--") && !lists(&help, arg))
+            .filter(|arg| (arg.starts_with("--") || arg == "-c") && !lists(&help, arg))
             .collect();
         if missing.is_empty() {
+            if provider == Provider::Codex {
+                self.codex_features(path).await?;
+            }
             return Ok(());
         }
         Err(format!(
             "{name} on this computer is too old for Skip (it has no {}): update it.",
             missing.join(", ")
         ))
+    }
+
+    /// `-c` accepts unknown feature keys on older Codex versions. Ask the
+    /// non-model feature listing with our overrides and verify they took effect.
+    async fn codex_features(&self, path: &Path) -> Result<(), String> {
+        let mut args = Vec::new();
+        for config in codex_feature_overrides() {
+            args.extend(["-c".to_string(), config]);
+        }
+        args.extend(["features".to_string(), "list".to_string()]);
+        let output = match self.output(path, &args).await {
+            Some((true, output)) => output,
+            _ => {
+                return Err("Codex's answer-only features could not be verified: update it.".into())
+            }
+        };
+        let missing: Vec<_> = CODEX_DISABLED_FEATURES
+            .iter()
+            .filter(|feature| {
+                !output.lines().any(|line| {
+                    let words: Vec<_> = line.split_whitespace().collect();
+                    words.first().copied() == Some(**feature)
+                        && words.len() >= 3
+                        && words.last() == Some(&"false")
+                })
+            })
+            .copied()
+            .collect();
+        if missing.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Codex cannot verify disabled {} for Skip: update it.",
+                missing.join(", ")
+            ))
+        }
     }
 
     /// `path` run with `args`: whether it succeeded, and what it wrote.

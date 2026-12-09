@@ -198,13 +198,17 @@ pub async fn call(core: &Core, method: &str, raw: Value) -> Option<Result<Value,
                 ));
             }
             let cloud = &core.plugins.cloud;
-            read_negotiated(|version, cursor| {
-                cloud.request(
-                    "GET",
-                    versioned_path(&account.workspace_id, version, cursor.as_deref()),
-                    None,
-                )
-            })
+            read_versioned(
+                |version, cursor| {
+                    cloud.request(
+                        "GET",
+                        versioned_path(&account.workspace_id, version, cursor.as_deref()),
+                        None,
+                    )
+                },
+                1,
+                false,
+            )
             .await
         })
         .await,

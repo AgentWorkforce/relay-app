@@ -185,7 +185,7 @@ struct LocalSessionsView: View {
     }
 
     @ViewBuilder private func threads(at now: Date) -> some View {
-        if let read = model.workGroupTopics {
+        if let read = model.workGroupTopics, !read.isEmpty {
             let topics = read.filter { $0.expiresAt.map { now < $0 } ?? true }.map { $0.refreshed(at: now) }
             if topics.isEmpty { Text(WorkGroupsCopy.empty).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(16) }
             let grouped = Set(topics.flatMap { $0.outline.map { "\($0.node.session.source):\($0.node.session.sessionId)" } })
@@ -197,7 +197,7 @@ struct LocalSessionsView: View {
                         ForEach(topic.outline) { node in
                             if let row = members.first(where: { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId }) {
                                 tableRow(row, depth: node.depth)
-                            } else if !allRows.contains(where: { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId }) && !model.hiddenSessionIDs.contains("\(node.node.session.source):\(node.node.session.sessionId)") {
+                            } else if !model.localSessionRows.contains(where: { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId }) && !model.hiddenSessionIDs.contains("\(node.node.session.source):\(node.node.session.sessionId)") {
                                 HStack(spacing: 6) {
                                     SessionTableBadge(source: node.node.session.source)
                                     VStack(alignment: .leading, spacing: 4) {
@@ -273,7 +273,7 @@ struct LocalSessionsView: View {
             if model.hiddenSessionIDs.contains(row.id) {
                 Button("Unhide") { Task { await model.setSessionsHidden(keys: [row.id], hidden: false) } }.buttonStyle(CloudControlStyle(flat: true))
             }
-        case .machine: Text(Host.current().localizedName ?? ProcessInfo.processInfo.hostName).lineLimit(1).truncationMode(.tail)
+        case .machine: Text(AppModel.computerName).lineLimit(1).truncationMode(.tail)
         case .status: SessionTableActivity(status: model.sessionSearchSource.snapshot(model: model, relay: relay).metadata[row.id]?.status ?? "Unknown")
         case .project: Text(row.project.isEmpty ? "—" : row.project).lineLimit(1)
         case .updated: Text(WorkTopic.age(of: row.updatedAt))
@@ -306,7 +306,7 @@ struct LocalSessionsView: View {
     private var bulkActions: some View {
         HStack(spacing: 12) {
             Text("\(selection.count) selected")
-            Button("Receive messages") { for row in rows where selection.contains(row.id) && !model.hiddenSessionIDs.contains(row.id) { if let session = row.relay, relay.canToggle(session, presence: relay.presence(of: session)) { relay.requestRelay(true, for: session) } } }
+            Button("Receive messages") { for row in allRows where selection.contains(row.id) && !model.hiddenSessionIDs.contains(row.id) { if let session = row.relay, relay.canToggle(session, presence: relay.presence(of: session)) { relay.requestRelay(true, for: session) } } }
             Button("Upload") { Task { await model.includeSessions(keys: Array(selection)) } }
             Button("Hide") { let keys = Array(selection); selection = []; Task { await model.setSessionsHidden(keys: keys, hidden: true) } }
             if model.canDeleteFromCloud {

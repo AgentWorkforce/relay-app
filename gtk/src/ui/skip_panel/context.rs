@@ -98,6 +98,7 @@ fn choices(app: &App, pop: &gtk::Popover, entry: &Input, kind: &'static str) {
     scroll.set_max_content_height(300);
     content.append(&scroll);
     let values = references(app, kind);
+    let evidence_keys: Vec<_> = visible_sessions(app).iter().map(|row| row.key()).collect();
     if values.is_empty() {
         list.append(&text(
             &format!("No {} context available.", kind.to_lowercase()),
@@ -116,6 +117,7 @@ fn choices(app: &App, pop: &gtk::Popover, entry: &Input, kind: &'static str) {
         let (entry, pop, app) = (entry.clone(), pop.clone(), app.clone());
         let identity = identity.clone();
         let label = format!("{title} {detail}").to_lowercase();
+        let evidence_keys = evidence_keys.clone();
         choice.connect_clicked(move |_| {
             if !current(&app, &identity, generation) {
                 pop.popdown();
@@ -132,6 +134,11 @@ fn choices(app: &App, pop: &gtk::Popover, entry: &Input, kind: &'static str) {
                     .captured_context
                     .borrow_mut()
                     .insert(reference.clone(), detail.clone());
+                shell
+                    .skip
+                    .captured_session_keys
+                    .borrow_mut()
+                    .insert(reference.clone(), evidence_keys.clone());
                 let mut scopes = shell.skip.scopes.borrow_mut();
                 if !scopes.iter().any(|scope| scope.reference == reference) {
                     scopes.push(crate::models::OrchestratorScope {

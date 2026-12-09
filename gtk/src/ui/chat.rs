@@ -18,6 +18,7 @@ use gtk::{glib, prelude::*};
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 
+mod ask;
 mod composer;
 mod controls;
 mod filters;
@@ -28,7 +29,6 @@ mod send;
 mod sources;
 mod task_card;
 mod thread;
-mod ask;
 
 use controls::Controls;
 use filters::FilterBar;
@@ -231,6 +231,9 @@ impl App {
             }
             if let (Some(agent), Some(shell)) = (app.shown_chat_agent(), app.shell()) {
                 if let Some(row) = agent.row() {
+                    if app.session_hidden(&row.key()) {
+                        return;
+                    }
                     let scope = crate::models::OrchestratorScope {
                         kind: "Session".into(),
                         title: row.title(),
@@ -244,6 +247,11 @@ impl App {
                         )
                         .text,
                     );
+                    shell
+                        .skip
+                        .captured_session_keys
+                        .borrow_mut()
+                        .insert(scope.reference.clone(), vec![row.key()]);
                     {
                         let mut scopes = shell.skip.scopes.borrow_mut();
                         if !scopes.contains(&scope) {
@@ -400,7 +408,13 @@ impl App {
         };
         let page = &shell.pages.chat;
         page.ask_root.set_visible(self.skip_enabled());
-        super::zoom::margins(&page.thread.view, if self.skip_enabled() { 0 } else { 40 }, 0, 0, 0);
+        super::zoom::margins(
+            &page.thread.view,
+            if self.skip_enabled() { 0 } else { 40 },
+            0,
+            0,
+            0,
+        );
         let agents = self.chat_agents();
         let (harnesses, projects, machines) = chat_filter_choices(&agents);
         page.filters.offer(&harnesses, &projects, &machines);

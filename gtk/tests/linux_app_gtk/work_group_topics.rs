@@ -7,9 +7,8 @@
 use super::pages::named;
 use super::*;
 use agent_relay_app::models::{
-    AGENT_CHATS_TOPICS, HOME_NOT_ON_THIS_COMPUTER, TOPICS_FROM_PIPELINE,
-    TOPICS_FROM_PIPELINE_EMPTY, TOPICS_FROM_SKIP, TOPICS_NO_MATCH, WORK_GROUP_COMPLETED,
-    WORK_GROUP_SUGGESTED, WORK_GROUP_UNTITLED,
+    AGENT_CHATS_TOPICS, HOME_NOT_ON_THIS_COMPUTER, TOPICS_FROM_PIPELINE, TOPICS_FROM_SKIP,
+    TOPICS_NO_MATCH, WORK_GROUP_COMPLETED, WORK_GROUP_SUGGESTED, WORK_GROUP_UNTITLED,
 };
 
 const READ: &str = "work_groups.read";
@@ -281,12 +280,14 @@ fn topics_list_the_work_groups_read_for_the_person(runtime: &tokio::runtime::Run
 
 fn topics_from_the_pipeline_may_be_empty(runtime: &tokio::runtime::Runtime) {
     let case = topics(runtime, |core| core.answer(READ, read(Vec::new())));
-    case.pump(|case| says(case, TOPICS_FROM_PIPELINE));
-    assert!(
-        says(&case, TOPICS_FROM_PIPELINE_EMPTY),
-        "{:?}",
-        shown(&case)
-    );
+    case.pump(|case| {
+        says(
+            case,
+            "Task grouping is not available yet. Your sessions are listed below.",
+        )
+    });
+    assert!(!says(&case, TOPICS_FROM_PIPELINE));
+    assert!(!says(&case, "Other sessions"));
     assert!(!says(&case, SKIP_PROJECT));
 }
 
@@ -356,7 +357,7 @@ fn topics_fall_back_to_sessions_when_work_groups_cannot_be_read(runtime: &tokio:
 }
 
 /// An outage keeps what is shown; a refusal drops it and lists ordinary sessions.
-fn an_outage_keeps_the_topics_and_a_refusal_drops_them(runtime: &tokio::runtime::Runtime) {
+fn an_outage_and_a_refusal_both_show_unavailable(runtime: &tokio::runtime::Runtime) {
     let case = topics(runtime, |core| core.answer(READ, read(groups())));
     case.pump(|case| says(case, EXPORT));
     case.answer(
@@ -365,7 +366,11 @@ fn an_outage_keeps_the_topics_and_a_refusal_drops_them(runtime: &tokio::runtime:
     );
     read_again(&case);
     assert!(
-        says(&case, EXPORT) && says(&case, TOPICS_FROM_PIPELINE),
+        !says(&case, EXPORT)
+            && says(
+                &case,
+                "Task grouping is not available yet. Your sessions are listed below."
+            ),
         "{:?}",
         shown(&case)
     );
@@ -457,8 +462,8 @@ pub const TESTS: &[(&str, Test)] = &[
         topics_fall_back_to_sessions_when_work_groups_cannot_be_read,
     ),
     (
-        "an_outage_keeps_the_topics_and_a_refusal_drops_them",
-        an_outage_keeps_the_topics_and_a_refusal_drops_them,
+        "an_outage_and_a_refusal_both_show_unavailable",
+        an_outage_and_a_refusal_both_show_unavailable,
     ),
     (
         "a_topics_presence_lapses_at_its_expiry",

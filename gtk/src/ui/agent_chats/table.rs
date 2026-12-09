@@ -113,7 +113,7 @@ fn render_threads(
 ) -> HashSet<String> {
     let mut grouped = HashSet::new();
     match source {
-        TopicsSource::WorkGroups(mut groups) => {
+        TopicsSource::WorkGroups(mut groups) if !groups.is_empty() => {
             data.panel.list.append(&text(
                 crate::models::TOPICS_FROM_PIPELINE,
                 &["caption", "secondary"],
@@ -148,7 +148,7 @@ fn render_threads(
             &["caption", "secondary"],
         )),
     }
-    if grouped.len() < data.rows.len() {
+    if !grouped.is_empty() && grouped.len() < data.rows.len() {
         data.panel.list.append(&group_header(
             "Other sessions",
             "",

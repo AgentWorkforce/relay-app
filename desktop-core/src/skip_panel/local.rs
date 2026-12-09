@@ -26,12 +26,12 @@ use agent_relay_node::relay::codex::CodexConfig;
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 use agent_relay_node::relay::workspace::without_workspace_key_env;
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -47,7 +47,7 @@ pub const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 pub const ANSWER_TIMEOUT: Duration = Duration::from_secs(180);
 /// How long a provider check is reused.
 pub const FRESH: Duration = Duration::from_secs(60);
-/// The most a run may write to standard output; the rest is not read.
+/// Output beyond this budget stops the run instead of returning a truncated answer.
 pub const OUTPUT_BYTES: u64 = 16 * 1024 * 1024;
 /// The most of a run's standard error kept, for its error.
 const STDERR_BYTES: usize = 16 * 1024;
@@ -55,6 +55,22 @@ const STDERR_BYTES: usize = 16 * 1024;
 const ERROR_CHARS: usize = 500;
 /// How often a run checks whether it was stopped.
 const STOP_POLL: Duration = Duration::from_millis(50);
+
+/// Features whose effective disabled state must be reported by Codex itself.
+const CODEX_DISABLED_FEATURES: &[&str] = &[
+    "shell_tool",
+    "unified_exec",
+    "apps",
+    "plugins",
+    "hooks",
+    "memories",
+];
+
+fn codex_feature_overrides() -> impl Iterator<Item = String> {
+    CODEX_DISABLED_FEATURES
+        .iter()
+        .map(|feature| format!("features.{feature}=false"))
+}
 
 /// What Skip is told before the conversation.
 pub const BRIEF: &str = "You are Skip, the assistant in the Agent Relay desktop app, answering on this person's own computer. You have no tools: don't try to run commands, read or change files, or look anything up. Answer only from the page and the conversation below, in the format the latest message asks for.";
@@ -138,7 +154,7 @@ impl Provider {
                 r#"{"disableAllHooks":true}"#,
             ],
             Provider::Codex => {
-                let mut args = vec![
+                let mut args: Vec<String> = [
                     "exec",
                     "--json",
                     "--sandbox",
@@ -147,22 +163,20 @@ impl Provider {
                     "--ephemeral",
                     "--color",
                     "never",
-                ];
-                // Overrides an older Codex without a feature ignores.
+                ]
+                .into_iter()
+                .map(str::to_string)
+                .collect();
                 for config in [
-                    r#"approval_policy="never""#,
-                    r#"web_search="disabled""#,
-                    "mcp_servers={}",
-                    "features.shell_tool=false",
-                    "features.unified_exec=false",
-                    "features.apps=false",
-                    "features.plugins=false",
-                    "features.hooks=false",
-                    "features.memories=false",
-                ] {
-                    args.extend(["-c", config]);
+                    r#"approval_policy="never""#.to_string(),
+                    r#"web_search="disabled""#.to_string(),
+                    "mcp_servers={}".to_string(),
+                ]
+                .into_iter()
+                .chain(codex_feature_overrides())
+                {
+                    args.extend(["-c".to_string(), config]);
                 }
-                let mut args: Vec<String> = args.into_iter().map(str::to_string).collect();
                 args.extend(["--cd".to_string(), work_dir.to_string_lossy().into_owned()]);
                 args.push("-".into());
                 return args;
@@ -235,6 +249,7 @@ pub struct Local {
     env: BTreeMap<String, String>,
     home: PathBuf,
     work_dir: PathBuf,
+    checks: Arc<check::Checks>,
 }
 
 impl Local {
@@ -243,6 +258,7 @@ impl Local {
             env,
             home: home.to_path_buf(),
             work_dir: app_data_dir.join(WORK_DIR),
+            checks: Arc::default(),
         }
     }
 
@@ -308,6 +324,22 @@ impl Local {
             .map(OsString::from);
         let (program, before) = exe::shim_target(executable, path.as_deref())
             .unwrap_or_else(|| (executable.to_path_buf(), Vec::new()));
+        // Command on Windows may dispatch a batch file through cmd.exe.
+        // Only a recognized shim resolved to a native target is answer-only;
+        // an unknown or recursively batch-backed shim must not reach it.
+        #[cfg(windows)]
+        if program
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .is_some_and(|extension| {
+                extension.eq_ignore_ascii_case("cmd") || extension.eq_ignore_ascii_case("bat")
+            })
+        {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "This Windows command shim could not be resolved to a native executable.",
+            ));
+        }
         let mut command = tokio::process::Command::new(program);
         command
             .args(before)
@@ -418,3 +450,8 @@ pub(crate) use stream::Reader;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod regression_tests;
+#[cfg(all(test, windows))]
+mod windows_tests;

@@ -15,6 +15,7 @@ pub fn orchestrator_metadata(
         "Visible session metadata snapshot: {}",
         now.to_rfc3339()
     )];
+    let mut start_bound = None;
     if let Some(period) = period {
         lines.push(format!("Requested time filter: {period}. Use only the timestamps below; unknown timestamps are not evidence of activity in that period."));
         let local = now.with_timezone(&Local);
@@ -30,6 +31,7 @@ pub fn orchestrator_metadata(
             .and_hms_opt(0, 0, 0)
             .and_then(|date| Local.from_local_datetime(&date).earliest())
         {
+            start_bound = Some(start.with_timezone(&Utc));
             lines.push(format!(
                 "Local period starts at {}; snapshot ends at {}.",
                 start.to_rfc3339(),
@@ -37,10 +39,24 @@ pub fn orchestrator_metadata(
             ));
         }
     }
-    if rows.is_empty() {
+    let selected: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            period.is_none()
+                || start_bound.is_some_and(|start| {
+                    [row.updated(), row.created_at()]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(DateTime::<Utc>::from_timestamp_millis)
+                        .any(|at| start <= at && at <= now)
+                })
+        })
+        .take(60)
+        .collect();
+    if selected.is_empty() {
         lines.push("No matching visible session evidence. Reference only; no additional sessions were read.".into());
     }
-    for row in rows.iter().take(60) {
+    for row in selected {
         let timestamp = |ms: Option<i64>| {
             ms.and_then(DateTime::from_timestamp_millis)
                 .map(|at| at.to_rfc3339())
@@ -116,7 +132,7 @@ pub fn orchestrator_task_evidence(
         .cloned()
         .collect();
     let detail = format!(
-        "Approved task summary: {}\n{}",
+        "Task summary: {}\n{}",
         if group.generated_summary.is_empty() {
             "No current generated summary is available."
         } else {

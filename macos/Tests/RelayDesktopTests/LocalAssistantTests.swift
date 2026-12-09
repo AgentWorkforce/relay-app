@@ -164,4 +164,62 @@ final class LocalAssistantTests: XCTestCase {
         XCTAssertEqual(core.callCount("messages.send"), 0)
     }
 
+    func testTransientStateFailureKeepsTheOwnedAnswerUntilExplicitUnavailable() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let available = available
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.on("skip_panel.state") { _ in available }
+        core.on("skip_panel.ask") { _ in release.wait(); return ["message": "Answer", "suggestions": [], "actions": []] }
+        let model = SkipPanelModel(client: CoreClient(socketPath: core.path))
+        let running = Task { await model.run(identity: "me|workspace") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled }
+        model.show(page)
+        model.draft = "Keep this answer"
+        let sending = Task { await model.sendLocal() }
+        _ = await eventually { core.callCount("skip_panel.ask") == 1 }
+        let token = model.contextSelectionToken
+        core.on("skip_panel.state") { _ in throw FakeCore.Failure(kind: "cloud_failed", message: "Transient status timeout") }
+        await model.refreshState()
+        XCTAssertTrue(model.isEnabled)
+        XCTAssertTrue(model.isAsking)
+        XCTAssertEqual(model.contextSelectionToken, token)
+        XCTAssertEqual(model.draft, "")
+        core.on("skip_panel.state") { _ in ["enabled": true, "enabled_by_environment": false, "available": false] }
+        await model.refreshState()
+        XCTAssertFalse(model.isEnabled)
+        XCTAssertFalse(model.isAsking)
+        XCTAssertEqual(model.draft, "Keep this answer")
+        release.signal()
+        await sending.value
+        XCTAssertEqual(core.callCount("skip_panel.ask"), 1)
+        XCTAssertEqual(core.callCount("messages.send"), 0)
+    }
+
+    func testHidingCapturedSessionDropsItsEvidenceBeforeSend() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let available = available
+        core.on("skip_panel.state") { _ in available }
+        core.on("skip_panel.ask") { _ in ["message": "Done", "suggestions": [], "actions": []] }
+        let model = SkipPanelModel(client: CoreClient(socketPath: core.path))
+        let running = Task { await model.run(identity: "me|workspace") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled }
+        let rows = LocalSessionRow.merge(uploads: [UploadSession(included: false, isAgent: false, sessionId: "hidden-later", source: "codex", status: .notShared, title: "Private hidden title")], sessions: [])
+        model.recordVisibleSessions(rows, owner: "me|workspace")
+        model.show(model.visiblePage(owner: "me|workspace"))
+        XCTAssertTrue(model.captureContext(reference: "session:codex:hidden-later", text: "Private captured transcript", sessionIDs: ["codex:hidden-later"]))
+        model.scopes = [OrchestratorScope(kind: "Session", title: "Private hidden title", reference: "session:codex:hidden-later")]
+        model.draft = "What now?"
+        await model.sendLocal(hidden: ["codex:hidden-later"])
+        let asked = String(describing: core.lastParams("skip_panel.ask"))
+        XCTAssertFalse(asked.contains("Private captured transcript"))
+        XCTAssertFalse(asked.contains("Private hidden title"))
+        XCTAssertFalse(asked.contains("hidden-later"))
+        XCTAssertTrue(asked.contains("What now?"))
+    }
+
 }

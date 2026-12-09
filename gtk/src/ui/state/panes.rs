@@ -22,7 +22,7 @@ impl Pane {
         ("Relay", &[Pane::Relay, Pane::Starting]),
         (
             "Account & app",
-            &[Pane::Sharing, Pane::Account, Pane::Diagnostics],
+            &[Pane::Sharing, Pane::Account, Pane::About, Pane::Diagnostics],
         ),
     ];
 

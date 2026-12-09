@@ -4,7 +4,7 @@
 use super::*;
 use std::path::Path;
 
-fn local_with(dir: &Path, extra: &[(&str, &str)]) -> Local {
+pub(super) fn local_with(dir: &Path, extra: &[(&str, &str)]) -> Local {
     let mut env = BTreeMap::from([
         ("PATH".to_string(), "/usr/bin:/bin".to_string()),
         (
@@ -22,7 +22,7 @@ fn local_with(dir: &Path, extra: &[(&str, &str)]) -> Local {
     Local::new(env, dir, dir)
 }
 
-fn turns() -> Vec<(String, String)> {
+pub(super) fn turns() -> Vec<(String, String)> {
     vec![
         ("user".into(), "Page: Sessions\n---\n- fix-ci\n---".into()),
         ("assistant".into(), "One session.".into()),
@@ -30,7 +30,7 @@ fn turns() -> Vec<(String, String)> {
     ]
 }
 
-fn collect() -> (OnProgress, Arc<Mutex<Vec<Progress>>>) {
+pub(super) fn collect() -> (OnProgress, Arc<Mutex<Vec<Progress>>>) {
     let seen = Arc::new(Mutex::new(Vec::new()));
     let kept = seen.clone();
     (Arc::new(move |p| kept.lock().unwrap().push(p)), seen)
@@ -168,7 +168,7 @@ fn claude_s_errors_are_its_own_words() {
 }
 
 #[test]
-fn codex_streams_each_agent_message_and_answers_with_the_last() {
+fn codex_keeps_each_streamed_message_in_its_final_answer() {
     let (progress, seen) = collect();
     let mut reader = Reader::new(Provider::Codex);
     for line in [
@@ -188,7 +188,10 @@ fn codex_streams_each_agent_message_and_answers_with_the_last() {
         success: true,
         stderr: String::new(),
     };
-    assert_eq!(reader.finish(&finished).unwrap(), "fix-ci is stuck.");
+    assert_eq!(
+        reader.finish(&finished).unwrap(),
+        "Looking.\n\nfix-ci is stuck."
+    );
     assert_eq!(
         *seen.lock().unwrap(),
         [
@@ -264,7 +267,8 @@ mod processes {
 if [ "$1" = auth ]; then echo x >> "$d/checks"; printf '%s\n' '{"loggedIn": true, "authMethod": "claude.ai"}'; exit 0; fi"#;
     const CODEX_SIGNED_OUT: &str =
         r#"if [ "$1" = login ]; then echo 'Not logged in' >&2; exit 1; fi"#;
-    const CODEX_SIGNED_IN: &str = r#"if [ "$1 $2" = "exec --help" ]; then echo '  --json  -s, --sandbox <MODE>  --skip-git-repo-check  --ephemeral  --color <C>  -C, --cd <DIR>  -c, --config <k=v>'; exit 0; fi
+    const CODEX_SIGNED_IN: &str = r#"if [ "$1" = -c ]; then printf '%s\n' 'shell_tool stable false' 'unified_exec under development false' 'apps experimental false' 'plugins experimental false' 'hooks under development false' 'memories under development false'; exit 0; fi
+if [ "$1 $2" = "exec --help" ]; then echo '  --json  -s, --sandbox <MODE>  --skip-git-repo-check  --ephemeral  --color <C>  -C, --cd <DIR>  -c, --config <k=v>'; exit 0; fi
 if [ "$1" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi"#;
 
     #[tokio::test]

@@ -233,10 +233,11 @@ public struct WorkGroupTopic: Identifiable, Equatable, Sendable {
     /// once, so several roots are normal and nobody is made the lead.
     public let members: [WorkGroupNode]
 
-    public init(_ group: WorkGroup, now: Date = Date()) {
+    public init(_ group: WorkGroup, now: Date = Date(), allowGeneratedLabels: Bool = false) {
         id = group.id
         let summary = group.summary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let display = WorkGroupV2.display(group.raw, at: now)
+        // Beta does not enable model-authored labels. Parser tests opt in explicitly.
+        let display = allowGeneratedLabels ? WorkGroupV2.display(group.raw, at: now) : (title: nil as String?, summary: nil as String?)
         label = display.title ?? (summary.isEmpty ? WorkGroupsCopy.untitled : summary)
         generatedSummary = display.summary ?? ""
         labelExpiresAt = WorkGroupV2.labelExpiry(group.raw)
@@ -296,7 +297,7 @@ public struct WorkGroupTopic: Identifiable, Equatable, Sendable {
             if topic.openRequests > 0 { return 0 }
             return topic.state == .completed ? 2 : 1
         }
-        return groups.map { Self($0) }.enumerated().sorted { lhs, rhs in
+        return groups.filter { $0.kind != "semantic" }.map { Self($0) }.enumerated().sorted { lhs, rhs in
             let left = rank(lhs.element), right = rank(rhs.element)
             return left != right ? left < right : lhs.offset < rhs.offset
         }.map(\.element)
@@ -348,6 +349,7 @@ extension WorkGroupTopic {
         guard answer.outcome == .ok else { return nil }
         let encoder = JSONEncoder()
         guard let pages = try? answer.pages.map({ try WorkGroupsPage.decode(encoder.encode($0)) }),
+              pages.allSatisfy({ $0.contract == WorkGroupsPage.contract }),
               let groups = try? WorkGroupsTraversal.groups(pages, workspace: workspace) else { return nil }
         return list(groups)
     }

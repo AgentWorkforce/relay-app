@@ -33,6 +33,7 @@ pub struct SkipPanel {
     pub entry: input::Input,
     pub scopes: RefCell<Vec<crate::models::OrchestratorScope>>,
     pub captured_context: RefCell<std::collections::HashMap<String, String>>,
+    pub captured_session_keys: RefCell<std::collections::HashMap<String, Vec<String>>>,
     pub context_chips: gtk::Box,
     pub send: gtk::Button,
     /// Calling Skip: insensitive here, with the core's reason as its tooltip.
@@ -149,6 +150,7 @@ impl SkipPanel {
             entry,
             scopes: RefCell::default(),
             captured_context: RefCell::default(),
+            captured_session_keys: RefCell::default(),
             context_chips,
             send,
             call,

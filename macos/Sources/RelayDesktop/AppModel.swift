@@ -1886,7 +1886,7 @@ final class AppModel {
     /// The pipeline's work groups as Topics, read as the signed-in person
     /// through `work_groups.read`; nil while none were read. An unavailable
     /// or refused read is nil and never widens to other data.
-    var workGroupTopics: [WorkGroupTopic]? { workGroupsIdentity == readIdentity ? workGroupsRead : nil }
+    var workGroupTopics: [WorkGroupTopic]? { workGroupsIdentity == readIdentity && !workGroupsFailed ? workGroupsRead : nil }
     private var workGroupsRead: [WorkGroupTopic]?
     /// Whose work groups these are; another person or workspace drops them.
     private var workGroupsIdentity = ""

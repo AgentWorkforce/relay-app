@@ -145,7 +145,7 @@ private struct HomeConversation: View {
         })
     }
 
-    private func send() { Task { await panel.sendLocal(taskTopics: model.workGroupTopics, taskOwner: model.readIdentity) } }
+    private func send() { Task { await panel.sendLocal(taskTopics: model.workGroupTopics, taskOwner: model.readIdentity, hidden: model.hiddenSessionIDs) } }
 
     private func dictate() {
         composerFocused = true

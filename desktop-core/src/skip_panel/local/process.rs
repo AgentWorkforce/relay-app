@@ -17,6 +17,7 @@ pub(crate) enum Stop {
     Spawn(std::io::Error),
     TimedOut,
     Cancelled,
+    OutputLimit,
 }
 
 impl std::fmt::Display for Stop {
@@ -25,6 +26,7 @@ impl std::fmt::Display for Stop {
             Stop::Spawn(error) => write!(f, "it could not start: {error}"),
             Stop::TimedOut => f.write_str("it took too long."),
             Stop::Cancelled => f.write_str("it was stopped."),
+            Stop::OutputLimit => f.write_str("its output was too large."),
         }
     }
 }
@@ -92,25 +94,24 @@ pub(crate) async fn run(
             let _ = stdin.shutdown().await;
         });
     }
-    let stderr = child.stderr.take().map(|stderr| {
-        tokio::spawn(async move {
-            let mut kept = Vec::new();
-            let _ = stderr
-                .take(STDERR_BYTES as u64)
-                .read_to_end(&mut kept)
-                .await;
-            String::from_utf8_lossy(&kept).into_owned()
-        })
-    });
+    // JoinSet aborts the drain on every early return as well as a late EOF.
+    let mut stderr = tokio::task::JoinSet::new();
+    if let Some(pipe) = child.stderr.take() {
+        stderr.spawn(drain_stderr(pipe));
+    }
     let mut poll = tokio::time::interval(STOP_POLL);
     if let Some(stdout) = child.stdout.take() {
-        let mut reader = BufReader::new(stdout.take(OUTPUT_BYTES));
+        let mut reader = BufReader::new(stdout.take(OUTPUT_BYTES + 1));
         let mut line = Vec::new();
         loop {
             tokio::select! {
                 // `read_until` keeps what it read when another branch wins,
                 // so the line is only taken once it is whole.
                 read = reader.read_until(b'\n', &mut line) => {
+                    if reader.get_ref().limit() == 0 {
+                        stop(&mut child);
+                        return Err(Stop::OutputLimit);
+                    }
                     let ended = !matches!(read, Ok(count) if count > 0);
                     if !line.is_empty() && (ended || line.ends_with(b"\n")) {
                         on_line(&String::from_utf8_lossy(&line));
@@ -148,16 +149,29 @@ pub(crate) async fn run(
             }
         }
     };
-    let stderr = match stderr {
-        Some(task) => tokio::time::timeout(Duration::from_secs(1), task)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or_default(),
-        None => String::new(),
-    };
+    let stderr = tokio::time::timeout(Duration::from_secs(1), stderr.join_next())
+        .await
+        .ok()
+        .flatten()
+        .and_then(Result::ok)
+        .unwrap_or_default();
     Ok(Finished {
         success: status.is_ok_and(|status| status.success()),
         stderr,
     })
+}
+
+/// Keep a bounded diagnostic prefix while consuming the whole pipe. Stopping
+/// reads at the retained limit can stall a provider before it closes stdout.
+async fn drain_stderr(mut pipe: impl tokio::io::AsyncRead + Unpin) -> String {
+    let mut kept = Vec::new();
+    let mut buffer = [0; 8192];
+    while let Ok(count) = pipe.read(&mut buffer).await {
+        if count == 0 {
+            break;
+        }
+        let retain = count.min(STDERR_BYTES.saturating_sub(kept.len()));
+        kept.extend_from_slice(&buffer[..retain]);
+    }
+    String::from_utf8_lossy(&kept).into_owned()
 }

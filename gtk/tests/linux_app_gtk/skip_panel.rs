@@ -402,7 +402,95 @@ fn old_context_choice_cannot_cross_a_workspace_switch(runtime: &tokio::runtime::
     no_skip_messages(&case);
 }
 
+fn failed_status_read_keeps_inflight_answer_until_explicit_unavailable(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let release = Arc::new(Notify::new());
+    let case = Case::with(runtime, |core| {
+        local(core);
+        core.answer("skip_panel.ask_stream", json!({"id":"held-answer"}));
+        let release = release.clone();
+        core.answer("skip_panel.ask_read", Answer::with(move |_| {
+            let release = release.clone();
+            async move { release.notified().await; Ok(json!({"seq":1,"text":"Late private answer","tool":null,"answer":{"message":"Late private answer","suggestions":[],"actions":[]}})) }
+        }));
+    });
+    open(&case);
+    send(&case, "Keep this question");
+    case.pump(|case| !case.called("skip_panel.ask_read").is_empty());
+    let socket = case.core.connections_for("skip_panel.ask_stream")[0];
+    let before = case.called("skip_panel.state").len();
+    case.answer(
+        "skip_panel.state",
+        Answer::fail(ErrorKind::CloudFailed, "Transient status timeout"),
+    );
+    case.app.load_settings();
+    case.pump(|case| case.called("skip_panel.state").len() > before);
+    case.settle();
+    assert!(case.app.skip_enabled());
+    assert!(!case.core.connection_closed(socket));
+    assert_eq!(case.app.page(), Page::Home);
+    assert!(case.app.shell().unwrap().skip.entry.text().is_empty());
+    case.answer(
+        "skip_panel.state",
+        json!({"enabled":true,"enabled_by_environment":false,"available":false}),
+    );
+    case.app.load_settings();
+    case.pump(|case| !case.app.skip_enabled());
+    assert_eq!(
+        case.app.shell().unwrap().skip.entry.text(),
+        "Keep this question"
+    );
+    assert_eq!(case.app.page(), Page::Sessions);
+    release.notify_one();
+    // The fake server observes EOF only after its held handler returns.
+    case.pump(|case| case.core.connection_closed(socket));
+    case.settle();
+    assert!(!says(&case, "Late private answer"));
+    assert_eq!(case.called("skip_panel.ask_stream").len(), 1);
+    no_skip_messages(&case);
+}
+
+fn hidden_captured_session_is_dropped_before_send(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, local);
+    open(&case);
+    let shell = case.app.shell().unwrap();
+    let reference = "session:codex:one".to_string();
+    shell.skip.scopes.borrow_mut().push(OrchestratorScope {
+        kind: "Session".into(),
+        title: "Private hidden title".into(),
+        reference: reference.clone(),
+    });
+    shell
+        .skip
+        .captured_context
+        .borrow_mut()
+        .insert(reference.clone(), "Private captured transcript".into());
+    shell
+        .skip
+        .captured_session_keys
+        .borrow_mut()
+        .insert(reference, vec!["codex:one".into()]);
+    case.app.set_sessions_hidden(vec!["codex:one".into()], true);
+    send(&case, "What now?");
+    case.pump(|case| says(case, "Two sessions need you."));
+    let payload = case.called("skip_panel.ask")[0].to_string();
+    assert!(!payload.contains("Private captured transcript"));
+    assert!(!payload.contains("Private hidden title"));
+    assert!(!payload.contains("codex:one"));
+    assert!(payload.contains("What now?"));
+    no_skip_messages(&case);
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "failed_status_read_keeps_inflight_answer_until_explicit_unavailable",
+        failed_status_read_keeps_inflight_answer_until_explicit_unavailable,
+    ),
+    (
+        "hidden_captured_session_is_dropped_before_send",
+        hidden_captured_session_is_dropped_before_send,
+    ),
     (
         "table_ask_captures_only_the_filtered_visible_page",
         table_ask_captures_only_the_filtered_visible_page,

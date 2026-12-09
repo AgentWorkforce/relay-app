@@ -12,7 +12,11 @@ fn agent(kind: &str, owner: Option<&str>, session: Option<&str>) -> RosterAgent 
 #[test]
 fn time_evidence_has_absolute_timestamps_and_a_bounded_visible_snapshot() {
     let rows: Vec<_> = (0..61).map(|i| row(&format!("visible-{i:02}"))).collect();
-    let text = orchestrator_metadata(&rows, Some("This week"), Utc::now());
+    let text = orchestrator_metadata(
+        &rows,
+        Some("This week"),
+        "2000-01-01T01:00:00Z".parse().unwrap(),
+    );
     assert!(text.contains("Requested time filter: This week"));
     assert!(text.contains("updated_at=2000-01-01T00:10:00"));
     assert!(text.contains("visible-00") && !text.contains("visible-60"));
@@ -52,7 +56,8 @@ fn task_context_preserves_qualified_summary_and_loses_expired_or_revoked_labels(
     let groups = crate::models::work_groups_traversal(&[page], "example-workspace").unwrap();
     let topic = WorkGroupTopic::at(&groups[0], now);
     let (_, text) = orchestrator_task_evidence(&topic, &[], now).unwrap();
-    assert!(text.contains("Moving the pipeline buckets"));
+    assert!(!text.contains("Moving the pipeline buckets"));
+    assert!(!text.contains("Approved"));
     let later = "2000-01-03T00:00:00Z".parse().unwrap();
     let (scope, text) = orchestrator_task_evidence(&topic, &[], later).unwrap();
     assert!(!scope.title.contains("Bucket and worker"));
@@ -65,4 +70,23 @@ fn task_context_preserves_qualified_summary_and_loses_expired_or_revoked_labels(
     let (_, text) =
         orchestrator_task_evidence(&WorkGroupTopic::at(&groups[0], now), &[], now).unwrap();
     assert!(!text.contains("Moving the pipeline buckets"));
+}
+
+#[test]
+fn time_context_omits_sessions_outside_the_period_and_unknown_timestamps() {
+    let old = row("outside-period");
+    let mut recent = row("inside-period");
+    recent.upload.as_mut().unwrap().first_activity_ms = Some(978393599000);
+    recent.upload.as_mut().unwrap().last_activity_ms = Some(978393599000);
+    let mut unknown = row("unknown-time");
+    unknown.upload.as_mut().unwrap().first_activity_ms = None;
+    unknown.upload.as_mut().unwrap().last_activity_ms = None;
+    let text = orchestrator_metadata(
+        &[old, recent, unknown],
+        Some("Today"),
+        "2001-01-01T23:59:59Z".parse().unwrap(),
+    );
+    assert!(text.contains("inside-period"));
+    assert!(!text.contains("outside-period"));
+    assert!(!text.contains("unknown-time"));
 }

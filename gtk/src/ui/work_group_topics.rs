@@ -122,7 +122,7 @@ impl App {
                 groups
                     .topics
                     .clone()
-                    .filter(|_| groups.identity == identity),
+                    .filter(|_| groups.identity == identity && !groups.failed),
             )
         })
     }

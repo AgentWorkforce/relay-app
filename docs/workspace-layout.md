@@ -20,13 +20,21 @@ The header has sidebar visibility, Back, Forward and session search;
 history is cleared for another account or workspace.
 
 Skip runs the person's own provider headlessly through `skip_panel.ask_stream`
-and `skip_panel.read`. Each question gets a dedicated greeted socket: its
+and `skip_panel.ask_read`. Each question gets a dedicated greeted socket: its
 state check, start, reads and cancellation share that owning connection and
 never enter the general RPC pool. Closing the conversation, resetting the
 client or changing accounts closes that socket. Late results are discarded.
 The desktop's Skip surface neither reads nor sends workspace Skip direct
 messages and has no hosted chat or voice fallback. This describes the new
 build; older clients' hosted routes have separate server-side policy.
+Provider availability is shared by concurrent checks of the same configured
+backend, not by other homes/profiles. Codex must report every configured safety
+feature disabled through its non-model feature listing; an unknown or ignored
+override makes it unavailable. Provider stderr is drained with only its first
+16 KiB retained. More than 16 MiB of stdout stops the whole run with an explicit
+error, rather than returning a partial answer or waiting for the answer timeout.
+Codex's final reply retains each streamed agent message. The page prompt asks
+for answers and optional follow-up questions, never app action commands.
 
 The centered composer has a + picker, also opened by typing @, with Task,
 Person, Agent, Session and Time. Removable chips capture bounded context

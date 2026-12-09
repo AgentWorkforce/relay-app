@@ -122,7 +122,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         ("", [.general]),
         ("Agents", []),
         ("Relay", [.relay, .starting]),
-        ("Account & app", [.sharing, .account, .diagnostics]),
+        ("Account & app", [.sharing, .account, .about, .diagnostics]),
     ]
 }
 

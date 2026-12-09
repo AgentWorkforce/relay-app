@@ -139,6 +139,7 @@ final class SkipPanelModel {
     var draft = ""
     var scopes: [OrchestratorScope] = []
     private var capturedContext: [String: String] = [:]
+    private var capturedSessionIDs: [String: Set<String>] = [:]
     @ObservationIgnored private var visibleSessionRows: [LocalSessionRow] = []
     /// The page conversation's own composer (`SkipPanelView`): its typed
     /// questions, and one taken back when the connection drops. Never Home's
@@ -221,6 +222,7 @@ final class SkipPanelModel {
             draft = ""
             scopes = []
             capturedContext = [:]
+            capturedSessionIDs = [:]
             visibleSessionRows = []
             pageDraft = ""
             error = nil
@@ -245,8 +247,8 @@ final class SkipPanelModel {
             if !wasEnabled && isEnabled { scheduleSummary() }
         } catch {
             guard owner == identity, requestGeneration == generation else { return }
-            state = nil
-            invalidateLocalRequest()
+            // A status read can time out while the independent answer socket is healthy.
+            // Identity, connection loss and explicit unavailable states invalidate it.
         }
     }
 
@@ -455,15 +457,17 @@ final class SkipPanelModel {
     }
 
     /// Runs the selected local provider. No Relay messages or hosted fallback.
-    func sendLocal(taskTopics: [WorkGroupTopic]? = nil, taskOwner: String? = nil) async {
+    func sendLocal(taskTopics: [WorkGroupTopic]? = nil, taskOwner: String? = nil, hidden: Set<String> = []) async {
         guard canSendLocal else { return }
         guard taskOwner == nil || taskOwner == identity else { return }
+        if !hidden.isEmpty, page?.key == "local-assistant" { show(visiblePage(owner: identity, hidden: hidden)) }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let context = scopes.map { scope -> OrchestratorScope in
+        let visible = visibleSessionRows.filter { !hidden.contains($0.id) }
+        let context = scopes.filter { capturedSessionIDs[$0.id, default: []].isDisjoint(with: hidden) }.map { scope -> OrchestratorScope in
             guard scope.kind == "Task", scope.reference.hasPrefix("work-group:") else { return scope }
             let id = String(scope.reference.dropFirst("work-group:".count))
             if let group = taskTopics?.first(where: { $0.id == id }),
-               let (current, detail) = OrchestratorEvidence.task(group, visible: visibleSessionRows) {
+               let (current, detail) = OrchestratorEvidence.task(group, visible: visible) {
                 capturedContext[scope.id] = detail
                 return current
             }
@@ -521,10 +525,11 @@ final class SkipPanelModel {
     }
 
     @discardableResult
-    func captureContext(reference: String, text: String, token: ContextSelectionToken? = nil, owner: String? = nil) -> Bool {
+    func captureContext(reference: String, text: String, token: ContextSelectionToken? = nil, owner: String? = nil, sessionIDs: Set<String>? = nil) -> Bool {
         guard isEnabled, token == nil || token == contextSelectionToken,
               owner == nil || owner == identity else { return false }
         capturedContext[reference] = String(text.prefix(10_000))
+        capturedSessionIDs[reference] = sessionIDs ?? Set(visibleSessionRows.map(\.id))
         return true
     }
 

@@ -55,12 +55,12 @@ pub const PAGE_PREAMBLE: &str = "I'm looking at this page in the Agent Relay des
 /// What Skip is asked when a page opens.
 pub const SUMMARY_REQUEST: &str = "Summarize what's on this page in a few short bullet points. Point out anything that needs my attention or looks stuck, and say what you could help me with next. On the last line, write SUGGESTIONS: followed by up to three short follow-up questions I might ask you, separated by \" | \".";
 
-/// Added to each question so the reply keeps offering next steps.
-pub const QUESTION_SUFFIX: &str = "(Answer about this page. If it helps, end with ACTIONS: and SUGGESTIONS: lines as before.)";
+/// Added to each question for an answer-only reply with optional next questions.
+pub const QUESTION_SUFFIX: &str = "(Answer about this page. Do not operate the app or emit action commands. If it helps, end with a SUGGESTIONS: line as before.)";
 
 /// Added instead to a question spoken on a call: the answer is said aloud,
 /// so it is asked for in a sentence or two rather than as a panel answer.
-pub const SPOKEN_SUFFIX: &str = "(I asked this out loud on a call, and your answer will be spoken. Answer about this page in one or two short sentences, as you would say them: no lists, no Markdown, no links, no SUGGESTIONS: line. If I asked you to open something, you may still end with an ACTIONS: line.)";
+pub const SPOKEN_SUFFIX: &str = "(I asked this out loud on a call, and your answer will be spoken. Answer about this page in one or two short sentences, as you would say them: no lists, no Markdown, no links, no SUGGESTIONS: line or action commands. Explain any navigation in words; do not operate the app.)";
 
 /// What Skip is told it can do in the app. The core takes only these
 /// (`action_of`); the app runs them.
@@ -205,7 +205,7 @@ pub fn turns_for(params: &SkipAskParams) -> Result<Vec<(String, String)>, RpcErr
         return Err(RpcError::invalid_params("There is nothing on this page to ask about."));
     }
     let opening = format!(
-        "{PAGE_PREAMBLE}\n\nPage: {title}\n---\n{text}\n---\n\n{APP_CONTROL}\n\n{SUMMARY_REQUEST}"
+        "{PAGE_PREAMBLE}\n\nPage: {title}\n---\n{text}\n---\n\n{SUMMARY_REQUEST}"
     );
     let mut turns = vec![("user".to_string(), opening)];
     let Some(question) = params.question.as_deref().map(str::trim) else {

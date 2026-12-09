@@ -343,7 +343,16 @@ impl WorkGroupTopic {
     }
 
     pub fn at(group: &WorkGroup, now: DateTime<Utc>) -> Self {
-        let display = v2::display(&group.raw, now);
+        Self::with_generated_labels(group, now, false)
+    }
+
+    /// Future contract qualification only; beta callers keep generated labels off.
+    pub fn with_generated_labels(group: &WorkGroup, now: DateTime<Utc>, enabled: bool) -> Self {
+        let display = if enabled {
+            v2::display(&group.raw, now)
+        } else {
+            (None, None)
+        };
         let summary = group.summary.as_deref().map(str::trim).unwrap_or("");
         let mut repositories = HashSet::new();
         let pull_requests = group
@@ -470,6 +479,12 @@ impl WorkGroupTopic {
             .map(|page| serde_json::from_value::<WorkGroupsPage>(page.clone()))
             .collect::<Result<Vec<_>, _>>()
             .ok()?;
+        if pages
+            .iter()
+            .any(|page| page.contract != WORK_GROUPS_CONTRACT)
+        {
+            return None;
+        }
         work_groups_traversal(&pages, workspace)
             .ok()
             .map(|groups| Self::list(&groups))
@@ -487,7 +502,11 @@ impl WorkGroupTopic {
                 1
             }
         };
-        let mut topics: Vec<Self> = groups.iter().map(Self::new).collect();
+        let mut topics: Vec<Self> = groups
+            .iter()
+            .filter(|group| group.kind != "semantic")
+            .map(Self::new)
+            .collect();
         topics.sort_by_key(rank);
         topics
     }
@@ -571,28 +590,8 @@ fn parse_time(text: &str) -> Option<DateTime<Utc>> {
         .map(|t| t.with_timezone(&Utc))
 }
 
-/// Where the Topics list reads from: the pipeline's work groups when they
-/// can be read for this person, else Skip's projects, labeled as Skip's.
-#[derive(Debug, Clone, PartialEq)]
-pub enum TopicsSource {
-    WorkGroups(Vec<WorkGroupTopic>),
-    SkipProjects,
-}
-
-impl TopicsSource {
-    /// Work groups only when a read succeeded; an unavailable or refused
-    /// read never widens to other data, it falls back to Skip's projects.
-    pub fn new(work_groups: Option<Vec<WorkGroupTopic>>) -> Self {
-        work_groups.map_or(Self::SkipProjects, Self::WorkGroups)
-    }
-
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::WorkGroups(_) => TOPICS_FROM_PIPELINE,
-            Self::SkipProjects => TOPICS_FROM_SKIP,
-        }
-    }
-}
+mod source;
+pub use source::TopicsSource;
 
 #[cfg(test)]
 mod tests;
