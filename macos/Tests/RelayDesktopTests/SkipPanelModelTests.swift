@@ -167,6 +167,16 @@ final class SkipPanelModelTests: XCTestCase {
         let core = core()
         defer { core.stop() }
         let asked = Counter()
+        let model = model(core)
+        let running = Task { await model.run(identity: "site|me|ws") }
+        defer { running.cancel() }
+        let enabled = await eventually { model.isEnabled }
+        XCTAssertTrue(enabled)
+        model.show(page)
+        let summarized = await eventually(5) { model.thread?.summary != nil }
+        XCTAssertTrue(summarized)
+        // The local transport streams summaries too when offered. Arm the
+        // question-only stream after the initial summary has completed.
         core.on("skip_panel.ask_stream") { params in
             XCTAssertEqual(params["spoken"] as? Bool, true)
             _ = asked.next()
@@ -181,14 +191,6 @@ final class SkipPanelModelTests: XCTestCase {
                     ["message": "It's waiting on CI.", "suggestions": [String](), "actions": [[String: Any]]()]]
             }
         }
-        let model = model(core)
-        let running = Task { await model.run(identity: "site|me|ws") }
-        defer { running.cancel() }
-        let enabled = await eventually { model.isEnabled }
-        XCTAssertTrue(enabled)
-        model.show(page)
-        let summarized = await eventually(5) { model.thread?.summary != nil }
-        XCTAssertTrue(summarized)
         var partials: [String] = []
         let said = try? await model.askSpoken("Why is fix-ci stuck?") { partials.append($0) }
         XCTAssertEqual(said, "It's waiting on CI.")
@@ -200,21 +202,7 @@ final class SkipPanelModelTests: XCTestCase {
     func testAFailedOrStoppedReadStopsTheQuestionAtTheCore() async {
         let core = core()
         defer { core.stop() }
-        let cancelled = Recorder()
         let reads = Counter()
-        core.on("skip_panel.ask_stream") { _ in ["id": "q\(reads.next())"] }
-        core.on("skip_panel.ask_cancel") { params in
-            cancelled.add(params["id"] as? String ?? "")
-            return [String: Any]()
-        }
-        // The first question's read fails; the second's never ends.
-        core.on("skip_panel.ask_read") { params in
-            if params["id"] as? String == "q1" {
-                throw FakeCore.Failure(kind: "cloud_failed", message: "Skip could not answer.")
-            }
-            Thread.sleep(forTimeInterval: 0.05)
-            return ["seq": 1, "text": "It is ", "tool": NSNull(), "answer": NSNull()]
-        }
         let open: [String: Any] = ["kind": "search_sessions", "query": "fix-ci", "label": NSNull(),
                                    "session_id": NSNull(), "pane": NSNull(), "show": NSNull(), "layout": NSNull()]
         core.on("skip_panel.ask") { _ in
@@ -233,26 +221,53 @@ final class SkipPanelModelTests: XCTestCase {
         model.show(page)
         let summarized = await eventually(5) { model.thread?.summary != nil }
         XCTAssertTrue(summarized)
+        // The local transport streams summaries too when offered. Arm the
+        // question-only stream after the initial summary has completed.
+        core.on("skip_panel.ask_stream") { _ in ["id": "q\(reads.next())"] }
+        // The first question's read fails; the second's never ends.
+        core.on("skip_panel.ask_read") { params in
+            if params["id"] as? String == "q1" {
+                throw FakeCore.Failure(kind: "cloud_failed", message: "Skip could not answer.")
+            }
+            Thread.sleep(forTimeInterval: 0.05)
+            return ["seq": 1, "text": "It is ", "tool": NSNull(), "answer": NSNull()]
+        }
 
         let failed = try? await model.askSpoken("Why?") { _ in }
         XCTAssertNil(failed)
-        let failedStopped = await eventually { cancelled.values == ["q1"] }
-        XCTAssertTrue(failedStopped, "a failed read stops the question")
+        guard let failedConnection = core.connectionIDs("skip_panel.ask_stream").first else {
+            XCTFail("The failed question opened its own stream connection")
+            return
+        }
+        let failedStopped = await eventually { core.connectionClosed(failedConnection) }
+        XCTAssertTrue(failedStopped, "A failed read closes its owning connection")
         XCTAssertEqual(model.thread?.error, "Skip could not answer.")
 
         var partials: [String] = []
         let asking = Task { try await model.askSpoken("And now?") { partials.append($0) } }
         let started = await eventually { !partials.isEmpty }
         XCTAssertTrue(started)
+        guard let cancelledConnection = core.connectionIDs("skip_panel.ask_stream").last else {
+            asking.cancel()
+            XCTFail("The pending question opened its own stream connection")
+            return
+        }
+        XCTAssertNotEqual(cancelledConnection, failedConnection)
         asking.cancel()
         let result = await asking.result
         XCTAssertThrowsError(try result.get())
-        let stopped = await eventually { cancelled.values == ["q1", "q2"] }
-        XCTAssertTrue(stopped, "a hung-up question is stopped at the core")
+        let stopped = await eventually { core.connectionClosed(cancelledConnection) }
+        XCTAssertTrue(stopped, "Cancellation closes the pending question's owning connection")
         XCTAssertEqual(model.thread?.turns.map(\.content), [], "nothing is added for it")
         XCTAssertEqual(model.thread?.asking, false)
         XCTAssertNil(model.thread?.error, "hanging up is not an error")
         XCTAssertEqual(performed, [], "no action runs after hanging up")
+        XCTAssertEqual(core.callCount("skip_panel.ask"), 1, "Only the initial summary uses unary ask")
+        XCTAssertEqual(core.callCount("skip_panel.ask_stream"), 2, "No replay or fallback question")
+        XCTAssertEqual(core.allParams("skip_panel.ask_stream").compactMap { $0["question"] as? String }, ["Why?", "And now?"])
+        for method in ["skip_panel.ask_cancel", "skip_panel.voice_start", "skip_panel.voice_usage", "messages.send", "messages.history"] {
+            XCTAssertEqual(core.callCount(method), 0, "Local question ownership has no hosted cancellation, voice or messaging fallback")
+        }
     }
 
     func testASpokenAnswersNavigationRunsOnceThroughTheCheckedPath() async {
