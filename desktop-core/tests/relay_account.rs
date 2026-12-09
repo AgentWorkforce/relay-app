@@ -6932,8 +6932,10 @@ async fn a_skip_question_is_its_bridge_connection_s_and_ends_when_it_closes() {
         tokio::time::sleep(Duration::from_millis(25)).await;
     }
     assert!(ended, "the provider's child outlived the connection");
-    // Voice stays unavailable and reaches no Cloud.
+    // A Cloud call stays unavailable; spoken turns are offered.
     let voice = other.ok("skip_panel.voice_state", json!({})).await;
-    assert_eq!(voice["available"], false);
+    assert_eq!(voice["available"], false, "{voice}");
+    // The provider is ready and the panel on: spoken turns reach the wire.
+    assert_eq!(voice["mode"], "local_turns", "{voice}");
     h.stop().await;
 }
