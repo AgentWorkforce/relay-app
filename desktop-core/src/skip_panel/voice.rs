@@ -6,17 +6,19 @@
 //! call keeps calling hidden. Nothing is sent to Agent Relay Cloud, so no
 //! call starts there and none is charged.
 //!
-//! What a newer app may do instead is named by `mode`: [`LOCAL_TURNS`]
-//! while the panel is on and a provider is ready. The app listens and
-//! speaks with its own speech recognition and speech; each spoken question
-//! is an ordinary `ask_stream` with `spoken` set, owned by the app's
-//! connection and stopped with `ask_cancel`.
+//! `mode` is [`LOCAL_TURNS`] while the panel is on and a provider is
+//! ready: the core can answer spoken questions, each an ordinary
+//! `ask_stream` with `spoken` set, owned by the app's connection and
+//! stopped with `ask_cancel`. It says only that the core is ready, on every
+//! platform. Listening and speaking are the app's own: an app without
+//! speech recognition and speech (GTK and Windows today) does not offer
+//! spoken turns.
 
 use super::SkipPanel;
 use crate::contract::skip_panel::*;
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 
-/// `mode` while the app may talk with Skip in spoken turns.
+/// `mode` while the core can answer spoken turns.
 pub const LOCAL_TURNS: &str = "local_turns";
 
 /// Why calling is unavailable.

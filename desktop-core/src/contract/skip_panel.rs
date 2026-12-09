@@ -122,12 +122,13 @@ pub struct SkipVoiceState {
     /// Why such a call is unavailable, in words for the person; none when it
     /// is available.
     pub reason: Option<String>,
-    /// How the app may talk with Skip instead, when it can: `local_turns`,
-    /// the app's own speech recognition and speech feeding
-    /// `skip_panel.ask_stream` with `spoken` set, and the answer read with
-    /// `ask_read` spoken as it arrives (`ask_cancel` when the person talks
-    /// over it). Only while the panel is on and a provider is ready. None
-    /// from an older core: no spoken loop.
+    /// `local_turns` while the panel is on and a provider is ready: the
+    /// core can answer spoken questions (`skip_panel.ask_stream` with
+    /// `spoken` set, read with `ask_read`, stopped with `ask_cancel` when
+    /// the person talks over it). It says only that the core is ready, on
+    /// every platform: the app still needs speech recognition and speech of
+    /// its own, and an app without them (GTK and Windows today) does not
+    /// offer spoken turns. None from an older core.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<String>,
 }
