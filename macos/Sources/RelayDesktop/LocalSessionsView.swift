@@ -159,7 +159,7 @@ struct LocalSessionsView: View {
             .overlay(alignment: .top) { Rectangle().fill(CloudTheme.border).frame(height: 1) }
     }
 
-    private var displayOptions: some View { SessionDisplayOptions() }
+    private var displayOptions: some View { SessionDisplayOptions(availableWidth: tableWidth) }
 
     private var header: some View {
         HStack(spacing: 12) {
@@ -300,17 +300,22 @@ struct LocalSessionsView: View {
             }
         case .upload:
             if let upload = row.upload {
+                let state = model.uploadState(for: upload)
+                let stopping = model.stoppingUploads.contains(row.id)
+                let title = stopping ? "Deleting…" : state.label(for: upload)
+                let detail = stopping ? "Deleting the cloud copy and stopping future uploads" : state.detail
                 HStack(spacing: 6) {
-                    SessionStatusCell(state: model.uploadState(for: upload), stopping: model.stoppingUploads.contains(row.id), table: true)
+                    SessionStatusCell(state: state, stopping: stopping, table: true, tableLabel: title)
                     if !presentedColumns.hidesUploadLabel {
-                        Text(model.uploadState(for: upload).label(for: upload).replacingOccurrences(of: "Uploads in", with: "In").replacingOccurrences(of: "Uploading…", with: "Uploading")).lineLimit(1).foregroundStyle(CloudTheme.secondary)
+                        Text(title.replacingOccurrences(of: "Uploads in", with: "In").replacingOccurrences(of: "Uploading…", with: "Uploading")).lineLimit(1).foregroundStyle(CloudTheme.secondary)
                     }
-                }.help(model.uploadState(for: upload).label(for: upload))
+                }.help(title + "\n" + detail)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Upload for \(row.title): \(model.uploadState(for: upload).label(for: upload))")
+                    .accessibilityLabel("Upload for \(row.title): \(title)")
+                    .accessibilityValue(detail)
             } else if presentedColumns.hidesUploadLabel {
-                Image(systemName: "clock").foregroundStyle(CloudTheme.secondary).help("Indexing").accessibilityLabel("Indexing")
-            } else { Text("Indexing").foregroundStyle(CloudTheme.secondary) }
+                Image(systemName: "clock").foregroundStyle(CloudTheme.secondary).help("Indexing").accessibilityLabel("Upload for \(row.title): Indexing")
+            } else { Text("Indexing").foregroundStyle(CloudTheme.secondary).help("Indexing").accessibilityLabel("Upload for \(row.title): Indexing") }
         }
     }
 
