@@ -7,10 +7,11 @@ struct SessionStatusCell: View {
     let state: SessionUploadState
     let stopping: Bool
     var table = false
+    var tableLabel: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let title = stopping ? "Deleting…" : state.iconTitle
+        let title = tableLabel ?? (stopping ? "Deleting…" : state.iconTitle)
         let detail = stopping ? "Deleting the cloud copy and stopping future uploads" : state.detail
         Group {
             if state == .uploading && !stopping {
@@ -24,7 +25,7 @@ struct SessionStatusCell: View {
         .zoomFont(size: 14, weight: .medium)
         .zoomFrame(width: table ? 14 : 28, height: table ? 18 : 28)
         .contentShape(Rectangle())
-        .help(title)
+        .help(table ? title + "\n" + detail : title)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(title)
         .accessibilityValue(detail)

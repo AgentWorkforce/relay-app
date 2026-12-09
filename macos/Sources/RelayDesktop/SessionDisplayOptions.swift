@@ -5,6 +5,7 @@ import SwiftUI
 struct SessionDisplayOptions: View {
     @Environment(AppModel.self) private var model
     @Environment(\.uiZoom) private var zoom
+    let availableWidth: CGFloat
     private let columns: [SessionColumn] = [.harness, .model, .directory, .machine, .created]
     private var changed: Bool {
         model.sessionGrouping != .thread || model.sessionColumns != SessionColumnLayout() || model.showHiddenSessions
@@ -51,6 +52,11 @@ struct SessionDisplayOptions: View {
                                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(CloudTheme.border, lineWidth: 1))
                         }.buttonStyle(.plain).accessibilityValue(active ? "Shown" : "Hidden")
                     }
+                }
+                if model.sessionColumns.visible.contains(where: { !model.sessionColumns.presented(in: availableWidth).visible.contains($0) }) {
+                    Text("Some columns are hidden until the window is wider.")
+                        .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }.zoomPadding(.top, 10).zoomPadding(.bottom, 12)
             Divider().overlay(CloudTheme.border)
