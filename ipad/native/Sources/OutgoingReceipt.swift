@@ -23,8 +23,7 @@ struct OutgoingReceipt: Equatable, Sendable {
         case pending
         /// The intended recipient's software accepted the message.
         case accepted(at: Date)
-        /// The row failed or was dead-lettered. Modelled, not worded: the
-        /// row keeps showing the send state.
+        /// The recipient's delivery failed or was dead-lettered.
         case failed
     }
 
@@ -82,10 +81,14 @@ struct OutgoingReceipt: Equatable, Sendable {
 
     /// The wording under the latest outgoing message: "Read" for a proven
     /// explicit consume on an accepted row, "Accepted" for an accepted row,
-    /// otherwise the confirmed send state. Never "Delivered".
+    /// and "Could not deliver" for a failed row. Unknown and pending receipts
+    /// retain the confirmed send state. Never "Delivered".
     func label(sendState: String) -> String {
-        guard case .accepted = settlement else { return sendState }
-        return explicitConsume == nil ? "Accepted" : "Read"
+        switch settlement {
+        case .accepted: return explicitConsume == nil ? "Accepted" : "Read"
+        case .failed: return "Could not deliver"
+        case .unknown, .pending: return sendState
+        }
     }
 
     /// Decodes the deliveries answer (`data` of the response) for `binding`.

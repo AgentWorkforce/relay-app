@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Message status no longer implies receipt when delivery is uncertain.** On macOS and Linux, a message that is no longer queued now says *No longer queued — delivery unconfirmed* because that state can also follow a refusal.
+
 - **Sign-in and setup are shorter.** On macOS and Linux, the sign-in screen no longer shows the *Before you choose what to share* explainer, and on macOS, Linux and Windows the command-line install and setup no longer print it before asking for an upload policy. It is still in Settings › Session sharing, next to the upload policy it describes.
 
 - **Connecting sessions to Relay no longer depends on what you upload.** On macOS, Linux and Windows, Settings has a new *Automatically connect sessions to Relay* switch beside Upload policy. It alone decides which sessions join Agent Relay by themselves; Upload policy only decides which sessions upload. Putting a session on the relay yourself no longer starts uploading it. A session you hid, turned Upload off for or deleted from Cloud still stays off the relay. Nothing changes when you update: if you used an earlier version, sessions keep joining by themselves only when they upload until you first change the new switch, and a session you had already put on the relay but that was not uploaded yet is still uploaded once, as before.
