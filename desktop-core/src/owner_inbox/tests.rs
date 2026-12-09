@@ -334,6 +334,21 @@ impl CloudAccess for FakeSite {
     }
 }
 
+impl InboxAccess for FakeSite {
+    fn post<'a>(
+        &'a self,
+        principal: &'a Principal,
+        path: String,
+        body: Value,
+    ) -> BoxFuture<'a, Result<Value, CloudError>> {
+        if Principal::of(self).as_ref() == Some(principal) {
+            self.request("POST", path, Some(body))
+        } else {
+            Box::pin(async { Err(CloudError::SignedOut) })
+        }
+    }
+}
+
 #[derive(Default)]
 struct FakeDelivery {
     sent: Mutex<Vec<(String, String)>>,

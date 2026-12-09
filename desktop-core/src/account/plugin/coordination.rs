@@ -25,7 +25,7 @@ impl Account {
     ) {
         let cloud: std::sync::Weak<dyn agent_relay_node::relay::cloud_session::CloudAccess> =
             Arc::downgrade(self) as _;
-        let advisories = crate::coordination_advisories::for_account(config, cloud.clone());
+        let advisories = crate::coordination_advisories::for_account(config, cloud);
         plugins.turn_end_advisories = Some(advisories.clone());
         let _ = self.coordination.advisories.set(advisories);
         // Like the operator policy read, the inbox never renews the session
@@ -56,7 +56,7 @@ impl Account {
                 Freshness::Renewing
             }
         });
-        let inbox = crate::owner_inbox::for_account(config, cloud, fresh);
+        let inbox = crate::owner_inbox::for_account(config, Arc::downgrade(self) as _, fresh);
         let _ = self.coordination.owner_inbox.set(inbox);
     }
 }

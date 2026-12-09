@@ -31,7 +31,7 @@ impl Inbox {
         let (cloud, principal) = self.listed_item(OwnerInboxKind::Question, request_id)?;
         let path = client::answer_path(&principal.workspace_id, request_id);
         let result = cloud
-            .request("POST", path, Some(json!({ "answer": answer })))
+            .post(&principal, path, json!({ "answer": answer }))
             .await;
         self.after(&principal, request_id, &result, OwnerInboxKind::Question)?;
         Ok(self.status())
@@ -52,7 +52,7 @@ impl Inbox {
         };
         let path = client::decide_path(&principal.workspace_id, request_id);
         let result = cloud
-            .request("POST", path, Some(json!({ "decision": word })))
+            .post(&principal, path, json!({ "decision": word }))
             .await;
         let view = self.after(&principal, request_id, &result, OwnerInboxKind::Approval)?;
         let fallback = match decision {
@@ -72,7 +72,7 @@ impl Inbox {
         &self,
         kind: OwnerInboxKind,
         request_id: &str,
-    ) -> Result<(Arc<dyn CloudAccess>, Principal), RpcError> {
+    ) -> Result<(Arc<dyn InboxAccess>, Principal), RpcError> {
         let Some((cloud, principal)) = self.current() else {
             return Err(RpcError::new(
                 ErrorKind::NotSignedIn,
@@ -118,7 +118,7 @@ impl Inbox {
         let now = Instant::now();
         let mut journal = self.journal();
         let mut state = self.state();
-        if state.principal.as_ref() == Some(principal) {
+        if self.signed_in_now(&mut state, principal, now) {
             if settled {
                 let scope = journal::Scope::of(principal);
                 if journal.contains(&scope, request_id) {

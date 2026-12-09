@@ -6,6 +6,17 @@
 
 use super::*;
 use crate::contract::owner_inbox::{OwnerInboxItem, OwnerInboxKind, OwnerInboxSeverity};
+use futures_util::future::BoxFuture;
+
+/// Inbox writes must use the sign-in that listed the item, including on retry.
+pub(crate) trait InboxAccess: CloudAccess {
+    fn post<'a>(
+        &'a self,
+        principal: &'a Principal,
+        path: String,
+        body: Value,
+    ) -> BoxFuture<'a, Result<Value, CloudError>>;
+}
 
 /// The most items one listing asks for (the routes' bound).
 pub const LIST_LIMIT: usize = 200;

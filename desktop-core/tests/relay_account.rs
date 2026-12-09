@@ -4141,6 +4141,185 @@ fn pinned_mcp_request(harness: &Harness) -> Value {
     json!({"site_url":harness.cloud.site_url,"workspace_id":WORKSPACE,"account_id":USER})
 }
 
+const INBOX_QUESTION: &str = "huq_question001";
+const INBOX_APPROVAL: &str = "apq_approval001";
+const WHOAMI_PATH: &str = "/cloud/api/v1/auth/whoami";
+
+async fn signed_in_owner_inbox() -> (Harness, Client) {
+    let harness = Harness::start_with(|cloud, _| {
+        let mut state = cloud.state.lock().unwrap();
+        state.relaycast_url = Some(cloud.site_url.clone());
+        state.response_overrides.insert(
+            (
+                format!("/cloud/api/v1/workspaces/{WORKSPACE}/delegates/inbox"),
+                "access-1".into(),
+                "GET".into(),
+            ),
+            (
+                200,
+                json!({"items": [
+                {"kind":"question", "request_id":INBOX_QUESTION, "status":"pending",
+                 "question":"A test question"},
+                {"kind":"approval", "request_id":INBOX_APPROVAL, "status":"pending"}
+            ], "truncated":false}),
+            ),
+        );
+    })
+    .await;
+    let mut client = harness.client().await;
+    client
+        .ok("account.sign_in", json!({"sharing":"new","flow":"device"}))
+        .await;
+    eventually("signed in", || harness.account_state() == "signed_in").await;
+    client
+        .ok(
+            "coordination_advisories.notifications.display",
+            json!({"permission":"denied"}),
+        )
+        .await;
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let state = client.ok("owner_inbox.status", json!({})).await;
+            if state["count"] == 2 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the signed-in person's inbox is listed");
+    (harness, client)
+}
+
+fn replace_inbox_session(harness: &Harness) {
+    let (access, refresh) = harness.cloud.issue();
+    harness
+        .cloud
+        .state
+        .lock()
+        .unwrap()
+        .response_overrides
+        .insert(
+            (WHOAMI_PATH.into(), access.clone(), "GET".into()),
+            (
+                200,
+                json!({"user":{"id":"user-2"}, "currentWorkspace":{"id":WORKSPACE}}),
+            ),
+        );
+    // A separate process can replace the retained session before this
+    // Desktop's uploader target or sign-in generation has caught up.
+    harness
+        .core
+        .store
+        .update_latest(|store| {
+            let session = store.cloud_session.as_mut().unwrap();
+            session.access_token = Secret::new(access);
+            session.refresh_token = Some(Secret::new(refresh));
+        })
+        .unwrap();
+}
+
+#[tokio::test]
+async fn owner_inbox_answer_refuses_a_replacement_during_credential_lookup() {
+    let (harness, mut client) = signed_in_owner_inbox().await;
+    let path =
+        format!("/cloud/api/v1/workspaces/{WORKSPACE}/delegates/inbox/questions/{INBOX_QUESTION}");
+    let (parked, release) = harness.cloud.hold_next_response(WHOAMI_PATH);
+    let answer = tokio::spawn(async move {
+        client
+            .error(
+                "owner_inbox.answer",
+                json!({"request_id":INBOX_QUESTION,"answer":"Test answer"}),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), parked)
+        .await
+        .unwrap()
+        .unwrap();
+    replace_inbox_session(&harness);
+    release.send(()).unwrap();
+
+    assert_eq!(answer.await.unwrap().0, "unauthorized");
+    assert!(harness.cloud.requests(&path).is_empty());
+    harness.stop().await;
+}
+
+#[tokio::test]
+async fn owner_inbox_decide_never_retries_a_401_as_a_replacement_person() {
+    let (harness, mut client) = signed_in_owner_inbox().await;
+    let path = format!(
+        "/cloud/api/v1/workspaces/{WORKSPACE}/delegates/approval-requests/{INBOX_APPROVAL}"
+    );
+    harness
+        .cloud
+        .state
+        .lock()
+        .unwrap()
+        .response_overrides
+        .insert(
+            (path.clone(), "access-1".into(), "POST".into()),
+            (401, json!({})),
+        );
+    let (parked, release) = harness.cloud.hold_next_response(&path);
+    let decide = tokio::spawn(async move {
+        client
+            .error(
+                "owner_inbox.decide",
+                json!({"request_id":INBOX_APPROVAL,"decision":"approve"}),
+            )
+            .await
+    });
+    tokio::time::timeout(Duration::from_secs(5), parked)
+        .await
+        .unwrap()
+        .unwrap();
+    replace_inbox_session(&harness);
+    release.send(()).unwrap();
+
+    assert_eq!(decide.await.unwrap().0, "unauthorized");
+    let writes = harness.cloud.requests(&path);
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].bearer.as_deref(), Some("access-1"));
+    harness.stop().await;
+}
+
+#[tokio::test]
+async fn owner_inbox_decide_retries_a_401_once_as_the_same_person() {
+    let (harness, mut client) = signed_in_owner_inbox().await;
+    let path = format!(
+        "/cloud/api/v1/workspaces/{WORKSPACE}/delegates/approval-requests/{INBOX_APPROVAL}"
+    );
+    {
+        let mut state = harness.cloud.state.lock().unwrap();
+        state.response_overrides.insert(
+            (path.clone(), "access-1".into(), "POST".into()),
+            (401, json!({})),
+        );
+        state.response_overrides.insert(
+            (path.clone(), "access-2".into(), "POST".into()),
+            (
+                200,
+                json!({"status":"approved","approval_id":"approval-synthetic"}),
+            ),
+        );
+    }
+    let decided = client
+        .ok(
+            "owner_inbox.decide",
+            json!({"request_id":INBOX_APPROVAL,"decision":"approve"}),
+        )
+        .await;
+
+    assert_eq!(decided["approval_id"], "approval-synthetic");
+    let writes = harness.cloud.requests(&path);
+    assert_eq!(writes.len(), 2);
+    assert_eq!(writes[0].bearer.as_deref(), Some("access-1"));
+    assert_eq!(writes[1].bearer.as_deref(), Some("access-2"));
+    assert_eq!(writes[0].body, writes[1].body);
+    harness.stop().await;
+}
+
 #[tokio::test]
 async fn hosted_headers_use_only_the_pinned_desktop_login_and_follow_rotation() {
     let harness = Harness::start_with(|cloud, _| {
