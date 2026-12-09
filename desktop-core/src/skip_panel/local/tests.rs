@@ -612,6 +612,29 @@ sleep 60"#
     }
 
     #[tokio::test]
+    async fn spoken_turns_are_offered_only_with_a_ready_provider_and_the_panel_on() {
+        use crate::skip_panel::voice::{LOCAL_TURNS, UNAVAILABLE};
+        use crate::skip_panel::SkipPanel;
+        let ready = tempfile::tempdir().unwrap();
+        fake(ready.path(), "claude", CLAUDE_SIGNED_IN);
+        let panel = SkipPanel::new(ready.path(), None, local_with(ready.path(), &[]));
+        let state = panel.voice_state().await;
+        // An older app still sees no call; a newer one may talk in turns.
+        assert!(!state.available);
+        assert_eq!(state.reason.as_deref(), Some(UNAVAILABLE));
+        assert_eq!(state.mode.as_deref(), Some(LOCAL_TURNS));
+        // The panel turned off: no turns.
+        panel.set_enabled(false).await.unwrap();
+        assert_eq!(panel.voice_state().await.mode, None);
+        // Signed in but too old for an answer-only run: no turns.
+        let old = tempfile::tempdir().unwrap();
+        fake(old.path(), "claude", r#"if [ "$1" = --help ]; then echo '-p'; exit 0; fi
+echo '{"loggedIn": true}'"#);
+        let panel = SkipPanel::new(old.path(), None, local_with(old.path(), &[]));
+        assert_eq!(panel.voice_state().await.mode, None);
+    }
+
+    #[tokio::test]
     async fn a_run_past_its_time_is_stopped() {
         let mut command = tokio::process::Command::new("/bin/sh");
         command
