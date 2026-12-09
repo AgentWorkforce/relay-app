@@ -257,6 +257,12 @@ final class SkipPanelModel {
     /// page's own composer (never Home's direct-message draft), and the
     /// page's summary is asked again where pages are summarized.
     func connectionChanged() {
+        // Capture a page question before invalidation removes its pending
+        // turn. Home restores its own draft and scopes through pendingDraft.
+        if pendingDraft == nil, page?.key != "local-assistant", thread?.asking == true,
+           let question = thread?.turns.last, question.role == "user", pageDraft.isEmpty {
+            pageDraft = question.content
+        }
         state = nil
         invalidateLocalRequest()
         generation += 1

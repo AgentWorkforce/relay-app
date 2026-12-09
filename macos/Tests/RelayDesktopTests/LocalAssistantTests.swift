@@ -198,6 +198,40 @@ final class LocalAssistantTests: XCTestCase {
         XCTAssertEqual(core.callCount("messages.send"), 0)
     }
 
+    func testReconnectRestoresHomeDraftAndScopesWithoutEnteringThePageComposer() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let available = available
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.on("skip_panel.state") { _ in available }
+        core.on("skip_panel.ask") { _ in
+            release.wait()
+            return ["message": "Late answer", "suggestions": [], "actions": []]
+        }
+        let model = SkipPanelModel(client: CoreClient(socketPath: core.path))
+        let running = Task { await model.run(identity: "me|workspace") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled }
+        model.show(page)
+        model.draft = "Keep this local question"
+        let scope = OrchestratorScope(kind: "Session", title: "Visible session", reference: "codex:one")
+        model.scopes = [scope]
+        let sending = Task { await model.sendLocal() }
+        let asked = await eventually { core.callCount("skip_panel.ask") == 1 }
+        XCTAssertTrue(asked)
+        model.connectionChanged()
+        XCTAssertEqual(model.draft, "Keep this local question")
+        XCTAssertEqual(model.scopes, [scope])
+        XCTAssertEqual(model.pageDraft, "", "Home never restores into the page composer")
+        XCTAssertFalse(model.isAsking)
+        release.signal()
+        await sending.value
+        XCTAssertTrue(model.thread?.turns.isEmpty == true)
+        XCTAssertEqual(core.callCount("skip_panel.ask"), 1, "Reconnect never retries the question")
+        XCTAssertEqual(core.callCount("messages.send"), 0)
+    }
+
     func testHidingCapturedSessionDropsItsEvidenceBeforeSend() async {
         let core = FakeCore()
         defer { core.stop() }
