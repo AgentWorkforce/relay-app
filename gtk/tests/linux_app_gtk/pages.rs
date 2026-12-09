@@ -659,8 +659,8 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
     )
     .remove(0);
     assert!(
-        bar.allocated_height() >= 44,
-        "Search has generous vertical padding: content={}, allocated={}",
+        bar.allocated_height() == 32,
+        "Search matches the prototype height: content={}, allocated={}",
         bar.height(),
         bar.allocated_height()
     );

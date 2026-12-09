@@ -45,6 +45,8 @@ use tokio::sync::Notify;
 
 #[path = "linux_app_gtk/cobrand.rs"]
 mod cobrand;
+#[path = "linux_app_gtk/auto_connect.rs"]
+mod auto_connect;
 #[cfg(unix)]
 #[path = "linux_app_gtk/native_visibility.rs"]
 mod native_visibility;
@@ -6842,6 +6844,7 @@ fn main() -> ExitCode {
         .iter()
         .chain(pages::TESTS)
         .chain(cobrand::TESTS)
+        .chain(auto_connect::TESTS)
         .chain(session_queries::TESTS)
         .chain(skip_panel::TESTS)
         .chain(work_group_topics::TESTS)

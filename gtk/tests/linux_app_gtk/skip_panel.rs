@@ -189,7 +189,132 @@ fn local_stream_cancels_and_restores_on_core_disconnect(runtime: &tokio::runtime
     no_skip_messages(&case);
 }
 
+fn multiline_composer_keeps_newlines_and_submits_only_on_modifier_return(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let release = Arc::new(Notify::new());
+    let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let case = Case::with(runtime, |core| {
+        local(core);
+        let (release, first) = (release.clone(), first.clone());
+        core.answer(
+            "skip_panel.ask",
+            Answer::with(move |_| {
+                let (release, first) = (release.clone(), first.clone());
+                async move {
+                    if first.swap(false, Ordering::SeqCst) {
+                        release.notified().await;
+                    }
+                    Ok(json!({"message":"Done","suggestions":[],"actions":[]}))
+                }
+            }),
+        );
+    });
+    open(&case);
+    let shell = case.app.shell().unwrap();
+    assert!(!shell.skip.content.is_visible());
+    assert!(!shell.skip.context_chips.is_visible());
+    let input = shell.skip.entry.clone();
+    let controllers = input.view.observe_controllers();
+    let keys = (0..controllers.n_items())
+        .filter_map(|index| controllers.item(index))
+        .filter_map(|controller| controller.downcast::<gtk::EventControllerKey>().ok())
+        .find(|controller| controller.name().as_deref() == Some("skip-input-submit"))
+        .unwrap();
+    input.set_text("First line");
+    assert!(!keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Return,
+            &0u32,
+            &gtk::gdk::ModifierType::empty()
+        ]
+    ));
+    input
+        .view
+        .emit_by_name::<()>("insert-at-cursor", &[&"\nSecond line"]);
+    assert_eq!(input.text(), "First line\nSecond line");
+    assert!(case.called("skip_panel.ask").is_empty());
+    assert!(keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Return,
+            &0u32,
+            &gtk::gdk::ModifierType::META_MASK
+        ]
+    ));
+    case.pump(|case| case.called("skip_panel.ask").len() == 1);
+    assert_eq!(
+        case.called("skip_panel.ask")[0]["question"],
+        "First line\nSecond line"
+    );
+    input.set_text("Draft while busy");
+    assert!(keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Return,
+            &0u32,
+            &gtk::gdk::ModifierType::CONTROL_MASK
+        ]
+    ));
+    assert_eq!(case.called("skip_panel.ask").len(), 1);
+    assert_eq!(input.text(), "Draft while busy");
+    release.notify_one();
+    case.pump(|case| !case.app.with_state(|state| state.skip.asking()));
+    assert!(keys.emit_by_name::<bool>(
+        "key-pressed",
+        &[
+            &gtk::gdk::Key::Return,
+            &0u32,
+            &gtk::gdk::ModifierType::CONTROL_MASK
+        ]
+    ));
+    case.pump(|case| {
+        case.called("skip_panel.ask").len() == 2
+            && !case.app.with_state(|state| state.skip.asking())
+    });
+    assert_eq!(
+        case.called("skip_panel.ask")[1]["question"],
+        "Draft while busy"
+    );
+    no_skip_messages(&case);
+}
+
+fn multiline_context_picker_preserves_draft_and_does_not_submit(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, local);
+    open(&case);
+    let shell = case.app.shell().unwrap();
+    let mut menus = Vec::new();
+    walk(shell.skip.root.upcast_ref(), &mut |widget| {
+        if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
+            menus.push(menu.clone());
+        }
+    });
+    let popover = menus[0].popover().unwrap();
+    shell.skip.entry.set_text("A question\n@");
+    case.pump(|_| popover.is_visible());
+    buttons(&popover, "Session")[0].emit_clicked();
+    let row = case.app.session_rows().remove(0);
+    buttons(&popover, &row.title())[0].emit_clicked();
+    assert_eq!(shell.skip.entry.text(), "A question\n");
+    assert_eq!(shell.skip.scopes.borrow().len(), 1);
+    assert!(shell.skip.scopes.borrow()[0]
+        .reference
+        .contains(&row.session_id()));
+    assert!(shell.skip.context_chips.is_visible());
+    assert!(case.called("skip_panel.ask").is_empty());
+    no_skip_messages(&case);
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "multiline_composer_keeps_newlines_and_submits_only_on_modifier_return",
+        multiline_composer_keeps_newlines_and_submits_only_on_modifier_return,
+    ),
+    (
+        "multiline_context_picker_preserves_draft_and_does_not_submit",
+        multiline_context_picker_preserves_draft_and_does_not_submit,
+    ),
     (
         "local_stream_cancels_and_restores_on_core_disconnect",
         local_stream_cancels_and_restores_on_core_disconnect,

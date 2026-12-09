@@ -1,12 +1,13 @@
 //! The Orchestrator + and @ context picker. References stay visible and
 //! editable in the draft and use source-qualified session identities.
+use super::input::Input;
 use crate::ui::{
     app::App,
     widgets::{self, text, vbox, LabelStyle},
 };
 use gtk4::{self as gtk, prelude::*};
 
-pub(super) fn button(app: &App, entry: &gtk::Entry) -> gtk::MenuButton {
+pub(super) fn button(app: &App, entry: &Input) -> gtk::MenuButton {
     let button = gtk::MenuButton::new();
     button.add_css_class("flat");
     button.set_always_show_arrow(false);
@@ -32,7 +33,7 @@ pub(super) fn button(app: &App, entry: &gtk::Entry) -> gtk::MenuButton {
     button
 }
 
-fn categories(app: &App, pop: &gtk::Popover, entry: &gtk::Entry) {
+fn categories(app: &App, pop: &gtk::Popover, entry: &Input) {
     let content = vbox(6, &[]);
     widgets::pad(&content, 14, None, None);
     crate::ui::zoom::size(&content, 300, -1);
@@ -57,7 +58,7 @@ fn categories(app: &App, pop: &gtk::Popover, entry: &gtk::Entry) {
     pop.set_child(Some(&content));
 }
 
-fn choices(app: &App, pop: &gtk::Popover, entry: &gtk::Entry, kind: &'static str) {
+fn choices(app: &App, pop: &gtk::Popover, entry: &Input, kind: &'static str) {
     let content = vbox(10, &[]);
     widgets::pad(&content, 14, None, None);
     crate::ui::zoom::size(&content, 300, -1);

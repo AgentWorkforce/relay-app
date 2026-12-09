@@ -46,6 +46,7 @@ mod agent_names;
 mod agent_settings_rows;
 pub mod app;
 mod appearance_preview;
+mod auto_connect_settings;
 pub mod chat;
 mod coordination_advisories;
 mod core_settings;

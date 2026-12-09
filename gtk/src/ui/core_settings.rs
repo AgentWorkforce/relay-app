@@ -76,6 +76,7 @@ impl App {
     /// beside its row until the core answers; a failure reverts it and shows
     /// under `row`.
     pub fn set_setting(&self, change: SettingsChange, row: SettingRow) {
+        let auto_connect_changed = change.auto_activate.is_some();
         let submitted = SubmittedDrafts::of(self, &change);
         let token = self.update_state(|state| state.begin_setting(change.clone()));
         // The switch that asked is drawn again with its spinner once its
@@ -91,6 +92,9 @@ impl App {
             // Antigravity's hooks are also its provider row's state.
             if row == SettingRow::AntigravityDelivery && error.is_none() {
                 app.refresh_tools();
+            }
+            if auto_connect_changed && error.is_none() {
+                app.refresh_uploader(false);
             }
             app.settings_changed();
         });

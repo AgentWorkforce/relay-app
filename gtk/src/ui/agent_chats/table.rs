@@ -8,7 +8,7 @@ use crate::models::{
     SESSION_COLUMNS_KEY,
 };
 pub(super) use display::connect;
-use rows::{append_row, bulk};
+use rows::{append_row, append_thread_row, bulk};
 
 pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
     panel.toolbar.set_visible(app.skip_enabled());
@@ -52,14 +52,16 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
         _ => Vec::new(),
     };
     let signature = format!(
-        "table|{:?}|{:?}|{presence:?}|{:?}|{:?}|{}|{}|{:?}|{selection:?}|{groups:?}|{topics:?}|{}",
+        "table|{:?}|{:?}|{presence:?}|{:?}|{:?}|{}|{}|{:?}|{}|{:?}|{selection:?}|{groups:?}|{topics:?}|{}",
         panel.collapsed.borrow(),
         statuses,
         app.session_view_configuration(),
         app.hidden_sessions(),
         all_rows.len(),
         app.projects_identity(),
-        layout,
+        layout.value(),
+        now.timestamp() / 60,
+        crate::ui::zoom::current(),
         serde_json::to_string(&rows).unwrap_or_default()
     );
     if *panel.drawn.borrow() == signature {
@@ -214,40 +216,50 @@ fn render_pipeline_group(
     if !open {
         return;
     }
-    for row in &members {
-        append_row(app, data, row);
+    for (depth, node) in group.outline() {
+        if let Some(row) = members.iter().find(|row| {
+            row.source() == node.session.source && row.session_id() == node.session.session_id
+        }) {
+            append_thread_row(app, data, row, depth);
+        } else {
+            render_remote(app, data, group, node, depth);
+        }
     }
-    render_remote(app, data, group, &members);
 }
 fn render_remote(
     app: &App,
     data: &TableData<'_>,
     group: &crate::models::WorkGroupTopic,
-    members: &[&LocalSessionRow],
+    node: &crate::models::WorkGroupNode,
+    depth: usize,
 ) {
-    let now = chrono::Utc::now();
-    for (depth, node) in group.outline() {
-        let key = format!("{}:{}", node.session.source, node.session.session_id);
-        if app.session_hidden(&key) {
-            continue;
-        }
-        if app.local_session_rows().iter().any(|row| {
+    let key = format!("{}:{}", node.session.source, node.session.session_id);
+    if app.session_hidden(&key)
+        || app.local_session_rows().iter().any(|row| {
             row.source() == node.session.source && row.session_id() == node.session.session_id
-        }) {
-            continue;
-        }
-        data.panel
-            .list
-            .append(&crate::ui::work_group_topics::work_group_session(
-                app,
-                &group.id,
-                node,
-                depth,
-                node.is_present(now),
-                true,
-            ));
+        })
+    {
+        return;
     }
+    let button = crate::ui::work_group_topics::work_group_session(
+        app,
+        &group.id,
+        node,
+        depth,
+        node.is_present(chrono::Utc::now()),
+        true,
+    );
+    crate::ui::zoom::margins(&button, 0, 18, 0, 50);
+    button.add_css_class("session-table-remote");
+    if let Some(content) = button.child().and_downcast::<gtk::Box>() {
+        if let Some(badge) = content.first_child() {
+            content.remove(&badge);
+        }
+        content.prepend(&appearance::badge(&node.session.source));
+    }
+    data.panel.list.append(&button);
 }
+
 fn render_flat(app: &App, data: &TableData<'_>, grouping: u32, grouped: &HashSet<String>) {
     let shown: Vec<_> = data
         .rows
@@ -329,9 +341,10 @@ fn header(
     });
     panel.table_header.append(&select);
     for column in layout.visible() {
+        let button = column_header(app, panel, layout, column);
         panel
             .table_header
-            .append(&column_header(app, panel, layout, column));
+            .append(&column_widget(&button, layout, column, 32));
     }
 }
 
@@ -427,4 +440,23 @@ fn activity(app: &App, row: &LocalSessionRow) -> String {
             .activity(row)
             .to_string()
     })
+}
+
+/// A long machine name must not move its cells away from the header grid.
+fn column_widget(
+    widget: &impl IsA<gtk::Widget>,
+    layout: &SessionColumnLayout,
+    column: SessionColumn,
+    height: i32,
+) -> gtk::Widget {
+    if Some(column) == layout.expanding_column() {
+        return widget.as_ref().clone();
+    }
+    let fixed = widgets::Sized::new(
+        crate::ui::zoom::px(layout.width(column)),
+        crate::ui::zoom::px(height),
+        widget,
+    );
+    fixed.set_overflow(gtk::Overflow::Hidden);
+    fixed.upcast()
 }

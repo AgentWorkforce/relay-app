@@ -232,27 +232,36 @@ button.skip-link label, button.skip-link image { color: $accent; }
 .session-table-row { min-height: 56px; padding: 0 18px; color: $secondary; }
 .session-table-row.stripe { background: $card; }
 .session-table-row:hover, .session-table-row.selected { background: $hover; }
+.session-table-remote { min-height: 56px; padding: 0; border: 0; }
+.session-table-remote label.row-title { font-size: 14px; font-weight: 500; }
 .session-table-row label { font-size: 13px; font-weight: 400; }
 .session-table-row label.row-title { font-size: 14px; font-weight: 500; color: $text; }
 .session-table-row label.caption { font-size: 13px; }
 .session-table-row button { padding: 0; margin: 0; border: 0; border-radius: 0; box-shadow: none; background: transparent; min-height: 0; }
 .session-table-row checkbutton, .session-table-header checkbutton { min-width: 28px; min-height: 20px; padding: 0; margin: 0; }
-.session-table-row checkbutton check, .session-table-header checkbutton check { min-width: 10px; min-height: 10px; margin: 5px; border: 1px solid $tertiary; border-radius: 2px; background: transparent; }
+.session-table-row checkbutton check, .session-table-header checkbutton check { min-width: 9px; min-height: 9px; margin: 0; padding: 0; border: 1px solid $tertiary; border-radius: 2px; background: transparent; }
 .session-table-row checkbutton check:checked, .session-table-header checkbutton check:checked { background: $accent; }
 .session-table-row switch { min-width: 30px; min-height: 18px; border: 0; background: $switch_off; margin: 0; padding: 0; }
 .session-table-row switch:checked { background: $accent; }
 .session-table-row switch slider { min-width: 14px; min-height: 14px; border: 0; margin: 2px; background: white; padding: 0; }
 .session-table-avatar { background: white; border-radius: 100%; }
-.session-table-badge { border-radius: 100%; border: 1.5px solid white; background: $window; }
+.agent-tile.session-table-badge { min-width: 11px; min-height: 11px; padding: 0; border-radius: 100%; border: 1.5px solid white; background: $window; }
 .session-table-status.idle .dot { background: #7cab95; }
 .session-table-status.active .dot { box-shadow: 0 0 0 3px rgba(99,209,139,0.25); }
+.session-display-options { font-size: 13px; }
+.session-display-options flowboxchild { padding: 0; margin: 0; border: 0; }
+.session-display-options button.session-column-chip { min-height: 22px; padding: 0 7px; border-radius: 6px; font-size: 12px; color: $secondary; background: transparent; border: 1px solid $border; }
+.session-display-options button.session-column-chip:checked { background: $card; color: $text; }
+.session-display-options dropdown > button { min-height: 26px; padding: 0 8px; border-radius: 6px; border: 0; }
+.session-display-options switch { min-width: 30px; min-height: 18px; padding: 0; border: 0; }
+.session-display-options switch slider { min-width: 14px; min-height: 14px; margin: 2px; border: 0; }
 .session-table-search { padding: 24px 18px 16px 18px; }
 .session-table-search entry { min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: $card; font-size: 13px; box-shadow: none; }
 .session-table-search menubutton > button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: $card; font-size: 14px; font-weight: 400; box-shadow: none; }
 /* Home, Sessions' agent chats and Your machines (ui/home.rs, ui/agent_chats.rs, ui/machine_page.rs), as the Mac's HomePage, AgentChatsPanel and WorkspaceNavigation. */
 .home-page { background-color: $window; }
-.home-heading { font-size: 28px; font-weight: 500; }
-.home-composer { background-color: $card; border: 1px solid $input_border; border-radius: 12px; }
+.home-heading { font-size: 24px; font-weight: 500; }
+.home-composer { padding: 14px; background-color: $card; border: 1px solid $input_border; border-radius: 12px; }
 .home-composer:focus-within { border-color: $accent; }
 .home-composer entry.flat, .home-composer entry.flat:focus { background: transparent; border: 0; box-shadow: none; outline: none; font-size: 14px; }
 .home-section-title { font-size: 15px; font-weight: 600; }
@@ -339,6 +348,8 @@ label.relay-marker { font-size: 11px; font-weight: 600; color: $accent; }
 .chat-composer.typing { border-color: $ring; box-shadow: inset 0 0 0 1px $ring; }
 textview.chat-input, textview.chat-input text { background: transparent; color: $text; border: 0; outline: none; box-shadow: none; padding: 0; caret-color: $text; }
 textview.chat-input { padding-top: 5px; padding-bottom: 5px; }
+textview.home-message-input { font-size: 14px; padding: 0; }
+label.home-message-placeholder { font-size: 14px; }
 .presence-badge { border-radius: 9px; padding: 0 7px; font-size: 10px; font-weight: 600; color: $secondary; background-color: alpha($secondary, 0.14); }
 .presence-badge.online { color: $green; background-color: alpha($green, 0.14); }
 .transcript-latest-row { border-top: 1px solid $border; }

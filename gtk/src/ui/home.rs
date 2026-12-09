@@ -36,7 +36,7 @@ const BUILDING_EVERY: Duration = Duration::from_secs(5);
 /// …this many times at most: two minutes.
 const BUILDING_READS: u32 = 24;
 /// The reading column's width, as the Mac's.
-const COLUMN_WIDTH: i32 = 760;
+const COLUMN_WIDTH: i32 = 640;
 
 /// Home's widgets.
 pub struct HomePage {

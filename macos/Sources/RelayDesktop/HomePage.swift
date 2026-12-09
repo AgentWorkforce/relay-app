@@ -44,7 +44,7 @@ struct HomePage: View {
                 HomeConversation(panel: model.skipPanel)
                     .padding(.horizontal, zoom.scale(28))
                     .padding(.vertical, zoom.scale(36))
-                    .frame(maxWidth: zoom.scale(760))
+                    .frame(maxWidth: zoom.scale(696))
                     .containerRelativeFrame(.vertical, alignment: .center)
                     .frame(maxWidth: .infinity)
             }
@@ -63,11 +63,11 @@ private struct HomeConversation: View {
         VStack(alignment: .leading, spacing: zoom.scale(16)) {
             if turns.isEmpty {
                 HStack(spacing: zoom.scale(10)) {
-                    BrandMarkView(width: 30)
-                    Text(HomeCopy.heading).zoomFont(size: 28, weight: .medium)
+                    BrandMarkView(width: 28)
+                    Text(HomeCopy.heading).zoomFont(size: 24, weight: .medium)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.top, zoom.scale(24))
+                .padding(.top, zoom.scale(24)).padding(.bottom, zoom.scale(12))
             }
             ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
                 SkipTurnRow(turn: SkipTurn(content: turn.role == "user" ? OrchestratorDraft.visible(turn.content) : turn.content, role: turn.role))
@@ -105,9 +105,8 @@ private struct HomeConversation: View {
                 }
             }
             TextField(HomeCopy.placeholder, text: $panel.draft, axis: .vertical)
-                .textFieldStyle(.plain).zoomFont(size: 14).lineLimit(3...8)
-                .accessibilityLabel("Ask Agent Relay").focused($composerFocused)
-                .onSubmit { send() }
+                .textFieldStyle(.plain).zoomFont(size: 14).lineLimit(2...8)
+                .accessibilityLabel("Ask Skip").focused($composerFocused)
             HStack(spacing: zoom.scale(8)) {
                 OrchestratorContextButton(draft: $panel.draft, scopes: $panel.scopes)
                 Spacer(minLength: 0)
@@ -131,6 +130,7 @@ private struct HomeConversation: View {
             }
         }
         .padding(zoom.scale(14))
+        .zoomFrame(minHeight: 110)
         .background(RoundedRectangle(cornerRadius: 12).fill(CloudTheme.card))
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(composerFocused ? CloudTheme.primary : CloudTheme.input, lineWidth: 1))
     }
