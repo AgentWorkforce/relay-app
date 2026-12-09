@@ -77,8 +77,9 @@ struct LocalSessionsView: View {
     }
 
     private func updateOrdinals() { rowOrdinals = Dictionary(uniqueKeysWithValues: allRows.enumerated().map { ($0.element.id, $0.offset) }) }
+    private var presentedColumns: SessionColumnLayout { model.sessionColumns.presented(in: tableWidth) }
     private func columnWidth(_ column: SessionColumn) -> CGFloat {
-        model.sessionColumns.width(for: column) + (column == model.sessionColumns.expandingColumn ? max(0, tableWidth - model.sessionColumns.minimumWidth) : 0)
+        presentedColumns.width(for: column) + (column == presentedColumns.expandingColumn ? max(0, tableWidth - presentedColumns.minimumWidth) : 0)
     }
     private func reportVisibility() { model.sessionListVisibilityChanged(onScreen && visible && model.selectedLocalSession == nil) }
 
@@ -115,9 +116,10 @@ struct LocalSessionsView: View {
                                 }
                             }
                         }
-                    }.frame(minWidth: max(geometry.size.width, zoom.scale(model.sessionColumns.minimumWidth)), alignment: .leading)
+                    }.frame(minWidth: max(geometry.size.width, zoom.scale(presentedColumns.minimumWidth)), alignment: .leading)
                 }
                 .onChange(of: geometry.size.width, initial: true) { _, width in tableWidth = width / zoom.scale(1) }
+                .onChange(of: zoom.factor) { tableWidth = geometry.size.width / zoom.scale(1) }
             }
             if let error = model.sessionsError {
                 Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning).zoomPadding(.horizontal, 18)
@@ -163,19 +165,22 @@ struct LocalSessionsView: View {
         HStack(spacing: 12) {
             Toggle("Select all", isOn: Binding(get: { !rows.isEmpty && selection == Set(rows.map(\.id)) }, set: { selection = $0 ? Set(rows.map(\.id)) : [] }))
                 .labelsHidden().toggleStyle(SessionTableCheckboxStyle()).zoomFrame(width: 28, alignment: .leading)
-            ForEach(model.sessionColumns.visible) { column in
+            ForEach(presentedColumns.visible) { column in
                 Button {
                     if let sort = column.sortColumn { model.sessionSort.select(sort) }
                 } label: {
                     HStack(spacing: 5) {
-                        Text(column.title).fixedSize(horizontal: true, vertical: false)
+                        if column != .upload || !presentedColumns.hidesUploadLabel {
+                            Text(column.title).fixedSize(horizontal: true, vertical: false)
+                        }
                         if column == .session { Text(allRows.count.formatted()).foregroundStyle(CloudTheme.secondary) }
-                        if let sort = column.sortColumn, model.sessionSort.column == sort {
+                        if let sort = column.sortColumn, model.sessionSort.column == sort, column != .upload || !presentedColumns.hidesUploadLabel {
                             Image(systemName: model.sessionSort.ascending ? "arrow.up" : "arrow.down").zoomFont(size: 10)
                         }
                         Spacer(minLength: 0)
                     }
-                }.foregroundStyle(column.sortColumn == model.sessionSort.column ? CloudTheme.foreground : CloudTheme.placeholder)
+                }.accessibilityLabel(column.title)
+                .foregroundStyle(column.sortColumn == model.sessionSort.column ? CloudTheme.foreground : CloudTheme.placeholder)
                 .buttonStyle(.plain).disabled(column.sortColumn == nil)
                     .help(column.sortColumn == nil ? "Machine sorting is not available for local sessions." : "Sort by \(column.title.lowercased())")
                     .zoomFrame(width: columnWidth(column), alignment: .leading)
@@ -243,7 +248,7 @@ struct LocalSessionsView: View {
         HStack(spacing: 12) {
             Toggle("Select \(row.title)", isOn: Binding(get: { selection.contains(row.id) }, set: { if $0 { selection.insert(row.id) } else { selection.remove(row.id) } }))
                 .labelsHidden().toggleStyle(SessionTableCheckboxStyle()).zoomFrame(width: 28, alignment: .leading)
-            ForEach(model.sessionColumns.visible) { column in
+            ForEach(presentedColumns.visible) { column in
                 cell(column, row: row, depth: depth).zoomFrame(width: columnWidth(column), alignment: .leading)
             }
         }.zoomFont(size: 13, weight: .regular).foregroundStyle(CloudTheme.secondary)
@@ -297,8 +302,14 @@ struct LocalSessionsView: View {
             if let upload = row.upload {
                 HStack(spacing: 6) {
                     SessionStatusCell(state: model.uploadState(for: upload), stopping: model.stoppingUploads.contains(row.id), table: true)
-                    Text(model.uploadState(for: upload).label(for: upload).replacingOccurrences(of: "Uploads in", with: "In").replacingOccurrences(of: "Uploading…", with: "Uploading")).lineLimit(1).foregroundStyle(CloudTheme.secondary)
-                }
+                    if !presentedColumns.hidesUploadLabel {
+                        Text(model.uploadState(for: upload).label(for: upload).replacingOccurrences(of: "Uploads in", with: "In").replacingOccurrences(of: "Uploading…", with: "Uploading")).lineLimit(1).foregroundStyle(CloudTheme.secondary)
+                    }
+                }.help(model.uploadState(for: upload).label(for: upload))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Upload for \(row.title): \(model.uploadState(for: upload).label(for: upload))")
+            } else if presentedColumns.hidesUploadLabel {
+                Image(systemName: "clock").foregroundStyle(CloudTheme.secondary).help("Indexing").accessibilityLabel("Indexing")
             } else { Text("Indexing").foregroundStyle(CloudTheme.secondary) }
         }
     }

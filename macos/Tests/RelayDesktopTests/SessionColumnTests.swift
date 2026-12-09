@@ -22,6 +22,27 @@ final class SessionColumnTests: XCTestCase {
         XCTAssertEqual(layout.expandingColumn, layout.visible.last)
     }
 
+    func testCompactTableFitsMinimumWindowWithoutOverwritingDisplayChoices() {
+        var saved = SessionColumnLayout()
+        saved.setWidth(555, for: .session)
+        saved.setWidth(350, for: .upload)
+        saved.setVisible(true, for: .project)
+        let before = saved
+        let compact = saved.presented(in: 980 - 272)
+        XCTAssertLessThanOrEqual(compact.minimumWidth, 708)
+        XCTAssertFalse(compact.visible.contains(.machine))
+        XCTAssertFalse(compact.visible.contains(.project))
+        XCTAssertEqual(compact.width(for: .upload), 24)
+        XCTAssertTrue(compact.hidesUploadLabel)
+        XCTAssertEqual(SessionColumnLayout(data: saved.data), before)
+        XCTAssertEqual(saved.presented(in: 2000), saved)
+        let intermediate = SessionColumnLayout().presented(in: 800)
+        XCTAssertTrue(intermediate.visible.contains(.machine))
+        XCTAssertLessThanOrEqual(intermediate.minimumWidth, 800)
+        XCTAssertEqual(saved.width(for: .session), 555)
+        XCTAssertEqual(saved.width(for: .upload), 350)
+    }
+
     func testDefaultsAndEveryColumnCanBeHiddenExceptTheLast() {
         var layout = SessionColumnLayout()
         XCTAssertEqual(layout.visible, [.session, .machine, .status, .updated, .relay, .upload])

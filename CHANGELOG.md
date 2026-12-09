@@ -14,6 +14,9 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS:** The Sessions table keeps its main columns visible at the minimum window size, with compact upload icons and optional columns restored when the window widens. Your Display choices are kept.
+- **Linux and Windows:** The Sessions table uses the same compact columns and upload icons at narrow widths.
+
 - **Connecting sessions to Relay no longer depends on what you upload.** On macOS, Linux and Windows, *Auto-activate* (the `auto_activate` setting) alone now decides which sessions join Agent Relay by themselves, whatever your Upload policy; Upload policy only decides which sessions upload. Putting a session on the relay yourself no longer starts uploading it. Deleting a session's upload still keeps it off the relay, and Hide is unchanged. Nothing changes when you update: if you used an earlier version, sessions keep joining by themselves only when they upload, and a session you had already put on the relay is still uploaded as before, until you next change Auto-activate in Settings.
 - **macOS:** Settings adopts the compact prototype layout, with All agents grouped by setup and detection, separate Messages and Starting agents pages, and Sharing & privacy for automatic Relay connections and uploads. Session details resize and remember their width and visibility; edit an agent's Relay name directly in its details. Request diagnostics show compact rows that expand to their existing evidence.
 - **Linux and Windows:** Settings, the provider catalog, resizable session details, Relay name editing and compact request diagnostics match the macOS redesign.

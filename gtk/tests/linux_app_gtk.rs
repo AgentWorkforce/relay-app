@@ -70,6 +70,8 @@ mod work_group_topics;
 mod zoom;
 #[path = "linux_app_gtk/session_details.rs"]
 mod session_details;
+#[path = "linux_app_gtk/session_table_resize.rs"]
+mod session_table_resize;
 
 /// Inspect the actual action subtree, including its loaded provider artwork.
 /// A plain gtk::Button label (the old refresh path) cannot satisfy this.
@@ -6856,6 +6858,7 @@ fn main() -> ExitCode {
         .chain(cobrand::TESTS)
         .chain(auto_connect::TESTS)
         .chain(session_queries::TESTS)
+        .chain(session_table_resize::TESTS)
         .chain(skip_panel::TESTS)
         .chain(skip_scopes::TESTS)
         .chain(work_group_topics::TESTS)
