@@ -253,7 +253,7 @@ fn reclaim_in(root: &Path, policy: &Policy) -> Result<Value> {
 
 /// `reclaim --json`: release what decommissioned installs no longer need.
 pub fn reclaim() -> Result<()> {
-    let root = super::home()?.join(".agentworkforce/probe");
+    let root = super::root()?;
     bridge::emit(reclaim_in(&root, &Policy::default())?);
     Ok(())
 }

@@ -290,9 +290,7 @@ pub(crate) fn enforce_selection_from(
 }
 
 pub fn installs() -> Result<()> {
-    emit(installs_value(
-        &super::home()?.join(".agentworkforce/probe"),
-    )?);
+    emit(installs_value(&super::root()?)?);
     Ok(())
 }
 /// Every install under `root` with a `config.json`. A decommissioned install
@@ -566,7 +564,7 @@ fn sharing_status_value(root: &Path, options: &SharingStatus) -> Result<Value> {
     Ok(json!({ "installs": installs }))
 }
 fn sharing_status(options: &SharingStatus) -> Result<()> {
-    let value = sharing_status_value(&super::home()?.join(".agentworkforce/probe"), options)?;
+    let value = sharing_status_value(&super::root()?, options)?;
     if json_mode() {
         emit(value);
         return Ok(());
