@@ -80,14 +80,13 @@ pub fn run(arguments: &[String]) -> i32 {
         eprintln!("mcp-headers needs --site, --workspace and --account.");
         return 2;
     };
+    let provider = value("--provider").map(String::as_str);
+    if arguments.iter().any(|argument| argument == "--provider") && provider != Some("codex") {
+        eprintln!("mcp-headers needs --provider codex when a provider is requested.");
+        return 2;
+    }
     let socket = value("--socket").map(std::path::Path::new);
-    match print_at(
-        socket,
-        site,
-        workspace,
-        account,
-        value("--provider").map(String::as_str),
-    ) {
+    match print_at(socket, site, workspace, account, provider) {
         Ok(()) => 0,
         Err(error) => {
             eprintln!("{error}");
@@ -128,6 +127,21 @@ mod tests {
         )
         .unwrap();
         assert_eq!(result["Authorization"], "Bearer codex-grant");
+    }
+
+    #[test]
+    fn incomplete_provider_flag_never_falls_back_to_the_app_bearer() {
+        let args = [
+            "--site",
+            "https://agentrelay.com",
+            "--workspace",
+            "workspace-1",
+            "--account",
+            "account-1",
+            "--provider",
+        ]
+        .map(str::to_string);
+        assert_eq!(run(&args), 2);
     }
 
     #[test]
