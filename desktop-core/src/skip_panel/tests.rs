@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use std::collections::BTreeMap;
 
 fn page(text: &str) -> SkipPage {
     SkipPage {
@@ -24,8 +25,18 @@ fn ask(text: &str, turns: Vec<SkipTurn>, question: Option<&str>) -> SkipAskParam
     }
 }
 
-#[test]
-fn the_panel_is_on_by_default_and_the_environment_wins() {
+/// A panel in `dir` whose providers are named but not installed, so no
+/// real command line is ever found or run.
+pub(super) fn offline(dir: &Path, environment: Option<String>) -> SkipPanel {
+    let env = BTreeMap::from([
+        ("RELAY_DESKTOP_CLAUDE".to_string(), dir.join("no-claude").display().to_string()),
+        ("RELAY_DESKTOP_CODEX".to_string(), dir.join("no-codex").display().to_string()),
+    ]);
+    SkipPanel::new(dir, environment, Local::new(env, dir, dir))
+}
+
+#[tokio::test]
+async fn the_setting_is_on_by_default_and_the_environment_wins() {
     assert!(!enabled(None, false));
     assert!(enabled(None, true));
     assert!(enabled(Some("1"), false));
@@ -33,19 +44,65 @@ fn the_panel_is_on_by_default_and_the_environment_wins() {
     assert!(!enabled(Some("0"), true));
     assert!(enabled(Some("maybe"), true));
     let dir = tempfile::tempdir().unwrap();
-    let panel = SkipPanel::new(dir.path(), None);
-    assert!(panel.state().enabled);
-    assert!(!panel.set_enabled(false).unwrap().enabled);
-    assert!(!panel.state().enabled);
-    assert!(panel.set_enabled(true).unwrap().enabled);
-    assert!(!panel.state().enabled_by_environment);
+    let panel = offline(dir.path(), None);
+    assert!(panel.is_enabled());
+    panel.set_enabled(false).await.unwrap();
+    assert!(!panel.is_enabled());
+    assert!(panel.turns_for(&ask("x", vec![], None)).is_err());
+    panel.set_enabled(true).await.unwrap();
+    assert!(panel.is_enabled());
+    assert!(!panel.state().await.enabled_by_environment);
     // A setting saved without its value is on too.
     std::fs::write(dir.path().join(SETTING_FILE), b"{}").unwrap();
-    assert!(panel.state().enabled);
-    let forced = SkipPanel::new(dir.path(), Some("0".into()));
-    let state = forced.state();
+    assert!(panel.is_enabled());
+    let forced = offline(dir.path(), Some("0".into()));
+    let state = forced.state().await;
     assert!(!state.enabled && state.enabled_by_environment);
     assert!(forced.turns_for(&ask("x", vec![], None)).is_err());
+}
+
+#[tokio::test]
+async fn with_no_provider_the_panel_is_unavailable_and_asks_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let panel = offline(dir.path(), Some("1".into()));
+    let state = panel.state().await;
+    // On by the environment, but nothing can answer: the app hides Skip.
+    assert!(!state.enabled && !state.available);
+    assert_eq!(state.backend.as_deref(), Some(local::BACKEND));
+    assert_eq!(state.provider, None);
+    let refused = panel.ask(answers::tests::by(None), &ask("rows", vec![], None)).await.unwrap_err();
+    assert_eq!(refused.data.kind, ErrorKind::Refused);
+    assert!(refused.message.contains("Claude Code isn't installed"));
+    assert!(refused.message.contains("Codex isn't installed"));
+    let refused = panel.ask_stream(answers::tests::by(None), &ask("rows", vec![], None)).await.unwrap_err();
+    assert_eq!(refused.data.kind, ErrorKind::Refused);
+}
+
+#[test]
+fn the_state_names_the_backend_so_an_old_core_reads_as_unavailable() {
+    let state = SkipPanelState {
+        enabled: true,
+        enabled_by_environment: false,
+        available: true,
+        backend: Some(local::BACKEND.into()),
+        provider: Some("claude".into()),
+    };
+    assert_eq!(
+        serde_json::to_value(&state).unwrap(),
+        json!({"enabled": true, "enabled_by_environment": false, "available": true,
+               "backend": "local_provider", "provider": "claude"})
+    );
+    // What an older core sent: no backend, so not available.
+    let old: SkipPanelState =
+        serde_json::from_value(json!({"enabled": true, "enabled_by_environment": false})).unwrap();
+    assert!(!old.available && old.backend.is_none() && old.provider.is_none());
+    let none = SkipPanelState {
+        available: false,
+        provider: None,
+        ..state
+    };
+    let sent = serde_json::to_value(&none).unwrap();
+    assert!(sent.get("provider").is_none());
 }
 
 #[test]
@@ -56,7 +113,10 @@ fn a_page_opens_with_its_contents_and_the_summary_request() {
     assert_eq!(role, "user");
     assert!(content.starts_with(PAGE_PREAMBLE));
     assert!(content.contains("Page: Sessions\n---\n- fix-ci · claude · working\n---"));
-    assert!(content.contains(APP_CONTROL));
+    assert!(!content.contains(APP_CONTROL));
+    assert!(!content.contains("ACTIONS:"));
+    assert!(!QUESTION_SUFFIX.contains("ACTIONS:"));
+    assert!(!SPOKEN_SUFFIX.contains("ACTIONS:"));
     assert!(content.ends_with(SUMMARY_REQUEST));
 }
 

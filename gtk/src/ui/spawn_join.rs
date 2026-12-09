@@ -176,7 +176,7 @@ impl App {
         let opening = SessionOpening::for_session(&row, session.as_ref(), listed.as_ref());
         let spawned_plan = SessionOpening::spawned_live_plan(&row, session.as_ref());
         let can_open = SessionOpening::may_request_plan(&row, session.as_ref()) || spawned_plan.is_some();
-        page.open.set_visible(can_open);
+        page.open.set_visible(can_open && SpawnHandover::of(session.as_ref()) != Some(SpawnHandover::TakeOver));
         page.open
             .set_sensitive(!page.join.opening.borrow().contains(&row.key()));
         if can_open {

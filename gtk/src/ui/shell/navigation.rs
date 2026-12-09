@@ -3,9 +3,9 @@
 //! reference, word for word.
 
 use crate::models::{
-    MachineKind, SavedSessionView, SAVED_VIEW_DEFAULT, SAVED_VIEW_DELETE, SAVED_VIEW_NOT_BY_DEFAULT,
-    SAVED_VIEW_OPEN_BY_DEFAULT, SIDEBAR_HOME, SIDEBAR_MACHINES, SIDEBAR_NO_SAVED_VIEWS,
-    SIDEBAR_SAVED_VIEWS, SIDEBAR_SESSIONS, SIDEBAR_THIS_COMPUTER,
+    SavedSessionView, SAVED_VIEW_DEFAULT, SAVED_VIEW_DELETE, SAVED_VIEW_NOT_BY_DEFAULT,
+    SAVED_VIEW_OPEN_BY_DEFAULT, SIDEBAR_HOME, SIDEBAR_NO_SAVED_VIEWS, SIDEBAR_SAVED_VIEWS,
+    SIDEBAR_SESSIONS,
 };
 use crate::ui::app::App;
 use crate::ui::rows::{menu, on_press, MenuItems};
@@ -14,9 +14,6 @@ use crate::ui::widgets::{self, hbox, sidebar_row, text, Callback, LabelStyle, Ro
 use gtk::prelude::*;
 use gtk4 as gtk;
 
-/// Whether Your machines is closed, as the Mac's
-/// `workspaceNavigation.machinesCollapsed`.
-const MACHINES_COLLAPSED: &str = "workspaceNavigation.machinesCollapsed";
 /// Whether Saved views is open; unset until the person opens or closes it,
 /// when it starts closed while there are none.
 const SAVED_VIEWS_OPEN: &str = "workspaceNavigation.savedViewsOpen";
@@ -36,16 +33,23 @@ impl App {
                     .map(|view| view.id)
             })
             .flatten();
-        rows.append(&sidebar_row(
-            SIDEBAR_HOME,
-            RowExtras {
-                icon: Some("go-home-symbolic"),
-                selected: page == Page::Home,
-                ..Default::default()
-            },
-            self.on(|app| app.go(Page::Home)),
-        ));
-        let total = self.with_state(|state| state.status.as_ref().map(|status| status.total_sessions as usize));
+        if self.skip_enabled() {
+            rows.append(&sidebar_row(
+                SIDEBAR_HOME,
+                RowExtras {
+                    icon: Some("go-home-symbolic"),
+                    selected: page == Page::Home,
+                    ..Default::default()
+                },
+                self.on(|app| app.go(Page::Home)),
+            ));
+        }
+        let total = self.with_state(|state| {
+            state
+                .status
+                .as_ref()
+                .map(|status| status.total_sessions as usize)
+        });
         rows.append(&sidebar_row(
             SIDEBAR_SESSIONS,
             RowExtras {
@@ -60,40 +64,14 @@ impl App {
             }),
         ));
 
-        let machines_open = !self.pref_bool(MACHINES_COLLAPSED).unwrap_or(false);
-        rows.append(&self.disclosure(SIDEBAR_MACHINES, machines_open, |app, open| {
-            app.set_pref_bool(MACHINES_COLLAPSED, !open)
-        }));
-        if machines_open {
-            let shown = self.with_state(|state| state.workspace.machine.clone());
-            for machine in self.workspace_machines() {
-                let icon = match machine.kind {
-                    MachineKind::ThisComputer => "computer-symbolic",
-                    MachineKind::Desktop => "video-display-symbolic",
-                    MachineKind::Cloud => "weather-overcast-symbolic",
-                    MachineKind::Servers => "network-server-symbolic",
-                };
-                let selected = page == Page::Machine && shown.as_deref() == Some(machine.id.as_str());
-                let tag = (machine.kind == MachineKind::ThisComputer).then(|| SIDEBAR_THIS_COMPUTER.to_string());
-                let title = machine.name.clone();
-                rows.append(&sidebar_row(
-                    &title,
-                    RowExtras {
-                        icon: Some(icon),
-                        selected,
-                        count: Some(machine.count),
-                        tag,
-                        ..Default::default()
-                    },
-                    self.on(move |app| app.show_machine(&machine)),
-                ));
-            }
-        }
-
-        let saved_open = self.pref_bool(SAVED_VIEWS_OPEN).unwrap_or(!views.views.is_empty());
-        rows.append(&self.disclosure(SIDEBAR_SAVED_VIEWS, saved_open, |app, open| {
-            app.set_pref_bool(SAVED_VIEWS_OPEN, open)
-        }));
+        let saved_open = self
+            .pref_bool(SAVED_VIEWS_OPEN)
+            .unwrap_or(!views.views.is_empty());
+        rows.append(
+            &self.disclosure(SIDEBAR_SAVED_VIEWS, saved_open, |app, open| {
+                app.set_pref_bool(SAVED_VIEWS_OPEN, open)
+            }),
+        );
         if saved_open {
             if views.views.is_empty() {
                 let note = text(SIDEBAR_NO_SAVED_VIEWS, &["caption", "secondary"]).wrapped();
@@ -115,6 +93,7 @@ impl App {
                         self.on(move |app| app.open_saved_view(&view))
                     },
                 );
+                row.set_widget_name(&format!("open-saved-view-{}", view.id));
                 let (app, id) = (self.downgrade(), view.id);
                 let anchor = row.downgrade();
                 on_press(&row, move |button, x, y| {
@@ -138,10 +117,20 @@ impl App {
         widgets::action_cursor(&button);
         let content = hbox(4, &[]);
         content.append(&text(title, &["section-title"]));
-        content.append(&widgets::icon(if open { "pan-down-symbolic" } else { "pan-end-symbolic" }, 10));
+        content.append(&widgets::icon(
+            if open {
+                "pan-down-symbolic"
+            } else {
+                "pan-end-symbolic"
+            },
+            10,
+        ));
         button.set_child(Some(&content));
         crate::ui::zoom::margins(&button, 14, 0, 0, 0);
-        widgets::name(&button, &format!("{title}, {}", if open { "Expanded" } else { "Collapsed" }));
+        widgets::name(
+            &button,
+            &format!("{title}, {}", if open { "Expanded" } else { "Collapsed" }),
+        );
         let flip = self.on(move |app| {
             toggle(app, !open);
             app.render_sidebar();
@@ -175,7 +164,12 @@ impl App {
             Box::new(self.on(move |app| set_default(app, Some(id))))
         };
         items.push((
-            if is_default { SAVED_VIEW_NOT_BY_DEFAULT } else { SAVED_VIEW_OPEN_BY_DEFAULT }.to_string(),
+            if is_default {
+                SAVED_VIEW_NOT_BY_DEFAULT
+            } else {
+                SAVED_VIEW_OPEN_BY_DEFAULT
+            }
+            .to_string(),
             Some(toggle),
         ));
         let delete: Callback = Box::new(self.on(move |app| {

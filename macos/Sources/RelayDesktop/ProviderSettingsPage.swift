@@ -23,10 +23,6 @@ struct ProviderSettingsPage: View {
         if let provider = tools.displayedProvider {
             VStack(alignment: .leading, spacing: 24) {
                 ProviderSetupOptions(providerID: provider.id, tools: tools)
-                ProviderSpawnSettings(providerID: provider.id)
-                if Self.opensLocalSessions(provider.id) {
-                    SessionOpeningSettingsSection(source: provider.id)
-                }
                 if ["grok", "opencode", "devin", "cursor", "codex", "openclaw", "hermes", "antigravity"].contains(provider.id) {
                     RelaySettingsSection(providerID: provider.id, relay: model.relay)
                 }
@@ -39,6 +35,10 @@ struct ProviderSettingsPage: View {
                         ClaudeDeliverySettings(delivery: model.claudeDelivery)
                     }
                 }
+                if Self.opensLocalSessions(provider.id) {
+                    SessionOpeningSettingsSection(source: provider.id)
+                }
+                ProviderSpawnSettings(providerID: provider.id)
                 VStack(alignment: .leading, spacing: 10) {
                     ProviderConnectionDetails(provider: provider, tools: tools, isExpanded: disclosure(provider.id, "details"))
                     if Self.opensLocalSessions(provider.id) {

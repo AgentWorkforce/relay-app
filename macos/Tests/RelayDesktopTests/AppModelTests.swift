@@ -1025,10 +1025,10 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(caughtUp, "the chat list beside the transcript shows the current sessions")
     }
 
-    func testAccountReattachmentLandsOnHome() async {
+    func testAccountReattachmentLandsOnSessions() async {
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
-        XCTAssertEqual(model.page, .home)
+        XCTAssertEqual(model.page, .sessions)
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
         let ready = await eventually { model.phase == .attached }
@@ -1041,7 +1041,7 @@ final class AppModelTests: XCTestCase {
         core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
         let reattached = await eventually { model.phase == .attached }
         XCTAssertTrue(reattached)
-        XCTAssertEqual(model.page, .home)
+        XCTAssertEqual(model.page, .sessions)
     }
 
     func testSessionSearchClosesOnNavigationAndAccountReset() async {
@@ -2944,7 +2944,7 @@ final class AppModelTests: XCTestCase {
         defer { model.shutdown() }
         let ready = await eventually { model.localSessionRows.contains { $0.sessionID == "a" } }
         XCTAssertTrue(ready)
-        XCTAssertEqual(model.page, .home)
+        XCTAssertEqual(model.page, .sessions)
         XCTAssertTrue(model.sessionResults.sourceRows.isEmpty)
         for id in ["codex:a", "a"] {
             model.page = .home
@@ -3135,7 +3135,7 @@ final class AppModelTests: XCTestCase {
 
     func testLocalSessionLanding() async throws {
         let model = model()
-        XCTAssertEqual(model.page, .home)
+        XCTAssertEqual(model.page, .sessions)
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         await model.bootstrapIfNeeded()
         await model.refreshVisibleState()

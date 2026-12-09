@@ -1,11 +1,9 @@
 //! Drawing Home's conversation with Skip, and Skip's switch in Settings ›
 //! Messages.
 
-use super::{busy, heading, line_row, suggestion, MARK_ICON};
+use super::{busy, turn_row, MARK_ICON};
 use crate::models::{
-    HOME_AWAITING_REPLY, HOME_LOADING, HOME_OFF, HOME_SUGGESTIONS, HOME_SUGGESTIONS_TITLE,
-    HOME_TRY_AGAIN, SKIP_CALL, SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON, SKIP_SETTING_DETAIL,
-    SKIP_SETTING_TITLE,
+    SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON, SKIP_SETTING_DETAIL, SKIP_SETTING_TITLE,
 };
 use crate::ui::app::App;
 use crate::ui::settings_page::{switch_accessory, toggle_switch};
@@ -24,71 +22,71 @@ impl App {
         };
         self.follow_skip_identity();
         let panel = &shell.skip;
-        let (enabled, direct, off, can_turn_on) = self.with_state(|state| {
-            let skip = &state.skip;
-            let by_environment = skip.state.as_ref().is_some_and(|loaded| loaded.enabled_by_environment);
-            (
-                skip.enabled(),
-                state.skip_direct.clone(),
-                skip.error.clone().unwrap_or_else(|| HOME_OFF.to_string()),
-                !skip.setting_pending && !by_environment,
-            )
-        });
-        let lines = if enabled { direct.lines() } else { Vec::new() };
-        panel.heading.set_visible(lines.is_empty());
+        let enabled = self.skip_enabled();
+        panel.root.set_visible(enabled);
         panel.entry.set_sensitive(enabled);
         panel.scope.set_visible(enabled);
-        panel.off.set_visible(!enabled);
-        panel.off_text.set_text(&off);
-        panel.turn_on.set_sensitive(can_turn_on);
-        // This app has no voice connection: the button says why, from the core.
-        let reason = self.with_state(|state| state.skip.voice.as_ref().and_then(|v| v.reason.clone()));
-        let words = reason.as_deref().unwrap_or(SKIP_CALL);
-        panel.call.set_tooltip_text(Some(words));
-        widgets::name(&panel.call, words);
+        let provider = self.with_state(|state| {
+            state
+                .skip
+                .state
+                .as_ref()
+                .and_then(|state| state.provider.clone())
+        });
+        let name = if provider.as_deref() == Some("claude") {
+            "Claude"
+        } else {
+            "Codex"
+        };
+        panel
+            .scope
+            .set_text(&format!("Using {name} on this computer"));
+        panel.call.set_tooltip_text(Some(
+            "Voice conversations with your local provider are not available yet.",
+        ));
+        widgets::name(&panel.call, "Voice conversation unavailable");
         self.render_skip_composer();
-        let signature = format!(
-            "{enabled}|{lines:?}|{:?}|{:?}|{}|{}",
-            direct.read_error,
-            direct.send_error,
-            direct.messages.is_some(),
-            direct.awaiting_reply() && !direct.sending()
-        );
+        let (thread, partial) =
+            self.with_state(|state| (state.skip.thread().cloned(), state.skip.partial.clone()));
+        let signature = format!("{enabled}|{thread:?}|{partial}");
         if *panel.drawn.borrow() == signature {
             return;
         }
         *panel.drawn.borrow_mut() = signature;
-        let content = &panel.content;
-        clear(content);
+        clear(&panel.content);
         clear(&panel.suggestions);
+        panel.suggestions.set_visible(false);
+        panel.content.set_visible(
+            enabled
+                && thread.as_ref().is_some_and(|thread| {
+                    !thread.turns.is_empty() || thread.asking || thread.error.is_some()
+                }),
+        );
         if !enabled {
             return;
         }
-        for line in &lines {
-            content.append(&line_row(self, line));
+        let turns = thread
+            .as_ref()
+            .map(|thread| thread.turns.as_slice())
+            .unwrap_or_default();
+        panel.heading.set_visible(turns.is_empty());
+        for turn in turns {
+            panel.content.append(&turn_row(turn));
         }
-        if direct.messages.is_none() && direct.read_error.is_none() {
-            content.append(&busy(HOME_LOADING));
-        } else if direct.awaiting_reply() && !direct.sending() {
-            content.append(&text(HOME_AWAITING_REPLY, &["skip-small", "secondary"]).wrapped());
-        }
-        if let Some(error) = &direct.read_error {
-            let row = hbox(10, &[]);
-            row.append(&text(error, &["skip-small", "warn"]).wrapped().copyable());
-            row.append(&widgets::button(HOME_TRY_AGAIN, &["flat"], {
-                let again = self.on(App::read_skip_direct);
-                move || again()
-            }));
-            content.append(&row);
-        }
-        if let Some(error) = &direct.send_error {
-            content.append(&text(error, &["skip-small", "warn"]).wrapped().copyable());
-        }
-        // Questions to start with, before the conversation has any.
-        if direct.messages.as_ref().is_some_and(Vec::is_empty) && direct.outgoing.is_empty() {
-            panel.suggestions.append(&heading(HOME_SUGGESTIONS_TITLE));
-            for question in HOME_SUGGESTIONS {
-                panel.suggestions.append(&suggestion(self, question));
+        if let Some(thread) = &thread {
+            if thread.asking {
+                if partial.is_empty() {
+                    panel.content.append(&busy(&format!("{name} is thinking…")));
+                } else {
+                    panel
+                        .content
+                        .append(&super::super::transcript::markdown_box(&partial));
+                }
+            }
+            if let Some(error) = &thread.error {
+                panel
+                    .content
+                    .append(&text(error, &["skip-small", "warn"]).wrapped().copyable());
             }
         }
     }
@@ -99,9 +97,30 @@ impl App {
         let Some(shell) = self.shell() else {
             return;
         };
-        let can = self.with_state(|state| {
-            state.skip.enabled() && state.skip_direct.messages.is_some() && !state.skip_direct.sending()
-        }) && !shell.skip.entry.text().trim().is_empty();
+        clear(&shell.skip.context_chips);
+        let scopes = shell.skip.scopes.borrow().clone();
+        shell.skip.context_chips.set_visible(!scopes.is_empty());
+        for scope in scopes {
+            let chip = hbox(6, &[]);
+            chip.add_css_class("orchestrator-chip");
+            chip.append(&text(&scope.title, &["caption"]));
+            let app = self.clone();
+            let reference = scope.reference;
+            chip.append(&widgets::button("×", &["flat"], move || {
+                if let Some(shell) = app.shell() {
+                    shell
+                        .skip
+                        .scopes
+                        .borrow_mut()
+                        .retain(|scope| scope.reference != reference);
+                }
+                app.render_skip_composer();
+            }));
+            shell.skip.context_chips.append(&chip);
+        }
+        let can = self.skip_enabled()
+            && !self.with_state(|state| state.skip.asking())
+            && !shell.skip.entry.text().trim().is_empty();
         shell.skip.send.set_sensitive(can);
     }
 
@@ -111,13 +130,25 @@ impl App {
     pub(in crate::ui) fn append_skip_panel_row(&self, group: &gtk::Box) {
         let Some((enabled, by_environment, pending, error)) = self.with_state(|state| {
             let skip = &state.skip;
+            if !skip.available() {
+                return None;
+            }
             let loaded = skip.state.as_ref()?;
-            Some((loaded.enabled, loaded.enabled_by_environment, skip.setting_pending, skip.error.clone()))
+            Some((
+                loaded.enabled,
+                loaded.enabled_by_environment,
+                skip.setting_pending,
+                skip.error.clone(),
+            ))
         }) else {
             return;
         };
         let notice: Vec<gtk::Widget> = if by_environment {
-            let words = if enabled { SKIP_ENVIRONMENT_ON } else { SKIP_ENVIRONMENT_OFF };
+            let words = if enabled {
+                SKIP_ENVIRONMENT_ON
+            } else {
+                SKIP_ENVIRONMENT_OFF
+            };
             vec![text(words, &["secondary", "caption"]).wrapped().upcast()]
         } else {
             error
@@ -126,11 +157,16 @@ impl App {
                 .collect()
         };
         let weak = self.downgrade();
-        let switch = toggle_switch(SKIP_SETTING_TITLE, enabled, !pending && !by_environment, move |enabled| {
-            if let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) {
-                app.change_skip_panel(enabled);
-            }
-        });
+        let switch = toggle_switch(
+            SKIP_SETTING_TITLE,
+            enabled,
+            !pending && !by_environment,
+            move |enabled| {
+                if let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) {
+                    app.change_skip_panel(enabled);
+                }
+            },
+        );
         settings_divider(group, 62);
         group.append(
             &settings_row(
@@ -145,8 +181,10 @@ impl App {
     }
 
     pub(super) fn change_skip_panel(&self, enabled: bool) {
+        let owner = self.follow_skip_identity();
+        let generation = self.with_state(|state| state.generation);
         let started = self.update_state(|state| {
-            if state.skip.setting_pending {
+            if !state.skip.available() || state.skip.setting_pending {
                 return false;
             }
             state.skip.setting_pending = true;
@@ -157,19 +195,33 @@ impl App {
             return;
         }
         glib::idle_add_local_once(self.on(|app| app.settings_changed()));
-        self.call::<method::SkipPanelSetEnabled>(SkipEnabledParams { enabled }, move |app, result| {
-            app.update_state(|state| {
-                state.skip.setting_pending = false;
-                match result {
-                    Ok(saved) => state.skip.state = Some(saved),
-                    Err(error) => state.skip.error = Some(error.message),
+        self.call::<method::SkipPanelSetEnabled>(
+            SkipEnabledParams { enabled },
+            move |app, result| {
+                if app.projects_identity() != owner
+                    || app.with_state(|state| state.generation) != generation
+                {
+                    return;
                 }
-            });
-            app.settings_changed();
-            app.render_skip_panel();
-            if enabled {
-                app.read_skip_direct();
-            }
-        });
+                app.update_state(|state| {
+                    state.skip.setting_pending = false;
+                    match result {
+                        Ok(saved) => state.skip.state = Some(saved),
+                        Err(error) => state.skip.error = Some(error.message),
+                    }
+                });
+                app.settings_changed();
+                app.render_skip_panel();
+                if !app.skip_enabled() {
+                    app.cancel_local_assistant(true);
+                }
+                app.render_sidebar();
+                app.render_agent_chats();
+                app.render_chat();
+                if !app.skip_enabled() && app.page() == crate::ui::state::Page::Home {
+                    app.go(crate::ui::state::Page::Sessions);
+                }
+            },
+        );
     }
 }

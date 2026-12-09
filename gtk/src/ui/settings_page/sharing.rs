@@ -72,7 +72,9 @@ impl App {
         };
         let (section, group) = settings_section(
             "Upload policy",
-            Some("Applies to all providers. Shared sessions are visible to your workspace. Putting a session on the relay doesn't upload it."),
+            Some(upload_policy_description(
+                status.auto_connect_follows_upload_policy.is_some(),
+            )),
         );
         // Said before the rows that make the choice, naming the policy in
         // effect, as the Mac does.
@@ -80,6 +82,7 @@ impl App {
             crate::ui::sharing_disclosure::disclosure(&crate::models::settings_disclosure_policy(
                 status.enforced_sharing,
                 shown_mode.unwrap_or(status.sharing_mode),
+                status.auto_connect_follows_upload_policy.is_some(),
             ));
         widgets::pad(&disclosure, 16, None, None);
         group.append(&disclosure);
@@ -203,4 +206,12 @@ pub(crate) fn managed_line(padding: i32) -> gtk::Label {
         widgets::pad(&line, padding, None, None);
     }
     line
+}
+
+fn upload_policy_description(independent: bool) -> &'static str {
+    if independent {
+        "Applies to all providers. Shared sessions are visible to your workspace. Putting a session on the relay doesn't upload it."
+    } else {
+        "Applies to all providers. Shared sessions are visible to your workspace. On this background service, connecting a session to Relay can also upload its history."
+    }
 }

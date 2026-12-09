@@ -158,6 +158,8 @@ struct LocalTranscriptView: View {
     var chatActivity: ChatActivity?
     @Environment(\.windowIsVisible) private var windowIsVisible
     @State private var onScreen = false
+    @Environment(\.uiZoom) private var zoom
+    @AppStorage(SessionDetailsLayout.widthKey) private var detailsWidth = SessionDetailsLayout.defaultWidth
 
     init(row: LocalSessionRow, client: CoreClient, relay: RelayModel, chatActivity: ChatActivity? = nil) {
         _transcript = State(initialValue: LocalTranscriptModel(row: row, client: client, relay: relay, followsLocalSession: chatActivity != nil))
@@ -169,9 +171,45 @@ struct LocalTranscriptView: View {
     private var session: LocalSession? { transcript.session }
 
     var body: some View {
-        HStack(spacing: 0) {
+        GeometryReader { geometry in
+            let narrow = geometry.size.width / zoom.factor <= 700
+            ZStack(alignment: .leading) {
+                HStack(spacing: 0) {
+                    if model.showsSessionDetails && !narrow {
+                        details(compact: false).zoomFrame(width: SessionDetailsLayout.restoredWidth(detailsWidth))
+                            .overlay(alignment: .trailing) { SessionDetailsResizeHandle(width: $detailsWidth) }
+                    }
+                    conversation
+                }
+                if narrow && model.showsSessionDetails {
+                    details(compact: true).frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(CloudTheme.background)
+                }
+            }
+            .onChange(of: narrow, initial: true) { model.layoutSessionDetails(narrow: $1) }
+        }
+        .background(CloudTheme.background)
+        .task { await transcript.load() }
+        .onAppear { onScreen = true; transcript.setShown(windowIsVisible) }
+        .onDisappear { onScreen = false; transcript.setShown(false) }
+        .onChange(of: windowIsVisible) { transcript.setShown(onScreen && $1) }
+        .onChange(of: transcript.entries.count, initial: true) {
+            if model.skipPanel.isEnabled {
+                model.skipPanel.transcriptShown(id: transcript.row.id, entries: transcript.entries)
+            }
+        }
+    }
+
+    private func details(compact: Bool) -> some View {
+        LocalSessionSidebar(row: transcript.row, relay: relay, loading: transcript.loading,
+                            refresh: { Task { await transcript.load() } }, compact: compact)
+            .id(transcript.row.id)
+    }
+
+    private var conversation: some View {
             VStack(spacing: 0) {
-                TranscriptScroll(transcript: transcript)
+                AskOrchestratorBar(scope: "this session", sessionRow: transcript.row, transcriptEntries: transcript.entries)
+                TranscriptScroll(transcript: transcript, topInset: model.skipPanel.isEnabled ? 0 : 40)
                 if let chatActivity {
                     chatControls(chatActivity)
                 } else if SpawnHandover.joins(session), let registration = session?.registration {
@@ -182,25 +220,7 @@ struct LocalTranscriptView: View {
                     SpawnComposer(relay: relay, name: registration.name, address: registration.address)
                 }
             }
-            if model.showsSessionDetails {
-                Divider().overlay(CloudTheme.border)
-                LocalSessionSidebar(row: transcript.row, relay: relay, loading: transcript.loading,
-                                    refresh: { Task { await transcript.load() } })
-                    .zoomFrame(width: 264)
-            }
-        }
-        .background(CloudTheme.background)
-        .task { await transcript.load() }
-        // A spawned agent's transcript is followed live while it is shown.
-        .onAppear { onScreen = true; transcript.setShown(windowIsVisible) }
-        .onDisappear { onScreen = false; transcript.setShown(false) }
-        .onChange(of: windowIsVisible) { transcript.setShown(onScreen && $1) }
-        // Skip's panel describes the lines shown.
-        .onChange(of: transcript.entries.count, initial: true) {
-            if model.skipPanel.isEnabled {
-                model.skipPanel.transcriptShown(id: transcript.row.id, entries: transcript.entries)
-            }
-        }
+
     }
 
     @ViewBuilder private func chatControls(_ activity: ChatActivity) -> some View {
@@ -242,6 +262,7 @@ struct LocalTranscriptView: View {
 /// The transcript itself: it re-renders only for the transcript's own changes.
 struct TranscriptScroll: View {
     var transcript: LocalTranscriptModel
+    var topInset: CGFloat = 30
     @State private var position = TranscriptScrollState()
     @State private var userScrolling = false
 
@@ -278,7 +299,7 @@ struct TranscriptScroll: View {
                 Color.clear.zoomFrame(height: 24).id("conversation-end")
             }
             .zoomFrame(maxWidth: 760, alignment: .leading)
-            .zoomPadding(.horizontal, 32).zoomPadding(.vertical, 30)
+            .zoomPadding(.horizontal, 32).zoomPadding(.top, topInset).zoomPadding(.bottom, 30)
             .frame(maxWidth: .infinity)
         }
         // LazyVStack's changing height cannot also drive native automatic

@@ -124,6 +124,9 @@ async fn send(
 ) -> Result<Value, CloudError> {
     match telemetry {
         Some(revision) => client_telemetry::api(site, bearer, method, path, body, revision).await,
+        None if method == "GET" && crate::work_groups::transport::v2_path(path) => {
+            crate::work_groups::transport::api(site, bearer, path).await
+        }
         None => cloud_session::api(site, bearer, method, path, body).await,
     }
 }

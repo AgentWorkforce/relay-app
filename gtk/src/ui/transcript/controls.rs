@@ -7,6 +7,50 @@ use crate::ui::state::State;
 use agent_relay_desktop_core::contract::account::UploadSession;
 
 impl App {
+    pub(super) fn connect_transcript_sharing(&self, page: &TranscriptPage) {
+        let weak = self.downgrade();
+        page.save.connect_state_set(move |switch, on| {
+            let Some(app) = weak.upgrade() else {
+                return gtk::glib::Propagation::Stop;
+            };
+            let Some(shell) = app.shell() else {
+                return gtk::glib::Propagation::Stop;
+            };
+            let page = &shell.pages.sessions.transcript;
+            if !page.drawing.get() {
+                let key = page.selected.borrow().as_ref().map(|row| row.key());
+                page.drawing.set(true);
+                switch.set_active(switch.state());
+                page.drawing.set(false);
+                if let Some(key) = key {
+                    app.request_upload_change(vec![key], on);
+                }
+            }
+            gtk::glib::Propagation::Stop
+        });
+        let weak = self.downgrade();
+        page.receive.connect_state_set(move |_, on| {
+            let Some(app) = weak.upgrade() else {
+                return gtk::glib::Propagation::Stop;
+            };
+            let Some(shell) = app.shell() else {
+                return gtk::glib::Propagation::Stop;
+            };
+            let page = &shell.pages.sessions.transcript;
+            if !page.drawing.get() {
+                let session = page
+                    .selected
+                    .borrow()
+                    .as_ref()
+                    .and_then(|row| row.relay.clone());
+                if let Some(session) = session {
+                    app.toggle_relay(&session, on);
+                }
+            }
+            gtk::glib::Propagation::Stop
+        });
+    }
+
     /// Redraws the status rows under the Upload switch.
     pub(super) fn render_upload_status(
         &self,

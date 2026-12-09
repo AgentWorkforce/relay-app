@@ -2,33 +2,34 @@
 //! Updates, diagnostic reports, and session data each have one home.
 
 mod account_health;
+mod appearance;
 mod notices;
 mod pending;
 mod provider_preferences;
+mod requests;
 pub(crate) mod sharing;
 mod software_updates;
 pub(super) use pending::{pending_toggle_row, switch_accessory, toggle_switch};
 
 use super::app::App;
-use super::appearance_preview::mini_window;
 use super::desktop::Confirmation;
 use super::state::{Page, Pane, UpdateState};
 use super::widgets::{
-    self, button, clear, hbox, icon, notice, settings_divider, settings_row,
-    settings_section, text, vbox, LabelStyle, Tone,
+    self, button, clear, hbox, icon, notice, settings_divider, settings_row, settings_section,
+    text, vbox, LabelStyle, Tone,
 };
-use agent_relay_desktop_core::install::InstallKind;
 use crate::models::{
-    managed_inbound_detail, DiagnosticsSection,
-    SharingModeText, WORKSPACE_FOUND_DETAIL, WORKSPACE_MISSING_DETAIL,
+    managed_inbound_detail, DiagnosticsSection, SharingModeText, WORKSPACE_FOUND_DETAIL,
+    WORKSPACE_MISSING_DETAIL,
 };
 use crate::prefs::{Appearance, SessionOpenPreference};
-use agent_relay_desktop_core::contract::account::SharingParams;
-use agent_relay_node::relay::contract::agents::SettingsChange;
-use agent_relay_desktop_core::contract::platform::LoginItemParams;
-use agent_relay_node::relay::contract::{method, NoParams};
-use agent_relay_desktop_core::telemetry::{TelemetryFailure, TelemetryOperation, TelemetryOutcome};
 use agent_relay_desktop_core::contract::account::SharingMode;
+use agent_relay_desktop_core::contract::account::SharingParams;
+use agent_relay_desktop_core::contract::platform::LoginItemParams;
+use agent_relay_desktop_core::install::InstallKind;
+use agent_relay_desktop_core::telemetry::{TelemetryFailure, TelemetryOperation, TelemetryOutcome};
+use agent_relay_node::relay::contract::agents::SettingsChange;
+use agent_relay_node::relay::contract::{method, NoParams};
 use gtk::{gio, glib, prelude::*};
 use gtk4 as gtk;
 use std::path::PathBuf;
@@ -112,24 +113,30 @@ impl App {
         let adjustment = shell.settings.scroller.vadjustment();
         let position = adjustment.value();
         let column = &shell.settings.column;
-        shell
-            .settings
-            .holder
-            .set_max_width(if pane == Pane::Diagnostics {
-                i32::MAX
-            } else {
-                776
-            });
+        shell.settings.holder.set_max_width(688);
         clear(column);
         self.inner.updating.set(true);
+        if pane != Pane::Tools
+            || self.with_state(|state| {
+                state.tools.provider_overview || state.tools.provider_id.is_none()
+            })
+        {
+            let heading = vbox(4, &[]);
+            heading.append(&text(pane.title(), &["settings-page-title"]));
+            if !pane.subtitle().is_empty() {
+                heading.append(&text(pane.subtitle(), &["settings-page-description"]).wrapped());
+            }
+            column.append(&heading);
+        }
         match pane {
             Pane::General => self.general_pane(column),
             Pane::Tools => self.tools_pane(column),
             Pane::Opening => self.provider_opening_preferences(column, None),
             Pane::About => self.about_and_identity(column),
             Pane::Relay => self.relay_pane(column),
+            Pane::Starting => self.starting_agents_pane(column),
             Pane::Sharing => {
-                self.sharing_pane(column);
+                self.sharing_privacy_pane(column);
             }
             Pane::Diagnostics => self.diagnostics_pane(column),
             Pane::Account => self.account_pane(column),
@@ -140,125 +147,13 @@ impl App {
             banner.append(&text(&error, &["error"]).wrapped());
             column.append(&banner);
         }
-        let target = self.update_state(|state| {
-            let jump = state.request_scroll;
-            state.request_scroll = false;
-            jump.then(|| {
-                state
-                    .selected_request
-                    .as_ref()
-                    .map(|entry| entry.id.clone())
-            })
-            .flatten()
-        });
-        if let Some(target) = target {
-            // An idle callback runs before GTK allocates newly expanded rows.
-            // Wait for their layout, then scroll using the actual row bounds.
-            let frames = std::cell::Cell::new(0);
-            column.add_tick_callback(move |column, _| {
-                frames.set(frames.get() + 1);
-                let mut child = column.first_child();
-                while let Some(widget) = child {
-                    if widget.widget_name().as_str() == target && widget.height() > 0 {
-                        if let Some(bounds) = widget.compute_bounds(column) {
-                            adjustment.set_value(bounds.y() as f64);
-                            return glib::ControlFlow::Break;
-                        }
-                    }
-                    child = widget.next_sibling();
-                }
-                if frames.get() > 10 {
-                    glib::ControlFlow::Break
-                } else {
-                    glib::ControlFlow::Continue
-                }
-            });
-        } else {
-            glib::idle_add_local_once(move || adjustment.set_value(position));
-        }
-    }
-
-    // Appearance.
-
-    fn appearance_section(&self, column: &gtk::Box) {
-        let (section, group) = settings_section(
-            "Appearance",
-            Some("Match system follows your desktop's light and dark setting."),
-        );
-        let options = hbox(12, &[]);
-        widgets::pad(&options, 16, None, None);
-        options.set_homogeneous(true);
-        let chosen = self.prefs().appearance();
-        for (choice, title, icon_name) in [
-            (
-                Appearance::System,
-                "Match system",
-                "weather-few-clouds-symbolic",
-            ),
-            (Appearance::Light, "Light", "weather-clear-symbolic"),
-            (Appearance::Dark, "Dark", "weather-clear-night-symbolic"),
-        ] {
-            let selected = chosen == choice;
-            let option = gtk::Button::new();
-            crate::ui::widgets::action_cursor(&option);
-            widgets::add_classes(
-                &option,
-                &["appearance-option", if selected { "selected" } else { "" }],
-            );
-            let content = vbox(10, &[]);
-            if choice == Appearance::System {
-                let preview = hbox(0, &[]);
-                preview.set_homogeneous(true);
-                preview.append(&mini_window(false));
-                preview.append(&mini_window(true));
-                content.append(&preview);
-            } else {
-                content.append(&mini_window(choice == Appearance::Dark));
-            }
-            let caption = hbox(6, &[]);
-            caption.set_halign(gtk::Align::Center);
-            let glyph = icon(
-                if selected {
-                    "emblem-ok-symbolic"
-                } else {
-                    icon_name
-                },
-                14,
-            );
-            glyph.add_css_class(if selected { "accent" } else { "secondary" });
-            caption.append(&glyph);
-            // Wrapped and centred, so three options still fit side by side
-            // in a narrow window at a high zoom.
-            caption.append(
-                &text(title, &[if selected { "settings-row-title" } else { "" }])
-                    .wrapped()
-                    .centered(),
-            );
-            content.append(&caption);
-            option.set_child(Some(&content));
-            widgets::name(&option, title);
-            let choose = self.on(move |app| app.set_appearance(choice));
-            option.connect_clicked(move |_| choose());
-            options.append(&option);
-        }
-        self.append_zoom_row(&group, &options);
-        column.append(&section);
-    }
-
-    pub fn set_appearance(&self, choice: Appearance) {
-        // A preference that cannot be saved holds for this run.
-        let _ = self.inner.prefs.borrow_mut().set_appearance(choice);
-        self.inner.styling.set(choice);
-        self.render_settings();
+        self.restore_settings_scroll(column, adjustment, position);
     }
 
     // Software updates.
 
     pub(super) fn about_pane(&self, column: &gtk::Box) {
-        let (section, group) = settings_section(
-            "Software updates",
-            Some("Check for new Agent Relay releases."),
-        );
+        let (section, group) = settings_section("Updates", None);
         let (state, release, message, checked, kind) = self.with_state(|state| {
             (
                 state.update_state,
@@ -369,9 +264,7 @@ impl App {
             let Some(app) = weak.upgrade() else {
                 return;
             };
-            widgets::copy_to_clipboard(&crate::models::diagnostics_report(
-                &app.diagnostics(),
-            ));
+            widgets::copy_to_clipboard(&crate::models::diagnostics_report(&app.diagnostics()));
             copy.set_label("Copied");
             let copy = copy.downgrade();
             glib::timeout_add_local_once(Duration::from_secs(2), move || {
@@ -436,7 +329,15 @@ impl App {
     // Messages.
 
     fn relay_pane(&self, column: &gtk::Box) {
-        let (connected, allow) = self.with_state(|state| (state.connected(), state.settings.as_ref().is_none_or(|settings| settings.allow_self_registration)));
+        let (connected, allow) = self.with_state(|state| {
+            (
+                state.connected(),
+                state
+                    .settings
+                    .as_ref()
+                    .is_none_or(|settings| settings.allow_self_registration),
+            )
+        });
         if connected {
             let (section, group) = settings_section(
                 "Relay",
@@ -468,9 +369,6 @@ impl App {
             },
         ));
         column.append(&section);
-        if let Some(section) = self.spawn_section() {
-            column.append(&section);
-        }
     }
 
     fn workspace_row(&self) -> gtk::Box {
@@ -743,173 +641,6 @@ impl App {
         });
     }
 
-    fn request_log_view(&self, column: &gtk::Box) {
-        let problems = self.status_problems();
-        if !problems.is_empty() {
-            column.append(&text("Current problems", &["heading", "warn"]));
-            let details = problems.join("\n\n");
-            column.append(&text(&details, &[]).wrapped().copyable());
-            column.append(&self.diagnostics_copy_button(details));
-        }
-        let heading = hbox(12, &[]);
-        let title = text("Requests", &["heading"]);
-        title.set_hexpand(true);
-        heading.append(&title);
-        let filter = gtk::CheckButton::with_label("Failures only");
-        filter.set_active(self.with_state(|state| state.request_failures_only));
-        let app = self.clone();
-        filter.connect_toggled(move |button| {
-            app.update_state(|state| state.request_failures_only = button.is_active());
-            app.render_settings();
-        });
-        heading.append(&filter);
-        column.append(&heading);
-        let (mut entries, selected, failures_only, error) = self.with_state(|state| {
-            (
-                state.request_entries.clone(),
-                state.selected_request.clone(),
-                state.request_failures_only,
-                state.request_log_error.clone(),
-            )
-        });
-        if let Some(error) = error {
-            column.append(&text(&error, &["warn"]).wrapped());
-        }
-        if let Some(entry) = &selected {
-            if !entries.iter().any(|item| item.id == entry.id) {
-                entries.insert(0, entry.clone());
-            }
-        }
-        entries.retain(|entry| !failures_only || entry.failed);
-        if entries.is_empty() {
-            column.append(&text(
-                if failures_only {
-                    "No failed requests."
-                } else {
-                    "No requests recorded yet."
-                },
-                &["secondary"],
-            ));
-        }
-        for entry in entries {
-            let status = entry
-                .status
-                .map(|status| format!("HTTP {status}"))
-                .unwrap_or_else(|| {
-                    if entry.duration_ms.is_none() {
-                        "Pending"
-                    } else if entry.failed {
-                        "Failed"
-                    } else {
-                        "Completed"
-                    }
-                    .into()
-                });
-            let time = chrono::DateTime::from_timestamp_millis(entry.started_at_ms as i64)
-                .map(|time| {
-                    time.with_timezone(&chrono::Local)
-                        .format("%H:%M:%S")
-                        .to_string()
-                })
-                .unwrap_or_default();
-            let title = format!(
-                "{} · {} {}\n{} · {}{}",
-                entry.service_name(),
-                entry.method,
-                entry.endpoint,
-                time,
-                status,
-                entry
-                    .duration_ms
-                    .map(|ms| format!(" · {ms} ms"))
-                    .unwrap_or_default()
-            );
-            let row = gtk::Expander::new(None);
-            row.set_widget_name(&entry.id);
-            let label = text(&title, if entry.failed { &["warn"] } else { &[] }).wrapped();
-            label.set_hexpand(true);
-            label.set_halign(gtk::Align::Fill);
-            row.set_hexpand(true);
-            row.set_label_widget(Some(&label));
-            row.set_expanded(
-                selected.as_ref().is_some_and(|item| item.id == entry.id)
-                    || self.with_state(|state| state.settings_details_open.contains(&entry.id)),
-            );
-            if selected.as_ref().is_some_and(|item| item.id == entry.id) {
-                row.add_css_class("banner-warn");
-            }
-            let detail = vbox(8, &[]);
-            let report = format!(
-                "{title}\nRequest\n{}\nResponse\n{}",
-                entry.request, entry.response
-            );
-            detail.append(&text(&report, &["monospace"]).wrapped().copyable());
-            let copy = button(
-                "Copy request details",
-                &[],
-                self.on(move |_| widgets::copy_to_clipboard(&report)),
-            );
-            detail.append(&copy);
-            row.set_child(Some(&detail));
-            let app = self.clone();
-            row.connect_expanded_notify(move |row| {
-                app.update_state(|state| {
-                    if row.is_expanded() {
-                        state.settings_details_open.insert(entry.id.clone());
-                    } else {
-                        state.settings_details_open.remove(&entry.id);
-                        if state
-                            .selected_request
-                            .as_ref()
-                            .is_some_and(|item| item.id == entry.id)
-                        {
-                            state.selected_request = None;
-                        }
-                    }
-                });
-            });
-            column.append(&row);
-        }
-    }
-
-    fn diagnostics_copy_button(&self, details: String) -> gtk::Button {
-        let copied = self.with_state(|state| {
-            state
-                .diagnostics_copied_at
-                .is_some_and(|at| at.elapsed() < Duration::from_secs(2))
-        });
-        let copy = gtk::Button::with_label(if copied { "Copied" } else { "Copy details" });
-        widgets::action_cursor(&copy);
-        let weak = self.downgrade();
-        copy.connect_clicked(move |copy| {
-            copy.clipboard().set_text(&details);
-            let Some(app) = weak.upgrade() else {
-                return;
-            };
-            let copied_at = std::time::Instant::now();
-            app.update_state(|state| state.diagnostics_copied_at = Some(copied_at));
-            copy.set_label("Copied");
-            let weak = weak.clone();
-            glib::timeout_add_local_once(Duration::from_secs(2), move || {
-                let Some(app) = weak.upgrade() else {
-                    return;
-                };
-                let expired = app.update_state(|state| {
-                    if state.diagnostics_copied_at == Some(copied_at) {
-                        state.diagnostics_copied_at = None;
-                        true
-                    } else {
-                        false
-                    }
-                });
-                if expired && app.page() == Page::Settings(Pane::Diagnostics) {
-                    app.render_settings();
-                }
-            });
-        });
-        copy
-    }
-
     fn diagnostics_pane(&self, column: &gtk::Box) {
         self.request_log_view(column);
         let (section, group) = settings_section("Support", None);
@@ -993,7 +724,10 @@ impl App {
     }
 
     pub(super) fn cancel_connect_workspace(&self) {
-        self.call::<agent_relay_desktop_core::contract::method::AccountSignInCancel>(NoParams {}, |_, _| {});
+        self.call::<agent_relay_desktop_core::contract::method::AccountSignInCancel>(
+            NoParams {},
+            |_, _| {},
+        );
     }
 }
 

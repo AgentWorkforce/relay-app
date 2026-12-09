@@ -874,7 +874,7 @@ impl App {
                 }
             }
             Page::Settings(Pane::Tools) => self.refresh_provider_preferences(),
-            Page::Settings(Pane::Relay) => {
+            Page::Settings(Pane::Relay | Pane::Starting) => {
                 self.load_settings();
                 self.refresh_claude_delivery();
                 self.refresh_local();

@@ -173,7 +173,7 @@ struct SignInView: View {
     private var signIn: some View {
         // Signing in chooses to share only the sessions picked later: said
         // before any button that makes that choice.
-        SharingDisclosureView(policy: SharingDisclosureCopy.signInPolicy,
+        SharingDisclosureView(policy: "\(SharingDisclosureCopy.policyLine(.selected, managed: false)) \(SharingDisclosureCopy.signInPolicyNote)",
                               foreground: foreground, secondary: Color(red: 0.66, green: 0.72, blue: 0.78))
             .zoomPadding(.bottom, 20)
         // From the click until the core's snapshot shows the attempt, no

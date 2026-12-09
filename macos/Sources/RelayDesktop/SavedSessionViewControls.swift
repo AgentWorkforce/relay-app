@@ -4,53 +4,25 @@ import RelayDesktopCore
 struct SavedSessionViewControls: View {
     @Environment(AppModel.self) private var model
     @State private var saving = false
-    @State private var browsing = false
-
-    private var currentView: SavedSessionView? { model.currentSavedSessionView }
+    private var base: SessionViewConfiguration {
+        SessionViewConfiguration(search: "", grouping: .thread, sort: LocalSessionSort(), columns: SessionColumnLayout(), showHidden: false)
+    }
+    private var changed: Bool { model.currentSavedSessionView == nil && model.sessionViewConfiguration != base }
 
     var body: some View {
-        Button {
-            model.showsSessionSearch = false
-            saving = false
-            browsing.toggle()
-        } label: {
-            Image(systemName: currentView == nil ? "bookmark" : "bookmark.fill")
-                .zoomFont(size: 15)
-                .zoomFrame(width: 32, height: 32).contentShape(Rectangle())
-        }
-        .buttonStyle(HoverPlainButtonStyle(shape: RoundedRectangle(cornerRadius: 5)))
-        .foregroundStyle(currentView == nil ? CloudTheme.secondary : CloudTheme.primary)
-        .help(currentView.map { "Saved views — " + $0.name } ?? "Saved views")
-        .accessibilityLabel("Saved views")
-        .accessibilityValue(currentView.map { "Saved view: " + $0.name } ?? "Unsaved view")
-        .accessibilityHint("Open saved views or save the current view")
-        .popover(isPresented: $browsing, arrowEdge: .bottom) {
-            if saving {
-                SaveSessionViewForm { browsing = false }.environment(model)
-            } else {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Saved views").zoomFont(.headline)
-                    if model.savedSessionViews.views.isEmpty {
-                        Text("Save a search and table layout to use it again.")
-                            .foregroundStyle(CloudTheme.secondary).fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        ScrollView {
-                            VStack(spacing: 4) {
-                                ForEach(model.savedSessionViews.views) { view in
-                                    SavedSessionViewRow(view: view) { browsing = false }
-                                }
-                            }
-                        }.zoomFrame(maxHeight: 300)
-                        Text("The default view opens when the app starts.")
-                            .zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+        if changed || saving {
+            HStack(spacing: 8) {
+                Button("Reset") {
+                    if let view = model.savedSessionViews.defaultView { model.applySessionView(view) }
+                    else {
+                        model.sessionSearch = ""; model.sessionGrouping = .thread; model.sessionSort = LocalSessionSort()
+                        model.sessionColumns = SessionColumnLayout(); model.showHiddenSessions = false
                     }
-                    Button("Save current view") { saving = true }
-                        .buttonStyle(AgentRelayPrimaryButtonStyle(height: 32))
-                        .frame(maxWidth: .infinity, alignment: .trailing)
-                }.zoomPadding(16).zoomFrame(width: 340)
-                    .onExitCommand { browsing = false }
-                    .environment(model)
-            }
+                }.buttonStyle(.plain).underline().foregroundStyle(CloudTheme.secondary)
+                Button("Save view") { model.showsSessionSearch = false; saving = true }
+                    .buttonStyle(SessionDisplayButtonStyle(height: 28))
+                    .popover(isPresented: $saving) { SaveSessionViewForm { saving = false }.environment(model) }
+            }.zoomFont(size: 13, weight: .regular).fixedSize()
         }
     }
 }
@@ -86,40 +58,5 @@ struct SaveSessionViewForm: View {
     private func save() {
         guard model.savedSessionViews.save(name: name, configuration: model.sessionViewConfiguration, makeDefault: makeDefault) != nil else { return }
         close()
-    }
-}
-
-private struct SavedSessionViewRow: View {
-    @Environment(AppModel.self) private var model
-    let view: SavedSessionView
-    let close: () -> Void
-    @State private var hovered = false
-    @FocusState private var deleteFocused: Bool
-    private var isDefault: Bool { model.savedSessionViews.defaultID == view.id }
-    private var isCurrent: Bool { model.sessionViewConfiguration == view.configuration }
-    var body: some View {
-        HStack(spacing: 4) {
-            Button { model.applySessionView(view); close() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark").opacity(isCurrent ? 1 : 0).accessibilityHidden(true)
-                    Text(view.name).lineLimit(1)
-                    Spacer(minLength: 0)
-                }.zoomPadding(6).contentShape(Rectangle())
-            }.accessibilityLabel("Open \(view.name)")
-                .accessibilityValue(isCurrent ? "Current view" : "")
-                .help(view.name)
-            Button { model.savedSessionViews.setDefault(isDefault ? nil : view.id) } label: {
-                Image(systemName: isDefault ? "star.fill" : "star").zoomFrame(width: 28, height: 28)
-            }.help(isDefault ? "Remove default" : "Make default")
-                .accessibilityLabel("\(isDefault ? "Remove default" : "Make default"): \(view.name)")
-                .accessibilityValue(isDefault ? "Default view" : "")
-            Button { model.savedSessionViews.delete(view.id) } label: {
-                Image(systemName: "xmark").zoomFrame(width: 28, height: 28)
-                    .opacity(hovered || deleteFocused ? 1 : 0.6)
-            }.focused($deleteFocused).help("Delete \(view.name)")
-                .accessibilityLabel("Delete saved view \(view.name)")
-        }.buttonStyle(HoverPlainButtonStyle(shape: RoundedRectangle(cornerRadius: 5)))
-            .onHover { hovered = $0 }
-            .accessibilityElement(children: .contain)
     }
 }

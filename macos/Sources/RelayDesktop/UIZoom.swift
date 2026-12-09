@@ -122,7 +122,7 @@ private struct ZoomSystemFont: ViewModifier {
     let design: Font.Design?
 
     func body(content: Content) -> some View {
-        content.font(.system(size: zoom.scale(size), weight: weight, design: design))
+        content.font(PrototypeTypography.font(size: zoom.scale(size), weight: weight, design: design)).tracking(design == .monospaced ? 0 : -0.15)
     }
 }
 
@@ -135,17 +135,12 @@ private struct ZoomStyleFont: ViewModifier {
     let design: Font.Design?
 
     func body(content: Content) -> some View {
-        content.font(font)
+        content.font(font).tracking(design == .monospaced ? 0 : -0.15)
     }
 
     private var font: Font {
-        guard zoom != .actualSize else {
-            return .system(style, design: design, weight: weight)
-        }
-        let headline = style == .headline && weight == nil
-        return .system(size: zoom.scale(UIZoom.pointSize(of: style)),
-                       weight: headline ? .bold : weight,
-                       design: design)
+        PrototypeTypography.font(size: zoom.scale(UIZoom.pointSize(of: style)),
+                                 weight: style == .headline && weight == nil ? .medium : weight, design: design)
     }
 }
 

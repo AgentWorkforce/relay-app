@@ -1,15 +1,19 @@
 //! Questions whose answer the app reads as Skip writes it, so a call starts
 //! speaking with the first sentence: `ask_stream` asks and names the
 //! question, `ask_read` waits for more of its answer, and `ask_cancel` stops
-//! it. Kept in memory only, at most [`OPEN`] at once; a question nobody read
-//! for [`IDLE`] is stopped, and one is forgotten once its whole answer (or
-//! why there is none) was read. A stopped question can no longer be read,
-//! but keeps its place among the [`OPEN`] until its request to Cloud has
-//! stopped too, so stopping and asking again never has more requests open.
+//! it, ending the provider's run and everything it started. A question
+//! belongs to the bridge connection that asked it (the app's): another
+//! connection can neither read nor stop it, and it stops when its
+//! connection closes, as it does when the app quits or the person's account
+//! changes (each account has a core of its own). Kept in memory
+//! only, at most [`OPEN`] at once; a question nobody read for [`IDLE`] is
+//! stopped, and one is forgotten once its whole answer (or why there is
+//! none) was read. A stopped question can no longer be read, but keeps its
+//! place among the [`OPEN`] until its run has ended too, so stopping and
+//! asking again never has more runs open.
 
 use super::*;
-use crate::cloud_chat::stream::Progress;
-use crate::cloud_chat::ChatReply;
+use super::local::Progress;
 use agent_relay_node::relay::contract::Done;
 use agent_relay_node::relay::store::random_uuid;
 use std::collections::HashMap;
@@ -34,7 +38,17 @@ struct Snapshot {
     end: Option<Result<SkipAnswer, RpcError>>,
 }
 
+/// Who asked a question: the core (by its account, one per core) and its
+/// bridge connection, none for the core's own calls. Connection ids are
+/// unique within one core only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Owner {
+    pub(crate) core: usize,
+    pub(crate) connection: Option<u64>,
+}
+
 struct Question {
+    owner: Owner,
     state: watch::Sender<Snapshot>,
     cancel: Arc<AtomicBool>,
     read: Mutex<Instant>,
@@ -57,7 +71,7 @@ impl Question {
         self.state.borrow().end.is_some()
     }
 
-    /// Stops it. Whether it can be forgotten now: its request has stopped.
+    /// Stops it. Whether it can be forgotten now: its run has ended.
     fn stop(&self) -> bool {
         self.cancel.store(true, Ordering::SeqCst);
         self.ended()
@@ -72,7 +86,7 @@ fn questions() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Question>>>
 }
 
 /// Stops every question nobody read for [`IDLE`], and forgets those whose
-/// request has stopped.
+/// run has ended.
 fn sweep() {
     sweep_at(Instant::now());
 }
@@ -95,29 +109,31 @@ fn gone() -> RpcError {
 }
 
 impl SkipPanel {
-    /// Asks Skip `params` and names the question for `ask_read`.
-    pub(crate) fn ask_stream(
+    /// Asks Skip `params` for `owner`'s connection and names the question
+    /// for `ask_read`.
+    pub(crate) async fn ask_stream(
         &self,
-        core: &Arc<Core>,
+        owner: Owner,
         params: &SkipAskParams,
     ) -> Result<SkipAskStream, RpcError> {
         let turns = self.turns_for(params)?;
-        let core = core.clone();
-        let spoken = params.spoken;
-        open(move |cancel, progress| async move {
-            crate::cloud_chat::ask_streaming(&core, turns, spoken, cancel, progress).await
+        let status = self.provider().await?;
+        let local = self.local.clone();
+        open(owner, move |cancel, progress| async move {
+            local.ask(&status, &turns, &cancel, &*progress).await
         })
     }
 }
 
-/// Starts `ask`, told of its progress, as a named question.
-pub(crate) fn open<F, A>(ask: F) -> Result<SkipAskStream, RpcError>
+/// Starts `ask`, told of its progress, as a question named for `owner`.
+pub(crate) fn open<F, A>(owner: Owner, ask: F) -> Result<SkipAskStream, RpcError>
 where
     F: FnOnce(Arc<AtomicBool>, Arc<dyn Fn(Progress) + Send + Sync>) -> A,
-    A: Future<Output = Result<ChatReply, RpcError>> + Send + 'static,
+    A: Future<Output = Result<String, RpcError>> + Send + 'static,
 {
     sweep();
     let question = Arc::new(Question {
+        owner,
         state: watch::channel(Snapshot::default()).0,
         cancel: Arc::new(AtomicBool::new(false)),
         read: Mutex::new(Instant::now()),
@@ -146,9 +162,9 @@ where
     let asked = ask(question.cancel.clone(), progress);
     let named = id.clone();
     tokio::spawn(async move {
-        let end = asked.await.map(|reply| answer_of(&reply.message));
+        let end = asked.await.map(|reply| answer_of(&reply));
         question.state.send_modify(|state| state.end = Some(end));
-        // Stopped while it was asked: its place is free now its request is.
+        // Stopped while it was asked: its place is free now its run is.
         if question.stopped() {
             questions().remove(&named);
         }
@@ -158,11 +174,14 @@ where
 
 /// The answer so far, once there is more of it than `params.seen` or the
 /// answer is whole, or after [`READ_WAIT`] as it is.
-pub(crate) async fn read(params: &SkipAskReadParams) -> Result<SkipAskProgress, RpcError> {
+pub(crate) async fn read(
+    owner: Owner,
+    params: &SkipAskReadParams,
+) -> Result<SkipAskProgress, RpcError> {
     sweep();
     let question = questions()
         .get(&params.id)
-        .filter(|question| !question.stopped())
+        .filter(|question| question.owner == owner && !question.stopped())
         .cloned()
         .ok_or_else(gone)?;
     question.touch();
@@ -190,14 +209,26 @@ pub(crate) async fn read(params: &SkipAskReadParams) -> Result<SkipAskProgress, 
     })
 }
 
-/// Stops the question, if it is still open. It is forgotten once its
-/// request to Cloud has stopped.
-pub(crate) fn cancel(params: &SkipAskCancelParams) -> Done {
+/// Stops the question, if it is still open. It is forgotten once its run
+/// has ended.
+pub(crate) fn cancel(owner: Owner, params: &SkipAskCancelParams) -> Done {
     let mut open = questions();
-    if open.get(&params.id).is_some_and(|question| question.stop()) {
+    if open
+        .get(&params.id)
+        .is_some_and(|question| question.owner == owner && question.stop())
+    {
         open.remove(&params.id);
     }
     Done {}
+}
+
+/// A bridge connection closed: every question it asked is stopped, and
+/// forgotten once its run has ended.
+pub(crate) fn connection_closed(closed: Owner) {
+    if closed.connection.is_none() {
+        return;
+    }
+    questions().retain(|_, question| question.owner != closed || !question.stop());
 }
 
 #[cfg(test)]
@@ -206,4 +237,4 @@ pub(crate) fn open_count() -> usize {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

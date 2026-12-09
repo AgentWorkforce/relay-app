@@ -36,7 +36,7 @@ const BUILDING_EVERY: Duration = Duration::from_secs(5);
 /// …this many times at most: two minutes.
 const BUILDING_READS: u32 = 24;
 /// The reading column's width, as the Mac's.
-const COLUMN_WIDTH: i32 = 760;
+const COLUMN_WIDTH: i32 = 640;
 
 /// Home's widgets.
 pub struct HomePage {
@@ -56,11 +56,13 @@ impl HomePage {
         widgets::pad(&column, 36, Some(28), None);
         super::zoom::size(&column, COLUMN_WIDTH, -1);
         column.set_halign(gtk::Align::Center);
+        column.set_valign(gtk::Align::Center);
+        column.set_vexpand(true);
         column.append(conversation);
         let current_work = vbox(10, &[]);
-        column.append(&current_work);
+
         let personal_work = vbox(10, &[]);
-        column.append(&personal_work);
+
         let root = widgets::scrolled(&column);
         root.add_css_class("home-page");
         let (weak, page) = (app.downgrade(), root.downgrade());
@@ -69,8 +71,7 @@ impl HomePage {
                 return glib::ControlFlow::Break;
             };
             if app.page() == Page::Home && app.window().is_visible() {
-                app.refresh_projects(false);
-                app.refresh_personal_work();
+                app.render_skip_panel();
             }
             glib::ControlFlow::Continue
         });
@@ -105,7 +106,10 @@ impl App {
             format!(
                 "{}|{}|{}",
                 account.site_url.unwrap_or_default(),
-                account.person.and_then(|person| person.id.or(person.email)).unwrap_or_default(),
+                account
+                    .person
+                    .and_then(|person| person.id.or(person.email))
+                    .unwrap_or_default(),
                 account.workspace_id.unwrap_or_default()
             )
         })
@@ -114,8 +118,7 @@ impl App {
     /// Reads what Home shows: Skip's projects, and Your work's work groups
     /// when they are attested as the person's.
     pub(in crate::ui) fn refresh_home(&self) {
-        self.refresh_projects(false);
-        self.refresh_personal_work();
+        self.render_skip_panel();
     }
 
     /// Reads Skip's projects, or with `refresh` asks Cloud to group the
@@ -156,7 +159,10 @@ impl App {
         &self,
         identity: &str,
         reads: u32,
-        result: Result<agent_relay_desktop_core::contract::chat::ProjectsState, crate::bridge::CoreError>,
+        result: Result<
+            agent_relay_desktop_core::contract::chat::ProjectsState,
+            crate::bridge::CoreError,
+        >,
     ) {
         if self.projects_identity() != identity {
             return;
@@ -210,7 +216,10 @@ impl App {
     pub(in crate::ui) fn workspace_machines(&self) -> Vec<WorkspaceMachine> {
         let host = glib::host_name().to_string();
         self.with_state(|state| {
-            let sessions = state.status.as_ref().map_or(0, |status| status.total_sessions as usize);
+            let sessions = state
+                .status
+                .as_ref()
+                .map_or(0, |status| status.total_sessions as usize);
             WorkspaceMachine::list(&host, std::slice::from_ref(&host), sessions, &state.roster)
         })
     }
@@ -219,7 +228,8 @@ impl App {
     /// computer.
     pub(in crate::ui) fn open_project_session(&self, session: &ProjectSession) -> bool {
         let qualified = format!("{}:{}", session.source, session.session_id);
-        self.open_skip_session(Some(&qualified)) || self.open_skip_session(Some(&session.session_id))
+        self.open_skip_session(Some(&qualified))
+            || self.open_skip_session(Some(&session.session_id))
     }
 
     // Drawing.
@@ -231,7 +241,7 @@ impl App {
         };
         self.render_skip_panel();
         let home = &shell.home;
-        self.render_personal_work(home);
+
         let (topics, projects, error, loading, open, missing) = self.with_state(|state| {
             let workspace = &state.workspace;
             (
@@ -244,8 +254,12 @@ impl App {
             )
         });
         let now = chrono::Utc::now();
-        let ages: Vec<String> = topics.iter().map(|topic| topic_age(topic.updated_at, now)).collect();
-        let signature = format!("{topics:?}|{projects:?}|{error:?}|{loading}|{open:?}|{missing:?}|{ages:?}");
+        let ages: Vec<String> = topics
+            .iter()
+            .map(|topic| topic_age(topic.updated_at, now))
+            .collect();
+        let signature =
+            format!("{topics:?}|{projects:?}|{error:?}|{loading}|{open:?}|{missing:?}|{ages:?}");
         if *home.drawn.borrow() == signature {
             return;
         }
@@ -256,7 +270,10 @@ impl App {
         let title = text(HOME_CURRENT_WORK, &["home-section-title"]);
         title.set_hexpand(true);
         header.append(&title);
-        let building = loading || projects.as_ref().is_some_and(|projects| projects.refreshing);
+        let building = loading
+            || projects
+                .as_ref()
+                .is_some_and(|projects| projects.refreshing);
         if building {
             let spinner = gtk::Spinner::new();
             spinner.start();
@@ -298,7 +315,13 @@ impl App {
             if index > 0 {
                 card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
             }
-            card.append(&topic_row(self, topic, &ages[index], open.contains(&topic.id), &missing));
+            card.append(&topic_row(
+                self,
+                topic,
+                &ages[index],
+                open.contains(&topic.id),
+                &missing,
+            ));
         }
         work.append(&card);
     }
@@ -366,7 +389,11 @@ pub(in crate::ui) fn topic_row(
     header.set_child(Some(&content));
     widgets::name(
         &header,
-        &format!("{}, {}", topic.name, if open { "Expanded" } else { "Collapsed" }),
+        &format!(
+            "{}, {}",
+            topic.name,
+            if open { "Expanded" } else { "Collapsed" }
+        ),
     );
     let id = topic.id.clone();
     let toggle = app.on(move |app| {
@@ -414,7 +441,11 @@ fn topic_chat(app: &App, session: &ProjectSession, missing: bool) -> gtk::Button
     words.set_hexpand(true);
     words.append(&text(&session.title, &["caption", "row-title"]).ellipsized());
     let reason = text(
-        if missing { HOME_NOT_ON_THIS_COMPUTER } else { &session.reason },
+        if missing {
+            HOME_NOT_ON_THIS_COMPUTER
+        } else {
+            &session.reason
+        },
         &["caption", "secondary"],
     )
     .wrapped();

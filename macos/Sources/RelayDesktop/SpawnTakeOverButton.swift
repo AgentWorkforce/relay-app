@@ -11,6 +11,7 @@ struct SpawnTakeOverButton: View {
     let row: LocalSessionRow
     let session: LocalSession
     var relay: RelayModel
+    var actionHeight: CGFloat = 38
     private let applications = SessionApplications.shared
     @AppStorage("sessionOpening.claude") private var preference: SessionOpenPreference = .automatic
     @State private var confirming = false
@@ -35,7 +36,7 @@ struct SpawnTakeOverButton: View {
                     Text(SpawnHandover.takeOverTitle(desktop: desktop))
                 }.frame(maxWidth: .infinity)
             }
-            .buttonStyle(CloudControlStyle(height: 38, horizontalPadding: 12)).disabled(busy || name.isEmpty)
+            .buttonStyle(SessionOpenActionStyle(height: actionHeight)).disabled(busy || name.isEmpty)
             .help(SpawnHandover.takeOverHelp).accessibilityLabel(SpawnHandover.takeOverTitle(desktop: desktop))
             if waiting {
                 Text(SpawnHandover.waiting(name)).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)

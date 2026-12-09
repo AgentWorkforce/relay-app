@@ -24,6 +24,27 @@ public enum SharingDisclosureCopy {
     /// organization sets.
     public static let managed = "Managed by your organization."
 
+    public static let sessionRelay = "Put on the relay to message it by name"
+    public static let sessionRelayLegacy = "Put on the relay to message it by name. Sessions on the relay are uploaded."
+    public static let sessionRelayIndependent = "Put on the relay to message it by name. Your upload policy and Upload session switch separately decide what uploads."
+    public static let sessionUploadLegacy = "Upload this session and future changes to Cloud. While it uploads, it can join the relay by itself."
+    public static let sessionUploadFollowsPolicy = "Upload this session and future changes to Cloud. Automatic relay connections currently follow Upload policy; connecting a session yourself doesn't upload it."
+    public static let sessionUploadIndependent = "Upload this session and future changes to Cloud. Connecting to the relay is controlled separately."
+
+    /// A missing marker is an older core where joining can also upload.
+    /// Either marker value means a manual connection no longer uploads.
+    public static func sessionRelayHelp(hasUploadHistory: Bool, followsUploadPolicy: Bool?) -> String {
+        guard hasUploadHistory else { return sessionRelay }
+        return followsUploadPolicy == nil ? sessionRelayLegacy : sessionRelayIndependent
+    }
+
+    public static func sessionUploadHelp(followsUploadPolicy: Bool?) -> String {
+        switch followsUploadPolicy {
+        case nil: return sessionUploadLegacy
+        case .some(let follows): return follows ? sessionUploadFollowsPolicy : sessionUploadIndependent
+        }
+    }
+
     public struct Point: Equatable, Hashable, Sendable {
         public let title: String
         public let detail: String

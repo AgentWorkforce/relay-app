@@ -13,7 +13,7 @@ final class SkipPanelModelTests: XCTestCase {
     private func core() -> FakeCore {
         let core = FakeCore()
         let summaries = Counter()
-        core.on("skip_panel.state") { _ in ["enabled": true, "enabled_by_environment": false] }
+        core.on("skip_panel.state") { _ in ["enabled": true, "enabled_by_environment": false, "available": true, "backend": "local_provider", "provider": "codex"] }
         core.on("skip_panel.ask") { params in
             let spoken = params["spoken"] as? Bool == true
             let message = params["question"] is String
@@ -258,7 +258,7 @@ final class SkipPanelModelTests: XCTestCase {
     func testASpokenAnswersNavigationRunsOnceThroughTheCheckedPath() async {
         let core = FakeCore()
         defer { core.stop() }
-        core.on("skip_panel.state") { _ in ["enabled": true, "enabled_by_environment": false] }
+        core.on("skip_panel.state") { _ in ["enabled": true, "enabled_by_environment": false, "available": true, "backend": "local_provider", "provider": "codex"] }
         core.on("skip_panel.ask") { params in
             guard params["question"] is String else {
                 return ["message": "Summary", "suggestions": [String](), "actions": [[String: Any]]()]
@@ -432,7 +432,7 @@ final class SkipPanelModelTests: XCTestCase {
         XCTAssertEqual(model.thread?.turns.map(\.content), ["Why is fix-ci stuck?", "It's waiting on CI."])
         XCTAssertEqual(core.lastParams("skip_panel.ask")?["spoken"] as? Bool, true)
         XCTAssertEqual(model.draft, "A message to Skip", "the message draft is untouched")
-        XCTAssertEqual(model.direct.outgoing, [], "nothing became a direct message")
+        XCTAssertEqual(core.callCount("skip_panel.ask"), 1, "one spoken question uses the local assistant")
         XCTAssertEqual(core.callCount("messages.send"), 0)
     }
 }

@@ -6857,3 +6857,83 @@ async fn moving_to_another_workspace_stops_handing_over_the_old_workspaces_token
     eventually("first token revoked", || deleted(&harness, "tok_1")).await;
     harness.stop().await;
 }
+
+// --- Skip on the person's own provider, over the bridge ------------------
+
+/// A fake Claude Code in `dir`: signed in, taking every answer-only option,
+/// and answering with one part, then holding its run (and a child it
+/// started, whose pid it writes to `child`) open.
+#[cfg(unix)]
+fn lingering_claude(dir: &std::path::Path) -> PathBuf {
+    use std::os::unix::fs::PermissionsExt;
+    let path = dir.join("claude");
+    let script = r#"#!/bin/sh
+d="$(dirname "$0")"
+if [ "$1" = --help ]; then echo '  -p, --print  --output-format <f>  --verbose  --include-partial-messages  --tools <t...>  --permission-mode <m>  --strict-mcp-config  --no-session-persistence  --disable-slash-commands  --settings <s>'; exit 0; fi
+if [ "$1" = auth ]; then echo '{"loggedIn": true}'; exit 0; fi
+cat > /dev/null
+sleep 60 & echo $! > "$d/child"
+echo '{"type":"stream_event","parent_tool_use_id":null,"event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"Hi"}}}'
+sleep 60
+"#;
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_skip_question_is_its_bridge_connection_s_and_ends_when_it_closes() {
+    let bin = tempfile::tempdir().unwrap();
+    let claude = lingering_claude(bin.path());
+    let h = Harness::start_with(|_, setup| {
+        setup.env.lock().unwrap().extend([
+            ("RELAY_DESKTOP_CLAUDE".to_string(), claude.display().to_string()),
+            ("RELAY_DESKTOP_CODEX".to_string(), bin.path().join("no-codex").display().to_string()),
+            ("PATH".to_string(), "/usr/bin:/bin".to_string()),
+        ]);
+    })
+    .await;
+    let mut app = h.client().await;
+    let mut other = h.client().await;
+
+    let state = app.ok("skip_panel.state", json!({})).await;
+    assert_eq!(state["available"], true, "{state}");
+    assert_eq!(state["enabled"], true);
+    assert_eq!(state["backend"], "local_provider");
+    assert_eq!(state["provider"], "claude");
+
+    let page = json!({"page": {"title": "Sessions", "text": "- fix-ci"}});
+    let asked = app.ok("skip_panel.ask_stream", page).await;
+    let id = asked["id"].as_str().unwrap().to_string();
+    let progress = app.ok("skip_panel.ask_read", json!({"id": id, "seen": 0})).await;
+    assert_eq!(progress["text"], "Hi", "{progress}");
+    let child: i32 = std::fs::read_to_string(bin.path().join("child"))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+
+    // Another bridge connection can neither read nor stop it.
+    let hidden = other.call("skip_panel.ask_read", json!({"id": id, "seen": 0})).await;
+    assert_eq!(hidden["error"]["data"]["kind"], "not_found", "{hidden}");
+    other.ok("skip_panel.ask_cancel", json!({"id": id})).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(agent_relay_node::platform::process::exists(child));
+
+    // Its own connection closing ends the run and what the run started.
+    drop(app);
+    let mut ended = false;
+    for _ in 0..400 {
+        if !agent_relay_node::platform::process::exists(child) {
+            ended = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert!(ended, "the provider's child outlived the connection");
+    // Voice stays unavailable and reaches no Cloud.
+    let voice = other.ok("skip_panel.voice_state", json!({})).await;
+    assert_eq!(voice["available"], false);
+    h.stop().await;
+}
