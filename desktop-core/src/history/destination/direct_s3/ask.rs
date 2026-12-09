@@ -32,11 +32,14 @@ const NO_ROUTE: &str = "not_found";
 const UNSUPPORTED_BY_BACKEND: &str = "unsupported_by_backend";
 
 /// What one ask came to.
-enum Asked {
+pub(super) enum Asked {
     Kept(Box<Kept>),
     /// 501 `unsupported_by_backend` to an `sts` ask.
     PresignedOnly,
-    /// Anything that posts the batch.
+    /// Control's "off" (or no route), or an API root this build never asks:
+    /// direct upload is not offered, and the batch is posted.
+    Off,
+    /// Anything else that posts the batch.
     Post,
 }
 
@@ -63,7 +66,7 @@ impl Call<'_> {
         match self.ask(upload, Kind::Sts, 0)? {
             Asked::Kept(kept) => Ok(Some(*kept)),
             Asked::PresignedOnly => self.presigned(upload, 0),
-            Asked::Post => Ok(None),
+            Asked::Off | Asked::Post => Ok(None),
         }
     }
     /// Presigned URLs for this batch's object, asked about with `seq`, and
@@ -89,10 +92,10 @@ impl Call<'_> {
     /// Ask Control for `kind` credentials, keeping a usable answer for the
     /// session that asked. An answer that arrives after the host replaced
     /// the session is neither kept nor used.
-    fn ask(&self, upload: &Upload, kind: Kind, seq: u64) -> Result<Asked> {
+    pub(super) fn ask(&self, upload: &Upload, kind: Kind, seq: u64) -> Result<Asked> {
         if !control_allowed(&self.source.api_url) {
             self.note("control_url");
-            return Ok(Asked::Post);
+            return Ok(Asked::Off);
         }
         let request = GrantRequest {
             origin_id: &upload.origin_id,
@@ -180,7 +183,7 @@ impl Call<'_> {
         }
     }
     /// What a refused ask means: "off" is remembered for the token that
-    /// asked until it lapses (see [`Off`]), a busy Control's wait is kept,
+    /// asked until it lapses (see [`Off`]) and is [`Asked::Off`], a busy Control's wait is kept,
     /// a store without STS is remembered for the session that asked, a
     /// refused session or a missing workspace route fails the send as a
     /// batch POST would, and anything else posts this batch.
@@ -203,6 +206,7 @@ impl Call<'_> {
                     entry.off = Some(off);
                     entry.grant = None;
                 });
+                return Ok(Asked::Off);
             }
             Some(Declined::Busy(at)) => self.remember(|entry| entry.not_before_ms = *at),
             Some(Declined::PresignedOnly) if kind == Kind::Sts && current => {
