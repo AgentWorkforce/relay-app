@@ -3,20 +3,20 @@
 use super::*;
 use agent_relay_app::models::{OrchestratorScope, SKIP_SETTING_TITLE};
 
-fn local(core: &FakeCore) {
+pub(super) fn local(core: &FakeCore) {
     core.answer("skip_panel.state", json!({"enabled":true,"enabled_by_environment":false,"available":true,"backend":"local_provider","provider":"codex"}));
     core.answer(
         "skip_panel.ask",
         json!({"message":"Two sessions need you.","suggestions":[],"actions":[]}),
     );
 }
-fn open(case: &Case) {
+pub(super) fn open(case: &Case) {
     case.sign_in_home();
     case.pump(|case| case.app.skip_enabled());
     case.app.go(Page::Home);
     case.settle();
 }
-fn send(case: &Case, text: &str) {
+pub(super) fn send(case: &Case, text: &str) {
     let entry = case.app.shell().unwrap().skip.entry.clone();
     entry.set_text(text);
     entry.emit_activate();
@@ -306,7 +306,111 @@ fn multiline_context_picker_preserves_draft_and_does_not_submit(runtime: &tokio:
     no_skip_messages(&case);
 }
 
+fn table_ask_captures_only_the_filtered_visible_page(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, local);
+    open(&case);
+    let uploaded: Vec<_> = (0..12)
+        .map(|index| {
+            upload_row(
+                "codex",
+                &format!("scope-{index:02}"),
+                &format!("Scoped {index:02}"),
+                "/work",
+                false,
+                "not_shared",
+            )
+        })
+        .collect();
+    case.answer(
+        "uploader.sessions.list",
+        json!({"sharing_mode":"selected", "sessions":uploaded}),
+    );
+    case.app.refresh_uploader(true);
+    case.pump(|case| case.app.with_state(|state| state.sessions.len() == 12));
+    case.app.set_session_search("title:Scoped");
+    case.app.go(Page::Sessions);
+    case.settle();
+    let visible = case.chats();
+    assert_eq!(visible.len(), 10);
+    let reads = case.called("uploader.sessions.list").len();
+    let shell = case.app.shell().unwrap();
+    let mut fields = Vec::new();
+    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
+        if let Some(entry) = widget.downcast_ref::<gtk::Entry>() {
+            if entry.placeholder_text().as_deref() == Some("Ask Skip about these sessions…") {
+                fields.push(entry.clone());
+            }
+        }
+    });
+    assert_eq!(fields.len(), 1);
+    fields[0].set_text("What needs me?");
+    fields[0].emit_activate();
+    assert_eq!(case.app.page(), Page::Home);
+    shell.skip.entry.emit_activate();
+    case.pump(|case| says(case, "Two sessions need you."));
+    let asked = &case.called("skip_panel.ask")[0];
+    let context = asked["page"]["text"].as_str().unwrap();
+    assert!(context.contains("title:Scoped"));
+    for index in 0..12 {
+        assert_eq!(
+            context.contains(&format!("Scoped {index:02}")),
+            visible.contains(&format!("codex:scope-{index:02}"))
+        );
+    }
+    assert!(!context.contains("Only the reference is available"));
+    assert!(!context.contains("API work"));
+    assert_eq!(
+        case.called("uploader.sessions.list").len(),
+        reads,
+        "Choosing current rows must not fetch more history"
+    );
+    no_skip_messages(&case);
+}
+
+fn old_context_choice_cannot_cross_a_workspace_switch(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, local);
+    open(&case);
+    let shell = case.app.shell().unwrap();
+    let mut menus = Vec::new();
+    walk(shell.skip.root.upcast_ref(), &mut |widget| {
+        if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
+            menus.push(menu.clone());
+        }
+    });
+    let popover = menus[0].popover().unwrap();
+    shell.skip.entry.set_text("@");
+    case.pump(|_| popover.is_visible());
+    buttons(&popover, "Session")[0].emit_clicked();
+    let old_choice = buttons(&popover, &case.app.session_rows()[0].title())[0].clone();
+    let mut next = workspace_snapshot();
+    next["account"]["workspace_id"] = json!("next-context-workspace");
+    case.set_state(next);
+    case.pump(|case| {
+        case.app.with_state(|state| {
+            state.account().workspace_id.as_deref() == Some("next-context-workspace")
+        }) && case.app.skip_enabled()
+    });
+    old_choice.emit_clicked();
+    let current = case.app.shell().unwrap();
+    assert!(
+        current.skip.scopes.borrow().is_empty(),
+        "Queued old selections must not add old-owner references"
+    );
+    assert!(current.skip.captured_context.borrow().is_empty());
+    assert!(current.skip.entry.text().is_empty());
+    assert!(case.called("skip_panel.ask").is_empty());
+    no_skip_messages(&case);
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "table_ask_captures_only_the_filtered_visible_page",
+        table_ask_captures_only_the_filtered_visible_page,
+    ),
+    (
+        "old_context_choice_cannot_cross_a_workspace_switch",
+        old_context_choice_cannot_cross_a_workspace_switch,
+    ),
     (
         "multiline_composer_keeps_newlines_and_submits_only_on_modifier_return",
         multiline_composer_keeps_newlines_and_submits_only_on_modifier_return,

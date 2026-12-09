@@ -30,6 +30,7 @@ struct LocalSessionsView: View {
     private var pageSize: Int { [10, 25, 50, 100].contains(rowsPerPage) ? rowsPerPage : 10 }
     private var currentPage: Int { min(pageIndex, max(0, (allRows.count - 1) / pageSize)) }
     private var rows: [LocalSessionRow] { Array(allRows.dropFirst(currentPage * pageSize).prefix(pageSize)) }
+    private var pageGroups: [SessionTableGroup] { SessionTableGroup.onPage(model.sessionResults.groups, rows: rows) }
 
     var body: some View {
         Group {
@@ -46,6 +47,12 @@ struct LocalSessionsView: View {
         .onChange(of: visible) { reportVisibility() }
         .onChange(of: model.selectedLocalSession == nil) { reportVisibility() }
         .onChange(of: model.readIdentity) { selection = []; collapsed = []; deletion = []; confirmsDeletion = false; pageIndex = 0 }
+        .onChange(of: rows, initial: true) { _, rows in
+            model.skipPanel.recordVisibleSessions(rows.filter { !model.hiddenSessionIDs.contains($0.id) }, owner: model.readIdentity)
+        }
+        .onChange(of: model.skipPanel.isEnabled) { _, enabled in
+            if enabled { model.skipPanel.recordVisibleSessions(rows.filter { !model.hiddenSessionIDs.contains($0.id) }, owner: model.readIdentity) }
+        }
         .onChange(of: model.sessionSearch) { pageIndex = 0 }
         .onChange(of: model.sessionGrouping) { pageIndex = 0 }
         .onChange(of: rowsPerPage) { pageIndex = 0 }
@@ -84,7 +91,7 @@ struct LocalSessionsView: View {
                     .buttonStyle(SessionDisplayButtonStyle())
                     .popover(isPresented: $display) { displayOptions }
             }.zoomPadding(.horizontal, 18).zoomPadding(.top, 24).zoomPadding(.bottom, 16)
-            AskOrchestratorBar(scope: "these \(allRows.count) sessions")
+            AskOrchestratorBar(scope: "these \(rows.count) sessions", rows: rows)
             if !selection.isEmpty { bulkActions }
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
@@ -97,7 +104,7 @@ struct LocalSessionsView: View {
                                     TimelineView(.periodic(from: .now, by: 30)) { clock in VStack(spacing: 0) { threads(at: clock.date) } }
                                 }
                                 else {
-                                    ForEach(model.sessionResults.groups) { group in
+                                    ForEach(pageGroups) { group in
                                         if model.sessionGrouping != .none { groupHeading(group.id, title: group.key, count: group.rows.count) }
                                         if !collapsed.contains(group.id) { ForEach(group.rows) { row in tableRow(row) } }
                                     }

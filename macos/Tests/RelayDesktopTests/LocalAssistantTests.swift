@@ -84,6 +84,54 @@ final class LocalAssistantTests: XCTestCase {
         XCTAssertEqual(core.callCount("skip_panel.ask"), 0)
         XCTAssertEqual(core.callCount("messages.send"), 0)
     }
+
+    func testContextChoicesBelongToTheOwnerAndConnectionThatDisplayedThem() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let available = available
+        core.on("skip_panel.state") { _ in available }
+        let model = SkipPanelModel(client: CoreClient(socketPath: core.path))
+        var running = Task { await model.run(identity: "me|workspace") }
+        _ = await eventually { model.isEnabled }
+        let beforeReconnect = model.contextSelectionToken
+        let rows = LocalSessionRow.merge(uploads: [UploadSession(included: false, isAgent: false, sessionId: "visible", source: "codex", status: .notShared, title: "Visible")], sessions: [])
+        model.recordVisibleSessions(rows, owner: "me|workspace")
+        XCTAssertEqual(model.visibleSessions(owner: "me|workspace").map(\.id), ["codex:visible"])
+        XCTAssertTrue(model.visibleSessions(owner: "another-owner").isEmpty)
+        XCTAssertTrue(model.captureContext(reference: "current", text: "Current facts", token: beforeReconnect))
+        model.connectionChanged()
+        await model.refreshState()
+        XCTAssertTrue(model.isEnabled)
+        XCTAssertTrue(model.visibleSessions(owner: "me|workspace").isEmpty, "A reconnect cannot recycle the previous page snapshot")
+        XCTAssertFalse(model.captureContext(reference: "old-connection", text: "Old facts", token: beforeReconnect))
+        let beforeOwnerSwitch = model.contextSelectionToken
+        running.cancel()
+        running = Task { await model.run(identity: "someone-else|workspace") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled && model.contextSelectionToken != beforeOwnerSwitch }
+        XCTAssertFalse(model.captureContext(reference: "old-owner", text: "Old private facts", token: beforeOwnerSwitch))
+        XCTAssertTrue(model.captureContext(reference: "new-owner", text: "New facts", token: model.contextSelectionToken))
+    }
+
+    func testDefaultQuestionUsesOnlyTheRecordedVisiblePageAndExcludesHiddenRows() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let available = available
+        core.on("skip_panel.state") { _ in available }
+        core.on("skip_panel.ask") { _ in ["message":"Done", "suggestions":[], "actions":[]] }
+        let model = SkipPanelModel(client: CoreClient(socketPath: core.path))
+        let running = Task { await model.run(identity: "me|workspace") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled }
+        let rows = LocalSessionRow.merge(uploads: ["visible", "hidden"].map { UploadSession(included: false, isAgent: false, sessionId: $0, source: "codex", status: .notShared, title: $0) }, sessions: [])
+        model.recordVisibleSessions(rows, owner: "me|workspace")
+        model.show(model.visiblePage(owner: "me|workspace", hidden: ["codex:hidden"]))
+        model.draft = "What needs me?"
+        await model.sendLocal()
+        let context = (core.lastParams("skip_panel.ask")?["page"] as? [String: Any])?["text"] as? String ?? ""
+        XCTAssertTrue(context.contains("codex:visible"))
+        XCTAssertFalse(context.contains("codex:hidden"))
+    }
     func testLateLocalAnswerNeverCrossesAnOwnerSwitch() async {
         let core = FakeCore()
         defer { core.stop() }

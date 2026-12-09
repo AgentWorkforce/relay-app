@@ -50,13 +50,14 @@ struct SessionTableCheckboxStyle: ToggleStyle {
 }
 
 struct SessionTableSwitchStyle: ToggleStyle {
+    @Environment(\.isEnabled) private var isEnabled
     func makeBody(configuration: Configuration) -> some View {
         Button { configuration.isOn.toggle() } label: {
             ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                Capsule().fill(configuration.isOn ? CloudTheme.primary : CloudTheme.placeholder.opacity(0.35))
+                Capsule().fill(configuration.isOn ? CloudTheme.primary : CloudTheme.foreground.opacity(0.16))
                 Circle().fill(.white).shadow(color: .black.opacity(0.2), radius: 1, y: 0.5).zoomPadding(2)
             }.zoomFrame(width: 30, height: 18)
-        }.buttonStyle(.plain)
+        }.buttonStyle(.plain).opacity(isEnabled ? 1 : 0.4)
             .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch) }
     }
 }

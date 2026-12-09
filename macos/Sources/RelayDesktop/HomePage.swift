@@ -54,6 +54,7 @@ struct HomePage: View {
 }
 
 private struct HomeConversation: View {
+    @Environment(AppModel.self) private var model
     @Bindable var panel: SkipPanelModel
     @Environment(\.uiZoom) private var zoom
     @FocusState private var composerFocused: Bool
@@ -104,7 +105,7 @@ private struct HomeConversation: View {
                     }
                 }
             }
-            TextField(HomeCopy.placeholder, text: $panel.draft, axis: .vertical)
+            TextField(HomeCopy.placeholder, text: ownedDraft, axis: .vertical)
                 .textFieldStyle(.plain).zoomFont(size: 14).lineLimit(2...8)
                 .accessibilityLabel("Ask Skip").focused($composerFocused)
             HStack(spacing: zoom.scale(8)) {
@@ -135,11 +136,24 @@ private struct HomeConversation: View {
         .overlay(RoundedRectangle(cornerRadius: 12).stroke(composerFocused ? CloudTheme.primary : CloudTheme.input, lineWidth: 1))
     }
 
-    private func send() { Task { await panel.sendLocal() } }
+    /// Edits from a retired field or dictation session cannot enter a new owner’s draft.
+    private var ownedDraft: Binding<String> {
+        let token = panel.contextSelectionToken
+        return Binding(get: { panel.draft }, set: { value in
+            guard panel.isEnabled, token == panel.contextSelectionToken else { return }
+            panel.draft = value
+        })
+    }
+
+    private func send() { Task { await panel.sendLocal(taskTopics: model.workGroupTopics, taskOwner: model.readIdentity) } }
 
     private func dictate() {
         composerFocused = true
-        DispatchQueue.main.async { NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil) }
+        let token = panel.contextSelectionToken
+        DispatchQueue.main.async {
+            guard panel.isEnabled, token == panel.contextSelectionToken else { return }
+            NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
+        }
     }
 }
 

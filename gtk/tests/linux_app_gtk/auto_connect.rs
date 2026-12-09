@@ -140,7 +140,7 @@ fn auto_connect_disclosure_tracks_the_background_service(runtime: &tokio::runtim
             if let Some(follows) = marker {
                 status["auto_connect"] = json!({"follows_upload_policy": follows});
             }
-            core.answer("uploader.status", check::<method::UploaderStatus>(status));
+            core.answer("uploader.status", check::<agent_relay_desktop_core::contract::method::UploaderStatus>(status));
         });
         case.sign_in();
         case.app.go(Page::Settings(Pane::General));
