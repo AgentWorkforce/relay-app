@@ -281,8 +281,21 @@ fn dev_install_stages_only_its_helper_and_configs_and_pins_the_dev_socket() {
         fs::read(source).unwrap()
     );
     let text = fs::read_to_string(app.codex.home.join("config.toml")).unwrap();
-    assert!(text.contains("--socket"));
-    assert!(text.contains(config.paths.socket.to_str().unwrap()));
+    #[cfg(unix)]
+    {
+        let document: toml_edit::DocumentMut = text.parse().unwrap();
+        let helper = document["mcp_servers"][app.server()]["http_headers_helper"]
+            .as_str()
+            .unwrap();
+        let script = fs::read_to_string(helper).unwrap();
+        assert!(script.contains("--socket"));
+        assert!(script.contains(config.paths.socket.to_str().unwrap()));
+    }
+    #[cfg(windows)]
+    {
+        assert!(text.contains("--socket"));
+        assert!(text.contains(config.paths.socket.to_str().unwrap()));
+    }
     assert!(text.contains("http://localhost:3100/cloud/api/v1/mcp/shared-sessions"));
     assert_eq!(
         fs::read_to_string(production).unwrap(),

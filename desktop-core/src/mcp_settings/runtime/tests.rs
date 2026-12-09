@@ -130,15 +130,15 @@ fn explicit_runtime_check_retries_inside_the_maintenance_cooldown() {
     fs::write(&command, "synthetic helper").unwrap();
     agent_relay_node::platform::fs::set_mode(&command, 0o700).unwrap();
     fs::create_dir_all(&app.codex.home).unwrap();
+    let codex_helper = codex_header_helper::install(
+        &app.codex.home,
+        app.server(),
+        &alice.helper(&command).unwrap(),
+    )
+    .unwrap();
     fs::write(
         app.codex.home.join("config.toml"),
-        codex::render(
-            "",
-            &alice.endpoint().unwrap(),
-            &alice.helper(&command).unwrap(),
-            &mut |_| true,
-        )
-        .unwrap(),
+        codex::render("", &alice.endpoint().unwrap(), &codex_helper, &mut |_| true).unwrap(),
     )
     .unwrap();
     app.reconcile_runtime(&alice);
@@ -289,9 +289,11 @@ fn provider_health_never_turns_green_for_failed_partial_or_unattempted_runtime()
     agent_relay_node::platform::fs::set_mode(&command, 0o700).unwrap();
     fs::create_dir_all(&app.codex.home).unwrap();
     let helper = alice.helper(&command).unwrap();
+    let codex_helper =
+        codex_header_helper::install(&app.codex.home, app.server(), &helper).unwrap();
     fs::write(
         app.codex.home.join("config.toml"),
-        codex::render("", &alice.endpoint().unwrap(), &helper, &mut |_| true).unwrap(),
+        codex::render("", &alice.endpoint().unwrap(), &codex_helper, &mut |_| true).unwrap(),
     )
     .unwrap();
     app.select(vec!["codex".into()], Some(&alice), None)
