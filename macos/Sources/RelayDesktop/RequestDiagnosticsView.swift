@@ -33,7 +33,7 @@ struct RequestDiagnosticsView: View {
                 Divider()
             }
             HStack {
-                Text("Requests").zoomFont(.headline)
+                Text("Requests").zoomFont(size: 14, weight: .medium)
                 Spacer()
                 Toggle("Failures only", isOn: $failuresOnly).toggleStyle(.checkbox)
             }
@@ -44,7 +44,9 @@ struct RequestDiagnosticsView: View {
                 Text(failuresOnly ? "No failed requests." : "No requests recorded yet.")
                     .foregroundStyle(CloudTheme.secondary).zoomPadding(.vertical, 16)
             }
-            ForEach(entries, id: \.id) { entry in
+            VStack(spacing: 0) {
+            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+                if index > 0 { SettingsDivider() }
                 DisclosureGroup(isExpanded: Binding(
                     get: { expanded.contains(entry.id) || model.selectedRequest?.id == entry.id },
                     set: { value in
@@ -68,20 +70,13 @@ struct RequestDiagnosticsView: View {
                     .zoomFont(size: 11, design: .monospaced)
                     .frame(maxWidth: .infinity, alignment: .leading).zoomPadding(.top, 8)
                 } label: {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: entry.failed ? "exclamationmark.circle.fill" : (entry.durationMs == nil ? "clock" : "checkmark.circle"))
-                            .foregroundStyle(entry.failed ? CloudTheme.warning : CloudTheme.secondary)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("\(entry.serviceName) · \(entry.method) \(entry.endpoint)").lineLimit(2)
-                            Text("\(Date(timeIntervalSince1970: Double(entry.startedAtMs) / 1000).formatted(date: .omitted, time: .standard)) · \(entry.status.map { "HTTP \($0)" } ?? (entry.durationMs == nil ? "Pending" : (entry.failed ? "Failed" : "Completed")))\(entry.durationMs.map { " · \($0) ms" } ?? "")")
-                                .zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
-                        }
-                    }
+                    RequestCompactLabel(entry: entry)
                 }
                 .disclosureGroupStyle(RequestDisclosureStyle())
-                .background(model.selectedRequest?.id == entry.id ? CloudTheme.warning.opacity(0.10) : CloudTheme.sidebar)
-                .cornerRadius(6).id(entry.id)
+                .background(model.selectedRequest?.id == entry.id ? CloudTheme.warning.opacity(0.10) : .clear)
+                .id(entry.id)
             }
+            }.background(CloudTheme.card, in: RoundedRectangle(cornerRadius: 12))
         }
         .onChange(of: model.selectedRequest?.id) { failuresOnly = false }
     }
@@ -94,13 +89,11 @@ private struct RequestDisclosureStyle: DisclosureGroupStyle {
                 configuration.isExpanded.toggle()
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: configuration.isExpanded ? "chevron.down" : "chevron.right")
-                        .zoomFont(.caption).zoomFrame(width: 12)
                     configuration.label
                     Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .zoomPadding(12)
+                .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 8).zoomFrame(minHeight: 40)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

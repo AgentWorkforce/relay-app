@@ -54,7 +54,6 @@ struct ChatPage: View {
             if relay.sendAccountToken == account { relay.showChatConversation(nil) }
         }
         .onChange(of: model.selectedChatAgent) { _, selected in
-            model.showsSessionDetails = false
             if showingDirectFor != selected { showingDirectFor = nil }
         }
         .task(id: windowIsVisible && model.isCoreConnected) {

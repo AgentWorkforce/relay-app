@@ -28,6 +28,7 @@ mod send;
 mod sources;
 mod task_card;
 mod thread;
+mod ask;
 
 use controls::Controls;
 use filters::FilterBar;
@@ -56,12 +57,17 @@ pub struct ChatPage {
     pub header_meta: gtk::Label,
     pub header_summary: gtk::Label,
     pub header_presence: gtk::Label,
+    pub session_heading: gtk::Box,
+    header_title_line: gtk::Box,
     /// The session's name, Receives messages and Upload.
     pub controls: Controls,
     /// Shows or hides `controls` beside the conversation.
     pub details: gtk::ToggleButton,
+    details_body: gtk::Overlay,
+    conversation: gtk::Box,
     pub thread: Thread,
     ask: gtk::Entry,
+    ask_root: widgets::Column,
     /// The message box: attachments, input, Send and the note under them.
     pub composer: composer::Composer,
     /// The agent shown (`Target::key`).
@@ -135,6 +141,8 @@ impl ChatPage {
         let words = vbox(2, &[]);
         words.set_hexpand(true);
         words.set_valign(gtk::Align::Center);
+        let session_heading = vbox(0, &[]);
+        words.append(&session_heading);
         let name_line = hbox(8, &[]);
         let header_name = text("", &["row-title"]).ellipsized();
         name_line.append(&header_name);
@@ -156,32 +164,20 @@ impl ChatPage {
         details.set_active(true);
         details.set_valign(gtk::Align::Center);
         widgets::action_cursor(&details);
-        let shown = controls.root.clone();
-        details.connect_toggled(move |toggle| shown.set_visible(toggle.is_active()));
         header.append(&details);
         view.append(&header);
         view.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let body = hbox(0, &[]);
+        let body = gtk::Overlay::new();
         body.set_vexpand(true);
         let conversation = vbox(0, &[]);
         conversation.set_hexpand(true);
 
-        let edge = gtk::Separator::new(gtk::Orientation::Vertical);
-        controls
-            .root
-            .bind_property("visible", &edge, "visible")
-            .sync_create()
-            .build();
-        body.append(&controls.root);
-        body.append(&edge);
-        body.append(&conversation);
+        body.set_child(Some(&conversation));
+        body.add_overlay(&controls.pane);
         view.append(&body);
         let thread = Thread::build();
-        let ask = gtk::Entry::new();
-        ask.set_placeholder_text(Some("Ask Skip about this session…"));
-        widgets::name(&ask, "Ask Skip about this session");
-        super::zoom::margins(&ask, 12, 24, 12, 24);
-        conversation.append(&ask);
+        let ask = ask::SessionAsk::build();
+        conversation.append(&ask.root);
         conversation.append(&thread.view);
 
         let composer = composer::Composer::build();
@@ -204,10 +200,15 @@ impl ChatPage {
             header_meta,
             header_summary,
             header_presence,
+            session_heading,
+            header_title_line: name_line,
             controls,
             details,
+            details_body: body,
+            conversation,
             thread,
-            ask,
+            ask: ask.entry,
+            ask_root: ask.root,
             composer,
             selected: RefCell::default(),
             drawn: RefCell::default(),
@@ -267,7 +268,7 @@ impl App {
         page.composer.input.connect_activate(send);
         let send = self.on(App::send_chat_message);
         page.composer.send.connect_clicked(move |_| send());
-        self.connect_chat_controls(&page.controls);
+        self.connect_chat_controls(page);
         let home = self.on(|app| app.open_section(super::state::Section::Mine));
         page.back.connect_clicked(move |_| home());
         let home = self.on(|app| app.open_section(super::state::Section::Mine));
@@ -405,7 +406,8 @@ impl App {
             return;
         };
         let page = &shell.pages.chat;
-        page.ask.set_visible(self.skip_enabled());
+        page.ask_root.set_visible(self.skip_enabled());
+        super::zoom::margins(&page.thread.view, if self.skip_enabled() { 0 } else { 40 }, 0, 0, 0);
         let agents = self.chat_agents();
         let (harnesses, projects, machines) = chat_filter_choices(&agents);
         page.filters.offer(&harnesses, &projects, &machines);
@@ -460,6 +462,10 @@ impl App {
         clear(&page.header_badge);
         page.header_badge.append(&agent_badge(agent, 32));
         self.render_chat_controls(&page.controls, Some(agent));
+        let local = agent.row().is_some();
+        page.session_heading.set_visible(local);
+        page.header_title_line.set_visible(!local);
+        page.header_meta.set_visible(!local);
         page.header_name.set_text(&agent.name());
         let mut meta = agent.meta();
         if let Some(address) = agent.address() {

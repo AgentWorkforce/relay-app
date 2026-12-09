@@ -30,8 +30,8 @@ rust_roots = ["src"]
 "src/ui/app.rs" = 777
 "src/ui/messages.rs" = 639
 "src/ui/session_controls.rs" = 628
-"src/ui/settings_page.rs" = 953
-"src/ui/widgets.rs" = 657
+"src/ui/settings_page.rs" = 698
+"src/ui/widgets.rs" = 610
 "src/updates.rs" = 676
 
 [baseline.cyclomatic]
@@ -43,14 +43,9 @@ rust_roots = ["src"]
 "src/ui/session_controls.rs::SessionControls::build" = 65
 "src/ui/session_controls.rs::SessionControls::update" = 27
 "src/ui/sessions_page.rs::App::drive_upload" = 25
-"src/ui/settings_page.rs::App::render_settings" = 24
-"src/ui/settings_page.rs::App::request_log_view" = 34
 "src/updates.rs::validate" = 28
 
 [baseline.unsafe]
-# Process-private bundled-font OS boundaries, reviewed alongside macOS CTFont registration.
-"src/ui/fonts/unix.rs::load" = 1
-"src/ui/fonts/windows.rs::load" = 1
 "src/bin/agent-relay.rs::windows::attach_console" = 1
 "src/bin/agent-relay.rs::windows::kill_on_close_job" = 1
 "src/bin/agent-relay.rs::windows::run_and_wait" = 2
@@ -68,9 +63,11 @@ rust_roots = ["src"]
 "src/session_navigation/windows/api.rs::visible" = 1
 "src/session_navigation/windows/api.rs::visible_windows" = 1
 "src/ui/desktop/windows.rs::shell_open" = 1
+"src/ui/fonts/unix.rs::load" = 1
+"src/ui/fonts/windows.rs::load" = 1
 "src/ui/mod.rs::allow_first_instance_to_come_forward" = 1
 "src/ui/settings_page.rs::platform" = 2
-"src/ui/widgets.rs::name" = 1
+"src/ui/widgets/accessibility.rs::accessible_property" = 1
 
 [baseline.panic]
 "src/bridge.rs::Bridge::connect" = 1
@@ -145,7 +142,7 @@ rust_roots = ["src"]
 "src/ui/shell.rs::Shell::build" = 1
 "src/ui/spawn_join/chat_input.rs::ChatInput::focus_within" = 1
 "src/ui/widgets.rs::clear" = 1
-"src/ui/widgets.rs::settings_divider" = 1
+"src/ui/widgets/settings.rs::settings_divider" = 1
 
 [baseline.missing_error_impl]
 "src/bridge.rs::ConnectionError" = 1

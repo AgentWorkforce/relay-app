@@ -339,6 +339,10 @@ impl RelayUploads {
         let Ok(_one) = self.running.try_lock() else {
             return;
         };
+        if let Some(why) = self.auto_connect.save_pending() {
+            core.hub
+                .activity(agent_relay_node::relay::state::Level::Warning, why);
+        }
         let Some(install) = uploader.install() else {
             // Signed out or detached: nothing is shared any more.
             self.shared

@@ -176,10 +176,22 @@ final class AppModel {
     var selectedLocalSession: LocalSessionRow? {
         didSet {
             if selectedLocalSession != nil { showsSessionSearch = false }
-            if oldValue?.id != selectedLocalSession?.id { showsSessionDetails = false }
         }
     }
-    var showsSessionDetails = false
+    var showsSessionDetails = true {
+        didSet {
+            if !sessionDetailsNarrow { defaults.set(showsSessionDetails, forKey: SessionDetailsLayout.openKey) }
+        }
+    }
+    private var sessionDetailsNarrow = false
+
+    /// Compact details overlay the conversation and start folded, without
+    /// overwriting the person's saved wide-window preference.
+    func layoutSessionDetails(narrow: Bool) {
+        guard narrow != sessionDetailsNarrow else { return }
+        sessionDetailsNarrow = narrow
+        showsSessionDetails = narrow ? false : (defaults.object(forKey: SessionDetailsLayout.openKey) as? Bool ?? true)
+    }
     var sessionSearch = "" { didSet { if oldValue != sessionSearch { sessionQueryChanged(); scheduleSearchTelemetry(sessionSearch, surface: .sessions) } } }
     private(set) var queryArchivedSessionKeys: Set<String>? { didSet { if oldValue != queryArchivedSessionKeys { sessionSearchMetadataRevision &+= 1 } } }
     private(set) var queriedLocalSessions: [LocalSession]? { didSet { if oldValue != queriedLocalSessions { sessionRowsRevision &+= 1 } } }
@@ -656,6 +668,7 @@ final class AppModel {
         configuredSite = siteURL
         self.manageSystemServices = manageSystemServices
         self.defaults = defaults
+        self.showsSessionDetails = defaults.object(forKey: SessionDetailsLayout.openKey) as? Bool ?? true
         self.outageTelemetry = outageTelemetry ?? (manageSystemServices && siteURL == AppInfo.productionSiteURL
             ? CoreOutageTelemetry.bundled(defaults: defaults) : nil)
         self.keepsAgentsConnectedAfterQuit = defaults.object(forKey: Self.keepsAgentsConnectedKey) as? Bool ?? true

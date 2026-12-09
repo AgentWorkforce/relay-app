@@ -1,5 +1,6 @@
 //! Explicit hosted tool selection and per-tool management for Linux and Windows.
 
+mod catalog;
 mod detail;
 mod external;
 mod presentation;

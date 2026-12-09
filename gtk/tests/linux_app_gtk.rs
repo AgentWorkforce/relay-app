@@ -70,6 +70,8 @@ mod work_group_topics;
 mod owner_inbox;
 #[path = "linux_app_gtk/zoom.rs"]
 mod zoom;
+#[path = "linux_app_gtk/session_details.rs"]
+mod session_details;
 
 /// Inspect the actual action subtree, including its loaded provider artwork.
 /// A plain gtk::Button label (the old refresh path) cannot satisfy this.
@@ -1911,7 +1913,7 @@ fn footer_totals_ignore_pagination_and_the_core_invalidating_refreshes(
 fn an_unchanged_uploader_poll_keeps_general_in_place(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
-    case.app.go(Page::Settings(Pane::General));
+    case.app.go(Page::Settings(Pane::Sharing));
     case.pump(|case| case.settings_labels().contains(&"Upload policy".into()));
     // Opening General reads settings and uploads, and each answer draws the
     // pane again; on a slow runner some land after one settle. Wait until a
@@ -2408,7 +2410,7 @@ fn session_history_retention_is_chosen_and_warns(runtime: &tokio::runtime::Runti
         }),
     );
     case.sign_in();
-    case.app.go(Page::Settings(Pane::General));
+    case.app.go(Page::Settings(Pane::Sharing));
     let choice = || {
         let mut found = None;
         walk(
@@ -2535,7 +2537,7 @@ fn render_session_history(case: &Case, name: &str) {
 fn session_history_retention_is_absent_in_older_cores(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
-    case.app.go(Page::Settings(Pane::General));
+    case.app.go(Page::Settings(Pane::Sharing));
     case.pump(|case| case.app.with_state(|state| state.settings.is_some()));
     case.settle();
     let labels = case.settings_labels();
@@ -2835,6 +2837,8 @@ fn session_opening_settings_route_clicks(runtime: &tokio::runtime::Runtime) {
     open_in_chat(&case, &row.clone());
     let shell = case.app.shell().unwrap();
     let page = &shell.pages.sessions.transcript;
+    page.more.popup();
+    case.settle();
     assert!(page.view_web.is_visible());
     page.view_web.emit_clicked();
     // The workspace the install uploads to, not the account's current one.
@@ -3543,10 +3547,12 @@ fn request_failures_link_to_exact_entry(runtime: &tokio::runtime::Runtime) {
             > 100.0
     });
     let available_width = shell.settings.scroller.width();
-    assert!(
-        shell.settings.column.width() >= available_width - 60,
-        "Diagnostics must fill the available width"
-    );
+    let expected_width = available_width.min(688) - 48;
+    assert!((shell.settings.column.width() - expected_width).abs() <= 3,
+        "Diagnostics uses the prototype's 640-point content column and 24-point side padding");
+    let bounds = shell.settings.column.compute_bounds(&shell.settings.scroller).unwrap();
+    assert!((bounds.x() - (available_width - expected_width) as f32 / 2.0).abs() <= 3.0,
+        "Settings content is centered in the available width");
     case.app.refresh_request_log();
     case.pump(|case| !case.app.with_state(|state| state.reading_requests));
     assert_eq!(
@@ -4265,7 +4271,7 @@ fn spawned_agents_have_an_optional_cap(runtime: &tokio::runtime::Runtime) {
         }),
     );
     case.sign_in();
-    case.app.go(Page::Settings(Pane::Relay));
+    case.app.go(Page::Settings(Pane::Starting));
     let cap = || {
         let mut found = None;
         walk(
@@ -4558,7 +4564,7 @@ fn spawned_agents_can_let_teammates_spawn_here(runtime: &tokio::runtime::Runtime
     spawning["spawn_allow_teammates"] = json!(true);
     case.answer("settings.set", check::<method::SettingsSet>(spawning));
     case.sign_in();
-    case.app.go(Page::Settings(Pane::Relay));
+    case.app.go(Page::Settings(Pane::Starting));
     case.pump(|case| {
         case.settings_labels()
             .contains(&SPAWN_TEAMMATES_TITLE.to_string())
@@ -4635,7 +4641,7 @@ fn spawn_subscription_usage_defaults_on_and_honors_a_lock(runtime: &tokio::runti
         check::<method::SettingsSet>(spawning.clone()),
     );
     case.sign_in();
-    case.app.go(Page::Settings(Pane::Relay));
+    case.app.go(Page::Settings(Pane::Starting));
     case.pump(|case| {
         case.settings_labels()
             .contains(&SPAWN_SHARE_USAGE_TITLE.to_string())
@@ -6258,6 +6264,8 @@ fn libtest_arguments_select_cases(_: &tokio::runtime::Runtime) {
 }
 
 const TESTS: &[(&str, Test)] = &[
+    ("session_details_width_and_fold_survive_actions", session_details::width_and_fold_survive_actions),
+    ("session_details_inline_rename_drops_stale_blur", session_details::inline_rename_drops_stale_blur),
     (
         "provider_layout_fits_narrow_and_wide_windows",
         tools::provider_layout_fits_narrow_and_wide_windows,

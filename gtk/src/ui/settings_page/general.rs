@@ -11,8 +11,8 @@ use crate::ui::state::{Page, Pane, State};
 use crate::ui::widgets::{
     self, hbox, notice, settings_divider, settings_row, settings_section, Tone,
 };
-use agent_relay_node::relay::contract::agents::SettingsChange;
 use agent_relay_desktop_core::contract::account::SharingMode;
+use agent_relay_node::relay::contract::agents::SettingsChange;
 use gtk::prelude::*;
 use gtk4 as gtk;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -20,20 +20,17 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 pub(super) const CLAUDE_SESSION_PROMPT_NAME: &str = "claude-session-prompt";
 
 impl App {
+    pub(super) fn starting_agents_pane(&self, column: &gtk::Box) {
+        if let Some(section) = self.spawn_section() { column.append(&section); return; }
+        let (section, group) = settings_section("Starting agents", None);
+        group.append(&settings_row("Starting agents is unavailable", "This background service does not report support for starting agents here.", "system-run-symbolic", None, &[]).0);
+        column.append(&section);
+    }
+
     pub(super) fn general_pane(&self, column: &gtk::Box) {
         self.appearance_section(column);
         let (section, group) = settings_section("Startup", None);
-        let (login_item, analytics, analytics_pending) = self.with_state(|state| {
-            (
-                state.login_item_shown(),
-                state
-                    .settings
-                    .as_ref()
-                    .and_then(|settings| settings.analytics_enabled)
-                    .unwrap_or(true),
-                state.setting_pending("analytics_enabled"),
-            )
-        });
+        let login_item = self.with_state(|state| state.login_item_shown());
         let weak = self.downgrade();
         group.append(&toggle_row(
             "Open at login",
@@ -70,6 +67,20 @@ impl App {
             group.append(&self.background_service_row());
         }
         column.append(&section);
+        self.about_pane(column);
+    }
+
+    pub(super) fn sharing_privacy_pane(&self, column: &gtk::Box) {
+        let (analytics, analytics_pending) = self.with_state(|state| {
+            (
+                state
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.analytics_enabled)
+                    .unwrap_or(true),
+                state.setting_pending("analytics_enabled"),
+            )
+        });
         self.tagged_uploads(column);
         let (section, group) = settings_section("Privacy", None);
         let weak = self.downgrade();
@@ -178,10 +189,11 @@ impl App {
     /// cloud-session health line no longer matches.
     pub(in crate::ui) fn render_uploader_settings(&self, pane: Pane) {
         match pane {
-            Pane::Sharing => self.render_settings(),
-            Pane::General if self.general_uploads_changed() => self.render_settings(),
-            Pane::General => self.refresh_history_retention(),
-            Pane::Tools if self.claude_session_prompt_visibility_changed() => self.render_settings(),
+            Pane::Sharing if self.general_uploads_changed() => self.render_settings(),
+            Pane::Sharing => self.refresh_history_retention(),
+            Pane::Tools if self.claude_session_prompt_visibility_changed() => {
+                self.render_settings()
+            }
             Pane::Tools => self.refresh_claude_cloud_health(),
             _ => {}
         }
@@ -191,16 +203,26 @@ impl App {
     /// unchanged polls free to preserve focus and open disclosures.
     fn claude_session_prompt_visibility_changed(&self) -> bool {
         let wanted = self.with_state(|state| {
-            if state.tools.provider_overview
-                || state.tools.provider_id.as_deref() != Some("claude") {
+            if state.tools.provider_overview || state.tools.provider_id.as_deref() != Some("claude")
+            {
                 return None;
             }
-            Some(state.sharing_mode() == Some(SharingMode::Selected)
-                && state.settings.as_ref().is_some_and(
-                    |settings| settings.claude_session_hook.is_some()))
+            Some(
+                state.sharing_mode() == Some(SharingMode::Selected)
+                    && state
+                        .settings
+                        .as_ref()
+                        .is_some_and(|settings| settings.claude_session_hook.is_some()),
+            )
         });
-        let (Some(wanted), Some(shell)) = (wanted, self.shell()) else { return false };
-        let shown = named(shell.settings.column.upcast_ref(), CLAUDE_SESSION_PROMPT_NAME).is_some();
+        let (Some(wanted), Some(shell)) = (wanted, self.shell()) else {
+            return false;
+        };
+        let shown = named(
+            shell.settings.column.upcast_ref(),
+            CLAUDE_SESSION_PROMPT_NAME,
+        )
+        .is_some();
         shown != wanted
     }
 
@@ -244,7 +266,7 @@ impl App {
     /// shows, so the session history warning follows a pause, a resume or a
     /// lost connection. Nothing is drawn while the row is already current.
     pub(in crate::ui) fn refresh_history_retention(&self) {
-        if self.page() != Page::Settings(Pane::General) {
+        if self.page() != Page::Settings(Pane::Sharing) {
             return;
         }
         let Some(shell) = self.shell() else {

@@ -209,17 +209,17 @@ struct WorkspaceShell<Content: View>: View {
 
     @ViewBuilder private var settingsSidebar: some View {
         ForEach(Array(SettingsPane.groups.enumerated()), id: \.offset) { index, group in
-            sectionTitle(group.title).zoomPadding(.top, index == 0 ? 0 : 14)
+            if !group.title.isEmpty { sectionTitle(group.title).zoomPadding(.top, index == 0 ? 0 : 14) }
             ForEach(group.panes) { pane in
                 sidebarRow(pane.title, symbol: pane.symbol, selected: model.page == .settings(pane),
                            badge: pane == .about && updater.state.isAvailable ? "Update" : nil) {
                     model.page = .settings(pane)
                 }
             }
-            if index == 0 {
+            if index == 1 {
                 ProvidersSidebar(tools: model.tools, isSelected: model.page == .settings(.tools)) {
                     model.page = .settings(.tools)
-                }.zoomPadding(.top, 14)
+                }
             }
         }
     }

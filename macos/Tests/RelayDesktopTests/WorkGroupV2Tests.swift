@@ -56,4 +56,21 @@ final class WorkGroupV2Tests: XCTestCase {
         let bad = try WorkGroupsPage.decode(JSONSerialization.data(withJSONObject: object))
         XCTAssertThrowsError(try WorkGroupsTraversal.groups([bad], workspace: "example-workspace"))
     }
+    func testCanonicalContinuationAndPendingOwnAudienceLabels() throws {
+        let first = try WorkGroupsTests.page("v2-i-continuation-page1")
+        let second = try WorkGroupsTests.page("v2-i-continuation-page2")
+        let groups = try WorkGroupsTraversal.groups([first, second], workspace: "example-workspace")
+        XCTAssertEqual(groups.count, 52)
+        XCTAssertEqual(groups.filter { $0.kind == "explicit" }.count, 51)
+        let semantic = try XCTUnwrap(groups.first { $0.kind == "semantic" })
+        let topic = WorkGroupTopic(semantic, now: WorkGroupsTests.date("2026-12-09T00:00:00Z"))
+        XCTAssertEqual(Set(semantic.members.map(\.session.sessionId)), ["session-a", "session-b"])
+        XCTAssertEqual(topic.generatedSummary, "", "Labels off must not manufacture a summary")
+        let pending = try WorkGroupsTraversal.groups([WorkGroupsTests.page("v2-d-semantic-labelled")], workspace: "example-workspace")
+        let exact = try XCTUnwrap(pending.first { $0.kind == "explicit" })
+        let fallback = WorkGroupTopic(exact, now: now)
+        XCTAssertEqual(fallback.label, "Rotate CI tokens")
+        XCTAssertEqual(fallback.generatedSummary, "", "Absent own-audience output retains task title")
+    }
+
 }

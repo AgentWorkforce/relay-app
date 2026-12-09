@@ -245,7 +245,7 @@ fn paged_case(runtime: &tokio::runtime::Runtime) -> Case {
     case.app.go(Page::Sessions);
     case.app.show_window();
     case.pump(|case| {
-        case.chats().len() == 10
+        case.app.shell().is_some_and(|shell| shell.agent_chats.row_keys().len() == 10)
             && case.app.with_state(|state| {
                 state.sessions.len() == 200 && !state.refreshing_sessions && !state.stale_sessions
             })
@@ -312,7 +312,8 @@ fn replacing_the_sessions_surface_resets_the_pager_without_fetching_history(
     case.app.update_state(|state| state.signing_out = false);
     case.app.render();
     case.pump(|case| {
-        case.chats().len() == 100 && case.app.with_state(|state| !state.refreshing_sessions)
+        case.app.shell().is_some_and(|shell| shell.agent_chats.row_keys().len() == 100)
+            && case.app.with_state(|state| !state.refreshing_sessions)
     });
     assert_eq!(
         case.chats(),
@@ -349,7 +350,7 @@ fn next_fetches_bounded_core_pages_and_unhide_preserves_cached_history(
     case.app.go(Page::Sessions);
     case.app.show_window();
     case.pump(|case| {
-        case.chats().len() == 10
+        case.app.shell().is_some_and(|shell| shell.agent_chats.row_keys().len() == 10)
             && case.app.with_state(|state| {
                 state.sessions.len() == 200 && !state.refreshing_sessions && !state.stale_sessions
             })

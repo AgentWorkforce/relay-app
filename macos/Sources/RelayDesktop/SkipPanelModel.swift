@@ -521,8 +521,9 @@ final class SkipPanelModel {
     }
 
     @discardableResult
-    func captureContext(reference: String, text: String, token: ContextSelectionToken? = nil) -> Bool {
-        guard isEnabled, token == nil || token == contextSelectionToken else { return false }
+    func captureContext(reference: String, text: String, token: ContextSelectionToken? = nil, owner: String? = nil) -> Bool {
+        guard isEnabled, token == nil || token == contextSelectionToken,
+              owner == nil || owner == identity else { return false }
         capturedContext[reference] = String(text.prefix(10_000))
         return true
     }

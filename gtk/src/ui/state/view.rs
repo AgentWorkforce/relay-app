@@ -107,10 +107,13 @@ impl State {
             "Start this session to put it on the relay"
         } else if !self.has_workspace() {
             "Connect a relay workspace first"
-        } else if session.upload_key().is_none() {
-            "Put on the relay to message it by name"
         } else {
-            "Put on the relay to message it by name. Sessions on the relay are uploaded."
+            crate::models::sharing_disclosure_copy::session_relay_help(
+                session.upload_key().is_some(),
+                self.status
+                    .as_ref()
+                    .and_then(|status| status.auto_connect_follows_upload_policy),
+            )
         }
     }
 

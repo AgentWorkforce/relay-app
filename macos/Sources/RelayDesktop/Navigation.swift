@@ -16,7 +16,7 @@ enum DesktopPage: Hashable {
             case .general: return .settingsGeneral
             case .tools: return .settingsTools
             case .opening: return .settingsOpening
-            case .relay: return .settingsRelay
+            case .relay, .starting: return .settingsRelay
             case .sharing: return .settingsSharing
             case .account: return .settingsAccount
             case .about: return .settingsAbout
@@ -67,14 +67,13 @@ enum DesktopPage: Hashable {
 }
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, tools, opening, relay, sharing, account, about, diagnostics
+    case general, tools, opening, relay, starting, sharing, account, about, diagnostics
 
     var id: String { rawValue }
 
     var destination: SettingsPane {
         switch self {
         case .opening: return .tools
-        case .sharing: return .general
         default: return self
         }
     }
@@ -82,10 +81,11 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .general: return "General"
-        case .tools: return "Providers"
+        case .tools: return "Agents"
         case .opening: return "Opening sessions"
         case .relay: return "Messages"
-        case .sharing: return "Session sharing"
+        case .starting: return "Starting agents"
+        case .sharing: return "Sharing & privacy"
         case .account: return "Account"
         case .about: return "Updates"
         case .diagnostics: return "Diagnostics"
@@ -94,12 +94,13 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     var subtitle: String {
         switch self {
-        case .general: return "Appearance, startup, sharing, privacy and session history."
+        case .general: return "How Agent Relay looks and runs on this Mac."
         // Each provider page names itself; a pane subtitle would repeat it.
-        case .tools: return ""
+        case .tools: return "The coding agents on this Mac that Agent Relay reads, messages and starts."
         case .opening: return "Choose where local sessions open."
-        case .relay: return "The workspace your agents join and how messages reach them."
-        case .sharing: return "Which coding sessions Agent Relay shares with your workspace."
+        case .relay: return "How messages between you, your teammates and your agents get through."
+        case .starting: return "Whether agents can be started on this Mac — by your agents, by you from elsewhere, or by teammates."
+        case .sharing: return "What leaves this Mac, and what stays."
         case .account: return "Your profile and connected workspace."
         case .about: return "Keep Agent Relay up to date."
         case .diagnostics: return "Troubleshoot connections and collect a diagnostic report."
@@ -112,6 +113,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .tools: return "wrench.and.screwdriver"
         case .opening: return "arrow.up.forward.app"
         case .relay: return "dot.radiowaves.left.and.right"
+        case .starting: return "sparkles.rectangle.stack"
         case .sharing: return "arrow.up.circle"
         case .account: return "person.crop.circle"
         case .about: return "arrow.down.circle"
@@ -121,9 +123,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
 
     /// Sidebar groups, in order.
     static let groups: [(title: String, panes: [SettingsPane])] = [
-        ("Preferences", [.general]),
-        ("Sessions", [.relay]),
-        ("Account & app", [.account, .about, .diagnostics]),
+        ("", [.general]),
+        ("Agents", []),
+        ("Relay", [.relay, .starting]),
+        ("Account & app", [.sharing, .account, .diagnostics]),
     ]
 }
 

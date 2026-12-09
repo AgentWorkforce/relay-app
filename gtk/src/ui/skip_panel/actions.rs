@@ -14,7 +14,9 @@ impl App {
     pub fn perform_skip_action(&self, action: &SkipAppAction) -> bool {
         match action.kind {
             SkipAppActionKind::OpenSessions => self.go(Page::Sessions),
-            SkipAppActionKind::OpenSession => return self.open_skip_session(action.session_id.as_deref()),
+            SkipAppActionKind::OpenSession => {
+                return self.open_skip_session(action.session_id.as_deref())
+            }
             SkipAppActionKind::SearchSessions => {
                 let Some(query) = action.query.as_deref() else {
                     return false;
@@ -28,7 +30,9 @@ impl App {
                 };
                 self.go(Page::Settings(pane));
             }
-            SkipAppActionKind::SessionDetails => return self.show_skip_session_details(action.show),
+            SkipAppActionKind::SessionDetails => {
+                return self.show_skip_session_details(action.show)
+            }
             // Skip lives on Home now: there is no panel to lay out.
             SkipAppActionKind::Panel => return false,
         }
@@ -96,7 +100,8 @@ fn names(row: &LocalSessionRow, id: &str) -> bool {
         .or_else(|| row.relay.as_ref().map(|relay| relay.target.id.clone()))
         .unwrap_or_default();
     row.key() == id
-        || (!session_id.is_empty() && (session_id == id || format!("{}:{session_id}", row.source()) == id))
+        || (!session_id.is_empty()
+            && (session_id == id || format!("{}:{session_id}", row.source()) == id))
 }
 
 /// A Settings pane by the name the core and the Mac use.
@@ -106,6 +111,7 @@ fn pane_named(name: &str) -> Option<Pane> {
         "tools" => Pane::Tools,
         "opening" => Pane::Opening,
         "relay" => Pane::Relay,
+        "starting" => Pane::Starting,
         "sharing" => Pane::Sharing,
         "account" => Pane::Account,
         "about" => Pane::About,
@@ -121,6 +127,7 @@ fn pane_name(pane: Pane) -> &'static str {
         Pane::Tools => "tools",
         Pane::Opening => "opening",
         Pane::Relay => "relay",
+        Pane::Starting => "starting",
         Pane::Sharing => "sharing",
         Pane::Account => "account",
         Pane::About => "about",

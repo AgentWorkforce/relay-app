@@ -44,6 +44,13 @@ struct Saved {
 pub struct AutoConnect {
     path: Option<PathBuf>,
     saved: Mutex<Saved>,
+    /// The decision in effect is not saved yet (the first start's, or the
+    /// person's choice): this process keeps it, and every pass tries to
+    /// save it again ([`AutoConnect::save_pending`]). Until one succeeds, a
+    /// restart decides afresh.
+    unsaved: std::sync::atomic::AtomicBool,
+    /// Why it was not saved has been said, once until it is saved.
+    warned: std::sync::atomic::AtomicBool,
 }
 
 impl AutoConnect {
@@ -51,22 +58,30 @@ impl AutoConnect {
     /// is none. Called before the core opens its store, so the store's
     /// presence tells an upgrade from a fresh install. A decision that
     /// cannot be read is made again, which errs to the earlier behaviour.
+    /// One that cannot be saved is saved by a later pass, before the
+    /// store the core is about to create could make a restart read a fresh
+    /// install as an upgrade.
     pub fn open(app_data_dir: &Path) -> AutoConnect {
         let path = app_data_dir.join(FILE);
-        let saved = std::fs::read(&path)
+        let read = std::fs::read(&path)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
-            .unwrap_or_else(|| {
+            .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok());
+        let (saved, unsaved) = match read {
+            Some(saved) => (saved, false),
+            None => {
                 let saved = Saved {
                     follows_upload_policy: app_data_dir.join(STORE_FILE).exists(),
                     since: chrono::Utc::now().to_rfc3339(),
                 };
-                save(&path, &saved);
-                saved
-            });
+                let unsaved = save(&path, &saved).is_err();
+                (saved, unsaved)
+            }
+        };
         AutoConnect {
             path: Some(path),
             saved: Mutex::new(saved),
+            unsaved: unsaved.into(),
+            warned: Default::default(),
         }
     }
 
@@ -79,6 +94,8 @@ impl AutoConnect {
                 follows_upload_policy: true,
                 since: since.into(),
             }),
+            unsaved: Default::default(),
+            warned: Default::default(),
         }
     }
 
@@ -115,21 +132,54 @@ impl AutoConnect {
         let mut saved = self.saved.lock().unwrap_or_else(|e| e.into_inner());
         if saved.follows_upload_policy {
             saved.follows_upload_policy = false;
+            self.unsaved
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            drop(saved);
+            // Said, if it fails, by the next pass ([`AutoConnect::save_pending`]).
             if let Some(path) = &self.path {
-                save(path, &saved);
+                if save(path, &self.read()).is_ok() {
+                    self.unsaved
+                        .store(false, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        }
+    }
+
+    /// Saves the decision in effect if it is not saved yet, and says why it
+    /// could not be, once until it is. This process keeps it either way.
+    pub fn save_pending(&self) -> Option<String> {
+        use std::sync::atomic::Ordering;
+        let path = self.path.as_ref()?;
+        if !self.unsaved.load(Ordering::SeqCst) {
+            return None;
+        }
+        match save(path, &self.read()) {
+            Ok(()) => {
+                self.unsaved.store(false, Ordering::SeqCst);
+                self.warned.store(false, Ordering::SeqCst);
+                None
+            }
+            // Said once, not on every pass that tries again.
+            Err(_) if self.warned.swap(true, Ordering::SeqCst) => None,
+            Err(error) => {
+                let why = format!(
+                    "Could not save the Auto-connect choice to {}; trying again: {error}",
+                    path.display()
+                );
+                eprintln!("[auto-connect] {why}");
+                Some(why)
             }
         }
     }
 }
 
-/// Saves `saved` whole or not at all. A failure keeps the decision in
-/// memory for this run; the next start decides again.
-fn save(path: &Path, saved: &Saved) {
-    let Some(parent) = path.parent() else { return };
+/// Saves `saved` whole or not at all.
+fn save(path: &Path, saved: &Saved) -> std::io::Result<()> {
+    let parent = path.parent().unwrap_or(Path::new("."));
     let staged = path.with_extension("json.tmp");
-    let _ = std::fs::create_dir_all(parent)
-        .and_then(|()| std::fs::write(&staged, serde_json::to_vec(saved).unwrap_or_default()))
-        .and_then(|()| std::fs::rename(&staged, path));
+    std::fs::create_dir_all(parent)?;
+    std::fs::write(&staged, serde_json::to_vec(saved)?)?;
+    std::fs::rename(&staged, path)
 }
 
 #[cfg(test)]
@@ -196,6 +246,55 @@ mod tests {
         std::fs::write(dir.join(FILE), b"not json").unwrap();
         assert!(AutoConnect::open(dir).follows_upload_policy());
         assert!(saved(dir).follows_upload_policy);
+    }
+
+    /// A choice that cannot be saved still holds in this process, and a
+    /// later pass saves it, after which a restart keeps it too.
+    #[test]
+    fn an_unsaved_choice_is_saved_by_a_later_pass() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        std::fs::write(dir.join(STORE_FILE), b"{}").unwrap();
+        let upgraded = AutoConnect::open(dir);
+        // Nothing can be staged beside the decision.
+        std::fs::create_dir(dir.join("auto-connect.json.tmp")).unwrap();
+        upgraded.person_changed(&Map::from_iter([(SETTING.into(), Value::Bool(true))]));
+        assert!(!upgraded.follows_upload_policy());
+        assert!(saved(dir).follows_upload_policy, "not saved yet");
+        assert!(upgraded
+            .save_pending()
+            .unwrap()
+            .starts_with("Could not save"));
+        // Later passes keep trying without saying it again.
+        assert_eq!(upgraded.save_pending(), None);
+        assert!(saved(dir).follows_upload_policy, "still not saved");
+        std::fs::remove_dir(dir.join("auto-connect.json.tmp")).unwrap();
+        assert_eq!(upgraded.save_pending(), None);
+        assert!(!saved(dir).follows_upload_policy);
+        assert!(!AutoConnect::open(dir).follows_upload_policy());
+        assert_eq!(upgraded.save_pending(), None, "nothing left to save");
+    }
+
+    /// A fresh install whose first decision cannot be saved keeps it, and a
+    /// later pass saves it before the core's new store could make the next
+    /// start read the install as an upgrade.
+    #[test]
+    fn a_fresh_decision_that_cannot_be_saved_is_saved_by_a_later_pass() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path();
+        std::fs::create_dir(dir.join("auto-connect.json.tmp")).unwrap();
+        let fresh = AutoConnect::open(dir);
+        assert!(!fresh.follows_upload_policy());
+        assert!(!dir.join(FILE).exists());
+        // The core creates its store; the save still fails, and says so once.
+        std::fs::write(dir.join(STORE_FILE), b"{}").unwrap();
+        assert!(fresh.save_pending().unwrap().starts_with("Could not save"));
+        assert_eq!(fresh.save_pending(), None);
+        std::fs::remove_dir(dir.join("auto-connect.json.tmp")).unwrap();
+        assert_eq!(fresh.save_pending(), None);
+        assert!(!saved(dir).follows_upload_policy);
+        // A restart reads the saved fresh decision, not the store's presence.
+        assert!(!AutoConnect::open(dir).follows_upload_policy());
     }
 
     #[test]

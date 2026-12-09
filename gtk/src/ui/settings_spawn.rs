@@ -327,7 +327,7 @@ impl App {
                 let Some(app) = weak.upgrade() else { return };
                 let shown = field.upgrade().is_some_and(|field| field.is_mapped());
                 let redrawn = !shown
-                    && app.with_state(|state| matches!(state.page, Page::Settings(Pane::Relay)));
+                    && app.with_state(|state| matches!(state.page, Page::Settings(Pane::Relay | Pane::Starting)));
                 if !redrawn {
                     app.update_state(|state| state.spawn_cap.focused = false);
                 }

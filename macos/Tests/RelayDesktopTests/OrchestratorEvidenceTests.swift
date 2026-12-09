@@ -3,6 +3,21 @@ import XCTest
 @testable import RelayDesktopCore
 
 final class OrchestratorEvidenceTests: XCTestCase {
+    func testChatReaderContextUsesItsExplicitSessionAndBoundsVisibleLines() {
+        let chat = row("chat-reader")
+        let unrelatedSessionsSelection = row("unrelated-sessions-selection")
+        let lines = (0..<100).map { index in
+            LocalTranscriptEntry(id: String(index), kind: "text", role: "user", text: "visible-line-\(index) " + String(repeating: "x", count: 700), timestampMs: Int64(index), truncated: false)
+        }
+        let (scope, text) = OrchestratorEvidence.reader(chat, entries: lines)
+        XCTAssertEqual(scope.kind, "Session")
+        XCTAssertEqual(scope.reference, "session:codex:chat-reader")
+        XCTAssertTrue(text.contains("chat-reader"))
+        XCTAssertFalse(text.contains(unrelatedSessionsSelection.sessionID))
+        XCTAssertFalse(text.contains("visible-line-59 "))
+        XCTAssertTrue(text.contains("visible-line-60 "))
+        XCTAssertLessThanOrEqual(text.count, 10_000)
+    }
     private func row(_ id: String) -> LocalSessionRow {
         LocalSessionRow.merge(uploads: [UploadSession(firstActivityMs: 946684800000, included: false, isAgent: false, lastActivityMs: 946685400000, sessionId: id, source: "codex", status: .notShared, title: id)], sessions: [])[0]
     }

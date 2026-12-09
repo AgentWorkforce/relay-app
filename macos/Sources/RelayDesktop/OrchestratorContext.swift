@@ -134,41 +134,74 @@ struct OrchestratorContextButton: View {
 struct AskOrchestratorBar: View {
     let scope: String
     var rows: [LocalSessionRow]? = nil
+    var sessionRow: LocalSessionRow? = nil
+    var transcriptEntries: [LocalTranscriptEntry] = []
     @Environment(AppModel.self) private var model
     @State private var question = ""
+    @State private var contextOwner = ""
+    @State private var contextToken: SkipPanelModel.ContextSelectionToken?
+    @FocusState private var questionFocused: Bool
 
     var body: some View {
         if model.skipPanel.isEnabled {
             HStack(spacing: 8) {
-                Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(CloudTheme.secondary)
+                BrandMarkView(width: 16).accessibilityHidden(true)
                 TextField("Ask Skip about \(scope)…", text: $question)
-                    .textFieldStyle(.plain).onSubmit(ask)
+                    .textFieldStyle(.plain).focused($questionFocused).onSubmit(ask)
+                if !questionFocused {
+                    Button("/") { questionFocused = true }
+                        .keyboardShortcut("/", modifiers: [])
+                        .buttonStyle(.plain).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                        .zoomPadding(.horizontal, 5).zoomPadding(.vertical, 1)
+                        .overlay(RoundedRectangle(cornerRadius: 4).stroke(CloudTheme.border))
+                        .accessibilityLabel("Focus Ask Skip")
+                }
                 Button(action: ask) { Image(systemName: "arrow.up") }
-                    .buttonStyle(CloudControlStyle(flat: true)).disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .buttonStyle(CloudControlStyle(flat: true, height: 26, horizontalPadding: 0))
+                    .zoomFrame(width: 26, height: 26).disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityLabel("Ask Skip")
             }
-            .zoomFont(size: 14).zoomPadding(.horizontal, 12).zoomFrame(height: 36)
-            .background(RoundedRectangle(cornerRadius: 10).stroke(CloudTheme.border))
-            .zoomPadding(.horizontal, 18).zoomPadding(.vertical, 8)
-            .onChange(of: model.readIdentity) { question = "" }
+            .zoomFont(size: 14).zoomPadding(.leading, 10).zoomPadding(.trailing, 5).zoomFrame(height: 36)
+            .background(CloudTheme.background, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(questionFocused ? CloudTheme.ring.opacity(0.55) : CloudTheme.border))
+            .overlay(RoundedRectangle(cornerRadius: 10).stroke(CloudTheme.ring.opacity(0.16), lineWidth: questionFocused ? 4 : 0).padding(-2))
+            .zoomFrame(maxWidth: sessionRow == nil ? .infinity : 760)
+            .zoomPadding(.horizontal, sessionRow == nil ? 18 : 32)
+            .zoomPadding(.top, sessionRow == nil ? 16 : 40)
+            .zoomPadding(.bottom, sessionRow == nil ? 0 : 24)
+            .frame(maxWidth: .infinity)
+            .onChange(of: model.readIdentity, initial: true) { resetContext() }
+            .onChange(of: model.skipPanel.contextSelectionToken, initial: true) { resetContext() }
+            .onChange(of: sessionRow?.id) { resetContext() }
         }
     }
     private func ask() {
-        guard model.skipPanel.isEnabled, !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let context = model.selectedLocalSession.map { "[Session: \($0.title); source: \($0.source); id: \($0.sessionID)]" }
-            ?? "[Sessions filter: \(model.sessionSearch.isEmpty ? "All sessions" : model.sessionSearch)]"
-        let scope = OrchestratorScope(kind: model.selectedLocalSession == nil ? "Sessions" : "Session",
-            title: model.selectedLocalSession?.title ?? (model.sessionSearch.isEmpty ? "All sessions" : model.sessionSearch), reference: context)
-        if let row = model.selectedLocalSession {
-            model.skipPanel.captureContext(reference: context, text: SkipPageDescriber.session(row,
-                entries: model.skipPanel.transcript?.id == row.id ? model.skipPanel.transcript?.entries ?? [] : []).text)
+        guard model.skipPanel.isEnabled, let contextToken,
+              contextOwner == model.readIdentity, contextToken == model.skipPanel.contextSelectionToken,
+              !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let scope: OrchestratorScope
+        let text: String
+        if let row = sessionRow {
+            guard !model.hiddenSessionIDs.contains(row.id) else { return }
+            let evidence = OrchestratorEvidence.reader(row, entries: transcriptEntries)
+            scope = evidence.0
+            text = evidence.1
         } else {
+            let context = "[Sessions filter: \(model.sessionSearch.isEmpty ? "All sessions" : model.sessionSearch)]"
+            scope = OrchestratorScope(kind: "Sessions", title: model.sessionSearch.isEmpty ? "All sessions" : model.sessionSearch, reference: context)
             let visible = (rows ?? model.skipPanel.visibleSessions(owner: model.readIdentity)).filter { !model.hiddenSessionIDs.contains($0.id) }
-            model.skipPanel.captureContext(reference: context, text: OrchestratorEvidence.metadata(visible))
+            text = OrchestratorEvidence.metadata(visible)
         }
+        guard model.skipPanel.captureContext(reference: scope.reference, text: text, token: contextToken, owner: contextOwner) else { return }
         if !model.skipPanel.scopes.contains(where: { $0.id == scope.id }) { model.skipPanel.scopes.append(scope) }
         model.skipPanel.draft = SkipDirect.restored(question, into: model.skipPanel.draft)
         question = ""
         model.showHome()
+    }
+
+    private func resetContext() {
+        question = ""
+        contextOwner = model.readIdentity
+        contextToken = model.skipPanel.contextSelectionToken
     }
 }
