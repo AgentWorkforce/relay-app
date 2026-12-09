@@ -77,7 +77,7 @@ import Vision
         app.selectedLocalSession = row
         let directory = URL(fileURLWithPath: "/tmp/relay-title-polish", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        for (dark, width) in [(false, 1100.0), (true, 1100.0), (false, 900.0)] {
+        for (dark, width) in [(false, 1100.0), (true, 1100.0), (false, 980.0)] {
             let host = NSHostingView(rootView: WorkspaceShell(relay: app.relay, updater: updater) {
                 Color.clear
             }.environment(app).environment(\.colorScheme, dark ? .dark : .light))
@@ -120,7 +120,11 @@ import Vision
             XCTAssertEqual(field.string, title)
             field.setSelectedRange(NSRange(location: 0, length: 0))
             let editing = try titleText(in: host)
-            let editedTitle = try XCTUnwrap(editing[title])
+            // Editing reserves Done/Cancel space, so the field may clip the
+            // full title. Measure its actual first glyph line rather than
+            // requiring Vision to recognize text beyond that viewport.
+            let fieldLine = field.firstRect(forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil)
+            let editedTitle = window.convertFromScreen(fieldLine)
             XCTAssertEqual(editedTitle.minX, beforeTitle.minX, accuracy: 2)
             XCTAssertEqual(editedTitle.midY, beforeTitle.midY, accuracy: 3)
             try snapshot("editing")
@@ -134,7 +138,7 @@ import Vision
             }
             XCTAssertEqual(app.relay.titleState(for: row).supported, true,
                 "A mounted session header reloads capability without hover")
-            if width == 900 {
+            if width == 980 {
                 app.selectedLocalSession = row.withTitle("A longer session title about polishing the native editor and preserving the subtitle position")
                 try await settle()
                 try snapshot("long-title")

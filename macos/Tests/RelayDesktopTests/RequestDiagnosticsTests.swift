@@ -108,9 +108,19 @@ final class RequestDiagnosticsTests: XCTestCase {
         }, "Request failures must stay out of the footer: \(recognized)")
         XCTAssertFalse(initial.contains { $0.topCandidates(1).first?.string.contains("Recent Agent Relay") == true })
         let header = try XCTUnwrap(initial.first { $0.topCandidates(1).first?.string.contains("GET https://cast.agentrelay.com") == true })
+        // The prototype centers a compact settings card; the window's far
+        // right is outside it. Locate the row's trailing timestamp instead.
+        let time = Date(timeIntervalSince1970: 0.123).formatted(date: .omitted, time: .standard)
+        let timestamp = try XCTUnwrap(initial.compactMap { observation -> CGRect? in
+            guard let candidate = observation.topCandidates(1).first,
+                  let range = candidate.string.range(of: time) else { return nil }
+            return try? candidate.boundingBox(for: range)?.boundingBox
+        }.first)
+        XCTAssertGreaterThan(timestamp.maxX, header.boundingBox.maxX)
         func clickHeader() {
-            // Stay inside the row when macOS reserves width for its scroll bar.
-            let point = NSPoint(x: host.bounds.width - 65, y: header.boundingBox.midY * host.bounds.height)
+            // Exercise the blank trailing padding, beyond the final text.
+            let point = NSPoint(x: timestamp.maxX * host.bounds.width + 8,
+                                y: header.boundingBox.midY * host.bounds.height)
             for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
                 window.sendEvent(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)!)
             }

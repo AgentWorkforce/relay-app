@@ -34,8 +34,7 @@ final class SessionReaderLayoutTests: XCTestCase {
                 host.frame = NSRect(x: 0, y: 0, width: width, height: 650)
                 try await Task.sleep(for: .milliseconds(150))
                 host.layoutSubtreeIfNeeded()
-                let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-                host.cacheDisplay(in: host.bounds, to: bitmap)
+                let bitmap = try SessionRenderFixture.bitmap(for: host)
                 if let directory = ProcessInfo.processInfo.environment["READER_RENDER_DIR"] {
                     try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
                     let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
@@ -92,7 +91,7 @@ final class SessionReaderLayoutTests: XCTestCase {
                       width: bounds.width / width * viewSize.width, height: bounds.height / height * viewSize.height)
     }
 
-    func testTitleUsesSharedHeaderAndActionsUseRightPane() async throws {
+    func testTitleUsesSharedHeaderAndActionsUseDetailsPane() async throws {
         let core = FakeCore()
         defer { core.stop() }
         core.on("sessions.open_plan") { _ in ["action": "open_link", "url": "codex://threads/reader",
@@ -116,13 +115,13 @@ final class SessionReaderLayoutTests: XCTestCase {
         let updater = AppUpdater(defaults: defaults, currentVersion: "1.0.0", terminate: {})
         model.page = .sessions
         model.selectedLocalSession = row
-        XCTAssertFalse(model.showsSessionDetails, "Open the conversation with details collapsed, matching Cloud")
-        model.showsSessionDetails = true
+        XCTAssertTrue(model.showsSessionDetails, "The prototype opens details by default")
+        model.showsSessionDetails = false
         model.selectedLocalSession = row
-        XCTAssertTrue(model.showsSessionDetails, "Refreshing the same selection keeps its details choice")
+        XCTAssertFalse(model.showsSessionDetails, "Refreshing the same selection keeps its details choice")
         let other = LocalSessionRow.merge(uploads: [Fixture.uploadSession(sessionId: "another-reader", title: "Another session")], sessions: [])[0]
         model.selectedLocalSession = other
-        XCTAssertFalse(model.showsSessionDetails, "Opening another conversation resets details")
+        XCTAssertFalse(model.showsSessionDetails, "Opening another conversation preserves the chosen details visibility")
         model.selectedLocalSession = row
         for (dark, messagingEnabled) in [(false, true), (true, true), (false, false)] {
             model.showsSessionDetails = true
@@ -144,50 +143,44 @@ final class SessionReaderLayoutTests: XCTestCase {
             host.frame = NSRect(x: 0, y: 0, width: 980, height: 650)
             try await Task.sleep(nanoseconds: 150_000_000)
             host.layoutSubtreeIfNeeded()
-            let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
-            host.cacheDisplay(in: host.bounds, to: bitmap)
+            let bitmap = try SessionRenderFixture.bitmap(for: host)
             let request = VNRecognizeTextRequest()
             request.recognitionLevel = .accurate
             request.recognitionLanguages = ["en-US"]
             try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
-            // The chat list beside the reader names the open chat and its
-            // agent too; the checks below are about the header and the
-            // reader, so leave the list's words out.
-            let listStart = WorkspaceNavigation.width / host.bounds.width
-            let listEnd = (WorkspaceNavigation.width + AgentChatsPanel.width) / host.bounds.width
+            // The redesign has no intervening chat list; details sit to
+            // the left of the transcript, under the shared header.
             let words = (request.results ?? []).compactMap { observation -> (String, CGRect)? in
                 guard let text = observation.topCandidates(1).first?.string else { return nil }
                 return (text, observation.boundingBox)
-            }.filter { !($0.1.minX >= listStart && $0.1.maxX <= listEnd && $0.1.maxY < 0.9) }
+            }
             let titles = words.filter { $0.0.contains(row.title) }
             XCTAssertEqual(titles.count, 1, "Render the session title once")
             let title = try XCTUnwrap(titles.first)
-            let refresh = try XCTUnwrap(words.first { $0.0.contains("Refresh transcript") })
             let back = try XCTUnwrap(words.first { $0.0.contains("Back to sessions") })
             // Vision uses normalized coordinates with the origin at the bottom left.
-            XCTAssertGreaterThan(title.1.minY, 0.9, "Title belongs in the 64-point shared header")
-            XCTAssertGreaterThan(refresh.1.minX, 0.74, "Refresh belongs in the 250-point right pane")
+            XCTAssertGreaterThan(title.1.minY, 0.9, "Title belongs in the 40-point shared header")
             XCTAssertGreaterThan(back.1.minY, 0.9, "Back belongs in the shared header")
             XCTAssertLessThan(back.1.maxX, title.1.minX, "Back precedes the session icon and title")
             XCTAssertGreaterThan(back.1.minX, 0.15, "Back follows the wordmark")
-            XCTAssertTrue(words.contains { $0.0 == "Messaging" })
+            let sharing = try XCTUnwrap(words.first { $0.0 == "Sharing" })
+            let messages = try XCTUnwrap(words.first { $0.0 == "Messages" })
+            let upload = try XCTUnwrap(words.first { $0.0 == "Upload" })
+            let open = try XCTUnwrap(words.first { $0.0.contains("Open in Codex") })
+            let detailsEnd = (WorkspaceNavigation.width + SessionDetailsLayout.defaultWidth) / host.bounds.width
+            XCTAssertLessThan(sharing.1.maxX, detailsEnd, "Sharing belongs in the left details pane")
+            XCTAssertLessThan(open.1.maxX, detailsEnd, "The provider-specific desktop action stays in details")
+            XCTAssertGreaterThan(messages.1.minY, upload.1.maxY, "Messages precedes Upload")
+            XCTAssertTrue(words.contains { $0.0.contains("The session is ready to read.") }, "Keep the transcript visible beside details")
+            XCTAssertFalse(words.contains { $0.0.contains("Save session") })
             if !messagingEnabled {
-                XCTAssertFalse(words.contains { $0.1.minY < 0.9 && ($0.0.contains("Agent name") || $0.0.contains("Rename") || $0.0.contains("Enable messages to set")) }, "Hide the entire name section when messaging is disabled")
+                XCTAssertFalse(words.contains { $0.0.contains("session-helper") && $0.1.minY < 0.9 }, "No editable agent name without messaging")
                 continue
             }
-            let rename = try XCTUnwrap(words.first { $0.0.contains("Rename") && $0.1.minY < 0.9 }, "Rename must be visible without scrolling")
-            // The header's second line names the agent too; the field is the
-            // one below the header.
-            XCTAssertTrue(words.contains { $0.0.contains("@session-helper") && $0.1.minY > 0.88 }, "The header names the agent on its second line")
-            let agentName = try XCTUnwrap(words.first { $0.0.contains("session-helper") && $0.1.minY < 0.88 }, "Agent name field must be visible without scrolling")
-            XCTAssertGreaterThan(rename.1.minY, 0.25, "Keep agent naming visible at minimum window height")
-            let receive = try XCTUnwrap(words.first { $0.0.contains("Receive messages") })
-            let upload = try XCTUnwrap(words.first { $0.0.contains("Upload session") })
-            XCTAssertGreaterThan(receive.1.minY, agentName.1.maxY, "Receive messages comes before Agent name")
-            XCTAssertGreaterThan(agentName.1.minY, upload.1.maxY, "Upload session follows Agent name")
-            XCTAssertFalse(words.contains { $0.0.contains("Save session") })
-            XCTAssertTrue(words.contains { $0.0.contains("Open in") }, "Open action has a visible title")
-            XCTAssertEqual(rename.1.midY, agentName.1.midY, accuracy: 0.02, "Name and Rename share one row")
+            XCTAssertTrue(words.contains { $0.0.contains("@session-helper") && $0.1.minY > 0.88 }, "The shared header names the agent")
+            let agentName = try XCTUnwrap(words.first { $0.0.contains("session-helper") && $0.1.minY < 0.88 }, "The inline name remains visible without scrolling")
+            XCTAssertLessThan(agentName.1.maxX, detailsEnd)
+            XCTAssertEqual(agentName.1.midY, messages.1.midY, accuracy: 0.02, "Name editing shares the Messages row")
             if let folder = ProcessInfo.processInfo.environment["RELAY_SESSION_READER_PREVIEW"] {
                 try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("session-header-\(dark ? "dark" : "light").png"))
             }
