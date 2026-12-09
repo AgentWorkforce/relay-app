@@ -24,7 +24,7 @@ pub use claims::{
     renewal_failure, renewal_failure_message, replacement_in_progress, running,
     stop_file_requested, Release, RENEWAL_REPORT, UPDATE_REQUIRED,
 };
-pub use inclusion::{inclusion, Inclusion};
+pub use inclusion::{deleted_uploads, inclusion, Inclusion};
 #[cfg(test)]
 pub(crate) use status::tests as status_tests;
 pub use status::{

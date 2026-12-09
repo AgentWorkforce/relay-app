@@ -277,7 +277,7 @@ impl Account {
             upload_sample: AtomicU64::new(0),
             command_line_copy: None,
             launch_at_login_after_sign_in: true,
-            relay_uploads: Arc::default(),
+            relay_uploads: Arc::new(crate::history::relay_uploads::RelayUploads::new(app_data_dir)),
             session_locations: None,
             mcp_config: OnceLock::new(),
             attestation_key: Default::default(),

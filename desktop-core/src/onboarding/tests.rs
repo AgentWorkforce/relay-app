@@ -627,7 +627,7 @@ fn the_interactive_upload_question_follows_the_sharing_disclosure() {
     assert_eq!(
         sharing[0],
         crate::sharing_disclosure::terminal_text(
-            "Your upload policy is “Automatically upload new sessions”. Sessions you put on the relay are always shared."
+            "Your upload policy is “Automatically upload new sessions”. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         )
     );
     assert!(sharing[1].starts_with("Upload policy is new."));

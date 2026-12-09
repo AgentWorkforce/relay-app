@@ -39,7 +39,7 @@ mod tests {
             ("cliSessionsDetail", copy::CLI_SESSIONS_DETAIL),
             ("policyTitle", copy::POLICY_TITLE),
             ("signInPolicyNote", copy::SIGN_IN_POLICY_NOTE),
-            ("relayAlwaysShared", copy::RELAY_ALWAYS_SHARED),
+            ("relayNotUploaded", copy::RELAY_NOT_UPLOADED),
             ("antigravityTitle", copy::ANTIGRAVITY_TITLE),
             ("antigravityDetail", copy::ANTIGRAVITY_DETAIL),
             ("selectionsTitle", copy::SELECTIONS_TITLE),
@@ -71,19 +71,19 @@ mod tests {
     fn settings_names_the_policy_in_effect() {
         assert_eq!(
             settings_disclosure_policy(None, SharingMode::Selected),
-            "Your upload policy is “Only sessions I choose”. Sessions you put on the relay are always shared."
+            "Your upload policy is “Only sessions I choose”. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         );
         assert_eq!(
             settings_disclosure_policy(None, SharingMode::New),
-            "Your upload policy is “Automatically upload new sessions”. Sessions you put on the relay are always shared."
+            "Your upload policy is “Automatically upload new sessions”. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         );
         assert_eq!(
             settings_disclosure_policy(Some(SharingMode::All), SharingMode::New),
-            "Your upload policy is “Automatically upload all sessions, past and future”. Managed by your organization. Sessions you put on the relay are always shared."
+            "Your upload policy is “Automatically upload all sessions, past and future”. Managed by your organization. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         );
         assert_eq!(
             sign_in_disclosure_policy(),
-            "Your upload policy is “Only sessions I choose”. Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another. Sessions you put on the relay are always shared."
+            "Your upload policy is “Only sessions I choose”. Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         );
     }
 }

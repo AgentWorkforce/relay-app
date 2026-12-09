@@ -178,7 +178,7 @@ shallow catalog while full history capture continues. Preview rows remain
 unselectable until the uploader confirms they are ready. The desktop shows
 per-source files processed and sessions captured locally. The preview catalog,
 local file counts and capture counts stay on the Mac; Cloud receives only
-permitted-session delivery progress. Sessions on the relay are uploaded.
+permitted-session delivery progress. Putting a session on the relay does not upload it.
 Settings controls opening at login, the background service and upload policy.
 Settings and Account include About diagnostics: the desktop release (or Git
 revision for development), running and bundled service versions, the compiled
