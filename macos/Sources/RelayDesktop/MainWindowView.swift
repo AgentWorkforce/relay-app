@@ -43,20 +43,24 @@ struct MainWindowView: View {
         workspace
         // The panel follows the signed-in person and workspace: another one
         // clears it before anything of theirs is read.
-        .task(id: skipIdentity) {
+        .task(id: "\(skipIdentity)|\(model.isCoreConnected)") {
+            guard model.isCoreConnected else { return }
             model.skipPanel.perform = { [weak model] action in model?.performSkipAction(action) ?? false }
             await model.skipPanel.run(identity: skipIdentity)
         }
         .onChange(of: skipPage, initial: true) { if let page = skipPage { model.skipPanel.show(page) } }
         .onChange(of: model.isCoreConnected) { model.skipPanel.connectionChanged() }
+        .onChange(of: model.skipPanel.isEnabled, initial: true) { _, enabled in
+            if !enabled, model.page == .home { model.showLocalSessions(search: "") }
+        }
     }
 
     /// Home, as Skip is told about it. Only Home talks to Skip.
     private var skipPage: SkipPageSnapshot? {
         guard model.skipPanel.isEnabled, model.page == .home else { return nil }
-        let home = HomePageText.describe(topics: model.workTopics, machines: model.machines,
-                                         liveOnRelay: model.relay.liveOnRelayCount)
-        return SkipPageSnapshot(key: HomePageText.key, title: HomePageText.title, text: home.text, basis: home.basis)
+        let rows = model.sessionSearchSource.rows(model: model, relay: model.relay).values
+        let sessions = SkipPageDescriber.sessions(Array(rows.prefix(60)), search: "")
+        return SkipPageSnapshot(key: "local-assistant", title: "Skip", text: sessions.text, basis: sessions.basis)
     }
 
     /// Whose pages these are: another site, person or workspace starts

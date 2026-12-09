@@ -1181,7 +1181,7 @@ struct RelaySettingsSection: View {
                         )
                     )
                 }
-                if model.skipPanel.state != nil {
+                if model.skipPanel.isAvailable {
                     SettingsDivider()
                     SettingsToggleRow(
                         title: SkipPanelCopy.settingTitle,

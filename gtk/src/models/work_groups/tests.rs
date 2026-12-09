@@ -309,3 +309,95 @@ fn a_refused_traversal_is_an_error_that_says_why() {
     let error: Box<dyn std::error::Error> = Box::new(WorkGroupsInvalid::Snapshot);
     assert_eq!(error.to_string(), "the pages are from different snapshots");
 }
+
+fn v2_page(name: &str) -> WorkGroupsPage {
+    let text = match name {
+        "a" => include_str!("../../../../shared/work-groups/v2-a-exact-labelled.json"),
+        "c" => include_str!("../../../../shared/work-groups/v2-c-revoked-member.json"),
+        "shared" => include_str!("../../../../shared/work-groups/v2-d-semantic-shared.json"),
+        "labelled" => include_str!("../../../../shared/work-groups/v2-d-semantic-labelled.json"),
+        "reduced" => {
+            include_str!("../../../../shared/work-groups/v2-e-semantic-reduced-visibility.json")
+        }
+        _ => unreachable!(),
+    };
+    serde_json::from_str(text).unwrap()
+}
+
+#[test]
+fn v2_exact_title_and_generated_summary_are_distinct_and_expire() {
+    let groups = work_groups_traversal(&[v2_page("a")], "example-workspace").unwrap();
+    let topic = WorkGroupTopic::at(&groups[0], at("2000-01-01T00:15:00Z"));
+    assert_eq!(topic.label, "Bucket and worker migration");
+    assert!(topic
+        .generated_summary
+        .starts_with("Moving the pipeline buckets"));
+    assert_eq!(topic.member_count, 3);
+    let expired = WorkGroupTopic::at(&groups[0], at("2000-01-03T00:00:00Z"));
+    assert_eq!(expired.label, WORK_GROUP_UNTITLED);
+    assert!(expired.generated_summary.is_empty());
+    let cached = topic.refreshed(at("2000-01-03T00:00:00Z"));
+    assert_eq!(cached.label, expired.label);
+    assert!(cached.generated_summary.is_empty());
+    assert_eq!(cached.members, topic.members);
+}
+
+#[test]
+fn v2_labels_never_change_semantic_membership_and_reduced_views_omit_it_whole() {
+    let shared = work_groups_traversal(&[v2_page("shared")], "example-workspace").unwrap();
+    let labelled = work_groups_traversal(&[v2_page("labelled")], "example-workspace").unwrap();
+    let membership = |groups: &[WorkGroup]| {
+        groups
+            .iter()
+            .map(|g| {
+                (
+                    g.id.clone(),
+                    g.members
+                        .iter()
+                        .map(|m| m.session.key())
+                        .collect::<HashSet<_>>(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(membership(&shared), membership(&labelled));
+    let semantic = labelled.iter().find(|g| g.kind == "semantic").unwrap();
+    let topic = WorkGroupTopic::at(semantic, at("2000-01-01T00:15:00Z"));
+    assert!(!topic.generated_summary.is_empty());
+    assert!(topic.expires_at.is_some());
+    assert_eq!(ids(&topic.members), ["session-a", "session-b"]);
+    let reduced = work_groups_traversal(&[v2_page("reduced")], "example-workspace").unwrap();
+    assert!(!reduced.iter().any(|g| g.kind == "semantic"));
+    let revoked = work_groups_traversal(&[v2_page("c")], "example-workspace").unwrap();
+    let topic = WorkGroupTopic::at(&revoked[0], at("2000-01-01T00:15:00Z"));
+    assert_eq!(topic.label, "Storage migration");
+    assert!(topic.generated_summary.is_empty());
+    assert_eq!(topic.member_count, 2);
+}
+
+#[test]
+fn v2_inconsistent_metadata_and_mixed_contracts_are_refused_whole() {
+    assert_eq!(
+        work_groups_traversal(&[v2_page("a"), page("page-two")], "example-workspace"),
+        Err(WorkGroupsInvalid::Contract)
+    );
+    let mut bad = v2_page("a");
+    bad.groups[0].raw["generatedSummary"] =
+        serde_json::json!({"text":"Bucket and worker migration repeats the title"});
+    assert_eq!(
+        work_groups_traversal(&[bad], "example-workspace"),
+        Err(WorkGroupsInvalid::Metadata)
+    );
+    let mut bad = v2_page("shared");
+    let group = bad
+        .groups
+        .iter_mut()
+        .find(|g| g.kind == "semantic")
+        .unwrap();
+    group.raw["members"][0]["membershipEvidence"][0]["session"]["sessionId"] =
+        serde_json::json!("outside-member");
+    assert_eq!(
+        work_groups_traversal(&[bad], "example-workspace"),
+        Err(WorkGroupsInvalid::Metadata)
+    );
+}

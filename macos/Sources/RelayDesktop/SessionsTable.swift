@@ -6,6 +6,7 @@ import SwiftUI
 struct SessionStatusCell: View {
     let state: SessionUploadState
     let stopping: Bool
+    var table = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -16,12 +17,12 @@ struct SessionStatusCell: View {
                 AnimatedUploadActivityGlyph(reduceMotion: reduceMotion)
                     .zoomFrame(width: 16, height: 16)
             } else {
-                Image(systemName: stopping ? "stop.circle" : state.symbol)
+                Image(systemName: stopping ? "stop.circle" : table && state == .uploaded ? "checkmark.circle" : table && state == .local ? "externaldrive" : state.symbol)
                     .foregroundStyle(color)
             }
         }
         .zoomFont(size: 14, weight: .medium)
-        .zoomFrame(width: 28, height: 28)
+        .zoomFrame(width: table ? 14 : 28, height: table ? 18 : 28)
         .contentShape(Rectangle())
         .help(title)
         .accessibilityElement(children: .ignore)
@@ -32,8 +33,8 @@ struct SessionStatusCell: View {
     private var color: Color {
         if stopping { return CloudTheme.secondary }
         switch state {
-        case .uploaded: return CloudTheme.secondary.opacity(0.8)
-        case .local: return CloudTheme.secondary.opacity(0.45)
+        case .uploaded: return table ? CloudTheme.success : CloudTheme.secondary.opacity(0.8)
+        case .local: return table ? CloudTheme.secondary : CloudTheme.secondary.opacity(0.45)
         case .uploading, .preparing, .waiting, .queued: return CloudTheme.primary
         case .paused, .blocked, .stopped, .unknown: return CloudTheme.warning
         case .discovering, .checking: return CloudTheme.secondary

@@ -8,9 +8,9 @@ use super::desktop::Confirmation;
 use super::session_controls::SessionControls;
 use super::widgets::{self, hbox, icon, text, vbox, LabelStyle};
 use crate::models::{
-    capture_is_active, merge_local_sessions, session_key, upload_stages, LocalSessionQuery, LocalSessionRow,
-    LocalSessionSearchCache, LocalSessionSort, SessionActivityIndex, SessionUploadState,
-    StageState, UploadSummary,
+    capture_is_active, merge_local_sessions, session_key, upload_stages, LocalSessionQuery,
+    LocalSessionRow, LocalSessionSearchCache, LocalSessionSort, SessionActivityIndex,
+    SessionUploadState, StageState, UploadSummary,
 };
 use agent_relay_desktop_core::contract::account::SessionKeysParams;
 use gtk::{glib, prelude::*};
@@ -296,7 +296,7 @@ impl App {
         if page.toolbar.borrow().is_none() {
             let toolbar = SessionControls::build(self, &page.search);
             if let Some(shell) = self.shell() {
-                shell.header_search.append(&toolbar.root);
+                shell.agent_chats.search_controls.prepend(&toolbar.root);
             }
             *page.toolbar.borrow_mut() = Some(toolbar);
         }
@@ -435,13 +435,15 @@ impl App {
             }
         };
         if include {
-            self.view_call::<agent_relay_desktop_core::contract::method::UploaderSessionsInclude>(params, move |app, result| {
-                finished(app, result.err())
-            });
+            self.view_call::<agent_relay_desktop_core::contract::method::UploaderSessionsInclude>(
+                params,
+                move |app, result| finished(app, result.err()),
+            );
         } else {
-            self.view_call::<agent_relay_desktop_core::contract::method::UploaderSessionsDelete>(params, move |app, result| {
-                finished(app, result.err())
-            });
+            self.view_call::<agent_relay_desktop_core::contract::method::UploaderSessionsDelete>(
+                params,
+                move |app, result| finished(app, result.err()),
+            );
         }
     }
 

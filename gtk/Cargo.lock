@@ -33,6 +33,7 @@ dependencies = [
  "tokio",
  "tokio-tungstenite",
  "tray-icon",
+ "unicode-normalization",
  "ureq",
  "url",
  "windows-sys 0.60.2",

@@ -1,13 +1,5 @@
-//! Skip's chat at the head of Home: the signed-in person's direct messages
-//! with Skip on Agent Relay (`messages.history`, `messages.send`), the same
-//! conversation Skip and their other devices show. A heading before there
-//! is any, the conversation, and a composer with starting questions under
-//! it. The Mac's `HomeConversation` (`HomePage.swift`) and `SkipPanelModel`
-//! are the reference.
-//!
-//! `direct` reads, sends and marks the conversation read, and `render`
-//! draws it and Skip's switch in Settings › Messages. `actions` opens what
-//! Home's current work names.
+//! Local-provider assistant on Home. Only a verified Claude or Codex
+//! backend can expose it; questions never use Relay DMs or hosted chat.
 
 mod actions;
 mod context;
@@ -17,9 +9,8 @@ mod render;
 use super::app::App;
 use super::widgets::{self, hbox, text, vbox, LabelStyle};
 use crate::models::{
-    skip_visible_text, SkipDirectLine, SkipDirectState, HOME_DICTATE, HOME_DICTATION_UNAVAILABLE,
-    HOME_DISMISS, HOME_HEADING, HOME_PLACEHOLDER_NO_DICTATION, HOME_SEND, HOME_SCOPE, HOME_SEND_AGAIN,
-    HOME_SENDING, HOME_TURN_ON, HOME_UNCONFIRMED, SKIP_CALL, SKIP_TITLE, SKIP_YOU,
+    HOME_DICTATE, HOME_DICTATION_UNAVAILABLE, HOME_HEADING, HOME_PLACEHOLDER_NO_DICTATION,
+    HOME_SCOPE, HOME_SEND, SKIP_CALL, SKIP_TITLE, SKIP_YOU,
 };
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -29,9 +20,6 @@ use std::cell::RefCell;
 const TICK: std::time::Duration = std::time::Duration::from_secs(5);
 /// Ticks between reads of whether Skip is on: 30 s.
 const STATE_TICKS: u32 = 6;
-/// Ticks between reads of the conversation while Home shows: 10 s, as the
-/// Chat page and the Mac follow a conversation.
-const DIRECT_TICKS: u32 = 2;
 const MARK_ICON: &str = "starred-symbolic";
 
 /// Home's conversation with Skip.
@@ -42,15 +30,14 @@ pub struct SkipPanel {
     /// The conversation, and how it is going.
     pub content: gtk::Box,
     pub entry: gtk::Entry,
+    pub scopes: RefCell<Vec<crate::models::OrchestratorScope>>,
+    pub captured_context: RefCell<std::collections::HashMap<String, String>>,
+    pub context_chips: gtk::Box,
     pub send: gtk::Button,
     /// Calling Skip: insensitive here, with the core's reason as its tooltip.
     pub call: gtk::Button,
     /// What Skip answers from, while it is on.
     scope: gtk::Label,
-    /// That Skip is off, and Turn on Skip.
-    off: gtk::Box,
-    off_text: gtk::Label,
-    turn_on: gtk::Button,
     suggestions: gtk::Box,
     /// What the content was last drawn from, so a redraw with nothing new
     /// keeps it (and the person's selection).
@@ -77,6 +64,8 @@ impl SkipPanel {
         let card = vbox(10, &["home-composer"]);
         widgets::pad(&card, 18, None, None);
         super::zoom::size(&card, -1, 132);
+        let context_chips = hbox(6, &[]);
+        card.append(&context_chips);
         let entry = gtk::Entry::new();
         entry.add_css_class("flat");
         entry.set_hexpand(true);
@@ -93,16 +82,44 @@ impl SkipPanel {
         let spacer = hbox(0, &[]);
         spacer.set_hexpand(true);
         buttons.append(&spacer);
-        let dictate = widgets::icon_button("audio-input-microphone-symbolic", HOME_DICTATE, &["flat"], || {});
+        let dictate = widgets::icon_button(
+            "audio-input-microphone-symbolic",
+            HOME_DICTATE,
+            &["flat", "skip-dictation"],
+            || {},
+        );
         // Shown, as on the Mac, but unavailable: said so rather than hidden.
         dictate.set_sensitive(false);
         dictate.set_tooltip_text(Some(HOME_DICTATION_UNAVAILABLE));
-        widgets::name(&dictate, &format!("{HOME_DICTATE}: {HOME_DICTATION_UNAVAILABLE}"));
+        widgets::name(
+            &dictate,
+            &format!("{HOME_DICTATE}: {HOME_DICTATION_UNAVAILABLE}"),
+        );
         buttons.append(&dictate);
         // The Mac calls Skip from here; this app has no voice connection, so
         // the button is shown unavailable with the core's reason (drawn in
         // `render`).
-        let call = widgets::icon_button("call-start-symbolic", SKIP_CALL, &["flat"], || {});
+        let call = widgets::icon_button(
+            "call-start-symbolic",
+            SKIP_CALL,
+            &["flat", "skip-conversation"],
+            || {},
+        );
+        let waveform = gtk::DrawingArea::new();
+        waveform.set_content_width(18);
+        waveform.set_content_height(18);
+        waveform.set_draw_func(|_, cr, width, height| {
+            cr.set_source_rgb(1.0, 1.0, 1.0);
+            cr.set_line_width(1.8);
+            cr.set_line_cap(gtk::cairo::LineCap::Round);
+            for (index, length) in [6.0, 12.0, 16.0, 10.0, 6.0].iter().enumerate() {
+                let x = width as f64 / 2.0 + (index as f64 - 2.0) * 3.1;
+                cr.move_to(x, (height as f64 - length) / 2.0);
+                cr.line_to(x, (height as f64 + length) / 2.0);
+            }
+            let _ = cr.stroke();
+        });
+        call.set_child(Some(&waveform));
         call.set_sensitive(false);
         buttons.append(&call);
         let send = widgets::icon_button("go-up-symbolic", HOME_SEND, &["suggested-action"], {
@@ -117,18 +134,6 @@ impl SkipPanel {
         composer.append(&card);
         let scope = text(HOME_SCOPE, &["caption", "secondary"]).wrapped();
         composer.append(&scope);
-        let off = hbox(10, &[]);
-        let off_text = text("", &["caption", "secondary"]).wrapped();
-        off_text.set_hexpand(true);
-        off.append(&off_text);
-        let turn_on = widgets::button(HOME_TURN_ON, &["suggested-action"], {
-            let turn_on = app.on(|app| app.change_skip_panel(true));
-            move || turn_on()
-        });
-        turn_on.set_valign(gtk::Align::Center);
-        off.append(&turn_on);
-        off.set_visible(false);
-        composer.append(&off);
         root.append(&composer);
 
         let suggestions = vbox(6, &[]);
@@ -140,12 +145,12 @@ impl SkipPanel {
             heading,
             content,
             entry,
+            scopes: RefCell::default(),
+            captured_context: RefCell::default(),
+            context_chips,
             send,
             call,
             scope,
-            off,
-            off_text,
-            turn_on,
             suggestions,
             drawn: RefCell::default(),
         }
@@ -168,50 +173,39 @@ fn mark(size: i32) -> gtk::Widget {
 
 /// Skip's Markdown, or the person's message in a bubble, with what became
 /// of a message the relay does not list yet.
-fn line_row(app: &App, line: &SkipDirectLine) -> gtk::Box {
-    let mine = line.mine;
+fn turn_row(turn: &agent_relay_desktop_core::contract::skip_panel::SkipTurn) -> gtk::Box {
+    let mine = turn.role == "user";
     let row = vbox(4, &[]);
-    let who = text(if mine { SKIP_YOU } else { SKIP_TITLE }, &["skip-small", "secondary"]);
-    who.set_halign(if mine { gtk::Align::End } else { gtk::Align::Start });
-    row.append(&who);
-    let bubble = vbox(6, &[if mine { "skip-bubble-mine" } else { "skip-bubble" }]);
+    row.append(&text(
+        if mine { SKIP_YOU } else { SKIP_TITLE },
+        &["skip-small", "secondary"],
+    ));
+    let bubble = vbox(
+        6,
+        &[if mine {
+            "skip-bubble-mine"
+        } else {
+            "skip-bubble"
+        }],
+    );
     if mine {
-        bubble.append(&text(&line.text, &["skip-body"]).wrapped().copyable());
+        bubble.append(
+            &text(
+                &crate::models::orchestrator_visible(&turn.content),
+                &["skip-body"],
+            )
+            .wrapped()
+            .copyable(),
+        );
     } else {
-        bubble.append(&super::transcript::markdown_box(&skip_visible_text(&line.text)));
+        bubble.append(&super::transcript::markdown_box(&turn.content));
     }
     row.append(&bubble);
-    match (line.state, line.token) {
-        (SkipDirectState::Sending, _) => {
-            let sending = busy(HOME_SENDING);
-            sending.set_halign(gtk::Align::End);
-            row.append(&sending);
-        }
-        (SkipDirectState::Unconfirmed, Some(token)) => {
-            let note = text(HOME_UNCONFIRMED, &["skip-small", "warn"]).wrapped();
-            note.set_halign(gtk::Align::End);
-            note.set_justify(gtk::Justification::Right);
-            row.append(&note);
-            let choices = hbox(8, &[]);
-            choices.set_halign(gtk::Align::End);
-            choices.append(&widgets::button(HOME_DISMISS, &["flat"], {
-                let dismiss = app.on(move |app| app.dismiss_skip_message(token));
-                move || dismiss()
-            }));
-            choices.append(&widgets::button(HOME_SEND_AGAIN, &["flat"], {
-                let again = app.on(move |app| app.retract_skip_message(token));
-                move || again()
-            }));
-            row.append(&choices);
-        }
-        _ => {}
-    }
-    if mine {
-        row.set_halign(gtk::Align::End);
-        super::zoom::margins(&row, 0, 0, 0, 28);
+    row.set_halign(if mine {
+        gtk::Align::End
     } else {
-        super::zoom::margins(&row, 0, 28, 0, 0);
-    }
+        gtk::Align::Start
+    });
     row
 }
 

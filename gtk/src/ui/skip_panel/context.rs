@@ -1,6 +1,9 @@
 //! The Orchestrator + and @ context picker. References stay visible and
 //! editable in the draft and use source-qualified session identities.
-use crate::ui::{app::App, widgets::{self, text, vbox, LabelStyle}};
+use crate::ui::{
+    app::App,
+    widgets::{self, text, vbox, LabelStyle},
+};
 use gtk4::{self as gtk, prelude::*};
 
 pub(super) fn button(app: &App, entry: &gtk::Entry) -> gtk::MenuButton {
@@ -16,13 +19,15 @@ pub(super) fn button(app: &App, entry: &gtk::Entry) -> gtk::MenuButton {
     popover.connect_show(move |pop| {
         if let Some(app) = weak.upgrade() {
             categories(&app, pop, &input);
-            app.refresh_topic_sources();
+            app.refresh_work_groups();
         }
     });
     let pop = popover.clone();
     entry.connect_changed(move |entry| {
         let value = entry.text();
-        if value == "@" || value.ends_with(" @") || value.ends_with("\n@") { pop.popup(); }
+        if value == "@" || value.ends_with(" @") || value.ends_with("\n@") {
+            pop.popup();
+        }
     });
     button
 }
@@ -33,8 +38,10 @@ fn categories(app: &App, pop: &gtk::Popover, entry: &gtk::Entry) {
     crate::ui::zoom::size(&content, 300, -1);
     content.append(&text("Ask about", &["caption", "secondary"]));
     for (kind, detail) in [
-        ("Task", "One task and its agents"), ("Person", "Only one person's agents"),
-        ("Agent", "One agent's sessions"), ("Session", "One of the latest sessions"),
+        ("Task", "One task and its agents"),
+        ("Person", "Only one person's agents"),
+        ("Agent", "One agent's sessions"),
+        ("Session", "One of the latest sessions"),
         ("Time", "Today, this week or this month"),
     ] {
         let choice = gtk::Button::new();
@@ -69,28 +76,51 @@ fn choices(app: &App, pop: &gtk::Popover, entry: &gtk::Entry, kind: &'static str
     content.append(&scroll);
     let values = references(app, kind);
     if values.is_empty() {
-        list.append(&text(&format!("No {} context available.", kind.to_lowercase()), &["caption", "secondary"]));
+        list.append(&text(
+            &format!("No {} context available.", kind.to_lowercase()),
+            &["caption", "secondary"],
+        ));
     }
     for (title, detail, reference) in values {
         let choice = gtk::Button::new();
         choice.add_css_class("flat");
         let words = vbox(3, &[]);
         words.append(&text(&title, &["row-title"]).ellipsized());
-        if !detail.is_empty() { words.append(&text(&detail, &["caption", "secondary"]).ellipsized()); }
+        if !detail.is_empty() {
+            words.append(&text(&detail, &["caption", "secondary"]).ellipsized());
+        }
         choice.set_child(Some(&words));
-        let (entry, pop) = (entry.clone(), pop.clone());
+        let (entry, pop, app) = (entry.clone(), pop.clone(), app.clone());
+        let label = format!("{title} {detail}").to_lowercase();
         choice.connect_clicked(move |_| {
-            let mut draft = entry.text().to_string();
-            if draft.ends_with('@') { draft.pop(); }
-            if !draft.is_empty() && !draft.ends_with(char::is_whitespace) { draft.push(' '); }
-            entry.set_text(&format!("{draft}{reference} "));
-            entry.set_position(-1);
+            if entry.text().ends_with('@') {
+                let mut text = entry.text().to_string();
+                text.pop();
+                entry.set_text(&text);
+            }
+            if let Some(shell) = app.shell() {
+                shell
+                    .skip
+                    .captured_context
+                    .borrow_mut()
+                    .insert(reference.clone(), detail.clone());
+                let mut scopes = shell.skip.scopes.borrow_mut();
+                if !scopes.iter().any(|scope| scope.reference == reference) {
+                    scopes.push(crate::models::OrchestratorScope {
+                        kind: kind.into(),
+                        title: title.clone(),
+                        reference: reference.clone(),
+                    });
+                }
+            }
+            app.render_skip_composer();
             pop.popdown();
             entry.grab_focus();
         });
         let button = choice.clone();
-        let label = format!("{title} {detail}").to_lowercase();
-        search.connect_search_changed(move |search| button.set_visible(label.contains(&search.text().to_lowercase())));
+        search.connect_search_changed(move |search| {
+            button.set_visible(label.contains(&search.text().to_lowercase()))
+        });
         list.append(&choice);
     }
     pop.set_child(Some(&content));
@@ -100,26 +130,85 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String)> {
     match kind {
         "Task" => {
             if let crate::models::TopicsSource::WorkGroups(groups) = app.topics_source() {
-                if !groups.is_empty() { return groups.into_iter().map(|group| {
-                    let reference = format!("[Task: {}; group: {}]", group.label, group.id);
-                    (group.label, crate::models::work_group_sessions(group.member_count), reference)
-                }).collect(); }
+                if !groups.is_empty() {
+                    return groups
+                        .into_iter()
+                        .map(|group| {
+                            let reference = format!("[Task: {}; group: {}]", group.label, group.id);
+                            (
+                                group.label,
+                                format!(
+                                    "{}\n{}",
+                                    crate::models::work_group_sessions(group.member_count),
+                                    group
+                                        .members
+                                        .iter()
+                                        .flat_map(|member| member.flattened())
+                                        .take(60)
+                                        .map(|member| format!(
+                                            "{} [{}]",
+                                            member.name,
+                                            member.session.key()
+                                        ))
+                                        .collect::<Vec<_>>()
+                                        .join("\n")
+                                ),
+                                reference,
+                            )
+                        })
+                        .collect();
+                }
             }
-            app.with_state(|state| state.workspace.topics()).into_iter().map(|topic| {
-                let reference = format!("[Task: {}; project: {}]", topic.name, topic.id);
-                (topic.name, topic.summary, reference)
-            }).collect()
+            app.with_state(|state| state.workspace.topics())
+                .into_iter()
+                .map(|topic| {
+                    let reference = format!("[Task: {}; project: {}]", topic.name, topic.id);
+                    (topic.name, topic.summary, reference)
+                })
+                .collect()
         }
         "Agent" | "Person" => app.with_state(|state| {
-            let mut agents: Vec<_> = state.roster.iter().filter(|agent| agent.kind == if kind == "Person" { "human" } else { "agent" }).collect();
+            let mut agents: Vec<_> = state
+                .roster
+                .iter()
+                .filter(|agent| agent.kind == if kind == "Person" { "human" } else { "agent" })
+                .collect();
             agents.sort_by_key(|agent| agent.name.to_lowercase());
-            agents.into_iter().map(|agent| (agent.name.clone(), agent.description.clone(), format!("[{kind}: @{}]", agent.address.as_ref().unwrap_or(&agent.name)))).collect()
+            agents
+                .into_iter()
+                .map(|agent| {
+                    (
+                        agent.name.clone(),
+                        agent.description.clone(),
+                        format!(
+                            "[{kind}: @{}]",
+                            agent.address.as_ref().unwrap_or(&agent.name)
+                        ),
+                    )
+                })
+                .collect()
         }),
-        "Session" => app.session_rows().into_iter().take(200).map(|row| {
-            let title = row.title();
-            let reference = format!("[Session: {title}; source: {}; id: {}]", row.source(), row.session_id());
-            (title, row.project(), reference)
-        }).collect(),
-        _ => ["Today", "This week", "This month"].into_iter().map(|time| (time.into(), String::new(), format!("[Time: {time}]"))).collect(),
+        "Session" => app
+            .session_rows()
+            .into_iter()
+            .take(200)
+            .map(|row| {
+                let title = row.title();
+                let reference = format!(
+                    "[Session: {title}; source: {}; id: {}]",
+                    row.source(),
+                    row.session_id()
+                );
+                (
+                    title,
+                    crate::models::skip_session_page(&row, &[]).text,
+                    reference,
+                )
+            })
+            .collect(),
+        _ => ["Today", "This week", "This month"]
+            .into_iter()
+            .map(|time| (time.into(), String::new(), format!("[Time: {time}]")))
+            .collect(),
     }
 }

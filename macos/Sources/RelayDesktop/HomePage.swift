@@ -6,7 +6,7 @@ import SwiftUI
 enum HomeCopy {
     static let heading = "Ask about your agents"
     static let placeholder = "Ask anything, or type @ to point at a person, agent or session…"
-    static let scope = "Your direct messages with Skip on Agent Relay: the same conversation in Skip and on your other devices."
+    static let scope = "Uses Claude or Codex signed in on this computer."
     static let dictate = "Dictate"
     static let send = "Send"
     static let turnOn = "Turn on Skip"
@@ -33,52 +33,35 @@ enum HomeCopy {
     static let notOnThisComputer = "That chat isn't on this computer."
 }
 
-/// The window's first page: the person's conversation with Skip, their
-/// direct messages with it on Agent Relay, with dictation, and the current
-/// work below it in place of a needs-you list.
+/// Local-provider conversation, only mounted after capability verification.
 struct HomePage: View {
     @Environment(AppModel.self) private var model
     @Environment(\.uiZoom) private var zoom
 
     var body: some View {
-        let panel = model.skipPanel
-        ScrollView {
-            VStack(alignment: .leading, spacing: zoom.scale(28)) {
-                HomeConversation(panel: panel, relay: model.relay)
+        if model.skipPanel.isEnabled {
+            ScrollView {
+                HomeConversation(panel: model.skipPanel)
+                    .padding(.horizontal, zoom.scale(28))
+                    .padding(.vertical, zoom.scale(36))
+                    .frame(maxWidth: zoom.scale(760))
+                    .containerRelativeFrame(.vertical, alignment: .center)
+                    .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, zoom.scale(28))
-            .padding(.vertical, zoom.scale(36))
-            .frame(maxWidth: zoom.scale(760))
-            .containerRelativeFrame(.vertical, alignment: .center)
-            .frame(maxWidth: .infinity)
-        }
-        .background(CloudTheme.background)
-        .task(id: model.workspaceID) {
-            // Read now and every few minutes while Home is shown.
-            while !Task.isCancelled {
-                await model.refreshProjects()
-                await model.refreshPersonalWork()
-                try? await Task.sleep(for: .seconds(180))
-            }
+            .background(CloudTheme.background)
         }
     }
 }
 
-/// The heading, the conversation with Skip and the composer. The relay
-/// keeps the conversation: it is read when Home opens, kept current while
-/// it shows, and marked read on every device once seen
-/// (`RelayModel.showHomeConversation`).
 private struct HomeConversation: View {
     @Bindable var panel: SkipPanelModel
-    var relay: RelayModel
     @Environment(\.uiZoom) private var zoom
     @FocusState private var composerFocused: Bool
 
     var body: some View {
-        let listed = panel.isEnabled ? relay.shownHistory(at: SkipDirect.endpoint)?.messages : nil
-        let lines = listed.map { panel.direct.lines($0) } ?? []
+        let turns = panel.thread?.turns ?? []
         VStack(alignment: .leading, spacing: zoom.scale(16)) {
-            if lines.isEmpty {
+            if turns.isEmpty {
                 HStack(spacing: zoom.scale(10)) {
                     BrandMarkView(width: 30)
                     Text(HomeCopy.heading).zoomFont(size: 28, weight: .medium)
@@ -86,191 +69,77 @@ private struct HomeConversation: View {
                 .frame(maxWidth: .infinity)
                 .padding(.top, zoom.scale(24))
             }
-            ForEach(lines) { line in
-                SkipTurnRow(turn: SkipTurn(content: line.text, role: line.mine ? "user" : "assistant"))
-                lineNote(line)
+            ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
+                SkipTurnRow(turn: SkipTurn(content: turn.role == "user" ? OrchestratorDraft.visible(turn.content) : turn.content, role: turn.role))
             }
-            if panel.isEnabled {
-                if listed == nil, relay.conversationError == nil {
-                    HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
-                        Text(HomeCopy.loading).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-                    }
-                } else if let listed, SkipDirect.awaitingReply(listed), !panel.direct.isSending {
-                    Text(HomeCopy.awaitingReply).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-                }
-                if let error = relay.conversationError {
-                    HStack(spacing: 10) {
-                        Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
-                            .fixedSize(horizontal: false, vertical: true)
-                        Button(HomeCopy.tryAgain) { Task { await relay.refreshConversation(SkipDirect.endpoint) } }
-                            .buttonStyle(CloudControlStyle(flat: true, height: 26))
-                    }
-                }
-                if let error = panel.directError {
-                    Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
+            if panel.isAsking {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.mini)
+                    Text("\(panel.providerName) is thinking…").zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
                 }
             }
-            composer(listed)
-            SkipCallStrip(call: panel.call)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            callTranscript
-        }
-        // Read only while Skip is on.
-        .onChange(of: panel.isEnabled, initial: true) { _, on in
-            relay.showHomeConversation(on ? SkipDirect.endpoint : nil)
-        }
-        .onDisappear { relay.showHomeConversation(nil) }
-        .onChange(of: listed?.map(\.id)) { if let listed { panel.readDirect(listed) } }
-    }
-
-    /// What became of a message the relay does not list yet.
-    @ViewBuilder private func lineNote(_ line: SkipDirect.Line) -> some View {
-        switch line.state {
-        case .listed, .sent: EmptyView()
-        case .sending:
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.mini)
-                Text(HomeCopy.sending).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-            }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-        case .unconfirmed:
-            VStack(alignment: .trailing, spacing: 6) {
-                Text(HomeCopy.unconfirmed).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
-                    .multilineTextAlignment(.trailing)
+            if let error = panel.thread?.error {
+                Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
                     .fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: zoom.scale(8)) {
-                    Button(HomeCopy.dismiss) {
-                        if let token = SkipDirect.token(of: line.id) { panel.dismissDirect(token) }
-                    }
-                    .buttonStyle(CloudControlStyle(flat: true, height: 26))
-                    Button(HomeCopy.sendAgain) {
-                        if let token = SkipDirect.token(of: line.id) { panel.retractDirect(token) }
-                        composerFocused = true
-                    }
-                    .buttonStyle(CloudControlStyle(flat: true, height: 26))
-                }
             }
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, zoom.scale(28))
+            composer
+            Text("Using \(panel.providerName) on this computer")
+                .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
         }
+        .onChange(of: panel.scopes) { composerFocused = true }
     }
 
-    /// What was said on calls with Skip since Home opened: a call asks
-    /// about Home on Skip's page conversation, not in the direct messages,
-    /// and its turns are kept only while the app runs.
-    @ViewBuilder private var callTranscript: some View {
-        let thread = panel.thread
-        if let thread, !thread.turns.isEmpty || thread.asking {
-            VStack(alignment: .leading, spacing: zoom.scale(10)) {
-                Text(HomeCopy.onThisCall).zoomFont(size: 11, weight: .medium).foregroundStyle(CloudTheme.secondary)
-                ForEach(Array(thread.turns.enumerated()), id: \.offset) { _, turn in
-                    SkipTurnRow(turn: turn)
-                }
-                if thread.asking {
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: zoom.scale(10)) {
+            if !panel.scopes.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
-                        ProgressView().controlSize(.mini)
-                        Text(SkipPanelCopy.thinking).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                        ForEach(panel.scopes) { scope in
+                            HStack(spacing: 6) {
+                                Text(scope.title).lineLimit(1)
+                                Button { panel.scopes.removeAll { $0.id == scope.id } } label: { Image(systemName: "xmark").zoomFont(size: 9) }
+                                    .buttonStyle(.plain).accessibilityLabel("Remove \(scope.kind.lowercased()) \(scope.title)")
+                            }.zoomFont(size: 12).zoomPadding(6).background(CloudTheme.muted, in: RoundedRectangle(cornerRadius: 5))
+                        }
                     }
                 }
-                if let error = thread.error {
-                    Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
+            }
+            TextField(HomeCopy.placeholder, text: $panel.draft, axis: .vertical)
+                .textFieldStyle(.plain).zoomFont(size: 14).lineLimit(3...8)
+                .accessibilityLabel("Ask Agent Relay").focused($composerFocused)
+                .onSubmit { send() }
+            HStack(spacing: zoom.scale(8)) {
+                OrchestratorContextButton(draft: $panel.draft, scopes: $panel.scopes)
+                Spacer(minLength: 0)
+                Button { dictate() } label: {
+                    Image(systemName: "mic").zoomFont(size: 14).zoomFrame(width: 30, height: 30)
                 }
+                .buttonStyle(ComposerVoiceButtonStyle(conversation: false))
+                .help(HomeCopy.dictate).accessibilityLabel(HomeCopy.dictate)
+                Button {} label: {
+                    Image(systemName: "waveform").zoomFont(size: 14).zoomFrame(width: 30, height: 30)
+                }
+                .buttonStyle(ComposerVoiceButtonStyle(conversation: true))
+                .help("Voice conversations with your local provider are not available yet.")
+                .accessibilityLabel("Voice conversation unavailable").disabled(true)
+                Button { send() } label: {
+                    Image(systemName: "arrow.up").zoomFont(size: 13, weight: .semibold).zoomFrame(width: 30, height: 30)
+                }
+                .buttonStyle(NavButtonStyle(kind: .icon, isSelected: panel.canSendLocal))
+                .help(HomeCopy.send).accessibilityLabel(HomeCopy.send)
+                .disabled(!panel.canSendLocal).keyboardShortcut(.return, modifiers: .command)
             }
         }
+        .padding(zoom.scale(14))
+        .background(RoundedRectangle(cornerRadius: 12).fill(CloudTheme.card))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(composerFocused ? CloudTheme.primary : CloudTheme.input, lineWidth: 1))
     }
 
-    private func composer(_ listed: [DirectMessage]?) -> some View {
-        let canSend = panel.canSendDirect(listed: listed)
-        return VStack(alignment: .leading, spacing: zoom.scale(8)) {
-            VStack(alignment: .leading, spacing: zoom.scale(10)) {
-                TextField(HomeCopy.placeholder, text: $panel.draft, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .zoomFont(size: 14)
-                    .lineLimit(3...8)
-                    .accessibilityLabel("Ask Agent Relay")
-                    .focused($composerFocused)
-                    .onSubmit { send() }
-                    .disabled(!panel.isEnabled)
-                HStack(spacing: zoom.scale(8)) {
-                    OrchestratorContextButton(draft: $panel.draft)
-                    Spacer(minLength: 0)
-                    Button { dictate() } label: {
-                        Image(systemName: "mic").zoomFont(size: 14).zoomFrame(width: 30, height: 30)
-                    }
-                    .buttonStyle(NavButtonStyle(kind: .icon))
-                    .help(HomeCopy.dictate)
-                    .accessibilityLabel(HomeCopy.dictate)
-                    .disabled(!panel.isEnabled)
-                    callButton
-                    Button { send() } label: {
-                        Image(systemName: "arrow.up").zoomFont(size: 13, weight: .semibold)
-                            .zoomFrame(width: 30, height: 30)
-                    }
-                    .buttonStyle(NavButtonStyle(kind: .icon, isSelected: canSend))
-                    .help(HomeCopy.send)
-                    .accessibilityLabel(HomeCopy.send)
-                    .disabled(!canSend)
-                    .keyboardShortcut(.return, modifiers: .command)
-                }
-            }
-            .padding(zoom.scale(14))
-            .background(RoundedRectangle(cornerRadius: 12).fill(CloudTheme.card))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(composerFocused ? CloudTheme.primary : CloudTheme.input, lineWidth: 1))
-            if !panel.isEnabled {
-                HStack(spacing: zoom.scale(10)) {
-                    Text(panel.error ?? HomeCopy.off).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-                    Spacer(minLength: 0)
-                    Button(HomeCopy.turnOn) { Task { await panel.setEnabled(true) } }
-                        .buttonStyle(AgentRelayPrimaryButtonStyle())
-                        .disabled(panel.isSettingPending || panel.state?.enabledByEnvironment == true)
-                }
-            }
-        }
-    }
+    private func send() { Task { await panel.sendLocal() } }
 
-    /// Calls Skip about Home, hangs up, or says why calling is unavailable.
-    private var callButton: some View {
-        let call = panel.call
-        let label = call.isOnCall ? SkipVoiceCopy.hangUp : SkipVoiceCopy.call
-        return Button { Task { call.isOnCall ? await call.end() : await call.start() } } label: {
-            Image(systemName: call.isOnCall ? "phone.down.fill" : "phone")
-                .zoomFont(size: 14).zoomFrame(width: 30, height: 30)
-        }
-        .buttonStyle(NavButtonStyle(kind: .icon, isSelected: call.isOnCall))
-        .help(call.isOnCall ? label : (call.unavailable ?? label))
-        .accessibilityLabel(label)
-        .disabled(!call.isOnCall && (!panel.isEnabled || panel.page == nil || call.unavailable != nil))
-    }
-
-    private func send() {
-        Task { await panel.sendDirect(relay: relay) }
-    }
-
-    /// macOS Dictation types into the focused composer: nothing is sent
-    /// until the person presses Send, and the words never leave as audio.
-    /// Dictated text is an ordinary message, never a voice request.
     private func dictate() {
         composerFocused = true
-        DispatchQueue.main.async {
-            NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
-        }
-    }
-
-    /// Questions to start with, before the conversation has any: one goes
-    /// into the composer, and nothing is sent until the person presses Send.
-    private var suggestions: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(HomeCopy.suggestionsTitle).zoomFont(size: 11, weight: .medium).foregroundStyle(CloudTheme.secondary)
-            ForEach(HomeCopy.suggestions, id: \.self) { suggestion in
-                SuggestionButton(text: suggestion) {
-                    panel.draft = suggestion
-                    composerFocused = true
-                }
-            }
-        }
+        DispatchQueue.main.async { NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil) }
     }
 }
 
@@ -486,5 +355,20 @@ struct WorkTopicRow: View {
         .zoomPadding(.vertical, 6).zoomPadding(.horizontal, 6)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
+    }
+}
+
+/// Distinct controls for typing with dictation and having a conversation.
+private struct ComposerVoiceButtonStyle: ButtonStyle {
+    let conversation: Bool
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(conversation ? Color.white : CloudTheme.secondary)
+            .zoomFrame(width: 32, height: 32)
+            .background(Circle().fill(conversation ? Color(red: 0.80, green: 0.23, blue: 0.25) : CloudTheme.muted))
+            .overlay(Circle().strokeBorder(CloudTheme.border, lineWidth: conversation ? 0 : 1))
+            .opacity(enabled ? (configuration.isPressed ? 0.75 : 1) : 0.4)
+            .contentShape(Circle()).actionCursor()
     }
 }

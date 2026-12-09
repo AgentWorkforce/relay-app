@@ -47,12 +47,14 @@ public enum WorkGroupsCopy {
 /// not show (evidence, coverage, roles, outcomes) are left undecoded.
 public struct WorkGroupsPage: Decodable, Equatable, Sendable {
     public static let contract = "session-intel-work-groups/1"
+    public static let contractV2 = "session-intel-work-groups/2"
 
     public let contract: String
     public let workspace: String
     public let snapshotId: String
     public let asOf: String
     public let groups: [WorkGroup]
+    public let labels: WorkGroupLabelsState?
     public let nextCursor: String?
 
     public static func decode(_ data: Data) throws -> Self {
@@ -111,6 +113,22 @@ public struct WorkGroup: Decodable, Equatable, Sendable {
     public let edges: [Edge]
     public let pullRequests: [PullRequest]
     public let decisions: [Decision]
+    let raw: JSONValue
+
+    enum CodingKeys: String, CodingKey { case id, kind, summary, state, memberCount, members, edges, pullRequests, decisions }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        kind = try c.decode(String.self, forKey: .kind)
+        summary = try c.decodeIfPresent(String.self, forKey: .summary)
+        state = try c.decode(String.self, forKey: .state)
+        memberCount = try c.decode(Int.self, forKey: .memberCount)
+        members = try c.decode([Member].self, forKey: .members)
+        edges = try c.decode([Edge].self, forKey: .edges)
+        pullRequests = try c.decode([PullRequest].self, forKey: .pullRequests)
+        decisions = try c.decode([Decision].self, forKey: .decisions)
+        raw = try JSONValue(from: decoder)
+    }
 }
 
 // MARK: - A whole traversal
@@ -119,7 +137,7 @@ public struct WorkGroup: Decodable, Equatable, Sendable {
 /// page that breaks it is refused whole: nothing partial is shown.
 public enum WorkGroupsTraversal {
     public enum Invalid: Error, Equatable {
-        case contract, workspace, snapshot, memberCount, repeatedGroup, empty
+        case contract, workspace, snapshot, memberCount, repeatedGroup, empty, metadata
     }
 
     /// The groups of `pages`, in the order the pages give them, provided
@@ -130,10 +148,14 @@ public enum WorkGroupsTraversal {
         var seen = Set<String>()
         var groups: [WorkGroup] = []
         for page in pages {
-            guard page.contract == WorkGroupsPage.contract else { throw Invalid.contract }
+            guard [WorkGroupsPage.contract, WorkGroupsPage.contractV2].contains(page.contract), page.contract == first.contract else { throw Invalid.contract }
             guard page.workspace == workspace else { throw Invalid.workspace }
             guard page.snapshotId == first.snapshotId, page.asOf == first.asOf else { throw Invalid.snapshot }
+            if page.contract == WorkGroupsPage.contractV2 {
+                guard let labels = page.labels, ["on", "off"].contains(labels.state), page.labels == first.labels else { throw Invalid.metadata }
+            }
             for group in page.groups {
+                if page.contract == WorkGroupsPage.contractV2 { try WorkGroupV2.validate(group.raw) }
                 let members = Set(group.members.map(\.session))
                 guard members.count == group.members.count, group.members.count == group.memberCount,
                       group.memberCount > 0 else { throw Invalid.memberCount }
@@ -195,7 +217,12 @@ public struct WorkGroupTopic: Identifiable, Equatable, Sendable {
     public enum State: String, Equatable, Sendable { case open, completed, unknown }
 
     public let id: String
-    public let label: String
+    public private(set) var label: String
+    public private(set) var generatedSummary: String
+    private let labelExpiresAt: Date?
+    private let fallbackLabel: String
+    private let modelTitle: Bool
+    public let expiresAt: Date?
     public let suggested: Bool
     public let state: State
     public let pullRequests: [WorkGroupPullRequest]
@@ -206,11 +233,17 @@ public struct WorkGroupTopic: Identifiable, Equatable, Sendable {
     /// once, so several roots are normal and nobody is made the lead.
     public let members: [WorkGroupNode]
 
-    public init(_ group: WorkGroup) {
+    public init(_ group: WorkGroup, now: Date = Date()) {
         id = group.id
         let summary = group.summary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        label = summary.isEmpty ? WorkGroupsCopy.untitled : summary
-        suggested = group.kind == "suggested"
+        let display = WorkGroupV2.display(group.raw, at: now)
+        label = display.title ?? (summary.isEmpty ? WorkGroupsCopy.untitled : summary)
+        generatedSummary = display.summary ?? ""
+        labelExpiresAt = WorkGroupV2.labelExpiry(group.raw)
+        fallbackLabel = summary.isEmpty ? WorkGroupsCopy.untitled : summary
+        modelTitle = WorkGroupV2.isModelTitle(group.raw)
+        expiresAt = group.kind == "semantic" ? WorkGroupV2.expiry(group.raw) : nil
+        suggested = group.kind == "suggested" || group.kind == "semantic"
         state = State(rawValue: group.state) ?? .unknown
         var repositories = Set<String>()
         pullRequests = group.pullRequests.compactMap { pull in
@@ -221,6 +254,15 @@ public struct WorkGroupTopic: Identifiable, Equatable, Sendable {
         openRequests = Set(group.decisions.filter { $0.status == "pending" || $0.status == "reopened" }.map(\.id)).count
         memberCount = group.memberCount
         members = Self.tree(group)
+    }
+
+    /// A cached snapshot loses expired generated labels without another read.
+    public func refreshed(at now: Date) -> Self {
+        guard let labelExpiresAt, now >= labelExpiresAt else { return self }
+        var topic = self
+        if modelTitle { topic.label = fallbackLabel }
+        topic.generatedSummary = ""
+        return topic
     }
 
     /// Sessions present at `now`.
@@ -254,7 +296,7 @@ public struct WorkGroupTopic: Identifiable, Equatable, Sendable {
             if topic.openRequests > 0 { return 0 }
             return topic.state == .completed ? 2 : 1
         }
-        return groups.map(Self.init).enumerated().sorted { lhs, rhs in
+        return groups.map { Self($0) }.enumerated().sorted { lhs, rhs in
             let left = rank(lhs.element), right = rank(rhs.element)
             return left != right ? left < right : lhs.offset < rhs.offset
         }.map(\.element)

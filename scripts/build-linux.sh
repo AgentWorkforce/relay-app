@@ -129,6 +129,8 @@ install -m 0644 "$icon" "$root/usr/share/icons/hicolor/scalable/apps/agent-relay
 install -m 0644 "$repo/linux/agent-relay-headless.service" "$root/usr/lib/systemd/user/agent-relay.service"
 install -D -m 0644 "$repo/LICENSE" "$root/usr/share/doc/agent-relay/LICENSE"
 install -m 0644 "$repo/assets/agent-icons-LICENSE.txt" "$root/usr/share/doc/agent-relay/agent-icons-LICENSE.txt"
+install -m 0644 "$repo/NOTICE" "$root/usr/share/doc/agent-relay/NOTICE"
+install -m 0644 "$repo/assets/fonts/Inter-OFL.txt" "$root/usr/share/doc/agent-relay/Inter-OFL.txt"
 
 mkdir -p "$out"
 # Updaters in releases up to v2026.10.57 find and relaunch this name in the
