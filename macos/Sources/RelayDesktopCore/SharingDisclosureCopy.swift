@@ -1,7 +1,7 @@
 import Foundation
 
-/// What a person is told before choosing what to share, in sign-in and in
-/// Settings › Session sharing. Matches desktop-core's `sharing_disclosure`
+/// What a person is told about what sharing uploads, in Settings › Session
+/// sharing. Matches desktop-core's `sharing_disclosure`
 /// word for word; the GTK test
 /// `sharing_disclosure::tests::the_copy_matches_the_mac_word_for_word` reads
 /// this file.

@@ -44,20 +44,10 @@ pub(super) fn records_unchosen(options: &Install, existing: Option<&Config>) -> 
     existing.is_none() && options.sharing_is_app_default
 }
 
-/// Said before a new install asks what to share; until the person picks
-/// another, the policy is the default, sessions they choose.
-fn install_disclosure() -> String {
-    use crate::history::session_model::SharingModeText;
-    crate::sharing_disclosure::terminal_text(&crate::sharing_disclosure::sign_in_policy(
-        crate::contract::account::SharingMode::Selected.title(),
-    ))
-}
-
 pub(super) fn choose_import() -> Result<Option<crate::contract::account::SharingMode>> {
     if !io::stdin().is_terminal() {
         return Err(user_error("Use an interactive terminal, or explicitly pass --selected-sessions-only, --new-sessions-only, or --include-existing."));
     }
-    humanln!("{}", install_disclosure());
     humanln!("Share coding session content with this Cloud workspace:");
     humanln!(
         "  1. Only sessions I select (default)\n  2. Automatically upload new sessions\n  3. Automatically upload all sessions\n  4. Cancel"
@@ -140,15 +130,6 @@ mod tests {
             repeat.is_empty(),
             "a paused job reports nothing: {repeat:?}"
         );
-    }
-    #[test]
-    fn the_install_question_is_preceded_by_the_disclosure_of_the_default_policy() {
-        let text = install_disclosure();
-        assert!(text.starts_with("Before you choose what to share:\n"));
-        assert!(text.contains(
-            "  - Your upload policy: Your upload policy is “Only sessions I choose”. Nothing uploads until you turn on Upload session for a session"
-        ));
-        assert!(text.contains("  - Hidden chats and Delete from Cloud: "));
     }
     #[test]
     fn interactive_install_defaults_to_selected_sessions() {

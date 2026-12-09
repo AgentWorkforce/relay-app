@@ -606,10 +606,10 @@ fn interactive_wizard_accepts_explicit_choices_after_device_approval() {
     ui.assert_private();
 }
 
-/// The interactive question comes after the disclosure, which names the
-/// policy in effect; a named or enforced policy asks nothing and shows none.
+/// The interactive question names the policy in effect, with no sharing
+/// disclosure before it; a named policy asks nothing.
 #[test]
-fn the_interactive_upload_question_follows_the_sharing_disclosure() {
+fn the_interactive_upload_question_names_the_policy_without_a_disclosure() {
     let mut core = Fake::default();
     core.uploader["sharing_mode"] = json!("new");
     let mut ui = Console {
@@ -624,13 +624,8 @@ fn the_interactive_upload_question_follows_the_sharing_disclosure() {
         .filter(|event| event["event"] == "sharing")
         .filter_map(|event| event["message"].as_str())
         .collect();
-    assert_eq!(
-        sharing[0],
-        crate::sharing_disclosure::terminal_text(
-            "Your upload policy is “Automatically upload new sessions”. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
-        )
-    );
-    assert!(sharing[1].starts_with("Upload policy is new."));
+    assert_eq!(sharing.len(), 1, "{sharing:?}");
+    assert!(sharing[0].starts_with("Upload policy is new."));
     assert_eq!(core.uploader["sharing_mode"], "new");
 
     let mut ui = Console::default();

@@ -1,8 +1,6 @@
-//! What a person is told before choosing what to share: in sign-in, in
-//! Settings › Session sharing, and before the interactive command line asks
-//! for an upload policy. GTK and the command line read it from here; the
-//! Mac's `SharingDisclosureCopy` says the same word for word (GTK's
-//! `sharing_disclosure` tests read that file).
+//! What a person is told about what sharing uploads, in Settings › Session
+//! sharing. GTK reads it from here; the Mac's `SharingDisclosureCopy` says
+//! the same word for word (GTK's `sharing_disclosure` tests read that file).
 
 /// The heading over the points.
 pub const TITLE: &str = "Before you choose what to share";
@@ -71,16 +69,6 @@ pub fn sign_in_policy(selected_title: &str) -> String {
     )
 }
 
-/// The disclosure as plain text for a terminal: the heading, then one
-/// `- Title: detail` line per point.
-pub fn terminal_text(policy: &str) -> String {
-    let mut text = format!("{TITLE}:");
-    for (title, detail) in points(policy) {
-        text.push_str(&format!("\n  - {title}: {detail}"));
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,18 +106,5 @@ mod tests {
             sign_in_policy("Only sessions I choose"),
             "Your upload policy is “Only sessions I choose”. Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         );
-    }
-
-    #[test]
-    fn the_terminal_text_lists_every_point_under_the_heading() {
-        let text = terminal_text("Your upload policy is “all”.");
-        let lines: Vec<_> = text.lines().collect();
-        assert_eq!(lines[0], "Before you choose what to share:");
-        assert_eq!(lines.len(), 7);
-        assert_eq!(
-            lines[2],
-            "  - Your upload policy: Your upload policy is “all”."
-        );
-        assert!(lines[3].starts_with("  - Antigravity: Antigravity conversations"));
     }
 }
