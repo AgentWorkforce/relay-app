@@ -149,12 +149,22 @@ fn local_answer_from_previous_workspace_is_discarded(runtime: &tokio::runtime::R
 fn local_voice_is_unavailable_without_hosted_fallback(runtime: &tokio::runtime::Runtime) {
     let case = Case::with(runtime, local);
     open(&case);
-    let call = case.app.shell().unwrap().skip.call.clone();
+    let shell = case.app.shell().unwrap();
+    let call = shell.skip.call.clone();
+    let dictate = shell.skip.dictate.clone();
     assert!(!call.is_sensitive());
-    assert_eq!(
-        call.tooltip_text().as_deref(),
-        Some("Voice conversations with your local provider are not available yet.")
+    assert!(!dictate.is_sensitive());
+    assert_eq!(call.tooltip_text().as_deref(), Some("On-device speech recognition and synthesis are not implemented in this app on Linux or Windows. Local text assistance remains available."));
+    assert_eq!(dictate.tooltip_text().as_deref(), Some("On-device speech recognition is not implemented in this app on Linux or Windows. Recognized words cannot enter the draft here."));
+    call.emit_clicked();
+    dictate.emit_clicked();
+    assert!(
+        case.called("skip_panel.voice_state").is_empty(),
+        "An unavailable native driver needs no unused capability fixture"
     );
+    assert!(case.called("skip_panel.voice_start").is_empty());
+    assert!(case.called("skip_panel.voice_usage").is_empty());
+    assert!(shell.skip.entry.text().is_empty());
     no_skip_messages(&case);
 }
 

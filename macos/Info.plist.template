@@ -5,7 +5,9 @@
 	<key>NSAppleEventsUsageDescription</key>
 	<string>Agent Relay selects the terminal tab or pane where your session is already running.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Agent Relay uses the microphone while you are on a call with Skip.</string>
+	<string>Agent Relay uses the microphone during dictation or a local conversation you start.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Your speech is transcribed on this Mac. Conversation text is sent through your signed-in local Claude or Codex command line.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
