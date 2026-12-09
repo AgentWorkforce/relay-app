@@ -1126,6 +1126,116 @@ fn a_pending_object_is_decided_on_a_later_pass_without_another_put() {
     );
 }
 
+/// An object a pass stored that expired unread: the receiver no longer
+/// knows its key (404 `upload_unknown`), so the batch is not acknowledged;
+/// it forgets the key and the next pass stores the object again, which is
+/// then admitted. Nothing is dropped and the object is put once more only.
+#[test]
+fn an_expired_object_the_receiver_no_longer_knows_is_stored_again() {
+    isolated(
+        "direct_s3::an_expired_object_the_receiver_no_longer_knows_is_stored_again",
+        |home| {
+            let (directory, path, conn, job_id) = queue();
+            let fake = serve(
+                grants(),
+                stored(),
+                Box::new(|_, index, request| match index {
+                    0..=2 => admission(request, "pending", None),
+                    3 => error(404, "upload_unknown"),
+                    _ => admission(request, "admitted", None),
+                }),
+            );
+            auth(home, &fake.base, "org-fixture");
+            let receiver = direct(&fake.base);
+            drain_at(&path, &receiver, 0);
+            assert!(batches(&conn, &job_id)[0].1.is_some());
+
+            // Fifteen days on, the inbox let the object expire.
+            drain_at(&path, &receiver, 15 * DAY_MS);
+            let status = delivery::status(&conn, &job_id).unwrap();
+            assert_eq!(status.acknowledged_records, 0);
+            assert_eq!(status.failure.as_deref(), Some("transient"));
+            assert_eq!(
+                batches(&conn, &job_id),
+                vec![("retry_wait".to_string(), None)]
+            );
+
+            drain_at(&path, &receiver, 16 * DAY_MS);
+            let status = delivery::status(&conn, &job_id).unwrap();
+            assert_eq!(status.acceptance_level.as_deref(), Some("queued"));
+            assert_eq!(status.acknowledged_records, 3);
+            drop(conn);
+            let requests = fake.join();
+            assert_eq!(count(&requests, "PUT", "/"), 2);
+            assert_eq!(count(&requests, "GET", "/v1/delivery/admission"), 5);
+            assert_eq!(count(&requests, "POST", "/v1/delivery/batches"), 0);
+            assert_nothing_handed_out_is_stored(directory.path());
+        },
+    );
+}
+
+/// An admitted batch is settled: later passes neither ask about its object
+/// nor store it again, whatever admission would answer by then.
+#[test]
+fn an_admitted_batch_is_never_stored_again() {
+    isolated(
+        "direct_s3::an_admitted_batch_is_never_stored_again",
+        |home| {
+            let (_directory, path, conn, job_id) = queue();
+            let fake = serve(
+                grants(),
+                stored(),
+                Box::new(|_, index, request| match index {
+                    0 => admission(request, "admitted", None),
+                    _ => error(404, "upload_unknown"),
+                }),
+            );
+            auth(home, &fake.base, "org-fixture");
+            let receiver = direct(&fake.base);
+            drain_at(&path, &receiver, 0);
+            drain_at(&path, &receiver, 15 * DAY_MS);
+            let status = delivery::status(&conn, &job_id).unwrap();
+            assert_eq!(status.acceptance_level.as_deref(), Some("queued"));
+            assert_eq!(status.acknowledged_records, 3);
+            drop(conn);
+            let requests = fake.join();
+            assert_eq!(count(&requests, "PUT", "/"), 1);
+            assert_eq!(count(&requests, "GET", "/v1/delivery/admission"), 1);
+        },
+    );
+}
+
+/// A kept key whose admission answers a 404 naming no such code, or 501,
+/// is a receiver with nothing to say: the batch stays queued as before.
+#[test]
+fn a_kept_key_without_an_unknown_answer_stays_queued() {
+    isolated(
+        "direct_s3::a_kept_key_without_an_unknown_answer_stays_queued",
+        |home| {
+            for later in [error(404, "not_found"), error(501, "not_implemented")] {
+                let (_directory, path, conn, job_id) = queue();
+                let fake = serve(
+                    grants(),
+                    stored(),
+                    Box::new(move |_, index, request| match index {
+                        0..=2 => admission(request, "pending", None),
+                        _ => later.clone(),
+                    }),
+                );
+                auth(home, &fake.base, "org-fixture");
+                let receiver = direct(&fake.base);
+                drain_at(&path, &receiver, 0);
+                drain_at(&path, &receiver, DAY_MS);
+                let status = delivery::status(&conn, &job_id).unwrap();
+                assert_eq!(status.acceptance_level.as_deref(), Some("queued"));
+                assert_eq!(status.acknowledged_records, 3);
+                drop(conn);
+                assert_eq!(count(&fake.join(), "PUT", "/"), 1);
+            }
+        },
+    );
+}
+
 /// Through the worker, a refusal sets the batch aside as receiver_rejected:
 /// a subsequent drain neither posts its records nor puts it again.
 #[test]
