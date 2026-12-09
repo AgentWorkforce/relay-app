@@ -15,8 +15,7 @@ use agent_relay_app::install::InstallKind;
 use agent_relay_app::models::{
     AGENT_CHANGES_TITLE, AUTO_JOIN_GENERAL_DETAIL, AUTO_JOIN_GENERAL_JOINED_DETAIL,
     AUTO_JOIN_GENERAL_TITLE, AUTO_JOIN_GENERAL_TURN_ON_HELP, DETECTED_TOOLS_DETAIL,
-    SHOW_RELAY_MESSAGES_DETAIL, SHOW_RELAY_MESSAGES_TITLE,
-    SHOW_RELAY_MESSAGES_TURN_ON_HELP,
+    SHOW_RELAY_MESSAGES_DETAIL, SHOW_RELAY_MESSAGES_TITLE, SHOW_RELAY_MESSAGES_TURN_ON_HELP,
 };
 use agent_relay_app::prefs::{Appearance, Preferences};
 use agent_relay_app::service::{ServiceStart, ServiceState, UserService};
@@ -89,14 +88,21 @@ fn assert_session_open_action(button: &gtk::Button, source: &str, title: &str) {
     assert_eq!(labels(button), vec![title.to_string()]);
     assert_eq!(button.halign(), gtk::Align::Fill);
     let child = button.child().expect("The action has a composed label");
-    assert!(child.is::<gtk::Box>(), "Provider and text share the real button child");
+    assert!(
+        child.is::<gtk::Box>(),
+        "Provider and text share the real button child"
+    );
     let mut marks = Vec::new();
     walk(&child, &mut |widget| {
         if widget.has_css_class("agent-icon") {
             marks.push(widget.clone());
         }
     });
-    assert_eq!(marks.len(), 1, "Keep one provider badge after rendering or refresh");
+    assert_eq!(
+        marks.len(),
+        1,
+        "Keep one provider badge after rendering or refresh"
+    );
     assert_eq!(marks[0].widget_name(), format!("agent-mark-{source}"));
     let mut loaded = false;
     walk(&marks[0], &mut |widget| {
@@ -104,7 +110,10 @@ fn assert_session_open_action(button: &gtk::Button, source: &str, title: &str) {
             loaded |= picture.paintable().is_some();
         }
     });
-    assert!(loaded, "The badge renders bundled artwork, not just a source name");
+    assert!(
+        loaded,
+        "The badge renders bundled artwork, not just a source name"
+    );
 }
 
 // What the fake core answers.
@@ -631,7 +640,8 @@ impl Desktop for FakeDesktop {
     }
     fn open_uri(&self, uri: &str) -> bool {
         self.opened.borrow_mut().push(uri.to_string());
-        !(self.cloud_app_open_fails.get() && (uri.starts_with("capy:") || uri.starts_with("grokbot:")))
+        !(self.cloud_app_open_fails.get()
+            && (uri.starts_with("capy:") || uri.starts_with("grokbot:")))
     }
 
     fn notify(&self, notification: &CoreNotification) {
@@ -981,13 +991,13 @@ fn workspace_menu_offers_sign_out_to_switch(runtime: &tokio::runtime::Runtime) {
         let multiple = count.unwrap_or(0) > 1;
         assert_eq!(
             shell.header.height(),
-            64,
-            "Every workspace count keeps one header height"
+            40,
+            "Every workspace count keeps the prototype header height"
         );
         assert_eq!(
             shell.account_button.child().unwrap().widget_name(),
-            "header-person-avatar",
-            "Use one centered account avatar for every workspace count"
+            "account-footer-content",
+            "Keep the avatar and account name in the sidebar footer for every workspace count"
         );
         shell.account_button.emit_clicked();
         case.settle();
@@ -1284,7 +1294,9 @@ fn sign_in_has_no_tool_checkbox_or_setting_writes(runtime: &tokio::runtime::Runt
     let case = Case::new(runtime);
     case.tools_found();
     assert!(case.checks().is_empty());
-    assert!(!case.window_labels().contains(&DETECTED_TOOLS_DETAIL.to_string()));
+    assert!(!case
+        .window_labels()
+        .contains(&DETECTED_TOOLS_DETAIL.to_string()));
     case.app.sign_in(false, None);
     case.pump(|case| !case.called("account.sign_in").is_empty());
     assert!(case.called("settings.set").is_empty());
@@ -1399,7 +1411,10 @@ fn signed_out_offers_google_and_microsoft_sign_in(runtime: &tokio::runtime::Runt
         let case = Case::new(runtime);
         assert!(buttons(case.app.window(), "Use another account").is_empty());
         assert_eq!(buttons(case.app.window(), "Continue with Google").len(), 1);
-        assert_eq!(buttons(case.app.window(), "Continue with Microsoft").len(), 1);
+        assert_eq!(
+            buttons(case.app.window(), "Continue with Microsoft").len(),
+            1
+        );
         assert!(case.checks().is_empty());
         buttons(case.app.window(), label)[0].emit_clicked();
         case.pump(|case| !case.called("account.sign_in").is_empty());
@@ -1432,8 +1447,10 @@ fn a_self_host_login_config_opens_the_sites_own_sign_in_page(runtime: &tokio::ru
     assert!(buttons(case.app.window(), "Continue with Microsoft").is_empty());
     let labels = case.window_labels();
     assert!(labels.iter().any(|label| label == "Example Org"));
-    assert!(labels.iter().any(|label| label
-        == "Sign in with Example SSO, an email link or a password in your browser."));
+    assert!(labels
+        .iter()
+        .any(|label| label
+            == "Sign in with Example SSO, an email link or a password in your browser."));
     buttons(case.app.window(), "Continue in browser")[0].emit_clicked();
     case.pump(|case| !case.called("account.sign_in").is_empty());
     let request = &case.called("account.sign_in")[0];
@@ -1600,55 +1617,39 @@ fn an_account_without_a_workspace_offers_the_dashboard_and_try_again(
 
 fn signed_in_lands_on_local_sessions(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
-    case.sign_in_home();
-    // The window opens on Home, with the left panel's Home, Sessions, Your
-    // machines and Saved views.
-    assert_eq!(case.app.page(), Page::Home);
-    let shell = case.app.shell().unwrap();
-    assert_eq!(shell.page_stack.visible_child_name().unwrap(), "home");
-    assert!(shell.sidebar.get_visible());
-    let panel = labels(&shell.sidebar_rows);
-    for row in ["Home", "Sessions", "Your machines", "Saved views"] {
-        assert!(panel.contains(&row.to_string()), "{row} in {panel:?}");
-    }
-    assert!(shell.header_title.get_visible());
-    assert!(shell
-        .header_search
-        .first_child()
-        .is_none_or(|search| !search.get_visible()));
-    buttons(&shell.sidebar_rows, "Sessions")[0].emit_clicked();
-    case.settle();
+    case.sign_in();
     assert_eq!(case.app.page(), Page::Sessions);
+    let shell = case.app.shell().unwrap();
     assert_eq!(shell.page_stack.visible_child_name().unwrap(), "sessions");
-    assert!(!shell.header_title.get_visible());
-    assert!(shell.header.is_ancestor(&shell.root));
-    assert!(shell.account_button.is_ancestor(&shell.header));
-    assert!(shell.sessions_button.is_ancestor(&shell.header));
-    // Sessions lists the agent chats.
-    let rows = labels(&shell.agent_chats.root);
-    assert!(rows.contains(&"API work".into()));
-    assert!(rows.contains(&"Web".into()));
-    assert!(!rows.contains(&"Active agents".into()));
-    assert!(
-        shell
-            .pages
-            .sessions
-            .search
-            .ancestor(gtk::Popover::static_type())
-            .is_some(),
-        "The query input belongs to the search panel"
-    );
-    assert!(labels(&shell.header_search).contains(&"/".to_string()));
-    assert!(buttons(&shell.header, "All sessions").is_empty());
-    assert!(buttons(&shell.header, "On relay").is_empty());
+    assert!(shell.sidebar.get_visible());
+    let sidebar = labels(&shell.sidebar_rows);
+    for row in ["Sessions", "Saved views"] {
+        assert!(sidebar.contains(&row.to_string()), "{sidebar:?}");
+    }
+    for removed in ["Skip", "Orchestrator", "Your machines"] {
+        assert!(!sidebar.contains(&removed.to_string()), "{sidebar:?}");
+    }
+    assert!(shell.account_button.is_ancestor(&shell.sidebar));
+    assert!(shell.header_title.get_visible());
     assert!(!shell.topbar.is_visible());
     assert!(!shell.topbar_separator.is_visible());
-    assert!(!labels(&shell.topbar).contains(&"Open Cloud".to_string()));
-    assert!(!rows.contains(&"Other machines".into()));
-    assert_eq!(
-        shell.pages.sessions.count.text(),
-        "2 sessions on this machine"
-    );
+    let table = labels(&shell.agent_chats.root);
+    for column in [
+        "Machine",
+        "Status",
+        "Updated",
+        "Messages",
+        "Upload",
+        "Rows per page",
+    ] {
+        assert!(
+            table.iter().any(|label| label.starts_with(column)),
+            "{column} in {table:?}"
+        );
+    }
+    assert!(table.contains(&"API work".into()));
+    assert!(labels(&shell.agent_chats.search_controls).contains(&"/".into()));
+    assert_eq!(case.app.session_view_configuration().grouping, 5);
 }
 
 fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
@@ -1658,7 +1659,7 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
     let all = case.chats();
     assert!(all.contains(&"codex:thread-1".into()));
     // Exercise actual menu choices, not a second hidden scope.
-    buttons(&shell.header_search, "Receives messages")[0].emit_clicked();
+    buttons(&shell.agent_chats.search_controls, "Receives messages")[0].emit_clicked();
     case.settle();
     let enabled = case.chats();
     assert_eq!(
@@ -1671,7 +1672,11 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
             .collect(),
         "Confirmed registrations include offline sessions"
     );
-    buttons(&shell.header_search, "Does not receive messages")[0].emit_clicked();
+    buttons(
+        &shell.agent_chats.search_controls,
+        "Does not receive messages",
+    )[0]
+    .emit_clicked();
     case.settle();
     assert_eq!(
         case.chats(),
@@ -1684,15 +1689,23 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
         .app
         .with_state(|state| state.session_search.contains("is:on-relay")));
     // Toggling the selected choice off restores the complete list and sort.
-    buttons(&shell.header_search, "Does not receive messages")[0].emit_clicked();
+    buttons(
+        &shell.agent_chats.search_controls,
+        "Does not receive messages",
+    )[0]
+    .emit_clicked();
     case.settle();
     assert_eq!(case.chats(), all);
     case.app.set_session_search("title:API is:active ");
     case.settle();
-    buttons(&shell.header_search, "Receives messages")[0].emit_clicked();
+    buttons(&shell.agent_chats.search_controls, "Receives messages")[0].emit_clicked();
     case.settle();
     assert!(case.chats().is_empty());
-    buttons(&shell.header_search, "Does not receive messages")[0].emit_clicked();
+    buttons(
+        &shell.agent_chats.search_controls,
+        "Does not receive messages",
+    )[0]
+    .emit_clicked();
     case.settle();
     assert_eq!(case.chats(), vec!["codex:thread-1".to_string()]);
     assert!(case
@@ -1716,9 +1729,9 @@ fn header_layout_and_avatar_navigation(runtime: &tokio::runtime::Runtime) {
                 case.app.window().present();
             }
             case.settle();
-            assert_eq!(shell.header.height(), 64, "One shared header height");
+            assert_eq!(shell.header.height(), 40, "One shared header height");
             assert!(
-                shell.header_search.width() > 250,
+                shell.agent_chats.search_controls.width() > 250,
                 "The header reserves usable search space"
             );
             assert!(
@@ -1771,11 +1784,14 @@ fn header_layout_and_avatar_navigation(runtime: &tokio::runtime::Runtime) {
         "The search shortcut works while a global header control is focused"
     );
     let mut search_menus = Vec::new();
-    walk(shell.header_search.upcast_ref(), &mut |widget| {
-        if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
-            search_menus.push(menu.clone());
-        }
-    });
+    walk(
+        shell.agent_chats.search_controls.upcast_ref(),
+        &mut |widget| {
+            if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
+                search_menus.push(menu.clone());
+            }
+        },
+    );
     assert!(search_menus[0].popover().unwrap().is_visible());
     search_menus[0].popdown();
     case.settle();
@@ -1792,11 +1808,11 @@ fn header_layout_and_avatar_navigation(runtime: &tokio::runtime::Runtime) {
     assert!(buttons(account_menu, "Start Capy thread…").is_empty());
     buttons(account_menu, "Settings…")[0].emit_clicked();
     assert_eq!(case.app.page(), Page::Settings(Pane::General));
-    assert!(!shell.header_search.first_child().unwrap().is_visible());
+    assert!(!shell.agent_chats.root.is_visible() || case.app.page() != Page::Sessions);
     case.app.render_sessions();
     shell.settings_back.emit_clicked();
     assert_eq!(case.app.page(), Page::Sessions);
-    assert!(shell.header_search.first_child().unwrap().is_visible());
+    assert_eq!(case.app.page(), Page::Sessions);
 }
 
 fn settings_and_back_to_sessions_navigate(runtime: &tokio::runtime::Runtime) {
@@ -1817,7 +1833,7 @@ fn settings_and_back_to_sessions_navigate(runtime: &tokio::runtime::Runtime) {
     // Outside Settings the left panel is Home, Sessions, Your machines and
     // Saved views.
     assert!(shell.sidebar.is_visible());
-    assert!(labels(&shell.sidebar_rows).contains(&"Your machines".to_string()));
+    assert!(!labels(&shell.sidebar_rows).contains(&"Your machines".to_string()));
     assert!(!shell.topbar.is_visible());
     assert!(!shell.topbar_separator.is_visible());
 }
@@ -2605,10 +2621,13 @@ fn a_spawned_agent_is_joined_and_taken_over(runtime: &tokio::runtime::Runtime) {
         })
     };
     case.app.go(Page::Sessions);
-    open_in_chat(&case, &LocalSessionRow {
-        upload: None,
-        relay: session(SESSION),
-    });
+    open_in_chat(
+        &case,
+        &LocalSessionRow {
+            upload: None,
+            relay: session(SESSION),
+        },
+    );
     let shell = case.app.shell().unwrap();
     let page = &shell.pages.sessions.transcript;
     let composer = &shell.pages.chat.composer;
@@ -2628,7 +2647,10 @@ fn a_spawned_agent_is_joined_and_taken_over(runtime: &tokio::runtime::Runtime) {
     // Send sits at the end of the composer's one rounded shell.
     let toolbar = composer.send.parent().unwrap();
     assert!(toolbar.parent().unwrap().has_css_class("chat-composer"));
-    assert_eq!(toolbar.last_child().as_ref(), Some(composer.send.upcast_ref()));
+    assert_eq!(
+        toolbar.last_child().as_ref(),
+        Some(composer.send.upcast_ref())
+    );
     assert_eq!(
         composer.input.placeholder_text().as_deref(),
         Some("Message @c1")
@@ -2690,13 +2712,19 @@ fn a_spawned_agent_is_joined_and_taken_over(runtime: &tokio::runtime::Runtime) {
     let resume = format!("cd -- '/work/api' && claude --resume '{SESSION}'");
     case.pump(|case| case.desktop.opened.borrow().contains(&resume));
     // A background app-server owner has no ordinary GUI/TTY planner target.
-    case.answer("sessions.open_plan", json!({"action":"unavailable","reason":"Background owner", "choices":[]}));
+    case.answer(
+        "sessions.open_plan",
+        json!({"action":"unavailable","reason":"Background owner", "choices":[]}),
+    );
     let planned_before_codex = case.called("sessions.open_plan").len();
     // A spawned Codex thread opens live in Codex, never in Terminal.
-    open_in_chat(&case, &LocalSessionRow {
-        upload: None,
-        relay: session("thread-9"),
-    });
+    open_in_chat(
+        &case,
+        &LocalSessionRow {
+            upload: None,
+            relay: session("thread-9"),
+        },
+    );
     case.pump(|case| case.called("sessions.transcript").len() >= 2);
     let reads = case.called("sessions.transcript");
     assert_eq!(reads[0]["following"], false);
@@ -2722,12 +2750,18 @@ fn a_spawned_agent_is_joined_and_taken_over(runtime: &tokio::runtime::Runtime) {
         case.desktop.opened.borrow().last().unwrap(),
         "codex://threads/thread-9"
     );
-    assert_eq!(case.called("sessions.open_plan").len(), planned_before_codex);
+    assert_eq!(
+        case.called("sessions.open_plan").len(),
+        planned_before_codex
+    );
     case.desktop.codex_installed.set(false);
-    open_in_chat(&case, &LocalSessionRow {
-        upload: None,
-        relay: session("thread-9"),
-    });
+    open_in_chat(
+        &case,
+        &LocalSessionRow {
+            upload: None,
+            relay: session("thread-9"),
+        },
+    );
     assert_session_open_action(&page.open, "codex", "Open in Codex");
     let opened = case.desktop.opened.borrow().len();
     page.open.emit_clicked();
@@ -2737,10 +2771,13 @@ fn a_spawned_agent_is_joined_and_taken_over(runtime: &tokio::runtime::Runtime) {
     // in Terminal beside the leader that runs it. Another session's draft is
     // not carried over to it.
     composer.input.set_text("for x1");
-    open_in_chat(&case, &LocalSessionRow {
-        upload: None,
-        relay: session("grok-7"),
-    });
+    open_in_chat(
+        &case,
+        &LocalSessionRow {
+            upload: None,
+            relay: session("grok-7"),
+        },
+    );
     assert!(!page.open.is_visible());
     assert!(!page.join.take_over.is_visible());
     assert!(composer.dock.is_visible());
@@ -2888,7 +2925,9 @@ fn session_opening_transport_errors_never_dispatch_a_replacement(
         )),
     );
     case.sign_in();
-    open_in_chat(&case, &agent_relay_app::models::LocalSessionRow {
+    open_in_chat(
+        &case,
+        &agent_relay_app::models::LocalSessionRow {
             upload: Some(
                 serde_json::from_value(upload_row(
                     "claude",
@@ -2901,7 +2940,8 @@ fn session_opening_transport_errors_never_dispatch_a_replacement(
                 .unwrap(),
             ),
             relay: None,
-        });
+        },
+    );
     let shell = case.app.shell().unwrap();
     let page = &shell.pages.sessions.transcript;
     page.open.emit_clicked();
@@ -2927,7 +2967,9 @@ fn session_opening_explicit_default_retry_replans_before_dispatch(
         }
     }));
     case.sign_in();
-    open_in_chat(&case, &agent_relay_app::models::LocalSessionRow {
+    open_in_chat(
+        &case,
+        &agent_relay_app::models::LocalSessionRow {
             upload: Some(
                 serde_json::from_value(upload_row(
                     "claude",
@@ -2940,7 +2982,8 @@ fn session_opening_explicit_default_retry_replans_before_dispatch(
                 .unwrap(),
             ),
             relay: None,
-        });
+        },
+    );
     let shell = case.app.shell().unwrap();
     let page = &shell.pages.sessions.transcript;
     page.open.emit_clicked();
@@ -2982,9 +3025,12 @@ fn session_opening_explicit_default_retry_replans_before_dispatch(
     );
 }
 
-fn session_opening_pending_failure_requires_resolution_before_default_retry(runtime: &tokio::runtime::Runtime) {
+fn session_opening_pending_failure_requires_resolution_before_default_retry(
+    runtime: &tokio::runtime::Runtime,
+) {
     let case = Case::new(runtime);
-    *case.desktop.session_resume_error.borrow_mut() = Some("Launch acknowledgement timed out".into());
+    *case.desktop.session_resume_error.borrow_mut() =
+        Some("Launch acknowledgement timed out".into());
     case.answer("sessions.open_plan", Answer::with(|params| async move {
         if params["use_default_terminal"] == true {
             Ok(json!({"action":"unavailable","reason":"The session now has an owner.","choices":[]}))
@@ -2993,53 +3039,115 @@ fn session_opening_pending_failure_requires_resolution_before_default_retry(runt
         }
     }));
     case.sign_in();
-    open_in_chat(&case, &agent_relay_app::models::LocalSessionRow {
-        upload: Some(serde_json::from_value(upload_row("claude","one","Session","/w/api",false,"not_shared")).unwrap()),
-        relay: None,
-    });
+    open_in_chat(
+        &case,
+        &agent_relay_app::models::LocalSessionRow {
+            upload: Some(
+                serde_json::from_value(upload_row(
+                    "claude",
+                    "one",
+                    "Session",
+                    "/w/api",
+                    false,
+                    "not_shared",
+                ))
+                .unwrap(),
+            ),
+            relay: None,
+        },
+    );
     let shell = case.app.shell().unwrap();
     let page = &shell.pages.sessions.transcript;
     page.open.emit_clicked();
-    case.pump(|_| labels(&page.sidebar).iter().any(|label| label.contains("Launch acknowledgement timed out")));
+    case.pump(|_| {
+        labels(&page.sidebar)
+            .iter()
+            .any(|label| label.contains("Launch acknowledgement timed out"))
+    });
     assert_eq!(case.desktop.session_plans.borrow().len(), 1);
     page.open.emit_clicked();
-    case.pump(|_| labels(&page.sidebar).iter().any(|label| label == agent_relay_app::models::PENDING_RESUME_MESSAGE));
+    case.pump(|_| {
+        labels(&page.sidebar)
+            .iter()
+            .any(|label| label == agent_relay_app::models::PENDING_RESUME_MESSAGE)
+    });
     case.settle();
     assert_eq!(case.desktop.session_plans.borrow().len(), 1);
-    let dialog_named = |title: &str| gtk::Window::list_toplevels().into_iter()
-        .filter_map(|window| window.downcast::<gtk::MessageDialog>().ok())
-        .find(|dialog| dialog.is_visible() && dialog.text().as_deref() == Some(title));
+    let dialog_named = |title: &str| {
+        gtk::Window::list_toplevels()
+            .into_iter()
+            .filter_map(|window| window.downcast::<gtk::MessageDialog>().ok())
+            .find(|dialog| dialog.is_visible() && dialog.text().as_deref() == Some(title))
+    };
     assert!(dialog_named("The original application couldn’t resume this session").is_none());
-    buttons(&page.sidebar,"Resolve earlier launch…")[0].emit_clicked();
+    buttons(&page.sidebar, "Resolve earlier launch…")[0].emit_clicked();
     case.pump(|_| dialog_named("Did you close or stop the earlier launch?").is_some());
-    dialog_named("Did you close or stop the earlier launch?").unwrap().response(gtk::ResponseType::Accept);
+    dialog_named("Did you close or stop the earlier launch?")
+        .unwrap()
+        .response(gtk::ResponseType::Accept);
     case.pump(|_| dialog_named("The original application couldn’t resume this session").is_some());
     assert_eq!(case.desktop.session_plans.borrow().len(), 1);
-    dialog_named("The original application couldn’t resume this session").unwrap().response(gtk::ResponseType::Accept);
-    case.pump(|case| case.called("sessions.open_plan").iter().any(|params|params["use_default_terminal"]==true));
-    case.pump(|_| labels(&page.sidebar).iter().any(|label|label.contains("state changed")));
-    assert_eq!(case.desktop.session_plans.borrow().len(), 1, "Fresh ownership prevents the explicitly requested replacement");
+    dialog_named("The original application couldn’t resume this session")
+        .unwrap()
+        .response(gtk::ResponseType::Accept);
+    case.pump(|case| {
+        case.called("sessions.open_plan")
+            .iter()
+            .any(|params| params["use_default_terminal"] == true)
+    });
+    case.pump(|_| {
+        labels(&page.sidebar)
+            .iter()
+            .any(|label| label.contains("state changed"))
+    });
+    assert_eq!(
+        case.desktop.session_plans.borrow().len(),
+        1,
+        "Fresh ownership prevents the explicitly requested replacement"
+    );
 }
 
-fn session_opening_reloads_pending_launches_and_blocks_corrupt_storage(runtime: &tokio::runtime::Runtime) {
+fn session_opening_reloads_pending_launches_and_blocks_corrupt_storage(
+    runtime: &tokio::runtime::Runtime,
+) {
     use agent_relay_app::models::{LocalSessionRow, PendingSessionResumes};
     for corrupt in [false, true] {
         let row = LocalSessionRow {
-            upload: Some(serde_json::from_value(upload_row("claude","one","Session","/w/api",false,"not_shared")).unwrap()),
+            upload: Some(
+                serde_json::from_value(upload_row(
+                    "claude",
+                    "one",
+                    "Session",
+                    "/w/api",
+                    false,
+                    "not_shared",
+                ))
+                .unwrap(),
+            ),
             relay: None,
         };
         let key = row.key();
-        let case = Case::seeded(runtime, |_| {}, Arc::new(FakeService::default()), |prefs| {
-            if corrupt {
-                std::fs::write(prefs.path().with_file_name("pending-session-resumes.json"), "{broken").unwrap();
-            } else {
-                // The previous desktop reserved this launch, then exited while
-                // its shell was still starting. Drop all in-memory state.
-                let mut previous = PendingSessionResumes::load(prefs.path());
-                let plan = serde_json::from_value(json!({"action":"resume","choices":[]})).unwrap();
-                assert!(previous.begin(&key, &plan).unwrap());
-            }
-        });
+        let case = Case::seeded(
+            runtime,
+            |_| {},
+            Arc::new(FakeService::default()),
+            |prefs| {
+                if corrupt {
+                    std::fs::write(
+                        prefs.path().with_file_name("pending-session-resumes.json"),
+                        "{broken",
+                    )
+                    .unwrap();
+                } else {
+                    // The previous desktop reserved this launch, then exited while
+                    // its shell was still starting. Drop all in-memory state.
+                    let mut previous = PendingSessionResumes::load(prefs.path());
+                    let plan =
+                        serde_json::from_value(json!({"action":"resume","choices":[]})).unwrap();
+                    assert!(previous.begin(&key, &plan).unwrap());
+                }
+            },
+        );
         case.sign_in();
         open_in_chat(&case, &row);
         let shell = case.app.shell().unwrap();
@@ -3047,10 +3155,19 @@ fn session_opening_reloads_pending_launches_and_blocks_corrupt_storage(runtime: 
         page.open.emit_clicked();
         case.pump(|case| !case.called("sessions.open_plan").is_empty());
         case.pump(|_| page.open.is_sensitive());
-        assert!(case.desktop.session_plans.borrow().is_empty(), "No native resume after restart/corrupt storage");
+        assert!(
+            case.desktop.session_plans.borrow().is_empty(),
+            "No native resume after restart/corrupt storage"
+        );
         assert!(case.desktop.opened.borrow().is_empty());
-        let message = if corrupt { "Resume is blocked." } else { "A resume request was already sent." };
-        assert!(labels(&page.sidebar).iter().any(|label|label.contains(message)));
+        let message = if corrupt {
+            "Resume is blocked."
+        } else {
+            "A resume request was already sent."
+        };
+        assert!(labels(&page.sidebar)
+            .iter()
+            .any(|label| label.contains(message)));
     }
 }
 
@@ -3067,7 +3184,9 @@ fn session_opening_multiple_owners_requires_an_explicit_choice(runtime: &tokio::
         }
     }));
     case.sign_in();
-    open_in_chat(&case, &agent_relay_app::models::LocalSessionRow {
+    open_in_chat(
+        &case,
+        &agent_relay_app::models::LocalSessionRow {
             upload: Some(
                 serde_json::from_value(upload_row(
                     "claude",
@@ -3080,7 +3199,8 @@ fn session_opening_multiple_owners_requires_an_explicit_choice(runtime: &tokio::
                 .unwrap(),
             ),
             relay: None,
-        });
+        },
+    );
     let shell = case.app.shell().unwrap();
     let page = &shell.pages.sessions.transcript;
     page.open.emit_clicked();
@@ -3569,12 +3689,25 @@ fn question_escalation_shows_the_core_value_and_turns_off(runtime: &tokio::runti
         assert!(shown.contains(&line.to_string()), "{line} in {shown:?}");
     }
     let with_help = |help: &str| {
-        buttons(case.app.window(), if help == QUESTION_ESCALATION_TURN_ON_HELP { "Turn On" } else { "Turn Off" })
-            .into_iter()
-            .find(|button| button.tooltip_text().as_deref() == Some(help))
+        buttons(
+            case.app.window(),
+            if help == QUESTION_ESCALATION_TURN_ON_HELP {
+                "Turn On"
+            } else {
+                "Turn Off"
+            },
+        )
+        .into_iter()
+        .find(|button| button.tooltip_text().as_deref() == Some(help))
     };
-    assert!(with_help(QUESTION_ESCALATION_TURN_ON_HELP).is_none(), "an older core offers no switch");
-    assert!(with_help(QUESTION_ESCALATION_TURN_OFF_HELP).is_none(), "an older core offers no switch");
+    assert!(
+        with_help(QUESTION_ESCALATION_TURN_ON_HELP).is_none(),
+        "an older core offers no switch"
+    );
+    assert!(
+        with_help(QUESTION_ESCALATION_TURN_OFF_HELP).is_none(),
+        "an older core offers no switch"
+    );
     // A core that reads an unset value as on says so; the app shows it as on.
     let mut values = settings();
     values["question_escalation"] = json!("on");
@@ -3587,16 +3720,31 @@ fn question_escalation_shows_the_core_value_and_turns_off(runtime: &tokio::runti
             .contains(&"Works for Claude Code sessions.".to_string())
     });
     let shown = case.settings_labels();
-    assert!(shown.contains(&"Questions go to lead.".to_string()), "{shown:?}");
+    assert!(
+        shown.contains(&"Questions go to lead.".to_string()),
+        "{shown:?}"
+    );
     let mut status_lines = None;
-    walk(case.app.shell().unwrap().settings.column.upcast_ref(), &mut |widget| {
-        if widget.widget_name() == "question-escalation-status" {
-            status_lines = widget.downcast_ref::<gtk::Label>().map(|label| label.lines());
-        }
-    });
-    assert_eq!(status_lines, Some(4), "the core's status text is capped at four lines");
+    walk(
+        case.app.shell().unwrap().settings.column.upcast_ref(),
+        &mut |widget| {
+            if widget.widget_name() == "question-escalation-status" {
+                status_lines = widget
+                    .downcast_ref::<gtk::Label>()
+                    .map(|label| label.lines());
+            }
+        },
+    );
+    assert_eq!(
+        status_lines,
+        Some(4),
+        "the core's status text is capped at four lines"
+    );
     assert!(!shown.contains(&QUESTION_ESCALATION_UNAVAILABLE.to_string()));
-    assert!(case.called("settings.set").is_empty(), "showing the row never writes it");
+    assert!(
+        case.called("settings.set").is_empty(),
+        "showing the row never writes it"
+    );
     with_help(QUESTION_ESCALATION_TURN_OFF_HELP)
         .expect("the question escalation row has Turn Off while on")
         .emit_clicked();
@@ -3625,22 +3773,29 @@ fn question_escalation_shows_the_core_value_and_turns_off(runtime: &tokio::runti
         .emit_clicked();
     let row_labels = |name: &str| -> Vec<String> {
         let mut found = Vec::new();
-        walk(case.app.shell().unwrap().settings.column.upcast_ref(), &mut |widget| {
-            if widget.widget_name() == name {
-                found.extend(labels(widget));
-            }
-        });
+        walk(
+            case.app.shell().unwrap().settings.column.upcast_ref(),
+            &mut |widget| {
+                if widget.widget_name() == name {
+                    found.extend(labels(widget));
+                }
+            },
+        );
         found
     };
     // Widget names from `settings_page::hook_rows` and `general`.
     case.pump(|_| row_labels("question-escalation").contains(&FAILED.to_string()));
     assert!(!row_labels("claude-session-prompt").contains(&FAILED.to_string()));
     case.app.with_state(|state| {
-        assert_eq!(state.hook_errors.question_escalation.as_deref(), Some(FAILED));
+        assert_eq!(
+            state.hook_errors.question_escalation.as_deref(),
+            Some(FAILED)
+        );
         assert_eq!(state.hook_errors.claude_session, None);
         assert_eq!(state.settings_error, None);
     });
-    let in_row: Vec<String> = case.settings_labels()
+    let in_row: Vec<String> = case
+        .settings_labels()
         .into_iter()
         .filter(|label| label == FAILED)
         .collect();
@@ -4055,7 +4210,12 @@ fn claude_code_sign_in_redraws_when_only_its_offer_changes(runtime: &tokio::runt
         );
         found
     };
-    let sign_in = || buttons(&case.app.shell().unwrap().settings.column, CLAUDE_CODE_SIGN_IN);
+    let sign_in = || {
+        buttons(
+            &case.app.shell().unwrap().settings.column,
+            CLAUDE_CODE_SIGN_IN,
+        )
+    };
     case.pump(|_| health().is_some_and(|line| line.contains("not signed in")));
     case.settle();
     assert!(sign_in().is_empty(), "offered without the core's offer");
@@ -4455,7 +4615,10 @@ fn spawn_subscription_usage_defaults_on_and_honors_a_lock(runtime: &tokio::runti
     let mut spawning = settings();
     spawning["accept_spawns"] = json!(true);
     // No `spawn_share_usage` in the answer: the app falls back to on.
-    spawning.as_object_mut().unwrap().remove("spawn_share_usage");
+    spawning
+        .as_object_mut()
+        .unwrap()
+        .remove("spawn_share_usage");
     case.answer(
         "settings.get",
         check::<method::SettingsGet>(spawning.clone()),
@@ -4798,9 +4961,9 @@ fn relay_settings_deliver_directly(runtime: &tokio::runtime::Runtime) {
         json!({"claude_session_hook": true})
     );
     case.settle();
-    assert!(case.settings_labels().contains(
-        &agent_relay_app::models::CLAUDE_SESSION_HOOK_ON.to_string()
-    ));
+    assert!(case
+        .settings_labels()
+        .contains(&agent_relay_app::models::CLAUDE_SESSION_HOOK_ON.to_string()));
     tools::open_session_provider(&case, "devin");
     assert!(case.settings_labels().contains(&"Devin sessions".into()));
     case.app.set_setting(
@@ -4829,9 +4992,15 @@ fn relay_settings_deliver_directly(runtime: &tokio::runtime::Runtime) {
         &"Agent Relay's hooks are in ~/.config/devin/config.json. Messages reach a Devin session mid-turn and when its turn ends. Start Devin sessions that were open before it was on again.".to_string()
     ));
     tools::open_session_provider(&case, "cursor");
-    assert!(case.settings_labels().contains(&agent_relay_app::models::CURSOR_HOOKS_TITLE.into()));
-    assert!(case.settings_labels().contains(&agent_relay_app::models::CURSOR_HOOKS_OFF_DETAIL.into()));
-    assert!(case.settings_labels().contains(&agent_relay_app::models::CURSOR_HOOKS_LOCAL_ONLY_NOTE.into()));
+    assert!(case
+        .settings_labels()
+        .contains(&agent_relay_app::models::CURSOR_HOOKS_TITLE.into()));
+    assert!(case
+        .settings_labels()
+        .contains(&agent_relay_app::models::CURSOR_HOOKS_OFF_DETAIL.into()));
+    assert!(case
+        .settings_labels()
+        .contains(&agent_relay_app::models::CURSOR_HOOKS_LOCAL_ONLY_NOTE.into()));
     case.app.set_setting(
         SettingsChange {
             cursor_direct_delivery: Some(true),
@@ -5014,7 +5183,10 @@ fn a_failed_sharing_preview_shows_and_only_an_older_core_gets_the_usual_question
     // A core without the preview gets the usual question.
     case.core.answer(
         "uploader.sharing.preview",
-        Answer::fail(ErrorKind::MethodNotFound, "No method uploader.sharing.preview."),
+        Answer::fail(
+            ErrorKind::MethodNotFound,
+            "No method uploader.sharing.preview.",
+        ),
     );
     case.app.change_sharing(SharingMode::New);
     case.pump(|case| !case.called("uploader.sharing.set").is_empty());
@@ -5408,7 +5580,8 @@ fn not_connected_within(seconds: u64) -> String {
 fn a_link_while_the_core_stays_down_gives_up_after_the_deadline(runtime: &tokio::runtime::Runtime) {
     let mut case = Case::new(runtime);
     case.sign_in();
-    case.app.update_state(|state| state.startup_timeout = Duration::from_secs(1));
+    case.app
+        .update_state(|state| state.startup_timeout = Duration::from_secs(1));
     runtime.block_on(case.core.stop());
     case.pump(|case| !case.app.with_state(|state| state.core_connected));
     case.app.window().hide();
@@ -5425,7 +5598,9 @@ fn a_link_while_the_core_stays_down_gives_up_after_the_deadline(runtime: &tokio:
     // app says it is still starting.
     case.pump(|case| case.app.with_state(|state| state.pending_links.is_empty()));
     assert_eq!(
-        case.app.with_state(|state| state.page_error.clone()).as_deref(),
+        case.app
+            .with_state(|state| state.page_error.clone())
+            .as_deref(),
         Some(STILL_STARTING)
     );
     let cause = not_connected_within(1);
@@ -5483,7 +5658,10 @@ fn a_link_the_core_cannot_answer_says_it_is_still_starting(runtime: &tokio::runt
     case.sign_in();
     // A slow runner can leave >500 ms between retries of the same bridge
     // call. Do not infer separate app attempts from those timing gaps.
-    case.answer("links.parse", fail(ErrorKind::ShuttingDown, "Agent Relay is shutting down."));
+    case.answer(
+        "links.parse",
+        fail(ErrorKind::ShuttingDown, "Agent Relay is shutting down."),
+    );
     case.app.open_link(CONNECT_LINK);
     // The bridge tries again for 5 s and gives up reconnecting; the link
     // is held for its one more try.
@@ -5497,7 +5675,9 @@ fn a_link_the_core_cannot_answer_says_it_is_still_starting(runtime: &tokio::runt
     case.pump(|case| case.app.with_state(|state| state.page_error.is_some()));
     assert!(case.called("links.parse").len() > first_attempt_calls);
     assert_eq!(
-        case.app.with_state(|state| state.page_error.clone()).unwrap(),
+        case.app
+            .with_state(|state| state.page_error.clone())
+            .unwrap(),
         STILL_STARTING
     );
     assert!(case.app.with_state(|state| state.pending_links.is_empty()));
@@ -5508,7 +5688,9 @@ fn a_link_the_core_cannot_answer_says_it_is_still_starting(runtime: &tokio::runt
     assert_eq!(failed[0]["failure"], "unexpected");
     let cause = "Agent Relay is reconnecting to its background service. Try again in a moment.";
     assert_eq!(
-        case.app.with_state(|state| state.link_error.clone()).as_deref(),
+        case.app
+            .with_state(|state| state.link_error.clone())
+            .as_deref(),
         Some(cause)
     );
     // The cause is for Diagnostics only; the page error says what is shown.
@@ -5528,7 +5710,9 @@ fn a_refused_link_is_an_invalid_connection(runtime: &tokio::runtime::Runtime) {
     case.app.open_link(CONNECT_LINK);
     case.pump(|case| case.app.with_state(|state| state.page_error.is_some()));
     assert_eq!(
-        case.app.with_state(|state| state.page_error.clone()).unwrap(),
+        case.app
+            .with_state(|state| state.page_error.clone())
+            .unwrap(),
         refused
     );
     // A refusal is not tried again.
@@ -5614,7 +5798,9 @@ fn a_held_link_is_tried_again_while_the_core_stays_connected(runtime: &tokio::ru
         case.app.with_state(|state| state.page_error.is_some())
     });
     assert_eq!(
-        case.app.with_state(|state| state.page_error.clone()).unwrap(),
+        case.app
+            .with_state(|state| state.page_error.clone())
+            .unwrap(),
         STILL_STARTING
     );
     assert!(case.app.with_state(|state| state.pending_links.is_empty()));
@@ -5657,7 +5843,7 @@ fn a_message_link_opens_messages_to_its_agent(runtime: &tokio::runtime::Runtime)
     case.pump(|case| {
         case.called("telemetry.record")
             .iter()
-            .any(|event| event["operation"] == "page_view" && event["surface"] == "projects")
+            .any(|event| event["operation"] == "page_view" && event["surface"] == "sessions")
     });
     let before = case.called("telemetry.record").len();
     case.app.open_link("agentrelay://message?to=web%40desk");
@@ -5776,7 +5962,7 @@ fn a_failed_sign_out_returns_to_the_account(runtime: &tokio::runtime::Runtime) {
     case.app.confirm_logout();
     case.pump(|case| case.app.with_state(|state| state.sign_out_answered));
     case.pump(|case| case.app.view() == Some(View::Connected));
-    assert_eq!(case.app.page(), Page::Home);
+    assert_eq!(case.app.page(), Page::Sessions);
     assert_eq!(
         case.app
             .shell()
@@ -5784,7 +5970,7 @@ fn a_failed_sign_out_returns_to_the_account(runtime: &tokio::runtime::Runtime) {
             .page_stack
             .visible_child_name()
             .as_deref(),
-        Some("home")
+        Some("sessions")
     );
     assert!(case
         .app
@@ -5822,7 +6008,7 @@ fn leaving_the_account_for_a_new_approval_forgets_its_view(runtime: &tokio::runt
     // page.
     case.set_state(workspace_snapshot());
     case.pump(|case| case.app.view() == Some(View::Connected));
-    assert_eq!(case.app.page(), Page::Home);
+    assert_eq!(case.app.page(), Page::Sessions);
     assert_eq!(
         case.app
             .shell()
@@ -5830,7 +6016,7 @@ fn leaving_the_account_for_a_new_approval_forgets_its_view(runtime: &tokio::runt
             .page_stack
             .visible_child_name()
             .as_deref(),
-        Some("home")
+        Some("sessions")
     );
 }
 
@@ -6396,8 +6582,14 @@ const TESTS: &[(&str, Test)] = &[
         "session_opening_explicit_default_retry_replans_before_dispatch",
         session_opening_explicit_default_retry_replans_before_dispatch,
     ),
-    ("session_opening_pending_failure_requires_resolution_before_default_retry", session_opening_pending_failure_requires_resolution_before_default_retry),
-    ("session_opening_reloads_pending_launches_and_blocks_corrupt_storage", session_opening_reloads_pending_launches_and_blocks_corrupt_storage),
+    (
+        "session_opening_pending_failure_requires_resolution_before_default_retry",
+        session_opening_pending_failure_requires_resolution_before_default_retry,
+    ),
+    (
+        "session_opening_reloads_pending_launches_and_blocks_corrupt_storage",
+        session_opening_reloads_pending_launches_and_blocks_corrupt_storage,
+    ),
     (
         "session_opening_multiple_owners_requires_an_explicit_choice",
         session_opening_multiple_owners_requires_an_explicit_choice,

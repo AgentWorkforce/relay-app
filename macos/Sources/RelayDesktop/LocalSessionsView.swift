@@ -13,14 +13,23 @@ struct LocalSessionsView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.windowIsVisible) private var visible
     var relay: RelayModel
+    @Environment(\.uiZoom) private var zoom
+    @State private var tableWidth: CGFloat = 0
+    @State private var rowOrdinals: [String: Int] = [:]
+    @State private var hoveredRow: String?
     @State private var onScreen = false
+    @AppStorage("sessions.rowsPerPage") private var rowsPerPage = 10
+    @State private var pageIndex = 0
     @State private var display = false
     @State private var selection: Set<String> = []
     @State private var collapsed: Set<String> = []
     @State private var deletion: [String] = []
     @State private var deletionRevision = 0
     @State private var confirmsDeletion = false
-    private var rows: [LocalSessionRow] { model.sessionResults.rows }
+    private var allRows: [LocalSessionRow] { model.sessionResults.rows }
+    private var pageSize: Int { [10, 25, 50, 100].contains(rowsPerPage) ? rowsPerPage : 10 }
+    private var currentPage: Int { min(pageIndex, max(0, (allRows.count - 1) / pageSize)) }
+    private var rows: [LocalSessionRow] { Array(allRows.dropFirst(currentPage * pageSize).prefix(pageSize)) }
 
     var body: some View {
         Group {
@@ -32,32 +41,38 @@ struct LocalSessionsView: View {
         }
         .background(CloudTheme.background)
         .preference(key: LocalSessionCountPreference.self, value: rows.count)
-        .onAppear { onScreen = true; reportVisibility() }
+        .onAppear { onScreen = true; updateOrdinals(); reportVisibility() }
         .onDisappear { onScreen = false; reportVisibility() }
         .onChange(of: visible) { reportVisibility() }
         .onChange(of: model.selectedLocalSession == nil) { reportVisibility() }
-        .onChange(of: model.readIdentity) { selection = []; collapsed = []; deletion = []; confirmsDeletion = false }
-        .onChange(of: model.sessionResults.generation) { selection.formIntersection(Set(rows.map(\.id))) }
+        .onChange(of: model.readIdentity) { selection = []; collapsed = []; deletion = []; confirmsDeletion = false; pageIndex = 0 }
+        .onChange(of: model.sessionSearch) { pageIndex = 0 }
+        .onChange(of: model.sessionGrouping) { pageIndex = 0 }
+        .onChange(of: rowsPerPage) { pageIndex = 0 }
+        .onChange(of: model.sessionResults.generation) { selection.formIntersection(Set(allRows.map(\.id))); updateOrdinals() }
         .task(id: "\(model.readIdentity)|\(model.isCoreConnected)|\(model.sessionGrouping)") {
             guard model.sessionGrouping == .thread else { return }
             while !Task.isCancelled {
                 await model.refreshWorkGroups()
-                if model.projects == nil { await model.refreshProjects() }
                 try? await Task.sleep(for: .seconds(60))
             }
         }
         .alert("Delete cloud copies?", isPresented: $confirmsDeletion) {
             Button("Cancel", role: .cancel) { deletion = [] }
             Button("Delete from Cloud", role: .destructive) {
-                let keys = deletion; deletion = []
-                guard deletionRevision == model.uploadConnectionRevision else { return }
-                Task { await model.excludeSessions(keys: keys, confirmedAt: deletionRevision) }
+                let keys = deletion; let revision = deletionRevision; deletion = []
+                guard revision == model.uploadConnectionRevision else { return }
+                Task { await model.excludeSessions(keys: keys, confirmedAt: revision) }
             }
         } message: {
             Text("The cloud copies are deleted, future uploads stop, and the sessions leave Relay. Local history stays on this computer.")
         }
     }
 
+    private func updateOrdinals() { rowOrdinals = Dictionary(uniqueKeysWithValues: allRows.enumerated().map { ($0.element.id, $0.offset) }) }
+    private func columnWidth(_ column: SessionColumn) -> CGFloat {
+        model.sessionColumns.width(for: column) + (column == model.sessionColumns.expandingColumn ? max(0, tableWidth - model.sessionColumns.minimumWidth) : 0)
+    }
     private func reportVisibility() { model.sessionListVisibilityChanged(onScreen && visible && model.selectedLocalSession == nil) }
 
     private var table: some View {
@@ -65,11 +80,11 @@ struct LocalSessionsView: View {
             HStack(spacing: 10) {
                 SessionHeaderSearch(relay: relay)
                 SavedSessionViewControls()
-                Button { display.toggle() } label: { Label("Display", systemImage: "slider.horizontal.3") }
-                    .buttonStyle(CloudControlStyle(height: 32))
+                Button { display.toggle() } label: { Label("Display", systemImage: "slider.horizontal.3").zoomFont(size: 14, weight: .regular) }
+                    .buttonStyle(SessionDisplayButtonStyle())
                     .popover(isPresented: $display) { displayOptions }
-            }.zoomPadding(.horizontal, 24).zoomPadding(.vertical, 12)
-            AskOrchestratorBar(scope: "these \(rows.count) sessions")
+            }.zoomPadding(.horizontal, 18).zoomPadding(.top, 24).zoomPadding(.bottom, 16)
+            AskOrchestratorBar(scope: "these \(allRows.count) sessions")
             if !selection.isEmpty { bulkActions }
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
@@ -78,7 +93,9 @@ struct LocalSessionsView: View {
                         Divider().overlay(CloudTheme.border)
                         ScrollView {
                             LazyVStack(spacing: 0) {
-                                if model.sessionGrouping == .thread { threads }
+                                if model.sessionGrouping == .thread {
+                                    TimelineView(.periodic(from: .now, by: 30)) { clock in VStack(spacing: 0) { threads(at: clock.date) } }
+                                }
                                 else {
                                     ForEach(model.sessionResults.groups) { group in
                                         if model.sessionGrouping != .none { groupHeading(group.id, title: group.key, count: group.rows.count) }
@@ -91,18 +108,46 @@ struct LocalSessionsView: View {
                                 }
                             }
                         }
-                    }.frame(minWidth: max(geometry.size.width, model.sessionColumns.minimumWidth))
+                    }.frame(minWidth: max(geometry.size.width, zoom.scale(model.sessionColumns.minimumWidth)), alignment: .leading)
                 }
+                .onChange(of: geometry.size.width, initial: true) { _, width in tableWidth = width / zoom.scale(1) }
             }
-            HStack(spacing: 12) {
-                Text("\(rows.count.formatted()) sessions").foregroundStyle(CloudTheme.secondary)
-                Spacer()
-                if model.canLoadMoreSessions {
-                    Button(model.isLoadingSessions ? "Reading…" : "Load older sessions") { Task { await model.loadMoreSessions() } }
-                        .buttonStyle(CloudControlStyle(flat: true)).disabled(model.isLoadingSessions)
-                }
-            }.zoomFont(size: 12).zoomPadding(.horizontal, 24).zoomFrame(height: 44)
+            if let error = model.sessionsError {
+                Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning).zoomPadding(.horizontal, 18)
+            }
+            pager
         }
+    }
+
+    private var pager: some View {
+        HStack(spacing: 10) {
+            Text("Rows per page").foregroundStyle(CloudTheme.secondary)
+            Menu {
+                ForEach([10, 25, 50, 100], id: \.self) { size in
+                    Button { rowsPerPage = size } label: {
+                        if size == pageSize { Label(size.formatted(), systemImage: "checkmark") }
+                        else { Text(size.formatted()) }
+                    }
+                }
+            } label: {
+                HStack(spacing: 8) { Text(pageSize.formatted()); Image(systemName: "chevron.down").zoomFont(size: 10) }
+            }.buttonStyle(SessionDisplayButtonStyle(height: 26)).accessibilityLabel("Rows per page")
+            Spacer()
+            Text(allRows.isEmpty ? "0 of 0" : "\(currentPage * pageSize + 1)–\(min(allRows.count, (currentPage + 1) * pageSize)) of \(allRows.count)\(model.canLoadMoreSessions ? "+" : "")")
+                .monospacedDigit()
+            Button { pageIndex = max(0, currentPage - 1) } label: { Image(systemName: "chevron.left") }
+                .disabled(currentPage == 0).accessibilityLabel("Previous page")
+            Button {
+                if (currentPage + 1) * pageSize < allRows.count { pageIndex = currentPage + 1 }
+                else { Task { let next = currentPage + 1; await model.loadMoreSessions(); pageIndex = next } }
+            } label: {
+                if model.isLoadingSessions { ProgressView().controlSize(.mini) }
+                else { Image(systemName: "chevron.right") }
+            }.disabled(model.isLoadingSessions || ((currentPage + 1) * pageSize >= allRows.count && !model.canLoadMoreSessions))
+                .accessibilityLabel("Next page")
+        }.buttonStyle(CloudControlStyle(flat: true, height: 26, horizontalPadding: 6))
+            .zoomFont(size: 13, weight: .regular).zoomPadding(.horizontal, 18).zoomFrame(height: 48)
+            .overlay(alignment: .top) { Rectangle().fill(CloudTheme.border).frame(height: 1) }
     }
 
     private var displayOptions: some View {
@@ -128,52 +173,46 @@ struct LocalSessionsView: View {
     }
 
     private var header: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             Toggle("Select all", isOn: Binding(get: { !rows.isEmpty && selection == Set(rows.map(\.id)) }, set: { selection = $0 ? Set(rows.map(\.id)) : [] }))
-                .labelsHidden().toggleStyle(.checkbox).zoomFrame(width: 24)
+                .labelsHidden().toggleStyle(SessionTableCheckboxStyle()).zoomFrame(width: 28, alignment: .leading)
             ForEach(model.sessionColumns.visible) { column in
                 Button {
                     if let sort = column.sortColumn { model.sessionSort.select(sort) }
                 } label: {
                     HStack(spacing: 5) {
-                        Text(column.title)
-                        if column == .session { Text(rows.count.formatted()).foregroundStyle(CloudTheme.secondary) }
+                        Text(column.title).fixedSize(horizontal: true, vertical: false)
+                        if column == .session { Text(allRows.count.formatted()).foregroundStyle(CloudTheme.secondary) }
                         if let sort = column.sortColumn, model.sessionSort.column == sort {
                             Image(systemName: model.sessionSort.ascending ? "arrow.up" : "arrow.down").zoomFont(size: 10)
                         }
                         Spacer(minLength: 0)
                     }
-                }.buttonStyle(.plain).zoomFrame(width: model.sessionColumns.width(for: column), alignment: .leading)
+                }.foregroundStyle(column.sortColumn == model.sessionSort.column ? CloudTheme.foreground : CloudTheme.placeholder)
+                .buttonStyle(.plain).disabled(column.sortColumn == nil)
+                    .help(column.sortColumn == nil ? "Machine sorting is not available for local sessions." : "Sort by \(column.title.lowercased())")
+                    .zoomFrame(width: columnWidth(column), alignment: .leading)
             }
-        }.zoomFont(size: 12, weight: .medium).foregroundStyle(CloudTheme.secondary)
-            .zoomPadding(.horizontal, 24).zoomFrame(height: 42)
+        }.zoomFont(size: 12, weight: .regular).foregroundStyle(CloudTheme.placeholder)
+            .zoomPadding(.horizontal, 18).zoomFrame(height: 32)
     }
 
-    @ViewBuilder private var threads: some View {
-        if let topics = model.workGroupTopics, !topics.isEmpty {
+    @ViewBuilder private func threads(at now: Date) -> some View {
+        if let read = model.workGroupTopics {
+            let topics = read.filter { $0.expiresAt.map { now < $0 } ?? true }.map { $0.refreshed(at: now) }
+            if topics.isEmpty { Text(WorkGroupsCopy.empty).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(16) }
             let grouped = Set(topics.flatMap { $0.outline.map { "\($0.node.session.source):\($0.node.session.sessionId)" } })
             ForEach(topics) { topic in
                 let members = rows.filter { row in topic.outline.contains { $0.node.session.source == row.source && $0.node.session.sessionId == row.sessionID } }
-                if !members.isEmpty || model.sessionSearch.isEmpty {
-                    groupHeading(topic.id, title: topic.label, count: topic.memberCount)
+                if !members.isEmpty || model.sessionSearch.isEmpty || topic.matches(model.sessionSearch) {
+                    groupHeading(topic.id, title: topic.label, summary: topic.generatedSummary, count: topic.memberCount)
                     if !collapsed.contains(topic.id) {
                         ForEach(members) { row in tableRow(row) }
-                        ForEach(topic.outline.filter { node in !members.contains { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId } }) { node in
+                        ForEach(topic.outline.filter { node in !allRows.contains { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId } && !model.hiddenSessionIDs.contains("\(node.node.session.source):\(node.node.session.sessionId)") }) { node in
                             Text("\(node.node.name) · Not on this computer").zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
                                 .frame(maxWidth: .infinity, alignment: .leading).zoomPadding(.horizontal, 64).zoomPadding(.vertical, 12)
                         }
                     }
-                }
-            }
-            ungrouped(rows.filter { !grouped.contains("\($0.source):\($0.sessionID)") })
-        } else if !model.workTopics.isEmpty {
-            let topics = model.workTopics
-            let grouped = Set(topics.flatMap { $0.sessions.map { "\($0.source):\($0.sessionId)" } })
-            ForEach(topics) { topic in
-                let members = rows.filter { row in topic.sessions.contains { $0.source == row.source && $0.sessionId == row.sessionID } }
-                if !members.isEmpty {
-                    groupHeading(topic.id, title: topic.name, summary: topic.summary, count: members.count)
-                    if !collapsed.contains(topic.id) { ForEach(members) { row in tableRow(row) } }
                 }
             }
             ungrouped(rows.filter { !grouped.contains("\($0.source):\($0.sessionID)") })
@@ -205,36 +244,41 @@ struct LocalSessionsView: View {
     }
 
     private func tableRow(_ row: LocalSessionRow) -> some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 12) {
             Toggle("Select \(row.title)", isOn: Binding(get: { selection.contains(row.id) }, set: { if $0 { selection.insert(row.id) } else { selection.remove(row.id) } }))
-                .labelsHidden().toggleStyle(.checkbox).zoomFrame(width: 24)
+                .labelsHidden().toggleStyle(SessionTableCheckboxStyle()).zoomFrame(width: 28, alignment: .leading)
             ForEach(model.sessionColumns.visible) { column in
-                cell(column, row: row).zoomFrame(width: model.sessionColumns.width(for: column), alignment: .leading)
+                cell(column, row: row).zoomFrame(width: columnWidth(column), alignment: .leading)
             }
-        }.zoomFont(size: 12).zoomPadding(.horizontal, 24).zoomFrame(height: 60)
-            .background(selection.contains(row.id) ? CloudTheme.hover : CloudTheme.background)
+        }.zoomFont(size: 13, weight: .regular).foregroundStyle(CloudTheme.secondary)
+            .zoomPadding(.horizontal, 18).zoomFrame(height: 56)
+            .background(selection.contains(row.id) || hoveredRow == row.id ? CloudTheme.tableHover : ((rowOrdinals[row.id] ?? 0).isMultiple(of: 2) ? CloudTheme.background : CloudTheme.tableStripe))
+            .onHover { hoveredRow = $0 ? row.id : (hoveredRow == row.id ? nil : hoveredRow) }
             .contentShape(Rectangle()).contextMenu {
                 Button("Open session") { model.selectedLocalSession = row }
                 Button(model.hiddenSessionIDs.contains(row.id) ? "Unhide" : "Hide") { Task { await model.setSessionsHidden(keys: [row.id], hidden: !model.hiddenSessionIDs.contains(row.id)) } }
             }
-            .overlay(alignment: .bottom) { Divider().overlay(CloudTheme.border) }
     }
 
     @ViewBuilder private func cell(_ column: SessionColumn, row: LocalSessionRow) -> some View {
         switch column {
         case .session:
             Button { model.selectedLocalSession = row } label: {
-                HStack(spacing: 10) {
-                    AgentIconView(source: row.iconSource, size: 22)
+                HStack(spacing: 6) {
+                    SessionTableBadge(source: row.iconSource)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(row.title).zoomFont(size: 13, weight: .medium).lineLimit(1)
-                        Text([(row.relay?.registration?.name).map { "@" + $0 }, row.project].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
-                            .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary).lineLimit(1)
+                        Text(row.title).zoomFont(size: 14, weight: .medium).foregroundStyle(CloudTheme.foreground).lineLimit(1)
+                        if model.hiddenSessionIDs.contains(row.id) { Text("Hidden").zoomFont(size: 11).foregroundStyle(CloudTheme.secondary) }
+                        Text([(row.relay?.registration?.name).map { "@" + $0 } ?? AgentIconView.name(for: row.source), row.project].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .zoomFont(size: 13, weight: .regular).foregroundStyle(CloudTheme.secondary).lineLimit(1)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain)
-        case .machine: Text(ProcessInfo.processInfo.hostName).lineLimit(1)
-        case .status: Text(model.sessionSearchSource.snapshot(model: model, relay: relay).metadata[row.id]?.status ?? "Unknown")
+            if model.hiddenSessionIDs.contains(row.id) {
+                Button("Unhide") { Task { await model.setSessionsHidden(keys: [row.id], hidden: false) } }.buttonStyle(CloudControlStyle(flat: true))
+            }
+        case .machine: Text(Host.current().localizedName ?? ProcessInfo.processInfo.hostName).lineLimit(1).truncationMode(.tail)
+        case .status: SessionTableActivity(status: model.sessionSearchSource.snapshot(model: model, relay: relay).metadata[row.id]?.status ?? "Unknown")
         case .project: Text(row.project.isEmpty ? "—" : row.project).lineLimit(1)
         case .updated: Text(WorkTopic.age(of: row.updatedAt))
         case .created: Text(WorkTopic.age(of: row.createdAt))
@@ -247,14 +291,17 @@ struct LocalSessionsView: View {
             if let session = row.relay {
                 let presence = relay.presence(of: session)
                 Toggle("Messages for \(row.title)", isOn: Binding(get: { presence.isOn }, set: { relay.requestRelay($0, for: session) }))
-                    .labelsHidden().toggleStyle(RelaySwitchStyle()).disabled(!relay.canToggle(session, presence: presence) || model.hiddenSessionIDs.contains(row.id))
+                    .labelsHidden().toggleStyle(SessionTableSwitchStyle()).disabled(!relay.canToggle(session, presence: presence) || model.hiddenSessionIDs.contains(row.id))
                     .help(relay.switchHelp(session, presence: presence))
-            } else { Text("Unavailable").foregroundStyle(CloudTheme.secondary) }
+            } else {
+                Toggle("Messages for \(row.title)", isOn: .constant(false)).labelsHidden().toggleStyle(SessionTableSwitchStyle())
+                    .disabled(true).opacity(0.4).help("Messages are not available for this session.")
+            }
         case .upload:
             if let upload = row.upload {
-                HStack(spacing: 4) {
-                    SessionStatusCell(state: model.uploadState(for: upload), stopping: model.stoppingUploads.contains(row.id))
-                    Text(model.uploadState(for: upload).label(for: upload)).lineLimit(1)
+                HStack(spacing: 6) {
+                    SessionStatusCell(state: model.uploadState(for: upload), stopping: model.stoppingUploads.contains(row.id), table: true)
+                    Text(model.uploadState(for: upload).label(for: upload).replacingOccurrences(of: "Uploads in", with: "In").replacingOccurrences(of: "Uploading…", with: "Uploading")).lineLimit(1).foregroundStyle(CloudTheme.secondary)
                 }
             } else { Text("Indexing").foregroundStyle(CloudTheme.secondary) }
         }
@@ -263,7 +310,7 @@ struct LocalSessionsView: View {
     private var bulkActions: some View {
         HStack(spacing: 12) {
             Text("\(selection.count) selected")
-            Button("Receive messages") { for row in rows where selection.contains(row.id) { if let session = row.relay, relay.canToggle(session, presence: relay.presence(of: session)) { relay.requestRelay(true, for: session) } } }
+            Button("Receive messages") { for row in rows where selection.contains(row.id) && !model.hiddenSessionIDs.contains(row.id) { if let session = row.relay, relay.canToggle(session, presence: relay.presence(of: session)) { relay.requestRelay(true, for: session) } } }
             Button("Upload") { Task { await model.includeSessions(keys: Array(selection)) } }
             Button("Hide") { let keys = Array(selection); selection = []; Task { await model.setSessionsHidden(keys: keys, hidden: true) } }
             if model.canDeleteFromCloud {

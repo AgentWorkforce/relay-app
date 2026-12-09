@@ -463,6 +463,7 @@ if [ "$build_only" != core ]; then cp "$app" "$root/bin/agent-relay.exe"; fi
 if [ "$build_only" != app ]; then cp "$probe" "$root/bin/agent-relay-probe.exe"; fi
 cp "$repo/LICENSE" "$root/LICENSE.txt"
 cp "$repo/assets/agent-icons-LICENSE.txt" "$root/agent-icons-LICENSE.txt"
+cp "$repo/assets/fonts/Inter-OFL.txt" "$root/Inter-OFL.txt"
 if [ "$build_only" != core ]; then
 # gdbus is the session bus GApplication keeps one instance on: GLib starts
 # `gdbus.exe _win32_run_session_bus` from beside libgio the first time the
@@ -547,6 +548,7 @@ notices="$root/NOTICES.txt"
   printf '%s %s for Windows (%s)\n\n' "$product" "$version" "$arch"
   printf 'agent-relay.exe and agent-relay-probe.exe are %s.' "$product"
 } > "$notices"
+cat "$repo/NOTICE" "$repo/assets/fonts/Inter-OFL.txt" >> "$notices"
 bundled="$(cd "$root" && find bin lib share -type f ! -name 'agent-relay*' ! -name 'gschemas.compiled' ! -name 'loaders.cache' | sort)"
 if [ -n "$bundled" ]; then
   {

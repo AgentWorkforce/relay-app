@@ -139,7 +139,10 @@ fn an_action_says_what_it_opens() {
         "Fill the window with Skip"
     );
     assert_eq!(
-        skip_action_label(&action(SkipAppActionKind::OpenSession, Some("Open fix-ci")), pane),
+        skip_action_label(
+            &action(SkipAppActionKind::OpenSession, Some("Open fix-ci")),
+            pane
+        ),
         "Open fix-ci"
     );
     assert_eq!(skip_action_done("Open fix-ci"), "Skip: Open fix-ci");
@@ -154,7 +157,10 @@ fn the_sessions_list_is_described_row_by_row() {
     assert_eq!(page.key, "sessions|fix");
     assert_eq!(page.title, "Sessions");
     let lines: Vec<&str> = page.text.lines().collect();
-    assert_eq!(lines[0], "Sessions on this computer matching “fix”: 62 listed.");
+    assert_eq!(
+        lines[0],
+        "Sessions on this computer matching “fix”: 62 listed."
+    );
     assert_eq!(
         lines[1],
         format!(
@@ -164,7 +170,10 @@ fn the_sessions_list_is_described_row_by_row() {
     );
     assert!(lines[2].contains("not running"));
     assert_eq!(*lines.last().unwrap(), "…and 2 more.");
-    assert_eq!(skip_sessions_page(&[], "", NOW).text, "Sessions on this computer: 0 listed.");
+    assert_eq!(
+        skip_sessions_page(&[], "", NOW).text,
+        "Sessions on this computer: 0 listed."
+    );
 }
 
 #[test]
@@ -176,7 +185,9 @@ fn a_session_is_described_with_its_latest_lines() {
     ];
     let empty = skip_session_page(&session, &entries);
     assert_eq!(empty.key, format!("session|{}", session.key()));
-    assert!(empty.text.ends_with("\n\nNo transcript lines are shown yet."));
+    assert!(empty
+        .text
+        .ends_with("\n\nNo transcript lines are shown yet."));
     for n in 0..SKIP_TRANSCRIPT_LINES + 1 {
         entries.push(entry("text", "assistant", &format!("line {n}")));
     }
@@ -198,11 +209,19 @@ fn other_pages_say_what_they_are() {
     let settings = skip_settings_page("relay", "Messages", "How messages reach agents.");
     assert_eq!(settings.key, "settings|relay");
     assert_eq!(settings.title, "Settings › Messages");
-    assert_eq!(settings.text, "Settings › Messages: How messages reach agents.");
-    assert_eq!(skip_settings_page("tools", "Providers", "").text, "Settings › Providers");
+    assert_eq!(
+        settings.text,
+        "Settings › Messages: How messages reach agents."
+    );
+    assert_eq!(
+        skip_settings_page("tools", "Providers", "").text,
+        "Settings › Providers"
+    );
     let agent = skip_agent_page("remote:skip", "skip", "Cloud · Codex", &[]);
     assert_eq!(agent.key, "agent|remote:skip");
-    assert!(agent.text.starts_with("Conversation with skip [id: remote:skip]\nAbout: Cloud · Codex"));
+    assert!(agent
+        .text
+        .starts_with("Conversation with skip [id: remote:skip]\nAbout: Cloud · Codex"));
 }
 
 #[test]
@@ -241,7 +260,10 @@ fn suggestions_fall_back_to_examples_under_a_fresh_summary() {
     let mut thread = SkipPageThread::new("rows");
     assert!(thread.shown_suggestions().is_empty());
     thread.summary = Some("Summary".into());
-    assert_eq!(thread.shown_suggestions(), SKIP_EXAMPLES.map(str::to_string));
+    assert_eq!(
+        thread.shown_suggestions(),
+        SKIP_EXAMPLES.map(str::to_string)
+    );
     thread.turns.push(SkipTurn {
         role: "user".into(),
         content: "Why?".into(),
@@ -258,22 +280,49 @@ fn a_task_card_line_is_not_shown() {
 }
 
 fn panel(identity: &str) -> SkipPanelData {
-    let mut panel = SkipPanelData {
-        state: Some(agent_relay_desktop_core::contract::skip_panel::SkipPanelState {
-            enabled: true,
-            enabled_by_environment: false,
+    let mut panel = SkipPanelData::default();
+    panel.follow(identity);
+    panel.state = Some(
+        agent_relay_desktop_core::contract::skip_panel::SkipPanelState {
             available: true,
             backend: Some("local_provider".into()),
-            provider: Some("claude".into()),
-        }),
-        page: Some(SkipPageSnapshot::new("sessions|".into(), "Sessions".into(), "rows".into())),
-        ..SkipPanelData::default()
-    };
-    panel.follow(identity);
+            provider: Some("codex".into()),
+            enabled: true,
+            enabled_by_environment: false,
+        },
+    );
+    panel.page = Some(SkipPageSnapshot::new(
+        "sessions|".into(),
+        "Sessions".into(),
+        "rows".into(),
+    ));
     panel
 }
 
-fn answer(message: &str) -> Result<agent_relay_desktop_core::contract::skip_panel::SkipAnswer, String> {
+#[test]
+fn assistant_requires_explicit_verified_local_backend() {
+    let mut panel = panel("me");
+    assert!(panel.enabled());
+    let state = panel.state.as_mut().unwrap();
+    state.backend = Some("cloud".into());
+    assert!(!panel.enabled());
+    panel.state.as_mut().unwrap().backend = Some("local_provider".into());
+    panel.state.as_mut().unwrap().provider = Some("unknown".into());
+    assert!(!panel.enabled());
+    panel.state = Some(
+        serde_json::from_value(serde_json::json!({"enabled":true,"enabled_by_environment":false}))
+            .unwrap(),
+    );
+    assert!(
+        !panel.available(),
+        "an old core's enabled flag admits no assistant"
+    );
+    assert!(!panel.enabled());
+}
+
+fn answer(
+    message: &str,
+) -> Result<agent_relay_desktop_core::contract::skip_panel::SkipAnswer, String> {
     Ok(agent_relay_desktop_core::contract::skip_panel::SkipAnswer {
         message: message.into(),
         suggestions: vec![],
@@ -297,7 +346,11 @@ fn summarizing_again_keeps_the_pages_questions_and_answers() {
     let thread = panel.thread().unwrap();
     assert_eq!(thread.summary.as_deref(), Some("Second"));
     assert_eq!(thread.summarized_at_ms, Some(NOW + 1));
-    let turns: Vec<&str> = thread.turns.iter().map(|turn| turn.content.as_str()).collect();
+    let turns: Vec<&str> = thread
+        .turns
+        .iter()
+        .map(|turn| turn.content.as_str())
+        .collect();
     assert_eq!(turns, ["Why?", "Because."]);
     assert!(!thread.asking);
 }
@@ -308,13 +361,28 @@ fn another_identity_forgets_every_page_and_drops_answers_asked_before() {
     let summary = panel.begin_summary().unwrap();
     panel.summary_answered("me", &summary, answer("Mine"), NOW);
     let question = panel.begin_question("Why?").unwrap();
+    let verified = panel.state.clone();
     assert!(!panel.follow("me"), "the same person keeps it");
     assert!(panel.follow("someone-else"));
     assert!(panel.thread().is_none());
-    assert!(panel.question_answered("me", &question, answer("Mine too")).is_empty());
+    assert!(panel
+        .question_answered("me", &question, answer("Mine too"))
+        .is_empty());
     panel.summary_answered("me", &summary, answer("Mine"), NOW);
-    assert!(panel.thread().is_none(), "nothing of the last person's lands");
-    assert!(panel.begin_summary().is_some(), "the page is read again");
+    assert!(
+        panel.thread().is_none(),
+        "nothing of the last person's lands"
+    );
+    assert!(
+        !panel.enabled(),
+        "a new owner waits for fresh provider availability"
+    );
+    assert!(panel.begin_summary().is_none());
+    panel.state = verified;
+    assert!(
+        panel.begin_summary().is_some(),
+        "a fresh local capability permits the next owner"
+    );
 }
 
 #[test]
@@ -335,11 +403,24 @@ fn a_failed_question_is_taken_back_and_actions_are_noted() {
         show: None,
         layout: None,
     };
-    panel.threads.get_mut("sessions|").unwrap().actions.push(action.clone());
+    panel
+        .threads
+        .get_mut("sessions|")
+        .unwrap()
+        .actions
+        .push(action.clone());
     panel.note_action("sessions|", &action, None);
     assert_eq!(panel.thread().unwrap().done, [SKIP_NOT_FOUND]);
-    assert_eq!(panel.thread().unwrap().actions.len(), 1, "offered until it runs");
-    panel.note_action("sessions|", &action, Some(skip_action_done("Open sessions")));
+    assert_eq!(
+        panel.thread().unwrap().actions.len(),
+        1,
+        "offered until it runs"
+    );
+    panel.note_action(
+        "sessions|",
+        &action,
+        Some(skip_action_done("Open sessions")),
+    );
     assert_eq!(panel.thread().unwrap().done[1], "Skip: Open sessions");
     assert!(panel.thread().unwrap().actions.is_empty());
 }

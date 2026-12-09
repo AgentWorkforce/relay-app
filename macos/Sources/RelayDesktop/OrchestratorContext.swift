@@ -6,6 +6,7 @@ import SwiftUI
 struct OrchestratorContextButton: View {
     @Environment(AppModel.self) private var model
     @Binding var draft: String
+    @Binding var scopes: [OrchestratorScope]
     @State private var showing = false
     @State private var category: Kind?
     @State private var search = ""
@@ -53,7 +54,7 @@ struct OrchestratorContextButton: View {
                                     .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(8)
                             }
                             ForEach(choices) { choice in
-                                Button { insert(choice.reference) } label: {
+                                Button { insert(choice, kind: category) } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(choice.title).zoomFont(size: 13).lineLimit(2)
                                         if !choice.detail.isEmpty {
@@ -84,14 +85,16 @@ struct OrchestratorContextButton: View {
         }
         .onChange(of: model.readIdentity) { showing = false; category = nil; search = "" }
         .task(id: showing) {
-            if showing { await model.refreshWorkGroups(); await model.refreshProjects(); await model.relay.refresh(.roster) }
+            if showing { await model.refreshWorkGroups(); await model.relay.refresh(.roster) }
         }
     }
 
-    private func insert(_ reference: String) {
+    private func insert(_ choice: Choice, kind: Kind) {
+        model.skipPanel.captureContext(reference: choice.reference, text: choice.detail)
         if draft.hasSuffix("@") { draft.removeLast() }
-        if !draft.isEmpty, draft.last?.isWhitespace == false { draft += " " }
-        draft += reference + " "
+        if !scopes.contains(where: { $0.id == choice.reference }) {
+            scopes.append(OrchestratorScope(kind: kind.rawValue, title: choice.title, reference: choice.reference))
+        }
         showing = false
     }
 
@@ -99,7 +102,7 @@ struct OrchestratorContextButton: View {
         switch kind {
         case .task:
             if let topics = model.workGroupTopics, !topics.isEmpty {
-                return topics.map { Choice(id: $0.id, title: $0.label, detail: WorkGroupsCopy.sessions($0.memberCount),
+                return topics.map { Choice(id: $0.id, title: $0.label, detail: WorkGroupsCopy.sessions($0.memberCount) + "\n" + $0.members.flatMap(\.flattened).prefix(60).map { "\($0.name) [\($0.session.key)]" }.joined(separator: "\n"),
                                             reference: "[Task: \($0.label); group: \($0.id)]") }
             }
             return model.workTopics.map { Choice(id: $0.id, title: $0.name, detail: $0.summary,
@@ -111,7 +114,7 @@ struct OrchestratorContextButton: View {
                               reference: "[\(kind.rawValue): @\($0.address ?? $0.name)]") }
         case .session:
             return model.sessionSearchSource.rows(model: model, relay: model.relay).values.prefix(200).map {
-                Choice(id: $0.id, title: $0.title, detail: $0.project,
+                Choice(id: $0.id, title: $0.title, detail: SkipPageDescriber.session($0, entries: model.skipPanel.transcript?.id == $0.id ? model.skipPanel.transcript?.entries ?? [] : []).text,
                        reference: "[Session: \($0.title); source: \($0.source); id: \($0.sessionID)]")
             }
         case .time:
@@ -128,23 +131,35 @@ struct AskOrchestratorBar: View {
     @State private var question = ""
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(CloudTheme.secondary)
-            TextField("Ask the Orchestrator about \(scope)…", text: $question)
-                .textFieldStyle(.plain).onSubmit(ask)
-            Button(action: ask) { Image(systemName: "arrow.up") }
-                .buttonStyle(CloudControlStyle(flat: true)).disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityLabel("Ask the Orchestrator")
+        if model.skipPanel.isEnabled {
+            HStack(spacing: 8) {
+                Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(CloudTheme.secondary)
+                TextField("Ask Skip about \(scope)…", text: $question)
+                    .textFieldStyle(.plain).onSubmit(ask)
+                Button(action: ask) { Image(systemName: "arrow.up") }
+                    .buttonStyle(CloudControlStyle(flat: true)).disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Ask Skip")
+            }
+            .zoomFont(size: 14).zoomPadding(.horizontal, 12).zoomFrame(height: 36)
+            .background(RoundedRectangle(cornerRadius: 10).stroke(CloudTheme.border))
+            .zoomPadding(.horizontal, 18).zoomPadding(.vertical, 8)
         }
-        .zoomFont(size: 13).zoomPadding(12)
-        .background(RoundedRectangle(cornerRadius: 10).stroke(CloudTheme.border))
-        .zoomPadding(.horizontal, 24).zoomPadding(.vertical, 12)
     }
     private func ask() {
-        guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard model.skipPanel.isEnabled, !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let context = model.selectedLocalSession.map { "[Session: \($0.title); source: \($0.source); id: \($0.sessionID)]" }
             ?? "[Sessions filter: \(model.sessionSearch.isEmpty ? "All sessions" : model.sessionSearch)]"
-        model.skipPanel.draft = context + "\n" + question
+        let scope = OrchestratorScope(kind: model.selectedLocalSession == nil ? "Sessions" : "Session",
+            title: model.selectedLocalSession?.title ?? (model.sessionSearch.isEmpty ? "All sessions" : model.sessionSearch), reference: context)
+        if let row = model.selectedLocalSession {
+            model.skipPanel.captureContext(reference: context, text: SkipPageDescriber.session(row,
+                entries: model.skipPanel.transcript?.id == row.id ? model.skipPanel.transcript?.entries ?? [] : []).text)
+        } else {
+            let rows = Array(model.sessionSearchSource.rows(model: model, relay: model.relay).values.prefix(60))
+            model.skipPanel.captureContext(reference: context, text: SkipPageDescriber.sessions(rows, search: model.sessionSearch).text)
+        }
+        if !model.skipPanel.scopes.contains(where: { $0.id == scope.id }) { model.skipPanel.scopes.append(scope) }
+        model.skipPanel.draft = SkipDirect.restored(question, into: model.skipPanel.draft)
         question = ""
         model.showHome()
     }

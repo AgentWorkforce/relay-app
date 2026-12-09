@@ -22,19 +22,20 @@ public enum SessionColumn: String, CaseIterable, Identifiable {
     }
     public var width: CGFloat {
         switch self {
-        case .session: return 420
-        case .project, .machine: return 160
+        case .session: return 260
+        case .project: return 160
+        case .machine: return 112
         case .harness: return 140
-        case .updated: return 120
-        case .relay: return 126
-        case .upload: return 100
+        case .updated: return 72
+        case .relay: return 64
+        case .upload: return 104
         case .directory, .sessionID: return 220
-        case .status: return 100
+        case .status: return 88
         case .reasoning: return 130
         case .model, .created: return 200
         }
     }
-    public var minimumWidth: CGFloat { self == .session ? 120 : self == .relay ? 126 : 80 }
+    public var minimumWidth: CGFloat { self == .session ? 120 : self == .relay ? 56 : 80 }
     public var defaultVisible: Bool { Self.allCases.firstIndex(of: self)! < 6 }
     public var sortColumn: LocalSessionSortColumn? {
         switch self {
@@ -65,7 +66,7 @@ public struct SessionColumnLayout: Equatable {
     /// Give long session titles spare space, even after columns are reordered.
     public var expandingColumn: SessionColumn? { visible.contains(.session) ? .session : visible.last }
     public static let defaultWindowSize = CGSize(width: 1280, height: 800)
-    public var minimumWidth: CGFloat { visible.reduce(100) { $0 + width(for: $1) } + CGFloat(max(0, visible.count - 1)) * 16 }
+    public var minimumWidth: CGFloat { visible.reduce(64) { $0 + width(for: $1) } + CGFloat(visible.count) * 12 }
     public init(data: Data? = nil) {
         guard let data, let entries = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else { return }
         var seen: [SessionColumn] = []

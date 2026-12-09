@@ -9,7 +9,7 @@ use agent_relay_node::relay::contract::transcript::LocalTranscriptEntry;
 
 pub const SKIP_TITLE: &str = "Skip";
 pub const SKIP_SETTING_TITLE: &str = "Skip panel (preview)";
-pub const SKIP_SETTING_DETAIL: &str = "Home shows your direct messages with Skip on Agent Relay: the same conversation as in Skip and on your other devices. What you send there goes to Skip as you. On a call with Skip (macOS), what Home shows, your current work, machines and live agents, goes to Agent Relay Cloud with each question you ask out loud.";
+pub const SKIP_SETTING_DETAIL: &str = "Ask about the context you choose using Claude or Codex signed in on this computer. Conversations stay in this window and use your local provider account.";
 pub const SKIP_ENVIRONMENT_ON: &str = "Turned on by AGENT_RELAY_SKIP_CHAT.";
 pub const SKIP_ENVIRONMENT_OFF: &str = "Turned off by AGENT_RELAY_SKIP_CHAT.";
 pub const SKIP_COLLAPSE: &str = "Collapse Skip";
@@ -32,15 +32,15 @@ pub const SKIP_ACTIONS_TITLE: &str = "Skip can open";
 pub const SKIP_NOT_FOUND: &str = "Skip could not find that session here.";
 pub const SKIP_ABOUT: &str = "About Skip";
 pub const SKIP_ABOUT_TITLE: &str = "Meet Skip";
-pub const SKIP_ABOUT_BODY: &str = "Your workspace's engineering manager. It reads the page you're on, flags what needs you, and answers questions.";
+pub const SKIP_ABOUT_BODY: &str = "Your local assistant, powered by Claude or Codex on this computer. It answers questions about the context you choose.";
 pub const SKIP_ABILITIES_TITLE: &str = "What Skip can do";
 pub const SKIP_EXAMPLES_TITLE: &str = "Try asking";
 
-/// What Skip does, from its published skills: icon, title and detail.
-pub const SKIP_ABILITIES: [(&str, &str, &str); 5] = [
+/// Read-only help from the context the person chooses.
+pub const SKIP_ABILITIES: [(&str, &str, &str); 3] = [
     (
         "edit-find-symbolic",
-        "Summarize this page",
+        "Summarize context",
         "What's here, what needs you, what's stuck.",
     ),
     (
@@ -49,19 +49,9 @@ pub const SKIP_ABILITIES: [(&str, &str, &str); 5] = [
         "Opens sessions, searches, and opens Settings for you.",
     ),
     (
-        "view-list-symbolic",
-        "Run projects",
-        "Plans the work, hands it to the right agent, and follows up.",
-    ),
-    (
-        "emblem-ok-symbolic",
-        "Approvals",
-        "Approves what it can verify and asks you about the rest.",
-    ),
-    (
         "utilities-system-monitor-symbolic",
-        "Workspace status",
-        "Who's active, what's blocked, what needs you.",
+        "Understand your sessions",
+        "Answers from the session and task context you choose.",
     ),
 ];
 
@@ -102,7 +92,10 @@ impl SkipPanelLayout {
 
 /// What a button for `action` says when Skip gave no words. `pane_title`
 /// names a Settings pane by its `pane` value.
-pub fn skip_action_label(action: &SkipAppAction, pane_title: impl Fn(&str) -> Option<&'static str>) -> String {
+pub fn skip_action_label(
+    action: &SkipAppAction,
+    pane_title: impl Fn(&str) -> Option<&'static str>,
+) -> String {
     if let Some(label) = action.label.as_deref().filter(|label| !label.is_empty()) {
         return label.to_string();
     }
@@ -115,7 +108,11 @@ pub fn skip_action_label(action: &SkipAppAction, pane_title: impl Fn(&str) -> Op
         ),
         SkipAppActionKind::OpenSettings => format!(
             "Open Settings › {}",
-            action.pane.as_deref().and_then(pane_title).unwrap_or_default()
+            action
+                .pane
+                .as_deref()
+                .and_then(pane_title)
+                .unwrap_or_default()
         ),
         SkipAppActionKind::SessionDetails => if action.show == Some(false) {
             "Hide session details"
@@ -144,7 +141,10 @@ pub fn skip_visible_text(text: &str) -> String {
     while lines.last().is_some_and(|line| line.trim().is_empty()) {
         lines.pop();
     }
-    if lines.last().is_some_and(|line| line.starts_with("SKIP_APP_TASK ")) {
+    if lines
+        .last()
+        .is_some_and(|line| line.starts_with("SKIP_APP_TASK "))
+    {
         lines.pop();
     }
     lines.join("\n")
@@ -241,7 +241,11 @@ pub fn skip_retry_after_ms(failures: u32) -> i64 {
 }
 
 /// Whether `page` needs a summary now, given its conversation so far.
-pub fn skip_needs_summary(thread: Option<&SkipPageThread>, page: &SkipPageSnapshot, now_ms: i64) -> bool {
+pub fn skip_needs_summary(
+    thread: Option<&SkipPageThread>,
+    page: &SkipPageSnapshot,
+    now_ms: i64,
+) -> bool {
     let Some(thread) = thread else {
         return true;
     };
@@ -303,7 +307,12 @@ pub fn skip_sessions_page(rows: &[LocalSessionRow], search: &str, now_ms: i64) -
             stable.push(format!("updated at {updated}"));
         }
         let row_line = |facts: &[String]| {
-            format!("- {} ({}) [id: {}]", clip(&row.title()), facts.join(", "), row.key())
+            format!(
+                "- {} ({}) [id: {}]",
+                clip(&row.title()),
+                facts.join(", "),
+                row.key()
+            )
         };
         lines.push(row_line(&facts));
         basis.push(row_line(&stable));
@@ -323,7 +332,10 @@ pub fn skip_sessions_page(rows: &[LocalSessionRow], search: &str, now_ms: i64) -
 
 /// One session's conversation, as Skip is told about it: who it is and
 /// the latest lines shown.
-pub fn skip_session_page(row: &LocalSessionRow, entries: &[LocalTranscriptEntry]) -> SkipPageSnapshot {
+pub fn skip_session_page(
+    row: &LocalSessionRow,
+    entries: &[LocalTranscriptEntry],
+) -> SkipPageSnapshot {
     let title = row.title();
     let mut lines = vec![
         format!("Session: {} [id: {}]", clip(&title), row.key()),
@@ -343,25 +355,22 @@ pub fn skip_session_page(row: &LocalSessionRow, entries: &[LocalTranscriptEntry]
         );
     }
     append_entries(&mut lines, entries);
-    SkipPageSnapshot::new(
-        format!("session|{}", row.key()),
-        title,
-        lines.join("\n"),
-    )
+    SkipPageSnapshot::new(format!("session|{}", row.key()), title, lines.join("\n"))
 }
 
 /// A conversation with an agent on another computer.
-pub fn skip_agent_page(key: &str, name: &str, meta: &str, entries: &[LocalTranscriptEntry]) -> SkipPageSnapshot {
+pub fn skip_agent_page(
+    key: &str,
+    name: &str,
+    meta: &str,
+    entries: &[LocalTranscriptEntry],
+) -> SkipPageSnapshot {
     let mut lines = vec![format!("Conversation with {} [id: {key}]", clip(name))];
     if !meta.is_empty() {
         lines.push(format!("About: {}", clip(meta)));
     }
     append_entries(&mut lines, entries);
-    SkipPageSnapshot::new(
-        format!("agent|{key}"),
-        name.to_string(),
-        lines.join("\n"),
-    )
+    SkipPageSnapshot::new(format!("agent|{key}"), name.to_string(), lines.join("\n"))
 }
 
 /// A page with nothing to list but its name and purpose: a Settings pane,
@@ -391,7 +400,9 @@ pub fn skip_settings_page(pane: &str, title: &str, subtitle: &str) -> SkipPageSn
 fn append_entries(lines: &mut Vec<String>, entries: &[LocalTranscriptEntry]) {
     let shown: Vec<&LocalTranscriptEntry> = entries
         .iter()
-        .filter(|entry| matches!(entry.kind.as_str(), "text" | "tool_use") && !entry.text.is_empty())
+        .filter(|entry| {
+            matches!(entry.kind.as_str(), "text" | "tool_use") && !entry.text.is_empty()
+        })
         .collect();
     if shown.is_empty() {
         lines.extend([String::new(), "No transcript lines are shown yet.".into()]);
@@ -413,13 +424,20 @@ fn row_project(row: &LocalSessionRow) -> Option<String> {
     row.relay
         .as_ref()
         .and_then(|relay| relay.project.clone())
-        .or_else(|| row.upload.as_ref().and_then(|upload| upload.project.clone()))
+        .or_else(|| {
+            row.upload
+                .as_ref()
+                .and_then(|upload| upload.project.clone())
+        })
         .filter(|project| !project.trim().is_empty())
 }
 
 fn row_updated_ms(row: &LocalSessionRow) -> Option<i64> {
     let relay = row.relay.as_ref().and_then(|relay| relay.updated_at_ms);
-    let upload = row.upload.as_ref().and_then(|upload| upload.last_activity_ms);
+    let upload = row
+        .upload
+        .as_ref()
+        .and_then(|upload| upload.last_activity_ms);
     relay.max(upload)
 }
 

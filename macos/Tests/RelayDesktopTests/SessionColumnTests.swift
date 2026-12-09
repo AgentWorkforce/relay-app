@@ -5,7 +5,8 @@ import XCTest
 final class SessionColumnTests: XCTestCase {
     func testEveryColumnHasAMatchingSort() {
         for column in SessionColumn.allCases {
-            XCTAssertEqual(column.sortColumn?.rawValue, column.title)
+            if column == .machine { XCTAssertNil(column.sortColumn) }
+            else { XCTAssertEqual(column.sortColumn?.rawValue, column == .harness ? "Harness" : column.title) }
         }
         XCTAssertFalse(LocalSessionSortColumn.created.startsAscending)
     }
@@ -13,7 +14,7 @@ final class SessionColumnTests: XCTestCase {
     func testSessionTakesSpareWidthAndDefaultsFitTheWindow() {
         var layout = SessionColumnLayout()
         XCTAssertEqual(layout.expandingColumn, .session)
-        XCTAssertGreaterThanOrEqual(layout.width(for: .session), 400)
+        XCTAssertGreaterThanOrEqual(layout.width(for: .session), 260)
         XCTAssertLessThanOrEqual(layout.minimumWidth + 48, SessionColumnLayout.defaultWindowSize.width)
         layout.move(.upload, to: .session)
         XCTAssertEqual(layout.expandingColumn, .session)
@@ -23,7 +24,7 @@ final class SessionColumnTests: XCTestCase {
 
     func testDefaultsAndEveryColumnCanBeHiddenExceptTheLast() {
         var layout = SessionColumnLayout()
-        XCTAssertEqual(layout.visible, [.session, .status, .project, .updated, .relay, .upload])
+        XCTAssertEqual(layout.visible, [.session, .machine, .status, .updated, .relay, .upload])
         for column in layout.visible { layout.setVisible(false, for: column) }
         XCTAssertEqual(layout.visible, [.upload])
         layout.setVisible(true, for: .harness)
@@ -37,9 +38,9 @@ final class SessionColumnTests: XCTestCase {
         layout.setVisible(true, for: .directory)
         let restored = SessionColumnLayout(data: layout.data)
         XCTAssertEqual(restored, layout)
-        XCTAssertEqual(restored.visible, [.updated, .session, .status, .relay, .upload, .directory])
+        XCTAssertEqual(restored.visible, [.updated, .session, .machine, .status, .relay, .upload, .directory])
         layout.move(.updated, to: .upload)
-        XCTAssertEqual(layout.visible, [.session, .status, .relay, .upload, .updated, .directory])
+        XCTAssertEqual(layout.visible, [.session, .machine, .status, .relay, .upload, .updated, .directory])
     }
     func testMalformedAndStalePreferencesRecoverWithoutLosingValidChoices() {
         XCTAssertEqual(SessionColumnLayout(data: Data("broken".utf8)), SessionColumnLayout())

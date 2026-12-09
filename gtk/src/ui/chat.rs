@@ -61,6 +61,7 @@ pub struct ChatPage {
     /// Shows or hides `controls` beside the conversation.
     pub details: gtk::ToggleButton,
     pub thread: Thread,
+    ask: gtk::Entry,
     /// The message box: attachments, input, Send and the note under them.
     pub composer: composer::Composer,
     /// The agent shown (`Target::key`).
@@ -82,6 +83,7 @@ impl ChatPage {
         super::zoom::size(&side, 260, -1);
         // Its rows' names expand within it; the list itself stays narrow.
         side.set_hexpand(false);
+        side.set_visible(false);
         // Back to the sessions list, at the head of the list as in Claude's
         // and Codex's apps, above the page's title.
         let back = super::session_open::back_to_sessions_button();
@@ -163,17 +165,23 @@ impl ChatPage {
         body.set_vexpand(true);
         let conversation = vbox(0, &[]);
         conversation.set_hexpand(true);
-        body.append(&conversation);
+
         let edge = gtk::Separator::new(gtk::Orientation::Vertical);
         controls
             .root
             .bind_property("visible", &edge, "visible")
             .sync_create()
             .build();
-        body.append(&edge);
         body.append(&controls.root);
+        body.append(&edge);
+        body.append(&conversation);
         view.append(&body);
         let thread = Thread::build();
+        let ask = gtk::Entry::new();
+        ask.set_placeholder_text(Some("Ask Skip about this session…"));
+        widgets::name(&ask, "Ask Skip about this session");
+        super::zoom::margins(&ask, 12, 24, 12, 24);
+        conversation.append(&ask);
         conversation.append(&thread.view);
 
         let composer = composer::Composer::build();
@@ -199,6 +207,7 @@ impl ChatPage {
             controls,
             details,
             thread,
+            ask,
             composer,
             selected: RefCell::default(),
             drawn: RefCell::default(),
@@ -212,6 +221,46 @@ impl ChatPage {
 impl App {
     /// Connects the page's own controls; built once with the shell.
     pub(super) fn connect_chat_page(&self, page: &ChatPage) {
+        let question = page.ask.clone();
+        let app = self.clone();
+        page.ask.connect_activate(move |_| {
+            let text = question.text().trim().to_string();
+            if text.is_empty() || !app.skip_enabled() {
+                return;
+            }
+            if let (Some(agent), Some(shell)) = (app.shown_chat_agent(), app.shell()) {
+                if let Some(row) = agent.row() {
+                    let scope = crate::models::OrchestratorScope {
+                        kind: "Session".into(),
+                        title: row.title(),
+                        reference: format!("{}:{}", row.source(), row.session_id()),
+                    };
+                    shell.skip.captured_context.borrow_mut().insert(
+                        scope.reference.clone(),
+                        crate::models::skip_session_page(
+                            row,
+                            &shell.pages.chat.thread.latest_entries(40),
+                        )
+                        .text,
+                    );
+                    {
+                        let mut scopes = shell.skip.scopes.borrow_mut();
+                        if !scopes.contains(&scope) {
+                            scopes.push(scope);
+                        }
+                    }
+                    shell
+                        .skip
+                        .entry
+                        .set_text(&crate::models::skip_direct_restored(
+                            &text,
+                            &shell.skip.entry.text(),
+                        ));
+                }
+            }
+            question.set_text("");
+            app.go(Page::Home);
+        });
         page.filters.connect_changed(self.on(App::render_chat));
         self.connect_chat_composer(&page.composer);
         let send = self.on(App::send_chat_message);
@@ -245,11 +294,10 @@ impl App {
         let (query, shown) = self
             .with_chat(|page| (page.filters.read().query, page.selected.borrow().clone()))
             .unwrap_or_default();
-        // So is the cloud Skip lead, which Chat always lists first; the
-        // sessions list shows it only as it shows any other agent.
+        // Workspace agents have no special assistant admission. In
+        // particular, the workspace's Skip is never a local-provider fallback.
         let others = |agent: &ChatAgent| {
-            agent.is_skip_lead()
-                || (!query.trim().is_empty() && agent.matches(&query))
+            (!query.trim().is_empty() && agent.matches(&query))
                 || shown.as_deref() == Some(agent.key().as_str())
                 || self.chat_unread(&agent.relay_names()) > 0
         };
@@ -350,6 +398,7 @@ impl App {
             return;
         };
         let page = &shell.pages.chat;
+        page.ask.set_visible(self.skip_enabled());
         let agents = self.chat_agents();
         let (harnesses, projects, machines) = chat_filter_choices(&agents);
         page.filters.offer(&harnesses, &projects, &machines);

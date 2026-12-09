@@ -45,18 +45,20 @@ mod agent_chats;
 mod agent_names;
 mod agent_settings_rows;
 pub mod app;
-pub mod chat;
 mod appearance_preview;
+pub mod chat;
+mod coordination_advisories;
 mod core_settings;
 pub mod desktop;
+mod fonts;
 mod google_glyph;
 mod home;
-mod personal_work;
 mod launch;
 mod machine_page;
 pub mod messages;
 mod mobile_native_continuation;
 pub mod pages;
+mod personal_work;
 mod relay;
 mod relay_rows;
 pub mod rows;
@@ -76,8 +78,8 @@ mod settings_spawn;
 mod sharing_disclosure;
 pub mod shell;
 mod sign_in_actions;
-pub mod skip_panel;
 mod sign_in_methods;
+pub mod skip_panel;
 mod spawn_end;
 pub mod spawn_join;
 mod spawn_take_over;
@@ -85,7 +87,6 @@ mod startup;
 mod startup_detail;
 pub mod state;
 mod teammate_native_input;
-mod coordination_advisories;
 pub mod theme;
 mod tools;
 pub mod transcript;
@@ -223,6 +224,7 @@ fn allow_first_instance_to_come_forward() {
 }
 
 fn start(application: &gtk::Application, runtime: &tokio::runtime::Handle) -> anyhow::Result<App> {
+    fonts::register();
     let home = agent_relay_node::relay::paths::home()?;
     let exe = install::current_exe()?;
     let service = Arc::new(BackgroundService::default());

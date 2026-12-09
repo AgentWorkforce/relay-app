@@ -318,7 +318,7 @@ final class AppModel {
               !visible.contains(where: { $0.id == opened.id }) else { return visible }
         return visible + [rows.first(where: { $0.id == opened.id }) ?? opened]
     }
-    var page: DesktopPage = .home {
+    var page: DesktopPage = .sessions {
         didSet {
             if page != .sessions { showsSessionSearch = false }
             if oldValue != page {
@@ -1087,6 +1087,7 @@ final class AppModel {
     /// Quitting the app leaves the core running, launchd's, unless the
     /// person chose otherwise: then the core stops until the app opens again.
     func shutdown() {
+        skipPanel.connectionChanged()
         if !keepsAgentsConnectedAfterQuit {
             // Before restoring a pending registration, which `stopping` skips.
             stopBackgroundService()
@@ -1716,7 +1717,7 @@ final class AppModel {
             Task { await refreshSessionPreview() }
         }
         if (before == .signingIn || before == .waitingForBrowser) && (after == .preparingSessions || after == .attached) {
-            page = .home
+            page = .sessions
             showMainWindow()
         }
         if after == .attached && before != .attached {
@@ -2029,6 +2030,7 @@ final class AppModel {
     }
 
     func showHome() {
+        guard skipPanel.isEnabled else { return }
         selectedLocalSession = nil
         page = .home
     }

@@ -13,3 +13,8 @@ included in this work as Apache-2.0 licensed material.
 "Agent Relay" and the Agent Relay logos are trademarks of Agent Workforce, Inc.
 Builds signed and notarized by Agent Workforce, Inc. are distributed under its
 terms; your own builds must not use its signing identity or branding.
+
+Bundled Inter Variable font
+Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+Licensed under the SIL Open Font License, Version 1.1.
+The full licence is in assets/fonts/Inter-OFL.txt and the macOS app resources.

@@ -55,9 +55,12 @@ struct WorkspaceShell<Content: View>: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            Divider().hidden().overlay(CloudTheme.border)
-            WorkspaceStatusBar(relay: relay)
+            if model.page.isSettings {
+                Divider().hidden().overlay(CloudTheme.border)
+                WorkspaceStatusBar(relay: relay)
+            }
         }
+        .ignoresSafeArea(.container, edges: .top)
         .onChange(of: destination, initial: true) { remember() }
         .onChange(of: model.readIdentity) { history = []; historyIndex = -1; remember() }
         .alert("Could not change Receive messages", isPresented: Binding(
@@ -124,29 +127,30 @@ struct WorkspaceShell<Content: View>: View {
 
     private var globalHeader: some View {
         @Bindable var model = model
-        return HStack(spacing: 20) {
-            HStack(spacing: 12) {
-                Button { showsSidebar.toggle() } label: { Image(systemName: "sidebar.left") }
+        return HStack(spacing: 18) {
+            HStack(spacing: 2) {
+                Button { showsSidebar.toggle() } label: { Image(systemName: "sidebar.left").zoomFrame(width: 28) }.zoomPadding(.trailing, 2)
                     .help(showsSidebar ? "Hide sidebar" : "Show sidebar").accessibilityLabel(showsSidebar ? "Hide sidebar" : "Show sidebar")
-                Button { navigate(historyIndex - 1) } label: { Image(systemName: "arrow.left") }
+                Button { navigate(historyIndex - 1) } label: { Image(systemName: "arrow.left").zoomFrame(width: 28) }
                     .disabled(historyIndex <= 0).accessibilityLabel("Back").keyboardShortcut("[", modifiers: .command)
-                Button { navigate(historyIndex + 1) } label: { Image(systemName: "arrow.right") }
+                Button { navigate(historyIndex + 1) } label: { Image(systemName: "arrow.right").zoomFrame(width: 28) }
                     .disabled(historyIndex + 1 >= history.count).accessibilityLabel("Forward").keyboardShortcut("]", modifiers: .command)
                 Spacer(minLength: 0)
-                Button { model.showLocalSessions(); model.showsSessionSearch = true } label: { Image(systemName: "magnifyingglass") }
+                Button { model.showLocalSessions(); model.showsSessionSearch = true } label: { Image(systemName: "magnifyingglass").zoomFrame(width: 28) }
                     .accessibilityLabel("Search sessions").keyboardShortcut("k", modifiers: .command)
             }
-            .buttonStyle(CloudControlStyle(flat: true, height: 30, horizontalPadding: 4))
-            .zoomFrame(width: showsSidebar ? WorkspaceNavigation.width - 48 : 136)
+            .buttonStyle(CloudControlStyle(flat: true, height: 28, horizontalPadding: 0))
+            .zoomPadding(.leading, 58).zoomPadding(.trailing, 12)
+            .zoomFrame(width: showsSidebar ? WorkspaceNavigation.width - 18 : 230)
             if model.page == .home || model.page.isMachine {
-                Text(model.page.title).zoomFont(size: 15, weight: .semibold).lineLimit(1)
+                Text(model.page.title).zoomFont(size: 14, weight: .medium).lineLimit(1)
                 Spacer(minLength: 0)
             } else if model.page == .chat {
                 Button("Sessions") { model.showLocalSessions() }
                     .buttonStyle(CloudControlStyle(flat: true, height: 32))
                 Spacer(minLength: 0)
             } else if model.page == .sessions && model.selectedLocalSession == nil {
-                Text("Sessions").zoomFont(size: 15, weight: .medium)
+                Text("Sessions").zoomFont(size: 14, weight: .medium)
                 Spacer(minLength: 0)
             } else if !model.page.isSettings, let row = model.selectedLocalSession {
                 HStack(spacing: 12) {
@@ -175,8 +179,8 @@ struct WorkspaceShell<Content: View>: View {
                 if model.page.isSettings { HeaderAccountButton(relay: relay, updater: updater) }
             }
         }
-        .zoomPadding(.horizontal, 24)
-        .zoomFrame(height: 48)
+        .zoomPadding(.horizontal, 18)
+        .zoomFrame(height: 40)
         .background(CloudTheme.sidebar)
     }
 
@@ -346,19 +350,21 @@ struct HeaderAccountButton: View {
     var body: some View {
         let _ = BodyEvaluations.record("HeaderAccountButton")
         Button { isShowingMenu.toggle() } label: {
-            HStack(spacing: 10) {
-            PersonAvatar(name: name, url: model.accountAvatarURL.flatMap(URL.init(string:)), size: 30)
+            HStack(spacing: expanded ? 8 : 10) {
+            PersonAvatar(name: name, url: model.accountAvatarURL.flatMap(URL.init(string:)), size: expanded ? 20 : 30)
                 .overlay(alignment: .bottomTrailing) {
-                    Circle().fill(connection.color).zoomFrame(width: 7, height: 7)
-                        .background(Circle().fill(CloudTheme.sidebar).zoomPadding(-2))
+                    if !expanded {
+                        Circle().fill(connection.color).zoomFrame(width: 7, height: 7)
+                            .background(Circle().fill(CloudTheme.sidebar).zoomPadding(-2))
+                    }
                 }
-                .zoomFrame(width: 40, height: 40)
+                .zoomFrame(width: expanded ? 20 : 40, height: expanded ? 20 : 40)
             if expanded {
-                Text(name).zoomFont(size: 13).lineLimit(1)
+                Text(name).zoomFont(size: 13).foregroundStyle(CloudTheme.foreground).lineLimit(1)
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.down").zoomFont(size: 10).foregroundStyle(CloudTheme.secondary)
             }
-            }
+            }.zoomFrame(height: expanded ? 34 : 40)
         }
         .buttonStyle(NavButtonStyle(kind: .icon, isSelected: isShowingMenu))
         .help("Signed in as \(email)")

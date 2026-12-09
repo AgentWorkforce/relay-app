@@ -1,217 +1,430 @@
 //! Sessions table and Display, matching LocalSessionsView.swift.
+mod appearance;
+mod display;
+mod rows;
 use super::*;
-use crate::models::{SessionColumn, SessionColumnLayout, SessionActivityIndex, SessionUploadState, SESSION_COLUMNS_KEY};
-
-const GROUPS: [&str; 7] = ["No grouping", "Agent tool", "Project", "Status", "Week", "By thread", "Machine"];
-
-pub(super) fn connect(app: &App, panel: &AgentChatsPanel) {
-    let ask = gtk::Entry::new();
-    ask.set_hexpand(true);
-    ask.set_placeholder_text(Some("Ask the Orchestrator about these sessions…"));
-    let send = std::rc::Rc::new(app.on({
-        let ask = ask.clone();
-        move |app| {
-            if ask.text().trim().is_empty() { return; }
-            let filter = app.with_state(|state| state.session_search.clone());
-            let draft = format!("[Sessions filter: {}]\n{}", if filter.is_empty() { "All sessions" } else { &filter }, ask.text());
-            app.go(crate::ui::state::Page::Home);
-            app.compose_skip_message(&draft);
-            ask.set_text("");
-        }
-    }));
-    let action = send.clone();
-    ask.connect_activate(move |_| action());
-    panel.toolbar.append(&ask);
-    panel.toolbar.append(&widgets::button("Ask", &["flat"], move || send()));
-    let display = gtk::MenuButton::new();
-    display.set_label("Display");
-    display.add_css_class("flat");
-    let pop = gtk::Popover::new();
-    display.set_popover(Some(&pop));
-    let weak = app.downgrade();
-    pop.connect_show(move |pop| { if let Some(app) = weak.upgrade() { display_options(&app, pop); } });
-    panel.toolbar.append(&display);
-}
-
-fn display_options(app: &App, pop: &gtk::Popover) {
-    let root = vbox(12, &[]);
-    widgets::pad(&root, 16, None, None);
-    crate::ui::zoom::size(&root, 300, -1);
-    let row = hbox(12, &[]);
-    let title = text("Grouping", &[]); title.set_hexpand(true); row.append(&title);
-    let grouping = gtk::DropDown::from_strings(&GROUPS);
-    grouping.set_selected(app.shell().map(|s| s.pages.sessions.grouping.get()).unwrap_or(5));
-    let weak = app.downgrade();
-    grouping.connect_selected_notify(move |choice| {
-        if let Some(app) = weak.upgrade() {
-            if let Some(shell) = app.shell() { shell.pages.sessions.grouping.set(choice.selected()); }
-            app.refresh_topic_sources(); app.render_agent_chats(); app.refresh_saved_view_indicator();
-        }
-    });
-    row.append(&grouping); root.append(&row);
-    let hidden = gtk::CheckButton::with_label("Show hidden sessions"); hidden.set_active(app.show_hidden_sessions());
-    let weak = app.downgrade(); hidden.connect_toggled(move |choice| { if let Some(app) = weak.upgrade() { app.set_show_hidden_sessions(choice.is_active()); } });
-    root.append(&hidden); root.append(&gtk::Separator::new(gtk::Orientation::Horizontal)); root.append(&text("Columns", &["secondary"]));
-    let layout = app.session_columns();
-    for column in SessionColumn::ALL.into_iter().filter(|column| ![SessionColumn::Session, SessionColumn::Status, SessionColumn::Updated, SessionColumn::Relay, SessionColumn::Upload].contains(column)) {
-        let choice = gtk::CheckButton::with_label(column.title()); choice.set_active(layout.visible().contains(&column));
-        let weak = app.downgrade();
-        choice.connect_toggled(move |choice| {
-            if let Some(app) = weak.upgrade() {
-                let mut layout = app.session_columns(); layout.set_visible(column, choice.is_active());
-                let _ = app.inner.prefs.borrow_mut().set(SESSION_COLUMNS_KEY, layout.value());
-                app.render_agent_chats(); app.refresh_saved_view_indicator();
-            }
-        }); root.append(&choice);
-    }
-    root.append(&widgets::button("Reset display", &["flat"], {
-        let (app, pop) = (app.clone(), pop.clone());
-        move || {
-            let _ = app.inner.prefs.borrow_mut().set(SESSION_COLUMNS_KEY, SessionColumnLayout::default().value());
-            if let Some(shell) = app.shell() { shell.pages.sessions.grouping.set(5); }
-            app.render_agent_chats(); display_options(&app, &pop);
-        }
-    }));
-    pop.set_child(Some(&root));
-}
+use crate::models::{
+    SessionActivityIndex, SessionColumn, SessionColumnLayout, SessionUploadState,
+    SESSION_COLUMNS_KEY,
+};
+pub(super) use display::connect;
+use rows::{append_row, bulk};
 
 pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
-    let mut rows = app.session_rows();
-    panel.available.set(rows.len());
-    rows.truncate(panel.drawn_limit.get());
-    let grouping = app.shell().map(|s| s.pages.sessions.grouping.get()).unwrap_or(5);
+    panel.toolbar.set_visible(app.skip_enabled());
+    let all_rows = app.session_rows();
+    let range = panel.pager.range(app, all_rows.len());
+    panel.pager.render(app);
+    let rows: Vec<_> = all_rows[range].to_vec();
+    panel.available.set(all_rows.len());
+    let grouping = app
+        .shell()
+        .map(|s| s.pages.sessions.grouping.get())
+        .unwrap_or(5);
     let layout = app.session_columns();
     let selection = app.with_state(|state| state.session_selection.clone());
-    let groups = app.topics_source();
+    let groups = match app.topics_source() {
+        TopicsSource::WorkGroups(groups) => TopicsSource::WorkGroups(
+            groups
+                .iter()
+                .map(|group| group.refreshed(chrono::Utc::now()))
+                .collect(),
+        ),
+        source => source,
+    };
     let topics = app.with_state(|state| state.workspace.topics());
     let now = chrono::Utc::now();
     let statuses: Vec<_> = rows.iter().map(|row| activity(app, row)).collect();
-    let signature = format!("table|{:?}|{:?}|{}|{grouping}|{:?}|{selection:?}|{groups:?}|{topics:?}|{}", panel.collapsed.borrow(), statuses, now.timestamp() / 60, layout, serde_json::to_string(&rows).unwrap_or_default());
-    if *panel.drawn.borrow() == signature { return; }
+    let presence = match &groups {
+        TopicsSource::WorkGroups(groups) => groups
+            .iter()
+            .map(|group| {
+                (
+                    group.expires_at.is_some_and(|expiry| now >= expiry),
+                    group
+                        .outline()
+                        .iter()
+                        .map(|(_, node)| node.is_present(now))
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect::<Vec<_>>(),
+        _ => Vec::new(),
+    };
+    let signature = format!(
+        "table|{:?}|{:?}|{presence:?}|{:?}|{:?}|{}|{}|{:?}|{selection:?}|{groups:?}|{topics:?}|{}",
+        panel.collapsed.borrow(),
+        statuses,
+        app.session_view_configuration(),
+        app.hidden_sessions(),
+        all_rows.len(),
+        app.projects_identity(),
+        layout,
+        serde_json::to_string(&rows).unwrap_or_default()
+    );
+    if *panel.drawn.borrow() == signature {
+        return;
+    }
     *panel.drawn.borrow_mut() = signature;
-    clear(&panel.table_header); clear(&panel.list);
+    clear(&panel.table_header);
+    clear(&panel.list);
     let adjustment = panel.scroller.vadjustment();
-    if rows.len() > panel.keys.borrow().len() && adjustment.upper() > adjustment.page_size() { app.await_agent_chats_layout(panel); }
+    if rows.len() > panel.keys.borrow().len() && adjustment.upper() > adjustment.page_size() {
+        app.await_agent_chats_layout(panel);
+    }
     *panel.keys.borrow_mut() = rows.iter().map(LocalSessionRow::key).collect();
     header(app, panel, &layout, &rows);
-    if !selection.is_empty() { panel.list.append(&bulk(app, selection.iter().cloned().collect())); }
+    if !selection.is_empty() {
+        panel
+            .list
+            .append(&bulk(app, selection.iter().cloned().collect()));
+    }
+    let data = TableData {
+        rows: &rows,
+        layout: &layout,
+        selection: &selection,
+        panel,
+    };
+    let grouped = if grouping == 5 {
+        render_threads(app, &data, groups, &topics)
+    } else {
+        HashSet::new()
+    };
+    render_flat(app, &data, grouping, &grouped);
+    if rows.is_empty() {
+        panel
+            .list
+            .append(&text("No sessions match these filters.", &["secondary"]));
+    }
+}
+struct TableData<'a> {
+    rows: &'a [LocalSessionRow],
+    layout: &'a SessionColumnLayout,
+    selection: &'a std::collections::BTreeSet<String>,
+    panel: &'a AgentChatsPanel,
+}
+fn render_threads(
+    app: &App,
+    data: &TableData<'_>,
+    source: TopicsSource,
+    _projects: &[crate::models::WorkTopic],
+) -> HashSet<String> {
     let mut grouped = HashSet::new();
-    if grouping == 5 {
-        if let TopicsSource::WorkGroups(groups) = groups {
+    match source {
+        TopicsSource::WorkGroups(mut groups) => {
+            data.panel.list.append(&text(
+                crate::models::TOPICS_FROM_PIPELINE,
+                &["caption", "secondary"],
+            ));
+            let search = app.with_state(|state| state.session_search.clone());
+            groups.retain(|group| {
+                search.is_empty()
+                    || group.matches(&search)
+                    || data.rows.iter().any(|row| {
+                        group.outline().iter().any(|(_, node)| {
+                            node.session.source == row.source()
+                                && node.session.session_id == row.session_id()
+                        })
+                    })
+            });
+            if groups.is_empty() {
+                let words = if search.is_empty() {
+                    crate::models::TOPICS_FROM_PIPELINE_EMPTY
+                } else {
+                    crate::models::TOPICS_NO_MATCH
+                };
+                data.panel
+                    .list
+                    .append(&text(words, &["caption", "secondary"]));
+            }
             for group in groups {
-                let members: Vec<_> = rows.iter().filter(|row| group.outline().iter().any(|(_, node)| node.session.source == row.source() && node.session.session_id == row.session_id())).collect();
-                if members.is_empty() { continue; }
-                let present: Vec<_> = group.outline().iter().map(|(_, node)| node.is_present(now)).collect();
-                panel.list.append(&crate::ui::work_group_topics::work_group_header(&group, &present));
-                for row in members { grouped.insert(row.key()); panel.list.append(&table_row(app, row, &layout, &selection)); }
-            }
-        } else {
-            for topic in topics {
-                let members: Vec<_> = rows.iter().filter(|row| topic.sessions.iter().any(|session| session.source == row.source() && session.session_id == row.session_id())).collect();
-                if members.is_empty() { continue; }
-                panel.list.append(&group_header(&topic.name, &topic.summary, members.len()));
-                for row in members { grouped.insert(row.key()); panel.list.append(&table_row(app, row, &layout, &selection)); }
+                render_pipeline_group(app, data, &group, &mut grouped);
             }
         }
-        if grouped.is_empty() { panel.list.append(&text("Task grouping is not available yet. Your sessions are listed below.", &["caption", "secondary"])); }
-        else if grouped.len() < rows.len() { panel.list.append(&group_header("Other sessions", "", rows.len() - grouped.len())); }
+        _ => data.panel.list.append(&text(
+            "Task grouping is not available yet. Your sessions are listed below.",
+            &["caption", "secondary"],
+        )),
     }
-    let mut last = String::new();
-    for row in rows.iter().filter(|row| !grouped.contains(&row.key())).take(panel.drawn_limit.get()) {
-        if grouping != 0 && grouping != 5 {
-            let key = match grouping {
-                1 => row.source().to_string(), 2 => row.project(), 3 => activity(app, row),
-                4 => row.updated().and_then(chrono::DateTime::from_timestamp_millis).map(|date| date.format("Week of %G-W%V").to_string()).unwrap_or_else(|| "Unknown week".into()),
-                _ => "This computer".into(),
-            };
-            if key != last { panel.list.append(&group_header(&key, "", 0)); last = key; }
-        }
-        panel.list.append(&table_row(app, row, &layout, &selection));
+    if grouped.len() < data.rows.len() {
+        data.panel.list.append(&group_header(
+            "Other sessions",
+            "",
+            data.rows.len() - grouped.len(),
+        ));
     }
-    if rows.is_empty() { panel.list.append(&text("No sessions match these filters.", &["secondary"])); }
+    grouped
 }
 
-fn header(app: &App, panel: &AgentChatsPanel, layout: &SessionColumnLayout, rows: &[LocalSessionRow]) {
-    let select = gtk::CheckButton::new(); widgets::name(&select, "Select all");
+fn render_pipeline_group(
+    app: &App,
+    data: &TableData<'_>,
+    group: &crate::models::WorkGroupTopic,
+    grouped: &mut HashSet<String>,
+) {
+    let TableData {
+        rows,
+        layout,
+        selection,
+        panel,
+    } = *data;
+    if group
+        .expires_at
+        .is_some_and(|expires| chrono::Utc::now() >= expires)
+    {
+        return;
+    }
+    let members: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            group.outline().iter().any(|(_, node)| {
+                node.session.source == row.source() && node.session.session_id == row.session_id()
+            })
+        })
+        .collect();
+    if members.is_empty()
+        && !app.with_state(|state| {
+            state.session_search.is_empty() || group.matches(&state.session_search)
+        })
+    {
+        return;
+    }
+    let now = chrono::Utc::now();
+    let present: Vec<_> = group
+        .outline()
+        .iter()
+        .map(|(_, node)| node.is_present(now))
+        .collect();
+    let header = collapsible(
+        app,
+        &group.id,
+        &crate::ui::work_group_topics::work_group_header(&group, &present),
+    );
+    header.set_widget_name(&format!("work-group {}", group.id));
+    panel.list.append(&header);
+    if !group.generated_summary.is_empty() {
+        let summary = text(&group.generated_summary, &["caption", "secondary"]).wrapped();
+        crate::ui::zoom::margins(&summary, 0, 48, 12, 18);
+        panel.list.append(&summary);
+    }
+    let open = !panel.collapsed.borrow().contains(&group.id);
+    for row in &members {
+        grouped.insert(row.key());
+    }
+    if !open {
+        return;
+    }
+    for row in &members {
+        append_row(app, data, row);
+    }
+    render_remote(app, data, group, &members);
+}
+fn render_remote(
+    app: &App,
+    data: &TableData<'_>,
+    group: &crate::models::WorkGroupTopic,
+    members: &[&LocalSessionRow],
+) {
+    let now = chrono::Utc::now();
+    for (depth, node) in group.outline() {
+        let key = format!("{}:{}", node.session.source, node.session.session_id);
+        if app.session_hidden(&key) {
+            continue;
+        }
+        if app.local_session_rows().iter().any(|row| {
+            row.source() == node.session.source && row.session_id() == node.session.session_id
+        }) {
+            continue;
+        }
+        data.panel
+            .list
+            .append(&crate::ui::work_group_topics::work_group_session(
+                app,
+                &group.id,
+                node,
+                depth,
+                node.is_present(now),
+                true,
+            ));
+    }
+}
+fn render_flat(app: &App, data: &TableData<'_>, grouping: u32, grouped: &HashSet<String>) {
+    let shown: Vec<_> = data
+        .rows
+        .iter()
+        .filter(|row| !grouped.contains(&row.key()))
+        .collect();
+    if grouping == 0 || grouping == 5 {
+        for row in shown {
+            append_row(app, data, row);
+        }
+        return;
+    }
+    let mut groups: Vec<(String, Vec<&LocalSessionRow>)> = Vec::new();
+    for row in shown {
+        let key = group_key(app, grouping, row);
+        if let Some((_, members)) = groups.iter_mut().find(|(title, _)| title == &key) {
+            members.push(row);
+        } else {
+            groups.push((key, vec![row]));
+        }
+    }
+    for (key, members) in groups {
+        let id = format!("{grouping}:{key}");
+        data.panel.list.append(&collapsible(
+            app,
+            &id,
+            &group_header(&key, "", members.len()),
+        ));
+        if data.panel.collapsed.borrow().contains(&id) {
+            continue;
+        }
+        for row in members {
+            append_row(app, data, row);
+        }
+    }
+}
+fn group_key(app: &App, grouping: u32, row: &LocalSessionRow) -> String {
+    match grouping {
+        1 => row.source().to_string(),
+        2 => {
+            let project = row.project();
+            if project.is_empty() {
+                "No project".into()
+            } else {
+                project
+            }
+        }
+        3 => activity(app, row),
+        4 => crate::models::local_session_week(row.updated()),
+        _ => "This computer".into(),
+    }
+}
+
+fn header(
+    app: &App,
+    panel: &AgentChatsPanel,
+    layout: &SessionColumnLayout,
+    rows: &[LocalSessionRow],
+) {
+    let select = gtk::CheckButton::new();
+    widgets::name(&select, "Select all");
     let keys: Vec<_> = rows.iter().map(LocalSessionRow::key).collect();
-    select.set_active(!keys.is_empty() && app.with_state(|state| keys.iter().all(|key| state.session_selection.contains(key))));
-    let weak = app.downgrade(); select.connect_toggled(move |check| {
+    select.set_active(
+        !keys.is_empty()
+            && app.with_state(|state| keys.iter().all(|key| state.session_selection.contains(key))),
+    );
+    let weak = app.downgrade();
+    select.connect_toggled(move |check| {
         if let Some(app) = weak.upgrade() {
-            app.update_state(|state| { state.session_selection = if check.is_active() { keys.iter().cloned().collect() } else { Default::default() }; }); app.render_agent_chats();
+            app.update_state(|state| {
+                state.session_selection = if check.is_active() {
+                    keys.iter().cloned().collect()
+                } else {
+                    Default::default()
+                };
+            });
+            app.render_agent_chats();
         }
     });
     panel.table_header.append(&select);
     for column in layout.visible() {
-        let button = gtk::Button::with_label(column.title()); button.add_css_class("flat");
-        crate::ui::zoom::size(&button, layout.width(column), 36);
-        let weak = app.downgrade(); button.connect_clicked(move |_| {
-            if let Some(app) = weak.upgrade() { if let (Some(shell), Some(sort)) = (app.shell(), column.sort_column()) {
-                let mut order = shell.pages.sessions.sort.get(); order.select(sort); shell.pages.sessions.sort.set(order);
-                app.session_query_changed(); app.refresh_uploader(true); app.render_agent_chats();
-            } }
-        }); panel.table_header.append(&button);
+        panel
+            .table_header
+            .append(&column_header(app, panel, layout, column));
     }
 }
 
+fn column_header(
+    app: &App,
+    panel: &AgentChatsPanel,
+    layout: &SessionColumnLayout,
+    column: SessionColumn,
+) -> gtk::Button {
+    let sort = app
+        .shell()
+        .map(|s| s.pages.sessions.sort.get())
+        .unwrap_or_default();
+    let active = column.sort_column() == Some(sort.column);
+    let label = if column == SessionColumn::Session {
+        format!("Session  {}", panel.pager.total())
+    } else if active {
+        format!(
+            "{} {}",
+            column.title(),
+            if sort.ascending { "↑" } else { "↓" }
+        )
+    } else {
+        column.title().into()
+    };
+    let button = gtk::Button::with_label(&label);
+    button.add_css_class("flat");
+    if active {
+        button.add_css_class("sort-active");
+    }
+    button.set_hexpand(Some(column) == layout.expanding_column());
+    if let Some(label) = button.child().and_downcast::<gtk::Label>() {
+        label.set_xalign(0.0);
+    }
+    crate::ui::zoom::size(&button, layout.width(column), 32);
+    button.set_sensitive(column.sort_column().is_some());
+    if column.sort_column().is_none() {
+        button.set_tooltip_text(Some("Machine sorting is not available for local sessions."));
+    }
+    let weak = app.downgrade();
+    button.connect_clicked(move |_| {
+        if let Some(app) = weak.upgrade() {
+            if let (Some(shell), Some(sort)) = (app.shell(), column.sort_column()) {
+                let mut order = shell.pages.sessions.sort.get();
+                order.select(sort);
+                shell.pages.sessions.sort.set(order);
+                app.session_query_changed();
+                app.refresh_uploader(true);
+                app.render_agent_chats();
+            }
+        }
+    });
+    button
+}
+
+fn collapsible(app: &App, id: &str, content: &impl IsA<gtk::Widget>) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.add_css_class("flat");
+    button.set_child(Some(content));
+    let (app, id) = (app.clone(), id.to_string());
+    button.connect_clicked(move |_| {
+        if let Some(shell) = app.shell() {
+            let mut collapsed = shell.agent_chats.collapsed.borrow_mut();
+            if !collapsed.remove(&id) {
+                collapsed.insert(id.clone());
+            }
+            drop(collapsed);
+            app.render_agent_chats();
+        }
+    });
+    button
+}
+
 fn group_header(title: &str, summary: &str, count: usize) -> gtk::Box {
-    let root = vbox(5, &["topic-row"]); widgets::pad(&root, 14, Some(24), None);
-    root.append(&text(&format!("{title}{}", if count > 0 { format!("  {count}") } else { String::new() }), &["row-title"]));
-    if !summary.is_empty() { root.append(&text(summary, &["caption", "secondary"]).wrapped()); }
+    let root = vbox(5, &["topic-row"]);
+    widgets::pad(&root, 14, Some(24), None);
+    let heading = hbox(8, &[]);
+    heading.append(&text(title, &["row-title"]));
+    if count > 0 {
+        heading.append(&text(&count.to_string(), &["caption", "secondary"]));
+    }
+    root.append(&heading);
+    if !summary.is_empty() {
+        root.append(&text(summary, &["caption", "secondary"]).wrapped());
+    }
     root
 }
 
 fn activity(app: &App, row: &LocalSessionRow) -> String {
-    app.with_state(|state| SessionActivityIndex::new(&state.archived_agents, &state.roster).with_archive_snapshot(state.session_query.archived_keys.as_ref()).activity(row).to_string())
-}
-
-fn table_row(app: &App, row: &LocalSessionRow, layout: &SessionColumnLayout, selection: &std::collections::BTreeSet<String>) -> gtk::Box {
-    let root = hbox(16, &["session-table-row"]); widgets::pad(&root, 8, Some(24), None);
-    let select = gtk::CheckButton::new(); select.set_active(selection.contains(&row.key())); widgets::name(&select, &format!("Select {}", row.title()));
-    let (weak, key) = (app.downgrade(), row.key()); select.connect_toggled(move |choice| {
-        if let Some(app) = weak.upgrade() { app.update_state(|state| { if choice.is_active() { state.session_selection.insert(key.clone()); } else { state.session_selection.remove(&key); } }); app.render_agent_chats(); }
-    }); root.append(&select);
-    for column in layout.visible() {
-        let holder = hbox(4, &[]); crate::ui::zoom::size(&holder, layout.width(column), 44);
-        match column {
-            SessionColumn::Session => {
-                let open = gtk::Button::new(); open.add_css_class("flat");
-                let line = hbox(10, &[]); line.append(&widgets::agent_badge(&row.icon_source(), 22));
-                let words = vbox(3, &[]); words.append(&text(&row.title(), &["row-title"]).ellipsized()); words.append(&text(&row.project(), &["caption", "secondary"]).ellipsized()); line.append(&words); open.set_child(Some(&line));
-                let (app, row) = (app.clone(), row.clone()); open.connect_clicked(move |_| app.open_session_conversation(&row)); holder.append(&open);
-            }
-            SessionColumn::Relay => {
-                if let Some(session) = &row.relay {
-                    let (on, enabled, help) = app.with_state(|state| { let presence = state.presence_of(session); (presence.is_on(), state.can_toggle(session, presence), state.switch_help(session, presence)) });
-                    let switch = gtk::Switch::new(); switch.set_active(on); switch.set_sensitive(enabled && !app.session_hidden(&row.key())); switch.set_tooltip_text(Some(help)); widgets::name(&switch, &format!("Messages for {}", row.title()));
-                    let (app, session) = (app.clone(), session.clone()); switch.connect_state_set(move |_, on| { app.toggle_relay(&session, on); gtk::glib::Propagation::Stop }); holder.append(&switch);
-                } else { holder.append(&text("Unavailable", &["secondary"])); }
-            }
-            _ => {
-                let value = match column {
-                    SessionColumn::Machine => gtk::glib::host_name().to_string(), SessionColumn::Status => activity(app, row), SessionColumn::Project => row.project(),
-                    SessionColumn::Updated => topic_age(row.updated().and_then(chrono::DateTime::from_timestamp_millis), chrono::Utc::now()),
-                    SessionColumn::Created => row.created(), SessionColumn::Harness => row.source().to_string(), SessionColumn::Model => row.model_name(),
-                    SessionColumn::Reasoning => row.reasoning().to_string(), SessionColumn::Directory => row.directory(), SessionColumn::SessionID => row.session_id(),
-                    SessionColumn::Upload => app.with_state(|state| row.upload.as_ref().map(|upload| SessionUploadState::of(upload, state.status.as_ref()).title().to_string()).unwrap_or_else(|| "Indexing".into())),
-                    _ => String::new(),
-                }; holder.append(&text(&value, &[]).ellipsized());
-            }
-        }
-        root.append(&holder);
-    }
-    root
-}
-
-fn bulk(app: &App, keys: Vec<String>) -> gtk::Box {
-    let bar = hbox(12, &[]); bar.append(&text(&format!("{} selected", keys.len()), &[]));
-    for (label, action) in [("Upload", 0), ("Hide", 1), ("Delete cloud copies", 2), ("Clear", 3)] {
-        let (app, keys) = (app.clone(), keys.clone());
-        bar.append(&widgets::button(label, &["flat"], move || {
-            match action {
-                0 => app.request_upload_change(keys.clone(), true), 1 => app.set_sessions_hidden(keys.clone(), true),
-                2 => app.request_upload_change(keys.clone(), false), _ => { app.update_state(|state| state.session_selection.clear()); app.render_agent_chats(); }
-            }
-        }));
-    }
-    bar
+    app.with_state(|state| {
+        SessionActivityIndex::new(&state.archived_agents, &state.roster)
+            .with_archive_snapshot(state.session_query.archived_keys.as_ref())
+            .activity(row)
+            .to_string()
+    })
 }
