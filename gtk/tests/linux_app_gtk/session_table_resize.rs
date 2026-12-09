@@ -2,6 +2,12 @@
 use super::*;
 use agent_relay_app::models::{SessionColumn, SessionColumnLayout, SESSION_COLUMNS_KEY};
 
+// Leave room for the native frame within Windows CI's monitor work area.
+// Other backends keep the exact 1008-pixel table regression: a 1280-pixel
+// client window minus its 272-pixel sidebar.
+pub(super) const WIDE_WINDOW_WIDTH: i32 = if cfg!(windows) { 1200 } else { 1280 };
+
+#[track_caller]
 pub(super) fn set_window_size(case: &Case, width: i32, height: i32) {
     let window = case.app.window();
     window.unmaximize();
@@ -13,8 +19,26 @@ pub(super) fn set_window_size(case: &Case, width: i32, height: i32) {
         window.set_visible(false);
         window.present();
     }
-    case.pump(|_| (window.width() - width).abs() <= 8);
-    case.settle();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while Instant::now() < deadline {
+        dispatch_one();
+        if (window.width() - width).abs() <= 8 {
+            case.settle();
+            return;
+        }
+    }
+    let table = case.app.shell().map(|shell| {
+        let root = &shell.agent_chats.root;
+        let horizontal = root
+            .first_child()
+            .and_downcast::<gtk::ScrolledWindow>()
+            .map(|outer| (outer.hadjustment().upper(), outer.hadjustment().page_size()));
+        (root.width(), root.height(), horizontal)
+    });
+    panic!(
+        "resize timeout at {}: requested={width}x{height}, allocated={}x{}, mapped={}, active={}, table(width,height,scroll)={table:?}",
+        std::panic::Location::caller(), window.width(), window.height(), window.is_mapped(), window.is_active()
+    );
 }
 
 fn table_fits_live_resize_without_changing_display(runtime: &tokio::runtime::Runtime) {
@@ -48,7 +72,12 @@ fn table_fits_live_resize_without_changing_display(runtime: &tokio::runtime::Run
         .expect("The actual outer table scroller");
     let window = case.app.window();
     let mut retained_row = None;
-    for (width, machine_visible) in [(980, false), (1280, true), (1100, true), (980, false)] {
+    for (width, machine_visible) in [
+        (980, false),
+        (WIDE_WINDOW_WIDTH, true),
+        (1100, true),
+        (980, false),
+    ] {
         // Keep the same window and table controls: recreating either would miss
         // the resize callback and compact-to-wide restoration regression.
         set_window_size(&case, width, 800);
@@ -95,7 +124,7 @@ fn table_fits_live_resize_without_changing_display(runtime: &tokio::runtime::Run
             super::pages::named::<gtk::Button>(&shell.agent_chats.root, "agent-chat codex:one")
                 .pop()
                 .unwrap();
-        if width == 1280 {
+        if width == WIDE_WINDOW_WIDTH {
             retained_row = Some(session_button.clone());
         }
         if width == 1100 {
@@ -177,11 +206,13 @@ fn optional_columns_fit_1008_and_keep_saved_display(runtime: &tokio::runtime::Ru
     let saved = Preferences::load(case.prefs_path.clone())
         .get(SESSION_COLUMNS_KEY)
         .cloned();
-    set_window_size(&case, 1280, 800);
-    case.pump(|case| case.app.window().width() == 1280 && !case.chats().is_empty());
+    set_window_size(&case, WIDE_WINDOW_WIDTH, 800);
+    case.pump(|case| case.app.window().width() == WIDE_WINDOW_WIDTH && !case.chats().is_empty());
     case.settle();
     let shell = case.app.shell().unwrap();
-    assert_eq!(shell.agent_chats.root.width(), 1008);
+    // This is an exact real allocation assertion on EVERY platform. The
+    // shared layout model keeps exact 1008-pixel coverage on Windows.
+    assert_eq!(shell.agent_chats.root.width(), WIDE_WINDOW_WIDTH - 272);
     let outer = shell
         .agent_chats
         .root
@@ -209,9 +240,8 @@ fn optional_columns_fit_1008_and_keep_saved_display(runtime: &tokio::runtime::Ru
             header = Some(widget.clone());
         }
     });
-    assert!(!labels(&header.unwrap())
-        .iter()
-        .any(|label| label == "Model"));
+    let header_labels = labels(&header.unwrap());
+    assert!(!header_labels.iter().any(|label| label == "Model"));
     let mut display = None;
     walk(
         shell.agent_chats.search_controls.upcast_ref(),
@@ -227,7 +257,7 @@ fn optional_columns_fit_1008_and_keep_saved_display(runtime: &tokio::runtime::Ru
     display.popup();
     let popover = display.popover().unwrap();
     let mut hidden_note = None;
-    let mut hidden_choice = None;
+    let mut hidden_choices = Vec::new();
     walk(popover.upcast_ref(), &mut |widget| {
         if let Some(label) = widget.downcast_ref::<gtk::Label>() {
             if label.text() == "Some columns are hidden until the window is wider." {
@@ -235,24 +265,36 @@ fn optional_columns_fit_1008_and_keep_saved_display(runtime: &tokio::runtime::Ru
             }
         }
         if let Some(choice) = widget.downcast_ref::<gtk::ToggleButton>() {
-            if choice.label().as_deref() == Some("Model") {
-                hidden_choice = Some(choice.clone());
+            if choice.is_active()
+                && choice.label().is_some_and(|title| {
+                    !header_labels.iter().any(|header| header == title.as_str())
+                })
+            {
+                hidden_choices.push(choice.clone());
             }
         }
     });
     let hidden_note = hidden_note.unwrap();
     assert!(hidden_note.is_visible());
-    let hidden_choice = hidden_choice.unwrap();
     assert!(
-        hidden_choice.is_active(),
-        "Display retains the selected-but-temporarily-hidden column"
+        hidden_choices
+            .iter()
+            .any(|choice| choice.label().as_deref() == Some("Model")),
+        "Display retains the selected-but-temporarily-hidden Model column"
     );
-    hidden_choice.set_active(false);
+    // At a 928-pixel Windows table more than one selected optional column can
+    // be hidden. Clear ALL hidden selections, then restore EACH of them;
+    // the note describes any hidden selection, not specifically Model.
+    for choice in &hidden_choices {
+        choice.set_active(false);
+    }
     assert!(
         !hidden_note.is_visible(),
         "No hidden selected columns means no misleading note"
     );
-    hidden_choice.set_active(true);
+    for choice in &hidden_choices {
+        choice.set_active(true);
+    }
     assert!(
         hidden_note.is_visible(),
         "Explain why a selected column remains hidden at this width"

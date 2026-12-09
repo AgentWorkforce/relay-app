@@ -179,6 +179,16 @@ fn page_button(case: &Case, tooltip: &str) -> gtk::Button {
         .unwrap_or_else(|| panic!("No {tooltip} pager control"))
 }
 
+/// Match a person's click: a programmatic signal otherwise also fires on a
+/// disabled button while a background refresh temporarily forbids older reads.
+fn next_page_when_ready(case: &Case) {
+    case.pump(|case| {
+        page_button(case, "Next page").is_sensitive()
+            && case.app.with_state(|state| !state.refreshing_sessions)
+    });
+    page_button(case, "Next page").emit_clicked();
+}
+
 fn rows_per_page(case: &Case, rows: usize) {
     let mut choices = Vec::new();
     walk(
@@ -245,7 +255,9 @@ fn paged_case(runtime: &tokio::runtime::Runtime) -> Case {
     case.app.go(Page::Sessions);
     case.app.show_window();
     case.pump(|case| {
-        case.app.shell().is_some_and(|shell| shell.agent_chats.row_keys().len() == 10)
+        case.app
+            .shell()
+            .is_some_and(|shell| shell.agent_chats.row_keys().len() == 10)
             && case.app.with_state(|state| {
                 state.sessions.len() == 200 && !state.refreshing_sessions && !state.stale_sessions
             })
@@ -312,7 +324,9 @@ fn replacing_the_sessions_surface_resets_the_pager_without_fetching_history(
     case.app.update_state(|state| state.signing_out = false);
     case.app.render();
     case.pump(|case| {
-        case.app.shell().is_some_and(|shell| shell.agent_chats.row_keys().len() == 100)
+        case.app
+            .shell()
+            .is_some_and(|shell| shell.agent_chats.row_keys().len() == 100)
             && case.app.with_state(|state| !state.refreshing_sessions)
     });
     assert_eq!(
@@ -350,26 +364,28 @@ fn next_fetches_bounded_core_pages_and_unhide_preserves_cached_history(
     case.app.go(Page::Sessions);
     case.app.show_window();
     case.pump(|case| {
-        case.app.shell().is_some_and(|shell| shell.agent_chats.row_keys().len() == 10)
+        case.app
+            .shell()
+            .is_some_and(|shell| shell.agent_chats.row_keys().len() == 10)
             && case.app.with_state(|state| {
                 state.sessions.len() == 200 && !state.refreshing_sessions && !state.stale_sessions
             })
     });
     rows_per_page(&case, 100);
-    page_button(&case, "Next page").emit_clicked();
+    next_page_when_ready(&case);
     assert_eq!(
         case.app.with_state(|state| state.session_query.older_pages),
         0
     );
-    page_button(&case, "Next page").emit_clicked();
+    next_page_when_ready(&case);
     case.pump(|case| {
         case.app
             .with_state(|state| state.session_query.older_pages == 1 && !state.refreshing_sessions)
     });
     assert_eq!(case.chats().len(), 100);
-    page_button(&case, "Next page").emit_clicked();
+    next_page_when_ready(&case);
     assert_eq!(case.chats().len(), 99);
-    page_button(&case, "Next page").emit_clicked();
+    next_page_when_ready(&case);
     case.pump(|case| {
         case.app
             .with_state(|state| state.session_query.older_pages == 2 && !state.refreshing_sessions)
@@ -412,15 +428,15 @@ fn next_fetches_bounded_core_pages_and_unhide_preserves_cached_history(
     });
     assert!(case.app.show_hidden_sessions());
     assert!(!page_button(&case, "Previous page").is_sensitive());
-    page_button(&case, "Next page").emit_clicked();
-    page_button(&case, "Next page").emit_clicked();
+    next_page_when_ready(&case);
+    next_page_when_ready(&case);
     case.pump(|case| {
         case.app
             .with_state(|state| state.session_query.older_pages == 1 && !state.refreshing_sessions)
     });
     let root = case.app.shell().unwrap().agent_chats.root.clone();
     if !case.chats().contains(&hidden.into()) {
-        page_button(&case, "Next page").emit_clicked();
+        next_page_when_ready(&case);
     }
     assert!(case.chats().contains(&hidden.into()));
     assert!(labels(&root).contains(&"Hidden".into()));
