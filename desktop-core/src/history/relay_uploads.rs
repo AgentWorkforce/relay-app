@@ -125,18 +125,20 @@ async fn admitted_by(
         .map(|target| (target.upload_key(), target))
         .partition(|(key, _)| key.is_none());
     let Some(install) = uploader.install() else {
-        // No install here: nothing uploads and no choice was saved here,
-        // so joining is the setting's alone.
-        if !follows {
-            return Admission::All;
+        // Before the account first looks, wait for it: at start no install
+        // is attached yet, though its saved exclusions may already keep
+        // sessions off.
+        if !looked {
+            return Admission::Unknown(None);
         }
-        // Following uploads: before the account first looks, wait for it.
-        // After, nothing uploads here (never connected, disconnected or
-        // signed out), so no session that could upload joins by itself.
-        return if looked {
+        // It looked and found none: nothing uploads and no choice was saved
+        // here. Independent, joining is the setting's alone; following
+        // uploads (never connected, disconnected or signed out), no session
+        // that could upload joins by itself.
+        return if follows {
             Admission::Only(uncollected.into_iter().map(|(_, target)| target).collect())
         } else {
-            Admission::Unknown(None)
+            Admission::All
         };
     };
     // Another workspace's install does not decide this relay, nor hold its

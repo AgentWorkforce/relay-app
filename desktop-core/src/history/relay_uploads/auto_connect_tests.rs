@@ -120,11 +120,19 @@ fn targets() -> Vec<SessionTarget> {
 }
 
 async fn admission(f: &Fixture, auto_connect: AutoConnect) -> Admission {
+    admission_after(f, auto_connect, true).await
+}
+
+/// What the policy admits, once the account `looked` for an install or
+/// while it has not yet.
+async fn admission_after(f: &Fixture, auto_connect: AutoConnect, looked: bool) -> Admission {
     let uploads = Arc::new(RelayUploads {
         auto_connect,
         ..Default::default()
     });
-    uploads.looked_for_install();
+    if looked {
+        uploads.looked_for_install();
+    }
     let policy = UploaderPolicy {
         uploader: f.uploader.clone(),
         uploads,
@@ -213,4 +221,24 @@ async fn nothing_uploading_does_not_keep_sessions_off_the_relay() {
         admission(&f, AutoConnect::default()).await,
         Admission::Unknown(Some(why)) if why.starts_with("Could not read which sessions you kept off the relay")
     ));
+}
+
+/// At start no install is attached until the account looks for one, though
+/// its saved exclusions are already on disk: until then no session joins by
+/// itself, so a hidden one never joins while it is found. Once it looked and
+/// found none, every session may.
+#[tokio::test]
+async fn nothing_joins_by_itself_before_the_account_looks_for_an_install() {
+    let f = fixture("selected");
+    f.uploader.attach(None);
+    for auto_connect in [AutoConnect::default(), AutoConnect::upgraded("2026-11-01T00:00:00Z")] {
+        assert_eq!(
+            admission_after(&f, auto_connect, false).await,
+            Admission::Unknown(None)
+        );
+    }
+    assert_eq!(
+        admission_after(&f, AutoConnect::default(), true).await,
+        Admission::All
+    );
 }
