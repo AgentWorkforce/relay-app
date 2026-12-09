@@ -2,14 +2,17 @@
 //! computer (`relay::spawn`).
 
 use super::app::App;
-use super::settings_organization::{organization_note_widget, organization_toggle_row};
+use super::settings_organization::{
+    organization_note_widget, organization_toggle_row, organization_toggle_row_with,
+};
 use super::settings_page::{switch_accessory, SettingRow};
 use super::state::{Page, Pane};
 use super::widgets::{self, notice, settings_divider, settings_row, settings_section, Tone};
 use crate::models::{
     spawn_claim_can_retry, spawn_claim_line, spawn_full_access, spawn_full_access_change,
     spawn_full_access_detail, spawn_full_access_harness, spawn_full_access_harnesses,
-    spawn_full_access_policy_key, spawn_full_access_title, spawn_max_agents_input,
+    spawn_full_access_off_note, spawn_full_access_policy_key, spawn_full_access_title,
+    spawn_max_agents_input,
     spawn_node_name_input, spawn_node_name_note, spawn_node_name_placeholder,
     spawn_node_name_unavailable, spawn_status_is_healthy, spawn_status_line, SPAWN_ACCEPT_DETAIL,
     SPAWN_ACCEPT_TITLE, SPAWN_CLAIM_RETRY, SPAWN_DESCRIPTION, SPAWN_MAX_AGENTS_DEFAULT,
@@ -222,13 +225,19 @@ impl App {
     ) -> gtk::Box {
         let weak = self.downgrade();
         let id = harness.id.clone();
-        organization_toggle_row(
+        // While it is off, say where its spawned agents' prompts go.
+        let off_note: Vec<gtk::Widget> = spawn_full_access_off_note(settings, &harness)
+            .map(|note| notice(&note, Tone::Warn))
+            .into_iter()
+            .collect();
+        organization_toggle_row_with(
             &spawn_full_access_title(&harness),
             &spawn_full_access_detail(&harness),
             "changes-allow-symbolic",
             spawn_full_access(settings, &harness),
             self.with_state(|state| state.setting_pending("spawn_harnesses")),
             self.organization(&spawn_full_access_policy_key(&harness)),
+            off_note,
             move |enabled| {
                 if let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) {
                     app.set_setting(spawn_full_access_change(&id, enabled), SettingRow::Pane);

@@ -35,6 +35,30 @@ pub(in crate::ui) fn organization_toggle_row(
     organization: (Option<&str>, bool),
     on: impl Fn(bool) + 'static,
 ) -> gtk::Box {
+    organization_toggle_row_with(
+        title,
+        detail,
+        icon_name,
+        active,
+        pending,
+        organization,
+        Vec::new(),
+        on,
+    )
+}
+
+/// [`organization_toggle_row`], with `extra` widgets under its detail.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::ui) fn organization_toggle_row_with(
+    title: &str,
+    detail: &str,
+    icon_name: &str,
+    active: bool,
+    pending: bool,
+    organization: (Option<&str>, bool),
+    mut extra: Vec<gtk::Widget>,
+    on: impl Fn(bool) + 'static,
+) -> gtk::Box {
     let (note, locked) = organization;
     let switch = gtk::Switch::new();
     widgets::action_cursor(&switch);
@@ -42,7 +66,7 @@ pub(in crate::ui) fn organization_toggle_row(
     switch.set_sensitive(!locked);
     widgets::name(&switch, title);
     switch.connect_active_notify(move |switch| on(switch.is_active()));
-    let extra: Vec<gtk::Widget> = note.map(organization_note_widget).into_iter().collect();
+    extra.extend(note.map(organization_note_widget));
     settings_row(
         title,
         detail,

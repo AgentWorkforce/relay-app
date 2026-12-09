@@ -291,7 +291,8 @@ private struct SpawnFullAccessRow: View {
             title: SpawnCopy.fullAccessTitle(harness),
             detail: SpawnCopy.fullAccessDetail(harness),
             systemImage: "lock.open",
-            notice: change.fields.compactMap { model.settingErrors[$0] }.first,
+            notice: change.fields.compactMap { model.settingErrors[$0] }.first
+                ?? SpawnCopy.fullAccessOffNote(model.settings, harness),
             isPending: change.fields.contains(where: model.isSettingPending),
             organization: OrganizationPolicyCopy.note(policy, SpawnCopy.fullAccessPolicyKey(harness)),
             locked: OrganizationPolicyCopy.isLocked(policy, SpawnCopy.fullAccessPolicyKey(harness)),

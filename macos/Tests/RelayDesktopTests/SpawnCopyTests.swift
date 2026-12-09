@@ -203,6 +203,28 @@ final class SpawnCopyTests: XCTestCase {
         XCTAssertEqual(change, ["spawn_harnesses": ["claude": ["full_access": false]]] as NSDictionary)
     }
 
+    func testAFullAccessRowSaysWherePromptsGoWhileItIsOff() throws {
+        let codex = try descriptor("codex")
+        XCTAssertNil(SpawnCopy.fullAccessOffNote(nil, codex))
+        let off = try JSONDecoder().decode(SettingsValues.self, from: Data("""
+        {"allow_self_registration": true, "auto_activate": true,
+         "spawn_harnesses": {"codex": {"full_access": false}}}
+        """.utf8))
+        XCTAssertEqual(
+            SpawnCopy.fullAccessOffNote(off, codex),
+            "Off: Codex agents spawned here ask the agent that spawned them before commands and tool calls. You are asked only if that agent is gone. Turn this on to run them without prompts."
+        )
+        let toOwner = try JSONDecoder().decode(SettingsValues.self, from: Data("""
+        {"allow_self_registration": true, "auto_activate": true,
+         "spawn_harnesses": {"codex": {"full_access": false}}, "spawn_requester_approvals": false}
+        """.utf8))
+        XCTAssertEqual(
+            SpawnCopy.fullAccessOffNote(toOwner, codex),
+            "Off: with approvals from the spawning agent off, Codex agents spawned here ask you before commands and tool calls. Turn this on to run them without prompts."
+        )
+        XCTAssertNotNil(SpawnCopy.fullAccessOffNote(nil, try descriptor("devin")))
+    }
+
     func testStatusLineFollowsTheNode() throws {
         let descriptors = try descriptors()
         XCTAssertNil(SpawnCopy.statusLine(nil))

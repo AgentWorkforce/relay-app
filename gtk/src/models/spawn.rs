@@ -206,6 +206,34 @@ pub fn spawn_full_access(settings: Option<&SettingsValues>, harness: &HarnessDes
         .unwrap_or(false)
 }
 
+/// The warning under `harness`'s full-access row while it is off: who its
+/// spawned agents' permission prompts go to, and that turning it on once
+/// runs them without prompts. `None` while full access is on.
+pub fn spawn_full_access_off_note(
+    settings: Option<&SettingsValues>,
+    harness: &HarnessDescriptor,
+) -> Option<String> {
+    if spawn_full_access(settings, harness) {
+        return None;
+    }
+    let label = &harness.label;
+    let to_spawner = settings
+        .map(|settings| {
+            settings.spawn_requester_approvals.unwrap_or(true)
+                && settings.spawn_native_input.unwrap_or(true)
+        })
+        .unwrap_or(true);
+    Some(if to_spawner {
+        format!(
+            "Off: {label} agents spawned here ask the agent that spawned them before commands and tool calls. You are asked only if that agent is gone. Turn this on to run them without prompts."
+        )
+    } else {
+        format!(
+            "Off: with approvals from the spawning agent off, {label} agents spawned here ask you before commands and tool calls. Turn this on to run them without prompts."
+        )
+    })
+}
+
 /// Turns full access for `harness` on or off.
 pub fn spawn_full_access_change(harness: &str, enabled: bool) -> SettingsChange {
     let settings = SpawnHarnessSettings {

@@ -262,6 +262,36 @@ fn full_access_is_the_choice_made_else_the_harness_default() {
     );
 }
 
+// While a harness's full access is off, its row says where its spawned
+// agents' prompts go, matching the Mac (`SpawnCopy.fullAccessOffNote`).
+#[test]
+fn a_full_access_row_says_where_prompts_go_while_it_is_off() {
+    let codex = descriptor("codex");
+    assert_eq!(spawn_full_access_off_note(None, &codex), None);
+    let settings = |value: serde_json::Value| -> SettingsValues {
+        let mut base = json!({"allow_self_registration": true, "auto_activate": true});
+        base.as_object_mut()
+            .unwrap()
+            .extend(value.as_object().unwrap().clone());
+        serde_json::from_value(base).unwrap()
+    };
+    let off = settings(json!({"spawn_harnesses": {"codex": {"full_access": false}}}));
+    assert_eq!(
+        spawn_full_access_off_note(Some(&off), &codex).as_deref(),
+        Some("Off: Codex agents spawned here ask the agent that spawned them before commands and tool calls. You are asked only if that agent is gone. Turn this on to run them without prompts.")
+    );
+    let to_owner = settings(json!({
+        "spawn_harnesses": {"codex": {"full_access": false}},
+        "spawn_requester_approvals": false,
+    }));
+    assert_eq!(
+        spawn_full_access_off_note(Some(&to_owner), &codex).as_deref(),
+        Some("Off: with approvals from the spawning agent off, Codex agents spawned here ask you before commands and tool calls. Turn this on to run them without prompts.")
+    );
+    // A harness whose full access is off by default says so before any choice.
+    assert!(spawn_full_access_off_note(None, &descriptor("muse")).is_some());
+}
+
 #[test]
 fn the_spawn_status_line_follows_the_node() {
     assert_eq!(spawn_status_line(None), None);

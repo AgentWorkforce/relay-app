@@ -154,6 +154,19 @@ public enum SpawnCopy {
         settings?.spawnHarnesses?[harness.id]?.fullAccess ?? harness.fullAccess?.defaultOn ?? false
     }
 
+    /// The warning under `harness`'s full-access row while it is off: who
+    /// its spawned agents' permission prompts go to, and that turning it on
+    /// once runs them without prompts. `nil` while full access is on.
+    public static func fullAccessOffNote(_ settings: SettingsValues?, _ harness: HarnessDescriptor) -> String? {
+        if fullAccess(settings, harness) { return nil }
+        let label = harness.label
+        let toSpawner = (settings?.spawnRequesterApprovals ?? true) && (settings?.spawnNativeInput ?? true)
+        if toSpawner {
+            return "Off: \(label) agents spawned here ask the agent that spawned them before commands and tool calls. You are asked only if that agent is gone. Turn this on to run them without prompts."
+        }
+        return "Off: with approvals from the spawning agent off, \(label) agents spawned here ask you before commands and tool calls. Turn this on to run them without prompts."
+    }
+
     /// Turns full access for `harness` on or off.
     public static func fullAccessChange(_ harness: String, _ enabled: Bool) -> SettingsChange {
         SettingsChange(spawnHarnesses: [harness: SpawnHarnessSettings(fullAccess: enabled)])
