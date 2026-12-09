@@ -50,6 +50,8 @@ mod auto_connect;
 #[cfg(unix)]
 #[path = "linux_app_gtk/native_visibility.rs"]
 mod native_visibility;
+#[path = "linux_app_gtk/settings_parity.rs"]
+mod settings_parity;
 #[path = "linux_app_gtk/pages.rs"]
 mod pages;
 #[path = "linux_app_gtk/personal_work.rs"]
@@ -6618,6 +6620,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "a_spawned_agent_is_joined_and_taken_over",
         a_spawned_agent_is_joined_and_taken_over,
+    ),
+    (
+        "diagnostics_has_one_heading_and_single_line_request_columns",
+        settings_parity::diagnostics_has_one_heading_and_single_line_request_columns,
     ),
     (
         "request_failures_link_to_exact_entry",

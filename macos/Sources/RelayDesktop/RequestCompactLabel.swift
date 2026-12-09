@@ -14,15 +14,26 @@ struct RequestCompactLabel: View {
                 .zoomFont(size: 12, design: .monospaced).lineLimit(1).truncationMode(.middle)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .help("\(entry.serviceName) · \(entry.method) \(entry.endpoint)")
+            Text(Self.timestamp(entry.startedAtMs))
+                .zoomFont(size: 12).monospacedDigit().foregroundStyle(CloudTheme.secondary)
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
             Text(entry.status.map(String.init) ?? (entry.durationMs == nil ? "Pending" : entry.failed ? "Failed" : "Completed"))
                 .zoomFont(size: 12).foregroundStyle(entry.failed ? CloudTheme.settingsDanger : CloudTheme.secondary)
+                .lineLimit(1).zoomFrame(minWidth: 52, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
             Text(entry.durationMs.map { "\($0) ms" } ?? "—")
                 .zoomFont(size: 12).monospacedDigit().foregroundStyle(CloudTheme.secondary)
-                .zoomFrame(width: 52, alignment: .trailing)
-            Text(Date(timeIntervalSince1970: Double(entry.startedAtMs) / 1000).formatted(date: .omitted, time: .standard))
-                .zoomFont(size: 12).monospacedDigit().foregroundStyle(CloudTheme.secondary)
-                .zoomFrame(width: 64, alignment: .trailing)
+                .lineLimit(1).zoomFrame(width: 64, alignment: .trailing)
         }
         .accessibilityElement(children: .combine)
+    }
+    /// The prototype's compact clock uses HH:mm:ss, without a wrapping day period.
+    /// Keep the person's current zone.
+    static func timestamp(_ milliseconds: Int, timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "HH:mm:ss"
+        return formatter.string(from: Date(timeIntervalSince1970: Double(milliseconds) / 1000))
     }
 }

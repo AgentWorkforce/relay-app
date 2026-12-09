@@ -356,9 +356,10 @@ impl App {
         };
         let page = self.page();
         shell.header_search.set_visible(false); // Search lives above the table.
+        // Settings owns one heading in its centered content column.
         let headed = !matches!(
             page,
-            Page::Home | Page::Sessions | Page::Machine | Page::Chat
+            Page::Home | Page::Sessions | Page::Machine | Page::Chat | Page::Settings(_)
         );
         shell.topbar.set_visible(headed);
         shell.topbar_separator.set_visible(headed);
