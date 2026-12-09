@@ -6,6 +6,8 @@
 use super::*;
 use crate::client_telemetry;
 
+mod owner_inbox;
+
 impl CloudAccess for Account {
     fn may_sync_identities(&self) -> bool {
         self.identity_sync_allowed()

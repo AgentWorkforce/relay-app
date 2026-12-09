@@ -79,6 +79,7 @@ mod methods;
 
 pub use actions::EXPIRED;
 pub use alerts::{link, Delivery, Local, NotRequested, BODY, LINK, TITLE};
+pub(crate) use client::InboxAccess;
 pub(crate) use methods::call;
 
 /// What the last listing found.
@@ -274,7 +275,7 @@ impl State {
 
 /// The owner inbox of this build's account.
 pub struct Inbox {
-    cloud: Weak<dyn CloudAccess>,
+    cloud: Weak<dyn InboxAccess>,
     state: Mutex<State>,
     journal: Mutex<journal::Journal>,
     /// What an app last reported it can show, and when.
@@ -290,7 +291,7 @@ pub struct Inbox {
 
 impl Inbox {
     #[cfg(test)]
-    pub(crate) fn new(app_data_dir: &Path, cloud: Weak<dyn CloudAccess>) -> Arc<Self> {
+    pub(crate) fn new(app_data_dir: &Path, cloud: Weak<dyn InboxAccess>) -> Arc<Self> {
         Self::listing_when(app_data_dir, cloud, Box::new(|| Freshness::Fresh))
     }
 
@@ -298,7 +299,7 @@ impl Inbox {
     /// asks for sign-in again once it says the session cannot be renewed.
     pub(crate) fn listing_when(
         app_data_dir: &Path,
-        cloud: Weak<dyn CloudAccess>,
+        cloud: Weak<dyn InboxAccess>,
         fresh: Box<dyn Fn() -> Freshness + Send + Sync>,
     ) -> Arc<Self> {
         Arc::new(Inbox {
@@ -320,7 +321,7 @@ impl Inbox {
     }
 
     /// Who is signed in now, with the account to call as.
-    fn current(&self) -> Option<(Arc<dyn CloudAccess>, Principal)> {
+    fn current(&self) -> Option<(Arc<dyn InboxAccess>, Principal)> {
         let cloud = self.cloud.upgrade()?;
         let principal = Principal::of(cloud.as_ref())?;
         Some((cloud, principal))
@@ -575,7 +576,7 @@ pub(crate) async fn watch(core: Arc<Core>, inbox: Arc<Inbox>) {
 /// while `fresh` says its session is fresh.
 pub(crate) fn for_account(
     config: &agent_relay_node::relay::daemon::Config,
-    cloud: Weak<dyn CloudAccess>,
+    cloud: Weak<dyn InboxAccess>,
     fresh: Box<dyn Fn() -> Freshness + Send + Sync>,
 ) -> Arc<Inbox> {
     Inbox::listing_when(&config.app_data_dir, cloud, fresh)
