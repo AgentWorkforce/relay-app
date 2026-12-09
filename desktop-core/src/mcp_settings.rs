@@ -317,8 +317,12 @@ impl Installer {
             return warnings;
         }
         if selected.iter().any(|id| id == "codex") {
-            let codex_helper =
-                codex_header_helper::install(&self.codex.home, self.helper.server(), &helper);
+            let codex_credential_helper = format!("{helper} --provider codex");
+            let codex_helper = codex_header_helper::install(
+                &self.codex.home,
+                self.helper.server(),
+                &codex_credential_helper,
+            );
             if !codex_helper.is_ok_and(|command| {
                 codex::install(
                     &self.codex,

@@ -170,9 +170,13 @@ fn profile_commands_name_its_own_core(coexists: bool) {
     assert_eq!(
         codex["mcp_servers"][SERVER]["http_headers_helper"].as_str(),
         Some(
-            codex_header_helper::expected(&app.codex.home, SERVER, &helper)
-                .unwrap()
-                .as_str()
+            codex_header_helper::expected(
+                &app.codex.home,
+                SERVER,
+                &format!("{helper} --provider codex")
+            )
+            .unwrap()
+            .as_str()
         )
     );
     assert!(codex["mcp_servers"].get(NAME).is_none());
@@ -249,17 +253,25 @@ fn profile_and_agent_relay_keep_their_own_entries(coexists: bool) {
     assert_eq!(
         codex["mcp_servers"][NAME]["http_headers_helper"].as_str(),
         Some(
-            codex_header_helper::expected(&app.codex.home, NAME, &ours)
-                .unwrap()
-                .as_str()
+            codex_header_helper::expected(
+                &app.codex.home,
+                NAME,
+                &format!("{ours} --provider codex")
+            )
+            .unwrap()
+            .as_str()
         )
     );
     assert_eq!(
         codex["mcp_servers"][SERVER]["http_headers_helper"].as_str(),
         Some(
-            codex_header_helper::expected(&app.codex.home, SERVER, &theirs)
-                .unwrap()
-                .as_str()
+            codex_header_helper::expected(
+                &app.codex.home,
+                SERVER,
+                &format!("{theirs} --provider codex")
+            )
+            .unwrap()
+            .as_str()
         )
     );
     let settings: Value =
@@ -496,9 +508,13 @@ fn a_coexisting_profiles_entry_on_the_shared_copy_moves_to_its_own() {
     assert_eq!(
         codex["mcp_servers"][SERVER]["http_headers_helper"].as_str(),
         Some(
-            codex_header_helper::expected(&app.codex.home, SERVER, &theirs)
-                .unwrap()
-                .as_str()
+            codex_header_helper::expected(
+                &app.codex.home,
+                SERVER,
+                &format!("{theirs} --provider codex")
+            )
+            .unwrap()
+            .as_str()
         )
     );
     let settings: Value =
@@ -633,9 +649,13 @@ fn a_profile_not_built_to_coexist_keeps_its_entry_on_the_shared_copy() {
     assert_eq!(
         codex["mcp_servers"][SERVER]["http_headers_helper"].as_str(),
         Some(
-            codex_header_helper::expected(&app.codex.home, SERVER, &before)
-                .unwrap()
-                .as_str()
+            codex_header_helper::expected(
+                &app.codex.home,
+                SERVER,
+                &format!("{before} --provider codex")
+            )
+            .unwrap()
+            .as_str()
         )
     );
     assert!(!crate::probe_copy::own_destination(&config.app_data_dir).exists());

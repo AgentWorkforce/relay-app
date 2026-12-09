@@ -62,6 +62,8 @@ pub struct McpHeadersParams {
     pub site_url: String,
     pub workspace_id: String,
     pub account_id: String,
+    #[serde(default)]
+    pub provider: Option<String>,
 }
 
 /// Sensitive response available only through the same-user local core socket.
