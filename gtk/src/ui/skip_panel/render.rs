@@ -55,6 +55,13 @@ impl App {
         *panel.drawn.borrow_mut() = signature;
         clear(&panel.content);
         clear(&panel.suggestions);
+        panel.suggestions.set_visible(false);
+        panel.content.set_visible(
+            enabled
+                && thread.as_ref().is_some_and(|thread| {
+                    !thread.turns.is_empty() || thread.asking || thread.error.is_some()
+                }),
+        );
         if !enabled {
             return;
         }
@@ -92,6 +99,7 @@ impl App {
         };
         clear(&shell.skip.context_chips);
         let scopes = shell.skip.scopes.borrow().clone();
+        shell.skip.context_chips.set_visible(!scopes.is_empty());
         for scope in scopes {
             let chip = hbox(6, &[]);
             chip.add_css_class("orchestrator-chip");

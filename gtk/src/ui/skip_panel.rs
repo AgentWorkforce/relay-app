@@ -4,6 +4,7 @@
 mod actions;
 mod context;
 mod direct;
+mod input;
 mod render;
 
 use super::app::App;
@@ -29,7 +30,7 @@ pub struct SkipPanel {
     heading: gtk::Box,
     /// The conversation, and how it is going.
     pub content: gtk::Box,
-    pub entry: gtk::Entry,
+    pub entry: input::Input,
     pub scopes: RefCell<Vec<crate::models::OrchestratorScope>>,
     pub captured_context: RefCell<std::collections::HashMap<String, String>>,
     pub context_chips: gtk::Box,
@@ -50,32 +51,32 @@ impl SkipPanel {
 
         let heading = hbox(10, &[]);
         heading.set_halign(gtk::Align::Center);
-        super::zoom::margins(&heading, 24, 0, 0, 0);
-        heading.append(&mark(30));
+        super::zoom::margins(&heading, 24, 0, 12, 0);
+        heading.append(&mark(28));
         let title = text(HOME_HEADING, &["home-heading"]);
         title.set_valign(gtk::Align::Center);
         heading.append(&title);
         root.append(&heading);
 
         let content = vbox(14, &[]);
+        content.set_visible(false);
         root.append(&content);
 
         let composer = vbox(8, &[]);
         let card = vbox(10, &["home-composer"]);
-        widgets::pad(&card, 18, None, None);
-        super::zoom::size(&card, -1, 132);
+        super::zoom::size(&card, -1, 110);
         let context_chips = hbox(6, &[]);
+        context_chips.set_visible(false);
         card.append(&context_chips);
-        let entry = gtk::Entry::new();
-        entry.add_css_class("flat");
-        entry.set_hexpand(true);
+        let entry = input::Input::new();
         // Linux and Windows have no dictation the app can start, so the
         // placeholder does not offer it.
         entry.set_placeholder_text(Some(HOME_PLACEHOLDER_NO_DICTATION));
-        widgets::name(&entry, HOME_PLACEHOLDER_NO_DICTATION);
+        widgets::name(&entry.view, HOME_PLACEHOLDER_NO_DICTATION);
         let send = app.on(App::send_skip_message);
-        entry.connect_activate(move |_| send());
-        card.append(&entry);
+        entry.connect_activate(move || send());
+        entry.focus_within(&card);
+        card.append(&entry.root);
         let buttons = hbox(8, &[]);
         buttons.set_hexpand(true);
         buttons.append(&context::button(app, &entry));
@@ -137,6 +138,7 @@ impl SkipPanel {
         root.append(&composer);
 
         let suggestions = vbox(6, &[]);
+        suggestions.set_visible(false);
         root.append(&suggestions);
         app.start_skip_poll(&root);
 

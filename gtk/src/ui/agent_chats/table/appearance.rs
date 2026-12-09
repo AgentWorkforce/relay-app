@@ -3,6 +3,8 @@ use super::*;
 
 pub(super) fn badge(source: &str) -> gtk::Widget {
     let root = gtk::Overlay::new();
+    root.set_halign(gtk::Align::Start);
+    root.set_valign(gtk::Align::Center);
     crate::ui::zoom::size(&root, 24, 24);
     let avatar = hbox(0, &["session-table-avatar"]);
     crate::ui::zoom::size(&avatar, 18, 18);
@@ -85,21 +87,17 @@ pub(super) fn upload(app: &App, row: &LocalSessionRow) -> gtk::Widget {
     root.upcast()
 }
 
-pub(super) fn session(app: &App, row: &LocalSessionRow, holder: &gtk::Box) {
+pub(super) fn session(app: &App, row: &LocalSessionRow, holder: &gtk::Box, depth: usize) {
     let open = gtk::Button::new();
     open.add_css_class("flat");
     open.set_hexpand(true);
-    open.set_widget_name(&format!(
-        "agent-chat {}",
-        row.relay
-            .as_ref()
-            .map(|s| s.target.key())
-            .unwrap_or_else(|| row.key())
-    ));
+    open.set_widget_name(&format!("agent-chat {}", row.key()));
     widgets::name(&open, &row.title());
-    let line = hbox(6, &[]);
+    let line = hbox(8, &[]);
+    crate::ui::zoom::margins(&line, 0, 0, 0, depth.min(6) as i32 * 14);
     line.append(&badge(&row.icon_source()));
     let words = vbox(4, &[]);
+    words.set_valign(gtk::Align::Center);
     words.set_hexpand(true);
     words.append(&text(&row.title(), &["row-title"]).ellipsized());
     let provider = row

@@ -6,6 +6,7 @@ fn table_row(
     row: &LocalSessionRow,
     layout: &SessionColumnLayout,
     selection: &std::collections::BTreeSet<String>,
+    depth: usize,
 ) -> gtk::Box {
     let root = hbox(12, &["session-table-row"]);
     if selection.contains(&row.key()) {
@@ -34,7 +35,7 @@ fn table_row(
         holder.set_hexpand(Some(column) == layout.expanding_column());
         match column {
             SessionColumn::Session => {
-                appearance::session(app, row, &holder);
+                appearance::session(app, row, &holder, depth);
                 append_unhide(app, row, &holder);
             }
             SessionColumn::Relay => {
@@ -48,6 +49,8 @@ fn table_row(
                         )
                     });
                     let switch = gtk::Switch::new();
+                    switch.set_halign(gtk::Align::Start);
+                    switch.set_valign(gtk::Align::Center);
                     switch.set_active(on);
                     switch.set_sensitive(enabled && !app.session_hidden(&row.key()));
                     switch.set_tooltip_text(Some(help));
@@ -60,6 +63,8 @@ fn table_row(
                     holder.append(&switch);
                 } else {
                     let switch = gtk::Switch::new();
+                    switch.set_halign(gtk::Align::Start);
+                    switch.set_valign(gtk::Align::Center);
                     switch.set_sensitive(false);
                     switch.set_tooltip_text(Some("Messages are not available for this session."));
                     widgets::name(&switch, &format!("Messages for {}", row.title()));
@@ -99,7 +104,7 @@ fn table_row(
                 holder.append(&text(&value, &[]).ellipsized());
             }
         }
-        root.append(&holder);
+        root.append(&column_widget(&holder, layout, column, 56));
     }
     root
 }
@@ -138,7 +143,16 @@ fn append_unhide(app: &App, row: &LocalSessionRow, holder: &gtk::Box) {
 }
 
 pub(super) fn append_row(app: &App, data: &TableData<'_>, row: &LocalSessionRow) {
-    let widget = table_row(app, row, data.layout, data.selection);
+    append_thread_row(app, data, row, 0);
+}
+
+pub(super) fn append_thread_row(
+    app: &App,
+    data: &TableData<'_>,
+    row: &LocalSessionRow,
+    depth: usize,
+) {
+    let widget = table_row(app, row, data.layout, data.selection, depth);
     if data
         .rows
         .iter()

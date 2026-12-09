@@ -150,27 +150,7 @@ struct LocalSessionsView: View {
             .overlay(alignment: .top) { Rectangle().fill(CloudTheme.border).frame(height: 1) }
     }
 
-    private var displayOptions: some View {
-        @Bindable var model = model
-        return VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                Text("Grouping"); Spacer()
-                Picker("Grouping", selection: $model.sessionGrouping) {
-                    ForEach([LocalSessionGrouping.thread, .none, .harness, .project, .status, .machine, .week]) { Text($0.title).tag($0) }
-                }.labelsHidden()
-            }
-            Toggle("Show hidden sessions", isOn: $model.showHiddenSessions).toggleStyle(.switch)
-            Divider()
-            Text("Columns").foregroundStyle(CloudTheme.secondary)
-            ForEach(SessionColumn.allCases.filter { ![.session, .status, .updated, .relay, .upload].contains($0) }) { column in
-                Toggle(column.title, isOn: Binding(get: { model.sessionColumns.visible.contains(column) }, set: { model.sessionColumns.setVisible($0, for: column) }))
-                    .toggleStyle(.checkbox)
-            }
-            Divider()
-            Button("Reset display") { model.sessionGrouping = .thread; model.sessionColumns = SessionColumnLayout() }
-                .buttonStyle(CloudControlStyle(flat: true))
-        }.zoomFont(size: 13).zoomPadding(16).zoomFrame(width: 310)
-    }
+    private var displayOptions: some View { SessionDisplayOptions() }
 
     private var header: some View {
         HStack(spacing: 12) {
@@ -207,10 +187,19 @@ struct LocalSessionsView: View {
                 if !members.isEmpty || model.sessionSearch.isEmpty || topic.matches(model.sessionSearch) {
                     groupHeading(topic.id, title: topic.label, summary: topic.generatedSummary, count: topic.memberCount)
                     if !collapsed.contains(topic.id) {
-                        ForEach(members) { row in tableRow(row) }
-                        ForEach(topic.outline.filter { node in !allRows.contains { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId } && !model.hiddenSessionIDs.contains("\(node.node.session.source):\(node.node.session.sessionId)") }) { node in
-                            Text("\(node.node.name) · Not on this computer").zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-                                .frame(maxWidth: .infinity, alignment: .leading).zoomPadding(.horizontal, 64).zoomPadding(.vertical, 12)
+                        ForEach(topic.outline) { node in
+                            if let row = members.first(where: { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId }) {
+                                tableRow(row, depth: node.depth)
+                            } else if !allRows.contains(where: { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId }) && !model.hiddenSessionIDs.contains("\(node.node.session.source):\(node.node.session.sessionId)") {
+                                HStack(spacing: 6) {
+                                    SessionTableBadge(source: node.node.session.source)
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(node.node.name).zoomFont(size: 14, weight: .medium).foregroundStyle(CloudTheme.foreground)
+                                        Text("Not on this computer").zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
+                                    }
+                                    Spacer(minLength: 0)
+                                }.zoomPadding(.leading, 58 + CGFloat(min(node.depth, 6) * 14)).zoomPadding(.trailing, 18).zoomFrame(height: 56)
+                            }
                         }
                     }
                 }
@@ -243,12 +232,12 @@ struct LocalSessionsView: View {
         }.buttonStyle(.plain).background(CloudTheme.card).accessibilityValue(collapsed.contains(id) ? "Collapsed" : "Expanded")
     }
 
-    private func tableRow(_ row: LocalSessionRow) -> some View {
+    private func tableRow(_ row: LocalSessionRow, depth: Int = 0) -> some View {
         HStack(spacing: 12) {
             Toggle("Select \(row.title)", isOn: Binding(get: { selection.contains(row.id) }, set: { if $0 { selection.insert(row.id) } else { selection.remove(row.id) } }))
                 .labelsHidden().toggleStyle(SessionTableCheckboxStyle()).zoomFrame(width: 28, alignment: .leading)
             ForEach(model.sessionColumns.visible) { column in
-                cell(column, row: row).zoomFrame(width: columnWidth(column), alignment: .leading)
+                cell(column, row: row, depth: depth).zoomFrame(width: columnWidth(column), alignment: .leading)
             }
         }.zoomFont(size: 13, weight: .regular).foregroundStyle(CloudTheme.secondary)
             .zoomPadding(.horizontal, 18).zoomFrame(height: 56)
@@ -260,7 +249,7 @@ struct LocalSessionsView: View {
             }
     }
 
-    @ViewBuilder private func cell(_ column: SessionColumn, row: LocalSessionRow) -> some View {
+    @ViewBuilder private func cell(_ column: SessionColumn, row: LocalSessionRow, depth: Int) -> some View {
         switch column {
         case .session:
             Button { model.selectedLocalSession = row } label: {
@@ -272,7 +261,7 @@ struct LocalSessionsView: View {
                         Text([(row.relay?.registration?.name).map { "@" + $0 } ?? AgentIconView.name(for: row.source), row.project].filter { !$0.isEmpty }.joined(separator: " · "))
                             .zoomFont(size: 13, weight: .regular).foregroundStyle(CloudTheme.secondary).lineLimit(1)
                     }
-                }.frame(maxWidth: .infinity, alignment: .leading)
+                }.zoomPadding(.leading, CGFloat(min(depth, 6) * 14)).frame(maxWidth: .infinity, alignment: .leading)
             }.buttonStyle(.plain)
             if model.hiddenSessionIDs.contains(row.id) {
                 Button("Unhide") { Task { await model.setSessionsHidden(keys: [row.id], hidden: false) } }.buttonStyle(CloudControlStyle(flat: true))

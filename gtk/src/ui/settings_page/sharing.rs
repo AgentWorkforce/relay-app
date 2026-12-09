@@ -22,6 +22,7 @@ const UPLOAD_POLICY_WITHHELD: &str =
 
 impl App {
     pub(super) fn sharing_pane(&self, column: &gtk::Box) {
+        self.auto_connect_section(column, None);
         let details = gtk::Expander::new(Some("Upload details"));
         details.set_expanded(self.with_state(|state| state.upload_details_open));
         let weak = self.downgrade();

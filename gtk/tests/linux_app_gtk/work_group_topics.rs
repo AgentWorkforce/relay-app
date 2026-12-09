@@ -241,7 +241,15 @@ fn topics_list_the_work_groups_read_for_the_person(runtime: &tokio::runtime::Run
     for name in ["API work", "Spawned helper", "codex session"] {
         assert!(says(&case, name), "{name} in {:?}", shown(&case));
     }
-    let indent = |key: &str| session(&case, key).child().unwrap().margin_start();
+    let indent = |key: &str| {
+        let row = session(&case, key);
+        let base = if row.widget_name().starts_with("work-group-session ") {
+            6
+        } else {
+            0
+        };
+        row.child().unwrap().margin_start() - base
+    };
     assert!(indent("claude/elsewhere") > indent("codex/one"));
     assert_eq!(indent("codex/unnamed"), indent("codex/one"));
     let dots = |button: &gtk::Button| {
