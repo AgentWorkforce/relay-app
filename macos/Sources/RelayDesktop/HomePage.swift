@@ -5,7 +5,7 @@ import SwiftUI
 /// Home's words; `gtk/src/ui/home.rs` uses the same.
 enum HomeCopy {
     static let heading = "Ask about your agents"
-    static let placeholder = "Message Skip, or dictate with the microphone…"
+    static let placeholder = "Ask anything, or type @ to point at a person, agent or session…"
     static let scope = "Your direct messages with Skip on Agent Relay: the same conversation in Skip and on your other devices."
     static let dictate = "Dictate"
     static let send = "Send"
@@ -45,12 +45,11 @@ struct HomePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: zoom.scale(28)) {
                 HomeConversation(panel: panel, relay: model.relay)
-                HomeCurrentWork()
-                HomePersonalWork()
             }
             .padding(.horizontal, zoom.scale(28))
             .padding(.vertical, zoom.scale(36))
             .frame(maxWidth: zoom.scale(760))
+            .containerRelativeFrame(.vertical, alignment: .center)
             .frame(maxWidth: .infinity)
         }
         .background(CloudTheme.background)
@@ -81,8 +80,8 @@ private struct HomeConversation: View {
         VStack(alignment: .leading, spacing: zoom.scale(16)) {
             if lines.isEmpty {
                 HStack(spacing: zoom.scale(10)) {
-                    SkipMark(size: zoom.scale(30))
-                    Text(HomeCopy.heading).zoomFont(size: 24, weight: .semibold)
+                    BrandMarkView(width: 30)
+                    Text(HomeCopy.heading).zoomFont(size: 28, weight: .medium)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, zoom.scale(24))
@@ -114,9 +113,6 @@ private struct HomeConversation: View {
                 }
             }
             composer(listed)
-            if panel.isEnabled, listed?.isEmpty == true, panel.direct.outgoing.isEmpty {
-                suggestions
-            }
             SkipCallStrip(call: panel.call)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             callTranscript
@@ -193,11 +189,13 @@ private struct HomeConversation: View {
                 TextField(HomeCopy.placeholder, text: $panel.draft, axis: .vertical)
                     .textFieldStyle(.plain)
                     .zoomFont(size: 14)
-                    .lineLimit(2...8)
+                    .lineLimit(3...8)
+                    .accessibilityLabel("Ask Agent Relay")
                     .focused($composerFocused)
                     .onSubmit { send() }
                     .disabled(!panel.isEnabled)
                 HStack(spacing: zoom.scale(8)) {
+                    OrchestratorContextButton(draft: $panel.draft)
                     Spacer(minLength: 0)
                     Button { dictate() } label: {
                         Image(systemName: "mic").zoomFont(size: 14).zoomFrame(width: 30, height: 30)
@@ -221,9 +219,7 @@ private struct HomeConversation: View {
             .padding(zoom.scale(14))
             .background(RoundedRectangle(cornerRadius: 12).fill(CloudTheme.card))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(composerFocused ? CloudTheme.primary : CloudTheme.input, lineWidth: 1))
-            if panel.isEnabled {
-                Text(HomeCopy.scope).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
-            } else {
+            if !panel.isEnabled {
                 HStack(spacing: zoom.scale(10)) {
                     Text(panel.error ?? HomeCopy.off).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
                     Spacer(minLength: 0)

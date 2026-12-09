@@ -87,7 +87,7 @@ impl App {
         if !self.with_state(|state| state.restored_default_session_view) {
             if let Some(view) = self.saved_session_views().default_view() {
                 let config = &view.configuration;
-                page.grouping.set(config.grouping.min(4));
+                page.grouping.set(config.grouping.min(6));
                 page.sort.set(
                     if self.bridge().offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME)
                         && config.sort.column == crate::models::LocalSessionSortColumn::Reasoning

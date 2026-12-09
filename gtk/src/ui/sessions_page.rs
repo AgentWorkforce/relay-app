@@ -84,7 +84,7 @@ impl SessionsPage {
             search_data: RefCell::default(),
             search,
             syncing_search: Cell::new(false),
-            grouping: Cell::new(0),
+            grouping: Cell::new(5),
             sort: Cell::new(LocalSessionSort::default()),
             count,
         }

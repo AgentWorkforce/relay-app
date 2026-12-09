@@ -1,0 +1,151 @@
+import RelayDesktopCore
+import SwiftUI
+
+/// The same context picker is used by + and by typing @. References remain
+/// readable and editable in the draft, including the qualified session id.
+struct OrchestratorContextButton: View {
+    @Environment(AppModel.self) private var model
+    @Binding var draft: String
+    @State private var showing = false
+    @State private var category: Kind?
+    @State private var search = ""
+
+    enum Kind: String, CaseIterable {
+        case task = "Task", person = "Person", agent = "Agent", session = "Session", time = "Time"
+        var detail: String {
+            switch self {
+            case .task: "One task and its agents"
+            case .person: "Only one person's agents"
+            case .agent: "One agent's sessions"
+            case .session: "One of the latest sessions"
+            case .time: "Today, this week or this month"
+            }
+        }
+    }
+    struct Choice: Identifiable {
+        let id: String
+        let title: String
+        let detail: String
+        let reference: String
+    }
+
+    var body: some View {
+        Button { category = nil; search = ""; showing.toggle() } label: {
+            Image(systemName: "plus").zoomFont(size: 18).zoomFrame(width: 30, height: 30)
+        }
+        .buttonStyle(NavButtonStyle(kind: .icon))
+        .accessibilityLabel("Add context")
+        .popover(isPresented: $showing, arrowEdge: .bottom) {
+            VStack(alignment: .leading, spacing: 10) {
+                if let category {
+                    Button { self.category = nil; search = "" } label: {
+                        Label(category.rawValue, systemImage: "chevron.left")
+                    }.buttonStyle(CloudControlStyle(flat: true))
+                    TextField("Search \(category.rawValue.lowercased())", text: $search)
+                        .textFieldStyle(.roundedBorder)
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 4) {
+                            let choices = choices(category).filter {
+                                search.isEmpty || ($0.title + " " + $0.detail).localizedCaseInsensitiveContains(search)
+                            }
+                            if choices.isEmpty {
+                                Text("No \(category.rawValue.lowercased()) context available.")
+                                    .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(8)
+                            }
+                            ForEach(choices) { choice in
+                                Button { insert(choice.reference) } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(choice.title).zoomFont(size: 13).lineLimit(2)
+                                        if !choice.detail.isEmpty {
+                                            Text(choice.detail).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary).lineLimit(2)
+                                        }
+                                    }.frame(maxWidth: .infinity, alignment: .leading)
+                                }.buttonStyle(CloudControlStyle(flat: true, height: 48))
+                            }
+                        }
+                    }.zoomFrame(maxHeight: 300)
+                } else {
+                    Text("Ask about").zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
+                    ForEach(Kind.allCases, id: \.self) { kind in
+                        Button { category = kind } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(kind.rawValue).zoomFont(size: 13)
+                                Text(kind.detail).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                        }.buttonStyle(CloudControlStyle(flat: true, height: 48))
+                    }
+                }
+            }.zoomPadding(14).zoomFrame(width: 320)
+        }
+        .onChange(of: draft) { _, text in
+            if text == "@" || text.hasSuffix(" @") || text.hasSuffix("\n@") {
+                category = nil; search = ""; showing = true
+            }
+        }
+        .onChange(of: model.readIdentity) { showing = false; category = nil; search = "" }
+        .task(id: showing) {
+            if showing { await model.refreshWorkGroups(); await model.refreshProjects(); await model.relay.refresh(.roster) }
+        }
+    }
+
+    private func insert(_ reference: String) {
+        if draft.hasSuffix("@") { draft.removeLast() }
+        if !draft.isEmpty, draft.last?.isWhitespace == false { draft += " " }
+        draft += reference + " "
+        showing = false
+    }
+
+    private func choices(_ kind: Kind) -> [Choice] {
+        switch kind {
+        case .task:
+            if let topics = model.workGroupTopics, !topics.isEmpty {
+                return topics.map { Choice(id: $0.id, title: $0.label, detail: WorkGroupsCopy.sessions($0.memberCount),
+                                            reference: "[Task: \($0.label); group: \($0.id)]") }
+            }
+            return model.workTopics.map { Choice(id: $0.id, title: $0.name, detail: $0.summary,
+                                                 reference: "[Task: \($0.name); project: \($0.id)]") }
+        case .person, .agent:
+            return model.relay.roster.filter { $0.kind == (kind == .person ? "human" : "agent") }
+                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                .map { Choice(id: $0.address ?? $0.name, title: $0.name, detail: $0.description,
+                              reference: "[\(kind.rawValue): @\($0.address ?? $0.name)]") }
+        case .session:
+            return model.sessionSearchSource.rows(model: model, relay: model.relay).values.prefix(200).map {
+                Choice(id: $0.id, title: $0.title, detail: $0.project,
+                       reference: "[Session: \($0.title); source: \($0.source); id: \($0.sessionID)]")
+            }
+        case .time:
+            return ["Today", "This week", "This month"].map { Choice(id: $0, title: $0, detail: "", reference: "[Time: \($0)]") }
+        }
+    }
+}
+
+/// Contextual entry from a session or the sessions table. It opens the same
+/// owner-bound Skip conversation, with the chosen scope visible in the draft.
+struct AskOrchestratorBar: View {
+    let scope: String
+    @Environment(AppModel.self) private var model
+    @State private var question = ""
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(CloudTheme.secondary)
+            TextField("Ask the Orchestrator about \(scope)…", text: $question)
+                .textFieldStyle(.plain).onSubmit(ask)
+            Button(action: ask) { Image(systemName: "arrow.up") }
+                .buttonStyle(CloudControlStyle(flat: true)).disabled(question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityLabel("Ask the Orchestrator")
+        }
+        .zoomFont(size: 13).zoomPadding(12)
+        .background(RoundedRectangle(cornerRadius: 10).stroke(CloudTheme.border))
+        .zoomPadding(.horizontal, 24).zoomPadding(.vertical, 12)
+    }
+    private func ask() {
+        guard !question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let context = model.selectedLocalSession.map { "[Session: \($0.title); source: \($0.source); id: \($0.sessionID)]" }
+            ?? "[Sessions filter: \(model.sessionSearch.isEmpty ? "All sessions" : model.sessionSearch)]"
+        model.skipPanel.draft = context + "\n" + question
+        question = ""
+        model.showHome()
+    }
+}

@@ -60,7 +60,7 @@ impl App {
                 .map_err(|e| e.to_string())?;
         }
         if let Some(shell) = self.shell() {
-            shell.pages.sessions.grouping.set(config.grouping.min(4));
+            shell.pages.sessions.grouping.set(config.grouping.min(6));
             shell.pages.sessions.sort.set(
                 if self.bridge().offers(agent_relay_desktop_core::contract::method::UploaderSessionsQuery::NAME)
                     && config.sort.column == crate::models::LocalSessionSortColumn::Reasoning

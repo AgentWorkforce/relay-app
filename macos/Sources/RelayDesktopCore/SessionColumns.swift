@@ -1,16 +1,17 @@
 import Foundation
 
 public enum SessionColumn: String, CaseIterable, Identifiable {
-    case session, status, project, updated, relay, upload, harness, directory, sessionID, model, reasoning, created
+    case session, machine, status, updated, relay, upload, project, harness, directory, sessionID, model, reasoning, created
     public var id: String { rawValue }
     public var title: String {
         switch self {
         case .session: return "Session"
+        case .machine: return "Machine"
         case .project: return "Project"
         case .updated: return "Updated"
         case .relay: return "Messages"
         case .upload: return "Upload"
-        case .harness: return "Harness"
+        case .harness: return "Agent tool"
         case .directory: return "Directory"
         case .sessionID: return "Session ID"
         case .status: return "Status"
@@ -22,7 +23,7 @@ public enum SessionColumn: String, CaseIterable, Identifiable {
     public var width: CGFloat {
         switch self {
         case .session: return 420
-        case .project: return 160
+        case .project, .machine: return 160
         case .harness: return 140
         case .updated: return 120
         case .relay: return 126
@@ -38,6 +39,7 @@ public enum SessionColumn: String, CaseIterable, Identifiable {
     public var sortColumn: LocalSessionSortColumn? {
         switch self {
         case .session: return .session
+        case .machine: return nil
         case .project: return .project
         case .updated: return .updated
         case .relay: return .relay

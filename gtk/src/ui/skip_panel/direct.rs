@@ -357,7 +357,7 @@ impl App {
     }
 
     /// Puts `text` in an empty composer, ready to send.
-    pub(super) fn compose_skip_message(&self, text: &str) {
+    pub(in crate::ui) fn compose_skip_message(&self, text: &str) {
         let Some(shell) = self.shell() else {
             return;
         };

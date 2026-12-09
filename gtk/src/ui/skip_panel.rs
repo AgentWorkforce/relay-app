@@ -10,6 +10,7 @@
 //! Home's current work names.
 
 mod actions;
+mod context;
 mod direct;
 mod render;
 
@@ -74,7 +75,8 @@ impl SkipPanel {
 
         let composer = vbox(8, &[]);
         let card = vbox(10, &["home-composer"]);
-        widgets::pad(&card, 14, None, None);
+        widgets::pad(&card, 18, None, None);
+        super::zoom::size(&card, -1, 132);
         let entry = gtk::Entry::new();
         entry.add_css_class("flat");
         entry.set_hexpand(true);
@@ -86,7 +88,11 @@ impl SkipPanel {
         entry.connect_activate(move |_| send());
         card.append(&entry);
         let buttons = hbox(8, &[]);
-        buttons.set_halign(gtk::Align::End);
+        buttons.set_hexpand(true);
+        buttons.append(&context::button(app, &entry));
+        let spacer = hbox(0, &[]);
+        spacer.set_hexpand(true);
+        buttons.append(&spacer);
         let dictate = widgets::icon_button("audio-input-microphone-symbolic", HOME_DICTATE, &["flat"], || {});
         // Shown, as on the Mac, but unavailable: said so rather than hidden.
         dictate.set_sensitive(false);
@@ -158,26 +164,6 @@ fn mark(size: i32) -> gtk::Widget {
     image.set_valign(gtk::Align::Center);
     holder.append(&image);
     holder.upcast()
-}
-
-/// A small heading over a list.
-fn heading(value: &str) -> gtk::Label {
-    text(value, &["skip-small", "secondary"])
-}
-
-/// A question to start with: it goes into the composer, and nothing is
-/// sent until the person presses Send.
-fn suggestion(app: &App, question: &str) -> gtk::Button {
-    let label = text(question, &["skip-small"]).wrapped();
-    let button = gtk::Button::new();
-    button.set_child(Some(&label));
-    button.add_css_class("skip-suggestion");
-    widgets::action_cursor(&button);
-    widgets::name(&button, question);
-    let question = question.to_string();
-    let compose = app.on(move |app| app.compose_skip_message(&question));
-    button.connect_clicked(move |_| compose());
-    button
 }
 
 /// Skip's Markdown, or the person's message in a bubble, with what became
