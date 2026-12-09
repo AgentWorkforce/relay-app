@@ -1,0 +1,127 @@
+//! Codex desktop launches HTTP header helpers as executables. Give it one
+//! executable path, with the account binding pinned into that private file.
+use super::*;
+
+#[cfg(unix)]
+use sha2::{Digest, Sha256};
+#[cfg(unix)]
+use std::io::{self, Write};
+
+#[cfg(unix)]
+fn path(home: &Path, server: &str, command: &str) -> io::Result<PathBuf> {
+    if !server
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+    {
+        return Err(io::Error::other("Invalid Codex MCP server name"));
+    }
+    let digest = format!("{:x}", Sha256::digest(command.as_bytes()));
+    Ok(home
+        .join("agent-relay-mcp")
+        .join(server)
+        .join(format!("headers-{digest}.sh")))
+}
+
+#[cfg(unix)]
+pub(super) fn expected(home: &Path, server: &str, command: &str) -> io::Result<String> {
+    let path = path(home, server, command)?;
+    let path = path
+        .to_str()
+        .ok_or_else(|| io::Error::other("Codex MCP helper path is not UTF-8"))?;
+    quote(path).ok_or_else(|| io::Error::other("Codex MCP helper path cannot be quoted"))
+}
+
+#[cfg(unix)]
+pub(super) fn install(home: &Path, server: &str, command: &str) -> io::Result<String> {
+    let path = path(home, server, command)?;
+    let directory = path
+        .parent()
+        .ok_or_else(|| io::Error::other("No helper directory"))?;
+    fs::create_dir_all(&directory)?;
+    let directory_meta = fs::symlink_metadata(&directory)?;
+    if !directory_meta.is_dir()
+        || !private_fs::owned_by_current_user(&directory_meta)
+        || !private_fs::private_to_owner(&directory_meta, 0o022)
+    {
+        return Err(io::Error::other("Unsafe Codex MCP helper directory"));
+    }
+    private_fs::set_mode(&directory, 0o700)?;
+
+    let contents = format!("#!/bin/sh\nexec {command}\n");
+    match fs::symlink_metadata(&path) {
+        Ok(meta) => {
+            if !meta.is_file()
+                || !private_fs::owned_by_current_user(&meta)
+                || !private_fs::private_to_owner(&meta, 0o077)
+                || fs::read_to_string(&path)? != contents
+            {
+                return Err(io::Error::other("Unsafe Codex MCP helper file"));
+            }
+            private_fs::set_mode(&path, 0o700)?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            let mut temporary = tempfile::NamedTempFile::new_in(&directory)?;
+            private_fs::set_mode(temporary.path(), 0o700)?;
+            temporary.write_all(contents.as_bytes())?;
+            temporary.as_file().sync_all()?;
+            if let Err(error) = temporary.persist_noclobber(&path) {
+                return Err(error.error);
+            }
+        }
+        Err(error) => return Err(error),
+    }
+    expected(home, server, command)
+}
+
+// The Windows Codex client already accepts the command form. Keep its helper
+// as the installed executable plus arguments rather than introducing a .cmd
+// file that Windows process launching cannot execute directly.
+#[cfg(windows)]
+pub(super) fn install(_home: &Path, _server: &str, command: &str) -> std::io::Result<String> {
+    Ok(command.to_owned())
+}
+
+#[cfg(windows)]
+pub(super) fn expected(_home: &Path, _server: &str, command: &str) -> std::io::Result<String> {
+    Ok(command.to_owned())
+}
+
+/// Stable build scope of one of our private Codex wrappers. Different site
+/// profile builds have different server directories and cannot adopt each
+/// other's hosted MCP entry.
+pub(super) fn scope(helper: &str) -> Option<&str> {
+    let (parent, file) = helper.rsplit_once('/')?;
+    (parent.contains("/agent-relay-mcp/")
+        && file.starts_with("headers-")
+        && (file.ends_with(".sh") || file.ends_with(".sh'")))
+    .then_some(parent)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn codex_gets_one_executable_path_that_runs_the_bound_helper() {
+        let root = tempfile::tempdir().unwrap();
+        let probe = root.path().join("probe");
+        fs::write(&probe, "#!/bin/sh\nprintf '{\"ready\":\"yes\"}\\n'\n").unwrap();
+        private_fs::set_mode(&probe, 0o700).unwrap();
+        let command = format!("{} mcp-headers --account first", probe.display());
+        let helper = install(root.path(), "agent-relay", &command).unwrap();
+        assert_eq!(
+            helper,
+            expected(root.path(), "agent-relay", &command).unwrap()
+        );
+        assert_eq!(
+            install(root.path(), "agent-relay", &command).unwrap(),
+            helper
+        );
+        let output = Command::new(&helper).output().unwrap();
+        assert!(output.status.success());
+        assert_eq!(output.stdout, b"{\"ready\":\"yes\"}\n");
+        let next = expected(root.path(), "agent-relay", &format!("{command} next")).unwrap();
+        assert_ne!(helper, next);
+    }
+}

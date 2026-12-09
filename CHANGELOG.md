@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Codex Desktop can start Relay MCP on a fresh chat.** On macOS and Linux, Agent Relay now gives Codex an executable credential helper instead of a command line that some Codex Desktop builds fail to launch. This repairs existing Codex connections on the next provider setup pass, so “go on the relay” can use the hosted MCP tools.
+
 - **Codex uses Relay MCP when you ask a new chat to go on the relay.** On macOS, Linux and Windows, a new Codex chat with Agent Relay connected calls `join_relay` without asking you for a name or socket command. It then uses Relay MCP to find agents, send messages and check its inbox. If the MCP tools are missing, the chat points you to its Codex connection in Agent Relay Settings so you can repair it and restart the chat. A renamed chat links with its original Relay address while showing its current name.
 
 - **Antigravity chats get Agent Relay's tools.** On macOS, Linux and Windows, adding Antigravity now puts a managed MCP bridge in Antigravity's `~/.gemini/config/mcp_config.json`, next to its messaging hooks. The bridge keeps the provider credential in Agent Relay and lets a verified chat join on its first `join_relay` call, without a skill or socket commands. Removing Antigravity takes both parts out and leaves other servers in the file alone. The provider page shows when setup or chat identity needs attention.
