@@ -1,21 +1,23 @@
-//! The Skip panel: Skip, Agent Relay's lead, summarizes the page the person
-//! is looking at on its own, points out what needs them and what it can help
-//! with, and answers their questions about that page.
+//! The Skip panel: Skip summarizes the page the person is looking at on its
+//! own, points out what needs them and what it can help with, and answers
+//! their questions about that page.
 //!
 //! The app describes the page (`SkipPage`: its title and what it shows as
-//! text); the core asks Agent Relay Cloud's Skip chat (`skip/chat`, through
-//! `cloud_chat::ask_once`) as the signed-in person, with the same briefing
-//! about this computer's sessions that `chat.send` gives. Each page's
+//! text); the core asks the person's own Claude Code or Codex, run here
+//! headlessly and answer-only (`local`). Nothing goes to Agent Relay Cloud
+//! or over Agent Relay: with neither provider installed and signed in, the
+//! state says so (`available` false) and the app hides Skip. Each page's
 //! questions are a conversation of their own that the app keeps on screen;
-//! the core saves none of it, and the saved Skip conversation is untouched.
+//! the core saves none of it.
 //!
 //! On unless `AGENT_RELAY_SKIP_CHAT` is off, or the person turned it off
-//! when the environment does not say. Home's chat is Skip.
+//! when the environment does not say, and only while a provider is
+//! available.
 
 use crate::contract::method;
 use crate::contract::skip_panel::*;
 use agent_relay_node::relay::contract::{answer, NoParams};
-use agent_relay_node::relay::daemon::Core;
+use agent_relay_node::relay::daemon::{CallContext, Core};
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,9 +26,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub mod answers;
+pub mod local;
 #[cfg(test)]
 mod tests;
 pub mod voice;
+
+use local::Local;
 
 /// Turns the panel on (`1`, `true`) or off (`0`, `false`) whatever the
 /// setting says.
@@ -45,7 +50,7 @@ const SUGGESTION_CHARS: usize = 200;
 const SUGGESTIONS_PREFIX: &str = "SUGGESTIONS:";
 
 /// What Skip is told the page is for.
-pub const PAGE_PREAMBLE: &str = "I'm looking at this page in the Agent Relay desktop app. Use what is on it, together with what you know about my workspace and its agents, to help me.";
+pub const PAGE_PREAMBLE: &str = "I'm looking at this page in the Agent Relay desktop app. Use what is on it to help me.";
 
 /// What Skip is asked when a page opens.
 pub const SUMMARY_REQUEST: &str = "Summarize what's on this page in a few short bullet points. Point out anything that needs my attention or looks stuck, and say what you could help me with next. On the last line, write SUGGESTIONS: followed by up to three short follow-up questions I might ask you, separated by \" | \".";
@@ -81,7 +86,7 @@ fn on() -> bool {
     true
 }
 
-/// No saved setting is on: Skip is Home's chat.
+/// No saved setting is on.
 impl Default for Setting {
     fn default() -> Self {
         Self { enabled: true }
@@ -105,13 +110,17 @@ fn environment_decides(environment: Option<&str>) -> bool {
 pub struct SkipPanel {
     app_data_dir: PathBuf,
     environment: Option<String>,
+    local: Local,
 }
 
 impl SkipPanel {
-    pub fn new(app_data_dir: &Path, environment: Option<String>) -> Self {
+    /// The panel kept in `app_data_dir`, `environment` being
+    /// `AGENT_RELAY_SKIP_CHAT`'s value, answering with `local`.
+    pub fn new(app_data_dir: &Path, environment: Option<String>, local: Local) -> Self {
         Self {
             app_data_dir: app_data_dir.to_path_buf(),
             environment,
+            local,
         }
     }
 
@@ -119,6 +128,7 @@ impl SkipPanel {
         self.app_data_dir.join(SETTING_FILE)
     }
 
+    /// The setting, or the environment when it says.
     fn is_enabled(&self) -> bool {
         let setting = fs::read(self.setting_path())
             .ok()
@@ -127,18 +137,20 @@ impl SkipPanel {
         enabled(self.environment.as_deref(), setting.enabled)
     }
 
-    pub fn state(&self) -> SkipPanelState {
-        SkipPanelState {
-            enabled: self.is_enabled(),
-            enabled_by_environment: environment_decides(self.environment.as_deref()),
-        }
+    /// Whether the panel is on and which provider answers: each provider
+    /// is checked, or its check from the last minute reused.
+    pub async fn state(&self) -> SkipPanelState {
+        self.local.availability().await.state(
+            self.is_enabled(),
+            environment_decides(self.environment.as_deref()),
+        )
     }
 
-    pub fn set_enabled(&self, on: bool) -> Result<SkipPanelState, RpcError> {
+    pub async fn set_enabled(&self, on: bool) -> Result<SkipPanelState, RpcError> {
         let failed = || RpcError::new(ErrorKind::StoreFailed, "The setting could not be saved.");
         let bytes = serde_json::to_vec(&Setting { enabled: on }).map_err(|_| failed())?;
         write_atomic(&self.setting_path(), &bytes).map_err(|_| failed())?;
-        Ok(self.state())
+        Ok(self.state().await)
     }
 
     /// The conversation `params` asks Skip for, when the panel is on and the
@@ -148,6 +160,39 @@ impl SkipPanel {
             return Err(RpcError::new(ErrorKind::Refused, "The Skip panel is turned off."));
         }
         turns_for(params)
+    }
+
+    /// The provider that answers now, or why none can.
+    pub(crate) async fn provider(&self) -> Result<local::ProviderStatus, RpcError> {
+        let availability = self.local.availability().await;
+        match availability.chosen() {
+            Some(status) => Ok(status.clone()),
+            None => Err(availability
+                .unavailable()
+                .unwrap_or_else(|| RpcError::new(ErrorKind::Refused, "Skip is unavailable."))),
+        }
+    }
+
+    /// Skip's whole answer to `params`, asked as a question `owner`'s
+    /// connection holds, so it stops as a streamed one does.
+    pub(crate) async fn ask(
+        &self,
+        owner: answers::Owner,
+        params: &SkipAskParams,
+    ) -> Result<SkipAnswer, RpcError> {
+        let question = self.ask_stream(owner, params).await?;
+        let mut seen = 0;
+        loop {
+            let read = SkipAskReadParams {
+                id: question.id.clone(),
+                seen,
+            };
+            let progress = answers::read(owner, &read).await?;
+            if let Some(answer) = progress.answer {
+                return Ok(answer);
+            }
+            seen = progress.seq;
+        }
     }
 }
 
@@ -342,67 +387,94 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// The panel for `core`, as its account keeps it.
 pub(crate) fn for_core(core: &Arc<Core>) -> SkipPanel {
     let config = core.config();
-    SkipPanel::new(&config.app_data_dir, config.env.get(ENVIRONMENT_KEY).cloned())
+    let local = Local::new(config.env.clone(), &config.home, &config.app_data_dir);
+    SkipPanel::new(&config.app_data_dir, config.env.get(ENVIRONMENT_KEY).cloned(), local)
+}
+
+/// The methods that run the person's provider, on their sign-in: the app
+/// asks them, never an agent session.
+const ASKS: [&str; 2] = [method::SkipPanelAsk::NAME, method::SkipPanelAskStream::NAME];
+
+/// Refuses a question from inside an agent session on this computer, as the
+/// core refuses the person's other controls (`person_guard`): an agent
+/// cannot spend the person's Claude Code or Codex through Skip. A guard,
+/// not a boundary: it stops what the session directory places inside an
+/// agent session.
+async fn admit_person(core: &Arc<Core>, context: &CallContext) -> Result<(), RpcError> {
+    agent_relay_node::relay::person_guard::admit_person_control(core, context)
+        .await
+        .map_err(|_| {
+            RpcError::new(
+                ErrorKind::Refused,
+                "Skip answers the person in the Agent Relay app. This call comes from inside an agent session on this computer, so it is refused.",
+            )
+        })
 }
 
 /// Answers `method`, or `None` when this module has no such method.
 pub(crate) async fn call(
     core: &Arc<Core>,
+    context: &CallContext,
+    owner: answers::Owner,
     panel: &SkipPanel,
     method_name: &str,
     raw: Value,
 ) -> Option<Result<Value, RpcError>> {
+    if ASKS.contains(&method_name) {
+        if let Err(refused) = admit_person(core, context).await {
+            return Some(Err(refused));
+        }
+    }
     Some(match method_name {
         method::SkipPanelState::NAME => {
-            answer::<method::SkipPanelState, _>(raw, |_: NoParams| async { Ok(panel.state()) }).await
+            answer::<method::SkipPanelState, _>(raw, |_: NoParams| async { Ok(panel.state().await) })
+                .await
         }
         method::SkipPanelSetEnabled::NAME => {
             answer::<method::SkipPanelSetEnabled, _>(raw, |p: SkipEnabledParams| async move {
-                panel.set_enabled(p.enabled)
+                panel.set_enabled(p.enabled).await
             })
             .await
         }
         method::SkipPanelAsk::NAME => {
             answer::<method::SkipPanelAsk, _>(raw, |p: SkipAskParams| async move {
-                let turns = panel.turns_for(&p)?;
-                let reply = crate::cloud_chat::ask_once(core, turns).await?;
-                Ok(answer_of(&reply.message))
+                panel.ask(owner, &p).await
             })
             .await
         }
         method::SkipPanelAskStream::NAME => {
             answer::<method::SkipPanelAskStream, _>(raw, |p: SkipAskParams| async move {
-                panel.ask_stream(core, &p)
+                panel.ask_stream(owner, &p).await
             })
             .await
         }
         method::SkipPanelAskRead::NAME => {
             answer::<method::SkipPanelAskRead, _>(raw, |p: SkipAskReadParams| async move {
-                answers::read(&p).await
+                answers::read(owner, &p).await
             })
             .await
         }
         method::SkipPanelAskCancel::NAME => {
             answer::<method::SkipPanelAskCancel, _>(raw, |p: SkipAskCancelParams| async move {
-                Ok(answers::cancel(&p))
+                Ok(answers::cancel(owner, &p))
             })
             .await
         }
         method::SkipPanelVoiceState::NAME => {
             answer::<method::SkipPanelVoiceState, _>(raw, |_: NoParams| async {
-                Ok(panel.voice_state_now(core).await)
+                Ok(panel.voice_state())
             })
             .await
         }
         method::SkipPanelVoiceStart::NAME => {
             answer::<method::SkipPanelVoiceStart, _>(raw, |p: SkipVoiceStartParams| async move {
-                panel.voice_start(core, &p).await
+                panel.voice_start(&p)
             })
             .await
         }
         method::SkipPanelVoiceUsage::NAME => {
             answer::<method::SkipPanelVoiceUsage, _>(raw, |p: SkipVoiceUsageParams| async move {
-                panel.voice_usage(core, &p).await
+                panel.voice_usage(&p)
             })
             .await
         }

@@ -93,7 +93,13 @@ fn cursor_messaging_and_history_share_the_upload_control(runtime: &tokio::runtim
     listed["sessions"]
         .as_array_mut()
         .unwrap()
-        .push(local_session("cursor-cli", id, "test, 1,2", true, Value::Null));
+        .push(local_session(
+            "cursor-cli",
+            id,
+            "test, 1,2",
+            true,
+            Value::Null,
+        ));
     case.answer("sessions.list", listed);
     case.app.update_state(|state| {
         state
@@ -136,10 +142,15 @@ fn cursor_messaging_and_history_share_the_upload_control(runtime: &tokio::runtim
         case.called("uploader.sessions.include")[0],
         json!({"session_keys": [key]})
     );
-    case.pump(|case| case.app.with_state(|state| {
-        state.sessions.iter().any(|session| session.session_id == id && session.included)
-            && state.busy_uploads.is_empty()
-    }));
+    case.pump(|case| {
+        case.app.with_state(|state| {
+            state
+                .sessions
+                .iter()
+                .any(|session| session.session_id == id && session.included)
+                && state.busy_uploads.is_empty()
+        })
+    });
     assert!(page.transcript.save.is_active());
 }
 
@@ -191,6 +202,7 @@ fn sessions_show_uploads_and_mutate_through_the_core(runtime: &tokio::runtime::R
     // A redraw with nothing changed keeps the rows, and so the scroll
     // position.
     let first = || named::<gtk::Button>(&chats.root, "agent-chat codex:one").remove(0);
+    case.settle();
     let before = first();
     case.app.render_page();
     assert_eq!(first(), before);
@@ -260,7 +272,8 @@ fn search_animation_closes_and_reopens_without_stale_dismissal(runtime: &tokio::
     case.sign_in();
     case.app.show_window();
     let shell = case.app.shell().unwrap();
-    let menu: gtk::MenuButton = named(&shell.header_search, "session-filters").remove(0);
+    let menu: gtk::MenuButton =
+        named(&shell.agent_chats.search_controls, "session-filters").remove(0);
     let popover = menu.popover().unwrap();
     case.pump(|_| menu.is_mapped() && menu.width() > 0);
     case.app.focus_search();
@@ -286,8 +299,11 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
     case.sign_in();
     let shell = case.app.shell().unwrap();
     let page = &shell.pages.sessions;
-    let filters: gtk::MenuButton =
-        named(&case.app.shell().unwrap().header_search, "session-filters").remove(0);
+    let filters: gtk::MenuButton = named(
+        &case.app.shell().unwrap().agent_chats.search_controls,
+        "session-filters",
+    )
+    .remove(0);
     let popover = filters.popover().unwrap();
     assert!(popover.is_autohide(), "Outside clicks dismiss search");
     assert!(
@@ -309,7 +325,7 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
     assert_eq!(page.search.text(), "is:active harness:codex");
     assert_eq!(
         named::<gtk::Button>(
-            &case.app.shell().unwrap().header_search,
+            &case.app.shell().unwrap().agent_chats.search_controls,
             "session-filter-chip-1"
         )
         .len(),
@@ -527,8 +543,11 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
         popover.is_visible(),
         "Like macOS, selecting a filter keeps the same popover open"
     );
-    let current: gtk::MenuButton =
-        named(&case.app.shell().unwrap().header_search, "session-filters").remove(0);
+    let current: gtk::MenuButton = named(
+        &case.app.shell().unwrap().agent_chats.search_controls,
+        "session-filters",
+    )
+    .remove(0);
     assert_eq!(
         current, filters,
         "Updating results must preserve the focused control"
@@ -568,7 +587,7 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
     }
 
     let clear: gtk::Button = named(
-        &case.app.shell().unwrap().header_search,
+        &case.app.shell().unwrap().agent_chats.search_controls,
         "session-search-clear",
     )
     .remove(0);
@@ -611,7 +630,7 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
         .set_session_search("fix harness:codex harness:claude -is:inactive project:\"my project\"");
     case.settle();
     let chip: gtk::Button = named(
-        &case.app.shell().unwrap().header_search,
+        &case.app.shell().unwrap().agent_chats.search_controls,
         "session-filter-chip-1",
     )
     .remove(0);
@@ -626,7 +645,7 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
     );
     assert!(
         named::<gtk::Button>(
-            &case.app.shell().unwrap().header_search,
+            &case.app.shell().unwrap().agent_chats.search_controls,
             "session-filter-chip-2"
         )
         .len()
@@ -635,13 +654,13 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
     );
     case.settle();
     let bar: gtk::Box = named(
-        &case.app.shell().unwrap().header_search,
+        &case.app.shell().unwrap().agent_chats.search_controls,
         "session-search-bar",
     )
     .remove(0);
     assert!(
-        bar.allocated_height() >= 44,
-        "Search has generous vertical padding: content={}, allocated={}",
+        bar.allocated_height() == 32,
+        "Search matches the prototype height: content={}, allocated={}",
         bar.height(),
         bar.allocated_height()
     );
@@ -650,7 +669,7 @@ fn session_filter_popover_matches_macos_interactions(runtime: &tokio::runtime::R
         .find_map(|controller| controller.downcast::<gtk::GestureClick>().ok())
         .unwrap();
     let remove: gtk::Button = named(
-        &case.app.shell().unwrap().header_search,
+        &case.app.shell().unwrap().agent_chats.search_controls,
         "session-filter-chip-1",
     )
     .remove(0);
@@ -911,9 +930,7 @@ fn sessions_cloud_delete_requires_confirmation(runtime: &tokio::runtime::Runtime
     assert!(case.called("uploader.sessions.exclude").is_empty());
 }
 
-fn chat_list_pages_older_history_on_scroll(runtime: &tokio::runtime::Runtime) {
-    let case = Case::new(runtime);
-    case.sign_in();
+fn explicit_pager_loads_legacy_history_only_after_cached_rows(runtime: &tokio::runtime::Runtime) {
     let rows: Vec<Value> = (0..503)
         .map(|i| {
             upload_row(
@@ -926,129 +943,83 @@ fn chat_list_pages_older_history_on_scroll(runtime: &tokio::runtime::Runtime) {
             )
         })
         .collect();
-    case.answer(
-        "uploader.sessions.list",
-        json!({"sharing_mode": "selected", "sessions": &rows[..500]}),
-    );
-    case.app.refresh_uploader(true);
-    case.app.window().present();
-    case.pump(|case| {
-        case.app
-            .with_state(|s| s.sessions.len() == 500 && !s.refreshing_uploader)
-    });
-    case.settle();
-    let shell = case.app.shell().unwrap();
-    assert!(buttons(&shell.agent_chats.root, "Load more").is_empty());
-    let refresh: Vec<gtk::Button> = descendants(case.app.window().upcast_ref())
-        .into_iter()
-        .filter_map(|w| w.downcast::<gtk::Button>().ok())
-        .filter(|b| b.tooltip_text().as_deref() == Some("Refresh sessions"))
-        .collect();
-    assert!(refresh.is_empty());
-    assert_eq!(case.app.with_state(|s| s.session_query.limit), 500);
-    // The sign-in preview count remains populated; it must not prevent
-    // pagination once the authoritative session list has arrived.
-    assert!(case.app.with_state(|s| s.preview_count) > 0);
-    // The core lists as many as the limit asks for, so a read that is not a
-    // longer one keeps the 500.
+    let case = Case::new(runtime);
+    case.sign_in();
     case.answer(
         "uploader.sessions.list",
         Answer::with(move |params| {
             let limit = params["limit"].as_u64().unwrap_or(500) as usize;
-            let listed = json!({"sharing_mode": "selected", "sessions": &rows[..limit.min(rows.len())]});
+            let listed =
+                json!({"sharing_mode":"selected","sessions": &rows[..limit.min(rows.len())]});
             async move { Ok(listed) }
         }),
     );
-    let scroller = &shell.agent_chats.scroller;
-    let adjustment = scroller.vadjustment();
-    // The session response arrives before GTK allocates the redrawn chats.
-    // Wait for the list to overflow its viewport, so scrolling exercises
-    // real layout.
+    case.app.refresh_uploader(true);
+    case.app.window().present();
     case.pump(|case| {
-        scroller.is_mapped()
-            && case.chats().len() == 300
-            && adjustment.page_size() > 0.0
-            && adjustment.upper() > adjustment.page_size() * 2.0
+        case.app.with_state(|state| {
+            state.sessions.len() == 500 && !state.refreshing_sessions && !state.stale_sessions
+        })
     });
-    assert_eq!(
-        case.app.with_state(|s| s.session_query.limit),
-        500,
-        "The first laid-out viewport must not load older history before scrolling"
-    );
-    // The end of the list first draws the chats already read, without
-    // reading more.
-    adjustment.set_value(adjustment.upper() - adjustment.page_size());
-    case.settle();
-    // Every chat read: the 500 listed and the chats only the relay knows.
-    let read = case.app.session_rows().len();
-    assert!(read > 500);
-    case.pump(|case| case.chats().len() > 300);
-    assert_eq!(case.chats().len(), read);
-    assert_eq!(case.app.with_state(|s| (s.sessions.len(), s.session_query.limit)), (500, 500));
-    // With every chat read drawn, the end reads older history.
-    case.pump(|case| {
-        adjustment.set_value(adjustment.upper() - adjustment.page_size());
-        case.app
-            .with_state(|s| s.sessions.len() == 503 && !s.refreshing_uploader)
-    });
-    assert_eq!(case.app.with_state(|s| s.session_query.limit), 1000);
-    adjustment.set_value(adjustment.upper() - adjustment.page_size());
-    case.settle();
-    assert_eq!(case.app.with_state(|s| s.session_query.limit), 1000);
-
-    // Keep an unrelated status response from painting the synthetic prefix;
-    // the session reply still replaces it through the real paging transport.
-    case.answer(
-        "uploader.status",
-        Answer::with(|_| async { std::future::pending().await }),
-    );
-    // Boundary decisions depend on the authoritative loaded row count.
-    let capped_rows = || {
-        let template = case.app.with_state(|s| s.sessions[0].clone());
-        (0..10_000)
-            .map(|index| {
-                let mut row = template.clone();
-                row.session_id = format!("rw_history_{index:05}");
-                row.title = format!("History session {index}");
-                row
-            })
-            .collect()
+    let shell = case.app.shell().unwrap();
+    let sizes: Vec<gtk::DropDown> = widgets(&shell.agent_chats.root)
+        .into_iter()
+        .filter(|choice: &gtk::DropDown| {
+            choice
+                .model()
+                .and_downcast::<gtk::StringList>()
+                .is_some_and(|model| model.string(0).as_deref() == Some("10"))
+        })
+        .collect();
+    sizes[0].set_selected(3);
+    let next = || {
+        widgets::<gtk::Button>(&shell.agent_chats.root)
+            .into_iter()
+            .find(|button| button.tooltip_text().as_deref() == Some("Next page"))
+            .unwrap()
     };
-    let prefix = capped_rows();
-    // The last chats drawn are laid out before the end is reached again,
-    // or the list's end is not yet its end (slow runners, GTK 4.6).
-    case.pump(|_| shell.agent_chats.laid_out());
-    case.app.update_state(|state| {
-        state.sessions = prefix;
-        state.session_query.limit = 9750;
-    });
-    adjustment.set_value(adjustment.upper() - adjustment.page_size());
-    adjustment.emit_by_name::<()>("value-changed", &[]);
-    assert_eq!(
-        case.app.with_state(|s| s.session_query.limit),
-        10_000,
-        "The final legacy page must clamp to the core's cap"
-    );
-    case.pump(|case| {
-        case.called("uploader.sessions.list")
-            .iter()
-            .any(|params| params["limit"] == 10_000)
-            && case.app.with_state(|state| !state.refreshing_sessions)
-    });
-    let prefix = capped_rows();
-    case.app.update_state(|state| state.sessions = prefix);
-    let requests = case.called("uploader.sessions.list").len();
+    let adjustment = shell.agent_chats.scroller.vadjustment();
     adjustment.set_value(adjustment.upper() - adjustment.page_size());
     for _ in 0..3 {
         adjustment.emit_by_name::<()>("value-changed", &[]);
     }
-    assert_eq!(case.app.with_state(|s| s.session_query.limit), 10_000);
-    assert!(case.app.with_state(|s| !s.refreshing_sessions));
+    case.settle();
+    assert_eq!(case.app.with_state(|state| state.session_query.limit), 500);
+    assert!(case.app.with_state(|state| state.preview_count) > 0);
+    let cached_pages = case.app.session_rows().len().div_ceil(100);
+    for _ in 1..cached_pages {
+        next().emit_clicked();
+    }
+    assert_eq!(
+        case.app.with_state(|state| state.session_query.limit),
+        500,
+        "Presentation navigation uses cached rows first"
+    );
+    assert!(case
+        .called("uploader.sessions.list")
+        .iter()
+        .all(|params| params["limit"].as_u64().unwrap_or(500) == 500));
+    next().emit_clicked();
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.sessions.len() == 503 && !state.refreshing_sessions)
+    });
+    assert_eq!(case.app.with_state(|state| state.session_query.limit), 1000);
+    assert!(
+        !next().is_sensitive(),
+        "No older prefix remains after the shorter final legacy response"
+    );
+    let reads = case.called("uploader.sessions.list").len();
+    for _ in 0..3 {
+        adjustment.emit_by_name::<()>("value-changed", &[]);
+    }
+    case.settle();
     assert_eq!(
         case.called("uploader.sessions.list").len(),
-        requests,
-        "Repeated bottom-of-list signals at the cap must not queue another request"
+        reads,
+        "Scroll never queues another legacy request"
     );
+    assert_eq!(case.app.with_state(|state| state.session_query.limit), 1000);
 }
 
 fn chat_list_follows_the_search(runtime: &tokio::runtime::Runtime) {
@@ -1059,14 +1030,24 @@ fn chat_list_follows_the_search(runtime: &tokio::runtime::Runtime) {
     let page = &shell.pages.sessions;
     // Sessions lists the chats the core and Cloud know, in the order read.
     assert_eq!(case.chats().len(), 5);
-    assert_eq!(case.chats(), case.app.session_rows().iter().map(|row| row.key()).collect::<Vec<_>>());
+    assert_eq!(
+        case.chats(),
+        case.app
+            .session_rows()
+            .iter()
+            .map(|row| row.key())
+            .collect::<Vec<_>>()
+    );
     let shown = labels(&shell.agent_chats.root);
     assert!(shown.contains(&"API work".into()));
-    assert!(shown.contains(&"All".into()));
+    assert!(shown.contains(&"Rows per page".into()));
     case.app.set_session_search("title: \"API work\"");
     case.settle();
-    let filters: gtk::MenuButton =
-        named(&case.app.shell().unwrap().header_search, "session-filters").remove(0);
+    let filters: gtk::MenuButton = named(
+        &case.app.shell().unwrap().agent_chats.search_controls,
+        "session-filters",
+    )
+    .remove(0);
     filters.popup();
     buttons(&filters.popover().unwrap(), "Active")[0].emit_clicked();
     case.settle();
@@ -1075,8 +1056,11 @@ fn chat_list_follows_the_search(runtime: &tokio::runtime::Runtime) {
         page.search.text().trim_end(),
         "title:\"API work\" is:active"
     );
-    let filters: gtk::MenuButton =
-        named(&case.app.shell().unwrap().header_search, "session-filters").remove(0);
+    let filters: gtk::MenuButton = named(
+        &case.app.shell().unwrap().agent_chats.search_controls,
+        "session-filters",
+    )
+    .remove(0);
     filters.popup();
     buttons(&filters.popover().unwrap(), "Uploaded")[0].emit_clicked();
     case.settle();
@@ -1086,7 +1070,7 @@ fn chat_list_follows_the_search(runtime: &tokio::runtime::Runtime) {
         "title:\"API work\" is:active upload:uploaded"
     );
     named::<gtk::Button>(
-        &case.app.shell().unwrap().header_search,
+        &case.app.shell().unwrap().agent_chats.search_controls,
         "session-search-clear",
     )[0]
     .emit_clicked();
@@ -1375,10 +1359,9 @@ fn receive_messages_retires_reads_before_acknowledgement(runtime: &tokio::runtim
 /// The cloud Skip lead is listed first under Agents elsewhere, even though
 /// it is someone else's agent, and a reply of its that ends with a task's
 /// details draws them as a card.
-fn chat_lists_the_skip_lead_and_draws_its_task_card(runtime: &tokio::runtime::Runtime) {
+fn chat_does_not_offer_workspace_skip_as_a_local_assistant(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     let mut agents = roster();
-    // The cloud Skip lead is someone else's agent: listed all the same.
     agents["agents"].as_array_mut().unwrap().push(roster_agent(
         "skip",
         "skip@cloud",
@@ -1389,41 +1372,18 @@ fn chat_lists_the_skip_lead_and_draws_its_task_card(runtime: &tokio::runtime::Ru
         false,
     ));
     case.answer("roster.list", agents);
-    let task = r#"SKIP_APP_TASK {"version":1,"taskId":"T12","title":"Ship unified chat","state":"in_progress","owner":"khaliq","nextAction":"Review the GTK slice","observedAt":"2026-11-27T10:00:00Z","agents":[{"name":"gtk-dev","machine":"example.test","model":"opus","harness":"claude","lifecycle":"offline"}],"agentsOmitted":1}"#;
-    case.answer(
-        "messages.history",
-        json!({"identity": "ada", "messages": [
-            {"id": "s1", "sender": "skip", "sender_id": null, "sender_address": "skip@cloud",
-             "text": format!("T12 is on track.\n\n{task}"), "created_at": "2026-11-27T10:00:00Z",
-             "thread_id": null, "mine": false},
-        ]}),
-    );
     case.sign_in();
     let shell = case.app.shell().unwrap();
     case.app.show_chat_page(None);
-    let page = &shell.pages.chat;
-    // Listed without a search, at the head of the agents elsewhere.
-    case.pump(|_| labels(&page.root).contains(&"skip".into()));
-    let listed = labels(&page.root);
-    let at = |name: &str| listed.iter().position(|label| label == name).unwrap();
-    assert!(at("Agents elsewhere") < at("skip") && at("skip") < at("remote"));
-    case.app.show_chat_page(Some("elsewhere:skip@cloud"));
-    let messages = &page.thread.messages;
-    case.pump(|_| labels(messages).contains(&"Ship unified chat".into()));
-    let shown = labels(messages);
-    assert!(shown.contains(&"T12 is on track.".into()), "{shown:?}");
-    assert!(shown.contains(&"Review the GTK slice".into()), "{shown:?}");
-    assert!(shown.contains(&"AGENTS · 2".into()), "{shown:?}");
+    case.settle();
     assert!(
-        shown
-            .iter()
-            .any(|label| label == "example.test · opus · claude · Age unknown"),
-        "{shown:?}"
+        !labels(&shell.pages.chat.root).contains(&"skip".into()),
+        "the workspace's Skip is not offered as every user's assistant"
     );
-    assert!(
-        !shown.iter().any(|label| label.contains("SKIP_APP_TASK")),
-        "the task line is not shown: {shown:?}"
-    );
+    assert!(!case
+        .called("messages.history")
+        .iter()
+        .any(|params| params["endpoint"] == "skip" || params["endpoint"] == "skip@cloud"));
 }
 
 /// A screenshot posted over Agent Relay reaches a local agent as a line
@@ -1500,7 +1460,8 @@ fn chat_draws_an_image_posted_over_relay(runtime: &tokio::runtime::Runtime) {
         !labels(messages)
             .iter()
             .any(|label| label.contains("saved to")),
-        "the saved-file line is not shown"
+        "the saved-file line is not shown: {:?}",
+        labels(messages)
     );
     let pictures: Vec<gtk::Picture> = widgets::<gtk::Picture>(messages)
         .into_iter()
@@ -1554,7 +1515,12 @@ fn chat_draws_an_image_posted_over_relay(runtime: &tokio::runtime::Runtime) {
             .chunks_exact(4)
             .filter(|p| {
                 let (b, g, r) = (p[0], p[1], p[2]);
-                g < 40 && if red { r > 215 && b < 40 } else { b > 215 && r < 40 }
+                g < 40
+                    && if red {
+                        r > 215 && b < 40
+                    } else {
+                        b > 215 && r < 40
+                    }
             })
             .count();
         assert!(
@@ -1614,7 +1580,10 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     assert!(labels(&page.transcript.sidebar).contains(&"Upload session".into()));
     assert!(labels(&page.transcript.sidebar).contains(&"Agent name".into()));
     assert!(labels(&page.transcript.title_group).contains(&"Fix login".into()));
-    assert!(page.transcript.title_group.is_ancestor(&page.transcript.sidebar));
+    assert!(page
+        .transcript
+        .title_group
+        .is_ancestor(&page.transcript.sidebar));
     for action in [
         &page.transcript.open,
         &page.transcript.copy_name,
@@ -1717,12 +1686,12 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
         .called("sessions.transcript")
         .iter()
         .any(|read| read["session_id"] == "one" && read["cursor"] == json!({"id":3,"ts_ms":3})));
-    // The brand opens Home; Sessions is where it was left.
+    // The navigation control returns to Sessions.
     shell.sessions_button.emit_clicked();
-    assert_eq!(case.app.page(), Page::Home);
+    assert_eq!(case.app.page(), Page::Sessions);
     case.app.go(Page::Sessions);
     assert_eq!(shell.page_stack.visible_child_name().unwrap(), "sessions");
-    assert!(shell.header_search.first_child().unwrap().get_visible());
+    assert!(shell.agent_chats.search_controls.get_visible());
     assert_eq!(case.chats(), before);
     assert!(case.desktop.opened.borrow().is_empty());
     case.open_chat("codex:thread-1");
@@ -1776,23 +1745,39 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     case.pump(|_| page.transcript.refresh.is_mapped() && page.transcript.refresh.is_sensitive());
     let reads = case.called("sessions.transcript").len();
     page.transcript.refresh.emit_clicked();
-    assert!(!page.transcript.refresh.is_sensitive(), "Refresh starts a genuine transcript read");
+    assert!(
+        !page.transcript.refresh.is_sensitive(),
+        "Refresh starts a genuine transcript read"
+    );
     case.pump(|case| case.called("sessions.transcript").len() > reads);
     let refreshed = &case.called("sessions.transcript")[reads];
     assert_eq!(refreshed["source"], "claude");
     assert_eq!(refreshed["session_id"], "two");
     assert!(refreshed.get("cursor").is_none_or(Value::is_null));
     assert_eq!(refreshed["following"], false);
-    case.pump(|_| page.transcript.refresh.is_sensitive()
-        && labels(messages).contains(&"Last message".into()));
+    case.pump(|_| {
+        page.transcript.refresh.is_sensitive() && labels(messages).contains(&"Last message".into())
+    });
     case.settle();
     assert_session_open_action(&page.transcript.open, "claudecode", "Resume in Terminal");
     let actions = page.transcript.open.parent().unwrap();
     let open = page.transcript.open.compute_bounds(&actions).unwrap();
     let refresh = page.transcript.refresh.compute_bounds(&actions).unwrap();
-    assert_eq!(open.width(), actions.width() as f32, "Refreshed Claude action still fills its sidebar row");
-    assert_eq!(open.width(), refresh.width(), "Open and Refresh have the same full width after a real plan reply");
-    assert_eq!(open.height(), refresh.height(), "Open and Refresh retain matching outer height after refresh");
+    assert_eq!(
+        open.width(),
+        actions.width() as f32,
+        "Refreshed Claude action still fills its sidebar row"
+    );
+    assert_eq!(
+        open.width(),
+        refresh.width(),
+        "Open and Refresh have the same full width after a real plan reply"
+    );
+    assert_eq!(
+        open.height(),
+        refresh.height(),
+        "Open and Refresh retain matching outer height after refresh"
+    );
     assert_eq!(
         *case.desktop.opened.borrow(),
         vec!["cd -- '/w/web' && claude --resume 'two'"]
@@ -2685,8 +2670,8 @@ pub const TESTS: &[(&str, Test)] = &[
         sessions_cloud_delete_requires_confirmation,
     ),
     (
-        "chat_list_pages_older_history_on_scroll",
-        chat_list_pages_older_history_on_scroll,
+        "explicit_pager_loads_legacy_history_only_after_cached_rows",
+        explicit_pager_loads_legacy_history_only_after_cached_rows,
     ),
     (
         "search_animation_closes_and_reopens_without_stale_dismissal",
@@ -2713,17 +2698,14 @@ pub const TESTS: &[(&str, Test)] = &[
         chat_draws_an_image_posted_over_relay,
     ),
     (
-        "chat_lists_the_skip_lead_and_draws_its_task_card",
-        chat_lists_the_skip_lead_and_draws_its_task_card,
+        "chat_does_not_offer_workspace_skip_as_a_local_assistant",
+        chat_does_not_offer_workspace_skip_as_a_local_assistant,
     ),
     (
         "conversations_follow_latest_and_leave_scrollback_in_place",
         conversations_follow_latest_and_leave_scrollback_in_place,
     ),
-    (
-        "chat_list_follows_the_search",
-        chat_list_follows_the_search,
-    ),
+    ("chat_list_follows_the_search", chat_list_follows_the_search),
     (
         "receive_messages_pending_and_failure",
         receive_messages_pending_and_failure,
@@ -2987,49 +2969,32 @@ fn saved_views_save_restore_and_delete(runtime: &tokio::runtime::Runtime) {
     case.sign_in();
     case.app.show_window();
     case.settle();
-    case.app.set_session_search("updated:>=2026-10-08");
-    let expected = case.app.session_view_configuration();
     let shell = case.app.shell().unwrap();
-    let menus = named::<gtk::MenuButton>(&shell.header_search, "saved-session-views");
-    assert_eq!(menus.len(), 1, "One bookmark opens saved views");
-    let menu = menus[0].clone();
-    let bar: gtk::Box = named(&shell.header_search, "session-search-bar").remove(0);
+    let menu: gtk::MenuButton =
+        named(&shell.agent_chats.search_controls, "saved-session-views").remove(0);
     assert!(
-        !menu.is_ancestor(&bar),
-        "Saved views sits outside the search box"
+        !menu.parent().unwrap().is_visible(),
+        "Default thread view has no Save view controls"
     );
-    assert!(named::<gtk::MenuButton>(&shell.header_search, "save-session-view").is_empty());
-    assert!(!menu.has_css_class("bookmarked"));
+    case.app.set_session_search("updated:>=2026-10-08");
+    case.settle();
+    let expected = case.app.session_view_configuration();
+    assert!(menu.parent().unwrap().is_visible());
     menu.popup();
     case.settle();
     let pop = menu.popover().unwrap();
-    let save_current = buttons(&pop, "Save current view").remove(0);
-    assert!(
-        save_current.has_css_class("primary"),
-        "Save current view uses the Agent Relay brand button"
-    );
-    save_current.emit_clicked();
-    case.settle();
     let entry: gtk::Entry = named(&pop, "saved-view-name").remove(0);
     let confirm: gtk::Button = named(&pop, "confirm-save-session-view").remove(0);
     assert!(!confirm.is_sensitive());
     entry.set_text("Last week");
     named::<gtk::CheckButton>(&pop, "saved-view-default")[0].set_active(true);
     assert!(confirm.is_sensitive());
-    // Enter in the name field is the same action as the Save button.
     entry.emit_activate();
     case.settle();
     assert!(!pop.is_visible());
     assert!(
-        menu.has_css_class("bookmarked"),
-        "Saving the current configuration fills the bookmark"
-    );
-    case.app.set_session_search("updated:>=2026-10-09");
-    assert!(!menu.has_css_class("bookmarked"));
-    case.app.set_session_search("updated:>=2026-10-08");
-    assert!(
-        menu.has_css_class("bookmarked"),
-        "Returning to a saved configuration fills it again"
+        !menu.parent().unwrap().is_visible(),
+        "A matching saved view hides Save view"
     );
     let persisted = Preferences::load(case.prefs_path.clone());
     let views = SavedSessionViews::from_value(persisted.get(SAVED_SESSION_VIEWS_KEY));
@@ -3038,32 +3003,27 @@ fn saved_views_save_restore_and_delete(runtime: &tokio::runtime::Runtime) {
     assert_eq!(view.configuration, expected);
     let id = view.id;
     case.app.set_session_search("project:other");
-    assert!(!menu.has_css_class("bookmarked"));
-    menu.popup();
     case.settle();
-    let pop = menu.popover().unwrap();
-    named::<gtk::Button>(&pop, &format!("open-saved-view-{id}"))[0].emit_clicked();
+    assert!(menu.parent().unwrap().is_visible());
+    named::<gtk::Button>(&shell.sidebar, &format!("open-saved-view-{id}"))[0].emit_clicked();
     case.settle();
     assert_eq!(case.app.session_view_configuration(), expected);
-    assert!(menu.has_css_class("bookmarked"));
-    menu.popup();
+    assert!(!menu.parent().unwrap().is_visible());
+    case.app.set_session_search("project:other");
     case.settle();
-    let delete: gtk::Button = named(&pop, &format!("delete-saved-view-{id}")).remove(0);
-    assert!(delete.is_focusable());
-    assert!(delete.grab_focus());
-    assert!(
-        delete.is_focus(),
-        "Delete receives keyboard focus even when another app has the active window"
-    );
-    delete.emit_clicked();
+    buttons(&shell.agent_chats.search_controls, "Reset")[0].emit_clicked();
     case.settle();
-    assert!(case.app.saved_session_views().views.is_empty());
-    assert!(
-        !menu.has_css_class("bookmarked"),
-        "Deleting the matching view clears the bookmark"
+    assert_eq!(
+        case.app.session_view_configuration(),
+        expected,
+        "Reset restores the default saved view"
     );
+    let mut views = case.app.saved_session_views();
+    views.delete(id);
+    case.app.store_saved_session_views(&views).unwrap();
+    case.settle();
+    assert!(named::<gtk::Button>(&shell.sidebar, &format!("open-saved-view-{id}")).is_empty());
     assert_eq!(case.app.saved_session_views().default_id, None);
-    assert!(labels(&pop).contains(&"Save a search and table layout to use it again.".to_owned()));
     let persisted = Preferences::load(case.prefs_path.clone());
     assert!(
         SavedSessionViews::from_value(persisted.get(SAVED_SESSION_VIEWS_KEY))
@@ -3662,7 +3622,7 @@ fn sessions_title_blur_debounce_and_noop(runtime: &tokio::runtime::Runtime) {
         render_title_header(&case, &format!("{name}-resting"));
         named::<gtk::Button>(heading, "rename-session codex:one")[0].emit_clicked();
         case.settle();
-        assert_eq!(shell.header.height(), 64);
+        assert_eq!(shell.header.height(), 40);
         let field = named::<gtk::Entry>(heading, "session-title-entry codex:one").remove(0);
         assert!(field.has_css_class("session-title-entry"));
         render_title_header(&case, name);
@@ -3868,7 +3828,8 @@ fn an_upload_policy_the_organization_sets_replaces_the_rows(runtime: &tokio::run
     assert!(
         labels.contains(&agent_relay_app::models::settings_disclosure_policy(
             Some(SharingMode::All),
-            SharingMode::All
+            SharingMode::All,
+            false
         ))
     );
     // The other modes are not offered: the rows are removed, not locked.
@@ -3922,7 +3883,7 @@ fn uploads_waiting_for_the_organization_policy_lock_the_rows(runtime: &tokio::ru
         .expect("the first upload policy row");
     assert!(disclosure < first_row, "the disclosure follows the rows");
     for (title, detail) in agent_relay_app::models::sharing_disclosure_copy::points(
-        &agent_relay_app::models::settings_disclosure_policy(None, SharingMode::Selected),
+        &agent_relay_app::models::settings_disclosure_policy(None, SharingMode::Selected, false),
     ) {
         assert!(labels.contains(&title.to_string()), "{title} is missing");
         assert!(labels.contains(&detail), "{title}'s detail is missing");
@@ -4098,7 +4059,8 @@ fn a_remote_session_never_shows_for_another_workspace(runtime: &tokio::runtime::
     let case = Case::new(runtime);
     case.sign_in_home();
     case.pump(|case| case.app.with_state(|state| !state.roster.is_empty()));
-    case.app.update_state(|state| state.workspace.machine = Some("laptop".into()));
+    case.app
+        .update_state(|state| state.workspace.machine = Some("laptop".into()));
     case.app.go(Page::Machine);
     case.settle();
     let root = case.app.shell().unwrap().machine.root.clone();
@@ -4112,12 +4074,20 @@ fn a_remote_session_never_shows_for_another_workspace(runtime: &tokio::runtime::
     other["workspace"]["workspace_id"] = json!("rw-other");
     other["account"]["workspace_id"] = json!("rw-other");
     case.set_state(other);
-    case.pump(|case| case.app.with_state(|state| state.account().workspace_id.as_deref() == Some("rw-other")));
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.account().workspace_id.as_deref() == Some("rw-other"))
+    });
     case.app.go(Page::Home);
-    case.app.update_state(|state| state.workspace.machine = Some("laptop".into()));
+    case.app
+        .update_state(|state| state.workspace.machine = Some("laptop".into()));
     case.app.go(Page::Machine);
     case.settle();
     let root = case.app.shell().unwrap().machine.root.clone();
-    assert!(buttons(&root, REMOTE_BACK).is_empty(), "{:?}", labels(&root));
+    assert!(
+        buttons(&root, REMOTE_BACK).is_empty(),
+        "{:?}",
+        labels(&root)
+    );
     assert_eq!(opens(&root).len(), 1);
 }

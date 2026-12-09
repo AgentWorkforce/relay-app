@@ -59,7 +59,8 @@ struct SessionSearchSnapshot {
             if Task.isCancelled { break }
             let key: String
             switch grouping {
-            case .none: key = ""
+            case .none, .thread: key = ""
+            case .machine: key = "This computer"
             case .harness: key = harnessNames[row.source] ?? row.source
             case .project: key = row.project.isEmpty ? "No project" : row.project
             case .status: key = metadata[row.id]?.uploadState?.title ?? SessionUploadState.discovering.title
@@ -84,6 +85,15 @@ struct SessionTableGroup: Identifiable {
     let rows: [LocalSessionRow]
     let items: [Item]
     var id: String { key }
+
+    /// Every display mode uses the same bounded page; empty groups disappear.
+    static func onPage(_ groups: [Self], rows: [LocalSessionRow]) -> [Self] {
+        let ids = Set(rows.map(\.id))
+        return groups.compactMap { group in
+            let visible = group.rows.filter { ids.contains($0.id) }
+            return visible.isEmpty ? nil : Self(key: group.key, rows: visible)
+        }
+    }
 
     init(key: String, rows: [LocalSessionRow]) {
         self.key = key

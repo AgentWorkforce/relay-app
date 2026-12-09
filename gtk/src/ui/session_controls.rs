@@ -41,8 +41,8 @@ struct Choice {
 
 impl SessionControls {
     pub fn build(app: &App, search: &gtk::SearchEntry) -> Self {
-        // The Mac's header spaces the search field 20 points from its icon controls.
-        let root = hbox(20, &["session-controls"]);
+        // Search and changed-view controls share the prototype's eight-point gap.
+        let root = hbox(8, &["session-controls"]);
         root.set_hexpand(true);
         let filters = gtk::MenuButton::new();
         crate::ui::widgets::action_cursor(&filters);
@@ -52,7 +52,7 @@ impl SessionControls {
         filters.add_css_class("flat");
         filters.add_css_class("search-icon");
         filters.set_child(Some(&icon("edit-find-symbolic", 15)));
-        let filters_label = text("Search or filter sessions…", &["secondary"]);
+        let filters_label = text("Search or filter…", &["secondary"]);
         filters_label.set_xalign(0.0);
         filters_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         filters_label.set_max_width_chars(40);
@@ -104,7 +104,7 @@ impl SessionControls {
             parent.remove(search);
         }
         search.set_hexpand(true);
-        search.set_placeholder_text(Some("Search or filter sessions…"));
+        search.set_placeholder_text(Some("Search or filter…"));
         heading.prepend(search);
         let entry = search.clone();
         popover.connect_show(move |_| {
@@ -256,7 +256,7 @@ impl SessionControls {
         search_control.add_controller(clicks);
         root.prepend(&search_control);
         let saved_views = super::saved_session_views::SavedViewControls::build(app);
-        root.append(&saved_views.button);
+        root.append(&saved_views.root);
         let choices = Rc::new(RefCell::new(choices));
         let keyboard_choices = choices.clone();
         let keyboard_app = app.downgrade();
@@ -462,7 +462,7 @@ impl SessionControls {
             .join(" ");
         self.filters_label.set_text(if words.is_empty() {
             if query.terms.is_empty() {
-                "Search or filter sessions…"
+                "Search or filter…"
             } else {
                 "Add filters…"
             }

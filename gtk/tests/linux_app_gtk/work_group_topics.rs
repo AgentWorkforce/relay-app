@@ -2,7 +2,7 @@
 //! (`ui/work_group_topics.rs`): listed only when `work_groups.read`
 //! succeeded for the person signed in, in the Mac's `WorkGroupTopicRow`
 //! layout and words; unavailable, refused or inconsistent, Topics lists
-//! Skip's projects and nothing wider.
+//! the local session table and nothing wider.
 
 use super::pages::named;
 use super::*;
@@ -54,7 +54,12 @@ fn groups() -> Vec<Value> {
         vec![
             // `codex:one` is a session on this computer.
             member("codex", "one", json!("Lead session"), Value::Null),
-            member("claude", "elsewhere", json!("Spawned helper"), present_for(3600)),
+            member(
+                "claude",
+                "elsewhere",
+                json!("Spawned helper"),
+                present_for(3600),
+            ),
             member("codex", "unnamed", Value::Null, Value::Null),
         ],
     );
@@ -76,14 +81,24 @@ fn groups() -> Vec<Value> {
             "explicit",
             json!(IMPORT),
             "completed",
-            vec![member("codex", "import-a", json!("Import session"), Value::Null)],
+            vec![member(
+                "codex",
+                "import-a",
+                json!("Import session"),
+                Value::Null,
+            )],
         ),
         group(
             "suggested.similar",
             "suggested",
             Value::Null,
             "unknown",
-            vec![member("grok", "similar-a", json!("Similar session"), Value::Null)],
+            vec![member(
+                "grok",
+                "similar-a",
+                json!("Similar session"),
+                Value::Null,
+            )],
         ),
         export,
     ]
@@ -119,16 +134,12 @@ fn topics(runtime: &tokio::runtime::Runtime, prepare: impl FnOnce(&FakeCore)) ->
     });
     case.sign_in();
     let shell = case.app.shell().unwrap();
-    let mut toggles = Vec::new();
-    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
-        if let Some(toggle) = widget.downcast_ref::<gtk::ToggleButton>() {
-            if toggle.label().as_deref() == Some(AGENT_CHATS_TOPICS) {
-                toggles.push(toggle.clone());
-            }
-        }
-    });
-    toggles.pop().expect("the Topics mode").set_active(true);
-    case.pump(|case| case.app.with_state(|state| state.workspace.projects.is_some()));
+    assert_eq!(
+        case.app.session_view_configuration().grouping,
+        5,
+        "By thread is the default"
+    );
+    case.pump(|case| !case.called(READ).is_empty() || !case.app.bridge().offers(READ));
     case.settle();
     case
 }
@@ -142,15 +153,7 @@ fn says(case: &Case, words: &str) -> bool {
 }
 
 fn search(case: &Case, words: &str) {
-    let shell = case.app.shell().unwrap();
-    let mut entries = Vec::new();
-    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
-        if let Some(entry) = widget.downcast_ref::<gtk::SearchEntry>() {
-            entries.push(entry.clone());
-        }
-    });
-    entries.pop().expect("the topics search").set_text(words);
-    // The entry debounces its change.
+    case.app.set_session_search(words);
     case.settle();
 }
 
@@ -165,6 +168,9 @@ fn session(case: &Case, key: &str) -> gtk::Button {
     let root = case.app.shell().unwrap().agent_chats.root.clone();
     named::<gtk::Button>(&root, &format!("work-group-session {key}"))
         .pop()
+        .or_else(|| {
+            named::<gtk::Button>(&root, &format!("agent-chat {}", key.replace('/', ":"))).pop()
+        })
         .unwrap_or_else(|| panic!("no session {key} among {:?}", shown(case)))
 }
 
@@ -182,7 +188,10 @@ fn topics_list_the_work_groups_read_for_the_person(runtime: &tokio::runtime::Run
     assert_eq!(case.called(READ), [json!({})]);
     let all = shown(&case);
     assert!(says(&case, TOPICS_FROM_PIPELINE), "{all:?}");
-    assert!(!says(&case, TOPICS_FROM_SKIP) && !says(&case, SKIP_PROJECT), "{all:?}");
+    assert!(
+        !says(&case, TOPICS_FROM_SKIP) && !says(&case, SKIP_PROJECT),
+        "{all:?}"
+    );
 
     // Open requests first, finished work last; otherwise the pipeline's order.
     let at = |words: &str| {
@@ -197,11 +206,22 @@ fn topics_list_the_work_groups_read_for_the_person(runtime: &tokio::runtime::Run
     let export = header(&case, "explicit.export");
     assert_eq!(
         labels(&export),
-        [EXPORT, "example/demo#7, example/demo#11", "3 sessions", "1 active", "1"]
+        [
+            EXPORT,
+            "example/demo#7, example/demo#11",
+            "3 sessions",
+            "1 active",
+            "1"
+        ]
     );
     let mut hints = Vec::new();
-    walk(export.upcast_ref(), &mut |widget| hints.extend(widget.tooltip_text()));
-    assert!(hints.iter().any(|hint| hint == "1 open request"), "{hints:?}");
+    walk(export.upcast_ref(), &mut |widget| {
+        hints.extend(widget.tooltip_text())
+    });
+    assert!(
+        hints.iter().any(|hint| hint == "1 open request"),
+        "{hints:?}"
+    );
     assert_eq!(
         labels(&header(&case, "suggested.similar")),
         [WORK_GROUP_UNTITLED, WORK_GROUP_SUGGESTED, "1 session"]
@@ -212,18 +232,31 @@ fn topics_list_the_work_groups_read_for_the_person(runtime: &tokio::runtime::Run
     );
 
     // A topic opens to its sessions, indented under their spawner.
-    assert!(!says(&case, "Lead session"));
+    assert!(says(&case, "API work"), "Threads start expanded");
     export.emit_clicked();
     case.settle();
-    for name in ["Lead session", "Spawned helper", "codex session"] {
+    assert!(!says(&case, "Spawned helper"), "Collapse hides members");
+    export.emit_clicked();
+    case.settle();
+    for name in ["API work", "Spawned helper", "codex session"] {
         assert!(says(&case, name), "{name} in {:?}", shown(&case));
     }
-    let indent = |key: &str| session(&case, key).child().unwrap().margin_start();
+    let indent = |key: &str| {
+        let row = session(&case, key);
+        let base = if row.widget_name().starts_with("work-group-session ") {
+            6
+        } else {
+            0
+        };
+        row.child().unwrap().margin_start() - base
+    };
     assert!(indent("claude/elsewhere") > indent("codex/one"));
     assert_eq!(indent("codex/unnamed"), indent("codex/one"));
     let dots = |button: &gtk::Button| {
         let mut dots = 0;
-        walk(button.upcast_ref(), &mut |widget| dots += usize::from(widget.has_css_class("dot-green")));
+        walk(button.upcast_ref(), &mut |widget| {
+            dots += usize::from(widget.has_css_class("dot-green"))
+        });
         dots
     };
     assert_eq!(dots(&session(&case, "claude/elsewhere")), 1);
@@ -249,15 +282,17 @@ fn topics_list_the_work_groups_read_for_the_person(runtime: &tokio::runtime::Run
 fn topics_from_the_pipeline_may_be_empty(runtime: &tokio::runtime::Runtime) {
     let case = topics(runtime, |core| core.answer(READ, read(Vec::new())));
     case.pump(|case| says(case, TOPICS_FROM_PIPELINE));
-    assert!(says(&case, TOPICS_FROM_PIPELINE_EMPTY), "{:?}", shown(&case));
+    assert!(
+        says(&case, TOPICS_FROM_PIPELINE_EMPTY),
+        "{:?}",
+        shown(&case)
+    );
     assert!(!says(&case, SKIP_PROJECT));
 }
 
 /// A core without the method, an unavailable or refused read, and pages
-/// that are not one traversal for this workspace all show Skip's projects.
-fn topics_fall_back_to_skips_projects_when_work_groups_cannot_be_read(
-    runtime: &tokio::runtime::Runtime,
-) {
+/// that are not one traversal for this workspace all show the ordinary session table.
+fn topics_fall_back_to_sessions_when_work_groups_cannot_be_read(runtime: &tokio::runtime::Runtime) {
     let answers: [(&str, Option<Value>); 5] = [
         ("a core without the method", None),
         (
@@ -270,7 +305,10 @@ fn topics_fall_back_to_skips_projects_when_work_groups_cannot_be_read(
         ),
         (
             "another workspace's pages",
-            Some(fake_core::work_groups(&[page("another-workspace", groups())])),
+            Some(fake_core::work_groups(&[page(
+                "another-workspace",
+                groups(),
+            )])),
         ),
         (
             "a group repeated across pages",
@@ -290,33 +328,80 @@ fn topics_fall_back_to_skips_projects_when_work_groups_cannot_be_read(
         case.pump(|case| case.called(READ).len() == usize::from(offered));
         case.settle();
         let all = shown(&case);
-        assert!(says(&case, TOPICS_FROM_SKIP), "{name}: {all:?}");
-        assert!(says(&case, SKIP_PROJECT), "{name}: {all:?}");
-        assert!(!says(&case, TOPICS_FROM_PIPELINE) && !says(&case, EXPORT), "{name}: {all:?}");
-        assert!(case.app.with_state(|state| state.work_groups.topics.is_none()), "{name}");
+        assert!(
+            says(
+                &case,
+                "Task grouping is not available yet. Your sessions are listed below."
+            ),
+            "{name}: {all:?}"
+        );
+        assert!(
+            says(&case, "Fix login") && !says(&case, SKIP_PROJECT),
+            "{name}: {all:?}"
+        );
+        assert!(
+            case.called("chat.projects").is_empty(),
+            "No workspace Skip fallback"
+        );
+        assert!(
+            !says(&case, TOPICS_FROM_PIPELINE) && !says(&case, EXPORT),
+            "{name}: {all:?}"
+        );
+        assert!(
+            case.app
+                .with_state(|state| state.work_groups.topics.is_none()),
+            "{name}"
+        );
     }
 }
 
-/// An outage keeps what is shown; a refusal drops it for Skip's projects.
+/// An outage keeps what is shown; a refusal drops it and lists ordinary sessions.
 fn an_outage_keeps_the_topics_and_a_refusal_drops_them(runtime: &tokio::runtime::Runtime) {
     let case = topics(runtime, |core| core.answer(READ, read(groups())));
     case.pump(|case| says(case, EXPORT));
-    case.answer(READ, Answer::fail(ErrorKind::CloudFailed, "Agent Relay Cloud is unreachable."));
+    case.answer(
+        READ,
+        Answer::fail(ErrorKind::CloudFailed, "Agent Relay Cloud is unreachable."),
+    );
     read_again(&case);
-    assert!(says(&case, EXPORT) && says(&case, TOPICS_FROM_PIPELINE), "{:?}", shown(&case));
+    assert!(
+        says(&case, EXPORT) && says(&case, TOPICS_FROM_PIPELINE),
+        "{:?}",
+        shown(&case)
+    );
     case.answer(READ, fake_core::no_work_groups("denied", "Not a member."));
     read_again(&case);
-    case.pump(|case| says(case, TOPICS_FROM_SKIP));
-    assert!(says(&case, SKIP_PROJECT) && !says(&case, EXPORT), "{:?}", shown(&case));
+    case.pump(|case| {
+        says(
+            case,
+            "Task grouping is not available yet. Your sessions are listed below.",
+        )
+    });
+    assert!(
+        !says(&case, SKIP_PROJECT) && !says(&case, EXPORT),
+        "{:?}",
+        shown(&case)
+    );
 }
 
 /// A session's presence lapses at its expiry, without another read.
 fn a_topics_presence_lapses_at_its_expiry(runtime: &tokio::runtime::Runtime) {
     let case = topics(runtime, |core| {
-        let members = vec![member("codex", "one", json!("Lead session"), present_for(2))];
+        let members = vec![member(
+            "codex",
+            "one",
+            json!("Lead session"),
+            present_for(2),
+        )];
         core.answer(
             READ,
-            read(vec![group("explicit.export", "explicit", json!(EXPORT), "open", members)]),
+            read(vec![group(
+                "explicit.export",
+                "explicit",
+                json!(EXPORT),
+                "open",
+                members,
+            )]),
         );
     });
     case.pump(|case| says(case, EXPORT));
@@ -340,15 +425,22 @@ fn another_workspace_never_sees_the_last_ones_work_groups(runtime: &tokio::runti
     next["account"]["workspace_id"] = json!("another-workspace");
     case.set_state(next);
     case.pump(|case| {
-        case.app
-            .with_state(|state| state.account().workspace_id.as_deref() == Some("another-workspace"))
+        case.app.with_state(|state| {
+            state.account().workspace_id.as_deref() == Some("another-workspace")
+        })
     });
     case.app.go(Page::Sessions);
     // The core still answers with the last workspace's pages.
     case.pump(|case| case.called(READ).len() > reads);
     case.settle();
-    assert!(!says(&case, EXPORT) && !says(&case, TOPICS_FROM_PIPELINE), "{:?}", shown(&case));
-    assert!(case.app.with_state(|state| state.work_groups.topics.is_none()));
+    assert!(
+        !says(&case, EXPORT) && !says(&case, TOPICS_FROM_PIPELINE),
+        "{:?}",
+        shown(&case)
+    );
+    assert!(case
+        .app
+        .with_state(|state| state.work_groups.topics.is_none()));
 }
 
 pub const TESTS: &[(&str, Test)] = &[
@@ -361,8 +453,8 @@ pub const TESTS: &[(&str, Test)] = &[
         topics_from_the_pipeline_may_be_empty,
     ),
     (
-        "topics_fall_back_to_skips_projects_when_work_groups_cannot_be_read",
-        topics_fall_back_to_skips_projects_when_work_groups_cannot_be_read,
+        "topics_fall_back_to_sessions_when_work_groups_cannot_be_read",
+        topics_fall_back_to_sessions_when_work_groups_cannot_be_read,
     ),
     (
         "an_outage_keeps_the_topics_and_a_refusal_drops_them",

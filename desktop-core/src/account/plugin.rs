@@ -166,6 +166,17 @@ impl Account {
 /// The methods this account answers, as a build registers them.
 pub struct AccountMethods(pub Arc<Account>);
 
+impl AccountMethods {
+    /// Who a Skip question from `context` belongs to: this core's account
+    /// and the bridge connection.
+    fn skip_owner(&self, context: &CallContext) -> crate::skip_panel::answers::Owner {
+        crate::skip_panel::answers::Owner {
+            core: Arc::as_ptr(&self.0) as usize,
+            connection: context.connection_id,
+        }
+    }
+}
+
 impl MethodExtension for AccountMethods {
     fn specs(&self) -> Vec<MethodSpec> {
         crate::contract::account_specs()
@@ -200,7 +211,7 @@ impl MethodExtension for AccountMethods {
             }
             if method.starts_with("skip_panel.") {
                 let panel = crate::skip_panel::for_core(core);
-                if let Some(answer) = crate::skip_panel::call(core, &panel, method, raw.clone()).await {
+                if let Some(answer) = crate::skip_panel::call(core, context, self.skip_owner(context), &panel, method, raw.clone()).await {
                     return Some(answer);
                 }
             }
@@ -232,9 +243,12 @@ impl MethodExtension for AccountMethods {
     }
 
     /// A bridge connection ended: the service callers release what it held
-    /// (`docs/service-callers-auth.md`, `connection_closed`).
+    /// (`docs/service-callers-auth.md`, `connection_closed`), and Skip's
+    /// questions it asked stop.
     fn connection_closed(&self, context: &CallContext) {
         self.0.service_callers.callers.connection_closed(context);
+        // Skip's questions it asked stop, with their provider runs.
+        crate::skip_panel::answers::connection_closed(self.skip_owner(context));
     }
 }
 
@@ -463,9 +477,11 @@ impl AccountPlugin for Plugin {
 
     /// Turning Claude Code cloud sessions on here, beside the text that
     /// explains macOS's prompt, is the one moment the app asks for Keychain
-    /// access.
+    /// access. Choosing `auto_activate` ends an upgrade's Auto-connect that
+    /// follows Upload policy (`history::auto_connect`).
     fn person_changed_settings(&self, changes: &serde_json::Map<String, Value>) {
         use agent_relay_node::relay::claude_dirs::{cloud_sessions_on_here, CLOUD_SETTING};
+        self.0.relay_uploads.auto_connect.person_changed(changes);
         if changes.get(CLOUD_SETTING) == Some(&Value::Bool(true)) {
             crate::claude_keychain::ask_access(cloud_sessions_on_here);
         }

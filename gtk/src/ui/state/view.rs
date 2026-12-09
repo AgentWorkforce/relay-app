@@ -91,7 +91,9 @@ impl State {
     pub fn relay_error_of(&self, session: &LocalSession) -> Option<String> {
         let error = self.relay_errors.get(&session.target.key())?;
         let stale = error == not_running_message(session.target.kind)
-            && self.not_running_reason(session, self.presence_of(session)).is_none();
+            && self
+                .not_running_reason(session, self.presence_of(session))
+                .is_none();
         (!stale).then(|| error.clone())
     }
 
@@ -229,7 +231,7 @@ impl State {
         // Needs your input lists only the account shown.
         self.owner_inbox.clear();
         // Rebuilding the signed-in shell lands where a fresh launch does.
-        self.page = Page::Home;
+        self.page = Page::Sessions;
         self.page_error = None;
     }
 }

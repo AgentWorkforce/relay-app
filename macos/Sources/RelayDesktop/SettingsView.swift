@@ -92,6 +92,7 @@ struct SettingsPaneView: View {
                 }
             }
         }
+        AutoConnectSettings()
         GlobalSessionSharingSettings()
         SettingsSection(title: "Privacy") {
             SettingsToggleRow(
@@ -860,7 +861,7 @@ struct SettingsSection<Content: View>: View {
     }
 }
 
-private struct SettingsToggleRow: View {
+struct SettingsToggleRow: View {
     let title: String
     let detail: String
     let systemImage: String
@@ -1181,7 +1182,7 @@ struct RelaySettingsSection: View {
                         )
                     )
                 }
-                if model.skipPanel.state != nil {
+                if model.skipPanel.isAvailable {
                     SettingsDivider()
                     SettingsToggleRow(
                         title: SkipPanelCopy.settingTitle,

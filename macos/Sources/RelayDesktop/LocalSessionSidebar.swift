@@ -31,10 +31,27 @@ struct LocalSessionSidebar: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 8) {
-                    if let session, SpawnHandover.of(session) == .takeOver {
-                        SpawnTakeOverButton(row: row, session: session, relay: relay)
-                    } else {
-                        SessionOpenButton(row: row, session: session)
+                    HStack(spacing: 6) {
+                        if let session, SpawnHandover.of(session) == .takeOver {
+                            SpawnTakeOverButton(row: row, session: session, relay: relay)
+                        } else {
+                            SessionOpenButton(row: row, session: session)
+                        }
+                        Menu {
+                            if let upload, let url = SessionNavigation.cloudURL(siteURL: model.siteURL, session: upload, workspaceID: model.status?.workspaceId) {
+                                Button("View on web") { NSWorkspace.shared.open(url) }
+                            }
+                            Button("Refresh transcript", action: refresh).disabled(loading)
+                            if let name = agent?.displayName {
+                                Button("Copy @\(name)") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString("@" + name, forType: .string)
+                                }
+                            }
+                        } label: { Image(systemName: "ellipsis").zoomFrame(width: 26, height: 30) }
+                        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("More actions")
+                        Button { model.showsSessionDetails = false } label: { Image(systemName: "sidebar.left").zoomFrame(width: 24, height: 30) }
+                            .buttonStyle(.plain).accessibilityLabel("Hide details")
                     }
                     if let session, let name = session.registration?.name, SpawnHandover.of(session) == .takenOver {
                         Text(SpawnHandover.takenOver(name)).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
@@ -44,23 +61,21 @@ struct LocalSessionSidebar: View {
                         Text("\(SpawnHandover.failedTitle): \(error)").zoomFont(.caption).foregroundStyle(CloudTheme.warning)
                             .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                     }
-                    if let upload, let url = SessionNavigation.cloudURL(siteURL: model.siteURL, session: upload, workspaceID: model.status?.workspaceId) {
-                        Button { NSWorkspace.shared.open(url) } label: {
-                            Label("View on web", systemImage: "globe").frame(maxWidth: .infinity)
-                        }.buttonStyle(CloudControlStyle(height: 38, horizontalPadding: 12))
-                            .help("Open this session in Cloud in your browser")
-                    }
-                    Button(action: refresh) {
-                        Label("Refresh transcript", systemImage: "arrow.clockwise")
-                            .frame(maxWidth: .infinity)
-                    }.buttonStyle(CloudControlStyle(height: 38, horizontalPadding: 12)).disabled(loading)
                     if let session, SpawnHandover.canEnd(session) {
                         SpawnEndButton(session: session, relay: relay)
                     }
                 }
                 Divider().overlay(CloudTheme.border)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Session").fontWeight(.semibold)
+                    detail("Status", SessionRowIndex(model: model, relay: relay).activityStatus(for: row))
+                    detail("Agent", AgentIconView.name(for: row.source))
+                    detail("Machine", "This computer")
+                    detail("Folder", row.directory.isEmpty ? "—" : row.directory)
+                }
+                Divider().overlay(CloudTheme.border)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Messaging").fontWeight(.semibold)
+                    Text("Sharing").fontWeight(.semibold)
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text("Receive messages")
@@ -176,6 +191,14 @@ struct LocalSessionSidebar: View {
             }
         } message: {
             Text("This removes the uploaded copy of this session and its subagents from Cloud and stops future uploads. Your local history stays on this machine. This session also leaves Agent Relay, including if you put it on the relay yourself. Turn Upload session on again to upload a new copy.")
+        }
+    }
+
+    private func detail(_ title: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Text(title).foregroundStyle(CloudTheme.secondary).zoomFrame(width: 60, alignment: .leading)
+            Text(value).lineLimit(2).truncationMode(.middle).textSelection(.enabled).help(value)
+            Spacer(minLength: 0)
         }
     }
 

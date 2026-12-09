@@ -22,17 +22,30 @@ pub struct SkipPanelData {
     pub identity: String,
     /// Whether this app can call Skip, as the core reports it.
     pub voice: Option<SkipVoiceState>,
+    pub request_serial: u64,
+    pub request_cancel: Option<crate::bridge::LocalAssistantCancellation>,
+    pub pending_draft: Option<(String, Vec<crate::models::OrchestratorScope>)>,
+    pub partial: String,
 }
 
 /// An ask on its way: the page it is about, and the earlier turns sent.
+#[derive(Clone)]
 pub struct SkipAsked {
     pub page: SkipPageSnapshot,
     pub turns: Vec<SkipTurn>,
 }
 
 impl SkipPanelData {
+    pub fn available(&self) -> bool {
+        self.state.as_ref().is_some_and(|state| {
+            state.available
+                && state.backend.as_deref() == Some("local_provider")
+                && matches!(state.provider.as_deref(), Some("claude" | "codex"))
+        })
+    }
+
     pub fn enabled(&self) -> bool {
-        self.state.as_ref().is_some_and(|state| state.enabled)
+        self.available() && self.state.as_ref().is_some_and(|state| state.enabled)
     }
 
     pub fn thread(&self) -> Option<&SkipPageThread> {
@@ -50,6 +63,13 @@ impl SkipPanelData {
             return false;
         }
         self.identity = identity.to_string();
+        self.request_serial = self.request_serial.wrapping_add(1);
+        if let Some(cancel) = self.request_cancel.take() {
+            cancel.cancel();
+        }
+        self.pending_draft = None;
+        self.partial.clear();
+        self.state = None;
         self.threads.clear();
         self.error = None;
         true
@@ -75,7 +95,10 @@ impl SkipPanelData {
         let (page, thread) = self.start()?;
         thread.text = page.text.clone();
         thread.basis = page.basis.clone();
-        Some(SkipAsked { page, turns: Vec::new() })
+        Some(SkipAsked {
+            page,
+            turns: Vec::new(),
+        })
     }
 
     /// The summary for `key` came back, for `identity`. A new summary keeps
@@ -171,7 +194,9 @@ impl SkipPanelData {
         if done.is_some() {
             thread.actions.retain(|offered| offered != action);
         }
-        thread.done.push(done.unwrap_or_else(|| super::SKIP_NOT_FOUND.to_string()));
+        thread
+            .done
+            .push(done.unwrap_or_else(|| super::SKIP_NOT_FOUND.to_string()));
     }
 }
 

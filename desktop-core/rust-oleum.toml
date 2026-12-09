@@ -28,7 +28,7 @@ rust_roots = ["src"]
 
 [baseline.file_loc]
 "src/account.rs" = 1597
-"src/cloud_chat.rs" = 1295
+"src/cloud_chat.rs" = 1294
 "src/contractor_access.rs" = 916
 "src/history/cloud.rs" = 802
 "src/history/delivery.rs" = 2019
@@ -40,7 +40,7 @@ rust_roots = ["src"]
 "src/history/probe/bridge.rs" = 770
 "src/history/probe/collector.rs" = 846
 "src/history/probe/live.rs" = 754
-"src/history/uploader.rs" = 829
+"src/history/uploader.rs" = 763
 "src/telemetry.rs" = 781
 
 [baseline.cyclomatic]

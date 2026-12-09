@@ -44,6 +44,8 @@ use tokio::time::Instant;
 mod error;
 mod framing;
 mod lifecycle;
+mod local_assistant;
+pub use local_assistant::LocalAssistantCancellation;
 mod recovery;
 
 pub use error::{CoreError, Failure};
@@ -284,6 +286,7 @@ struct Shared {
     methods: BTreeSet<String>,
     daemon_version: Option<String>,
     idle: Vec<Connection>,
+    owned_questions: Vec<std::sync::Weak<watch::Sender<bool>>>,
     /// Bumped whenever the pool is emptied because its core went away; a
     /// connection opened under an older generation never rejoins it.
     generation: u64,
@@ -398,16 +401,6 @@ impl Bridge {
         if !self.stopping() && shared.generation == generation && shared.idle.len() < POOL {
             shared.idle.push(connection);
         }
-    }
-
-    /// Empties the pool: its connections are to a core that went away.
-    fn drop_pool(&self) {
-        let idle = {
-            let mut shared = self.inner.shared.lock().unwrap();
-            shared.generation += 1;
-            std::mem::take(&mut shared.idle)
-        };
-        drop(idle);
     }
 
     async fn greeted(&self) -> Result<Connection, ConnectionError> {
@@ -925,16 +918,25 @@ pub(super) mod tests {
         let (_directory, path) = socket_directory();
         let core = FakeCore::start(&path).unwrap();
         let (bridge, _events) = attach(&path);
-        let missing = bridge.call::<WorkGroupsRead>(NoParams {}).await.unwrap_err();
+        let missing = bridge
+            .call::<WorkGroupsRead>(NoParams {})
+            .await
+            .unwrap_err();
         assert_eq!(missing.kind(), Some(ErrorKind::MethodNotFound));
         assert!(!bridge.offers(WorkGroupsRead::NAME));
         bridge.stop().await;
 
         let page = json!({"contract": "session-intel-work-groups/1", "groups": []});
-        core.answer(WorkGroupsRead::NAME, crate::fake_core::work_groups(&[page.clone()]));
+        core.answer(
+            WorkGroupsRead::NAME,
+            crate::fake_core::work_groups(&[page.clone()]),
+        );
         let (bridge, _events) = attach(&path);
         let read = bridge.call::<WorkGroupsRead>(NoParams {}).await.unwrap();
-        assert_eq!((read.outcome, read.pages, read.reason), (WorkGroupsOutcome::Ok, vec![page], None));
+        assert_eq!(
+            (read.outcome, read.pages, read.reason),
+            (WorkGroupsOutcome::Ok, vec![page], None)
+        );
         assert!(bridge.offers(WorkGroupsRead::NAME));
         assert_eq!(core.called(WorkGroupsRead::NAME).last(), Some(&json!({})));
         core.answer(

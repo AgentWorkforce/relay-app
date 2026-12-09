@@ -43,9 +43,6 @@ impl App {
     /// and Skip's projects once when none were read.
     pub(in crate::ui) fn refresh_topic_sources(&self) {
         self.refresh_work_groups();
-        if self.with_state(|state| state.workspace.projects.is_none()) {
-            self.refresh_projects(false);
-        }
     }
 
     /// Reads the work groups again while Topics is chosen. An outage keeps
@@ -168,7 +165,10 @@ impl App {
         list: &gtk::Box,
         drawn: &RefCell<String>,
     ) {
-        let shown: Vec<&WorkGroupTopic> = topics.iter().filter(|topic| topic.matches(search)).collect();
+        let shown: Vec<&WorkGroupTopic> = topics
+            .iter()
+            .filter(|topic| topic.matches(search))
+            .collect();
         let (open, missing) = self.with_state(|state| {
             let groups = &state.work_groups;
             (groups.open.clone(), groups.missing.clone())
@@ -177,7 +177,13 @@ impl App {
         // Who is present now, by topic, in outline order.
         let present: Vec<Vec<bool>> = shown
             .iter()
-            .map(|topic| topic.outline().iter().map(|(_, node)| node.is_present(now)).collect())
+            .map(|topic| {
+                topic
+                    .outline()
+                    .iter()
+                    .map(|(_, node)| node.is_present(now))
+                    .collect()
+            })
             .collect();
         let signature = format!("work-groups|{search}|{shown:?}|{open:?}|{missing:?}|{present:?}");
         if *drawn.borrow() == signature {
@@ -186,7 +192,11 @@ impl App {
         *drawn.borrow_mut() = signature;
         clear(list);
         if shown.is_empty() {
-            let words = if search.is_empty() { TOPICS_FROM_PIPELINE_EMPTY } else { TOPICS_NO_MATCH };
+            let words = if search.is_empty() {
+                TOPICS_FROM_PIPELINE_EMPTY
+            } else {
+                TOPICS_NO_MATCH
+            };
             let empty = text(words, &["topic-meta"]).wrapped();
             super::zoom::margins(&empty, 8, 0, 8, 0);
             list.append(&empty);
@@ -209,7 +219,8 @@ impl App {
     fn open_work_group_session(&self, node: &WorkGroupNode) -> bool {
         let session = &node.session;
         let qualified = format!("{}:{}", session.source, session.session_id);
-        self.open_skip_session(Some(&qualified)) || self.open_skip_session(Some(&session.session_id))
+        self.open_skip_session(Some(&qualified))
+            || self.open_skip_session(Some(&session.session_id))
     }
 }
 
@@ -237,7 +248,11 @@ fn work_group_row(
     header.set_child(Some(&content));
     widgets::name(
         &header,
-        &format!("{}, {}", topic.label, if open { "Expanded" } else { "Collapsed" }),
+        &format!(
+            "{}, {}",
+            topic.label,
+            if open { "Expanded" } else { "Collapsed" }
+        ),
     );
     header.set_widget_name(&format!("work-group {}", topic.id));
     let id = topic.id.clone();
@@ -302,7 +317,10 @@ pub(in crate::ui) fn work_group_header(topic: &WorkGroupTopic, present: &[bool])
     }
 
     let line = hbox(6, &[]);
-    line.append(&text(&work_group_sessions(topic.member_count), &["topic-meta"]));
+    line.append(&text(
+        &work_group_sessions(topic.member_count),
+        &["topic-meta"],
+    ));
     let active = present.iter().filter(|present| **present).count();
     if active > 0 {
         line.append(&Dot::colored(7, Color::Green).widget);
@@ -313,7 +331,10 @@ pub(in crate::ui) fn work_group_header(topic: &WorkGroupTopic, present: &[bool])
         let requests = work_group_open_requests(topic.open_requests);
         let warning = hbox(4, &["warn"]);
         warning.append(&widgets::icon("dialog-warning-symbolic", 12));
-        warning.append(&text(&topic.open_requests.to_string(), &["topic-meta", "topic-requests", "warn"]));
+        warning.append(&text(
+            &topic.open_requests.to_string(),
+            &["topic-meta", "topic-requests", "warn"],
+        ));
         warning.set_tooltip_text(Some(&requests));
         widgets::name(&warning, &requests);
         line.append(&warning);
@@ -365,7 +386,7 @@ fn tag(words: &str) -> gtk::Label {
 
 /// One of a work group's sessions, `depth` spawns down: opens it here, or
 /// says it is not on this computer.
-fn work_group_session(
+pub(in crate::ui) fn work_group_session(
     app: &App,
     topic: &str,
     node: &WorkGroupNode,

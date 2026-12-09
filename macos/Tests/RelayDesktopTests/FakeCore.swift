@@ -24,6 +24,9 @@ final class FakeCore: @unchecked Sendable {
     private var subscribers: [Int32] = []
     private var connections: [Int32] = []
     private var seq = 0
+    private var nextConnectionID = 0
+    private var calledConnections: [String: [Int]] = [:]
+    private var closedConnections = Set<Int>()
     private var stopped = false
     private(set) var calls: [(method: String, params: [String: Any])] = []
     var beforeReply: ((String) -> Void)?
@@ -140,6 +143,12 @@ final class FakeCore: @unchecked Sendable {
         lock.withLock { calls.last { $0.method == method }?.params }
     }
 
+    func connectionIDs(_ method: String) -> [Int] {
+        lock.withLock { calledConnections[method] ?? [] }
+    }
+
+    func connectionClosed(_ id: Int) -> Bool { lock.withLock { closedConnections.contains(id) } }
+
     /// Publishes one event to every subscribed connection.
     func publish(_ topic: String, _ data: Any) {
         lock.lock()
@@ -165,21 +174,22 @@ final class FakeCore: @unchecked Sendable {
                 close(listener)
                 return
             }
-            let registered = lock.withLock { () -> Bool in
-                guard !stopped else { return false }
+            let registered = lock.withLock { () -> Int? in
+                guard !stopped else { return nil }
                 connections.append(fd)
-                return true
+                nextConnectionID += 1
+                return nextConnectionID
             }
-            guard registered else {
+            guard let connectionID = registered else {
                 close(fd)
                 close(listener)
                 return
             }
-            Thread { [weak self] in self?.serve(fd) }.start()
+            Thread { [weak self] in self?.serve(fd, connectionID: connectionID) }.start()
         }
     }
 
-    private func serve(_ fd: Int32) {
+    private func serve(_ fd: Int32, connectionID: Int) {
         var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 65_536)
         while true {
@@ -193,7 +203,7 @@ final class FakeCore: @unchecked Sendable {
                     let line = Data(buffer[buffer.startIndex..<newline])
                     buffer = Data(buffer[buffer.index(after: newline)...])
                     guard let request = try? JSONSerialization.jsonObject(with: line) as? [String: Any] else { return }
-                    respond(to: request, on: fd)
+                    respond(to: request, on: fd, connectionID: connectionID)
                 }
             }
         }
@@ -203,16 +213,20 @@ final class FakeCore: @unchecked Sendable {
             lock.withLock {
                 subscribers.removeAll { $0 == fd }
                 connections.removeAll { $0 == fd }
+                closedConnections.insert(connectionID)
             }
             close(fd)
         }
     }
 
-    private func respond(to request: [String: Any], on fd: Int32) {
+    private func respond(to request: [String: Any], on fd: Int32, connectionID: Int) {
         let id = request["id"] ?? NSNull()
         let method = request["method"] as? String ?? ""
         let params = request["params"] as? [String: Any] ?? [:]
-        lock.withLock { calls.append((method, params)) }
+        lock.withLock {
+            calls.append((method, params))
+            calledConnections[method, default: []].append(connectionID)
+        }
         beforeReply?(method)
         var reply: [String: Any] = ["jsonrpc": "2.0", "id": id]
         switch method {

@@ -25,6 +25,8 @@ pub use sharing_modes::{SharingModeText, SHARING_DISPLAY_ORDER};
 /// names it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatusView {
+    /// None identifies an older core where Relay joining can enable uploads.
+    pub auto_connect_follows_upload_policy: Option<bool>,
     pub stage: Stage,
     pub headline: String,
     pub detail: Option<String>,
@@ -132,6 +134,7 @@ impl StatusView {
             (stage_headline(stage).to_string(), detail)
         };
         StatusView {
+            auto_connect_follows_upload_policy: status.auto_connect.map(|value| value.follows_upload_policy),
             stage,
             headline,
             detail,
@@ -489,61 +492,8 @@ pub fn upload_stages(
     stages::show_pending([reading, collecting, uploading], pending)
 }
 
-/// The Cloud page of an uploaded session; the id is one path segment. The
-/// session's history `source` and the Cloud `workspace` it was uploaded to,
-/// when known, go in the query: without them Cloud reads the session in the
-/// browser's current workspace and has to guess its source.
-pub fn cloud_session_url(
-    site_url: &str,
-    session_id: &str,
-    source: Option<&str>,
-    workspace: Option<&str>,
-) -> Option<String> {
-    if session_id.is_empty() {
-        return None;
-    }
-    let origin = super::origin(site_url)?;
-    let mut url = format!("{origin}/cloud/dashboard/sessions/{}", url_component(session_id));
-    let query: Vec<String> = [("source", source), ("workspace", workspace)]
-        .into_iter()
-        .filter_map(|(name, value)| {
-            let value = value.map(str::trim).filter(|value| !value.is_empty())?;
-            Some(format!("{name}={}", url_component(value)))
-        })
-        .collect();
-    if !query.is_empty() {
-        url.push('?');
-        url.push_str(&query.join("&"));
-    }
-    Some(url)
-}
-
-/// `value` percent-encoded but for RFC 3986's unreserved characters.
-fn url_component(value: &str) -> String {
-    value
-        .bytes()
-        .map(|byte| match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
-                (byte as char).to_string()
-            }
-            _ => format!("%{byte:02X}"),
-        })
-        .collect()
-}
-
-/// The Cloud page of a session that has finished uploading to `workspace`;
-/// Cloud has no page for one that hasn't.
-pub fn uploaded_session_url(
-    site_url: &str,
-    session: &UploadSession,
-    workspace: Option<&str>,
-) -> Option<String> {
-    (SessionUploadState::of(session, None) == SessionUploadState::Uploaded)
-        .then(|| {
-            cloud_session_url(site_url, &session.session_id, Some(&session.source), workspace)
-        })
-        .flatten()
-}
+mod urls;
+pub use urls::{cloud_session_url, uploaded_session_url};
 
 #[cfg(test)]
 pub(super) mod tests {

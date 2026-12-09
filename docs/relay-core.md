@@ -539,19 +539,29 @@ background, keeps `~/.local/bin/agent-relay-probe` no older than itself
 collector again when it stopped or runs an older build, and records when a
 running uploader starts or stops failing to deliver (`upload_health`). While the older ai-hist uploader check is not clear, that failure also carries `legacy_schedule_jobs`, the fixed labels the check found (`launchd-plist`, `launchd-loaded`, `managed-cron`, `*-status-unknown`, `home-unavailable`, `legacy-installer-unsupported`), never a path or scheduler output.
 
-Sessions a person puts on the relay are uploaded (`relay::relay_uploads`):
-whenever the agents change, and on every supervision tick, each registered
-session the store holds but the install does not upload is included, once,
-unless Agent Relay activated it by itself. An automatically activated session
-follows the sharing policy instead: auto-activation admits only the sessions
-the install uploads (and those the uploader never collects), and one that stops
-uploading leaves the relay after the grace period. Once the account has looked
-and no install is attached (never connected, disconnected or signed out),
-nothing uploads, so only sessions the uploader never collects join by
-themselves. `/clear` starts a new conversation, which the policy decides
-afresh: under `selected` it is not uploaded until someone turns on Upload
-session, so an agent that joined by itself leaves after the grace period. An
-agent a person added stays. The pass reads only the registered sessions,
+Joining the relay and uploading are separate (`relay::relay_uploads`,
+`history::auto_connect`). Which sessions join by themselves is the
+`auto_activate` setting's alone: the session policy admits every session
+except one whose upload Cloud confirmed deleted (the `deleted-uploads.json`
+journal), whatever the upload policy and whether an install is attached.
+Joining by hand never includes a session for upload; the upload policy and
+each session's Upload session switch decide that. `uploader.status` carries
+`auto_connect.follows_upload_policy`; its absence means an older core.
+
+Migration, decided once at the build's first start and saved in
+`auto-connect.json` in the app data directory, so nothing changes on upgrade:
+an install whose core store already existed keeps the earlier behaviour,
+where auto-activation admits only the sessions the install uploads (and
+those the uploader never collects), until the person first sets
+`auto_activate` through `settings.set` (agents' changes do not count); a
+fresh install never has it. Under it, once the account has looked and no
+install is attached, only sessions the uploader never collects join by
+themselves, and after `/clear` under `selected` an agent that joined by
+itself leaves after the grace period. Separately, a registration a person
+made before that first start, which the earlier core would still include
+once, is still included once (registered, the store holds it, not uploaded,
+not excluded); registrations made later are not. An agent a person added
+stays. The pass reads only the registered sessions,
 in process (`delivery_status::inclusion`), never the session listing. A session whose
 inclusion was refused, or that someone stopped uploading, is not asked for
 again until it leaves the relay and returns. Already accepted explicit upload
@@ -733,7 +743,7 @@ baseline scoped to the uploader attachment; it is not a durable delivery ledger.
 The full operation inventory and success semantics are in README's desktop
 analytics section.
 
-**Skip chat** — Cloud `…/workspaces/{id}/skip/{chat,projects,history}` (120 s each); only the macOS UI shows it
+**Legacy Skip chat compatibility** — Cloud `…/workspaces/{id}/skip/{chat,projects,history}` (120 s each). These bridge methods remain for compatibility; the redesigned desktop does not use them. They are separate from the local-provider assistant below. Disabling their server-side access for older clients requires a separate Cloud change.
 
 | Method | Params | Result | Lands in |
 |---|---|---|---|
@@ -754,21 +764,24 @@ The conversation and project view are kept per account in
 
 | Method | Params | Result | Lands in |
 |---|---|---|---|
-| `work_groups.read` | — | `{"outcome":"ok"\|"unavailable"\|"denied","pages":[…],"reason"}`; every page of one traversal verbatim (contract `session-intel-work-groups/1`) when `ok`, else no pages. 404/405/501 (no route, switched off, no viewer grant) and a second stale cursor are `unavailable`; 401/403 are `denied`; a first stale cursor (409) restarts from the first page; more than 20 pages is `unavailable`. Outages and sign-out stay errors. The apps check the pages as one snapshot for the account's workspace before showing any, else show Skip's projects | 2c |
+| `work_groups.read` | — | `{"outcome":"ok"\|"unavailable"\|"denied","pages":[…],"reason"}`; requests contract 2 on every page, downgrading only after an explicit first-page 501 `param_contract` refusal into a fresh contract-1 traversal. A contract change mid-read discards the traversal. A first stale cursor (409) restarts once; more than 20 pages is unavailable. Missing routes, disabled access and refusals return no pages; outages and sign-out remain errors. The apps validate workspace, membership and label provenance/access/expiry before showing groups. Unavailable groups show the local session list, with no Skip-projects fallback. Contract-2 AI labels remain unavailable until the upstream producer is activated. | 2c |
 
-**Skip panel** — on unless `AGENT_RELAY_SKIP_CHAT` (`1`/`true`, `0`/`false`) or the setting in `<app data>/skip-panel.json` turns it off (no saved setting is on: Skip is Home's chat); macOS, Linux and Windows show it
+**Skip panel** — a verified local Claude Code or Codex, run headlessly under the person's own provider account. No question goes to Agent Relay Cloud or the workspace Skip, and there is no hosted fallback. The apps hide every assistant entry point unless all local-provider capability fields are present and valid; older cores fail closed. `AGENT_RELAY_SKIP_CHAT` or `<app data>/skip-panel.json` can additionally disable it.
+
+The capability probe checks executable, sign-in and required CLI flags without a model request. Claude is preferred, with Codex as the other supported provider. Provider invocations run in a private empty directory with tools, hooks and MCP disabled, Relay credentials removed, and a 180-second limit. The CLI communicates with its provider using the person's existing sign-in. Conversations remain in the window rather than Relay message history.
 
 | Method | Params | Result | Lands in |
 |---|---|---|---|
-| `skip_panel.state` | — | `{"enabled","enabled_by_environment"}` | 2c |
-| `skip_panel.set_enabled` | `{"enabled"}` | As `skip_panel.state`; `store_failed` when the setting could not be saved; the environment, when it says, still decides | 2c |
-| `skip_panel.ask` | `{"page":{"title","text"},"turns":[{"role":"user"\|"assistant","content"}],"question"?,"spoken"?}` | `{"message","suggestions":[…],"actions":[{"kind","label","session_id","query","pane","show","layout"}]}`; one Cloud `skip/chat` call as the signed-in person, with `chat.send`'s briefing about this computer: the page (its latest 10,000 characters) and, for a question (1–2,000 characters), the page's summary and latest whole exchanges (12 turns in all); without a question, Skip summarizes the page. Saves nothing and leaves the saved Skip conversation alone. Actions are only the app's navigation, each checked. `refused` while the panel is off. A `spoken` question (asked on a call) asks Skip for one or two sentences to say, no lists or Markdown, instead of a panel answer; a question without it is typed | 2c |
-| `skip_panel.ask_stream` | As `skip_panel.ask` | `{"id"}`; asks as `skip_panel.ask` does, with the answer read as Skip writes it (`skip/chat` with `Accept: text/event-stream`; a Cloud without the stream answers whole). The request goes out with the credential Cloud calls use, renewed once if refused. At most 4 open at once (`busy`), counting a stopped one until its request to Cloud has closed; one nobody read for 60 seconds is stopped. Calls use it to start speaking with the first sentence; a spoken question (`spoken: true`) adds `X-Skip-Spoken: 1`, which Cloud answers without looking anything up first, or with a short line said before it does (a Cloud without it ignores the header). | 2c |
-| `skip_panel.ask_read` | `{"id","seen"}` | `{"seq","text","tool"?,"answer"?}`; waits up to 10 seconds for more than `seen` (the `seq` last read; it grows with each part of the answer and each tool Skip runs), then gives everything written so far. `answer`, as `skip_panel.ask` answers, once Skip is done; that read, or Cloud's failure, ends the question, and later reads are `not_found` | 2c |
-| `skip_panel.ask_cancel` | `{"id"}` | `{}`; stops reading the answer, which closes the request to Cloud; the question can no longer be read, and is forgotten once that request has closed | 2c |
-| `skip_panel.voice_state` | — | `{"available","reason"?}`; calling Skip from the panel needs the Mac app's WebRTC connection, so Linux and Windows report it unavailable with the reason, and so does the Mac while the panel is off | 2c |
-| `skip_panel.voice_start` | `{"sdp","history":[{"role":"user"\|"assistant","content"}]}` | `{"session_id","sdp","remaining_seconds"?}`; one Cloud `POST voice/live-sessions` (`{"sdp","agent":"skip","history"}`, the latest 20 turns, each cut to 2,000 characters) as the signed-in person: Cloud's GPT-Live broker answers the app's WebRTC offer, and no provider key reaches the app. Before it, lengths not yet reported and calls the app left open (given their age, at most 30 minutes) are sent. `refused` while unavailable, `busy` at the call limit (429), Cloud's words when calling is unavailable (503) | 2c |
-| `skip_panel.voice_usage` | `{"session_id","seconds"}` | `{"reported","remaining_seconds"?}`; sent once the app has closed the call's connection, since the report ends the call at Cloud (`POST voice/live-sessions/{id}/usage`). Kept in `skip-voice-calls.json` and sent again until Cloud takes it (network errors, 408, 429, 5xx including `voice_close_unconfirmed`, a sign-in to renew); dropped on any other refusal. Cloud keeps the largest length per call, so sending it again never charges twice. A report is only sent for the site and workspace its call started in, and is dropped after a week | 2c |
+| `skip_panel.state` | — | `{"enabled","enabled_by_environment","available","backend":"local_provider","provider":"claude"\|"codex"}`; provider may be absent when unavailable | 2c |
+| `skip_panel.set_enabled` | `{"enabled"}` | As `skip_panel.state`; changes only the local setting, subject to the environment override | 2c |
+| `skip_panel.ask` | `{"page":{"title","text"},"turns":[{"role":"user"\|"assistant","content"}],"question"?,"spoken"?}` | `{"message","suggestions":[],"actions":[]}`; asks the local provider using the bounded page and conversation context. No tools or hosted navigation/actions are enabled. `spoken:true` requests a short sayable text answer; it does not start an audio call. | 2c |
+| `skip_panel.ask_stream` | As `skip_panel.ask` | `{"id"}`; a cancellable local provider process, owned by the authenticated bridge identity and the connection that started it. The apps use a fresh greeted connection per question; it is not a pooled socket. | 2c |
+| `skip_panel.ask_read` | `{"id","seen"}` | `{"seq","text","tool"?,"answer"?}`; reads local CLI output only on the owning connection. Foreign reads are `not_found`; terminal reads consume the result. | 2c |
+| `skip_panel.ask_cancel` | `{"id"}` | `{}`; cancels the owning local process and descendants. Foreign cancellation has no effect; connection loss also cancels its owned runs. | 2c |
+| `skip_panel.voice_state` | — | `{"available":false,"reason"}`; local Claude/Codex do not implement the former audio-call protocol. macOS dictation is a separate system text-entry control. | 2c |
+| `skip_panel.voice_start` | Legacy WebRTC offer | `refused`; no Cloud request | 2c |
+| `skip_panel.voice_usage` | Legacy call usage | `invalid_params`; no Cloud request | 2c |
+
 
 **Contractor access** — off unless `RELAY_DESKTOP_CONTRACTOR_ACCESS` or the `contractor_access` setting is on; while off, nothing asks Cloud
 
@@ -1298,7 +1311,7 @@ agent and restarts one whose origin, token or machine address changed.
 | `relay::cloud_http` / `relay::cloud_login` | One redirect-free, bounded Cloud request; browser (loopback + PKCE) and device sign-in (2c) |
 | `relay::account` / `relay::account_methods` | Sign-in, the kept session, the account workspace, sign-out, the daemon's `CloudAccess`; the 2c bridge methods (2c) |
 | `relay::uploader` / `relay::probe_copy` | The probe's commands, stages and collector supervision; the `~/.local/bin` copy (2c) |
-| `relay::relay_uploads` | Sessions a person puts on the relay are uploaded; the sharing policy gates auto-activation (4) |
+| `relay::relay_uploads` | Joining the relay apart from uploads; only an upgraded install's Auto-connect follows the sharing policy (`history::auto_connect`) (4) |
 | `relay::cloud_chat` | Skip chat: requests, the saved conversation and project view, pushes (2c) |
 | `relay::contractor_access` | Owner grants of scoped service access to contractor seats over `CloudAccess` (members via `relay::people`); this person's own grant to a `Provisioner`; the flag and per-workspace dismissals in `contractor-access.json` (2c) |
 | `relay::spawn` | The spawn node: Relaycast `spawn:codex`/`spawn:claude`/`release` capacity, headless launches, spawned agents' registrations ([native-spawn.md](native-spawn.md)) |
@@ -1341,7 +1354,7 @@ only the bridge, headless is the daemon;
 | `RelayDesktop/DesktopTelemetry.swift` | `relay::telemetry` | 2c |
 | Core `AgentEndpoint.swift`, `DesktopConnection.swift` | `relay::links` | 2a |
 | Core `SessionUploadState.swift`, `UploadStages.swift`, `StatusDisplay.swift` (state derivations) | `relay::uploader` (typed `stage`, `needs_start`) | 2c |
-| `RelayDesktop/AppModel.swift`, `InjectableAgents.swift` (sessions on the relay are uploaded), `ProbeBridge.swift` (upload health) | `relay::relay_uploads`, `relay::account` (upload health); `AppModel.swift` is a bridge client | 4 |
+| `RelayDesktop/AppModel.swift`, `InjectableAgents.swift` (sessions on the relay), `ProbeBridge.swift` (upload health) | `relay::relay_uploads`, `relay::account` (upload health); `AppModel.swift` is a bridge client | 4 |
 
 The macOS app after PR 4: `RelayDesktopApp.swift`; `AppModel.swift` (bridge
 client: connection, account, uploader, settings) with `RelayModel.swift`,

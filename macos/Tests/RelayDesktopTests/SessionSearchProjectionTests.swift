@@ -14,6 +14,17 @@ final class SessionSearchProjectionTests: XCTestCase {
         }, query: query, sort: LocalSessionSort())
     }
 
+    func testEveryGroupingRendersOnlyTheCurrentPage() {
+        let input = snapshot("")
+        let rows = input.results().rows
+        let groups = [SessionTableGroup(key: "First", rows: [rows[0]]),
+                      SessionTableGroup(key: "Second", rows: [rows[1]])]
+        let page = SessionTableGroup.onPage(groups, rows: [rows[1]])
+        XCTAssertEqual(page.map(\.key), ["Second"])
+        XCTAssertEqual(page.flatMap(\.rows).map(\.id), [rows[1].id])
+        XCTAssertTrue(SessionTableGroup.onPage(groups, rows: []).isEmpty)
+    }
+
     func testHiddenSessionsAreExcludedBeforeSearchAndGroupingUnlessShown() {
         var input = snapshot("")
         input.hiddenSessionIDs = ["codex:one"]

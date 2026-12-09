@@ -27,7 +27,6 @@ rust_roots = ["src"]
 [baseline]
 
 [baseline.file_loc]
-"src/bridge.rs" = 505
 "src/ui/app.rs" = 777
 "src/ui/messages.rs" = 639
 "src/ui/session_controls.rs" = 628
@@ -41,7 +40,6 @@ rust_roots = ["src"]
 
 [baseline.cognitive]
 "src/ui/relay.rs::App::refresh_request_log" = 23
-"src/ui/saved_session_views.rs::view_list" = 45
 "src/ui/session_controls.rs::SessionControls::build" = 65
 "src/ui/session_controls.rs::SessionControls::update" = 27
 "src/ui/sessions_page.rs::App::drive_upload" = 25
@@ -50,6 +48,9 @@ rust_roots = ["src"]
 "src/updates.rs::validate" = 28
 
 [baseline.unsafe]
+# Process-private bundled-font OS boundaries, reviewed alongside macOS CTFont registration.
+"src/ui/fonts/unix.rs::load" = 1
+"src/ui/fonts/windows.rs::load" = 1
 "src/bin/agent-relay.rs::windows::attach_console" = 1
 "src/bin/agent-relay.rs::windows::kill_on_close_job" = 1
 "src/bin/agent-relay.rs::windows::run_and_wait" = 2
@@ -74,7 +75,6 @@ rust_roots = ["src"]
 [baseline.panic]
 "src/bridge.rs::Bridge::connect" = 1
 "src/bridge.rs::Bridge::daemon_version" = 1
-"src/bridge.rs::Bridge::drop_pool" = 1
 "src/bridge.rs::Bridge::greeted" = 1
 "src/bridge.rs::Bridge::offers" = 1
 "src/bridge.rs::Bridge::release" = 1
@@ -106,7 +106,6 @@ rust_roots = ["src"]
 
 [baseline.bare_panic]
 "src/bridge.rs::Bridge::daemon_version" = 1
-"src/bridge.rs::Bridge::drop_pool" = 1
 "src/bridge.rs::Bridge::greeted" = 1
 "src/bridge.rs::Bridge::offers" = 1
 "src/bridge.rs::Bridge::release" = 1

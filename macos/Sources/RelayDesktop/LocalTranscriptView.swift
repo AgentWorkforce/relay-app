@@ -170,7 +170,14 @@ struct LocalTranscriptView: View {
 
     var body: some View {
         HStack(spacing: 0) {
+            if model.showsSessionDetails {
+                LocalSessionSidebar(row: transcript.row, relay: relay, loading: transcript.loading,
+                                    refresh: { Task { await transcript.load() } })
+                    .zoomFrame(width: 280)
+                Divider().overlay(CloudTheme.border)
+            }
             VStack(spacing: 0) {
+                AskOrchestratorBar(scope: "this session")
                 TranscriptScroll(transcript: transcript)
                 if let chatActivity {
                     chatControls(chatActivity)
@@ -182,12 +189,7 @@ struct LocalTranscriptView: View {
                     SpawnComposer(relay: relay, name: registration.name, address: registration.address)
                 }
             }
-            if model.showsSessionDetails {
-                Divider().overlay(CloudTheme.border)
-                LocalSessionSidebar(row: transcript.row, relay: relay, loading: transcript.loading,
-                                    refresh: { Task { await transcript.load() } })
-                    .zoomFrame(width: 264)
-            }
+
         }
         .background(CloudTheme.background)
         .task { await transcript.load() }

@@ -1,30 +1,23 @@
-//! Home's conversation with Skip: the person's direct messages with
-//! `skip`, read while Home shows, marked read once seen, and sent to as the
-//! person. Everything is pinned to the signed-in person, workspace and
-//! site, in the app (`SkipDirectData::owner`: an answer for someone signed
-//! in before lands nowhere) and in the core (`expect`: a read, send or mark
-//! made just before an account switch is refused with `conflict` rather
-//! than done as the next account). The Mac's `SkipPanelModel.sendDirect` and
-//! `RelayModel.showHomeConversation` do the same.
-
-use super::{DIRECT_TICKS, STATE_TICKS, TICK};
-use crate::bridge::{CoreError, Failure};
-use crate::models::{
-    skip_direct_marks_read, skip_direct_never_sent, skip_direct_restored, SkipSendOutcome,
-    SKIP_DIRECT_ENDPOINT,
-};
+//! Local-provider questions. No Relay DM or hosted assistant fallback.
+use super::{STATE_TICKS, TICK};
+use crate::models::{skip_direct_restored, SkipAsked, SkipPageSnapshot};
 use crate::ui::app::App;
 use crate::ui::state::Page;
-use agent_relay_desktop_core::contract::method as desktop;
-use agent_relay_desktop_core::contract::skip_panel::SkipVoiceState;
-use agent_relay_node::relay::contract::directory::{HistoryParams, MessagingOwner, SendParams};
-use agent_relay_node::relay::contract::method;
+use agent_relay_desktop_core::contract::method;
+use agent_relay_desktop_core::contract::skip_panel::{SkipAnswer, SkipAskParams, SkipPage};
 use agent_relay_node::relay::contract::NoParams;
 use gtk::{glib, prelude::*};
 use gtk4 as gtk;
 
+#[derive(Clone)]
+struct Request {
+    owner: String,
+    generation: u64,
+    serial: u64,
+    asked: SkipAsked,
+}
+
 impl App {
-    /// Starts the panel's poll, which stops with the panel's `root`.
     pub(super) fn start_skip_poll(&self, root: &gtk::Box) {
         let (app, root) = (self.downgrade(), root.downgrade());
         let ticks = std::cell::Cell::new(0u32);
@@ -33,349 +26,286 @@ impl App {
                 return glib::ControlFlow::Break;
             };
             ticks.set(ticks.get().wrapping_add(1));
-            app.skip_panel_tick(ticks.get());
+            if app.with_state(|state| state.connected()) && ticks.get() % STATE_TICKS == 0 {
+                app.load_skip_panel();
+            }
             glib::ControlFlow::Continue
         });
     }
 
-    /// Reads the conversation, and so marks it read, when the window comes
-    /// to the front on Home.
-    pub(in crate::ui) fn read_skip_when_active(&self) {
-        let read = self.on(App::read_skip_direct);
-        self.window().connect_is_active_notify(move |window| {
-            if window.is_active() {
-                read();
-            }
-        });
-    }
+    pub(in crate::ui) fn read_skip_when_active(&self) {}
 
-    // Whose conversation it is.
-
-    /// Whose conversation this is: another person, workspace or site
-    /// starts it over.
     fn skip_identity(&self) -> String {
-        self.with_state(|state| {
-            let account = state.account();
-            format!(
-                "{}|{}|{}",
-                account.site_url.unwrap_or_default(),
-                account
-                    .person
-                    .and_then(|person| person.id.or(person.email))
-                    .unwrap_or_default(),
-                account.workspace_id.unwrap_or_default()
-            )
-        })
+        self.projects_identity()
     }
 
-    /// Forgets the last person's conversation once someone else is signed
-    /// in, and reads theirs; the identity now.
     pub(super) fn follow_skip_identity(&self) -> String {
         let identity = self.skip_identity();
-        let changed = self.update_state(|state| {
-            state.skip.follow(&identity);
-            state.skip_direct.follow(&identity)
-        });
-        if changed {
+        if self.with_state(|state| state.skip.identity != identity) {
+            self.cancel_local_assistant(false);
+            self.update_state(|state| {
+                state.skip.follow(&identity);
+            });
             if let Some(shell) = self.shell() {
                 shell.skip.entry.set_text("");
+                shell.skip.scopes.borrow_mut().clear();
+                shell.skip.captured_context.borrow_mut().clear();
             }
-            glib::idle_add_local_once(self.on(App::read_skip_direct));
         }
         identity
     }
 
-    /// The account the core must read and send as, from the account shown:
-    /// `None` until the site, the person's Cloud id and the workspace are
-    /// all known, and then nothing is read or sent.
-    fn skip_owner(&self) -> Option<MessagingOwner> {
-        self.with_state(|state| {
-            let account = state.account();
-            Some(MessagingOwner {
-                site_url: account.site_url?,
-                workspace_id: account.workspace_id?,
-                user_id: account.person?.id?,
-            })
-        })
-    }
-
     pub fn skip_enabled(&self) -> bool {
-        self.with_state(|state| state.skip.enabled())
+        self.with_state(|state| state.connected() && state.skip.enabled())
     }
 
-    /// Reads whether the panel is on; a core built without it never
-    /// answers, and nothing shows.
     pub(in crate::ui) fn load_skip_panel(&self) {
-        self.once::<desktop::SkipPanelState>(
+        let owner = self.follow_skip_identity();
+        let generation = self.with_state(|state| state.generation);
+        self.once::<method::SkipPanelState>(
             "skip_panel",
             NoParams {},
             App::load_skip_panel,
-            |app, result| {
-                let Ok(loaded) = result else {
+            move |app, result| {
+                if app.skip_identity() != owner
+                    || app.with_state(|state| state.generation) != generation
+                {
                     return;
-                };
-                app.follow_skip_identity();
-                let turned_on = app.update_state(|state| {
-                    let turned_on = loaded.enabled && !state.skip.enabled();
-                    state.skip.state = Some(loaded);
-                    turned_on
-                });
+                }
+                let was_enabled = app.skip_enabled();
+                app.update_state(|state| state.skip.state = result.ok());
+                if was_enabled && !app.skip_enabled() {
+                    app.cancel_local_assistant(true);
+                }
                 app.settings_changed();
+                app.render_sidebar();
+                app.render_agent_chats();
+                app.render_chat();
                 app.render_skip_panel();
-                if turned_on {
-                    app.read_skip_direct();
+                if !app.skip_enabled() && app.page() == Page::Home {
+                    app.go(Page::Sessions);
                 }
             },
         );
-        // Whether this app can call Skip: the call button says why not.
-        let voice = |app: &App, result: Result<SkipVoiceState, _>| {
-            if let Ok(voice) = result {
-                app.update_state(|state| state.skip.voice = Some(voice));
-                app.render_skip_panel();
-            }
-        };
-        self.once::<desktop::SkipPanelVoiceState>(
-            "skip_voice",
-            NoParams {},
-            App::load_skip_panel,
-            voice,
-        );
     }
 
-    /// The panel's poll (`TICK`): whether it is on every 30 s, and the
-    /// conversation every 10 s while Home shows.
-    fn skip_panel_tick(&self, ticks: u32) {
-        if !self.with_state(|state| state.connected()) {
-            return;
-        }
-        if ticks % STATE_TICKS == 0 {
-            self.load_skip_panel();
-        }
-        if ticks % DIRECT_TICKS == 0 && self.window().is_visible() {
-            self.read_skip_direct();
-        }
-    }
-
-    /// The page shown changed: on Home the conversation is read (and so
-    /// marked read), and the panel drawn for whoever is signed in now.
     pub(in crate::ui) fn skip_home_shown(&self) {
         self.follow_skip_identity();
         self.render_skip_panel();
-        self.read_skip_direct();
     }
 
-    // Reading.
-
-    /// Reads the conversation while Home shows it and Skip is on. A read
-    /// asked for while one runs runs once more when it ends, since a reply
-    /// may have come in meanwhile.
+    /// Kept as the invalidation hook: there is no remote conversation to read.
     pub(in crate::ui) fn read_skip_direct(&self) {
-        if self.page() != Page::Home || !self.skip_enabled() {
-            return;
-        }
-        let owner = self.follow_skip_identity();
-        let Some(expect) = self.skip_owner() else {
-            return;
-        };
-        let start = self.update_state(|state| {
-            let direct = &mut state.skip_direct;
-            if direct.loading {
-                direct.pending = true;
-                return false;
-            }
-            direct.loading = true;
-            direct.pending = false;
-            true
-        });
-        if !start {
-            return;
-        }
-        // Not `view_call`: the answer must always end `loading`, and the
-        // owner check drops one for someone signed in before.
-        self.call::<method::MessagesHistory>(
-            HistoryParams {
-                endpoint: SKIP_DIRECT_ENDPOINT.into(),
-                before: None,
-                expect: Some(expect),
-            },
-            move |app, result| {
-                let again = app.update_state(|state| {
-                    let direct = &mut state.skip_direct;
-                    if direct.owner != owner {
-                        return false;
-                    }
-                    direct.loading = false;
-                    direct.read(
-                        &owner,
-                        result
-                            .map(|history| history.messages)
-                            .map_err(|error| error.message),
-                    );
-                    std::mem::take(&mut direct.pending)
-                });
-                app.mark_skip_direct_read();
-                app.render_skip_panel();
-                if again {
-                    app.read_skip_direct();
-                }
-            },
-        );
+        self.render_skip_panel();
     }
 
-    /// Marks Skip's newest reply read on every device when the person can
-    /// see it: Home shown, in the window in front. Reading the history does
-    /// not mark it read, so the phone keeps showing what was not seen here.
-    fn mark_skip_direct_read(&self) {
-        if !skip_direct_marks_read(
-            self.window().is_active(),
-            self.page() == Page::Home,
-            self.bridge().offers(method::MessagesMarkRead::NAME),
-        ) {
-            return;
-        }
-        let Some(expect) = self.skip_owner() else {
-            return;
-        };
-        let Some((owner, params)) = self.update_state(|state| {
-            let direct = &mut state.skip_direct;
-            let params = direct.mark_read(expect)?;
-            Some((direct.owner.clone(), params))
-        }) else {
-            return;
-        };
-        let newest = params.message_id.clone();
-        self.call::<method::MessagesMarkRead>(params, move |app, result| {
-            // Not marked: the next read tries again.
-            if result.is_err() {
-                app.update_state(|state| {
-                    let direct = &mut state.skip_direct;
-                    if direct.owner == owner && direct.marked_read.as_ref() == Some(&newest) {
-                        direct.marked_read = None;
-                    }
-                });
-            }
-        });
+    fn local_assistant_page(&self) -> SkipPageSnapshot {
+        let rows = super::context::visible_sessions(self);
+        let page =
+            crate::models::skip_sessions_page(&rows, "", chrono::Utc::now().timestamp_millis());
+        SkipPageSnapshot::new("local-assistant".into(), "Skip".into(), page.text)
     }
 
-    // Sending.
-
-    /// Sends what is typed to Skip as the signed-in person. A refused send
-    /// puts the text back; one lost on the way stays, marked as not
-    /// confirmed, and is never sent again on its own. Typed or dictated,
-    /// it is an ordinary message, never a voice request.
     pub fn send_skip_message(&self) {
-        let Some(shell) = self.shell() else {
-            return;
-        };
         if !self.skip_enabled() {
             return;
         }
-        let owner = self.follow_skip_identity();
-        let Some(expect) = self.skip_owner() else {
+        let Some(shell) = self.shell() else {
             return;
         };
-        let text = shell.skip.entry.text().trim().to_string();
-        let Some(token) = self.update_state(|state| state.skip_direct.begin(&text)) else {
+        let owner = self.follow_skip_identity();
+        let typed = shell.skip.entry.text().trim().to_string();
+        if typed.is_empty() {
+            return;
+        }
+        let scopes = shell
+            .skip
+            .scopes
+            .borrow()
+            .iter()
+            .map(|scope| {
+                if scope.kind == "Task" {
+                    let (current, detail) = super::context::task_evidence(self, scope);
+                    shell
+                        .skip
+                        .captured_context
+                        .borrow_mut()
+                        .insert(current.reference.clone(), detail);
+                    current
+                } else {
+                    scope.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        let text = crate::models::orchestrator_message(&typed, &scopes);
+        let mut page = self.local_assistant_page();
+        if !scopes.is_empty() {
+            page.text = scopes
+                .iter()
+                .map(|scope| {
+                    format!(
+                        "{}: {}\nReference: {}\n{}",
+                        scope.kind,
+                        scope.title,
+                        scope.reference,
+                        shell
+                            .skip
+                            .captured_context
+                            .borrow()
+                            .get(&scope.reference)
+                            .map(String::as_str)
+                            .unwrap_or(
+                                "Only the reference is available; no transcript has been read."
+                            )
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("\n\n");
+        }
+        let started = self.update_state(|state| {
+            state.skip.page = Some(page);
+            let asked = state.skip.begin_question(&text)?;
+            state.skip.request_serial = state.skip.request_serial.wrapping_add(1);
+            state.skip.pending_draft = Some((typed, scopes));
+            state.skip.partial.clear();
+            Some(Request {
+                owner,
+                generation: state.generation,
+                serial: state.skip.request_serial,
+                asked,
+            })
+        });
+        let Some(request) = started else {
             return;
         };
         shell.skip.entry.set_text("");
+        shell.skip.scopes.borrow_mut().clear();
         self.render_skip_panel();
-        let generation = self.with_state(|state| state.generation);
-        self.call::<method::MessagesSend>(
-            SendParams {
-                to: Some(SKIP_DIRECT_ENDPOINT.into()),
-                address: None,
-                text,
-                reply_to: None,
-                expect: Some(expect),
+        let params = SkipAskParams {
+            page: SkipPage {
+                title: request.asked.page.title.clone(),
+                text: request.asked.page.text.clone(),
             },
-            move |app, result| {
-                // Taken is taken, reconnect or not; a failure answered from
-                // before a reconnect cannot tell whether the message arrived.
-                let outcome = match result {
-                    Ok(sent) => SkipSendOutcome::Sent(sent.message_id),
-                    Err(_) if app.with_state(|state| state.generation) != generation => {
-                        SkipSendOutcome::Unknown
-                    }
-                    Err(error) if never_sent(&error) => {
-                        app.update_state(|state| {
-                            if state.skip_direct.owner == owner {
-                                state.skip_direct.send_error = Some(error.message.clone());
-                            }
-                        });
-                        SkipSendOutcome::Rejected
-                    }
-                    Err(_) => SkipSendOutcome::Unknown,
-                };
-                let sent = matches!(outcome, SkipSendOutcome::Sent(_));
-                let back =
-                    app.update_state(|state| state.skip_direct.answered(token, &owner, outcome));
-                // Back in the box, before anything typed since: nothing lost.
-                if let (Some(back), Some(shell)) = (back, app.shell()) {
-                    let typed = shell.skip.entry.text().to_string();
-                    shell
-                        .skip
-                        .entry
-                        .set_text(&skip_direct_restored(&back, &typed));
-                }
-                app.render_skip_panel();
-                if sent {
-                    app.read_skip_direct();
-                }
-            },
-        );
+            question: Some(typed_question(&text)),
+            turns: request.asked.turns.clone(),
+            spoken: false,
+        };
+        self.ask_owned_local_answer(request, params);
     }
 
-    /// The person chose to send a lost message again: its text goes to the
-    /// composer, before anything already typed there, to send by hand.
-    pub(super) fn retract_skip_message(&self, token: u64) {
-        let Some(text) = self.update_state(|state| state.skip_direct.retract(token)) else {
-            return;
-        };
-        self.render_skip_panel();
-        let Some(shell) = self.shell() else {
-            return;
-        };
-        let typed = shell.skip.entry.text().to_string();
-        shell
-            .skip
-            .entry
-            .set_text(&skip_direct_restored(&text, &typed));
-        shell.skip.entry.grab_focus();
-        shell.skip.entry.set_position(-1);
+    fn ask_owned_local_answer(&self, request: Request, params: SkipAskParams) {
+        let cancellation = crate::bridge::LocalAssistantCancellation::default();
+        self.update_state(|state| state.skip.request_cancel = Some(cancellation.clone()));
+        let bridge = self.bridge().clone();
+        let (progress, mut updates) = tokio::sync::watch::channel(String::new());
+        let mut task = self.inner.runtime.spawn(async move {
+            bridge
+                .local_assistant_answer(params, cancellation, move |text| {
+                    progress.send_replace(text);
+                })
+                .await
+        });
+        let app = self.downgrade();
+        glib::spawn_future_local(async move {
+            let mut watching = true;
+            loop {
+                tokio::select! {
+                    result = &mut task => {
+                        if let Some(app) = app.upgrade() {
+                            let result = result.unwrap_or_else(|_| Err(crate::bridge::CoreError::interrupted()));
+                            app.local_answered(&request, result.map_err(|error| error.message));
+                        }
+                        return;
+                    }
+                    changed = updates.changed(), if watching => {
+                        if changed.is_err() { watching = false; continue; }
+                        if let Some(app) = app.upgrade().filter(|app| app.local_request_current(&request)) {
+                            app.update_state(|state| state.skip.partial = updates.borrow().clone());
+                            app.render_skip_panel();
+                        }
+                    }
+                }
+            }
+        });
     }
 
-    /// The person dismissed a lost message: it may have reached Skip, and
-    /// is not sent again.
-    pub(super) fn dismiss_skip_message(&self, token: u64) {
-        if self
-            .update_state(|state| state.skip_direct.retract(token))
-            .is_some()
-        {
-            self.render_skip_panel();
+    fn local_request_current(&self, request: &Request) -> bool {
+        self.skip_enabled()
+            && self.skip_identity() == request.owner
+            && self.with_state(|state| {
+                state.generation == request.generation
+                    && state.skip.request_serial == request.serial
+            })
+    }
+
+    fn local_answered(&self, request: &Request, result: Result<SkipAnswer, String>) {
+        if !self.local_request_current(request) {
+            return;
+        }
+        let failed = result.is_err();
+        let actions = self.update_state(|state| {
+            state.skip.request_cancel = None;
+            state.skip.partial.clear();
+            state
+                .skip
+                .question_answered(&request.owner, &request.asked, result)
+        });
+        if failed {
+            self.restore_local_draft();
+        } else {
+            self.update_state(|state| state.skip.pending_draft = None);
+        }
+        for action in actions {
+            self.perform_skip_action(&action);
+        }
+        self.render_skip_panel();
+        if failed {
+            self.load_skip_panel();
         }
     }
 
-    /// Puts `text` in an empty composer, ready to send.
-    pub(super) fn compose_skip_message(&self, text: &str) {
-        let Some(shell) = self.shell() else {
-            return;
-        };
-        if shell.skip.entry.text().trim().is_empty() {
-            shell.skip.entry.set_text(text);
+    pub(in crate::ui) fn cancel_local_assistant(&self, restore: bool) {
+        let cancellation = self.update_state(|state| {
+            state.skip.request_serial = state.skip.request_serial.wrapping_add(1);
+            state.skip.partial.clear();
+            for thread in state
+                .skip
+                .threads
+                .values_mut()
+                .filter(|thread| thread.asking)
+            {
+                thread.asking = false;
+                if thread.turns.last().is_some_and(|turn| turn.role == "user") {
+                    thread.turns.pop();
+                }
+            }
+            state.skip.request_cancel.take()
+        });
+        if let Some(cancellation) = cancellation {
+            cancellation.cancel();
         }
-        shell.skip.entry.grab_focus();
-        shell.skip.entry.set_position(-1);
+        if restore {
+            self.restore_local_draft();
+        }
+    }
+
+    fn restore_local_draft(&self) {
+        let pending = self.update_state(|state| state.skip.pending_draft.take());
+        if let (Some((typed, scopes)), Some(shell)) = (pending, self.shell()) {
+            shell
+                .skip
+                .entry
+                .set_text(&skip_direct_restored(&typed, &shell.skip.entry.text()));
+            let mut current = shell.skip.scopes.borrow_mut();
+            for scope in scopes {
+                if !current.contains(&scope) {
+                    current.push(scope);
+                }
+            }
+        }
     }
 }
 
-/// Whether a failed send certainly never reached the relay.
-fn never_sent(error: &CoreError) -> bool {
-    match error.failure {
-        Failure::Core(kind) => serde_json::to_value(kind)
-            .ok()
-            .and_then(|value| value.as_str().map(skip_direct_never_sent))
-            .unwrap_or(false),
-        Failure::Unavailable | Failure::Unreadable => false,
-    }
+fn typed_question(message: &str) -> String {
+    crate::models::orchestrator_parse(message).0.to_string()
 }

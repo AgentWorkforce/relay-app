@@ -11,6 +11,7 @@ pub const SESSION_COLUMNS_KEY: &str = "sessionColumns.v1";
 #[serde(rename_all = "camelCase")]
 pub enum SessionColumn {
     Session,
+    Machine,
     Project,
     Updated,
     Relay,
@@ -25,13 +26,14 @@ pub enum SessionColumn {
     Created,
 }
 impl SessionColumn {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Session,
+        Self::Machine,
         Self::Status,
-        Self::Project,
         Self::Updated,
         Self::Relay,
         Self::Upload,
+        Self::Project,
         Self::Harness,
         Self::Directory,
         Self::SessionID,
@@ -42,11 +44,12 @@ impl SessionColumn {
     pub fn title(self) -> &'static str {
         match self {
             Self::Session => "Session",
+            Self::Machine => "Machine",
             Self::Project => "Project",
             Self::Updated => "Updated",
             Self::Relay => "Messages",
             Self::Upload => "Upload",
-            Self::Harness => "Harness",
+            Self::Harness => "Agent tool",
             Self::Directory => "Directory",
             Self::SessionID => "Session ID",
             Self::Status => "Status",
@@ -57,14 +60,15 @@ impl SessionColumn {
     }
     pub fn width(self) -> i32 {
         match self {
-            Self::Session => 420,
+            Self::Session => 260,
             Self::Project => 160,
+            Self::Machine => 112,
             Self::Harness => 140,
-            Self::Updated => 120,
-            Self::Relay => 126,
-            Self::Upload => 100,
+            Self::Updated => 72,
+            Self::Relay => 64,
+            Self::Upload => 104,
             Self::Directory | Self::SessionID => 220,
-            Self::Status => 100,
+            Self::Status => 88,
             Self::Reasoning => 130,
             Self::Model | Self::Created => 200,
         }
@@ -72,7 +76,7 @@ impl SessionColumn {
     pub fn minimum_width(self) -> i32 {
         match self {
             Self::Session => 120,
-            Self::Relay => 126,
+            Self::Relay => 64,
             _ => 80,
         }
     }
@@ -82,6 +86,7 @@ impl SessionColumn {
     pub fn sort_column(self) -> Option<LocalSessionSortColumn> {
         Some(match self {
             Self::Session => LocalSessionSortColumn::Session,
+            Self::Machine => return None,
             Self::Project => LocalSessionSortColumn::Project,
             Self::Updated => LocalSessionSortColumn::Updated,
             Self::Relay => LocalSessionSortColumn::Relay,
@@ -230,7 +235,7 @@ mod tests {
     fn session_takes_spare_width_and_defaults_fit_the_window() {
         let mut layout = SessionColumnLayout::default();
         assert_eq!(layout.expanding_column(), Some(SessionColumn::Session));
-        assert!(layout.width(SessionColumn::Session) >= 400);
+        assert!(layout.width(SessionColumn::Session) >= 260);
         assert!(
             100 + layout
                 .visible()
@@ -259,7 +264,7 @@ mod tests {
         assert_eq!(layout.width(SessionColumn::Session), 555);
         assert_eq!(layout.width(SessionColumn::Project), 80);
         assert_eq!(layout.width(SessionColumn::Updated), 1200);
-        assert_eq!(layout.width(SessionColumn::Status), 100);
+        assert_eq!(layout.width(SessionColumn::Status), 88);
         assert_eq!(
             SessionColumnLayout::from_value(Some(&layout.value())),
             layout
@@ -278,6 +283,7 @@ mod tests {
             vec![
                 SessionColumn::Updated,
                 SessionColumn::Session,
+                SessionColumn::Machine,
                 SessionColumn::Status,
                 SessionColumn::Relay,
                 SessionColumn::Upload,
@@ -349,7 +355,13 @@ mod sorting_tests {
         for column in SessionColumn::ALL {
             assert_eq!(
                 column.sort_column().map(|sort| sort.title()),
-                Some(column.title())
+                if column == SessionColumn::Machine {
+                    None
+                } else if column == SessionColumn::Harness {
+                    Some("Harness")
+                } else {
+                    Some(column.title())
+                }
             );
         }
         assert!(!LocalSessionSortColumn::Created.starts_ascending());

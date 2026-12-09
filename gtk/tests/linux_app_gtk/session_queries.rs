@@ -160,144 +160,184 @@ fn query_page(params: &Value) -> Value {
     json!({"sessions":rows,"local_sessions":[],"revision":1,"unchanged":false,"verification_pending":false,"candidates_scanned":count,"next_cursor":next})
 }
 
-/// The chats drawn shrink and grow back to as many before the list is laid
-/// out again, as when the first page is read again and the older page below
-/// it follows before the next frame: the list keeps its length, and reaching
-/// its end still draws the next chats.
-fn chats_drawn_again_to_the_same_length_still_draw_more_at_the_end(
-    runtime: &tokio::runtime::Runtime,
-) {
+/// The controls page already cached rows. Core query pages are fetched only
+/// by an explicit Next at the end of the cached presentation pages.
+fn page_button(case: &Case, tooltip: &str) -> gtk::Button {
+    let mut found = Vec::new();
+    walk(
+        case.app.shell().unwrap().agent_chats.root.upcast_ref(),
+        &mut |widget| {
+            if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+                if button.tooltip_text().as_deref() == Some(tooltip) {
+                    found.push(button.clone());
+                }
+            }
+        },
+    );
+    found
+        .pop()
+        .unwrap_or_else(|| panic!("No {tooltip} pager control"))
+}
+
+fn rows_per_page(case: &Case, rows: usize) {
+    let mut choices = Vec::new();
+    walk(
+        case.app.shell().unwrap().agent_chats.root.upcast_ref(),
+        &mut |widget| {
+            if let Some(choice) = widget.downcast_ref::<gtk::DropDown>() {
+                if choice
+                    .model()
+                    .and_downcast::<gtk::StringList>()
+                    .is_some_and(|model| model.string(0).as_deref() == Some("10"))
+                {
+                    choices.push(choice.clone());
+                }
+            }
+        },
+    );
+    let index = [10, 25, 50, 100]
+        .iter()
+        .position(|size| *size == rows)
+        .expect("Supported presentation size");
+    choices
+        .pop()
+        .expect("Rows per page")
+        .set_selected(index as u32);
+}
+
+fn show_hidden_control(case: &Case) -> gtk::Switch {
+    let mut display = None;
+    walk(
+        case.app
+            .shell()
+            .unwrap()
+            .agent_chats
+            .search_controls
+            .upcast_ref(),
+        &mut |widget| {
+            if let Some(button) = widget.downcast_ref::<gtk::MenuButton>() {
+                if button.label().as_deref() == Some("Display") {
+                    display = Some(button.clone());
+                }
+            }
+        },
+    );
+    let display = display.expect("Display");
+    display.popup();
+    let mut switches = Vec::new();
+    let mut labelled = false;
+    walk(display.popover().unwrap().upcast_ref(), &mut |widget| {
+        if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+            labelled |= label.text() == "Show hidden sessions";
+        }
+        if let Some(switch) = widget.downcast_ref::<gtk::Switch>() {
+            switches.push(switch.clone());
+        }
+    });
+    assert!(labelled, "Display labels its hidden-session switch");
+    assert_eq!(switches.len(), 1, "Display has one hidden-session switch");
+    switches.pop().expect("Show hidden sessions")
+}
+
+fn paged_case(runtime: &tokio::runtime::Runtime) -> Case {
     let case = Case::with(runtime, three_query_pages);
     case.set_state(workspace_snapshot());
     case.app.go(Page::Sessions);
     case.app.show_window();
-    case.app.window().present();
-    case.pump(|case| case.app.shell().is_some());
-    let shell = case.app.shell().unwrap();
-    let adjustment = shell.agent_chats.scroller.vadjustment();
     case.pump(|case| {
-        shell.agent_chats.scroller.is_mapped()
-            && case.chats().len() == 200
-            && adjustment.upper() > adjustment.page_size() * 2.0
-            && case
-                .app
-                .with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
-    });
-    // The older page is read and 300 of its 400 chats are drawn.
-    adjustment.set_value(adjustment.upper() - adjustment.page_size());
-    case.pump(|case| {
-        case.chats().len() == 300
-            && shell.agent_chats.laid_out()
-            && case
-                .app
-                .with_state(|s| !s.refreshing_sessions && s.session_query.older_pages == 1)
+        case.chats().len() == 10
+            && case.app.with_state(|state| {
+                state.sessions.len() == 200 && !state.refreshing_sessions && !state.stale_sessions
+            })
     });
     case.settle();
-    let length = adjustment.upper();
-    // Fewer chats, then as many as before, with no frame in between.
-    let read = case.app.with_state(|s| s.sessions.clone());
-    case.app.update_state(|s| s.sessions.truncate(200));
-    case.app.render_sessions();
-    assert_eq!(case.chats().len(), 200);
-    case.app.update_state(|s| s.sessions = read);
-    case.app.render_sessions();
-    assert_eq!(case.chats().len(), 300);
+    case
+}
+
+fn presentation_sizes_and_cached_navigation_never_fetch_older_pages(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let case = paged_case(runtime);
+    let queries = case.called("uploader.sessions.query").len();
+    for size in [25, 50, 100, 10] {
+        rows_per_page(&case, size);
+        assert_eq!(case.chats().len(), size);
+        assert!(!page_button(&case, "Previous page").is_sensitive());
+        assert!(page_button(&case, "Next page").is_sensitive());
+    }
+    rows_per_page(&case, 100);
+    let first = case.chats();
+    page_button(&case, "Next page").emit_clicked();
+    let second = case.chats();
+    assert_eq!(second.len(), 100);
+    assert!(second.iter().all(|key| !first.contains(key)));
+    let adjustment = case.app.shell().unwrap().agent_chats.scroller.vadjustment();
+    case.pump(|_| adjustment.page_size() > 0.0 && adjustment.upper() > adjustment.page_size());
+    adjustment.set_value(adjustment.upper() - adjustment.page_size());
+    for _ in 0..3 {
+        adjustment.emit_by_name::<()>("value-changed", &[]);
+    }
     case.settle();
     assert_eq!(
-        adjustment.upper(),
-        length,
-        "The same chats are laid out as long"
+        case.chats(),
+        second,
+        "Scroll does not change the presentation page"
     );
-    case.pump(|case| {
-        adjustment.set_value(adjustment.upper() - adjustment.page_size());
-        case.chats().len() == 400
-    });
+    assert_eq!(case.called("uploader.sessions.query").len(), queries);
+    assert_eq!(
+        case.app.with_state(|state| state.session_query.older_pages),
+        0
+    );
+    page_button(&case, "Previous page").emit_clicked();
+    assert_eq!(case.chats(), first);
+    rows_per_page(&case, 25);
+    assert_eq!(case.chats().len(), 25);
+    assert!(!page_button(&case, "Previous page").is_sensitive());
 }
 
-/// A chat list replaced before the frame that lays it out leaves nothing
-/// waiting on the window's frame clock: signing out and in builds a new list,
-/// and the old one's handler would otherwise run on every frame.
-fn a_chat_list_replaced_before_its_frame_leaves_no_paint_handler(
+fn replacing_the_sessions_surface_resets_the_pager_without_fetching_history(
     runtime: &tokio::runtime::Runtime,
 ) {
-    let case = Case::with(runtime, three_query_pages);
-    case.set_state(workspace_snapshot());
-    case.app.go(Page::Sessions);
-    case.app.show_window();
-    case.app.window().present();
-    case.pump(|case| case.app.shell().is_some());
+    let case = paged_case(runtime);
+    rows_per_page(&case, 100);
+    let first = case.chats();
+    page_button(&case, "Next page").emit_clicked();
+    assert_ne!(case.chats(), first);
     let shell = case.app.shell().unwrap();
-    let adjustment = shell.agent_chats.scroller.vadjustment();
-    case.pump(|case| {
-        shell.agent_chats.scroller.is_mapped()
-            && case.chats().len() == 200
-            && adjustment.upper() > adjustment.page_size() * 2.0
-            && shell.agent_chats.laid_out()
-            && case
-                .app
-                .with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
-    });
-    case.settle();
-    let clock = shell.agent_chats.scroller.frame_clock().unwrap();
-    let after_paint = unsafe {
-        use glib::translate::IntoGlib;
-        glib::gobject_ffi::g_signal_lookup(c"after-paint".as_ptr(), clock.type_().into_glib())
-    };
-    assert_ne!(after_paint, 0);
-    // How many handlers the clock has on its after-paint signal: each one
-    // found unblocked is blocked until none is left, then all are unblocked.
-    // Blocking by signal alone counts nothing before GLib 2.78, which
-    // matches handlers by signal only with a closure, function or data.
-    let handlers = || unsafe {
-        use glib::translate::ToGlibPtr;
-        let instance = clock.as_object_ref().to_glib_none().0;
-        let unblocked =
-            glib::gobject_ffi::G_SIGNAL_MATCH_ID | glib::gobject_ffi::G_SIGNAL_MATCH_UNBLOCKED;
-        let mut found = Vec::new();
-        loop {
-            let handler = glib::gobject_ffi::g_signal_handler_find(
-                instance,
-                unblocked,
-                after_paint,
-                0,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-            );
-            if handler == 0 {
-                break;
-            }
-            glib::gobject_ffi::g_signal_handler_block(instance, handler);
-            found.push(handler);
-        }
-        for handler in &found {
-            glib::gobject_ffi::g_signal_handler_unblock(instance, *handler);
-        }
-        found.len()
-    };
-    let idle = handlers();
-    assert!(shell.agent_chats.laid_out(), "Nothing waits for a frame yet");
-    // More chats are drawn into the overflowing list with no frame yet.
-    let read = case.app.with_state(|s| s.sessions.clone());
-    case.app.update_state(|s| s.sessions.truncate(100));
-    case.app.render_sessions();
-    case.app.update_state(|s| s.sessions = read);
-    case.app.render_sessions();
-    assert!(!shell.agent_chats.laid_out(), "The new chats are not laid out");
-    assert_eq!(handlers(), idle + 1, "The list waits for the frame");
-    // Signing out and in builds a new list before that frame.
-    drop(adjustment);
+    let old_root = shell.agent_chats.root.downgrade();
+    let old_adjustment = shell.agent_chats.scroller.vadjustment();
     drop(shell);
-    case.app.update_state(|s| s.signing_out = true);
+    case.app.update_state(|state| state.signing_out = true);
     case.app.render();
-    case.app.update_state(|s| s.signing_out = false);
+    case.app.update_state(|state| state.signing_out = false);
     case.app.render();
-    assert_eq!(handlers(), idle, "The replaced list no longer waits for a frame");
+    case.pump(|case| {
+        case.chats().len() == 100 && case.app.with_state(|state| !state.refreshing_sessions)
+    });
+    assert_eq!(
+        case.chats(),
+        first,
+        "The new surface starts at its first presentation page"
+    );
+    assert!(!page_button(&case, "Previous page").is_sensitive());
+    assert!(old_root.upgrade().is_none_or(|old| !old.is_mapped()));
+    old_adjustment.set_value(old_adjustment.upper() - old_adjustment.page_size());
+    old_adjustment.emit_by_name::<()>("value-changed", &[]);
     case.settle();
-    assert_eq!(handlers(), idle, "No handler is left on the clock");
+    assert_eq!(
+        case.chats(),
+        first,
+        "An old surface cannot advance the replacement"
+    );
+    assert!(case
+        .called("uploader.sessions.query")
+        .iter()
+        .all(|params| params["cursor"].is_null()));
 }
 
-fn the_chat_list_reads_older_query_pages_and_unhides(runtime: &tokio::runtime::Runtime) {
+fn next_fetches_bounded_core_pages_and_unhide_preserves_cached_history(
+    runtime: &tokio::runtime::Runtime,
+) {
     let hidden = "codex:older-5";
     let case = Case::seeded(
         runtime,
@@ -308,33 +348,35 @@ fn the_chat_list_reads_older_query_pages_and_unhides(runtime: &tokio::runtime::R
     case.set_state(workspace_snapshot());
     case.app.go(Page::Sessions);
     case.app.show_window();
-    case.app.window().present();
-    case.pump(|case| case.app.shell().is_some());
-    let shell = case.app.shell().unwrap();
-    let adjustment = shell.agent_chats.scroller.vadjustment();
     case.pump(|case| {
-        shell.agent_chats.scroller.is_mapped()
-            && case.chats().len() == 200
-            && adjustment.upper() > adjustment.page_size() * 2.0
-            && case.app.with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
+        case.chats().len() == 10
+            && case.app.with_state(|state| {
+                state.sessions.len() == 200 && !state.refreshing_sessions && !state.stale_sessions
+            })
     });
+    rows_per_page(&case, 100);
+    page_button(&case, "Next page").emit_clicked();
     assert_eq!(
-        case.app.with_state(|s| s.session_query.older_pages),
-        0,
-        "The first laid-out viewport must not read older pages before scrolling"
+        case.app.with_state(|state| state.session_query.older_pages),
+        0
     );
-    // Scrolling to the end draws the next chats read and reads the next
-    // page, until the last one; the hidden chat is left out.
-    let to_the_end = |shown: usize| {
-        case.pump(|case| {
-            adjustment.set_value(adjustment.upper() - adjustment.page_size());
-            case.chats().len() == shown && case.app.with_state(|s| !s.refreshing_sessions)
-        });
-    };
-    to_the_end(402);
-    assert!(!case.chats().contains(&hidden.to_string()));
-    assert_eq!(case.app.with_state(|s| s.session_query.older_pages), 2);
-    let cursors: Vec<Value> = case
+    page_button(&case, "Next page").emit_clicked();
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.session_query.older_pages == 1 && !state.refreshing_sessions)
+    });
+    assert_eq!(case.chats().len(), 100);
+    page_button(&case, "Next page").emit_clicked();
+    assert_eq!(case.chats().len(), 99);
+    page_button(&case, "Next page").emit_clicked();
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.session_query.older_pages == 2 && !state.refreshing_sessions)
+    });
+    assert_eq!(case.app.session_rows().len(), 402);
+    assert_eq!(case.chats().len(), 2);
+    assert!(!page_button(&case, "Next page").is_sensitive());
+    let cursors: Vec<_> = case
         .called("uploader.sessions.query")
         .iter()
         .map(|params| params["cursor"].clone())
@@ -345,47 +387,62 @@ fn the_chat_list_reads_older_query_pages_and_unhides(runtime: &tokio::runtime::R
         .called("uploader.sessions.query")
         .iter()
         .all(|params| params["hidden"] == json!([hidden]) && params["limit"] == 200));
-    // A first page read again keeps the older pages below it.
+    page_button(&case, "Previous page").emit_clicked();
+    assert_eq!(case.chats().len(), 100);
     case.app.refresh_uploader(true);
-    case.pump(|case| case.app.with_state(|s| !s.refreshing_sessions && !s.stale_sessions));
-    case.settle();
-    assert_eq!(case.chats().len(), 402);
-    assert_eq!(case.app.with_state(|s| s.session_query.older_pages), 2);
-
-    // Show hidden asks again from the first page, with no chat left out.
-    assert!(buttons(&shell.agent_chats.root, "Unhide").is_empty());
-    let mut checks = Vec::new();
-    walk(shell.agent_chats.root.upcast_ref(), &mut |widget| {
-        if let Some(check) = widget.downcast_ref::<gtk::CheckButton>() {
-            if check.label().as_deref() == Some("Show hidden") {
-                checks.push(check.clone());
-            }
-        }
+    case.pump(|case| {
+        case.app
+            .with_state(|state| !state.refreshing_sessions && !state.stale_sessions)
     });
-    let show = checks.pop().expect("Show hidden");
+    assert_eq!(case.app.session_rows().len(), 402);
+    assert_eq!(
+        case.app.with_state(|state| state.session_query.older_pages),
+        2
+    );
+    let show = show_hidden_control(&case);
     assert!(!show.is_active());
     show.set_active(true);
-    to_the_end(403);
+    case.pump(|case| {
+        case.app.with_state(|state| {
+            state.session_query.older_pages == 0
+                && !state.refreshing_sessions
+                && !state.stale_sessions
+        })
+    });
     assert!(case.app.show_hidden_sessions());
+    assert!(!page_button(&case, "Previous page").is_sensitive());
+    page_button(&case, "Next page").emit_clicked();
+    page_button(&case, "Next page").emit_clicked();
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.session_query.older_pages == 1 && !state.refreshing_sessions)
+    });
+    let root = case.app.shell().unwrap().agent_chats.root.clone();
+    if !case.chats().contains(&hidden.into()) {
+        page_button(&case, "Next page").emit_clicked();
+    }
+    assert!(case.chats().contains(&hidden.into()));
+    assert!(labels(&root).contains(&"Hidden".into()));
+    let unhide = buttons(&root, "Unhide");
+    assert_eq!(unhide.len(), 1);
+    unhide[0].emit_clicked();
+    case.pump(|case| {
+        case.app.hidden_sessions().is_empty()
+            && case
+                .app
+                .with_state(|state| !state.refreshing_sessions && !state.stale_sessions)
+    });
+    assert_eq!(saved_hidden(&case), Some(json!([])));
+    assert_eq!(
+        case.app.with_state(|state| state.session_query.older_pages),
+        1,
+        "Unhide preserves pages already read while hidden sessions show"
+    );
+    assert!(buttons(&root, "Unhide").is_empty());
     assert!(case
         .called("uploader.sessions.query")
         .iter()
         .any(|params| params["hidden"] == json!([]) && params["cursor"].is_null()));
-    assert!(labels(&shell.agent_chats.root).contains(&"Hidden".into()));
-    let unhide = buttons(&shell.agent_chats.root, "Unhide");
-    assert_eq!(unhide.len(), 1);
-
-    // Unhide shows the chat again and keeps the pages read.
-    unhide[0].emit_clicked();
-    assert!(case.app.hidden_sessions().is_empty());
-    assert_eq!(saved_hidden(&case), Some(json!([])));
-    case.pump(|case| {
-        buttons(&shell.agent_chats.root, "Unhide").is_empty()
-            && case.app.with_state(|s| !s.refreshing_sessions && !s.stale_sessions)
-    });
-    assert!(!labels(&shell.agent_chats.root).contains(&"Hidden".into()));
-    assert_eq!(case.chats().len(), 403);
-    assert_eq!(case.app.with_state(|s| s.session_query.older_pages), 2);
 }
 
 fn hiding_an_offpage_key_stops_upload_once(runtime: &tokio::runtime::Runtime) {
@@ -1100,9 +1157,7 @@ impl HeldHide {
     }
 }
 
-fn listed_on_relay(
-    sessions: &[agent_relay_node::relay::contract::agents::LocalSession],
-) -> bool {
+fn listed_on_relay(sessions: &[agent_relay_node::relay::contract::agents::LocalSession]) -> bool {
     sessions
         .iter()
         .any(|s| s.target.id == "x" && s.registration.is_some())
@@ -1245,8 +1300,7 @@ fn a_registration_learned_while_a_claude_cloud_hide_waits_is_turned_off(
     });
     case.set_state(workspace_snapshot());
     case.pump(|case| case.app.with_state(|s| s.status.is_some()));
-    case.app
-        .update_state(|s| s.busy_uploads.insert(KEY.into()));
+    case.app.update_state(|s| s.busy_uploads.insert(KEY.into()));
     case.app.set_sessions_hidden(vec![KEY.into()], true);
     list.send(true).unwrap();
     let on_relay = |case: &Case| {
@@ -1313,10 +1367,8 @@ impl Siblings {
         let on_relay = Arc::new(std::sync::Mutex::new(
             registered.iter().map(|name| name.to_string()).collect(),
         ));
-        let (listed, off): (
-            Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>,
-            _,
-        ) = (on_relay.clone(), on_relay.clone());
+        let (listed, off): (Arc<std::sync::Mutex<std::collections::BTreeSet<String>>>, _) =
+            (on_relay.clone(), on_relay.clone());
         let case = Case::with(runtime, move |core| {
             core.answer("uploader.sessions.query", Answer::Value(json!({"sessions":[],"local_sessions":[],"revision":42,"unchanged":false,"verification_pending":false,"candidates_scanned":0,"next_cursor":null})));
             core.answer(
@@ -1491,10 +1543,7 @@ fn a_failed_sibling_returns_the_row_with_an_error(runtime: &tokio::runtime::Runt
             .app
             .with_state(|s| s.upload_errors.contains_key(&Siblings::key())));
         assert_eq!(siblings.unregistered(), ["open", "stopped"]);
-        assert!(siblings
-            .case
-            .called("uploader.sessions.exclude")
-            .is_empty());
+        assert!(siblings.case.called("uploader.sessions.exclude").is_empty());
     }
 }
 
@@ -1532,10 +1581,7 @@ fn hiding_waits_for_every_sibling_before_the_exclusion(runtime: &tokio::runtime:
             .case
             .app
             .with_state(|s| s.hiding_sessions.contains(&Siblings::key())));
-        assert!(siblings
-            .case
-            .called("uploader.sessions.exclude")
-            .is_empty());
+        assert!(siblings.case.called("uploader.sessions.exclude").is_empty());
         release.send(true).unwrap();
         siblings.assert_hidden_off_the_relay(&["open", "stopped"]);
     }
@@ -1614,17 +1660,17 @@ impl AwaitedList {
         assert_eq!(cursor_x_exclusions(&self.case), 1);
         // Nothing is read again once the wait is over.
         self.case.settle();
-        self.case
-            .pump(|case| case.app.with_state(|s| !s.session_query.hidden_retry_scheduled));
+        self.case.pump(|case| {
+            case.app
+                .with_state(|s| !s.session_query.hidden_retry_scheduled)
+        });
         let lists = self.lists();
         self.case.settle();
         assert_eq!(self.lists(), lists);
     }
 }
 
-fn an_old_cursor_hide_reads_the_relay_again_after_a_failed_read(
-    runtime: &tokio::runtime::Runtime,
-) {
+fn an_old_cursor_hide_reads_the_relay_again_after_a_failed_read(runtime: &tokio::runtime::Runtime) {
     let awaited = AwaitedList::new(runtime);
     awaited.failing.store(true, Ordering::SeqCst);
     awaited.answer_unkept(|_| {});
@@ -1690,9 +1736,7 @@ fn each_awaited_relay_read_waits_longer(runtime: &tokio::runtime::Runtime) {
         .with_state(|s| s.session_query.hidden_retry_attempt >= 3));
 }
 
-fn an_old_cursor_hide_does_not_wait_for_a_list_the_core_lacks(
-    runtime: &tokio::runtime::Runtime,
-) {
+fn an_old_cursor_hide_does_not_wait_for_a_list_the_core_lacks(runtime: &tokio::runtime::Runtime) {
     let excluded = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let read = excluded.clone();
     let case = Case::seeded(
@@ -2042,8 +2086,7 @@ fn other_hides_keep_an_old_cursor_hide_in_its_old_form(runtime: &tokio::runtime:
         Some(json!(["codex:other", "cursor-cli:x"]))
     );
     assert!(case.app.session_hidden("cursor:x"));
-    case.app
-        .set_sessions_hidden(vec!["cursor:x".into()], false);
+    case.app.set_sessions_hidden(vec!["cursor:x".into()], false);
     assert_eq!(saved_hidden(&case), Some(json!(["codex:other"])));
     assert!(case.called("uploader.sessions.exclude").is_empty());
 }
@@ -2054,7 +2097,8 @@ fn agent_search_offers_roster_agents_and_shows_agent_chips(runtime: &tokio::runt
     case.pump(|case| case.app.with_state(|s| !s.roster.is_empty()));
     let shell = case.app.shell().unwrap();
     let page = &shell.pages.sessions;
-    let filters: gtk::MenuButton = named(&shell.header_search, "session-filters").remove(0);
+    let filters: gtk::MenuButton =
+        named(&shell.agent_chats.search_controls, "session-filters").remove(0);
     let popover = filters.popover().unwrap();
     filters.popup();
     // Offered: the choice and its section are shown (the popover itself
@@ -2084,16 +2128,18 @@ fn agent_search_offers_roster_agents_and_shows_agent_chips(runtime: &tokio::runt
     case.pump(|_| !popover.is_visible());
 
     // Agent tokens become removable chips; only the first one filters.
-    let note: gtk::Label = named(&shell.header_search, "session-agent-note").remove(0);
+    let note: gtk::Label =
+        named(&shell.agent_chats.search_controls, "session-agent-note").remove(0);
     case.app.set_session_search("@Builder login");
     case.settle();
-    assert!(labels(&shell.header_search).contains(&"@Builder".into()));
+    assert!(labels(&shell.agent_chats.search_controls).contains(&"@Builder".into()));
     assert!(!note.get_visible());
     case.app.set_session_search("@builder @bos @BUILDER");
     case.settle();
     assert!(note.get_visible());
     assert_eq!(note.text(), "One agent at a time");
-    let chip: gtk::Button = named(&shell.header_search, "session-filter-chip-1").remove(0);
+    let chip: gtk::Button =
+        named(&shell.agent_chats.search_controls, "session-filter-chip-1").remove(0);
     chip.emit_clicked();
     assert_eq!(page.search.text(), "@builder @BUILDER");
     case.settle();
@@ -2101,24 +2147,30 @@ fn agent_search_offers_roster_agents_and_shows_agent_chips(runtime: &tokio::runt
     // A prefix needs three letters or digits before the star.
     case.app.set_session_search("@bu*");
     case.settle();
-    assert!(labels(&shell.header_search).contains(&"@bu* (too short)".into()));
+    assert!(labels(&shell.agent_chats.search_controls).contains(&"@bu* (too short)".into()));
     case.app.set_session_search("@bui*");
     case.settle();
-    assert!(labels(&shell.header_search).contains(&"@bui*".into()));
+    assert!(labels(&shell.agent_chats.search_controls).contains(&"@bui*".into()));
     // Addresses and a bare @ stay free text: no chip.
     case.app.set_session_search("someone@example.com @");
     case.settle();
-    assert!(named::<gtk::Button>(&shell.header_search, "session-filter-chip-0").is_empty());
+    assert!(
+        named::<gtk::Button>(&shell.agent_chats.search_controls, "session-filter-chip-0")
+            .is_empty()
+    );
     // The read API takes agent values up to 200 characters; a longer @word is
     // free text, so it gets no chip.
     let longest = format!("@{}", "a".repeat(200));
     case.app.set_session_search(&longest);
     case.settle();
-    assert!(labels(&shell.header_search).contains(&longest));
+    assert!(labels(&shell.agent_chats.search_controls).contains(&longest));
     case.app
         .set_session_search(&format!("@{}", "a".repeat(201)));
     case.settle();
-    assert!(named::<gtk::Button>(&shell.header_search, "session-filter-chip-0").is_empty());
+    assert!(
+        named::<gtk::Button>(&shell.agent_chats.search_controls, "session-filter-chip-0")
+            .is_empty()
+    );
 }
 
 fn agent_prefix_refusals_show_unavailable_without_text_fallback(_: &tokio::runtime::Runtime) {
@@ -2147,16 +2199,16 @@ fn agent_prefix_refusals_show_unavailable_without_text_fallback(_: &tokio::runti
 
 pub const TESTS: &[(&str, Test)] = &[
     (
-        "the_chat_list_reads_older_query_pages_and_unhides",
-        the_chat_list_reads_older_query_pages_and_unhides,
+        "next_fetches_bounded_core_pages_and_unhide_preserves_cached_history",
+        next_fetches_bounded_core_pages_and_unhide_preserves_cached_history,
     ),
     (
-        "a_chat_list_replaced_before_its_frame_leaves_no_paint_handler",
-        a_chat_list_replaced_before_its_frame_leaves_no_paint_handler,
+        "replacing_the_sessions_surface_resets_the_pager_without_fetching_history",
+        replacing_the_sessions_surface_resets_the_pager_without_fetching_history,
     ),
     (
-        "chats_drawn_again_to_the_same_length_still_draw_more_at_the_end",
-        chats_drawn_again_to_the_same_length_still_draw_more_at_the_end,
+        "presentation_sizes_and_cached_navigation_never_fetch_older_pages",
+        presentation_sizes_and_cached_navigation_never_fetch_older_pages,
     ),
     (
         "an_old_cursor_hide_turns_sharing_off_once_then_shows_and_sharing_can_be_turned_on",

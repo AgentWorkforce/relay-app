@@ -1046,7 +1046,7 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.identity }}
 
       - name: Test the desktop core's platform paths and session discovery
-        run: 'cargo test --manifest-path desktop-core/Cargo.toml --locked --lib -- mcp_settings:: install:: login_item:: history::probe::inventory:: history::probe::history::wsl:: history::probe::history::wsl_capture:: history::probe::history::extra_claude:: feed_headers:: claude_sign_in::'
+        run: 'cargo test --manifest-path desktop-core/Cargo.toml --locked --lib -- mcp_settings:: install:: login_item:: history::probe::inventory:: history::probe::history::wsl:: history::probe::history::wsl_capture:: history::probe::history::extra_claude:: feed_headers:: claude_sign_in:: skip_panel::'
 
       - name: Test the public offline storage refusal (Windows)
         run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked -j 1 --test storage_cli_windows -- --test-threads=1

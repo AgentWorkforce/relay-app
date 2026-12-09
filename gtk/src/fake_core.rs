@@ -106,6 +106,8 @@ struct Shared {
     answers: HashMap<String, Answer>,
     topics: Vec<String>,
     calls: Vec<(String, Value)>,
+    call_connections: Vec<(String, u64)>,
+    closed_connections: BTreeSet<u64>,
     subscribers: Vec<Subscriber>,
     seq: u64,
     /// The bridge version `hello` accepts.
@@ -151,6 +153,8 @@ impl FakeCore {
                 .map(String::from)
                 .to_vec(),
                 calls: Vec::new(),
+                call_connections: Vec::new(),
+                closed_connections: BTreeSet::new(),
                 subscribers: Vec::new(),
                 seq: 0,
                 log: None,
@@ -175,6 +179,26 @@ impl FakeCore {
             .unwrap()
             .answers
             .insert(method.to_string(), answer.into());
+    }
+
+    /// Connection witnesses for tests that exercise connection-owned calls.
+    pub fn connections_for(&self, method: &str) -> Vec<u64> {
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .call_connections
+            .iter()
+            .filter(|(called, _)| called == method)
+            .map(|(_, connection)| *connection)
+            .collect()
+    }
+
+    pub fn connection_closed(&self, connection: u64) -> bool {
+        self.shared
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .closed_connections
+            .contains(&connection)
     }
 
     /// Appends each recorded call's method to `path`, one per line.
@@ -407,11 +431,9 @@ impl FakeCore {
                 break;
             }
         }
-        self.shared
-            .lock()
-            .unwrap()
-            .subscribers
-            .retain(|s| s.connection != connection);
+        let mut shared = self.shared.lock().unwrap();
+        shared.subscribers.retain(|s| s.connection != connection);
+        shared.closed_connections.insert(connection);
     }
 
     async fn respond(
@@ -433,6 +455,9 @@ impl FakeCore {
         let answer = {
             let mut shared = self.shared.lock().unwrap();
             shared.calls.push((method.to_string(), params.clone()));
+            shared
+                .call_connections
+                .push((method.to_string(), connection));
             if let Some(log) = &shared.log {
                 use std::io::Write;
                 if let Ok(mut file) = std::fs::OpenOptions::new()

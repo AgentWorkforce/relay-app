@@ -6,9 +6,10 @@ import SwiftUI
 /// and Windows.
 struct WorkspaceNavigation: View {
     /// The panel's width; Settings' panel matches it.
-    static let width: CGFloat = 244
+    static let width: CGFloat = 272
+    var relay: RelayModel
+    var updater: AppUpdater
     @Environment(AppModel.self) private var model
-    @AppStorage("workspaceNavigation.machinesCollapsed") private var machinesCollapsed = false
     /// Nil until the person opens or closes Saved views; it starts closed
     /// while there are none.
     @AppStorage("workspaceNavigation.savedViewsOpen") private var savedViewsOpen: Bool?
@@ -16,10 +17,13 @@ struct WorkspaceNavigation: View {
     var body: some View {
         let views = model.savedSessionViews.views
         let current = model.page == .sessions ? model.currentSavedSessionView : nil
+        VStack(spacing: 0) {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                SidebarRow(title: WorkspaceSidebarCopy.home, symbol: "house", selected: model.page == .home) {
+                if model.skipPanel.isEnabled {
+                SidebarRow(title: WorkspaceSidebarCopy.home, symbol: "point.3.connected.trianglepath.dotted", selected: model.page == .home) {
                     model.showHome()
+                }
                 }
                 SidebarRow(title: WorkspaceSidebarCopy.sessions, symbol: "list.bullet.rectangle",
                            selected: model.page == .sessions && current == nil, count: model.localSessionTotal) {
@@ -28,20 +32,6 @@ struct WorkspaceNavigation: View {
                 SidebarRow(title: OwnerInboxCopy.title, symbol: "questionmark.bubble",
                            selected: model.page == .ownerInbox, count: model.ownerInbox.count) {
                     model.showOwnerInbox()
-                }
-
-                SidebarDisclosure(title: WorkspaceSidebarCopy.machines, open: !machinesCollapsed) {
-                    machinesCollapsed.toggle()
-                }
-                .zoomPadding(.top, 14)
-                if !machinesCollapsed {
-                    ForEach(model.machines) { machine in
-                        SidebarRow(title: machine.name, symbol: symbol(machine.kind),
-                                   selected: model.page == .machine(machine.id), count: machine.count,
-                                   tag: machine.kind == .thisComputer ? WorkspaceSidebarCopy.thisComputer : nil) {
-                            model.showMachine(machine)
-                        }
-                    }
                 }
 
                 let open = savedViewsOpen ?? !views.isEmpty
@@ -72,6 +62,9 @@ struct WorkspaceNavigation: View {
                 }
             }
             .zoomPadding(10)
+        }
+        Divider().overlay(CloudTheme.border)
+        HeaderAccountButton(relay: relay, updater: updater, expanded: true).zoomPadding(.horizontal, 16).zoomPadding(.vertical, 4)
         }
         .zoomFrame(width: Self.width)
         .background(CloudTheme.sidebar)
@@ -116,8 +109,8 @@ struct SidebarDisclosure: View {
                 Image(systemName: open ? "chevron.down" : "chevron.right").zoomFont(size: 8, weight: .semibold)
                 Spacer(minLength: 0)
             }
-            .zoomFont(size: 11, weight: .medium)
-            .foregroundStyle(CloudTheme.secondary)
+            .zoomFont(size: 12, weight: .regular)
+            .foregroundStyle(CloudTheme.placeholder)
             .zoomPadding(.horizontal, 10).zoomPadding(.top, 6).zoomPadding(.bottom, 4)
             .contentShape(Rectangle())
         }
@@ -148,7 +141,7 @@ struct SidebarRow: View {
                 }
                 .zoomFrame(width: 18)
                 Text(title).lineLimit(1).truncationMode(.tail)
-                    .foregroundStyle(selected ? CloudTheme.selectedText : CloudTheme.foreground)
+                    .foregroundStyle(selected ? CloudTheme.foreground : CloudTheme.secondary)
                 Spacer(minLength: 4)
                 if let tag {
                     Text(tag).zoomFont(.caption).foregroundStyle(CloudTheme.secondary).lineLimit(1).fixedSize()
@@ -166,8 +159,8 @@ struct SidebarRow: View {
                     .foregroundStyle(CloudTheme.secondary)
                 }
             }
-            .zoomFont(size: 13, weight: selected ? .medium : .regular)
-            .zoomPadding(.horizontal, 10).zoomFrame(height: 34)
+            .zoomFont(size: 14, weight: .regular)
+            .zoomPadding(.horizontal, 8).zoomFrame(height: 30)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(NavButtonStyle(kind: .sidebar, isSelected: selected))
