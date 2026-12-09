@@ -1111,25 +1111,16 @@ fn transcript_sidebar_controls_use_the_selected_session(runtime: &tokio::runtime
     case.app.window().set_default_size(980, 650);
     case.app.show_window();
     case.settle();
-    let rename_bounds = page.transcript.rename.compute_bounds(chat).unwrap();
+    page.transcript.agent_name.grab_focus();
+    case.settle();
     let name_bounds = page.transcript.agent_name.compute_bounds(chat).unwrap();
-    assert!(rename_bounds.height() > 0.0);
-    assert!(
-        rename_bounds.y() + rename_bounds.height() < chat.height() as f32,
-        "Rename must be visible without scrolling at minimum height"
-    );
-    assert!(
-        (rename_bounds.y() - name_bounds.y()).abs() < 4.0,
-        "Name and Rename share one row"
-    );
-    assert_eq!(
-        page.transcript.rename.label().as_deref(),
-        Some("Rename agent")
-    );
+    assert!(name_bounds.height() > 0.0);
+    assert!(name_bounds.y() + name_bounds.height() < chat.height() as f32,
+        "The inline name is visible without scrolling at minimum height");
     assert!(!labels(&page.transcript.sidebar).contains(
         &"The name other agents see on Agent Relay. Your session title stays the same.".into()
     ));
-    assert!(labels(&page.transcript.sidebar).contains(&"Messaging".into()));
+    assert!(labels(&page.transcript.sidebar).contains(&"Sharing".into()));
     assert!(gtk::prelude::WidgetExt::is_visible(
         &page.transcript.agent_name
     ));
@@ -1147,11 +1138,9 @@ fn transcript_sidebar_controls_use_the_selected_session(runtime: &tokio::runtime
         "Name and receive controls share Messaging"
     );
     assert_eq!(page.transcript.agent_name.text(), "web");
-    page.transcript.agent_name.set_text("@Webby");
-    // Background state rendering must not discard an in-progress edit.
-    case.app.render_sessions();
-    assert_eq!(page.transcript.agent_name.text(), "@Webby");
     let received_name = std::rc::Rc::new(std::cell::RefCell::new(None));
+    page.transcript.more.popup();
+    case.settle();
     page.transcript.copy_name.emit_clicked();
     let received = received_name.clone();
     page.transcript
@@ -1162,12 +1151,16 @@ fn transcript_sidebar_controls_use_the_selected_session(runtime: &tokio::runtime
         });
     case.pump(|_| received_name.borrow().is_some());
     assert_eq!(received_name.borrow().as_deref(), Some("web"));
+    page.transcript.agent_name.grab_focus();
+    case.settle();
+    page.transcript.agent_name.set_text("@Webby");
+    // Background state rendering must not discard an in-progress edit.
+    case.app.render_sessions();
+    assert_eq!(page.transcript.agent_name.text(), "@Webby");
     let receive_bounds = page.transcript.receive.compute_bounds(chat).unwrap();
-    assert!(
-        receive_bounds.y() < name_bounds.y(),
-        "Receive messages precedes Agent name"
-    );
-    page.transcript.rename.emit_clicked();
+    assert!((receive_bounds.y() + receive_bounds.height() / 2.0 - name_bounds.y() - name_bounds.height() / 2.0).abs() < 4.0,
+        "The inline name and Receive messages switch share one property row");
+    page.transcript.agent_name.emit_activate();
     case.pump(|case| !case.called("agents.rename").is_empty());
     assert_eq!(
         case.called("agents.rename")[0],
@@ -1577,13 +1570,15 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     assert_eq!(case.app.page(), Page::Chat);
     let messages = &shell.pages.chat.thread.messages;
     case.pump(|_| labels(messages).contains(&"Last message".into()));
-    assert!(labels(&page.transcript.sidebar).contains(&"Upload session".into()));
-    assert!(labels(&page.transcript.sidebar).contains(&"Agent name".into()));
+    assert!(labels(&page.transcript.sidebar).contains(&"Upload".into()));
+    assert!(labels(&page.transcript.sidebar).contains(&"Sharing".into()));
     assert!(labels(&page.transcript.title_group).contains(&"Fix login".into()));
     assert!(page
         .transcript
         .title_group
-        .is_ancestor(&page.transcript.sidebar));
+        .is_ancestor(&shell.pages.chat.session_heading));
+    page.transcript.more.popup();
+    case.settle();
     for action in [
         &page.transcript.open,
         &page.transcript.copy_name,
@@ -1599,27 +1594,24 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     case.pump(|_| page.transcript.open.width() > 0);
     let action_row = page.transcript.open.parent().unwrap();
     let open_bounds = page.transcript.open.compute_bounds(&action_row).unwrap();
-    // Widget width excludes CSS padding and borders; bounds include the entire button.
-    assert_eq!(
-        open_bounds.width(),
-        action_row.width() as f32,
-        "Open action fills its row"
-    );
-    let refresh_bounds = page.transcript.refresh.compute_bounds(&action_row).unwrap();
-    assert_eq!(
-        refresh_bounds.width(),
-        open_bounds.width(),
-        "Refresh and Open fill the same width"
-    );
-    assert_eq!(
-        refresh_bounds.height(),
-        open_bounds.height(),
-        "Action buttons have matching padding"
-    );
-    assert!(
-        refresh_bounds.height() >= 38.0,
-        "Give action buttons comfortable vertical padding"
-    );
+    let more_bounds = page.transcript.more.compute_bounds(&action_row).unwrap();
+    assert!(open_bounds.width() > more_bounds.width(), "The provider action expands beside the compact overflow");
+    assert!((more_bounds.x() - open_bounds.x() - open_bounds.width() - 8.0).abs() < 3.0,
+        "Primary and More actions have the prototype's eight-point gap");
+    assert!((more_bounds.width() - 32.0).abs() < 3.0,
+        "More actions must be 32px: actual bounds={more_bounds:?}, child={:?}",
+        page.transcript.more.first_child().map(|child| (child.css_name(), child.width(), child.height())));
+    assert!((open_bounds.height() - 32.0).abs() < 3.0);
+    let fold_bounds = page.transcript.hide_details.compute_bounds(&action_row).unwrap();
+    assert!((fold_bounds.width() - 28.0).abs() < 3.0);
+    assert!((fold_bounds.height() - 28.0).abs() < 3.0);
+    let panel = &shell.pages.chat.controls.pane;
+    let fold_panel = page.transcript.hide_details.compute_bounds(panel).unwrap();
+    assert!((panel.width() as f32 - fold_panel.x() - fold_panel.width() - 16.0).abs() < 3.0);
+    assert!((fold_panel.y() - 24.0).abs() < 3.0);
+    let menu = page.transcript.more.popover().unwrap();
+    assert!(page.transcript.refresh.is_ancestor(&menu));
+    assert!(page.transcript.refresh.is_sensitive(), "Refresh remains available in the real overflow");
     assert_eq!(
         page.transcript.open.tooltip_text().as_deref(),
         Some("Open session")
@@ -1742,6 +1734,7 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     assert_session_open_action(&page.transcript.open, "claudecode", "Resume in Terminal");
     // Opening the provider is independent of the conversation's read.
     // Use Refresh only once that genuine read has completed.
+    page.transcript.more.popup();
     case.pump(|_| page.transcript.refresh.is_mapped() && page.transcript.refresh.is_sensitive());
     let reads = case.called("sessions.transcript").len();
     page.transcript.refresh.emit_clicked();
@@ -1762,22 +1755,10 @@ fn local_conversations_open_in_chat(runtime: &tokio::runtime::Runtime) {
     assert_session_open_action(&page.transcript.open, "claudecode", "Resume in Terminal");
     let actions = page.transcript.open.parent().unwrap();
     let open = page.transcript.open.compute_bounds(&actions).unwrap();
-    let refresh = page.transcript.refresh.compute_bounds(&actions).unwrap();
-    assert_eq!(
-        open.width(),
-        actions.width() as f32,
-        "Refreshed Claude action still fills its sidebar row"
-    );
-    assert_eq!(
-        open.width(),
-        refresh.width(),
-        "Open and Refresh have the same full width after a real plan reply"
-    );
-    assert_eq!(
-        open.height(),
-        refresh.height(),
-        "Open and Refresh retain matching outer height after refresh"
-    );
+    let more = page.transcript.more.compute_bounds(&actions).unwrap();
+    assert!(open.width() > more.width(), "The provider action remains expanded beside More after a real plan reply");
+    assert!((more.x() - open.x() - open.width() - 8.0).abs() < 3.0);
+    assert!((open.height() - 32.0).abs() < 3.0);
     assert_eq!(
         *case.desktop.opened.borrow(),
         vec!["cd -- '/w/web' && claude --resume 'two'"]

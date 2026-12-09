@@ -401,3 +401,24 @@ fn v2_inconsistent_metadata_and_mixed_contracts_are_refused_whole() {
         Err(WorkGroupsInvalid::Metadata)
     );
 }
+
+#[test]
+fn canonical_v2_continuation_is_one_snapshot_and_pending_labels_keep_task_titles() {
+    let first: WorkGroupsPage = serde_json::from_str(include_str!("../../../../shared/work-groups/v2-i-continuation-page1.json")).unwrap();
+    let second: WorkGroupsPage = serde_json::from_str(include_str!("../../../../shared/work-groups/v2-i-continuation-page2.json")).unwrap();
+    let groups = work_groups_traversal(&[first.clone(), second.clone()], "example-workspace").unwrap();
+    assert_eq!(groups.len(), 52);
+    assert_eq!(groups.iter().filter(|g| g.kind == "explicit").count(), 51);
+    let semantic = groups.iter().find(|g| g.kind == "semantic").unwrap();
+    let topic = WorkGroupTopic::at(semantic, at("2026-12-09T00:00:00Z"));
+    assert_eq!(ids(&topic.members), ["session-a", "session-b"]);
+    assert!(topic.generated_summary.is_empty(), "labels off never manufactures an AI summary");
+    let mut stale = second;
+    stale.snapshot_id.push_str("-replacement");
+    assert!(work_groups_traversal(&[first, stale], "example-workspace").is_err());
+    let pending = work_groups_traversal(&[v2_page("labelled")], "example-workspace").unwrap();
+    let exact = pending.iter().find(|g| g.kind == "explicit").unwrap();
+    let topic = WorkGroupTopic::at(exact, at("2000-01-01T00:15:00Z"));
+    assert_eq!(topic.label, "Rotate CI tokens");
+    assert!(topic.generated_summary.is_empty(), "missing own-audience output retains task-title fallback");
+}

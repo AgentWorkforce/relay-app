@@ -284,9 +284,9 @@ final class RelayModel {
         if presence.isOn { return "Take off the relay" }
         if !session.live { return "Start this session to put it on the relay" }
         if workspace == nil { return "Connect a relay workspace first" }
-        return session.uploadKey == nil
-            ? "Put on the relay to message it by name"
-            : "Put on the relay to message it by name. Sessions on the relay are uploaded."
+        return SharingDisclosureCopy.sessionRelayHelp(
+            hasUploadHistory: session.uploadKey != nil,
+            followsUploadPolicy: model?.status?.autoConnect?.followsUploadPolicy)
     }
 
     // MARK: Refresh

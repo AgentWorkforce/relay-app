@@ -26,6 +26,37 @@ pub const SELECTIONS_DETAIL: &str = "Sessions you turned Upload session on or of
 pub const HIDE_DELETE_TITLE: &str = "Hidden chats and Delete from Cloud";
 pub const HIDE_DELETE_DETAIL: &str = "A chat you hid has stopped sharing and keeps any copy already in Cloud; Unhide shows it again without turning its sharing back on. Delete from Cloud removes a session's cloud copies and stops future uploads; your local history stays on this computer.";
 
+pub const SESSION_RELAY: &str = "Put on the relay to message it by name";
+pub const SESSION_RELAY_LEGACY: &str =
+    "Put on the relay to message it by name. Sessions on the relay are uploaded.";
+pub const SESSION_RELAY_INDEPENDENT: &str = "Put on the relay to message it by name. Your upload policy and Upload session switch separately decide what uploads.";
+pub const SESSION_UPLOAD_LEGACY: &str = "Upload this session and future changes to Cloud. While it uploads, it can join the relay by itself.";
+pub const SESSION_UPLOAD_FOLLOWS_POLICY: &str = "Upload this session and future changes to Cloud. Automatic relay connections currently follow Upload policy; connecting a session yourself doesn't upload it.";
+pub const SESSION_UPLOAD_INDEPENDENT: &str = "Upload this session and future changes to Cloud. Connecting to the relay is controlled separately.";
+
+/// No marker means an older core where joining can also upload. Either
+/// marker value means a manual connection no longer uploads.
+pub fn session_relay_help(
+    has_upload_history: bool,
+    follows_upload_policy: Option<bool>,
+) -> &'static str {
+    if !has_upload_history {
+        SESSION_RELAY
+    } else if follows_upload_policy.is_none() {
+        SESSION_RELAY_LEGACY
+    } else {
+        SESSION_RELAY_INDEPENDENT
+    }
+}
+
+pub fn session_upload_help(follows_upload_policy: Option<bool>) -> &'static str {
+    match follows_upload_policy {
+        None => SESSION_UPLOAD_LEGACY,
+        Some(true) => SESSION_UPLOAD_FOLLOWS_POLICY,
+        Some(false) => SESSION_UPLOAD_INDEPENDENT,
+    }
+}
+
 /// The policy line: the policy in effect, by its title, and whether the
 /// organization sets it.
 pub fn policy_line(title: &str, managed: bool) -> String {
@@ -79,6 +110,29 @@ pub fn terminal_text(policy: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_hints_distinguish_older_migrated_and_independent_cores() {
+        for (marker, upload_help) in [
+            (None, SESSION_UPLOAD_LEGACY),
+            (Some(true), SESSION_UPLOAD_FOLLOWS_POLICY),
+            (Some(false), SESSION_UPLOAD_INDEPENDENT),
+        ] {
+            assert_eq!(session_upload_help(marker), upload_help);
+            assert_eq!(session_relay_help(false, marker), SESSION_RELAY);
+            assert_eq!(
+                session_relay_help(true, marker),
+                if marker.is_none() {
+                    SESSION_RELAY_LEGACY
+                } else {
+                    SESSION_RELAY_INDEPENDENT
+                }
+            );
+        }
+        assert!(SESSION_UPLOAD_FOLLOWS_POLICY
+            .contains("connecting a session yourself doesn't upload it"));
+        assert!(SESSION_UPLOAD_INDEPENDENT.contains("controlled separately"));
+    }
 
     #[test]
     fn every_point_is_covered_in_order() {

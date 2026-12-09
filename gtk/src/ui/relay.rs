@@ -326,7 +326,7 @@ impl App {
         self.refresh_presentation_query();
         if matches!(
             self.page(),
-            Page::Home | Page::Sessions | Page::Machine | Page::Chat | Page::Settings(Pane::Relay)
+            Page::Home | Page::Sessions | Page::Machine | Page::Chat | Page::Settings(Pane::Relay | Pane::Starting)
         ) {
             self.render_page();
         }

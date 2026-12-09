@@ -12,12 +12,13 @@ use agent_relay_app::ui::zoom::{self, MIN_WINDOW};
 const SMALL_SCREEN: (i32, i32) = (1280, 1024);
 
 /// Every Settings pane.
-const PANES: [Pane; 8] = [
+const PANES: [Pane; 9] = [
     Pane::General,
     Pane::Tools,
     Pane::Opening,
     Pane::About,
     Pane::Relay,
+    Pane::Starting,
     Pane::Sharing,
     Pane::Account,
     Pane::Diagnostics,
@@ -71,6 +72,25 @@ fn fits(case: &Case, zoom: UiZoom, page: &str) {
         SMALL_SCREEN.0,
         SMALL_SCREEN.1
     );
+}
+
+fn reset_zoom_control(case: &Case) -> (gtk::MenuButton, gtk::Button) {
+    let mut menu = None;
+    walk(
+        case.app.shell().unwrap().settings.column.upcast_ref(),
+        &mut |widget| {
+            if widget.widget_name() == "zoom-reset-menu" {
+                menu = widget.downcast_ref::<gtk::MenuButton>().cloned();
+            }
+        },
+    );
+    let menu = menu.expect("Text size has a zoom-level menu");
+    menu.popup();
+    case.settle();
+    let reset = buttons(&menu.popover().expect("Reset zoom popover"), "Reset zoom");
+    assert_eq!(reset.len(), 1, "Text size menu has one Reset zoom action");
+    assert!(reset[0].is_visible());
+    (menu, reset[0].clone())
 }
 
 fn sessions_and_settings_fit_at_every_zoom(runtime: &tokio::runtime::Runtime) {
@@ -129,9 +149,9 @@ fn sessions_and_settings_fit_at_every_zoom(runtime: &tokio::runtime::Runtime) {
         });
         assert_eq!(level.len(), 1, "Settings has one zoom level");
         assert_eq!(level[0].text(), format!("{percent}%"));
-        let reset = buttons(&column, "Reset");
-        assert_eq!(reset.len(), 1, "Settings has one Reset zoom button");
-        assert_eq!(reset[0].is_sensitive(), percent != 100);
+        let (menu, reset) = reset_zoom_control(&case);
+        assert_eq!(reset.is_sensitive(), percent != 100);
+        menu.popdown();
         assert_eq!(
             Preferences::load(case.prefs_path.clone()).ui_zoom(),
             zoom,
@@ -184,7 +204,9 @@ fn the_settings_zoom_buttons_step_the_ladder(runtime: &tokio::runtime::Runtime) 
     named("Zoom Out")[0].emit_clicked();
     case.settle();
     assert_eq!(case.app.ui_zoom().percent(), 110);
-    buttons(&column(), "Reset")[0].emit_clicked();
+    let (menu, reset) = reset_zoom_control(&case);
+    reset.emit_clicked();
+    menu.popdown();
     case.settle();
     assert_eq!(case.app.ui_zoom(), UiZoom::ACTUAL_SIZE);
     assert_eq!(

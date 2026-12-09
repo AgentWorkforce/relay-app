@@ -86,17 +86,17 @@ final class SettingsLayoutTests: XCTestCase {
 
     func testEverySettingsDestinationHasOneTaskGroup() {
         let groups = SettingsPane.groups
-        XCTAssertEqual(groups.first { $0.title == "Preferences" }?.panes, [.general])
+        XCTAssertEqual(groups.first { $0.title == "" }?.panes, [.general])
         let panes = groups.flatMap(\.panes)
-        XCTAssertEqual(Set(panes).union([.tools, .opening, .sharing]), Set(SettingsPane.allCases))
+        XCTAssertEqual(Set(panes).union([.tools, .opening, .about]), Set(SettingsPane.allCases))
         XCTAssertFalse(panes.contains(.tools), "Providers has its own dynamic sidebar section")
         XCTAssertFalse(panes.contains(.opening))
-        XCTAssertFalse(panes.contains(.sharing))
+        XCTAssertTrue(panes.contains(.sharing))
         XCTAssertEqual(SettingsPane.opening.destination, .tools)
-        XCTAssertEqual(SettingsPane.sharing.destination, .general)
+        XCTAssertEqual(SettingsPane.sharing.destination, .sharing)
         XCTAssertEqual(panes.count, Set(panes).count)
-        XCTAssertEqual(groups.first { $0.title == "Sessions" }?.panes, [.relay])
-        XCTAssertEqual(groups.first { $0.title == "Account & app" }?.panes, [.account, .about, .diagnostics])
+        XCTAssertEqual(groups.first { $0.title == "Relay" }?.panes, [.relay, .starting])
+        XCTAssertEqual(groups.first { $0.title == "Account & app" }?.panes, [.sharing, .account, .diagnostics])
     }
 
     func testSettingsTextContrastInBothAppearances() throws {

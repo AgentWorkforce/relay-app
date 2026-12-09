@@ -248,6 +248,8 @@ mod processes {
     use std::os::unix::fs::PermissionsExt;
 
     /// A fake command line `name` in `dir` running `body` under `/bin/sh`.
+    /// Emit JSON with fixed-format `printf`: `echo` can expand its escapes
+    /// and turn one NDJSON record into several malformed lines.
     fn fake(dir: &Path, name: &str, body: &str) {
         let path = dir.join(name);
         std::fs::write(
@@ -259,7 +261,7 @@ mod processes {
     }
 
     const CLAUDE_SIGNED_IN: &str = r#"if [ "$1" = --help ]; then echo '  -p, --print  --output-format <f>  --verbose  --include-partial-messages  --tools <t...>  --permission-mode <m>  --strict-mcp-config  --no-session-persistence  --disable-slash-commands  --settings <s>'; exit 0; fi
-if [ "$1" = auth ]; then echo x >> "$d/checks"; echo '{"loggedIn": true, "authMethod": "claude.ai"}'; exit 0; fi"#;
+if [ "$1" = auth ]; then echo x >> "$d/checks"; printf '%s\n' '{"loggedIn": true, "authMethod": "claude.ai"}'; exit 0; fi"#;
     const CODEX_SIGNED_OUT: &str =
         r#"if [ "$1" = login ]; then echo 'Not logged in' >&2; exit 1; fi"#;
     const CODEX_SIGNED_IN: &str = r#"if [ "$1 $2" = "exec --help" ]; then echo '  --json  -s, --sandbox <MODE>  --skip-git-repo-check  --ephemeral  --color <C>  -C, --cd <DIR>  -c, --config <k=v>'; exit 0; fi
@@ -286,7 +288,7 @@ if [ "$1" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi"#;
         fake(
             other.path(),
             "claude",
-            r#"echo '{"loggedIn": false}'; exit 1"#,
+            r#"printf '%s\n' '{"loggedIn": false}'; exit 1"#,
         );
         fake(other.path(), "codex", CODEX_SIGNED_OUT);
         let out = local_with(other.path(), &[]).availability().await;
@@ -333,7 +335,7 @@ if [ "$1" = login ]; then echo 'Logged in using ChatGPT' >&2; exit 0; fi"#;
             dir.path(),
             "claude",
             r#"if [ "$1" = --help ]; then echo '  -p, --print  --output-format <f>  --verbose  --include-partial-messages  --toolsets  --permission-mode <m>  --strict-mcp-config  --no-session-persistence  --disable-slash-commands'; exit 0; fi
-echo '{"loggedIn": true}'"#,
+printf '%s\n' '{"loggedIn": true}'"#,
         );
         let status = local_with(dir.path(), &[]).availability().await;
         let claude = &status.providers[0];
@@ -388,9 +390,9 @@ echo '{"loggedIn": true}'"#,
             &format!(
                 r#"{CLAUDE_SIGNED_IN}
 printf '%s\n' "$@" > "$d/args"; pwd > "$d/cwd"; env > "$d/env"; cat > "$d/prompt"
-echo '{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"fix-ci "}}}}}}'
-echo '{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"is stuck."}}}}}}'
-echo '{{"type":"result","subtype":"success","is_error":false,"result":"fix-ci is stuck.\nSUGGESTIONS: Why?"}}'"#
+printf '%s\n' '{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"fix-ci "}}}}}}'
+printf '%s\n' '{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"is stuck."}}}}}}'
+printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"fix-ci is stuck.\nSUGGESTIONS: Why?"}}'"#
             ),
         );
         let local = local_with(dir.path(), &[("AGENT_RELAY_WORKSPACE_KEY", "rk_live")]);
@@ -430,8 +432,8 @@ echo '{{"type":"result","subtype":"success","is_error":false,"result":"fix-ci is
             &format!(
                 r#"{CODEX_SIGNED_IN}
 printf '%s\n' "$@" > "$d/args"; cat > "$d/prompt"
-echo '{{"type":"item.completed","item":{{"id":"item_1","type":"agent_message","text":"fix-ci is stuck."}}}}'
-echo '{{"type":"turn.completed","usage":{{}}}}'"#
+printf '%s\n' '{{"type":"item.completed","item":{{"id":"item_1","type":"agent_message","text":"fix-ci is stuck."}}}}'
+printf '%s\n' '{{"type":"turn.completed","usage":{{}}}}'"#
             ),
         );
         let local = local_with(dir.path(), &[]);
@@ -463,7 +465,7 @@ echo '{{"type":"turn.completed","usage":{{}}}}'"#
             "claude",
             &format!(
                 r#"{CLAUDE_SIGNED_IN}
-echo '{{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}}'; exit 1"#
+printf '%s\n' '{{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}}'; exit 1"#
             ),
         );
         let local = local_with(dir.path(), &[]);
@@ -503,7 +505,7 @@ echo '{{"type":"result","subtype":"success","is_error":true,"result":"Not logged
             &format!(
                 r#"{CLAUDE_SIGNED_IN}
 sleep 60 & echo $! > "$d/child"
-echo '{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"Hi"}}}}}}'
+printf '%s\n' '{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"Hi"}}}}}}'
 sleep 60"#
             ),
         );
@@ -541,7 +543,7 @@ sleep 60"#
             &format!(
                 r#"{CLAUDE_SIGNED_IN}
 sleep 60 & echo $! > "$d/child"
-echo '{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"Hi"}}}}}}'
+printf '%s\n' '{{"type":"stream_event","parent_tool_use_id":null,"event":{{"type":"content_block_delta","delta":{{"type":"text_delta","text":"Hi"}}}}}}'
 sleep 60"#
             ),
         );

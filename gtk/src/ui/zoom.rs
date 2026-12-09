@@ -390,30 +390,46 @@ impl App {
         group.append(options);
         widgets::settings_divider(group, 54);
         let zoom = self.ui_zoom();
-        let stepper = hbox(6, &[]);
-        let out = icon_button("zoom-out-symbolic", "Zoom Out", &[], self.on(App::zoom_out));
+        let stepper = hbox(2, &["settings-segment", "settings-stepper"]);
+        let out = icon_button(
+            "list-remove-symbolic",
+            "Zoom Out",
+            &["flat"],
+            self.on(App::zoom_out),
+        );
         out.set_sensitive(zoom.can_zoom_out());
         let level = text(&zoom.label(), &["settings-row-title"]);
         level.set_widget_name("zoom-level");
         level.set_width_chars(5);
         level.set_xalign(0.5);
-        let zoom_in = icon_button("zoom-in-symbolic", "Zoom In", &[], self.on(App::zoom_in));
+        let zoom_in = icon_button(
+            "list-add-symbolic",
+            "Zoom In",
+            &["flat"],
+            self.on(App::zoom_in),
+        );
         zoom_in.set_sensitive(zoom.can_zoom_in());
-        let reset = widgets::button("Reset", &[], self.on(App::zoom_reset));
-        widgets::name(&reset, "Reset zoom");
+        let reset = widgets::button("Reset zoom", &["flat"], self.on(App::zoom_reset));
         reset.set_sensitive(!zoom.is_actual_size());
+        let popup = gtk::Popover::new();
+        popup.set_child(Some(&reset));
+        let actual = gtk::MenuButton::new();
+        actual.set_widget_name("zoom-reset-menu");
+        actual.add_css_class("flat");
+        actual.set_has_frame(false);
+        actual.set_always_show_arrow(false);
+        actual.set_child(Some(&level));
+        actual.set_popover(Some(&popup));
+        widgets::name(&actual, "Zoom level; click for Reset zoom");
         stepper.append(&out);
-        stepper.append(&level);
+        stepper.append(&actual);
         stepper.append(&zoom_in);
-        // Reset goes under the stepper when the row is narrow.
-        let controls = widgets::Reflow::new(&stepper, &reset, 6, 6, 0);
-        controls.set_hexpand(false);
-        controls.set_valign(gtk::Align::Center);
+        stepper.set_valign(gtk::Align::Center);
         let (row, _) = widgets::settings_row(
-            "Zoom",
-            "Make text and controls larger or smaller. Ctrl and the mouse wheel zoom too.",
+            "Text size",
+            "Ctrl+ and Ctrl− work too.",
             "zoom-in-symbolic",
-            Some(controls.upcast_ref()),
+            Some(stepper.upcast_ref()),
             &[],
         );
         group.append(&row);

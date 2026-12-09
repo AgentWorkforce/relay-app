@@ -25,7 +25,7 @@ class WindowsRuntimeStagingTests(unittest.TestCase):
         tools.mkdir()
         prefix = root / 'clang64'
         (root / 'scripts').mkdir()
-        for name in ['LICENSE', 'assets', 'gtk']:
+        for name in ['LICENSE', 'NOTICE', 'assets', 'gtk']:
             source = REPO / name
             if source.is_dir():
                 shutil.copytree(source, root / name)
@@ -127,10 +127,15 @@ else:
                     self.assertTrue((taken / 'runtime.json').is_file())
             core_manifest = json.loads((root / 'core/runtime.json').read_text())
             self.assertEqual(set(core_manifest['files']), {
-                'LICENSE.txt', 'agent-icons-LICENSE.txt', 'NOTICES.txt',
+                'LICENSE.txt', 'agent-icons-LICENSE.txt', 'Inter-OFL.txt', 'NOTICES.txt',
                 'bin/agent-relay-probe.exe', 'bin/libshared.dll',
             })
             self.assertEqual(core_manifest['source_sha'], 'a' * 40)
+            for component in ['core', 'app']:
+                self.assertEqual((root / component / 'files/Inter-OFL.txt').read_bytes(),
+                                 (REPO / 'assets/fonts/Inter-OFL.txt').read_bytes())
+                self.assertIn((REPO / 'NOTICE').read_text(),
+                              (root / component / 'files/NOTICES.txt').read_text())
             calls = (root / 'compile.log').read_text().splitlines()
             # Two builds each: the runtime staging, then the plain --build-only;
             # a run given --probe or --app builds nothing.

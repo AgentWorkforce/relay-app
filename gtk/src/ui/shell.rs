@@ -156,6 +156,10 @@ impl Shell {
         app.connect_sessions_page(&pages.sessions, &root);
         app.connect_messages_page(&pages.messages);
         app.connect_chat_page(&pages.chat);
+        // The existing editable session title belongs in the page header.
+        // Keeping it mapped also retains its one click-away observer.
+        pages.chat.session_heading.append(&pages.sessions.transcript.title_group);
+        pages.chat.controls.pane.add_overlay(&pages.sessions.transcript.hide_details);
         // The selected session's controls sit in Chat's details panel.
         pages
             .chat

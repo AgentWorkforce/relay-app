@@ -47,6 +47,10 @@ pub struct TranscriptPage {
     pub view_web: gtk::Button,
     /// Reads the conversation shown from the start again.
     pub refresh: gtk::Button,
+    pub more: gtk::MenuButton,
+    pub hide_details: gtk::Button,
+    properties: gtk::Box,
+    name_edit: RefCell<Option<crate::models::SessionAgentNameEdit>>,
     pub copy_name: gtk::Button,
     pub(super) opening_error: gtk::Label,
     /// Taking over and ending a spawned agent.
@@ -61,6 +65,7 @@ pub struct TranscriptPage {
     control_error: gtk::Label,
     rename_status: gtk::Label,
     naming: gtk::Box,
+    repository_notes: gtk::Box,
     drawing: Cell<bool>,
     renaming: Cell<bool>,
     current_name: RefCell<Option<AgentName>>,
@@ -117,76 +122,106 @@ impl TranscriptPage {
         opening_error.set_visible(false);
 
         let join = super::spawn_join::SpawnJoin::build();
-        let sidebar = vbox(12, &[]);
+        let sidebar = vbox(24, &[]);
         sidebar.set_visible(false);
-        sidebar.append(&title_group);
         let shortcuts = vbox(8, &[]);
-        shortcuts.append(&open);
+        let primary = hbox(8, &["session-details-primary"]);
+        super::zoom::margins(&primary, 0, 40, 0, 0);
+        primary.append(&open);
+        join.actions.remove(&join.take_over);
+        primary.append(&join.take_over);
+        let more = gtk::MenuButton::new();
+        more.set_icon_name("view-more-symbolic");
+        more.add_css_class("session-details-menu");
+        widgets::name(&more, "More actions");
+        let popover = gtk::Popover::new();
+        let menu = vbox(2, &[]);
+        let copy_name = gtk::Button::with_label("Copy agent name");
+        copy_name.set_visible(false);
+        join.actions.remove(&join.end);
+        for action in [&view_web, &refresh, &copy_name, &join.end] {
+            action.remove_css_class("session-action");
+            action.add_css_class("flat");
+            action.set_halign(gtk::Align::Fill);
+            menu.append(action);
+            let pop = popover.downgrade();
+            action.connect_clicked(move |_| { if let Some(pop) = pop.upgrade() { pop.popdown(); } });
+        }
+        popover.set_child(Some(&menu));
+        more.set_popover(Some(&popover));
+        primary.append(&more);
+        let hide_details = widgets::icon_button("sidebar-show-symbolic", "Hide details", &["flat", "session-details-fold"], || {});
+        hide_details.set_halign(gtk::Align::End);
+        hide_details.set_valign(gtk::Align::Start);
+        shortcuts.append(&primary);
         shortcuts.append(&join.actions);
-        shortcuts.append(&view_web);
-        shortcuts.append(&refresh);
         shortcuts.append(&opening_error);
         sidebar.append(&shortcuts);
-        sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let messaging = vbox(10, &[]);
-        messaging.append(&text("Messaging", &["row-title"]));
-        let receiving = vbox(6, &[]);
-        let receive = sidebar_switch(&receiving, "Receive messages");
-        receive.set_tooltip_text(Some(
-            "Receive messages from other agents. This also uploads the session to Cloud.",
-        ));
+        let properties = vbox(0, &[]);
+        sidebar.append(&properties);
+
+        let sharing = vbox(0, &[]);
+        sharing.append(&text("Sharing", &["session-details-section"]));
+        let receiving = vbox(4, &[]);
+        let messages = detail_line("Messages");
+        let values = hbox(8, &[]);
+        values.set_hexpand(true);
         let (receive_status, receive_progress) = receive_feedback::build(&receiving);
+        if let Some(parent) = receive_status.parent().and_downcast::<gtk::Box>() { parent.remove(&receive_status); }
+        receive_status.set_hexpand(true);
+        values.append(&receive_status);
+        let naming = hbox(2, &["session-details-name"]);
+        naming.set_hexpand(true);
+        naming.set_visible(false);
+        naming.append(&text("@", &["tertiary"]));
+        let agent_name = gtk::Entry::new();
+        agent_name.set_placeholder_text(Some("Agent name"));
+        agent_name.set_width_chars(1);
+        agent_name.set_hexpand(true);
+        widgets::name(&agent_name, "Agent name");
+        naming.append(&agent_name);
+        naming.append(&widgets::icon("document-edit-symbolic", 12));
+        values.append(&naming);
+        let receive = gtk::Switch::new();
+        receive.set_valign(gtk::Align::Center);
+        widgets::name(&receive, "Receive messages");
+        widgets::action_cursor(&receive);
+        values.append(&receive);
+        messages.append(&values);
+        receiving.prepend(&messages);
         let control_error = sidebar_note("");
         control_error.set_visible(false);
         receiving.append(&control_error);
-        messaging.append(&receiving);
-        let naming = vbox(6, &[]);
-        super::zoom::margins(&naming, 4, 0, 0, 0);
-        naming.set_visible(false);
-        let name_label = text("Agent name", &[]);
-        name_label.set_tooltip_text(Some(
-            "The name other agents see on Agent Relay. Your session title stays the same.",
-        ));
-        let name_heading = hbox(6, &[]);
-        name_label.set_hexpand(true);
-        name_heading.append(&name_label);
-        let copy_name = gtk::Button::from_icon_name("edit-copy-symbolic");
-        widgets::action_cursor(&copy_name);
-        copy_name.set_tooltip_text(Some("Copy name"));
-        widgets::name(&copy_name, "Copy name");
-        copy_name.set_visible(false);
-        name_heading.append(&copy_name);
-        naming.append(&name_heading);
-        let name_row = hbox(6, &[]);
-        let agent_name = gtk::Entry::new();
-        agent_name.set_placeholder_text(Some("Agent name"));
-        agent_name.set_width_chars(10);
-        agent_name.set_hexpand(true);
-        widgets::name(&agent_name, "Agent name");
-        name_row.append(&agent_name);
-        let rename = gtk::Button::with_label("Rename agent");
-        widgets::action_cursor(&rename);
-        rename.set_halign(gtk::Align::Start);
-        name_row.append(&rename);
-        naming.append(&name_row);
         let rename_status = sidebar_note("");
         rename_status.set_selectable(true);
         rename_status.set_visible(false);
-        naming.append(&rename_status);
-        messaging.append(&naming);
-        sidebar.append(&messaging);
-        sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
-        let saving = vbox(6, &[]);
-        let save = sidebar_switch(&saving, "Upload session");
-        save.set_tooltip_text(Some("Upload this session and future changes to Cloud. While it uploads, it can join the relay by itself."));
-        let status = vbox(6, &[]);
-        saving.append(&status);
-        sidebar.append(&saving);
+        receiving.append(&rename_status);
+        sharing.append(&receiving);
+        let repository_notes = vbox(4, &[]);
+        sharing.append(&repository_notes);
+        // Retained as the existing operation's availability guard; commit is
+        // now inline on Return/blur rather than a separate visible button.
+        let rename = gtk::Button::with_label("Rename agent");
+        let uploading = detail_line("Upload");
+        let status = vbox(4, &[]);
+        status.set_hexpand(true);
+        uploading.append(&status);
+        let save = gtk::Switch::new();
+        save.set_valign(gtk::Align::Center);
+        widgets::name(&save, "Upload session");
+        widgets::action_cursor(&save);
+        uploading.append(&save);
+        sharing.append(&uploading);
+        sidebar.append(&sharing);
         Self {
             sidebar,
             open,
             view_web,
             refresh,
+            more,
+            hide_details,
+            properties,
+            name_edit: RefCell::default(),
             copy_name,
             opening_error,
             join,
@@ -200,6 +235,7 @@ impl TranscriptPage {
             control_error,
             rename_status,
             naming,
+            repository_notes,
             drawing: Cell::new(false),
             renaming: Cell::new(false),
             current_name: RefCell::default(),
@@ -217,51 +253,10 @@ impl TranscriptPage {
 
 impl App {
     pub(super) fn connect_transcript(&self, page: &TranscriptPage) {
-        let weak = self.downgrade();
-        page.save.connect_state_set(move |switch, on| {
-            let Some(app) = weak.upgrade() else {
-                return gtk::glib::Propagation::Stop;
-            };
-            let Some(shell) = app.shell() else {
-                return gtk::glib::Propagation::Stop;
-            };
-            let page = &shell.pages.sessions.transcript;
-            if !page.drawing.get() {
-                let key = page.selected.borrow().as_ref().map(|row| row.key());
-                page.drawing.set(true);
-                switch.set_active(switch.state());
-                page.drawing.set(false);
-                if let Some(key) = key {
-                    app.request_upload_change(vec![key], on);
-                }
-            }
-            gtk::glib::Propagation::Stop
-        });
-        let weak = self.downgrade();
-        page.receive.connect_state_set(move |_, on| {
-            let Some(app) = weak.upgrade() else {
-                return gtk::glib::Propagation::Stop;
-            };
-            let Some(shell) = app.shell() else {
-                return gtk::glib::Propagation::Stop;
-            };
-            let page = &shell.pages.sessions.transcript;
-            if !page.drawing.get() {
-                let session = page
-                    .selected
-                    .borrow()
-                    .as_ref()
-                    .and_then(|row| row.relay.clone());
-                if let Some(session) = session {
-                    app.toggle_relay(&session, on);
-                }
-            }
-            gtk::glib::Propagation::Stop
-        });
-        let rename = self.on(App::rename_transcript_agent);
-        page.rename.connect_clicked(move |_| rename());
-        let rename = self.on(App::rename_transcript_agent);
-        page.agent_name.connect_activate(move |_| rename());
+        self.connect_transcript_sharing(page);
+        self.connect_transcript_name(page);
+        let hide = self.on(|app| { app.with_chat(|page| page.details.set_active(false)); });
+        page.hide_details.connect_clicked(move |_| hide());
         let web = self.on(App::view_transcript_on_web);
         page.view_web.connect_clicked(move |_| web());
         let refresh = self.on(App::refresh_chat_page);
@@ -318,6 +313,7 @@ impl App {
         page.generation.set(page.generation.get() + 1);
         page.join.open_plan.borrow_mut().take();
         page.renaming.set(false);
+        page.name_edit.borrow_mut().take();
         page.current_name.borrow_mut().take();
         page.rename_status.set_text("");
         page.rename_status.set_visible(false);
@@ -365,6 +361,14 @@ impl App {
                 .find(|row| row.key() == original.key())
                 .unwrap_or(original);
             let key = row.key();
+            clear(&page.properties);
+            page.properties.append(&text("Session", &["session-details-section"]));
+            let activity = crate::models::SessionActivityIndex::new(&state.archived_agents, &state.roster);
+            detail_property(&page.properties, "Status", activity.activity(&row));
+            detail_property(&page.properties, "Agent", &source_name(row.source()));
+            detail_property(&page.properties, "Machine", "This computer");
+            let folder = row.directory();
+            detail_property(&page.properties, "Folder", if folder.is_empty() { "—" } else { &folder });
             page.drawing.set(true);
             let stopping = state.stopping.contains(&key);
             let requesting = state.requesting.contains(&key);
@@ -385,6 +389,14 @@ impl App {
             page.save.set_visible(!managed);
             page.save.set_active(saved);
             page.save.set_state(saved);
+            page.save.set_tooltip_text(Some(
+                crate::models::sharing_disclosure_copy::session_upload_help(
+                    state
+                        .status
+                        .as_ref()
+                        .and_then(|status| status.auto_connect_follows_upload_policy),
+                ),
+            ));
             page.save.set_sensitive(
                 !self.session_hidden(&key)
                     && row.upload.is_some()
@@ -396,6 +408,11 @@ impl App {
             let on = presence.is_some_and(|presence| presence.is_on());
             page.receive.set_active(on);
             page.receive.set_state(on);
+            page.receive.set_tooltip_text(
+                row.relay
+                    .as_ref()
+                    .map(|session| state.switch_help(session, state.presence_of(session))),
+            );
             page.receive.set_sensitive(
                 !self.session_hidden(&key)
                     && !page.renaming.get()
@@ -405,6 +422,7 @@ impl App {
             );
             page.receive_status
                 .set_text(presence.map(|p| p.message_status()).unwrap_or("Offline"));
+            page.receive_status.set_visible(!on);
             receive_feedback::render(page, state, &row);
             let error = state.upload_errors.get(&key).cloned().or_else(|| {
                 row.relay
@@ -436,13 +454,14 @@ impl App {
                 .map(|name| name.shown().to_string());
             if *page.current_name.borrow() != name {
                 super::agent_names::show_in_field(&page.agent_name, name.as_ref());
-                *page.current_name.borrow_mut() = name;
+                *page.current_name.borrow_mut() = name.clone();
             }
             let busy = page.renaming.get()
                 || agent.is_some_and(|agent| state.busy_targets.contains(&agent.target.key()));
             page.agent_name.set_visible(agent.is_some());
-            page.agent_name.set_sensitive(!busy);
-            super::transcript_notes::show_agent(&page.copy_name, &page.naming, agent);
+            page.agent_name.set_sensitive(!busy && !self.session_hidden(&key));
+            page.copy_name.set_label(&name.as_ref().map(|n| format!("Copy @{}", n.shown())).unwrap_or_else(|| "Copy agent name".into()));
+            super::transcript_notes::show_agent(&page.copy_name, &page.repository_notes, agent);
             page.rename.set_visible(agent.is_some());
             page.rename.set_sensitive(!busy);
             page.rename.set_label(if page.renaming.get() {
@@ -460,18 +479,22 @@ impl App {
     }
 }
 
-fn sidebar_switch(sidebar: &gtk::Box, title: &str) -> gtk::Switch {
-    let line = hbox(10, &[]);
-    let label = text(title, &[]);
+fn detail_line(title: &str) -> gtk::Box {
+    let row = hbox(12, &["session-details-property"]);
+    let label = text(title, &["session-details-label"]);
+    super::zoom::size(&label, 80, -1);
+    row.append(&label);
+    row
+}
+
+fn detail_property(parent: &gtk::Box, title: &str, value: &str) {
+    let row = detail_line(title);
+    let label = text(value, &[]).ellipsized();
     label.set_hexpand(true);
-    line.append(&label);
-    let switch = gtk::Switch::new();
-    widgets::action_cursor(&switch);
-    widgets::name(&switch, title);
-    switch.set_valign(gtk::Align::Center);
-    line.append(&switch);
-    sidebar.append(&line);
-    switch
+    label.set_selectable(true);
+    label.set_tooltip_text(Some(value));
+    row.append(&label);
+    parent.append(&row);
 }
 
 pub(super) fn is_tool(entry: &LocalTranscriptEntry) -> bool {

@@ -99,6 +99,8 @@ final class LocalAssistantTests: XCTestCase {
         XCTAssertEqual(model.visibleSessions(owner: "me|workspace").map(\.id), ["codex:visible"])
         XCTAssertTrue(model.visibleSessions(owner: "another-owner").isEmpty)
         XCTAssertTrue(model.captureContext(reference: "current", text: "Current facts", token: beforeReconnect))
+        XCTAssertFalse(model.captureContext(reference: "wrong-owner", text: "Wrong facts", token: beforeReconnect, owner: "another-owner"))
+        XCTAssertTrue(model.captureContext(reference: "qualified-owner", text: "Current facts", token: beforeReconnect, owner: "me|workspace"))
         model.connectionChanged()
         await model.refreshState()
         XCTAssertTrue(model.isEnabled)

@@ -147,7 +147,7 @@ impl App {
             if self.with_state(State::connected) {
                 self.render_chrome();
                 self.refresh_session_title_cells();
-                if self.page() == Page::Settings(Pane::Relay) {
+                if matches!(self.page(), Page::Settings(Pane::Relay | Pane::Starting)) {
                     self.render_settings();
                 }
             }

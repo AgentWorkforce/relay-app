@@ -106,7 +106,8 @@ pub struct Thread {
 
 impl Thread {
     pub fn build() -> Thread {
-        let (column, holder) = widgets::column(760);
+        let (column, holder) = widgets::column(824);
+        widgets::pad(&column, 0, Some(32), None);
         super::super::zoom::spacing(&column, 20);
         let earlier = earlier::button();
         column.append(&earlier);

@@ -280,18 +280,37 @@ button.sidebar-disclosure image { color: $secondary; }
 .machine-page button.sidebar-row:hover:not(:disabled) { background-color: $hover; }
 .agent-chats button.sidebar-row { padding: 0 6px; }
 .warn label, .warn image, image.warn { color: $orange; }
-.settings-section-title { font-size: 13px; font-weight: 600; }
+.settings-page-title { font-size: 18px; font-weight: 500; }
+.settings-page-description { font-size: 13px; color: $secondary; }
+.settings-section-title { font-size: 14px; font-weight: 500; }
 .settings-section-description { font-size: 12px; color: $secondary; }
-.settings-group { background-color: $card; border: 1px solid $border; border-radius: 8px; }
+.settings-group { background-color: $card; border: 0; border-radius: 12px; }
 .settings-icon { color: $secondary; min-width: 24px; min-height: 28px; }
 .settings-profile-name { font-size: 15px; font-weight: 600; }
-.settings-content button:not(.flat) { min-height: 32px; }
-/* The Mac's settings actions are 32 points tall overall, 12-point medium labels: the height is the border box, not the content. */
-.settings-content button.text-button:not(.flat) { min-height: 30px; padding-top: 0; padding-bottom: 0; font-size: 12px; font-weight: 500; }
-.settings-content button:not(.flat):not(.primary) { border-radius: 6px; }
-.settings-content button.text-button:not(.flat):not(.primary):not(.destructive) { background-color: $window; border-color: $input_border; }
-.settings-content button.text-button:not(.flat):not(.primary):hover:not(:disabled) { background-color: $hover; }
+.settings-provider-name { font-size: 18px; font-weight: 500; }
+.settings-content button.text-button:not(.flat) { min-height: 28px; padding: 0 10px; font-size: 13px; font-weight: 400; border: 0; border-radius: 6px; background: $hover; color: $text; }
+.settings-content button.text-button:not(.flat):hover:not(:disabled) { background: $hover; }
+.settings-content button.text-button.primary { padding: 0 12px; background: $text; color: $window; font-weight: 500; }
+.settings-content button.text-button.primary label { color: inherit; }
+.settings-content button.text-button:disabled { opacity: 0.35; }
+.request-compact { border-bottom: 1px solid $border; }
+.request-compact:last-child { border-bottom: 0; }
+.request-compact > title { padding: 8px 16px; min-height: 24px; }
+.request-compact > title > expander { min-width: 0; min-height: 0; opacity: 0; margin: 0; }
+.request-compact-row label { font-size: 12px; }
+.request-failed-dot { background: $red; }
+.request-compact > box { padding: 0 16px 12px; }
 .diagnostic-disclosure { background: $card; border: 1px solid $border; border-radius: 8px; padding: 16px; }
+.settings-content switch { min-width: 30px; min-height: 18px; padding: 0; border: 0; background: alpha($text, 0.16); }
+.settings-content switch:checked { background: $accent; }
+.settings-content switch:disabled { opacity: 0.4; }
+.settings-content switch slider { min-width: 14px; min-height: 14px; margin: 2px; padding: 0; border: 0; background: white; }
+.settings-row { min-height: 28px; }
+.settings-segment { background: $hover; border-radius: 8px; padding: 2px; }
+.settings-segment button { min-height: 24px; padding: 0 10px; margin: 0; border: 0; border-radius: 6px; font-size: 13px; font-weight: 400; color: $secondary; }
+.settings-stepper button, .settings-stepper menubutton { min-width: 26px; min-height: 24px; padding: 0; }
+.settings-stepper menubutton button { min-width: 44px; padding: 0; }
+.settings-segment button:checked { background: $window; color: $text; box-shadow: 0 1px 2px alpha(#000000, 0.08); }
 .settings-row-title { font-weight: 500; }
 .settings-row-detail { font-size: 12px; color: $secondary; }
 .policy-row { border-radius: 0; }
@@ -334,7 +353,31 @@ label.chat-message-placeholder { font-size: 15px; margin-top: 6px; }
 .chat-composer.chat-composer-stacked { border-radius: 16px; padding: 8px 8px 6px 14px; }
 .chat-attachment { background-color: $panel_alt; border: 1px solid $border; border-radius: 6px; padding: 2px 4px 2px 8px; }
 picture.chat-inline-image { border-radius: 8px; border: 1px solid $border; }
-.chat-details { background-color: $panel; padding: 18px 20px; }
+.chat-details { background-color: $window; padding: 24px 20px; font-size: 13px; }
+.session-details-resizer { background-image: linear-gradient(to right, transparent 3px, $border 3px, $border 4px, transparent 4px); }
+.session-details-resizer:hover, .session-details-resizer:focus { background-image: linear-gradient(to right, transparent 2px, $ring 2px, $ring 5px, transparent 5px); }
+.session-details-section { color: $tertiary; font-size: 12px; font-weight: 500; margin-bottom: 8px; }
+.session-details-property { min-height: 32px; font-size: 13px; }
+.session-details-label { color: $secondary; }
+.session-details-primary button.session-action { min-height: 32px; padding: 0 14px; border-radius: 8px; font-size: 13px; font-weight: 500; background-color: $text; color: $window; border: none; }
+.session-details-primary button.session-action:hover { opacity: 0.9; }
+.session-details-menu { min-width: 32px; min-height: 32px; padding: 0; }
+.session-details-primary button.session-details-menu, .session-details-primary menubutton.session-details-menu > button { min-width: 32px; min-height: 32px; padding: 0; border: none; border-radius: 6px; }
+button.session-details-fold { min-width: 28px; min-height: 28px; padding: 0; border: none; border-radius: 8px; margin-top: 24px; margin-right: 16px; background: transparent; color: $secondary; }
+button.session-details-fold:hover { background-color: $hover; color: $text; }
+.session-details-compact button.session-details-fold { margin-top: 16px; margin-right: 12px; }
+.session-details-compact .chat-details { padding: 16px 16px 24px; }
+.session-details-name { border-radius: 6px; padding: 0 6px; min-height: 28px; }
+.session-details-name:hover, .session-details-name:focus-within { background-color: $hover; }
+.session-details-name entry { background: transparent; border: none; box-shadow: none; padding: 0; min-height: 28px; font-size: 13px; }
+.session-details-name image { opacity: 0; color: $tertiary; }
+.session-details-name:hover image, .session-details-name:focus-within image { opacity: 1; }
+.session-details-ask { min-height: 36px; border-radius: 8px; padding: 0 5px 0 10px; background-color: $window; box-shadow: inset 0 0 0 1px $border; }
+.session-details-ask.focused { box-shadow: inset 0 0 0 1px alpha($ring, 0.55), 0 0 0 4px alpha($ring, 0.16); }
+.session-details-ask-entry { min-height: 0; padding: 0; border: none; box-shadow: none; background: transparent; font-size: 14px; }
+.session-details-ask-entry:focus { border: none; box-shadow: none; outline: none; }
+button.session-details-ask-send { min-width: 26px; min-height: 26px; padding: 0; border: none; border-radius: 6px; }
+button.session-details-ask-key { min-height: 18px; padding: 0 5px; border: 1px solid $border; border-radius: 4px; font-size: 12px; color: $secondary; background: transparent; }
 button.chat-jump { border-radius: 999px; min-width: 36px; min-height: 36px; padding: 0; background-color: $card; border: 1px solid $border; box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
 label.chat-unread { background-color: $accent; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; min-width: 8px; }
 .relay-turn { border-left: 3px solid $accent; padding-left: 10px; }
@@ -906,13 +949,11 @@ mod tests {
     fn primary_buttons_keep_brand_color_and_tail_in_both_themes() {
         for theme in [Theme::Light, Theme::Dark] {
             let css = css(theme);
-            let primary = css
-                .split("button.primary {")
-                .nth(1)
-                .unwrap()
-                .split('}')
-                .next()
-                .unwrap();
+            let primary_rules = rules_for(&css, "button.primary");
+            assert_eq!(primary_rules.len(), 1, "Only the global brand rule is tested here");
+            let primary = primary_rules[0];
+            assert!(rules_for(&css, ".settings-content button.text-button.primary label")[0]
+                .contains("color: inherit;"), "Compact settings labels inherit their ink/surface contrast");
             assert!(primary.contains("background: #2d6a9c;"));
             assert!(primary.contains("color: #ffffff;"));
             assert!(primary.contains("border: 1.5px solid #234969;"));
