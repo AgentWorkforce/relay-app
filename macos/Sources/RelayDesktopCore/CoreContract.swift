@@ -11374,32 +11374,58 @@ public struct SkipPage: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-/// Whether the panel is on.
+/// Whether the panel is on, and what answers in it.
+///
+/// Skip answers on the person's own Claude Code or Codex, run here
+/// headlessly. The app shows Skip only when `enabled` and `available` are
+/// both true, `backend` is `local_provider` and `provider` is `claude` or
+/// `codex`: an older core, which has none of these, leaves it hidden.
 public struct SkipPanelState: Codable, Equatable, Hashable, Sendable {
+    /// A provider is installed here and signed in, as its own command line
+    /// reports without asking anything.
+    public let available: Bool
+    /// What answers: `local_provider`, the person's own command line here.
+    public let backend: String?
+    /// The setting (or `AGENT_RELAY_SKIP_CHAT`) is on and `available`.
     public let enabled: Bool
     /// `AGENT_RELAY_SKIP_CHAT` decides, so the setting cannot change it.
     public let enabledByEnvironment: Bool
+    /// The provider Skip asks: `claude` or `codex`; none when neither is
+    /// available.
+    public let provider: String?
 
-    public init(enabled: Bool, enabledByEnvironment: Bool) {
+    public init(available: Bool = false, backend: String? = nil, enabled: Bool, enabledByEnvironment: Bool, provider: String? = nil) {
+        self.available = available
+        self.backend = backend
         self.enabled = enabled
         self.enabledByEnvironment = enabledByEnvironment
+        self.provider = provider
     }
 
     enum CodingKeys: String, CodingKey {
+        case available
+        case backend
         case enabled
         case enabledByEnvironment = "enabled_by_environment"
+        case provider
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? false
+        self.backend = try c.decodeIfPresent(String.self, forKey: .backend)
         self.enabled = try c.decode(Bool.self, forKey: .enabled)
         self.enabledByEnvironment = try c.decode(Bool.self, forKey: .enabledByEnvironment)
+        self.provider = try c.decodeIfPresent(String.self, forKey: .provider)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.available, forKey: .available)
+        try c.encodeIfPresent(self.backend, forKey: .backend)
         try c.encode(self.enabled, forKey: .enabled)
         try c.encode(self.enabledByEnvironment, forKey: .enabledByEnvironment)
+        try c.encodeIfPresent(self.provider, forKey: .provider)
     }
 }
 

@@ -4,12 +4,29 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-/// Whether the panel is on.
+/// Whether the panel is on, and what answers in it.
+///
+/// Skip answers on the person's own Claude Code or Codex, run here
+/// headlessly. The app shows Skip only when `enabled` and `available` are
+/// both true, `backend` is `local_provider` and `provider` is `claude` or
+/// `codex`: an older core, which has none of these, leaves it hidden.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SkipPanelState {
+    /// The setting (or `AGENT_RELAY_SKIP_CHAT`) is on and `available`.
     pub enabled: bool,
     /// `AGENT_RELAY_SKIP_CHAT` decides, so the setting cannot change it.
     pub enabled_by_environment: bool,
+    /// A provider is installed here and signed in, as its own command line
+    /// reports without asking anything.
+    #[serde(default)]
+    pub available: bool,
+    /// What answers: `local_provider`, the person's own command line here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backend: Option<String>,
+    /// The provider Skip asks: `claude` or `codex`; none when neither is
+    /// available.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
