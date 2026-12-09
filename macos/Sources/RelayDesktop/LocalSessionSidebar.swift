@@ -69,6 +69,12 @@ struct LocalSessionSidebar: View {
                             .onHover { hoveringFold = $0 }
                             .zoomPadding(.leading, 4).offset(x: zoom.scale(4))
                     }
+                    if let session, relay.endingSpawnedSessions.contains(session.id) {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text(SpawnHandover.ending)
+                        }.zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+                    }
                     if let session, let name = session.registration?.name, SpawnHandover.of(session) == .takenOver {
                         Text(SpawnHandover.takenOver(name)).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
                             .fixedSize(horizontal: false, vertical: true)

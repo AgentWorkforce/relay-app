@@ -71,7 +71,13 @@ pub(super) fn ending_spawned_agent(runtime: &tokio::runtime::Runtime) {
     assert_eq!(confirmation.action, "End Agent");
     assert!(confirmation.destructive);
 
+    case.pump(|_| page.join.end_progress.is_spinning());
+    assert!(page.join.end_progress.is_visible());
+    assert_eq!(page.join.note.text(), SPAWN_ENDING);
     open("other");
+    assert!(!page.join.end_progress.is_visible());
+    assert!(!page.join.end_progress.is_spinning());
+    assert_ne!(page.join.note.text(), SPAWN_ENDING);
     page.more.popup();
     case.settle();
     assert!(
@@ -87,8 +93,14 @@ pub(super) fn ending_spawned_agent(runtime: &tokio::runtime::Runtime) {
     case.settle();
     assert!(!page.join.end.is_sensitive());
     assert_eq!(page.join.end.label().as_deref(), Some(SPAWN_ENDING));
+    assert!(page.join.end_progress.is_visible());
+    assert!(page.join.end_progress.is_spinning());
+    assert_eq!(page.join.note.text(), SPAWN_ENDING);
     release.notify_one();
     case.pump(|_| page.join.end.is_sensitive());
+    assert!(!page.join.end_progress.is_visible());
+    assert!(!page.join.end_progress.is_spinning());
+    assert_ne!(page.join.note.text(), SPAWN_ENDING);
 }
 
 pub(super) fn switching_transcripts(runtime: &tokio::runtime::Runtime) {
