@@ -57,6 +57,15 @@ mod tests {
             ("selectionsDetail", copy::SELECTIONS_DETAIL),
             ("hideDeleteTitle", copy::HIDE_DELETE_TITLE),
             ("hideDeleteDetail", copy::HIDE_DELETE_DETAIL),
+            ("sessionRelay", copy::SESSION_RELAY),
+            ("sessionRelayLegacy", copy::SESSION_RELAY_LEGACY),
+            ("sessionRelayIndependent", copy::SESSION_RELAY_INDEPENDENT),
+            ("sessionUploadLegacy", copy::SESSION_UPLOAD_LEGACY),
+            (
+                "sessionUploadFollowsPolicy",
+                copy::SESSION_UPLOAD_FOLLOWS_POLICY,
+            ),
+            ("sessionUploadIndependent", copy::SESSION_UPLOAD_INDEPENDENT),
             (
                 "managed",
                 agent_relay_desktop_core::history::operator_policy::MANAGED,

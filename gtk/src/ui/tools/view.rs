@@ -10,11 +10,6 @@ use gtk4 as gtk;
 pub const CHOOSER_TITLE: &str = "Choose your providers";
 pub const CHOOSER_DETAIL: &str =
     "Choose where to enable Agent Relay. Running chats may need a reload or a new session.";
-pub const OVERVIEW_TITLE: &str = "Add provider";
-pub const OVERVIEW_DETAIL: &str =
-    "Installed providers appear in the sidebar automatically. Add others here, including Antigravity, GitHub Copilot and Amp.";
-pub const OVERVIEW_EMPTY: &str = "All providers are already in the sidebar.";
-
 /// The chooser's widget name: a digest of everything it shows, so an
 /// unchanged state is recognized without drawing it again.
 fn chooser_name(ui: &ToolsUi) -> String {
@@ -247,74 +242,17 @@ impl App {
             self.provider_connection_detail(column, tool, &ui);
             self.tools_error(column, &ui);
             self.external_provider_setup(column, &tool.id);
-            self.provider_spawn_settings(column, &tool.id);
             self.provider_preferences(column, &tool.id);
+            self.provider_spawn_settings(column, &tool.id);
             let diagnostics = vbox(10, &[]);
             let health = ui.report.as_ref().and_then(|r| r.account_health.as_deref());
             self.provider_connection_facts(&diagnostics, tool, &ui, health);
             self.provider_opening_requirements(&diagnostics, Some(&tool.id));
             column.append(&diagnostics);
         } else {
-            column.append(&text(OVERVIEW_TITLE, &["settings-profile-name"]));
-            column.append(&text(OVERVIEW_DETAIL, &["settings-row-detail"]).wrapped());
-            if ui.report.is_none() {
-                column.append(&text(if ui.loading { "Loading providers…" } else { "Provider setup is unavailable. Update or restart Agent Relay and try again." }, &["secondary"]).wrapped());
-            }
-            if let Some(report) = &ui.report {
-                self.available_providers_section(column, report, &ui);
-            }
+            self.provider_catalog(column, &ui);
             self.tools_error(column, &ui);
-            let choose = button("Choose providers…", &[], self.on(App::reopen_tools_onboarding));
-            choose.set_sensitive(!ui.busy && ui.report.is_some());
-            column.append(&choose);
         }
-    }
-
-    /// Providers not installed here, each added with a secondary button so
-    /// the list doesn't compete as a column of primary actions.
-    fn available_providers_section(&self, column: &gtk::Box, report: &ToolsReport, ui: &ToolsUi) {
-        let available = available_providers(report);
-        if available.is_empty() {
-            column.append(&text(OVERVIEW_EMPTY, &["secondary"]).wrapped());
-            return;
-        }
-        let (section, group) = widgets::settings_section("Available providers", None);
-        for (index, tool) in available.into_iter().enumerate() {
-            if index > 0 {
-                widgets::settings_divider(&group, 50);
-            }
-            let row = hbox(12, &[]);
-            widgets::pad(&row, 10, Some(14), None);
-            row.append(&widgets::agent_badge(&tool.id, 24));
-            let name = vbox(2, &[]);
-            name.set_hexpand(true);
-            name.append(&text(&tool.name, &["row-title"]));
-            if let Some(reason) = ui.add_failures.get(&tool.id) {
-                name.append(&text(reason, &["warn"]).wrapped());
-            }
-            row.append(&name);
-            if ui.busy && ui.managing.as_deref() == Some(tool.id.as_str()) {
-                let adding = hbox(6, &[]);
-                let spinner = gtk::Spinner::new();
-                spinner.start();
-                adding.append(&spinner);
-                adding.append(&text("Adding…", &["secondary"]));
-                widgets::name(&adding, &format!("Adding {}", tool.name));
-                row.append(&adding);
-            } else {
-                let id = tool.id.clone();
-                let add = button(
-                    "Add",
-                    &[],
-                    self.on(move |app| app.manage_tool(&id, "enable")),
-                );
-                widgets::name(&add, &format!("Add {}", tool.name));
-                add.set_sensitive(!ui.busy && self.bridge().offers(agent_relay_desktop_core::contract::method::ToolsManage::NAME));
-                row.append(&add);
-            }
-            group.append(&row);
-        }
-        column.append(&section);
     }
 
     fn tools_error(&self, column: &gtk::Box, ui: &ToolsUi) {

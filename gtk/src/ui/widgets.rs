@@ -13,11 +13,15 @@ use std::collections::HashMap;
 pub mod art;
 mod avatar;
 pub use avatar::avatar;
+mod column;
 mod popover;
 mod reflow;
-mod column;
 mod sidebar_row;
 pub use sidebar_row::{sidebar_row, RowExtras};
+mod accessibility;
+pub use accessibility::{name, separator_range};
+mod settings;
+pub use settings::{settings_section, settings_divider, settings_icon, settings_row};
 mod upload_activity;
 pub use column::Column;
 pub use popover::{popup_menu, unparent_when_closed};
@@ -134,33 +138,6 @@ pub fn icon(name: &str, size: i32) -> gtk::Image {
     let image = gtk::Image::from_icon_name(name);
     zoom::pixel_size(&image, size);
     image
-}
-
-extern "C" {
-    /// GTK 4.0 API; gtk4-rs binds it only for GTK 4.10 and later.
-    fn gtk_accessible_update_property_value(
-        accessible: *mut gtk::ffi::GtkWidget,
-        n_properties: std::ffi::c_int,
-        properties: *mut gtk::ffi::GtkAccessibleProperty,
-        values: *const glib::gobject_ffi::GValue,
-    );
-}
-
-/// Names `widget` for assistive technology.
-pub fn name(widget: &impl IsA<gtk::Widget>, value: &str) {
-    use glib::translate::ToGlibPtr;
-    let mut properties = [gtk::ffi::GTK_ACCESSIBLE_PROPERTY_LABEL];
-    let value = value.to_value();
-    // SAFETY: every widget is a `GtkAccessible`; one property and one value,
-    // the label as the string GValue it takes.
-    unsafe {
-        gtk_accessible_update_property_value(
-            widget.as_ref().to_glib_none().0,
-            1,
-            properties.as_mut_ptr(),
-            value.to_glib_none().0,
-        );
-    }
 }
 
 /// Action controls use a pointer only while sensitive, including when a parent
@@ -431,7 +408,10 @@ fn raster_tinted(
         return found;
     }
     let data = if let Some(tint) = tint {
-        String::from_utf8_lossy(data).replace("currentColor", tint).replace("#D97757", tint).into_bytes()
+        String::from_utf8_lossy(data)
+            .replace("currentColor", tint)
+            .replace("#D97757", tint)
+            .into_bytes()
     } else {
         data.to_vec()
     };
@@ -478,15 +458,20 @@ mod login_ribbons;
 pub use login_ribbons::login_ribbons;
 
 pub fn login_agent_strip() -> gtk::Widget {
-    svg_picture("login-agent-strip", include_bytes!("../../../assets/login-agents.svg"), 22,
-                "Claude, Codex, OpenCode, Antigravity, Copilot, Cursor, Grok and Muse")
-        .map(|picture| picture.upcast()).unwrap_or_else(|| gtk::Box::new(gtk::Orientation::Horizontal, 0).upcast())
+    svg_picture(
+        "login-agent-strip",
+        include_bytes!("../../../assets/login-agents.svg"),
+        22,
+        "Claude, Codex, OpenCode, Antigravity, Copilot, Cursor, Grok and Muse",
+    )
+    .map(|picture| picture.upcast())
+    .unwrap_or_else(|| gtk::Box::new(gtk::Orientation::Horizontal, 0).upcast())
 }
 
 pub use art::{brand, header_brand, signin_lockup, wordmark};
 
-pub use art::{mark_brand, mark_file, BrandShape, MarkBrand};
 use art::mark_label;
+pub use art::{mark_brand, mark_file, BrandShape, MarkBrand};
 
 /// A harness badge: its mark in a rounded square when the app bundles one
 /// (Capy, Codex, Claude, Devin, Grok, Cursor, OpenCode, OpenAI, Muse, Pi), else its
@@ -524,13 +509,22 @@ fn harness_mark(source: &str, size: i32, inner: i32, tint: &str, class: &str) ->
         let (scale, brand) = (display_scale(), art::badge_brand(source, tint));
         let tint = match brand {
             Some(_) => Some("#ffffff"),
-            None if TEMPLATE_MARKS.contains(&mark) => Some(if tint.starts_with('#') || tint.starts_with("rgb") { tint } else { color(tint) }),
+            None if TEMPLATE_MARKS.contains(&mark) => {
+                Some(if tint.starts_with('#') || tint.starts_with("rgb") {
+                    tint
+                } else {
+                    color(tint)
+                })
+            }
             _ => None,
         };
         if let Some(texture) = raster_tinted(mark, data, inner * scale, inner * scale, tint) {
             let holder = gtk::CenterBox::new();
             add_classes(&holder, &[class]);
-            if let Some(brand) = brand { holder.add_css_class(brand.class); holder.add_css_class(brand.shape_class()); }
+            if let Some(brand) = brand {
+                holder.add_css_class(brand.class);
+                holder.add_css_class(brand.shape_class());
+            }
             holder.set_size_request(size, size);
             holder.set_halign(gtk::Align::Center);
             holder.set_valign(gtk::Align::Center);
@@ -645,60 +639,6 @@ impl Tone {
 }
 
 /// A titled group; rows go in the second box.
-pub fn settings_section(title: &str, description: Option<&str>) -> (gtk::Box, gtk::Box) {
-    let outer = vbox(10, &[]);
-    let heading = vbox(3, &[]);
-    heading.append(&text(title, &["settings-section-title"]));
-    if let Some(description) = description {
-        heading.append(&text(description, &["settings-section-description"]).wrapped());
-    }
-    outer.append(&heading);
-    let group = vbox(0, &["settings-group"]);
-    outer.append(&group);
-    (outer, group)
-}
-
-pub fn settings_divider(group: &gtk::Box, inset: i32) {
-    let line = gtk::Separator::new(gtk::Orientation::Horizontal);
-    zoom::margins(&line, 0, 0, 0, inset);
-    group.append(&line);
-}
-
-pub fn settings_icon(icon_name: &str) -> gtk::Widget {
-    let holder = gtk::CenterBox::new();
-    add_classes(&holder, &["settings-icon"]);
-    holder.set_center_widget(Some(&icon(icon_name, 16)));
-    zoom::size(&holder, 24, 28);
-    holder.set_valign(gtk::Align::Start);
-    holder.upcast()
-}
-
-/// Icon, title and detail, then `accessory` at the end, or under the text
-/// when the row is too narrow for both (see [`Reflow`]). Returns the row and
-/// its text column, for notices added later.
-pub fn settings_row(
-    title: &str,
-    detail: &str,
-    icon_name: &str,
-    accessory: Option<&gtk::Widget>,
-    extra: &[gtk::Widget],
-) -> (gtk::Box, gtk::Box) {
-    let row = hbox(14, &[]);
-    pad(&row, 16, None, None);
-    row.append(&settings_icon(icon_name));
-    let words = vbox(4, &[]);
-    words.set_hexpand(true);
-    words.append(&text(title, &["settings-row-title"]).wrapped());
-    if !detail.is_empty() {
-        words.append(&text(detail, &["settings-row-detail"]).wrapped());
-    }
-    for widget in extra {
-        words.append(widget);
-    }
-    row.append(&Reflow::settings_row(&words, accessory));
-    (row, words)
-}
-
 /// A one-line warning, error or confirmation under a row.
 pub fn notice(value: &str, tone: Tone) -> gtk::Widget {
     let row = hbox(6, &[]);
@@ -843,12 +783,25 @@ mod tests {
 
     #[test]
     fn branded_tiles_use_the_providers_primary_colour() {
-        let brand = |background, shape, class| MarkBrand { background, shape, class };
-        assert_eq!(mark_brand("muse"), Some(brand("#4091ff", BrandShape::Circle, "brand-muse")));
+        let brand = |background, shape, class| MarkBrand {
+            background,
+            shape,
+            class,
+        };
+        assert_eq!(
+            mark_brand("muse"),
+            Some(brand("#4091ff", BrandShape::Circle, "brand-muse"))
+        );
         assert_eq!(mark_brand("muse-open"), mark_brand("muse"));
-        assert_eq!(mark_brand("grok"), Some(brand("#000000", BrandShape::Circle, "brand-grok")));
+        assert_eq!(
+            mark_brand("grok"),
+            Some(brand("#000000", BrandShape::Circle, "brand-grok"))
+        );
         assert_eq!(mark_brand("xai"), mark_brand("grok"));
-        assert_eq!(mark_brand("claude"), Some(brand("#d97757", BrandShape::RoundedSquare, "brand-claude")));
+        assert_eq!(
+            mark_brand("claude"),
+            Some(brand("#d97757", BrandShape::RoundedSquare, "brand-claude"))
+        );
         for source in ["codex", "grok-bot", "claude-code", "cursor"] {
             assert_eq!(mark_brand(source), None, "{source}");
         }

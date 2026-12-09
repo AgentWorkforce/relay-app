@@ -44,6 +44,23 @@ final class SharingDisclosureTests: XCTestCase {
                        "Your upload policy is “Only sessions I choose”. On this background service, connecting a session to Relay can also upload its history.")
     }
 
+    func testSessionHintsDistinguishOlderMigratedAndIndependentCores() {
+        let cases: [(Bool?, String)] = [
+            (nil, SharingDisclosureCopy.sessionUploadLegacy),
+            (true, SharingDisclosureCopy.sessionUploadFollowsPolicy),
+            (false, SharingDisclosureCopy.sessionUploadIndependent),
+        ]
+        for (marker, uploadHelp) in cases {
+            XCTAssertEqual(SharingDisclosureCopy.sessionUploadHelp(followsUploadPolicy: marker), uploadHelp)
+            XCTAssertEqual(SharingDisclosureCopy.sessionRelayHelp(hasUploadHistory: true, followsUploadPolicy: marker),
+                           marker == nil ? SharingDisclosureCopy.sessionRelayLegacy : SharingDisclosureCopy.sessionRelayIndependent)
+            XCTAssertEqual(SharingDisclosureCopy.sessionRelayHelp(hasUploadHistory: false, followsUploadPolicy: marker),
+                           SharingDisclosureCopy.sessionRelay)
+        }
+        XCTAssertTrue(SharingDisclosureCopy.sessionUploadFollowsPolicy.contains("connecting a session yourself doesn't upload it"))
+        XCTAssertTrue(SharingDisclosureCopy.sessionUploadIndependent.contains("controlled separately"))
+    }
+
     /// The disclosure's Unhide and Delete from Cloud are the actions it
     /// explains.
     func testUnhideAndDeleteNameTheSessionActions() throws {

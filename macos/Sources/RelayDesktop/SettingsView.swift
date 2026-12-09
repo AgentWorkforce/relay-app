@@ -15,13 +15,28 @@ struct SettingsPaneView: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 24) {
+                    if pane != .tools || model.tools.displayedProvider == nil {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(pane.title).zoomFont(size: 18, weight: .medium)
+                            if !pane.subtitle.isEmpty {
+                                Text(pane.subtitle).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }.zoomPadding(.bottom, 4)
+                    }
                     switch pane {
                     case .general: general
                     case .tools, .opening: ProviderSettingsPage(tools: model.tools)
                     case .relay: relay
-                    case .sharing:
-                        general
+                    case .sharing: sharing
+                    case .starting:
+                        if model.settings?.acceptSpawns != nil { SpawnSettingsSection() }
+                        else {
+                            SettingsSection(title: "Starting agents") {
+                                SettingsUnavailableRow(title: "Starting agents is unavailable", detail: "This background service does not report support for starting agents here.")
+                            }
+                        }
                     case .account:
                         AccountSettingsSection()
                     case .about:
@@ -38,9 +53,9 @@ struct SettingsPaneView: View {
                         AboutDiagnosticsView()
                     }
                 }
-                .zoomFrame(maxWidth: pane == .diagnostics ? .infinity : 720, alignment: .leading)
-                .zoomPadding(28)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .zoomFrame(maxWidth: 640, alignment: .leading)
+                .zoomPadding(.horizontal, 24).zoomPadding(.vertical, 24)
+                .frame(maxWidth: .infinity)
             }
             .onAppear {
                 if let id = model.selectedRequest?.id { scroll.scrollTo(id, anchor: .top) }
@@ -51,6 +66,7 @@ struct SettingsPaneView: View {
             }
         }
         .id(pane)
+        .environment(\.prototypeSettingsLayout, true)
         .buttonStyle(SettingsActionStyle())
         .foregroundStyle(CloudTheme.foreground)
 
@@ -92,6 +108,12 @@ struct SettingsPaneView: View {
                 }
             }
         }
+        SettingsSection(title: "Updates") {
+            SoftwareUpdateSettingsRow(updater: updater)
+        }
+    }
+
+    @ViewBuilder private var sharing: some View {
         AutoConnectSettings()
         GlobalSessionSharingSettings()
         SettingsSection(title: "Privacy") {
@@ -138,9 +160,6 @@ struct SettingsPaneView: View {
                     set: { value in Task { await model.setSetting(SettingsChange(allowSelfRegistration: value)) } }
                 )
             )
-        }
-        if model.settings?.acceptSpawns != nil {
-            SpawnSettingsSection()
         }
     }
 
@@ -534,19 +553,21 @@ private struct AppearanceSettingsSection: View {
     @AppStorage(AppAppearance.storageKey) private var appearance: AppAppearance = .system
 
     var body: some View {
-        SettingsSection(title: "Appearance", description: "Match system follows macOS, including its automatic light and dark schedule.") {
+        SettingsSection(title: "Appearance") {
             VStack(spacing: 0) {
-                HStack(spacing: 12) {
-                    ForEach(AppAppearance.allCases) { option in
-                        AppearanceOption(option: option, isSelected: appearance == option) {
-                            appearance = option
+                HStack(spacing: 16) {
+                    Text("Theme").zoomFont(size: 13, weight: .medium)
+                    Spacer(minLength: 0)
+                    HStack(spacing: 2) {
+                        ForEach(AppAppearance.allCases) { option in
+                            Button(option == .system ? "Match Mac" : option.title) { appearance = option }
+                                .buttonStyle(SettingsSegmentStyle(selected: appearance == option))
+                                .accessibilityLabel(option.title)
+                                .accessibilityAddTraits(appearance == option ? .isSelected : [])
                         }
-                    }
-                }
-                .zoomPadding(16)
-
+                    }.zoomPadding(2).background(CloudTheme.tableHover, in: RoundedRectangle(cornerRadius: 8))
+                }.zoomPadding(.horizontal, 16).zoomPadding(.vertical, 12).zoomFrame(minHeight: 52)
                 SettingsDivider()
-
                 ZoomSettingsRow()
             }
         }
@@ -564,13 +585,13 @@ private struct ZoomSettingsRow: View {
     private var zoom: UIZoom { UIZoom(percent: uiZoomPercent) }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
-            SettingsIcon(systemImage: "plus.magnifyingglass")
+        HStack(alignment: .center, spacing: 16) {
+            SettingsIcon(systemImage: "plus")
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Zoom")
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Text size")
                     .zoomFont(.body, weight: .medium)
-                Text("Make text and controls larger or smaller. Command-plus and Command-minus zoom too.")
+                Text("⌘+ and ⌘− work too.")
                     .zoomFont(.footnote)
                     .foregroundStyle(CloudTheme.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -578,8 +599,8 @@ private struct ZoomSettingsRow: View {
 
             Spacer(minLength: 20)
 
-            HStack(spacing: 6) {
-                zoomButton("Zoom Out", systemImage: "minus.magnifyingglass", enabled: zoom.canZoomOut) {
+            HStack(spacing: 2) {
+                zoomButton("Zoom Out", systemImage: "minus", enabled: zoom.canZoomOut) {
                     uiZoomPercent = zoom.zoomedOut.percent
                 }
                 Text(zoom.label)
@@ -587,24 +608,21 @@ private struct ZoomSettingsRow: View {
                     .monospacedDigit()
                     .zoomFrame(minWidth: 44)
                     .accessibilityLabel("Zoom level \(zoom.label)")
-                zoomButton("Zoom In", systemImage: "plus.magnifyingglass", enabled: zoom.canZoomIn) {
+                zoomButton("Zoom In", systemImage: "plus", enabled: zoom.canZoomIn) {
                     uiZoomPercent = zoom.zoomedIn.percent
                 }
-                Button("Reset") { uiZoomPercent = UIZoom.actualSize.percent }
-                    .disabled(zoom == .actualSize)
-                    .buttonStyle(SettingsActionStyle())
-                    .controlSize(.regular)
-                    .fixedSize()
-                    .accessibilityLabel("Reset zoom")
+
             }
+            .zoomPadding(2).background(CloudTheme.tableHover, in: RoundedRectangle(cornerRadius: 8))
+            .contextMenu { Button("Reset zoom") { uiZoomPercent = UIZoom.actualSize.percent } }
         }
-        .zoomPadding(16)
+        .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 12)
     }
 
     private func zoomButton(_ title: String, systemImage: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: systemImage)
-                .zoomFrame(width: 28, height: 28)
+                .zoomFrame(width: 26, height: 24)
                 .contentShape(Rectangle())
         }
         .buttonStyle(HoverPlainButtonStyle(shape: RoundedRectangle(cornerRadius: 6)))
@@ -839,7 +857,7 @@ struct SettingsSection<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
-                    .zoomFont(size: 13, weight: .semibold)
+                    .zoomFont(size: 14, weight: .medium)
                     .accessibilityAddTraits(.isHeader)
                 if let description {
                     Text(description)
@@ -852,11 +870,7 @@ struct SettingsSection<Content: View>: View {
             content
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(CloudTheme.card)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(CloudTheme.border)
-                }
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 }
@@ -880,10 +894,10 @@ struct SettingsToggleRow: View {
     @Binding var isOn: Bool
 
     var body: some View {
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .center, spacing: 16) {
             SettingsIcon(systemImage: systemImage)
 
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .zoomFont(.body, weight: .medium)
                 Text(detail)
@@ -916,12 +930,12 @@ struct SettingsToggleRow: View {
             Toggle(title, isOn: $isOn)
                 .labelsHidden()
                 .disabled(locked)
-                .toggleStyle(SwitchToggleStyle(tint: CloudTheme.settingsAction))
+                .toggleStyle(SessionTableSwitchStyle())
                 .actionCursor()
                 .controlSize(.regular)
-                .zoomPadding(.top, 2)
+
         }
-        .zoomPadding(16)
+        .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 12)
         .accessibilityElement(children: .contain)
     }
 }
@@ -1011,22 +1025,26 @@ struct SettingsUnavailableRow: View {
 
 struct SettingsIcon: View {
     let systemImage: String
+    @Environment(\.prototypeSettingsLayout) private var compact
 
     var body: some View {
-        Image(systemName: systemImage)
-            .zoomFont(size: 16, weight: .regular)
-            .foregroundStyle(CloudTheme.secondary)
-            .zoomFrame(width: 24, height: 28)
-            .accessibilityHidden(true)
+        if !compact {
+            Image(systemName: systemImage)
+                .zoomFont(size: 16, weight: .regular)
+                .foregroundStyle(CloudTheme.secondary)
+                .zoomFrame(width: 24, height: 28)
+                .accessibilityHidden(true)
+        }
     }
 }
 
 struct SettingsDivider: View {
+    @Environment(\.prototypeSettingsLayout) private var compact
     var leadingInset: CGFloat = 54
 
     var body: some View {
         Divider().hidden().overlay(CloudTheme.border)
-            .zoomPadding(.leading, leadingInset)
+            .zoomPadding(.leading, compact ? 0 : leadingInset)
     }
 }
 
@@ -2252,33 +2270,28 @@ private struct TroubleshootingSettingsSection: View {
 /// The label keeps its intrinsic width while descriptions wrap beside it.
 struct SettingsActionStyle: ButtonStyle {
     var prominent = false
-    @ViewBuilder func makeBody(configuration: Configuration) -> some View {
-        if prominent {
-            AgentRelayPrimaryButtonStyle(height: 32).makeBody(configuration: configuration)
-                .fixedSize(horizontal: true, vertical: false)
-        } else {
-            Action(configuration: configuration)
-        }
+    func makeBody(configuration: Configuration) -> some View {
+        Action(configuration: configuration, prominent: prominent)
     }
     private struct Action: View {
         let configuration: Configuration
+        let prominent: Bool
         @Environment(\.isEnabled) private var enabled
         @Environment(\.isFocused) private var focused
         @State private var hovered = false
 
         var body: some View {
             configuration.label
-                .zoomFont(size: 12, weight: .medium)
+                .zoomFont(size: 13, weight: prominent ? .medium : .regular)
                 .fixedSize(horizontal: true, vertical: false)
-                .foregroundStyle(configuration.role == .destructive ? CloudTheme.settingsDanger : CloudTheme.foreground)
-                .zoomPadding(.horizontal, 12).zoomFrame(minHeight: 32)
-                .background(hovered && enabled ? CloudTheme.muted : CloudTheme.background,
+                .foregroundStyle(configuration.role == .destructive ? CloudTheme.settingsDanger : prominent ? CloudTheme.background : CloudTheme.foreground)
+                .zoomPadding(.horizontal, prominent ? 12 : 10).zoomFrame(minHeight: 28)
+                .background(prominent ? CloudTheme.foreground : hovered && enabled ? CloudTheme.tableHover : CloudTheme.muted,
                             in: RoundedRectangle(cornerRadius: 6))
                 .overlay(RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(focused ? CloudTheme.ring : CloudTheme.input,
-                                  lineWidth: focused ? 2 : 1))
+                    .strokeBorder(focused ? CloudTheme.ring : .clear, lineWidth: 2))
                 .brightness(configuration.isPressed && enabled ? -0.06 : 0)
-                .opacity(enabled ? 1 : 0.45)
+                .opacity(enabled ? 1 : 0.35)
                 .contentShape(RoundedRectangle(cornerRadius: 6))
                 .onHover { hovered = $0 }.actionCursor()
         }

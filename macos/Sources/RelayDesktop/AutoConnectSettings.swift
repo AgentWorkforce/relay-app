@@ -28,11 +28,11 @@ struct AutoConnectSettings: View {
 
     private var detail: String {
         switch followsUploadPolicy {
-        case false:
-            "Let supported coding sessions connect automatically so other agents can message them. Upload policy separately controls history sharing. Existing connections stay as they are."
-        case true:
-            "Currently only sessions included by Upload policy connect automatically. Changing this setting makes automatic connections independent of Upload policy. Existing connections stay as they are."
-        case nil:
+        case .some(let follows):
+            follows
+                ? "Currently only sessions included by Upload policy connect automatically. Changing this setting makes automatic connections independent of Upload policy. Existing connections stay as they are."
+                : "Let supported coding sessions connect automatically so other agents can message them. Upload policy separately controls history sharing. Existing connections stay as they are."
+        case .none:
             "Let supported coding sessions connect automatically so other agents can message them. This core connects only sessions included by Upload policy. Existing connections stay as they are."
         }
     }

@@ -51,31 +51,20 @@ struct ProvidersSidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            HStack {
-                Button("Providers") { tools.showProvidersOverview(); openProviders() }
-                    .buttonStyle(NativeActionButtonStyle(base: PlainButtonStyle()))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer()
-                Text("\(tools.providersOnCount) on").monospacedDigit()
-            }
-            .zoomFont(size: 11, weight: .medium)
-            .foregroundStyle(CloudTheme.secondary)
-            .zoomPadding(.horizontal, 10).zoomPadding(.top, 6).zoomPadding(.bottom, 4)
-            ForEach(tools.sidebarProviders, id: \.id) { provider in
-                providerRow(provider)
-            }
             Button {
                 tools.showProvidersOverview()
                 openProviders()
             } label: {
-                Label("Add provider", systemImage: "plus")
-                    .zoomFont(size: 13)
-                    .zoomPadding(.horizontal, 10).zoomFrame(height: 34)
+                Label("All agents", systemImage: "square.grid.2x2")
+                    .zoomFont(size: 13).zoomPadding(.horizontal, 10).zoomFrame(height: 30)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
             }
             .buttonStyle(NavButtonStyle(kind: .sidebar, isSelected: isSelected && tools.displayedProviderID == nil))
-            .accessibilityAddTraits(isSelected && tools.displayedProviderID == nil ? .isSelected : [])
+            .contextMenu { Button("Choose providers…") { tools.requestOnboarding() }
+                .disabled(tools.isWorking || tools.report == nil) }
+            ForEach(tools.sidebarProviders.filter { ProviderConnectionState($0, accountHealth: tools.report?.accountHealth) != .off }, id: \.id) { provider in
+                providerRow(provider)
+            }
             if tools.report == nil {
                 Button(tools.isWorking ? "Checking providers…" : "Check provider setup") { openProviders() }
                     .zoomFont(size: 12)
@@ -99,8 +88,8 @@ struct ProvidersSidebar: View {
             tools.showProvider(provider.id)
             openProviders()
         } label: {
-            HStack(spacing: 10) {
-                AgentIconView(source: provider.id, size: 19)
+            HStack(spacing: 8) {
+                AgentIconView(source: provider.id, size: 16)
                     .saturation(state == .off ? 0 : 1).opacity(state == .off ? 0.45 : 1)
                     .accessibilityHidden(true)
                 Text(provider.name).lineLimit(1)
@@ -109,7 +98,7 @@ struct ProvidersSidebar: View {
                 Circle().fill(state.color).zoomFrame(width: 6, height: 6).opacity(state == .off ? 0 : 1)
             }
             .zoomFont(size: 13, weight: selected ? .medium : .regular)
-            .zoomPadding(.horizontal, 10).zoomFrame(height: 34)
+            .zoomPadding(.horizontal, 10).zoomFrame(height: 30)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
         }

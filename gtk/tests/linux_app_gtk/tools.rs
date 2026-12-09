@@ -169,7 +169,7 @@ pub(super) fn reopened_chooser_keeps_saved_choices_until_continue(runtime: &toki
     let before = case.called("tools.status").len();
     case.app.refresh_tools();
     case.pump(|case| case.called("tools.status").len() > before);
-    buttons(case.app.window(), "Choose providers…")[0].emit_clicked();
+    case.app.reopen_tools_onboarding();
     case.pump(|case| case.window_labels().contains(&"Choose your providers".into()));
     assert!(!buttons(case.app.window(), "Continue")[0].is_sensitive());
     case.answer("tools.status", report(true, true));
@@ -195,7 +195,7 @@ pub(super) fn reopened_chooser_keeps_saved_choices_until_continue(runtime: &toki
     case.app.refresh_tools();
     case.pump(|case| case.app.with_state(|state| state.tools.report.as_ref().is_some_and(|report| report.tools.len() == 6)));
     case.app.open_providers();
-    buttons(case.app.window(), "Choose providers…")[0].emit_clicked();
+    case.app.reopen_tools_onboarding();
     case.pump(|case| case.window_labels().contains(&"Choose your providers".into()));
     case.checks().iter().find(|check| check.widget_name() == "Codex").unwrap().set_active(false);
     case.checks().iter().find(|check| check.widget_name() == "OpenCode").unwrap().set_active(true);
@@ -270,16 +270,17 @@ pub(super) fn pane_shows_all_tools_and_management_actions(runtime: &tokio::runti
             && !case.app.with_state(|state| state.tools.loading)
     });
     let shown = labels(&case.app.shell().unwrap().sidebar_rows);
-    for label in ["Providers", "1 on", "Codex", "Claude Code", "Add provider"] {
+    for label in ["General", "Agents", "All agents", "Codex", "Relay", "Starting agents", "Sharing & privacy"] {
         assert!(shown.contains(&label.into()), "{label}");
     }
     assert!(!shown.contains(&"OpenCode".into()));
-    assert!(
-        shown.iter().position(|name| name == "Claude Code")
-            < shown.iter().position(|name| name == "Codex")
-    );
+    assert!(!shown.contains(&"Claude Code".into()), "unconfigured agents belong in the catalog");
     let sidebar = case.app.shell().unwrap().sidebar_rows.clone();
-    buttons(&sidebar, "Claude Code")[0].emit_clicked();
+    buttons(&sidebar, "All agents")[0].emit_clicked();
+    case.pump(|case| case.settings_labels().contains(&"Found on this computer".into()));
+    assert!(case.settings_labels().contains(&"Set up".into()));
+    assert!(case.settings_labels().contains(&"Also works with".into()));
+    buttons(&case.app.shell().unwrap().settings.column, "Connect")[0].emit_clicked();
     case.pump(|case| {
         case.settings_labels()
             .contains(&"Setup not available yet".into())
@@ -433,9 +434,9 @@ pub(super) fn full_access_is_on_the_corresponding_provider_page(runtime: &tokio:
         {"id":"claude","label":"Claude","billing":true,"full_access":{"detail":"Claude permissions","default_on":true}}
     ]});
     case.set_state(snapshot);
-    // Settings › Messages lists one row per harness, right after Approvals
+    // Settings › Starting agents lists one row per harness, right after Approvals
     // from the spawning agent.
-    case.app.go(Page::Settings(Pane::Relay));
+    case.app.go(Page::Settings(Pane::Starting));
     case.pump(|case| {
         case.settings_labels()
             .contains(&"Codex: full access".into())
@@ -786,11 +787,12 @@ pub(super) fn providers_sidebar_tracks_verified_state_and_keeps_navigation(
     case.app.go(Page::Settings(Pane::General));
     case.app.show_window();
     let sidebar = case.app.shell().unwrap().sidebar_rows.clone();
-    case.pump(|_| labels(&sidebar).contains(&"1 on".into()));
+    case.pump(|_| labels(&sidebar).contains(&"Codex".into()));
     let shown = labels(&sidebar);
     let position = |name: &str| shown.iter().position(|label| label == name).unwrap();
-    assert!(position("Preferences") < position("Providers"));
-    assert!(position("Providers") < position("Sessions"));
+    assert!(position("General") < position("Agents"));
+    assert!(position("Agents") < position("Relay"));
+    assert!(position("Relay") < position("Account & app"));
     assert!(!shown.contains(&"Tools".into()));
     assert!(!shown.contains(&"Azure".into()));
     assert!(!shown.contains(&"OpenAI".into()));
@@ -812,7 +814,7 @@ pub(super) fn providers_sidebar_tracks_verified_state_and_keeps_navigation(
     let mut changed = report(true, true);
     changed["account_health"] = json!("offline");
     case.answer("tools.status", changed);
-    case.pump(|_| labels(&sidebar).contains(&"0 on".into()));
+    case.pump(|_| has_widget("provider-status-codex-attention"));
     assert!(has_widget("provider-status-codex-attention"));
     assert!(
         existing.parent().is_some(),
@@ -828,9 +830,9 @@ pub(super) fn providers_sidebar_tracks_verified_state_and_keeps_navigation(
     let mut enabled = report(true, true);
     enabled["tools"][2]["selected"] = json!(true);
     case.answer("tools.manage", enabled.clone());
-    buttons(&sidebar, "Add provider")[0].emit_clicked();
-    case.pump(|case| !buttons(&case.app.shell().unwrap().settings.column, "Add").is_empty());
-    let enable = buttons(&case.app.shell().unwrap().settings.column, "Add")[0].clone();
+    buttons(&sidebar, "All agents")[0].emit_clicked();
+    case.pump(|case| !buttons(&case.app.shell().unwrap().settings.column, "Set up").is_empty());
+    let enable = buttons(&case.app.shell().unwrap().settings.column, "Set up")[0].clone();
     assert!(
         !enable.has_css_class("primary"),
         "a list of providers must not read as a column of primary actions"
@@ -841,8 +843,8 @@ pub(super) fn providers_sidebar_tracks_verified_state_and_keeps_navigation(
         Some("opencode".into())
     );
     assert!(
-        case.settings_labels().contains(&"Adding…".into()),
-        "the provider being added shows its progress in place of Add"
+        case.settings_labels().contains(&"Connecting…".into()),
+        "the provider being added shows its progress in place of Set up"
     );
     // A background poll must not announce the provider as enabled before the
     // simulated user clicks Enable, or the available-provider row disappears.
@@ -887,10 +889,10 @@ pub(super) fn providers_sidebar_tracks_verified_state_and_keeps_navigation(
         selected_row,
         "unchanged status polling must preserve provider navigation widgets"
     );
-    buttons(&sidebar, "Providers")[0].emit_clicked();
+    buttons(&sidebar, "All agents")[0].emit_clicked();
     case.pump(|case| {
         case.settings_labels().contains(
-            &"Installed providers appear in the sidebar automatically. Add others here, including Antigravity, GitHub Copilot and Amp.".into(),
+            &"The coding agents on this computer that Agent Relay reads, messages and starts.".into(),
         ) && !case.app.with_state(|state| state.tools.loading)
     });
     assert!(!case
@@ -1087,7 +1089,7 @@ pub(super) fn provider_preferences_have_one_home(runtime: &tokio::runtime::Runti
     assert!(!case
         .settings_labels()
         .contains(&"Claude Code folders".into()));
-    case.app.go(Page::Settings(Pane::General));
+    case.app.go(Page::Settings(Pane::Sharing));
     case.pump(|case| case.settings_labels().contains(&"Upload policy".into()));
     assert!(case.settings_labels().contains(&"Applies to all providers. Shared sessions are visible to your workspace. On this background service, connecting a session to Relay can also upload its history.".into()));
     // Every session integration has one home, including Cursor's local hooks.
@@ -1288,7 +1290,7 @@ pub(super) fn external_providers_offer_existing_setup_routes(runtime: &tokio::ru
         case.app
             .with_state(|state| state.tools.provider_overview && state.tools.provider_id.is_none())
     });
-    assert!(case.settings_labels().contains(&"Add provider".into()));
+    assert!(case.settings_labels().contains(&"Agents".into()));
     assert!(case.called("tools.manage").is_empty());
     case.app.open_provider("claude-cloud");
     case.settle();

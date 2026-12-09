@@ -29,6 +29,7 @@ struct SessionOpenButton: View {
     let row: LocalSessionRow
     /// The row's session as last read, when newer than the row's.
     var session: LocalSession? = nil
+    var actionHeight: CGFloat = 38
     @Environment(AppModel.self) private var model
     private let applications = SessionApplications.shared
     @AppStorage("sessionOpening.claude") private var claudePreference: SessionOpenPreference = .automatic
@@ -68,7 +69,7 @@ struct SessionOpenButton: View {
                         } label: {
                             SessionOpenActionLabel(title: "Open running session", source: row.source, showsArrow: false)
                         }
-                        .buttonStyle(CloudControlStyle(height: 38, horizontalPadding: 12))
+                        .buttonStyle(SessionOpenActionStyle(height: actionHeight))
                         .disabled(opening)
                     } else {
                         Button { Task { await openShared() } } label: {
@@ -79,7 +80,7 @@ struct SessionOpenButton: View {
                                     || ((plan.action == .focus || plan.action == .showApplication) && plan.location?.tty != nil)
                             )
                         }
-                            .buttonStyle(CloudControlStyle(height: 38, horizontalPadding: 12))
+                            .buttonStyle(SessionOpenActionStyle(height: actionHeight))
                             .help(SessionLocationNavigation.title(plan))
                             .accessibilityLabel(opening ? "Opening session…" : SessionLocationNavigation.title(plan))
                             .disabled(opening || plan.action == .unavailable || ((resumePending || resumeStorageError != nil) && plan.action == .resume))
@@ -103,7 +104,7 @@ struct SessionOpenButton: View {
                     Button { Task { await openShared(useDefaultTerminal: true) } } label: {
                         SessionOpenActionLabel(title: "Resume in default terminal", source: row.source, terminal: true)
                     }
-                        .buttonStyle(CloudControlStyle(height: 38, horizontalPadding: 12)).disabled(opening)
+                        .buttonStyle(SessionOpenActionStyle(height: actionHeight)).disabled(opening)
                 }
             } else if SpawnHandover.of(session ?? row.relay) != nil {
                 resumeBody
@@ -214,7 +215,7 @@ struct SessionOpenButton: View {
                         Label(title, systemImage: destination == .terminal ? "terminal" : "arrow.up.right")
                     }
                 }.frame(maxWidth: .infinity)
-            }.buttonStyle(CloudControlStyle(height: 38, horizontalPadding: 12)).disabled(opening)
+            }.buttonStyle(SessionOpenActionStyle(height: actionHeight)).disabled(opening)
                 .help(title).accessibilityLabel(title)
             .onAppear { applications.refresh() }
             .alert("Couldn’t open session", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {

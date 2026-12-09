@@ -413,7 +413,7 @@ final class ProvidersTests: XCTestCase {
         XCTAssertEqual(ToolsModel.addedExplicitly, ["copilot", "antigravity"])
         XCTAssertEqual(ToolsModel.cloudConfigured, ["capy", "grok-bot", "dot", "amp", "factory"])
         XCTAssertEqual(ProviderEnablePanel.detail,
-                       "Installed providers appear in the sidebar automatically. Add others here, including Antigravity, GitHub Copilot and Amp.")
+                       "The coding agents on this Mac that Agent Relay reads, messages and starts.")
         await model.manage("copilot", action: "enable")
         XCTAssertEqual(core.lastParams("tools.manage")?["tool_id"] as? String, "copilot")
         XCTAssertEqual(model.sidebarProviders.map(\.id), ["codex", "copilot"])

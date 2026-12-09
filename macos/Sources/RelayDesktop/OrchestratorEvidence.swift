@@ -3,6 +3,13 @@ import RelayDesktopCore
 
 /// Evidence already visible to this owner; no transcript or roster lookup occurs.
 enum OrchestratorEvidence {
+    /// The reader supplies its own row and visible lines. A Chat selection
+    /// never borrows a different session selected on the Sessions page.
+    static func reader(_ row: LocalSessionRow, entries: [LocalTranscriptEntry]) -> (OrchestratorScope, String) {
+        let scope = OrchestratorScope(kind: "Session", title: String(row.title.prefix(160)), reference: "session:\(row.id)")
+        return (scope, String(SkipPageDescriber.session(row, entries: entries).text.prefix(10_000)))
+    }
+
     static func metadata(_ rows: [LocalSessionRow], period: String? = nil, now: Date = Date()) -> String {
         let date = ISO8601DateFormatter()
         var lines = ["Visible session metadata snapshot: \(date.string(from: now))"]

@@ -52,6 +52,7 @@ final class ToolsModel {
     var displayedProvider: ToolIntegration? { report?.tools.first { $0.id == displayedProviderID } }
     var providersOnCount: Int { report?.tools.filter { ProviderConnectionState($0, accountHealth: report?.accountHealth) == .on }.count ?? 0 }
     var sidebarProviders: [ToolIntegration] { orderedProviders.filter { Self.isVisible($0) } }
+    var overviewProviders: [ToolIntegration] { orderedProviders }
     var availableProviders: [ToolIntegration] { orderedProviders.filter { !Self.isVisible($0) } }
     /// Providers that are added explicitly and never auto-shown. Detection on
     /// this computer (VS Code for GitHub Copilot, Antigravity's data folder)

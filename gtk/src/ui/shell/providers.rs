@@ -26,12 +26,14 @@ impl App {
         self.start_tools_poll();
         let update = self.with_state(|state| state.update_available());
         for (index, (title, panes)) in Pane::GROUPS.iter().enumerate() {
+            if !title.is_empty() {
+                let heading = section_title(title);
+                heading.set_margin_top(if index == 0 { 0 } else { 14 });
+                rows.append(&heading);
+            }
             if index == 1 {
                 self.providers_sidebar(rows);
             }
-            let heading = section_title(title);
-            heading.set_margin_top(if index == 0 { 0 } else { 14 });
-            rows.append(&heading);
             for pane in panes.iter().copied() {
                 rows.append(&sidebar_row(
                     pane.title(),
@@ -53,31 +55,31 @@ impl App {
             .report
             .as_ref()
             .and_then(|report| report.account_health.as_deref());
-        let count = ui.report.as_ref().map_or(0, |report| {
-            report
-                .tools
-                .iter()
-                .filter(|tool| ProviderStatus::for_tool(tool, health) == ProviderStatus::On)
-                .count()
+        let overview = sidebar_row(
+            "All agents",
+            RowExtras {
+                icon: Some("view-grid-symbolic"),
+                selected: self.page() == Page::Settings(Pane::Tools)
+                    && (ui.provider_overview || ui.provider_id.is_none()),
+                ..Default::default()
+            },
+            self.on(App::open_providers),
+        );
+        overview.set_widget_name("providers-overview");
+        let weak_row = overview.downgrade();
+        let weak = self.downgrade();
+        crate::ui::rows::on_press(&overview, move |button, x, y| {
+            if button != 3 { return; }
+            if let (Some(app), Some(row)) = (weak.upgrade(), weak_row.upgrade()) {
+                crate::ui::rows::menu(&row, Some((x, y)), vec![("Choose providers…".into(), Some(Box::new(app.on(App::reopen_tools_onboarding))))]);
+            }
         });
-        let heading = hbox(8, &[]);
-        heading.set_margin_top(14);
-        let title = section_title("Providers");
-        let overview = gtk::Button::new();
-        overview.add_css_class("flat");
-        overview.set_hexpand(true);
-        overview.set_child(Some(&title));
-        widgets::action_cursor(&overview);
-        widgets::name(&overview, "Providers");
-        let open = self.on(App::open_providers);
-        overview.connect_clicked(move |_| open());
-        heading.append(&overview);
-        let on = text(&format!("{count} on"), &["section-title"]);
-        on.set_margin_end(10);
-        heading.append(&on);
-        rows.append(&heading);
+        rows.append(&overview);
         if let Some(report) = &ui.report {
-            for tool in crate::ui::tools::visible_providers(report) {
+            for tool in crate::ui::tools::visible_providers(report)
+                .into_iter()
+                .filter(|tool| ProviderStatus::for_tool(tool, health) != ProviderStatus::Off)
+            {
                 let selected = self.page() == Page::Settings(Pane::Tools)
                     && ui.provider_id.as_deref() == Some(tool.id.as_str());
                 rows.append(&self.provider_sidebar_row(tool, health, selected));
@@ -94,16 +96,6 @@ impl App {
                 self.on(App::open_providers),
             ));
         }
-        rows.append(&sidebar_row(
-            "Add provider",
-            RowExtras {
-                icon: Some("list-add-symbolic"),
-                selected: self.page() == Page::Settings(Pane::Tools)
-                    && (ui.provider_overview || ui.provider_id.is_none()),
-                ..Default::default()
-            },
-            self.on(App::open_providers),
-        ));
     }
 
     fn provider_sidebar_row(
@@ -120,10 +112,10 @@ impl App {
         );
         widgets::action_cursor(&row);
         row.set_widget_name(&format!("provider-row-{}", tool.id));
-        let content = hbox(9, &[]);
-        let mark = widgets::agent_badge(&tool.id, 22);
+        let content = hbox(8, &[]);
+        let mark = widgets::agent_badge(&tool.id, 16);
         mark.remove_css_class("agent-icon");
-        let label = text(&tool.name, &["row-title"]).ellipsized();
+        let label = text(&tool.name, &[]).ellipsized();
         label.set_hexpand(true);
         // As on the Mac, an off provider's icon stays muted when selected;
         // only its label takes the selected row's contrast.
