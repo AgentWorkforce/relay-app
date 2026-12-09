@@ -1589,15 +1589,16 @@ cat "$CI_FIXTURE"
                                "format('refs/heads/{0}', github.event.workflow_run.head_branch)) || 'a fork' }}"})
             self.assertNotIn('if', resolve)
             run = resolve['run']
-            # Only main, hotfix/ branches and desktop-v tags are signed, checked before the
+            # Only main, beta, hotfix/ branches and desktop-v tags are signed, checked before the
             # variables: any other ref skips loudly, naming the ref.
             guard, rest = run.split('$names = ', 1)
             self.assertIn('$ref = $env:SIGNING_REF', guard)
-            self.assertIn("if ($ref -cne 'refs/heads/main' -and -not $ref.StartsWith('refs/tags/desktop-v', "
+            self.assertIn("if ($ref -cne 'refs/heads/main' -and $ref -cne 'refs/heads/beta' -and "
+                          "-not $ref.StartsWith('refs/tags/desktop-v', "
                           "[StringComparison]::Ordinal) -and -not $ref.StartsWith('refs/heads/hotfix/', "
                           "[StringComparison]::Ordinal)) {", guard)
             refused = guard.split("[StringComparison]::Ordinal)) {", 1)[1].split('\n}', 1)[0]
-            self.assertIn('$message = "Building unsigned: only main, hotfix/ branches and desktop-v tags are signed, '
+            self.assertIn('$message = "Building unsigned: only main, beta, hotfix/ branches and desktop-v tags are signed, '
                           'and this run builds $ref."', refused)
             self.assertIn('Write-Output "::warning title=Windows signing skipped::$message"', refused)
             self.assertIn("'sign=false' >> $env:GITHUB_OUTPUT", refused)
@@ -1786,6 +1787,49 @@ cat "$CI_FIXTURE"
                                   f'possibly-empty array {name} without ${{{name}[@]+"${{{name}[@]}}"}}')
 
 
+    def test_each_channel_builds_only_from_its_branch(self):
+        # A beta only from beta, a stable only from main, either from a
+        # hotfix/ branch; checked right after the source, before any checkout.
+        workflow = yaml.safe_load(self.workflow)
+        steps = workflow['jobs']['version']['steps']
+        check = next(step for step in steps if step.get('name') == "Check the channel's branch")
+        self.assertEqual(steps.index(check), 1)
+        self.assertEqual(check['env'], {
+            'EVENT_NAME': '${{ github.event_name }}',
+            'CHANNEL': "${{ github.event_name == 'workflow_run' && 'stable' || inputs.channel }}",
+            'SOURCE_REF': "${{ github.event_name != 'workflow_run' && github.ref || "
+                          "format('refs/heads/{0}', github.event.workflow_run.head_branch) }}"})
+        self.assertNotIn('if', check)
+
+        def run(event, channel, ref):
+            return subprocess.run(['bash', '-c', check['run']], capture_output=True, text=True,
+                                  env=dict(EVENT_NAME=event, CHANNEL=channel, SOURCE_REF=ref, PATH=os.environ['PATH']))
+
+        admitted = [('workflow_dispatch', 'beta', 'refs/heads/beta'),
+                    ('workflow_dispatch', 'beta', 'refs/heads/hotfix/2026.12.5-fix'),
+                    ('workflow_dispatch', 'stable', 'refs/heads/main'),
+                    ('workflow_dispatch', 'stable', 'refs/heads/hotfix/m5lxqm2osk-388d0035'),
+                    ('workflow_run', 'stable', 'refs/heads/main'),
+                    # A pushed tag keeps its own rule: its name picks the channel.
+                    ('push', '', 'refs/tags/desktop-v2026.12.7-beta.1')]
+        for case in admitted:
+            with self.subTest(admitted=case):
+                result = run(*case)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        refused = {('workflow_dispatch', 'beta', 'refs/heads/main'): 'A beta builds only from the beta branch',
+                   ('workflow_dispatch', 'beta', 'refs/heads/feature'): 'A beta builds only from the beta branch',
+                   ('workflow_dispatch', 'beta', 'refs/heads/hotfix/'): 'A beta builds only from the beta branch',
+                   ('workflow_dispatch', 'beta', 'refs/tags/desktop-v2026.12.7-beta.1'): 'A beta builds only',
+                   ('workflow_dispatch', 'stable', 'refs/heads/beta'): 'A stable builds only from main',
+                   ('workflow_dispatch', 'stable', 'refs/heads/mainline'): 'A stable builds only from main',
+                   ('workflow_run', 'stable', 'refs/heads/beta'): 'A stable builds only from main',
+                   ('workflow_dispatch', '', 'refs/heads/main'): 'Unknown channel'}
+        for case, message in refused.items():
+            with self.subTest(refused=case):
+                result = run(*case)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn('::error::' + message, result.stdout)
+
     def test_crate_overrides_are_internal_prepare_only_builds(self):
         # The inputs exist on workflow_dispatch only, and a tag or an
         # automatic candidate never reads them.
@@ -1797,8 +1841,9 @@ cat "$CI_FIXTURE"
         version = workflow['jobs']['version']
         steps = version['steps']
         guard = next(step for step in steps if step.get('id') == 'crate-guard')
-        # The guard fails early: right after the source is chosen, before anything is checked out.
-        self.assertEqual(steps.index(guard), 1)
+        # The guard fails early: right after the source and its channel's branch are checked,
+        # before anything is checked out.
+        self.assertEqual(steps.index(guard), 2)
         self.assertEqual(guard['env']['NODE_REV'],
                          "${{ github.event_name == 'workflow_dispatch' && inputs.agent-relay-node-rev || '' }}")
         self.assertEqual(guard['env']['RELAYCAST_VERSION'],

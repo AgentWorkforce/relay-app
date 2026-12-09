@@ -5,7 +5,9 @@ run-name: ${{ inputs.request-id && format('cloud-release/{0}', inputs.request-id
 # Tag desktop-vYYYY.MM.N[-beta.NUMBER] (or dispatch with a channel and version) to build,
 # sign and notarize the macOS disk images, build Linux packages and Windows
 # installers, and publish all architectures together. A dispatch without a version continues the current
-# month's beta cycle or allocates the next stable version. No job writes to the
+# month's beta cycle or allocates the next stable version. A dispatch builds a
+# beta only from the beta branch and a stable only from main; a hotfix/ branch
+# may build either. No job writes to the
 # source repository; a promoted changelog is uploaded after a stable publish and
 # is landed on main through the maintainers' review flow.
 #
@@ -159,6 +161,28 @@ jobs:
             echo "::error::The dispatch ref moved after Cloud resolved its source"; exit 1
           fi
           echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
+
+      # Each channel builds from its own branch: a beta only from beta, a
+      # stable only from main, either from a hotfix/ branch
+      # (docs/maintainer-workflow.md, "Release channels"). An automatic
+      # candidate is a stable of a main push (the job's condition). A pushed
+      # desktop-v tag is not checked: its name picks the channel, whatever
+      # commit it points at.
+      - name: Check the channel's branch
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          CHANNEL: ${{ github.event_name == 'workflow_run' && 'stable' || inputs.channel }}
+          SOURCE_REF: ${{ github.event_name != 'workflow_run' && github.ref || format('refs/heads/{0}', github.event.workflow_run.head_branch) }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = push ]; then exit 0; fi
+          case "$CHANNEL/$SOURCE_REF" in
+            beta/refs/heads/beta|beta/refs/heads/hotfix/?*|stable/refs/heads/main|stable/refs/heads/hotfix/?*)
+              echo "Channel $CHANNEL from $SOURCE_REF" ;;
+            beta/*) echo "::error::A beta builds only from the beta branch or a hotfix/ branch, not $SOURCE_REF: dispatch with --ref beta."; exit 1 ;;
+            stable/*) echo "::error::A stable builds only from main or a hotfix/ branch, not $SOURCE_REF: dispatch with --ref main."; exit 1 ;;
+            *) echo "::error::Unknown channel '$CHANNEL'."; exit 1 ;;
+          esac
 
       # Crate overrides are for internal builds only: a prepare-only
       # dispatch of a profile whose environment sets the variable
@@ -1276,13 +1300,13 @@ jobs:
           # from this repository), any other run builds github.ref.
           SIGNING_REF: ${{ github.event_name != 'workflow_run' && github.ref || (github.event.workflow_run.head_repository.full_name == github.repository && format('refs/heads/{0}', github.event.workflow_run.head_branch)) || 'a fork' }}
         run: |
-          # Only main, hotfix/ branches and desktop-v tags are signed: a
+          # Only main, beta, hotfix/ branches and desktop-v tags are signed: a
           # dispatch from any other branch builds unsigned. The desktop-release and desktop-<id>
           # environments' deployment rules are the second layer
           # (docs/windows-app.md, "Code signing").
           $ref = $env:SIGNING_REF
-          if ($ref -cne 'refs/heads/main' -and -not $ref.StartsWith('refs/tags/desktop-v', [StringComparison]::Ordinal) -and -not $ref.StartsWith('refs/heads/hotfix/', [StringComparison]::Ordinal)) {
-            $message = "Building unsigned: only main, hotfix/ branches and desktop-v tags are signed, and this run builds $ref."
+          if ($ref -cne 'refs/heads/main' -and $ref -cne 'refs/heads/beta' -and -not $ref.StartsWith('refs/tags/desktop-v', [StringComparison]::Ordinal) -and -not $ref.StartsWith('refs/heads/hotfix/', [StringComparison]::Ordinal)) {
+            $message = "Building unsigned: only main, beta, hotfix/ branches and desktop-v tags are signed, and this run builds $ref."
             Write-Output "::warning title=Windows signing skipped::$message"
             Write-Output "Windows signing skipped. $message"
             'sign=false' >> $env:GITHUB_OUTPUT
@@ -1618,13 +1642,13 @@ jobs:
           # from this repository), any other run builds github.ref.
           SIGNING_REF: ${{ github.event_name != 'workflow_run' && github.ref || (github.event.workflow_run.head_repository.full_name == github.repository && format('refs/heads/{0}', github.event.workflow_run.head_branch)) || 'a fork' }}
         run: |
-          # Only main, hotfix/ branches and desktop-v tags are signed: a
+          # Only main, beta, hotfix/ branches and desktop-v tags are signed: a
           # dispatch from any other branch builds unsigned. The desktop-release and desktop-<id>
           # environments' deployment rules are the second layer
           # (docs/windows-app.md, "Code signing").
           $ref = $env:SIGNING_REF
-          if ($ref -cne 'refs/heads/main' -and -not $ref.StartsWith('refs/tags/desktop-v', [StringComparison]::Ordinal) -and -not $ref.StartsWith('refs/heads/hotfix/', [StringComparison]::Ordinal)) {
-            $message = "Building unsigned: only main, hotfix/ branches and desktop-v tags are signed, and this run builds $ref."
+          if ($ref -cne 'refs/heads/main' -and $ref -cne 'refs/heads/beta' -and -not $ref.StartsWith('refs/tags/desktop-v', [StringComparison]::Ordinal) -and -not $ref.StartsWith('refs/heads/hotfix/', [StringComparison]::Ordinal)) {
+            $message = "Building unsigned: only main, beta, hotfix/ branches and desktop-v tags are signed, and this run builds $ref."
             Write-Output "::warning title=Windows signing skipped::$message"
             Write-Output "Windows signing skipped. $message"
             'sign=false' >> $env:GITHUB_OUTPUT

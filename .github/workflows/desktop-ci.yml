@@ -1,8 +1,8 @@
 name: Desktop CI
 run-name: ${{ inputs.request-id && format('cloud-release/{0}', inputs.request-id) || 'Desktop CI' }}
 
-# Pull requests use representative native architectures; pushes to main
-# test every supported architecture. Desktop Release skips the test matrix
+# Pull requests and pushes to beta use representative native architectures;
+# pushes to main test every supported architecture. Desktop Release skips the test matrix
 # for a commit that already passed here on main, and otherwise calls this
 # workflow for the full test matrix before building signed packages.
 
@@ -16,6 +16,7 @@ on:
   push:
     branches:
       - main
+      - beta
 
   workflow_call:
     inputs:

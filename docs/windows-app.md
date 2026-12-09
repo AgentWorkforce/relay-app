@@ -232,8 +232,8 @@ override the repository's for that environment.
 Each of those GitHub environments (`desktop-release` and every
 `desktop-<id>` that is signed) must also carry deployment branch and tag
 rules (Settings, Environments, the environment, Deployment branches and
-tags, "Selected branches and tags") that admit only the branch `main`, the
-branch pattern `hotfix/*` and the tag pattern `desktop-v*`. The federated credential trusts the
+tags, "Selected branches and tags") that admit only the branches `main` and
+`beta`, the branch pattern `hotfix/*` and the tag pattern `desktop-v*`. The federated credential trusts the
 environment, not the ref, and a dispatch runs the workflow file of the ref
 it was dispatched from, so these rules are the layer that holds even against
 an edited workflow: without them, anyone with write access could dispatch
@@ -242,8 +242,8 @@ run on `main` (a `workflow_run` runs from the default branch), so the rules
 admit them.
 
 A step named "Resolve Windows signing" decides whether the build is signed.
-It signs only a run from `main`, a `hotfix/*` branch or a `desktop-v*` tag
-(a pushed tag, a dispatch from `main`, from a hotfix branch or from such a
+It signs only a run from `main`, `beta`, a `hotfix/*` branch or a `desktop-v*`
+tag (a pushed tag, a dispatch from `main`, `beta`, a hotfix branch or such a
 tag, or an automatic candidate of a `main` push); a run from any other ref
 builds unsigned and warns ("Windows
 signing skipped") naming the ref. It then checks the six variables. When any is

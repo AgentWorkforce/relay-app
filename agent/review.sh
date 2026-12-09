@@ -4,8 +4,8 @@
 # host; local CI (flows/ci.flow.ts) runs here, beside the Cloud run.
 #
 #   review.sh <ref> [--intent "<what was asked>"] [--depth small|standard|deep] [--final] [--trust-ref-flows]
-#                   [--lead codex|claude] [--lenses claude,codex,grok]
-#   review.sh <ref> --ci-only [--final] [--trust-ref-flows]
+#                   [--lead codex|claude] [--lenses claude,codex,grok] [--base main|beta]
+#   review.sh <ref> --ci-only [--final] [--trust-ref-flows] [--base main|beta]
 #
 # <ref> is a pushed branch or sha on AgentWorkforce/relay-app, prepared in
 # its own clone (~/reviews/<slug>) with flow state in its git-ignored
@@ -65,6 +65,10 @@
 # It needs no Cloud token; --depth, --lead and --lenses are errors with it,
 # and --intent is not used.
 # Fix pushes and rebases after the review round use --ci-only.
+# --base beta reviews a beta-only change against its merge base with
+# origin/beta instead of origin/main (the change, the lanes and the gate's
+# Desktop CI dispatch all follow that merge base). The flows/ that run are
+# still main's: the trust check and overlay below compare against main.
 #
 # Local-build admission. Before local CI (the cargo lanes) starts, the round
 # is admitted under one host-wide admission lock (~/state/review-build-admit.lock),
@@ -233,13 +237,13 @@ discard_round_state() {
 secret() { sed -n -E "s/^(export +)?$1=//p" "${REVIEW_SECRETS_FILE:-/run/agent-host/secrets.env}" 2>/dev/null | tail -1 | sed -E "s/^(['\"])(.*)\1\$/\2/"; }
 
 parse_args() {
-  ref=${1:?usage: review.sh <ref> [--intent text] [--depth small|standard|deep] [--final] [--trust-ref-flows] [--lead codex|claude] [--lenses claude,codex,grok] [--ci-only]}
+  ref=${1:?usage: review.sh <ref> [--intent text] [--depth small|standard|deep] [--final] [--trust-ref-flows] [--lead codex|claude] [--lenses claude,codex,grok] [--ci-only] [--base main|beta]}
   shift
   # The ref comes from a peer: it must be a ref name, never something git
   # would read as an option (`--upload-pack=...` would run a command here).
   case "$ref" in -*) echo "refusing ref $ref: a ref must not start with -" >&2; exit 2 ;; esac
   git check-ref-format --allow-onelevel "$ref" || { echo "refusing ref $ref: not a valid ref name" >&2; exit 2; }
-  intent="" depth="" final=false trust_ref_flows=false ci_only=false flows_before="" lead="" lenses=""
+  intent="" depth="" final=false trust_ref_flows=false ci_only=false flows_before="" lead="" lenses="" base_branch=main
   while [ $# -gt 0 ]; do
     case "$1" in
       --intent) intent=${2:?--intent needs the text of what was asked}; shift 2 ;;
@@ -249,10 +253,12 @@ parse_args() {
       --final) final=true; shift ;;
       --trust-ref-flows) trust_ref_flows=true; shift ;;
       --ci-only) ci_only=true; shift ;;
+      --base) base_branch=${2:?--base needs main or beta}; shift 2 ;;
       *) echo "unknown argument $1" >&2; exit 2 ;;
     esac
   done
   case "$depth" in ""|small|standard|deep) ;; *) echo "bad depth $depth" >&2; exit 2 ;; esac
+  case "$base_branch" in main|beta) ;; *) echo "bad base $base_branch: --base takes main or beta" >&2; exit 2 ;; esac
   [ "$ci_only" = false ] || [ -z "$depth" ] || { echo "--depth does not apply with --ci-only: no reviewers run" >&2; exit 2; }
   [ "$ci_only" = false ] || [ -z "$lead$lenses" ] || { echo "--lead and --lenses do not apply with --ci-only: no reviewers run" >&2; exit 2; }
   local lens
@@ -618,7 +624,7 @@ cloud_report() {
 # otherwise 0, with the flow's exit status in ci_status.
 ci_only_round() {
   local input
-  input=$(jq -nc --argjson final "$final" '{base: "origin/main", github: $final}')
+  input=$(jq -nc --argjson final "$final" --arg base "origin/${base_branch:-main}" '{base: $base, github: $final}')
   build_admit || return 1
   env -u ANTHROPIC_API_KEY -u TYPESAFE_API_KEY -u FLOWS_CLOUD_TOKEN -u FLOWS_CLOUD_URL flows/node_modules/.bin/flows run --local-agent flows/ci.flow.ts --input "$input" > "$RELAYFLOW_STATE_DIR/logs/ci-only.log" 2>&1 6<&-
   ci_status=$?
@@ -632,8 +638,8 @@ cloud_round() {
   cloud_run_id="" cloud_api_url="" ci_pid="" cloud_model="" cloud_end_status="" cloud_end_reason=""
   rm -rf -- "${state:?}/plan" "${state:?}/cloud" "${state:?}/sized-review" "${state:?}/adversarial-review" "${state:?}/context-review" cloud-review
   mkdir -p "$state/logs" "$state/cloud" "$state/sized-review"
-  plan_input=$(jq -nc --arg intent "$intent" --arg depth "$depth" \
-    '{base: "origin/main"} + (if $intent == "" then {} else {intent: $intent} end) + (if $depth == "" then {} else {depth: $depth} end)')
+  plan_input=$(jq -nc --arg intent "$intent" --arg depth "$depth" --arg base "origin/${base_branch:-main}" \
+    '{base: $base} + (if $intent == "" then {} else {intent: $intent} end) + (if $depth == "" then {} else {depth: $depth} end)')
   (
     unset ANTHROPIC_API_KEY FLOWS_CLOUD_TOKEN FLOWS_CLOUD_URL
     TYPESAFE_API_KEY=$(secret TYPESAFE_API_KEY)
@@ -697,7 +703,7 @@ cloud_round() {
   echo "Cloud run $cloud_run_id submitted ($pdepth, $budget budget minutes): $cloud_api_url"
   # CI refuses untracked files: cloud-review/ goes before it starts.
   rm -rf cloud-review
-  ci_input=$(jq -nc --argjson final "$final" '{base: "origin/main", github: $final}')
+  ci_input=$(jq -nc --argjson final "$final" --arg base "origin/${base_branch:-main}" '{base: $base, github: $final}')
   # Admitted (a build slot, room on the volume) or deferred (75), beside
   # the poll; the subshell holds the slot until CI ends.
   (
@@ -769,6 +775,8 @@ mkdir -p "$RELAYFLOW_STATE_DIR/logs"
 exec 9> "$RELAYFLOW_STATE_DIR/.lock"
 flock -n 9 || { echo "a round for $ref is already running in $dir; wait for it or stop it first" >&2; exit 2; }
 # Fetch the ref on its own: with two refspecs FETCH_HEAD marks only the first (main).
+# main is always fetched: the flows/ trust check and overlay compare against it.
+if [ "$base_branch" != main ] && ! git fetch -q origin -- "$base_branch"; then echo "cannot fetch $base_branch from origin" >&2; exit 1; fi
 if ! { git fetch -q origin -- main && git fetch -q origin -- "$ref"; }; then echo "cannot fetch $ref from origin" >&2; exit 1; fi
 # The last round's overlay (if any) comes off first: an assume-unchanged
 # bit would survive the reset and keep main's flows/ in this tree.
@@ -786,7 +794,7 @@ fi
 # lanes build and test the ref's Rust and scripts as this user, with no key.
 tracked=$(git ls-tree -r --name-only HEAD -- .relayflow .relayflowd flows/node_modules)
 [ -z "$tracked" ] || { echo "refusing $ref: it tracks review state or installed packages ($(echo "$tracked" | head -3 | tr '\n' ' '))" >&2; exit 2; }
-base=$(git merge-base origin/main HEAD) || { echo "cannot find the merge base of $ref and main" >&2; exit 1; }
+base=$(git merge-base "origin/$base_branch" HEAD) || { echo "cannot find the merge base of $ref and $base_branch" >&2; exit 1; }
 if ! git diff --quiet "$base" HEAD -- flows; then
   if [ "$trust_ref_flows" = true ]; then
     echo "note: this change edits flows/; its flow code runs this round because --trust-ref-flows was given"

@@ -1,19 +1,21 @@
 #!/bin/bash
 # Every 30 minutes (agent-host-tick.timer): keep a signed release candidate of
-# main ready, so publishing a beta or stable is a ~10-minute promote of bytes
-# already built instead of a full build.
+# each channel's branch ready (beta: origin/beta; stable: main), so publishing
+# a beta or stable is a ~10-minute promote of bytes already built instead of a
+# full build.
 #
 #  1. Refresh the status (and version) of candidates already dispatched.
 #  2. If a Desktop Release run is already queued or running, stop: they share
 #     one concurrency group and a third trigger cancels a pending one.
-#  3. Diff origin/main against the newest candidate for each channel. If main
-#     has not moved, or moved only in paths that select no CI lane (docs,
-#     changelog), there is nothing to build. Otherwise dispatch ONE
-#     prepare-only Desktop Release for the first channel that is behind.
+#  3. Diff origin/beta against the newest beta candidate. If beta has not
+#     moved, or moved only in paths that select no CI lane (docs, changelog),
+#     there is nothing to build. Otherwise dispatch ONE prepare-only beta
+#     Desktop Release from the beta branch (--ref beta; the workflow refuses a
+#     beta from any other branch but hotfix/).
 #     Stable candidates are prepared by the workflow itself (workflow_run after
 #     Desktop CI passes on main): the tick adopts
 #     those runs instead of dispatching stable. Only beta is dispatched here.
-#  A sha whose candidate failed is not retried for that channel until main moves.
+#  A sha whose candidate failed is not retried for that channel until its branch moves.
 #
 # The source sha of a candidate is the "Source <sha>" line of its Resolve
 # version job, never the run's head_sha: a workflow_run's head_sha can be a
@@ -39,10 +41,11 @@ mkdir -p "$HOME/state"
 exec 9> "$HOME/state/.tick.lock"; flock -n 9 || { echo "tick already running"; exit 0; }
 cd "$HOME/build/relay-app"
 git fetch -q origin main
+# beta separately: a missing beta branch must not stop the refresh of candidates.
+git fetch -q origin beta 2>/dev/null || echo "warning: could not fetch origin/beta" >&2
 # Tags separately: a local tag that differs from origin's ("would clobber
 # existing tag") must not stop the run, but it is worth surfacing.
 git fetch -q --tags origin 2>/dev/null || echo "warning: tag fetch failed (a local tag differs from origin?)" >&2
-head=$(git rev-parse origin/main)
 
 resolve_log() {  # the "Resolve version" job log of a Desktop Release run
   local job
@@ -124,22 +127,24 @@ fi
 busy=$(gh run list -R "$REPO" --workflow "$WF" --json status --jq '[.[] | select(.status != "completed")] | length')
 if [ "$busy" != 0 ]; then echo "a Desktop Release run is in flight; skipping"; exit 0; fi
 
-# 3. Which channel is behind main with buildable changes? Stable is the workflow's own job now.
+# 3. Is beta ahead of its newest candidate with buildable changes? Stable is the workflow's own job now.
+# Betas build only from the beta branch (main + beta-only work).
+head=$(git rev-parse -q --verify origin/beta) || { echo "origin/beta does not exist; no beta candidate" >&2; exit 1; }
 # shellcheck disable=SC2043  # stable is no longer dispatched here
 for channel in beta; do
   last=$(jq -r --arg ch "$channel" '[.[] | select(.channel == $ch)] | last | .sha // empty' "$state")
   [ "$last" = "$head" ] && continue
   if [ -n "$last" ] && git cat-file -e "$last" 2>/dev/null; then
-    # main's own copy of the classifier: this clone's working tree is never
+    # beta's own copy of the classifier: this clone's working tree is never
     # advanced, so the file on disk would keep the rules of the first clone.
     lanes=$(git show "$head:scripts/ci-changes.py" | python3 - --base "$last" --head "$head")
     if ! grep -q '=true' <<<"$lanes"; then
-      echo "$channel: main moved since $last only in docs/changelog paths; no build"
+      echo "$channel: beta moved since $last only in docs/changelog paths; no build"
       continue
     fi
   fi
   since=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-  gh workflow run "$WF" -R "$REPO" --ref main -f channel="$channel" -f prepare-only=true
+  gh workflow run "$WF" -R "$REPO" --ref beta -f channel="$channel" -f prepare-only=true
   run_id=""
   for _ in $(seq 1 12); do
     sleep 5
@@ -154,4 +159,4 @@ for channel in beta; do
   exit 0
 done
 stable=$(jq -r '[.[] | select(.channel == "stable" and .status == "ready")] | last | .sha // empty' "$state")
-echo "beta candidates current with main ($head); newest ready stable candidate: ${stable:-none} (prepared by the workflow after Desktop CI on main)"
+echo "beta candidates current with beta ($head); newest ready stable candidate: ${stable:-none} (prepared by the workflow after Desktop CI on main)"

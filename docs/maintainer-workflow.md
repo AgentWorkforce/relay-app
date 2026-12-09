@@ -71,6 +71,11 @@ reviews of the same change are not the process.
      hand also gets a review of the resolution (the conflicted files only)
      before landing.
 
+**Beta-only work** lands on `beta` under the same rule: say so when you ask
+for the review, branch from `beta`, and the round, the rebase and the squash
+are against `beta` instead of `main`. Fixes land on `main` and are merged
+forward into `beta`; see [Release channels](#release-channels).
+
 **Tests.** Local CI runs neither `swift test` nor the GTK suite; only the
 GitHub gate does. To run them before asking for a review, see
 [docs/workspace-layout.md](workspace-layout.md#validation).
@@ -84,8 +89,17 @@ before the next release.
 
 ## Releases
 
+### Release channels
+
+- `main` is the stable line; `beta` is `main` plus beta-only work.
+- Beta-only changes land on `beta`. Fixes land on `main` and
+  `layered-relay-app` merges `main` forward into `beta`.
+- A beta is built only from `beta` and a stable only from `main`; a
+  `hotfix/` branch may build either. Desktop Release and the release
+  scripts refuse anything else.
+
 Releases are `layered-relay-app`'s job:
-- It keeps a signed candidate of `main` built.
+- It keeps signed candidates of `beta` and `main` built.
 - It publishes a beta when you ask it to.
 - It publishes a stable only after confirming the request with the owner
   directly. A relayed or quoted request is not enough.

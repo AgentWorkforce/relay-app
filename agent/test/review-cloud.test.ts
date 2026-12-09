@@ -535,6 +535,18 @@ test("--lenses: extra reviewers in the input, one on the lead's CLI ignored, onl
   assert.match(bad.stderr, /bad lens gemini/);
 });
 
+test("--base beta: the plan and CI compare against origin/beta; other bases are refused", () => {
+  const fx = fixture({});
+  fx.sh("git -C repo update-ref refs/remotes/origin/beta origin/main");
+  const r = round(fx, ["review/x", "--intent", "x", "--base", "beta"]);
+  assert.equal(r.status, 0, r.out);
+  assert.equal(fx.calls()[0], `run --local-agent flows/plan-review.flow.ts --input {"base":"origin/beta","intent":"x"}`);
+  assert.ok(fx.calls().includes(`run --local-agent flows/ci.flow.ts --input {"base":"origin/beta","github":false}`), fx.calls().join("\n"));
+  const bad = spawnSync("bash", ["-c", '. "$1"; shift; parse_args "$@"', "bash", script, "review/x", "--base", "release"], { cwd: fx.root, env: fx.env, encoding: "utf8" });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /bad base release/);
+});
+
 test("the Cloud budget is the depth's cap: 30 minutes small, 60 standard, 90 deep", () => {
   for (const [plan, flows, budget] of [[SMALL_PLAN, ["adversarial-review"], 30], [STANDARD_PLAN, ["adversarial-review", "context-review"], 60], [DEEP_PLAN, ["adversarial-review", "context-review"], 90]] as const) {
     const fx = fixture({ plan, summary: summaryOf([...flows], { depth: plan.depth }) });

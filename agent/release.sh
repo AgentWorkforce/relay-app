@@ -6,6 +6,12 @@
 #   release.sh beta|stable [--profile <id>]              newest ready candidate for that channel
 #   release.sh beta|stable [--run <id>] [--profile <id>] a specific prepare-only run (e.g. a hotfix candidate)
 #   release.sh prepare beta|stable <ref> [--profile <id>]   build a candidate from <ref> now (hotfix branch)
+#
+# Each channel has its own branch: a beta is prepared only from beta, a stable
+# only from main, either from a hotfix/* branch (the workflow refuses any
+# other ref too). A promote refuses a candidate whose Source commit is not on
+# its channel's branch (origin/beta, origin/main) or on an origin/hotfix/*
+# branch, so beta-only work never ships as a stable.
 #   release.sh beta|stable --run <id> [--profile <id>] --approval-message <msg id>
 #                                                         promote on a delegated approval (see below)
 #
@@ -73,16 +79,27 @@ write_state() {
 }
 cd "$HOME/build/relay-app"
 git fetch -q origin main
+# beta and hotfix branches decide which sources each channel may ship.
+git fetch -q origin '+refs/heads/beta:refs/remotes/origin/beta' 2>/dev/null || echo "warning: could not fetch origin/beta" >&2
+git fetch -q origin '+refs/heads/hotfix/*:refs/remotes/origin/hotfix/*' 2>/dev/null || echo "warning: could not fetch the hotfix branches" >&2
 # Tags separately: a local tag that differs from origin's ("would clobber
 # existing tag") must not stop the run, but it is worth surfacing.
 git fetch -q --tags origin 2>/dev/null || echo "warning: tag fetch failed (a local tag differs from origin?)" >&2
 
 PREPARE_USAGE="usage: release.sh prepare beta|stable <ref> [--profile <id>]"
 USAGE="usage: release.sh beta|stable [--run <id>] [--profile <id>] [--approval-message <msg id> (needs --run)]"
+# The branch a channel builds from: beta -> beta, stable -> main.
+channel_branch() { case "$1" in beta) echo beta ;; stable) echo main ;; esac; }
 if [ "${1:-}" = prepare ]; then
   channel=${2:?channel}; ref=${3:?ref}
   profile=""
   shift 3
+  case "$channel" in beta|stable) ;; *) echo "channel must be beta or stable; $PREPARE_USAGE" >&2; exit 2 ;; esac
+  # Same rule as the workflow's: a beta from beta, a stable from main, either from a hotfix branch.
+  case "${ref#refs/heads/}" in
+    "$(channel_branch "$channel")"|hotfix/?*) ;;
+    *) echo "refusing: a $channel is prepared only from $(channel_branch "$channel") or a hotfix/ branch, not $ref" >&2; exit 2 ;;
+  esac
   while [ $# -gt 0 ]; do
     case "$1" in
       --profile) [ -n "${2:-}" ] || { echo "--profile needs an id; $PREPARE_USAGE" >&2; exit 2; }; profile=$2; shift 2 ;;
@@ -129,7 +146,7 @@ if [ -z "$run_id" ]; then
   run_id=$(jq -r --arg ch "$channel" --arg pr "$profile" '[.[] | select(.channel == $ch and ((.profile // "") == $pr) and (.status == "promoting" or .status == "tagging"))] | sort_by(.promote_since) | last | .run_id // empty' "$state")
   [ -z "$run_id" ] || echo "resuming the promote of run $run_id${profile:+ (profile $profile)}"
   [ -n "$run_id" ] || run_id=$(jq -r --arg ch "$channel" --arg pr "$profile" '[.[] | select(.channel == $ch and ((.profile // "") == $pr) and .status == "ready")] | sort_by(.dispatched_at) | last | .run_id // empty' "$state")
-  [ -n "$run_id" ] || { echo "no ready $channel candidate${profile:+ for profile $profile} yet (see ~/state/candidates.json); the tick builds one when main changes" >&2; exit 1; }
+  [ -n "$run_id" ] || { echo "no ready $channel candidate${profile:+ for profile $profile} yet (see ~/state/candidates.json); one is built when $(channel_branch "$channel") changes" >&2; exit 1; }
 else
   # --run: the row's own profile is used when none was given; a row with no recorded
   # profile accepts --profile only while ready or pending; a different
@@ -181,8 +198,22 @@ if [ -z "$profile" ] && git rev-parse -q --verify "refs/tags/released-v$version"
     exit 1
   fi
 fi
-behind=$(git rev-list --count "$sha..origin/main")
-echo "promoting v$version ($channel${profile:+, profile $profile}) from run $run_id, source $sha ($behind commits behind main)"
+# The candidate's recorded Source (never head_sha, above) must be on its
+# channel's branch or on a hotfix branch. A resumed promote passed this check
+# before its intent was recorded; its hotfix branch may be gone since.
+line=$(channel_branch "$channel")
+if [ "$resuming" = 0 ]; then
+  if git merge-base --is-ancestor "$sha" "origin/$line" 2>/dev/null; then
+    :
+  elif [ -n "$(git for-each-ref --contains "$sha" --format='%(refname)' refs/remotes/origin/hotfix/)" ]; then
+    echo "source $sha is on a hotfix branch: $(git for-each-ref --contains "$sha" --format='%(refname:lstrip=2)' refs/remotes/origin/hotfix/ | tr '\n' ' ')"
+  else
+    echo "refusing: source $sha of run $run_id is on neither origin/$line nor a hotfix/ branch; a $channel ships only from $line (or a hotfix)" >&2
+    exit 1
+  fi
+fi
+behind=$(git rev-list --count "$sha..origin/$line" 2>/dev/null || echo "?")
+echo "promoting v$version ($channel${profile:+, profile $profile}) from run $run_id, source $sha ($behind commits behind $line)"
 
 # A delegated approval: the profile is final here and nothing has been written
 # or dispatched yet. The validator spends the message id on a permit, so it

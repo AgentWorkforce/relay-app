@@ -29,6 +29,9 @@ interface Options {
   /** false: no validator at the path release.sh looks at. */
   validator?: boolean;
   orchestrator?: string;
+  /** The source is not on the channel's branch (merge-base --is-ancestor fails); FAKE_HOTFIX names a hotfix ref holding it. */
+  offBranch?: boolean;
+  hotfix?: string;
   rows?: Array<Record<string, unknown>>;
 }
 
@@ -56,6 +59,8 @@ exit 0
 case "$1" in
   rev-parse) exit 1 ;;
   rev-list) echo 3 ;;
+  merge-base) exit "\${FAKE_ANCESTOR:-0}" ;;
+  for-each-ref) [ -z "\${FAKE_HOTFIX:-}" ] || echo "$FAKE_HOTFIX" ;;
 esac
 exit 0
 `);
@@ -85,6 +90,8 @@ exit "$DECIDE_EXIT"
       DECIDE_OUT: opts.decideOut ?? "", DECIDE_EXIT: String(opts.decideExit ?? 0),
     };
     delete env.DESKTOP_RELEASE_ORCHESTRATOR;
+    if (opts.offBranch) env.FAKE_ANCESTOR = "1";
+    if (opts.hotfix) env.FAKE_HOTFIX = opts.hotfix;
     if (opts.orchestrator !== undefined) env.DESKTOP_RELEASE_ORCHESTRATOR = opts.orchestrator;
     const result = spawnSync("bash", [file, ...opts.args], { env, encoding: "utf8" });
     const argv = (path: string) => existsSync(path) ? readFileSync(path, "utf8").split("\0").slice(0, -1) : null;
@@ -369,4 +376,19 @@ test("the lead prompt keeps the permit-only sentences", () => {
   for (const phrase of ["only through a delegation-decide.py permit", "it counts only with a permit", "the script refuses without a permit", "Delegated stable is legacy-orchestrator only"]) {
     assert.ok(prompt.includes(phrase), phrase);
   }
+});
+
+test("a source on neither the channel's branch nor a hotfix branch is refused before the validator; a hotfix source passes", () => {
+  const off = release({ args: delegated, offBranch: true, decideOut: permit() + "\n" });
+  assert.equal(off.status, 1, off.stderr);
+  assert.match(off.stderr, /refusing: source a{40} of run 40000000001 is on neither origin\/main nor a hotfix\/ branch/);
+  assert.ok(!off.calls.includes("decide"), "the validator is not asked");
+  assert.ok(!dispatched(off) && !tagged(off));
+  assert.deepEqual(off.rows, off.before);
+  const hot = release({ args: delegated, offBranch: true, hotfix: "refs/remotes/origin/hotfix/2026.11.99-x", decideOut: permit() + "\n" });
+  assert.equal(hot.status, 0, hot.stderr);
+  assert.ok(dispatched(hot));
+  const beta = release({ args: ["beta", "--run", String(RUN)], rows: [{ channel: "beta", sha: null, run_id: RUN, dispatched_at: "2026-11-19T00:00:00Z", status: "ready", version: null, auto: false, profile: null }] });
+  assert.equal(beta.status, 0, beta.stderr);
+  assert.ok(beta.calls.includes(`git merge-base --is-ancestor ${SHA} origin/beta`), beta.calls.join("; "));
 });
