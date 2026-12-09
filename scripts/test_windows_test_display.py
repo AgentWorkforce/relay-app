@@ -99,6 +99,45 @@ class DisplayTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "code 1"):
             backend.apply("device", raw)
 
+    def test_enumeration_uses_full_unicode_ex_abi_and_monitor_compatible_modes(self):
+        calls = []
+        def enum(device, index, pointer, flags):
+            value = ct.cast(pointer, ct.POINTER(display.DevMode)).contents
+            calls.append((device, index, flags, value.size, value.driver_extra))
+            value.width, value.height, value.bits = 1920, 1080, 32
+            return 1
+        backend = display.WindowsDisplay.__new__(display.WindowsDisplay)
+        backend.api = SimpleNamespace(EnumDisplaySettingsExW=enum)
+        self.assertEqual(display.mode_identity(backend.current("device"))[:3], (1920, 1080, 32))
+        self.assertEqual(calls, [("device", 0xFFFFFFFF, 0, 220, 0)])
+        def malformed(device, index, pointer, flags):
+            value = ct.cast(pointer, ct.POINTER(display.DevMode)).contents
+            value.size = 188
+            return 1
+        backend.api.EnumDisplaySettingsExW = malformed
+        with self.assertRaisesRegex(ValueError, "size=188, driver_extra=0, buffer=220"):
+            backend.current("device")
+        backend.api.EnumDisplaySettingsExW = lambda *args: 0
+        self.assertIsNone(backend.read("device", 17))
+
+    def test_blacksmith_hook_local_id_is_not_required_for_bound_ephemeral_job(self):
+        env = {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows",
+               "RUNNER_ENVIRONMENT": "self-hosted",
+               "RUNNER_NAME": "blacksmith-4vcpu-windows-2025-2tp7toro53b5ptch",
+               "BLACKSMITH_RUNNER_MESSAGE_WAIT_MS": "678",
+               "BLACKSMITH_RUNNER_ACQUIRE_JOB_MS": "999",
+               "GITHUB_REPO_NAME": "AgentWorkforce/relay-app",
+               "GITHUB_REPOSITORY": "AgentWorkforce/relay-app"}
+        display.check_context(env, "win32", True)
+        for replacement in [{"RUNNER_NAME": "persistent-windows"},
+                            {"BLACKSMITH_RUNNER_ACQUIRE_JOB_MS": ""},
+                            {"GITHUB_REPO_NAME": "other/repo"},
+                            {"GITHUB_REPOSITORY": ""},
+                            {"RUNNER_NAME": "blacksmith-4vcpu-ubuntu-2404-job"}]:
+            with self.subTest(replacement=replacement):
+                with self.assertRaisesRegex(RuntimeError, "non-ephemeral"):
+                    display.check_context({**env, **replacement}, "win32", True)
+
     def test_private_driver_bytes_and_truncation_are_refused(self):
         for raw in [mode(1920, 1080, extra=4), bytes(219), bytes(221)]:
             with self.assertRaises(ValueError):
@@ -111,7 +150,7 @@ class DisplayTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "Windows Actions"):
             display.check_context(env, "darwin", True)
         display.check_context({**env, "RUNNER_ENVIRONMENT": "github-hosted"}, "win32", True)
-        display.check_context({**env, "RUNNER_NAME": "blacksmith-test", "BLACKSMITH_CHECK_RUN_ID": "123"}, "win32", True)
+        display.check_context({**env, "RUNNER_NAME": "blacksmith-4vcpu-windows-2025-fixture01", "BLACKSMITH_CHECK_RUN_ID": "123"}, "win32", True)
         # Restoration remains possible if provider metadata disappears.
         display.check_context(env, "win32", False)
 
