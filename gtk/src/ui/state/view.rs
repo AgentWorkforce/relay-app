@@ -108,7 +108,7 @@ impl State {
         } else if session.upload_key().is_none() {
             "Put on the relay to message it by name"
         } else {
-            "Put on the relay to message it by name. Sessions on the relay are uploaded."
+            "Put on the relay to message it by name. This doesn't upload it."
         }
     }
 

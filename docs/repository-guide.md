@@ -155,7 +155,7 @@ Sessions automatically.
 
 The menu-bar panel counts how many sessions are receiving messages, local
 only, uploaded and not. Each row's switch puts the session on the relay, which
-gives it a name to message and uploads it. Search filters the list; opening a
+gives it a name to message; it does not upload it. Search filters the list; opening a
 row shows its transcript, address, ids, folder and upload. An
 `agentrelay://message` link opens the message composer. Workspace and Claude
 Code delivery settings live in **Settings › Messages**.
@@ -178,7 +178,7 @@ shallow catalog while full history capture continues. Preview rows remain
 unselectable until the uploader confirms they are ready. The desktop shows
 per-source files processed and sessions captured locally. The preview catalog,
 local file counts and capture counts stay on the Mac; Cloud receives only
-permitted-session delivery progress. Sessions on the relay are uploaded.
+permitted-session delivery progress. Putting a session on the relay does not upload it.
 Settings controls opening at login, the background service and upload policy.
 Settings and Account include About diagnostics: the desktop release (or Git
 revision for development), running and bundled service versions, the compiled

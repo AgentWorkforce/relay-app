@@ -63,6 +63,10 @@ pub struct StatusView {
     /// The Cloud workspace the install uploads to, for links to its
     /// uploaded sessions.
     pub upload_workspace: Option<String>,
+    /// Upload policy still decides which sessions join the relay by
+    /// themselves (an upgraded install not yet chosen); `None` from a core
+    /// where it always did.
+    pub auto_connect_follows_upload_policy: Option<bool>,
 }
 
 impl StatusView {
@@ -157,6 +161,7 @@ impl StatusView {
             can_delete_from_cloud: delete_allowed_in(&status.enforced_settings),
             suggested_sharing: status.suggested_sharing_mode,
             upload_workspace: status.workspace_id.clone(),
+            auto_connect_follows_upload_policy: status.auto_connect.map(|a| a.follows_upload_policy),
         }
     }
 }

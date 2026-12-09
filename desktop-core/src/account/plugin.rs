@@ -533,9 +533,11 @@ impl AccountPlugin for Plugin {
 
     /// Turning Claude Code cloud sessions on here, beside the text that
     /// explains macOS's prompt, is the one moment the app asks for Keychain
-    /// access.
+    /// access. Choosing `auto_activate` ends an upgrade's Auto-connect that
+    /// follows Upload policy (`history::auto_connect`).
     fn person_changed_settings(&self, changes: &serde_json::Map<String, Value>) {
         use agent_relay_node::relay::claude_dirs::{cloud_sessions_on_here, CLOUD_SETTING};
+        self.0.relay_uploads.auto_connect.person_changed(changes);
         if changes.get(CLOUD_SETTING) == Some(&Value::Bool(true)) {
             crate::claude_keychain::ask_access(cloud_sessions_on_here);
         }

@@ -15,13 +15,17 @@ pub const POLICY_TITLE: &str = "Your upload policy";
 /// sessions I choose".
 pub const SIGN_IN_POLICY_NOTE: &str = "Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another.";
 /// After the policy line, always.
-pub const RELAY_ALWAYS_SHARED: &str = "Sessions you put on the relay are always shared.";
+pub const RELAY_NOT_UPLOADED: &str = "Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that.";
 
 pub const ANTIGRAVITY_TITLE: &str = "Antigravity";
 pub const ANTIGRAVITY_DETAIL: &str = "Antigravity conversations include your requests, Antigravity's replies and the step records it saves with them, such as tool calls and reasoning, along with conversation titles and the subagent conversations it started.";
 
 pub const SELECTIONS_TITLE: &str = "Your choices are kept";
 pub const SELECTIONS_DETAIL: &str = "Sessions you turned Upload session on or off for keep that choice when the upload policy changes. Changing the policy never deletes anything already uploaded.";
+
+/// Joining the relay is not an upload, but the workspace sees who joined.
+pub const RELAY_METADATA_TITLE: &str = "Sessions on the relay";
+pub const RELAY_METADATA_DETAIL: &str = "With Automatically connect sessions to Relay on, sessions you run on this computer join your workspace's relay by themselves so its agents can message them. Your workspace sees each one's name, title, repository and computer. That is not an upload: a session's conversation uploads only as your upload policy says. Hide a chat, or turn the setting off in Settings, to keep sessions off the relay.";
 
 pub const HIDE_DELETE_TITLE: &str = "Hidden chats and Delete from Cloud";
 pub const HIDE_DELETE_DETAIL: &str = "A chat you hid has stopped sharing and keeps any copy already in Cloud; Unhide shows it again without turning its sharing back on. Delete from Cloud removes a session's cloud copies and stops future uploads; your local history stays on this computer.";
@@ -41,27 +45,28 @@ pub fn policy_line(title: &str, managed: bool) -> String {
 
 /// The points, in order, as (title, detail), with `policy` as the upload
 /// policy's detail.
-pub fn points(policy: &str) -> [(&'static str, String); 5] {
+pub fn points(policy: &str) -> [(&'static str, String); 6] {
     [
         (CLI_SESSIONS_TITLE, CLI_SESSIONS_DETAIL.to_owned()),
         (POLICY_TITLE, policy.to_owned()),
         (ANTIGRAVITY_TITLE, ANTIGRAVITY_DETAIL.to_owned()),
         (SELECTIONS_TITLE, SELECTIONS_DETAIL.to_owned()),
         (HIDE_DELETE_TITLE, HIDE_DELETE_DETAIL.to_owned()),
+        (RELAY_METADATA_TITLE, RELAY_METADATA_DETAIL.to_owned()),
     ]
 }
 
-/// The upload policy's detail in Settings: the policy in effect, then that
-/// relay sessions are always shared.
+/// The upload policy's detail in Settings: the policy in effect, then
+/// that putting a session on the relay does not upload it.
 pub fn settings_policy(title: &str, managed: bool) -> String {
-    format!("{} {RELAY_ALWAYS_SHARED}", policy_line(title, managed))
+    format!("{} {RELAY_NOT_UPLOADED}", policy_line(title, managed))
 }
 
 /// The upload policy's detail in sign-in, which always shares only chosen
 /// sessions.
 pub fn sign_in_policy(selected_title: &str) -> String {
     format!(
-        "{} {SIGN_IN_POLICY_NOTE} {RELAY_ALWAYS_SHARED}",
+        "{} {SIGN_IN_POLICY_NOTE} {RELAY_NOT_UPLOADED}",
         policy_line(selected_title, false)
     )
 }
@@ -92,6 +97,7 @@ mod tests {
                 "Antigravity",
                 "Your choices are kept",
                 "Hidden chats and Delete from Cloud",
+                "Sessions on the relay",
             ]
         );
         assert_eq!(points[1].1, "POLICY");
@@ -102,15 +108,15 @@ mod tests {
     fn the_policy_line_names_the_effective_policy_and_who_sets_it() {
         assert_eq!(
             settings_policy("Automatically upload new sessions", false),
-            "Your upload policy is “Automatically upload new sessions”. Sessions you put on the relay are always shared."
+            "Your upload policy is “Automatically upload new sessions”. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         );
         assert_eq!(
             settings_policy("Only sessions I choose", true),
-            "Your upload policy is “Only sessions I choose”. Managed by your organization. Sessions you put on the relay are always shared."
+            "Your upload policy is “Only sessions I choose”. Managed by your organization. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         );
         assert_eq!(
             sign_in_policy("Only sessions I choose"),
-            "Your upload policy is “Only sessions I choose”. Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another. Sessions you put on the relay are always shared."
+            "Your upload policy is “Only sessions I choose”. Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         );
     }
 
@@ -119,7 +125,7 @@ mod tests {
         let text = terminal_text("Your upload policy is “all”.");
         let lines: Vec<_> = text.lines().collect();
         assert_eq!(lines[0], "Before you choose what to share:");
-        assert_eq!(lines.len(), 6);
+        assert_eq!(lines.len(), 7);
         assert_eq!(
             lines[2],
             "  - Your upload policy: Your upload policy is “all”."

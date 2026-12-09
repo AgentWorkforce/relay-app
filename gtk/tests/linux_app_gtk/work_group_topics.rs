@@ -312,15 +312,19 @@ fn an_outage_keeps_the_topics_and_a_refusal_drops_them(runtime: &tokio::runtime:
 
 /// A session's presence lapses at its expiry, without another read.
 fn a_topics_presence_lapses_at_its_expiry(runtime: &tokio::runtime::Runtime) {
-    let case = topics(runtime, |core| {
-        let members = vec![member("codex", "one", json!("Lead session"), present_for(2))];
-        core.answer(
-            READ,
-            read(vec![group("explicit.export", "explicit", json!(EXPORT), "open", members)]),
-        );
-    });
+    let present = |seconds| {
+        let members = vec![member("codex", "one", json!("Lead session"), present_for(seconds))];
+        read(vec![group("explicit.export", "explicit", json!(EXPORT), "open", members)])
+    };
+    // The presence's clock starts once the app has started and drawn the
+    // topics, so a slow start cannot spend it before it is first shown.
+    let case = topics(runtime, |core| core.answer(READ, present(-1)));
     case.pump(|case| says(case, EXPORT));
-    assert!(says(&case, "1 active"), "{:?}", shown(&case));
+    assert!(says(&case, "1 session"), "{:?}", shown(&case));
+    case.answer(READ, present(3));
+    let before = case.called(READ).len();
+    case.app.refresh_page();
+    case.pump(|case| case.called(READ).len() > before && says(case, "1 active"));
     let reads = case.called(READ).len();
     // The panel checks every 30 seconds; a redraw is that check.
     case.pump(|case| {

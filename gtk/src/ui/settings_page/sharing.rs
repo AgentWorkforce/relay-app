@@ -22,6 +22,13 @@ const UPLOAD_POLICY_WITHHELD: &str =
 
 impl App {
     pub(super) fn sharing_pane(&self, column: &gtk::Box) {
+        let follows = self.with_state(|state| {
+            state
+                .status
+                .as_ref()
+                .and_then(|status| status.auto_connect_follows_upload_policy)
+        });
+        self.auto_connect_section(column, follows);
         let details = gtk::Expander::new(Some("Upload details"));
         details.set_expanded(self.with_state(|state| state.upload_details_open));
         let weak = self.downgrade();
@@ -65,7 +72,7 @@ impl App {
         };
         let (section, group) = settings_section(
             "Upload policy",
-            Some("Applies to all providers. Shared sessions are visible to your workspace. Sessions you put on the relay are always shared."),
+            Some("Applies to all providers. Shared sessions are visible to your workspace. Putting a session on the relay doesn't upload it."),
         );
         // Said before the rows that make the choice, naming the policy in
         // effect, as the Mac does.

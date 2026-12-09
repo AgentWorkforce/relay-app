@@ -837,7 +837,7 @@ mod tests {
         assert_eq!(
             help,
             [
-                "Put on the relay to message it by name. Sessions on the relay are uploaded.",
+                "Put on the relay to message it by name. This doesn't upload it.",
                 "Put on the relay to message it by name",
                 "Start this session to put it on the relay",
                 "Take off the relay",
