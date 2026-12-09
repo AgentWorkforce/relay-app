@@ -155,9 +155,14 @@ impl App {
             return false;
         };
         let key = self
-            .chat_agents()
+            .chat_agents_with_unlisted(true)
             .into_iter()
-            .find(|agent: &ChatAgent| agent.relay_names().iter().any(|name| name == peer))
+            .find(|agent: &ChatAgent| {
+                agent
+                    .relay_names()
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(peer))
+            })
             .map(|agent| agent.key());
         self.window().present();
         self.show_chat_page(key.as_deref());

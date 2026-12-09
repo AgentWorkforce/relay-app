@@ -59,6 +59,7 @@ pub(super) fn is_read(method: &str) -> bool {
             | "chat.projects"
             | "work_groups.read"
             | "contractors.status"
+            | "owner_inbox.status"
     )
 }
 

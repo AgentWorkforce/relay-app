@@ -231,6 +231,8 @@ impl State {
         // session opened from it belonged to the account that left.
         self.workspace = Default::default();
         self.work_groups = Default::default();
+        // Needs your input lists only the account shown.
+        self.owner_inbox.clear();
         // Rebuilding the signed-in shell lands where a fresh launch does.
         self.page = Page::Sessions;
         self.page_error = None;

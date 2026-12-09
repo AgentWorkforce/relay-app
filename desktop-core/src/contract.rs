@@ -9,6 +9,7 @@ pub mod cloud_transcript;
 pub mod contractors;
 pub mod coordination;
 pub mod cursor_cloud;
+pub mod owner_inbox;
 pub mod platform;
 pub mod replicas;
 pub mod service_callers;
@@ -28,6 +29,7 @@ use cloud_transcript::*;
 use contractors::*;
 use coordination::*;
 use cursor_cloud::*;
+use owner_inbox::*;
 use platform::*;
 use replicas::*;
 use service_callers::*;
@@ -138,6 +140,11 @@ methods! {
     CoordinationAdvisoriesSet = "coordination_advisories.set", CoordinationAdvisoriesParams => CoordinationAdvisoriesState;
     CoordinationNotificationsSet = "coordination_advisories.notifications.set", CoordinationAdvisoriesParams => CoordinationAdvisoriesState;
     CoordinationNotificationsDisplay = "coordination_advisories.notifications.display", CoordinationNotificationsDisplayParams => CoordinationAdvisoriesState;
+
+    // The owner inbox: what the person's own agents are waiting on.
+    OwnerInboxStatus = "owner_inbox.status", NoParams => OwnerInboxState;
+    OwnerInboxAnswer = "owner_inbox.answer", OwnerInboxAnswerParams => OwnerInboxState;
+    OwnerInboxDecide = "owner_inbox.decide", OwnerInboxDecideParams => OwnerInboxDecided;
 
     // Skip chat.
     ChatConversation = "chat.conversation", NoParams => chat::ChatConversation;
