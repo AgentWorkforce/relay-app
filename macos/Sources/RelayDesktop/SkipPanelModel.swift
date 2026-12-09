@@ -108,6 +108,7 @@ struct SkipPageThread {
     /// What Skip did in the app, under its answers.
     var done: [String] = []
     var asking = false
+    var preservesInterruptedTurn = false
     var error: String?
     /// First summaries that failed in a row, and when the last one did:
     /// a failed first summary is tried again on a backoff.
@@ -170,6 +171,7 @@ final class SkipPanelModel {
     /// Bumped when the core connection changes: an answer to a request from
     /// before is dropped, and the conversations themselves are kept.
     @ObservationIgnored private var generation = 0
+    @ObservationIgnored private var stateReadRevision = 0
     @ObservationIgnored private var localTask: Task<Void, Never>?
     @ObservationIgnored private var pendingDraft: (text: String, scopes: [OrchestratorScope])?
 
@@ -177,11 +179,16 @@ final class SkipPanelModel {
     @ObservationIgnored var perform: (SkipAppAction) -> Bool = { _ in false }
     /// A call with Skip about the page shown.
     let call: SkipCallModel
+    let conversation: LocalConversationModel
+    let dictation: LocalDictationModel
 
-    init(client: CoreClient, defaults: UserDefaults = .standard, call: SkipCallServices? = nil) {
+    init(client: CoreClient, defaults: UserDefaults = .standard, call: SkipCallServices? = nil,
+         conversation: LocalConversationServices? = nil, dictation: LocalDictationServices? = nil) {
         self.client = client
         self.defaults = defaults
         self.call = SkipCallModel(services: call ?? .live(client))
+        self.conversation = LocalConversationModel(services: conversation ?? .live(client))
+        self.dictation = LocalDictationModel(services: dictation ?? .live)
         layout = defaults.string(forKey: Self.layoutKey).flatMap(SkipPanelLayout.init(rawValue:)) ?? .expanded
         self.call.ask = { [weak self] text, partial in
             guard let self else { throw CancellationError() }
@@ -194,7 +201,7 @@ final class SkipPanelModel {
     var isEnabled: Bool { isAvailable && state?.enabled == true }
     var providerName: String { state?.provider == "claude" ? "Claude" : "Codex" }
     var canSendLocal: Bool {
-        isEnabled && page != nil && !isAsking && localTask == nil
+        isEnabled && page != nil && !isAsking && localTask == nil && !conversation.isOnCall && !dictation.isOn
             && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
     var thread: SkipPageThread? { page.flatMap { threads[$0.key] } }
@@ -206,6 +213,8 @@ final class SkipPanelModel {
     /// Reads whether the panel is on for `identity`, and keeps reading it.
     func run(identity: String) async {
         if identity != self.identity {
+            conversation.end()
+            dictation.cancel()
             // A call never carries on as someone else.
             if !self.identity.isEmpty, call.isOnCall {
                 Task { await call.end(because: SkipVoiceCopy.identityChanged) }
@@ -234,20 +243,36 @@ final class SkipPanelModel {
     }
 
     func refreshState() async {
+        guard !isSettingPending else { return }
         let owner = identity
         let requestGeneration = generation
+        stateReadRevision += 1
+        let revision = stateReadRevision
         do {
             let loaded = try await client.skipPanelState()
-            guard owner == identity, requestGeneration == generation else { return }
-            let wasEnabled = isEnabled
-            state = loaded
-            if wasEnabled && !isEnabled { invalidateLocalRequest() }
-            if !wasEnabled && isEnabled { scheduleSummary() }
+            guard owner == identity, requestGeneration == generation, revision == stateReadRevision else { return }
+            await applyLocalState(loaded)
         } catch {
-            guard owner == identity, requestGeneration == generation else { return }
+            guard owner == identity, requestGeneration == generation, revision == stateReadRevision else { return }
             state = nil
             invalidateLocalRequest()
+            await conversation.refreshAvailability(localReady: false)
         }
+    }
+
+    /// A provider change retires its owned question even when both providers
+    /// remain usable. Capability reads follow state changes without waiting
+    /// for Home's periodic refresh and never request audio permission.
+    private func applyLocalState(_ loaded: SkipPanelState) async {
+        let previous = state
+        let wasEnabled = isEnabled
+        let providerChanged = previous.map { $0.backend != loaded.backend || $0.provider != loaded.provider } ?? false
+        state = loaded
+        if providerChanged || (wasEnabled && !isEnabled) {
+            invalidateLocalRequest(preservingEvidence: providerChanged && wasEnabled && isEnabled)
+        }
+        if !wasEnabled && isEnabled { scheduleSummary() }
+        if previous != loaded { await conversation.refreshAvailability(localReady: isEnabled) }
     }
 
     /// The core connection changed. Conversations and the drafts are kept;
@@ -403,7 +428,8 @@ final class SkipPanelModel {
     /// `spoken`: asked on a call, so Skip is asked for a sentence or two to say.
     /// `partial`: told the answer so far as Skip writes it.
     private func send(
-        _ text: String, context: String? = nil, spoken: Bool = false, partial: (@MainActor (String) -> Void)? = nil
+        _ text: String, context: String? = nil, spoken: Bool = false, preserveInterrupted: Bool = false,
+        partial: (@MainActor (String) -> Void)? = nil
     ) async throws -> SkipAnswer {
         guard isEnabled, let page else { throw SkipCallError(SkipPanelCopy.noPage) }
         let identity = self.identity
@@ -413,6 +439,7 @@ final class SkipPanelModel {
         thread.turns.append(SkipTurn(content: text, role: "user"))
         thread.suggestions = []
         thread.asking = true
+        thread.preservesInterruptedTurn = preserveInterrupted
         thread.error = nil
         threads[page.key] = thread
         do {
@@ -430,6 +457,7 @@ final class SkipPanelModel {
             threads[page.key]?.suggestions = answer.suggestions
             threads[page.key]?.actions = []
             threads[page.key]?.asking = false
+            threads[page.key]?.preservesInterruptedTurn = false
             // The person asked: Skip's actions run now, in order, and each
             // is noted on the page it was asked from.
             for action in answer.actions { run(action, from: page.key) }
@@ -437,9 +465,11 @@ final class SkipPanelModel {
         } catch {
             // A changed connection already took the question back.
             if identity == self.identity, generation == self.generation {
-                threads[page.key]?.turns.removeLast()
+                if !preserveInterrupted { threads[page.key]?.turns.removeLast() }
                 threads[page.key]?.asking = false
+                threads[page.key]?.preservesInterruptedTurn = false
                 if !(error is CancellationError) { threads[page.key]?.error = error.localizedDescription }
+                else if preserveInterrupted { threads[page.key]?.error = "Spoken turn interrupted before an answer." }
             }
             throw error
         }
@@ -459,20 +489,7 @@ final class SkipPanelModel {
         guard canSendLocal else { return }
         guard taskOwner == nil || taskOwner == identity else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let context = scopes.map { scope -> OrchestratorScope in
-            guard scope.kind == "Task", scope.reference.hasPrefix("work-group:") else { return scope }
-            let id = String(scope.reference.dropFirst("work-group:".count))
-            if let group = taskTopics?.first(where: { $0.id == id }),
-               let (current, detail) = OrchestratorEvidence.task(group, visible: visibleSessionRows) {
-                capturedContext[scope.id] = detail
-                return current
-            }
-            capturedContext[scope.id] = "No current owner-qualified task evidence is available. Reference only; the task may have expired or become unavailable."
-            return OrchestratorScope(kind: "Task", title: "Unavailable task", reference: scope.reference)
-        }
-        let requestContext = context.isEmpty ? nil : context.map {
-            "\($0.kind): \($0.title)\nReference: \($0.reference)\n\(capturedContext[$0.id] ?? "Only the reference is available; no transcript has been read.")"
-        }.joined(separator: "\n\n")
+        let (context, requestContext) = preparedLocalContext(taskTopics: taskTopics)
         let owner = identity
         let requestGeneration = generation
         pendingDraft = (text, context)
@@ -495,8 +512,60 @@ final class SkipPanelModel {
         if identity == owner, generation == requestGeneration { localTask = nil }
     }
 
+    private func preparedLocalContext(taskTopics: [WorkGroupTopic]?) -> ([OrchestratorScope], String?) {
+        let context = scopes.map { scope -> OrchestratorScope in
+            guard scope.kind == "Task", scope.reference.hasPrefix("work-group:") else { return scope }
+            let id = String(scope.reference.dropFirst("work-group:".count))
+            if let group = taskTopics?.first(where: { $0.id == id }),
+               let (current, detail) = OrchestratorEvidence.task(group, visible: visibleSessionRows) {
+                capturedContext[scope.id] = detail
+                return current
+            }
+            capturedContext[scope.id] = "No current owner-qualified task evidence is available. Reference only; the task may have expired or become unavailable."
+            return OrchestratorScope(kind: "Task", title: "Unavailable task", reference: scope.reference)
+        }
+        let requestContext = context.isEmpty ? nil : context.map {
+            "\($0.kind): \($0.title)\nReference: \($0.reference)\n\(capturedContext[$0.id] ?? "Only the reference is available; no transcript has been read.")"
+        }.joined(separator: "\n\n")
+        return (context, requestContext)
+    }
+
+    func startLocalConversation(owner: String, current: @escaping () -> Bool,
+                                taskTopics: @escaping () -> [WorkGroupTopic]?) async {
+        guard isEnabled, owner == identity, !dictation.isOn, !isAsking else { return }
+        let token = contextSelectionToken
+        conversation.isCurrent = { [weak self] in
+            guard let self else { return false }
+            return current() && self.isEnabled && token == self.contextSelectionToken
+        }
+        conversation.ask = { [weak self] text, partial in
+            guard let self, current(), token == self.contextSelectionToken, self.isEnabled, !self.isAsking else { throw CancellationError() }
+            let (scopes, context) = self.preparedLocalContext(taskTopics: taskTopics())
+            do {
+                return try await self.send(OrchestratorDraft.message(text, scopes: scopes), context: context,
+                                           spoken: true, preserveInterrupted: true, partial: partial).message
+            } catch {
+                if !Task.isCancelled { await self.refreshState() }
+                throw error
+            }
+        }
+        await conversation.start()
+    }
+
+    func startLocalDictation(owner: String, current: @escaping () -> Bool) async {
+        guard isEnabled, owner == identity, !conversation.isOnCall else { return }
+        let token = contextSelectionToken
+        await dictation.start(current: { [weak self] in
+            guard let self else { return false }
+            return current() && self.isEnabled && token == self.contextSelectionToken
+        }, append: { [weak self] text in
+            guard let self, current(), token == self.contextSelectionToken else { return }
+            self.draft += self.draft.isEmpty || self.draft.last?.isWhitespace == true ? text : " " + text
+        })
+    }
+
     /// A picker choice belongs to the owner and connection that displayed it.
-    struct ContextSelectionToken: Equatable {
+    struct ContextSelectionToken: Equatable, Hashable {
         fileprivate let owner: String
         fileprivate let generation: Int
     }
@@ -535,15 +604,22 @@ final class SkipPanelModel {
         for scope in pending.scopes where !scopes.contains(where: { $0.id == scope.id }) { scopes.append(scope) }
     }
 
-    private func invalidateLocalRequest() {
+    private func invalidateLocalRequest(preservingEvidence: Bool = false) {
+        conversation.end()
+        dictation.cancel()
         generation += 1
-        visibleSessionRows = []
+        if !preservingEvidence { visibleSessionRows = [] }
+        summaryTask?.cancel()
+        retryTask?.cancel()
         localTask?.cancel()
         localTask = nil
         isSettingPending = false
         for key in threads.keys where threads[key]?.asking == true {
             threads[key]?.asking = false
-            if threads[key]?.turns.last?.role == "user" { threads[key]?.turns.removeLast() }
+            if threads[key]?.preservesInterruptedTurn == true {
+                threads[key]?.error = "Spoken turn interrupted because the local connection changed."
+            } else if threads[key]?.turns.last?.role == "user" { threads[key]?.turns.removeLast() }
+            threads[key]?.preservesInterruptedTurn = false
         }
         restorePendingDraft()
     }
@@ -552,16 +628,17 @@ final class SkipPanelModel {
         guard isAvailable, !isSettingPending else { return }
         let owner = identity
         let requestGeneration = generation
-        let current = { owner == self.identity && requestGeneration == self.generation }
+        stateReadRevision += 1
+        let revision = stateReadRevision
+        let current = { owner == self.identity && requestGeneration == self.generation && revision == self.stateReadRevision }
         isSettingPending = true
         defer { if current() { isSettingPending = false } }
         error = nil
         do {
             let loaded = try await client.skipPanelSetEnabled(SkipEnabledParams(enabled: enabled))
             guard current() else { return }
-            state = loaded
-            if !isEnabled { invalidateLocalRequest() }
-            if isEnabled { scheduleSummary() }
+            isSettingPending = false
+            await applyLocalState(loaded)
         } catch {
             if current() { self.error = error.localizedDescription }
         }

@@ -83,11 +83,42 @@ private struct HomeConversation: View {
                 Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if panel.conversation.isOnCall {
+                HStack(spacing: 8) {
+                    Text(conversationStatus).zoomFont(size: 12)
+                    if panel.conversation.phase == .thinking || panel.conversation.phase == .speaking {
+                        Button("Interrupt") { panel.conversation.interrupt() }.buttonStyle(CloudControlStyle(flat: true))
+                    }
+                    Button("End conversation") { panel.conversation.end() }.buttonStyle(CloudControlStyle(flat: true))
+                }
+                if !panel.conversation.heard.isEmpty {
+                    Text(panel.conversation.heard).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                }
+                if !panel.conversation.partial.isEmpty {
+                    Text(panel.conversation.partial).zoomFont(size: 13).textSelection(.enabled)
+                }
+            }
+            if panel.dictation.isOn {
+                Text(panel.dictation.phase == .authorizing ? "Waiting for microphone and on-device speech permission…" : "Dictating on this Mac. Recognized words enter the draft; press Send when ready.")
+                    .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                if !panel.dictation.heard.isEmpty { Text(panel.dictation.heard).zoomFont(size: 12) }
+            }
+            if let error = panel.conversation.error ?? panel.dictation.error {
+                Text(error).zoomFont(size: 12).foregroundStyle(CloudTheme.warning)
+            }
             composer
             Text("Using \(panel.providerName) on this computer")
                 .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
         }
         .onChange(of: panel.scopes) { composerFocused = true }
+        .task(id: panel.contextSelectionToken) {
+            panel.dictation.refreshAvailability()
+            while !Task.isCancelled {
+                await panel.conversation.refreshAvailability(localReady: panel.isEnabled)
+                try? await Task.sleep(for: .seconds(30))
+            }
+        }
+        .onDisappear { panel.conversation.end(); panel.dictation.cancel() }
     }
 
     private var composer: some View {
@@ -109,19 +140,23 @@ private struct HomeConversation: View {
                 .textFieldStyle(.plain).zoomFont(size: 14).lineLimit(2...8)
                 .accessibilityLabel("Ask Skip").focused($composerFocused)
             HStack(spacing: zoom.scale(8)) {
+                let token = panel.contextSelectionToken
                 OrchestratorContextButton(draft: $panel.draft, scopes: $panel.scopes)
                 Spacer(minLength: 0)
-                Button { dictate() } label: {
-                    Image(systemName: "mic").zoomFont(size: 14).zoomFrame(width: 30, height: 30)
+                Button { dictate(token: token) } label: {
+                    Image(systemName: panel.dictation.isOn ? "mic.fill" : "mic").zoomFont(size: 14).zoomFrame(width: 30, height: 30)
                 }
                 .buttonStyle(ComposerVoiceButtonStyle(conversation: false))
-                .help(HomeCopy.dictate).accessibilityLabel(HomeCopy.dictate)
-                Button {} label: {
+                .help(panel.dictation.unavailable ?? "Dictate on this Mac; Send stays explicit.")
+                .accessibilityLabel(panel.dictation.isOn ? "Stop dictation" : "Dictate on this Mac")
+                .disabled(panel.conversation.isOnCall || (!panel.dictation.isOn && !panel.dictation.canStart))
+                Button { converse(token: token) } label: {
                     Image(systemName: "waveform").zoomFont(size: 14).zoomFrame(width: 30, height: 30)
                 }
                 .buttonStyle(ComposerVoiceButtonStyle(conversation: true))
-                .help("Voice conversations with your local provider are not available yet.")
-                .accessibilityLabel("Voice conversation unavailable").disabled(true)
+                .help(panel.conversation.unavailable ?? "Talk using on-device speech and your local Claude or Codex. Interrupt stops an answer; End stops the microphone.")
+                .accessibilityLabel(panel.conversation.isOnCall ? "End local conversation" : "Start local conversation")
+                .disabled(panel.dictation.isOn || (!panel.conversation.isOnCall && !panel.conversation.canStart))
                 Button { send() } label: {
                     Image(systemName: "arrow.up").zoomFont(size: 13, weight: .semibold).zoomFrame(width: 30, height: 30)
                 }
@@ -147,12 +182,38 @@ private struct HomeConversation: View {
 
     private func send() { Task { await panel.sendLocal(taskTopics: model.workGroupTopics, taskOwner: model.readIdentity) } }
 
-    private func dictate() {
+    private var conversationStatus: String {
+        switch panel.conversation.phase {
+        case .idle: "Conversation ended"
+        case .authorizing: "Waiting for microphone and on-device speech permission…"
+        case .listening: "Listening on this Mac…"
+        case .thinking: "Your local \(panel.providerName) is answering…"
+        case .speaking: "Speaking on this Mac. Interrupt to say something else."
+        }
+    }
+
+    private func dictate(token: SkipPanelModel.ContextSelectionToken) {
+        guard token == panel.contextSelectionToken else { return }
         composerFocused = true
-        let token = panel.contextSelectionToken
-        DispatchQueue.main.async {
-            guard panel.isEnabled, token == panel.contextSelectionToken else { return }
-            NSApp.sendAction(Selector(("startDictation:")), to: nil, from: nil)
+        if panel.dictation.isOn { panel.dictation.stop(); return }
+        let owner = model.readIdentity
+        Task { [weak model] in
+            guard let model, token == panel.contextSelectionToken else { return }
+            await panel.startLocalDictation(owner: owner, current: { [weak model] in
+                model?.readIdentity == owner && model?.isCoreConnected == true
+            })
+        }
+    }
+
+    private func converse(token: SkipPanelModel.ContextSelectionToken) {
+        guard token == panel.contextSelectionToken else { return }
+        if panel.conversation.isOnCall { panel.conversation.end(); return }
+        let owner = model.readIdentity
+        Task { [weak model] in
+            guard let model, token == panel.contextSelectionToken else { return }
+            await panel.startLocalConversation(owner: owner, current: { [weak model] in
+                model?.readIdentity == owner && model?.isCoreConnected == true
+            }, taskTopics: { [weak model] in model?.workGroupTopics })
         }
     }
 }

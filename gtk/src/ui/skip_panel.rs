@@ -97,9 +97,8 @@ impl SkipPanel {
             &format!("{HOME_DICTATE}: {HOME_DICTATION_UNAVAILABLE}"),
         );
         buttons.append(&dictate);
-        // The Mac calls Skip from here; this app has no voice connection, so
-        // the button is shown unavailable with the core's reason (drawn in
-        // `render`).
+        // Even an explicit local_turns capability cannot enable this until
+        // this app has a native on-device STT/TTS driver on Linux/Windows.
         let call = widgets::icon_button(
             "call-start-symbolic",
             SKIP_CALL,

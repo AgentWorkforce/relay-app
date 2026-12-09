@@ -147,15 +147,26 @@ fn local_answer_from_previous_workspace_is_discarded(runtime: &tokio::runtime::R
     no_skip_messages(&case);
 }
 fn local_voice_is_unavailable_without_hosted_fallback(runtime: &tokio::runtime::Runtime) {
-    let case = Case::with(runtime, local);
-    open(&case);
-    let call = case.app.shell().unwrap().skip.call.clone();
-    assert!(!call.is_sensitive());
-    assert_eq!(
-        call.tooltip_text().as_deref(),
-        Some("Voice conversations with your local provider are not available yet.")
-    );
-    no_skip_messages(&case);
+    for mode in [Value::Null, json!("local_turns")] {
+        let case = Case::with(runtime, |core| {
+            local(core);
+            core.answer(
+                "skip_panel.voice_state",
+                json!({"available":true,"mode":mode}),
+            );
+        });
+        open(&case);
+        let call = case.app.shell().unwrap().skip.call.clone();
+        assert!(
+            !call.is_sensitive(),
+            "A capability never replaces a missing native speech driver"
+        );
+        assert_eq!(call.tooltip_text().as_deref(), Some("On-device speech recognition and synthesis are not implemented in this app on Linux or Windows. Local text assistance remains available."));
+        call.emit_clicked();
+        assert!(case.called("skip_panel.voice_start").is_empty());
+        assert!(case.called("skip_panel.voice_usage").is_empty());
+        no_skip_messages(&case);
+    }
 }
 
 fn local_stream_cancels_and_restores_on_core_disconnect(runtime: &tokio::runtime::Runtime) {

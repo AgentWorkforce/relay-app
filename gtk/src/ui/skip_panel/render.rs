@@ -42,7 +42,7 @@ impl App {
             .scope
             .set_text(&format!("Using {name} on this computer"));
         panel.call.set_tooltip_text(Some(
-            "Voice conversations with your local provider are not available yet.",
+            "On-device speech recognition and synthesis are not implemented in this app on Linux or Windows. Local text assistance remains available.",
         ));
         widgets::name(&panel.call, "Voice conversation unavailable");
         self.render_skip_composer();

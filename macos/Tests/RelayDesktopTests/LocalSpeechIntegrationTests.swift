@@ -1,0 +1,138 @@
+import Speech
+import XCTest
+@testable import RelayDesktop
+@testable import RelayDesktopCore
+
+@MainActor
+final class LocalSpeechIntegrationTests: XCTestCase {
+    private func panel(_ core: FakeCore, speech: FakeLocalSpeech) -> SkipPanelModel {
+        core.on("skip_panel.state") { _ in ["enabled":true,"available":true,"backend":"local_provider","provider":"codex","enabled_by_environment":false] }
+        let client = CoreClient(socketPath: core.path)
+        return SkipPanelModel(client: client,
+            conversation: LocalConversationServices(capability: { try await client.skipPanelVoiceState() }, nativeUnavailable: { nil }, driver: { speech }),
+            dictation: LocalDictationServices(unavailable: { nil }, driver: { speech }))
+    }
+
+    func testSpokenTurnUsesOwnedLocalStreamAndEndClosesItsSocket() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let speech = FakeLocalSpeech()
+        let model = panel(core, speech: speech)
+        core.on("skip_panel.voice_state") { _ in ["available":false,"mode":"local_turns"] }
+        core.on("skip_panel.ask_stream") { _ in ["id":"spoken-question"] }
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.on("skip_panel.ask_read") { _ in
+            release.wait()
+            return ["seq":1,"text":"Late answer","answer":["message":"Late answer","suggestions":[],"actions":[]]]
+        }
+        let running = Task { await model.run(identity: "owner|workspace") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled }
+        model.show(SkipPageSnapshot(key: "local-assistant", title: "Skip", text: "Only the visible page"))
+        model.draft = "Typed draft stays here"
+        model.scopes = [OrchestratorScope(kind: "Session", title: "Visible session", reference: "codex:visible")]
+        model.captureContext(reference: "codex:visible", text: "Visible chosen facts")
+        await model.startLocalConversation(owner: "owner|workspace", current: { true }, taskTopics: { nil })
+        speech.receive?(.utterance("Explain this session"))
+        let asked = await eventually { core.callCount("skip_panel.ask_read") == 1 }
+        XCTAssertTrue(asked)
+        let params = core.lastParams("skip_panel.ask_stream") ?? [:]
+        XCTAssertEqual(params["spoken"] as? Bool, true)
+        XCTAssertTrue(((params["page"] as? [String: Any])?["text"] as? String ?? "").contains("Visible chosen facts"))
+        let connection = try XCTUnwrap(core.connectionIDs("skip_panel.ask_stream").last)
+        model.conversation.end()
+        release.signal()
+        let closed = await eventually { core.connectionClosed(connection) }
+        XCTAssertTrue(closed)
+        XCTAssertEqual(core.callCount("skip_panel.ask_stream"), 1)
+        XCTAssertEqual(core.callCount("skip_panel.ask"), 0)
+        XCTAssertEqual(core.callCount("skip_panel.ask_cancel"), 0)
+        XCTAssertEqual(core.callCount("skip_panel.voice_start"), 0)
+        XCTAssertEqual(core.callCount("skip_panel.voice_usage"), 0)
+        XCTAssertEqual(core.callCount("messages.send"), 0)
+        XCTAssertEqual(model.draft, "Typed draft stays here")
+        XCTAssertTrue(model.thread?.turns.contains(where: { $0.role == "user" && $0.content.contains("Explain this session") }) == true)
+        XCTAssertFalse(model.thread?.turns.contains(where: { $0.content == "Late answer" }) == true)
+        XCTAssertTrue(speech.said.isEmpty)
+    }
+
+    func testDictationNeedsNoConversationModeAndNeverCallsAnyModelOrVoiceRPC() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let speech = FakeLocalSpeech()
+        let model = panel(core, speech: speech)
+        let running = Task { await model.run(identity: "owner|workspace") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled }
+        let qualified = await eventually { core.callCount("skip_panel.voice_state") == 1 }
+        XCTAssertTrue(qualified)
+        let capabilityReads = core.callCount("skip_panel.voice_state")
+        model.draft = "Existing"
+        await model.startLocalDictation(owner: "owner|workspace", current: { true })
+        speech.receive?(.utterance("new words"))
+        XCTAssertEqual(model.draft, "Existing new words")
+        XCTAssertEqual(core.callCount("skip_panel.voice_state"), capabilityReads, "Dictation adds no capability or inference request")
+        for method in ["skip_panel.ask", "skip_panel.ask_stream", "skip_panel.voice_start", "skip_panel.voice_usage", "messages.send"] {
+            XCTAssertEqual(core.callCount(method), 0, method)
+        }
+    }
+
+    func testNoThirdPartySpeechVoiceIsSelected() {
+        XCTAssertTrue(NativeLocalSpeech.isInstalledAppleVoice("com.apple.voice.compact.en-US.Samantha"))
+        XCTAssertFalse(NativeLocalSpeech.isInstalledAppleVoice("com.example.online.voice"))
+        XCTAssertFalse(NativeLocalSpeech.isInstalledAppleVoice(""))
+    }
+
+    func testRetiredDictationNeverAppendsToTheNextOwnerDraft() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let speech = FakeLocalSpeech()
+        let model = panel(core, speech: speech)
+        var running = Task { await model.run(identity: "owner|workspace") }
+        _ = await eventually { model.isEnabled }
+        await model.startLocalDictation(owner: "owner|workspace", current: { true })
+        let stale = speech.receive
+        let token = model.contextSelectionToken
+        running.cancel()
+        running = Task { await model.run(identity: "next-owner|workspace") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled && model.contextSelectionToken != token }
+        model.draft = "New owner draft"
+        stale?(.utterance("Old private words"))
+        XCTAssertEqual(model.draft, "New owner draft")
+        XCTAssertFalse(model.dictation.isOn)
+        XCTAssertEqual(core.callCount("skip_panel.ask"), 0)
+        XCTAssertEqual(core.callCount("skip_panel.ask_stream"), 0)
+    }
+
+    func testRecognitionRequestsRequireOnDeviceProcessing() {
+        let request = NativeLocalSpeech.recognitionRequest()
+        XCTAssertTrue(request.requiresOnDeviceRecognition)
+        XCTAssertTrue(request.shouldReportPartialResults)
+    }
+
+    func testProviderLossEndsSpeechAndHidesTheAssistantWithoutFallback() async {
+        let core = FakeCore()
+        defer { core.stop() }
+        let speech = FakeLocalSpeech()
+        let model = panel(core, speech: speech)
+        core.on("skip_panel.voice_state") { _ in ["available":false,"mode":"local_turns"] }
+        core.on("skip_panel.ask") { _ in
+            core.on("skip_panel.state") { _ in ["enabled":false,"available":false,"backend":"local_provider","enabled_by_environment":false] }
+            throw FakeCore.Failure(kind: "refused", message: "Sign in to Codex.")
+        }
+        let running = Task { await model.run(identity: "owner|workspace") }
+        defer { running.cancel() }
+        _ = await eventually { model.isEnabled }
+        model.show(SkipPageSnapshot(key: "local-assistant", title: "Skip", text: "Visible facts"))
+        await model.startLocalConversation(owner: "owner|workspace", current: { true }, taskTopics: { nil })
+        speech.receive?(.utterance("Question"))
+        let ended = await eventually { !model.isEnabled && !model.conversation.isOnCall }
+        XCTAssertTrue(ended)
+        XCTAssertEqual(core.callCount("skip_panel.ask"), 1)
+        XCTAssertEqual(core.callCount("skip_panel.voice_start"), 0)
+        XCTAssertEqual(core.callCount("messages.send"), 0)
+        XCTAssertTrue(speech.said.isEmpty)
+    }
+}
