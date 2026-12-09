@@ -462,7 +462,7 @@ pub(crate) async fn call(
         }
         method::SkipPanelVoiceState::NAME => {
             answer::<method::SkipPanelVoiceState, _>(raw, |_: NoParams| async {
-                Ok(panel.voice_state())
+                Ok(panel.voice_state().await)
             })
             .await
         }

@@ -11527,30 +11527,43 @@ public struct SkipVoiceStartParams: Codable, Equatable, Hashable, Sendable {
 
 /// Whether this app can call Skip by voice from the panel.
 public struct SkipVoiceState: Codable, Equatable, Hashable, Sendable {
+    /// A call through Agent Relay Cloud (`voice_start`) can start. Always
+    /// false with Skip on the person's own provider.
     public let available: Bool
-    /// Why calling is unavailable, in words for the person; none when it is
-    /// available.
+    /// How the app may talk with Skip instead, when it can: `local_turns`,
+    /// the app's own speech recognition and speech feeding
+    /// `skip_panel.ask_stream` with `spoken` set, and the answer read with
+    /// `ask_read` spoken as it arrives (`ask_cancel` when the person talks
+    /// over it). Only while the panel is on and a provider is ready. None
+    /// from an older core: no spoken loop.
+    public let mode: String?
+    /// Why such a call is unavailable, in words for the person; none when it
+    /// is available.
     public let reason: String?
 
-    public init(available: Bool, reason: String? = nil) {
+    public init(available: Bool, mode: String? = nil, reason: String? = nil) {
         self.available = available
+        self.mode = mode
         self.reason = reason
     }
 
     enum CodingKeys: String, CodingKey {
         case available
+        case mode
         case reason
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.available = try c.decode(Bool.self, forKey: .available)
+        self.mode = try c.decodeIfPresent(String.self, forKey: .mode)
         self.reason = try c.decodeIfPresent(String.self, forKey: .reason)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.available, forKey: .available)
+        try c.encodeIfPresent(self.mode, forKey: .mode)
         try c.encode(self.reason, forKey: .reason)
     }
 }
