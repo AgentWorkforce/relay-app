@@ -57,7 +57,7 @@ use super::{
     HistoryExportBatch, PreparedPayload, ReceiverContext, ReceiverFailure, Result, Stage,
     MAPPING_VERSION,
 };
-use admission::decide;
+use admission::{decide, Stored};
 use base64::Engine;
 use chrono::Utc;
 use credentials::Grant;
@@ -401,7 +401,14 @@ fn send(
     else {
         return Ok(None);
     };
-    decide(&call, &key, &upload.batch_id, &upload.revision_ids).map(Some)
+    decide(
+        &call,
+        &key,
+        Stored::Now,
+        &upload.batch_id,
+        &upload.revision_ids,
+    )
+    .map(Some)
 }
 
 /// Ask again about the object an earlier send stored for `batch` under
@@ -434,7 +441,7 @@ fn resume(
         .iter()
         .map(|record| record.revision_id.clone())
         .collect();
-    decide(&call, key, &batch.batch_id, &revisions)
+    decide(&call, key, Stored::Earlier, &batch.batch_id, &revisions)
 }
 
 impl Call<'_> {
