@@ -35,6 +35,7 @@ fn wait(child: &mut Running, timeout: Duration) -> ExitStatus {
 fn command(home: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_agent-relay-desktop-probe"));
     cmd.env("HOME", home)
+        .env_remove("AGENT_RELAY_APP_DATA_DIR")
         .env("CLAUDE_CONFIG_DIR", home.join(".claude"))
         .env("CODEX_HOME", home.join(".codex"))
         .env("GROK_HOME", home.join(".grok"))
@@ -53,7 +54,13 @@ fn stop_command_interrupts_active_capture_and_preserves_committed_history() {
         "{:x}",
         Sha256::digest(serde_json::to_vec(&(site, "account", "workspace")).unwrap())
     );
-    let directory = home.path().join(".agentworkforce/probe").join(key);
+    // The probe under test is this build, so it uses this build's root.
+    let root = agent_relay_desktop_core::history::sources::collector_root(
+        home.path(),
+        None,
+        agent_relay_node::VERSION,
+    );
+    let directory = root.join(key);
     fs::create_dir_all(&directory).unwrap();
     let db = directory.join("history.db");
     let conn = delivery::open_db(&db).unwrap();
