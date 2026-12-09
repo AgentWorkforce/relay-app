@@ -104,6 +104,15 @@ fn refusal(id: &Value, class: &'static str) -> Value {
     classified(forward::error(id, -32602, REFUSED), class)
 }
 
+/// Keep the MCP connection discoverable while Cloud rolls out native chat
+/// identity. Calls that can act on a chat still require that capability.
+fn discovery_request(request: &Value) -> bool {
+    matches!(
+        request["method"].as_str(),
+        Some("initialize" | "notifications/initialized" | "ping" | "tools/list")
+    )
+}
+
 /// A trusted Google runtime directly launched this configured helper, and
 /// currently holds the chat whose ID it attached to this call's MCP metadata.
 fn caller_chat(
@@ -165,7 +174,9 @@ pub(crate) async fn route(
     let Some(hosted) = installer.antigravity_dispatch_hosted(Some(&envelope.binding)) else {
         return Ok(refusal(&id, "provider_unconfigured"));
     };
-    if !Identities::new(outbound.core.clone()).antigravity_identity_verified() {
+    if !discovery_request(&envelope.request)
+        && !Identities::new(outbound.core.clone()).antigravity_identity_verified()
+    {
         return Ok(refusal(&id, "cloud_capability_unavailable"));
     }
     let expected = arguments(
@@ -236,4 +247,31 @@ pub(crate) async fn route(
         Ok(Err(class)) => refusal(&id, class),
         Err(_) => classified(forward::error(&id, -32000, UNKNOWN), "outcome_unknown"),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn discovery_stays_available_without_native_identity() {
+        for method in [
+            "initialize",
+            "notifications/initialized",
+            "ping",
+            "tools/list",
+        ] {
+            assert!(discovery_request(&json!({"method": method})), "{method}");
+        }
+        for method in [
+            "tools/call",
+            "resources/list",
+            "resources/read",
+            "resources/templates/list",
+            "prompts/list",
+            "prompts/get",
+        ] {
+            assert!(!discovery_request(&json!({"method": method})), "{method}");
+        }
+    }
 }
