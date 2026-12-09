@@ -935,6 +935,33 @@ public struct ArchivedAgent: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Auto-connect: whether sessions join the relay by themselves is the
+/// `auto_activate` setting's alone, apart from what uploads.
+public struct AutoConnect: Codable, Equatable, Hashable, Sendable {
+    /// Only an install upgraded from a core where Upload policy decided
+    /// which sessions join by themselves: that still holds, so nothing
+    /// changed on upgrade, until the person first sets `auto_activate`.
+    public let followsUploadPolicy: Bool
+
+    public init(followsUploadPolicy: Bool) {
+        self.followsUploadPolicy = followsUploadPolicy
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case followsUploadPolicy = "follows_upload_policy"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.followsUploadPolicy = try c.decode(Bool.self, forKey: .followsUploadPolicy)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.followsUploadPolicy, forKey: .followsUploadPolicy)
+    }
+}
+
 /// One broker of `fleet.list`: its workers, or why they could not be read.
 public struct BrokerListing: Codable, Equatable, Hashable, Sendable {
     /// Set when the broker could not be read; `workers` is then empty and
@@ -13503,6 +13530,9 @@ public struct UploaderStarted: Codable, Equatable, Hashable, Sendable {
 
 /// `uploader.status`: the probe's status plus the stage the core derives.
 public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
+    /// How sessions join the relay by themselves beside this Upload policy.
+    /// Absent from a core where Upload policy always decided that.
+    public let autoConnect: AutoConnect?
     /// The last Claude Code cloud-session listing. Absent before one has
     /// run or with an older probe.
     public let claudeCloud: ClaudeCloudHealth?
@@ -13552,7 +13582,8 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
     /// uploaded sessions are in. Absent without an install or a workspace.
     public let workspaceId: String?
 
-    public init(claudeCloud: ClaudeCloudHealth? = nil, collectorOutdated: Bool, collectorReplacing: Bool, delivery: UploadDelivery, directory: String? = nil, enforcedSettings: [String: String]? = nil, journalFull: Bool, needsStart: Bool, paused: Bool, running: Bool, sessions: SessionCounts, sharingMode: SharingMode, stage: Stage, stageMessage: String? = nil, stalled: Bool, suggestedSharingMode: SharingMode? = nil, upgrading: Bool, uploadPolicyRevision: Int64? = nil, uploadsWithheld: Bool? = nil, workspaceId: String? = nil) {
+    public init(autoConnect: AutoConnect? = nil, claudeCloud: ClaudeCloudHealth? = nil, collectorOutdated: Bool, collectorReplacing: Bool, delivery: UploadDelivery, directory: String? = nil, enforcedSettings: [String: String]? = nil, journalFull: Bool, needsStart: Bool, paused: Bool, running: Bool, sessions: SessionCounts, sharingMode: SharingMode, stage: Stage, stageMessage: String? = nil, stalled: Bool, suggestedSharingMode: SharingMode? = nil, upgrading: Bool, uploadPolicyRevision: Int64? = nil, uploadsWithheld: Bool? = nil, workspaceId: String? = nil) {
+        self.autoConnect = autoConnect
         self.claudeCloud = claudeCloud
         self.collectorOutdated = collectorOutdated
         self.collectorReplacing = collectorReplacing
@@ -13576,6 +13607,7 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case autoConnect = "auto_connect"
         case claudeCloud = "claude_cloud"
         case collectorOutdated = "collector_outdated"
         case collectorReplacing = "collector_replacing"
@@ -13600,6 +13632,7 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.autoConnect = try c.decodeIfPresent(AutoConnect.self, forKey: .autoConnect)
         self.claudeCloud = try c.decodeIfPresent(ClaudeCloudHealth.self, forKey: .claudeCloud)
         self.collectorOutdated = try c.decode(Bool.self, forKey: .collectorOutdated)
         self.collectorReplacing = try c.decode(Bool.self, forKey: .collectorReplacing)
@@ -13624,6 +13657,7 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.autoConnect, forKey: .autoConnect)
         try c.encodeIfPresent(self.claudeCloud, forKey: .claudeCloud)
         try c.encode(self.collectorOutdated, forKey: .collectorOutdated)
         try c.encode(self.collectorReplacing, forKey: .collectorReplacing)

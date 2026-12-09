@@ -23,6 +23,19 @@ pub struct Inclusion {
 
 /// A core without the `history` feature keeps no store to read.
 
+/// The sessions whose uploads Cloud confirmed deleted. This journal is
+/// saved only after Cloud confirms deletion. A missing journal means none;
+/// an unreadable or malformed one must fail closed.
+pub fn deleted_uploads(directory: &Path) -> Result<std::collections::HashSet<SessionIdentity>> {
+    let tombstones: std::collections::BTreeMap<String, Vec<SessionIdentity>> =
+        match std::fs::read(directory.join("deleted-uploads.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
+            Err(error) => return Err(error.into()),
+        };
+    Ok(tombstones.into_values().flatten().collect())
+}
+
 /// What the install shares, and each of `sessions`' [`Inclusion`], in order.
 pub fn inclusion(
     directory: &Path,
@@ -32,15 +45,7 @@ pub fn inclusion(
     let conn = delivery::open_db_readonly(&directory.join("history.db"))?;
     conn.busy_timeout(Duration::from_secs(5))?;
     let scoped = delivery::is_session_job(&conn, &config.job_id)?;
-    // This journal is saved only after Cloud confirms deletion. A missing
-    // journal means none; an unreadable or malformed one must fail closed.
-    let tombstones: std::collections::BTreeMap<String, Vec<SessionIdentity>> =
-        match std::fs::read(directory.join("deleted-uploads.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
-            Err(error) => return Err(error.into()),
-        };
-    let deleted: std::collections::HashSet<_> = tombstones.into_values().flatten().collect();
+    let deleted = deleted_uploads(directory)?;
     let read = sessions
         .iter()
         .map(|identity| {

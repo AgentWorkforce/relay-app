@@ -1,15 +1,14 @@
-//! Sessions a person puts on the relay are uploaded.
+//! How the relay and uploads meet.
 //!
-//! Every registered session the uploader holds but does not upload yet is
-//! included unless Agent Relay put it on the relay by itself: an
-//! automatically activated session follows the sharing policy, and is
-//! activated only when that policy shares it ([`admitted`]). The rest are
-//! included once. An explicit upload exclusion persists across restarts, and
-//! joining the relay never silently reverses that saved upload choice. Only
-//! a Cloud-confirmed deletion (the `deleted-uploads.json` journal) also takes
-//! the matching registered sessions off the relay. Checked whenever the agents
-//! change and on every uploader supervision tick. With sharing `all` everything uploads already;
-//! an install a newer probe runs is left alone.
+//! Which sessions join the relay by themselves is the `auto_activate`
+//! setting's alone ([`admitted`]), and joining never asks a session to
+//! upload: Upload policy alone decides that (`history::auto_connect`, which
+//! also keeps an upgraded install's earlier behaviour until the person
+//! chooses). Only a Cloud-confirmed deletion (the `deleted-uploads.json`
+//! journal) keeps a session off the relay, and takes the matching
+//! registered sessions off it. Checked whenever the agents change and on
+//! every uploader supervision tick. An install a newer probe runs is left
+//! alone.
 
 use crate::contract::account::{SharingMode, Target};
 use crate::history::delivery_status::{Inclusion, SessionIdentity};
@@ -25,6 +24,8 @@ use std::sync::{Arc, Mutex};
 /// What has been asked for, per attached install.
 #[derive(Default)]
 pub struct RelayUploads {
+    /// Whether Upload policy still decides joining, for an upgraded install.
+    pub auto_connect: crate::history::auto_connect::AutoConnect,
     requested: Mutex<(Option<Target>, BTreeSet<String>)>,
     /// The registered sessions the last pass found shared with the
     /// workspace (`shared`): what an agent is doing is published only for
@@ -80,10 +81,13 @@ pub fn pending(
         .collect()
 }
 
-/// What the sharing policy admits of `targets`: the sessions the install
-/// uploads (under `selected` those a person chose, under `new` those
-/// started after setup, under `all` those not withheld), and those the
-/// uploader never collects, which are not the policy's to hold back.
+/// Which of `targets` may join the relay by themselves: every one whose
+/// upload Cloud did not confirm deleted ([`independent`]). An upgraded
+/// install that still follows Upload policy admits what the sharing policy
+/// admits: the sessions the install uploads (under `selected` those a person
+/// chose, under `new` those started after setup, under `all` those not
+/// withheld), and those the uploader never collects, which are not the
+/// policy's to hold back.
 pub async fn admitted(
     core: &Core,
     uploader: &Arc<Uploader>,
@@ -98,7 +102,59 @@ pub async fn admitted(
             .as_ref()
             .and_then(|cloud| cloud.account_workspace_id.clone())
     });
-    admitted_by(uploader, looked, workspace, targets).await
+    if uploads.auto_connect.follows_upload_policy() {
+        admitted_by(uploader, looked, workspace, targets).await
+    } else {
+        independent(uploader, workspace, targets).await
+    }
+}
+
+/// Every one of `targets` but those whose upload Cloud confirmed deleted,
+/// whatever uploads. Without an install of the relay's workspace here,
+/// nothing was deleted from here.
+async fn independent(
+    uploader: Option<Arc<Uploader>>,
+    workspace: Option<String>,
+    targets: Vec<SessionTarget>,
+) -> Admission {
+    let directory = uploader
+        .and_then(|uploader| uploader.install())
+        .filter(|install| workspace.is_none() || install.target.workspace_id == workspace)
+        .and_then(|install| install.directory.map(PathBuf::from));
+    let Some(directory) = directory else {
+        return Admission::All;
+    };
+    let read = tokio::task::spawn_blocking(move || {
+        crate::history::delivery_status::deleted_uploads(&directory)
+    })
+    .await;
+    let deleted: HashSet<String> = match read {
+        Ok(Ok(deleted)) => deleted
+            .into_iter()
+            .map(|identity| format!("{}:{}", identity.source, identity.session_id))
+            .collect(),
+        Ok(Err(error)) => return Admission::Unknown(Some(undeleted(&error.to_string()))),
+        Err(error) => return Admission::Unknown(Some(undeleted(&error.to_string()))),
+    };
+    if deleted.is_empty() {
+        return Admission::All;
+    }
+    Admission::Only(
+        targets
+            .into_iter()
+            .filter(|target| {
+                !target
+                    .upload_key()
+                    .is_some_and(|key| deleted.contains(&key))
+            })
+            .collect(),
+    )
+}
+
+fn undeleted(why: &str) -> String {
+    format!(
+        "Could not read which uploads were deleted, so no session joins the relay by itself: {why}"
+    )
 }
 
 async fn admitted_by(
@@ -193,17 +249,19 @@ fn unread(why: &str) -> String {
 }
 
 /// The upload keys of `registrations`, and of those a person (or the
-/// session, asked by its person) put on the relay: an automatically
-/// activated one follows the sharing policy instead.
+/// session, asked by its person) put on the relay before this build first
+/// started (`auto_connect`), which joining still asks to upload once. An
+/// automatically activated one never was; a later join by hand is not.
 fn registered_keys<'a>(
     registrations: impl Iterator<Item = &'a agent_relay_node::relay::store::Registration>,
+    auto_connect: &crate::history::auto_connect::AutoConnect,
 ) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut keys = (BTreeSet::new(), BTreeSet::new());
     for r in registrations {
         let Some(key) = r.target.upload_key() else {
             continue;
         };
-        if r.auto_activated != Some(true) {
+        if r.auto_activated != Some(true) && auto_connect.registered_before(&r.registered_at) {
             keys.1.insert(key.clone());
         }
         keys.0.insert(key);
@@ -248,6 +306,15 @@ fn belongs_to_upload_workspace(
 }
 
 impl RelayUploads {
+    /// With the Auto-connect decision saved in `app_data_dir`, before the
+    /// core opens its store there.
+    pub fn new(app_data_dir: &std::path::Path) -> RelayUploads {
+        RelayUploads {
+            auto_connect: crate::history::auto_connect::AutoConnect::open(app_data_dir),
+            ..Default::default()
+        }
+    }
+
     /// The account looked for this computer's install (`Account::discover`).
     pub fn looked_for_install(&self) {
         self.looked.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -297,14 +364,15 @@ impl RelayUploads {
             return;
         }
         let target = install.target;
-        // `chosen`: the registered keys a person put on the relay.
+        // `chosen`: the registered keys a person put on the relay before
+        // this build, still asked to upload once.
         let (registered, chosen, registrations): (
             BTreeSet<String>,
             BTreeSet<String>,
             Vec<agent_relay_node::relay::store::Registration>,
         ) = core.store.read(|store| {
             let registrations = upload_workspace_registrations(store, &target);
-            let (registered, chosen) = registered_keys(registrations.iter());
+            let (registered, chosen) = registered_keys(registrations.iter(), &self.auto_connect);
             (registered, chosen, registrations)
         });
         {
@@ -443,9 +511,9 @@ pub async fn watch(core: Arc<Core>, uploader: Arc<Uploader>, uploads: Arc<RelayU
     }
 }
 
-/// The session policy the uploader's sharing makes: a session joins the
-/// relay by itself, is asked to join and publishes its activity as the
-/// install shares it.
+/// The session policy beside the uploader: which sessions join the relay
+/// by themselves ([`admitted`]), and, as the install shares them, which are
+/// asked to join and publish their activity.
 pub struct UploaderPolicy {
     pub uploader: Arc<Uploader>,
     pub uploads: Arc<RelayUploads>,
@@ -524,6 +592,9 @@ pub async fn refresh_snapshots(core: Arc<Core>, uploader: Arc<Uploader>) {
         }
     }
 }
+
+#[cfg(test)]
+mod auto_connect_tests;
 
 #[cfg(test)]
 mod tests {
@@ -754,29 +825,47 @@ mod tests {
         assert!(!Admission::Unknown(None).admits(&local));
     }
 
+    /// Joining by hand asks to upload only a registration from before this
+    /// build's first start (a pending include the earlier core promised);
+    /// an automatic one never, and a fresh install's never.
     #[test]
-    fn automatically_activated_sessions_are_not_asked_to_upload() {
+    fn only_registrations_from_before_the_upgrade_are_asked_to_upload() {
+        use crate::history::auto_connect::AutoConnect;
         use agent_relay_node::relay::store::{Registration, SessionKind};
-        let registration = |id: &str, automatic: bool| {
+        let registration = |id: &str, automatic: bool, at: &str| {
             let mut r: Registration = serde_json::from_value(serde_json::json!({
                 "name": id, "agentID": id, "baseURL": "https://cast.agentrelay.com",
                 "target": {"kind": "codex", "id": id}, "title": id,
-                "registeredAt": "2026-10-29T00:00:00Z",
+                "registeredAt": at,
             }))
             .unwrap();
             r.auto_activated = automatic.then_some(true);
             r
         };
-        let added = registration("added", false);
-        let automatic = registration("automatic", true);
-        let (registered, chosen) = registered_keys([&added, &automatic].into_iter());
+        let added = registration("added", false, "2026-10-29T00:00:00Z");
+        let automatic = registration("automatic", true, "2026-10-29T00:00:00Z");
+        let later = registration("later", false, "2026-12-01T00:00:00Z");
+        let all = [&added, &automatic, &later];
         let key = |id| {
             SessionTarget::new(SessionKind::Codex, id)
                 .upload_key()
                 .unwrap()
         };
-        assert_eq!(registered, BTreeSet::from([key("added"), key("automatic")]));
+        let upgraded = AutoConnect::upgraded("2026-11-01T00:00:00Z");
+        let (registered, chosen) = registered_keys(all.into_iter(), &upgraded);
+        assert_eq!(
+            registered,
+            BTreeSet::from([key("added"), key("automatic"), key("later")])
+        );
         assert_eq!(chosen, BTreeSet::from([key("added")]));
+        // The person's choice of Auto-connect does not drop a promised include.
+        upgraded.person_changed(&serde_json::Map::from_iter([(
+            "auto_activate".into(),
+            serde_json::Value::Bool(true),
+        )]));
+        assert_eq!(registered_keys(all.into_iter(), &upgraded).1, chosen);
+        let fresh = AutoConnect::default();
+        assert!(registered_keys(all.into_iter(), &fresh).1.is_empty());
     }
 
     #[test]

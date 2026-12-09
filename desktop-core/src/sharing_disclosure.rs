@@ -15,7 +15,7 @@ pub const POLICY_TITLE: &str = "Your upload policy";
 /// sessions I choose".
 pub const SIGN_IN_POLICY_NOTE: &str = "Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another.";
 /// After the policy line, always.
-pub const RELAY_ALWAYS_SHARED: &str = "Sessions you put on the relay are always shared.";
+pub const RELAY_NOT_UPLOADED: &str = "Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that.";
 
 pub const ANTIGRAVITY_TITLE: &str = "Antigravity";
 pub const ANTIGRAVITY_DETAIL: &str = "Antigravity conversations include your requests, Antigravity's replies and the step records it saves with them, such as tool calls and reasoning, along with conversation titles and the subagent conversations it started.";
@@ -51,17 +51,17 @@ pub fn points(policy: &str) -> [(&'static str, String); 5] {
     ]
 }
 
-/// The upload policy's detail in Settings: the policy in effect, then that
-/// relay sessions are always shared.
+/// The upload policy's detail in Settings: the policy in effect, then
+/// that putting a session on the relay does not upload it.
 pub fn settings_policy(title: &str, managed: bool) -> String {
-    format!("{} {RELAY_ALWAYS_SHARED}", policy_line(title, managed))
+    format!("{} {RELAY_NOT_UPLOADED}", policy_line(title, managed))
 }
 
 /// The upload policy's detail in sign-in, which always shares only chosen
 /// sessions.
 pub fn sign_in_policy(selected_title: &str) -> String {
     format!(
-        "{} {SIGN_IN_POLICY_NOTE} {RELAY_ALWAYS_SHARED}",
+        "{} {SIGN_IN_POLICY_NOTE} {RELAY_NOT_UPLOADED}",
         policy_line(selected_title, false)
     )
 }
@@ -102,15 +102,15 @@ mod tests {
     fn the_policy_line_names_the_effective_policy_and_who_sets_it() {
         assert_eq!(
             settings_policy("Automatically upload new sessions", false),
-            "Your upload policy is “Automatically upload new sessions”. Sessions you put on the relay are always shared."
+            "Your upload policy is “Automatically upload new sessions”. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         );
         assert_eq!(
             settings_policy("Only sessions I choose", true),
-            "Your upload policy is “Only sessions I choose”. Managed by your organization. Sessions you put on the relay are always shared."
+            "Your upload policy is “Only sessions I choose”. Managed by your organization. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         );
         assert_eq!(
             sign_in_policy("Only sessions I choose"),
-            "Your upload policy is “Only sessions I choose”. Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another. Sessions you put on the relay are always shared."
+            "Your upload policy is “Only sessions I choose”. Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         );
     }
 

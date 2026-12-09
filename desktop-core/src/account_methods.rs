@@ -219,6 +219,7 @@ pub(crate) async fn account_call(
                     uploads_withheld: uploader.uploads_withheld(),
                     suggested_sharing_mode: uploader.suggested_sharing_mode(),
                     workspace_id: uploader.workspace_id(),
+                    auto_connect: Some(account.relay_uploads.auto_connect.status()),
                     ..crate::history::uploader::status_report(&status)
                 })
             })

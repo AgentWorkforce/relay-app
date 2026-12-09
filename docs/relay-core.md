@@ -539,19 +539,29 @@ background, keeps `~/.local/bin/agent-relay-probe` no older than itself
 collector again when it stopped or runs an older build, and records when a
 running uploader starts or stops failing to deliver (`upload_health`). While the older ai-hist uploader check is not clear, that failure also carries `legacy_schedule_jobs`, the fixed labels the check found (`launchd-plist`, `launchd-loaded`, `managed-cron`, `*-status-unknown`, `home-unavailable`, `legacy-installer-unsupported`), never a path or scheduler output.
 
-Sessions a person puts on the relay are uploaded (`relay::relay_uploads`):
-whenever the agents change, and on every supervision tick, each registered
-session the store holds but the install does not upload is included, once,
-unless Agent Relay activated it by itself. An automatically activated session
-follows the sharing policy instead: auto-activation admits only the sessions
-the install uploads (and those the uploader never collects), and one that stops
-uploading leaves the relay after the grace period. Once the account has looked
-and no install is attached (never connected, disconnected or signed out),
-nothing uploads, so only sessions the uploader never collects join by
-themselves. `/clear` starts a new conversation, which the policy decides
-afresh: under `selected` it is not uploaded until someone turns on Upload
-session, so an agent that joined by itself leaves after the grace period. An
-agent a person added stays. The pass reads only the registered sessions,
+Joining the relay and uploading are separate (`relay::relay_uploads`,
+`history::auto_connect`). Which sessions join by themselves is the
+`auto_activate` setting's alone: the session policy admits every session
+except one whose upload Cloud confirmed deleted (the `deleted-uploads.json`
+journal), whatever the upload policy and whether an install is attached.
+Joining by hand never includes a session for upload; the upload policy and
+each session's Upload session switch decide that. `uploader.status` carries
+`auto_connect.follows_upload_policy`; its absence means an older core.
+
+Migration, decided once at the build's first start and saved in
+`auto-connect.json` in the app data directory, so nothing changes on upgrade:
+an install whose core store already existed keeps the earlier behaviour,
+where auto-activation admits only the sessions the install uploads (and
+those the uploader never collects), until the person first sets
+`auto_activate` through `settings.set` (agents' changes do not count); a
+fresh install never has it. Under it, once the account has looked and no
+install is attached, only sessions the uploader never collects join by
+themselves, and after `/clear` under `selected` an agent that joined by
+itself leaves after the grace period. Separately, a registration a person
+made before that first start, which the earlier core would still include
+once, is still included once (registered, the store holds it, not uploaded,
+not excluded); registrations made later are not. An agent a person added
+stays. The pass reads only the registered sessions,
 in process (`delivery_status::inclusion`), never the session listing. A session whose
 inclusion was refused, or that someone stopped uploading, is not asked for
 again until it leaves the relay and returns. Already accepted explicit upload
@@ -1295,7 +1305,7 @@ agent and restarts one whose origin, token or machine address changed.
 | `relay::cloud_http` / `relay::cloud_login` | One redirect-free, bounded Cloud request; browser (loopback + PKCE) and device sign-in (2c) |
 | `relay::account` / `relay::account_methods` | Sign-in, the kept session, the account workspace, sign-out, the daemon's `CloudAccess`; the 2c bridge methods (2c) |
 | `relay::uploader` / `relay::probe_copy` | The probe's commands, stages and collector supervision; the `~/.local/bin` copy (2c) |
-| `relay::relay_uploads` | Sessions a person puts on the relay are uploaded; the sharing policy gates auto-activation (4) |
+| `relay::relay_uploads` | Joining the relay apart from uploads; only an upgraded install's Auto-connect follows the sharing policy (`history::auto_connect`) (4) |
 | `relay::cloud_chat` | Skip chat: requests, the saved conversation and project view, pushes (2c) |
 | `relay::contractor_access` | Owner grants of scoped service access to contractor seats over `CloudAccess` (members via `relay::people`); this person's own grant to a `Provisioner`; the flag and per-workspace dismissals in `contractor-access.json` (2c) |
 | `relay::spawn` | The spawn node: Relaycast `spawn:codex`/`spawn:claude`/`release` capacity, headless launches, spawned agents' registrations ([native-spawn.md](native-spawn.md)) |
@@ -1338,7 +1348,7 @@ only the bridge, headless is the daemon;
 | `RelayDesktop/DesktopTelemetry.swift` | `relay::telemetry` | 2c |
 | Core `AgentEndpoint.swift`, `DesktopConnection.swift` | `relay::links` | 2a |
 | Core `SessionUploadState.swift`, `UploadStages.swift`, `StatusDisplay.swift` (state derivations) | `relay::uploader` (typed `stage`, `needs_start`) | 2c |
-| `RelayDesktop/AppModel.swift`, `InjectableAgents.swift` (sessions on the relay are uploaded), `ProbeBridge.swift` (upload health) | `relay::relay_uploads`, `relay::account` (upload health); `AppModel.swift` is a bridge client | 4 |
+| `RelayDesktop/AppModel.swift`, `InjectableAgents.swift` (sessions on the relay), `ProbeBridge.swift` (upload health) | `relay::relay_uploads`, `relay::account` (upload health); `AppModel.swift` is a bridge client | 4 |
 
 The macOS app after PR 4: `RelayDesktopApp.swift`; `AppModel.swift` (bridge
 client: connection, account, uploader, settings) with `RelayModel.swift`,

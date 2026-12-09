@@ -147,6 +147,20 @@ pub struct UploaderStatus {
     /// uploaded sessions are in. Absent without an install or a workspace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
+    /// How sessions join the relay by themselves beside this Upload policy.
+    /// Absent from a core where Upload policy always decided that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_connect: Option<AutoConnect>,
+}
+
+/// Auto-connect: whether sessions join the relay by themselves is the
+/// `auto_activate` setting's alone, apart from what uploads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
+pub struct AutoConnect {
+    /// Only an install upgraded from a core where Upload policy decided
+    /// which sessions join by themselves: that still holds, so nothing
+    /// changed on upgrade, until the person first sets `auto_activate`.
+    pub follows_upload_policy: bool,
 }
 
 /// Health of the Claude Code cloud-session source, credential-free.

@@ -21,7 +21,7 @@ final class SharingDisclosureTests: XCTestCase {
     func testSignInNamesTheSelectedPolicyItStartsWith() {
         XCTAssertEqual(
             SharingDisclosureCopy.signInPolicy,
-            "Your upload policy is “Only sessions I choose”. Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another. Sessions you put on the relay are always shared."
+            "Your upload policy is “Only sessions I choose”. Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         )
     }
 
@@ -30,11 +30,11 @@ final class SharingDisclosureTests: XCTestCase {
     func testSettingsNamesTheEffectivePolicy() {
         XCTAssertEqual(
             GlobalSessionSharingSettings.disclosurePolicy(enforced: nil, chosen: .new),
-            "Your upload policy is “Automatically upload new sessions”. Sessions you put on the relay are always shared."
+            "Your upload policy is “Automatically upload new sessions”. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         )
         XCTAssertEqual(
             GlobalSessionSharingSettings.disclosurePolicy(enforced: .selected, chosen: .all),
-            "Your upload policy is “Only sessions I choose”. Managed by your organization. Sessions you put on the relay are always shared."
+            "Your upload policy is “Only sessions I choose”. Managed by your organization. Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
         )
         XCTAssertEqual(SharingDisclosureCopy.managed, OrganizationPolicy.managed)
     }
