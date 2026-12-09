@@ -7,8 +7,9 @@ import SwiftUI
 struct WorkspaceNavigation: View {
     /// The panel's width; Settings' panel matches it.
     static let width: CGFloat = 244
+    var relay: RelayModel
+    var updater: AppUpdater
     @Environment(AppModel.self) private var model
-    @AppStorage("workspaceNavigation.machinesCollapsed") private var machinesCollapsed = false
     /// Nil until the person opens or closes Saved views; it starts closed
     /// while there are none.
     @AppStorage("workspaceNavigation.savedViewsOpen") private var savedViewsOpen: Bool?
@@ -16,28 +17,15 @@ struct WorkspaceNavigation: View {
     var body: some View {
         let views = model.savedSessionViews.views
         let current = model.page == .sessions ? model.currentSavedSessionView : nil
+        VStack(spacing: 0) {
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                SidebarRow(title: WorkspaceSidebarCopy.home, symbol: "house", selected: model.page == .home) {
+                SidebarRow(title: WorkspaceSidebarCopy.home, symbol: "point.3.connected.trianglepath.dotted", selected: model.page == .home) {
                     model.showHome()
                 }
                 SidebarRow(title: WorkspaceSidebarCopy.sessions, symbol: "list.bullet.rectangle",
                            selected: model.page == .sessions && current == nil, count: model.localSessionTotal) {
                     model.showLocalSessions(search: "")
-                }
-
-                SidebarDisclosure(title: WorkspaceSidebarCopy.machines, open: !machinesCollapsed) {
-                    machinesCollapsed.toggle()
-                }
-                .zoomPadding(.top, 14)
-                if !machinesCollapsed {
-                    ForEach(model.machines) { machine in
-                        SidebarRow(title: machine.name, symbol: symbol(machine.kind),
-                                   selected: model.page == .machine(machine.id), count: machine.count,
-                                   tag: machine.kind == .thisComputer ? WorkspaceSidebarCopy.thisComputer : nil) {
-                            model.showMachine(machine)
-                        }
-                    }
                 }
 
                 let open = savedViewsOpen ?? !views.isEmpty
@@ -68,6 +56,9 @@ struct WorkspaceNavigation: View {
                 }
             }
             .zoomPadding(10)
+        }
+        Divider().overlay(CloudTheme.border)
+        HeaderAccountButton(relay: relay, updater: updater, expanded: true).zoomPadding(12)
         }
         .zoomFrame(width: Self.width)
         .background(CloudTheme.sidebar)

@@ -11,6 +11,7 @@ pub const SESSION_COLUMNS_KEY: &str = "sessionColumns.v1";
 #[serde(rename_all = "camelCase")]
 pub enum SessionColumn {
     Session,
+    Machine,
     Project,
     Updated,
     Relay,
@@ -25,13 +26,14 @@ pub enum SessionColumn {
     Created,
 }
 impl SessionColumn {
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::Session,
+        Self::Machine,
         Self::Status,
-        Self::Project,
         Self::Updated,
         Self::Relay,
         Self::Upload,
+        Self::Project,
         Self::Harness,
         Self::Directory,
         Self::SessionID,
@@ -42,11 +44,12 @@ impl SessionColumn {
     pub fn title(self) -> &'static str {
         match self {
             Self::Session => "Session",
+            Self::Machine => "Machine",
             Self::Project => "Project",
             Self::Updated => "Updated",
             Self::Relay => "Messages",
             Self::Upload => "Upload",
-            Self::Harness => "Harness",
+            Self::Harness => "Agent tool",
             Self::Directory => "Directory",
             Self::SessionID => "Session ID",
             Self::Status => "Status",
@@ -58,7 +61,7 @@ impl SessionColumn {
     pub fn width(self) -> i32 {
         match self {
             Self::Session => 420,
-            Self::Project => 160,
+            Self::Project | Self::Machine => 160,
             Self::Harness => 140,
             Self::Updated => 120,
             Self::Relay => 126,
@@ -82,6 +85,7 @@ impl SessionColumn {
     pub fn sort_column(self) -> Option<LocalSessionSortColumn> {
         Some(match self {
             Self::Session => LocalSessionSortColumn::Session,
+            Self::Machine => return None,
             Self::Project => LocalSessionSortColumn::Project,
             Self::Updated => LocalSessionSortColumn::Updated,
             Self::Relay => LocalSessionSortColumn::Relay,

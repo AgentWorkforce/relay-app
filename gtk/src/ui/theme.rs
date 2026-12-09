@@ -51,33 +51,33 @@ pub const LIGHT: Palette = Palette([
 ]);
 
 pub const DARK: Palette = Palette([
-    ("window", "#14191f"),
-    ("panel", "#1a2129"),
-    ("panel_alt", "#1d252e"),
-    ("card", "#1a2129"),
+    ("window", "#111c28"),
+    ("panel", "#192431"),
+    ("panel_alt", "#1c2a39"),
+    ("card", "#192431"),
     ("border", "rgba(168, 184, 200, 0.13)"),
     ("text", "#edf4fb"),
     ("secondary", "#a8b8c8"),
     ("tertiary", "#a8b8c8"),
-    ("accent", "#74b8e2"),
+    ("accent", "#84b8dc"),
     ("accent_text", "#08111a"),
-    ("accent_soft", "#223e58"),
-    ("hover", "#223e58"),
-    ("pressed", "#223e58"),
+    ("accent_soft", "#1d3042"),
+    ("hover", "#1d3042"),
+    ("pressed", "#1d3042"),
     ("green", "#63d18b"),
     ("message_connecting", "#e5bf55"),
     ("orange", "#ce9178"),
     ("red", "#f0727f"),
-    ("input", "#14191f"),
+    ("input", "#111c28"),
     ("warn_soft", "rgba(206, 145, 120, 0.14)"),
     ("error_soft", "rgba(240, 114, 127, 0.14)"),
-    ("selection", "#223e58"),
+    ("selection", "#1d3042"),
     ("switch_off", "rgba(116, 184, 226, 0.32)"),
     ("switch_thumb", "#edf4fb"),
     ("hero", "#0a1a26"),
-    ("sidebar", "#10151b"),
+    ("sidebar", "#101b29"),
     ("input_border", "rgba(116, 184, 226, 0.32)"),
-    ("ring", "#74b8e2"),
+    ("ring", "#84b8dc"),
     ("code_bg", "#0d1723"),
     ("code_fg", "#dbe5f0"),
 ]);
@@ -852,7 +852,7 @@ mod tests {
             let text = css(theme);
             assert!(!text.contains('$'), "{theme:?} leaves a $name");
         }
-        assert!(css(Theme::Dark).contains("#14191f"));
+        assert!(css(Theme::Dark).contains("#111c28"));
         assert!(css(Theme::Light).contains("#ffffff"));
     }
 

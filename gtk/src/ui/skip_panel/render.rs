@@ -1,9 +1,9 @@
 //! Drawing Home's conversation with Skip, and Skip's switch in Settings ›
 //! Messages.
 
-use super::{busy, heading, line_row, suggestion, MARK_ICON};
+use super::{busy, line_row, MARK_ICON};
 use crate::models::{
-    HOME_AWAITING_REPLY, HOME_LOADING, HOME_OFF, HOME_SUGGESTIONS, HOME_SUGGESTIONS_TITLE,
+    HOME_AWAITING_REPLY, HOME_LOADING, HOME_OFF,
     HOME_TRY_AGAIN, SKIP_CALL, SKIP_ENVIRONMENT_OFF, SKIP_ENVIRONMENT_ON, SKIP_SETTING_DETAIL,
     SKIP_SETTING_TITLE,
 };
@@ -37,7 +37,7 @@ impl App {
         let lines = if enabled { direct.lines() } else { Vec::new() };
         panel.heading.set_visible(lines.is_empty());
         panel.entry.set_sensitive(enabled);
-        panel.scope.set_visible(enabled);
+        panel.scope.set_visible(false);
         panel.off.set_visible(!enabled);
         panel.off_text.set_text(&off);
         panel.turn_on.set_sensitive(can_turn_on);
@@ -84,13 +84,7 @@ impl App {
         if let Some(error) = &direct.send_error {
             content.append(&text(error, &["skip-small", "warn"]).wrapped().copyable());
         }
-        // Questions to start with, before the conversation has any.
-        if direct.messages.as_ref().is_some_and(Vec::is_empty) && direct.outgoing.is_empty() {
-            panel.suggestions.append(&heading(HOME_SUGGESTIONS_TITLE));
-            for question in HOME_SUGGESTIONS {
-                panel.suggestions.append(&suggestion(self, question));
-            }
-        }
+
     }
 
     /// Send is offered for a typed message once the conversation has been

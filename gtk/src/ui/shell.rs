@@ -102,7 +102,7 @@ impl Shell {
         widgets::action_cursor(&account_button);
         let menu = app.on(App::show_account_menu);
         account_button.connect_clicked(move |_| menu());
-        header.append(&account_button);
+
         root.prepend(&gtk::Separator::new(gtk::Orientation::Horizontal));
         root.prepend(&header);
 
@@ -112,6 +112,11 @@ impl Shell {
         let sidebar_rows = vbox(2, &[]);
         widgets::pad(&sidebar_rows, 10, None, None);
         sidebar.append(&widgets::scrolled(&sidebar_rows));
+        sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+        let account_footer = hbox(10, &[]);
+        widgets::pad(&account_footer, 12, None, None);
+        account_footer.append(&account_button);
+        sidebar.append(&account_footer);
         body.append(&sidebar);
 
         let main = vbox(0, &[]);

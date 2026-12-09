@@ -56,11 +56,13 @@ impl HomePage {
         widgets::pad(&column, 36, Some(28), None);
         super::zoom::size(&column, COLUMN_WIDTH, -1);
         column.set_halign(gtk::Align::Center);
+        column.set_valign(gtk::Align::Center);
+        column.set_vexpand(true);
         column.append(conversation);
         let current_work = vbox(10, &[]);
-        column.append(&current_work);
+
         let personal_work = vbox(10, &[]);
-        column.append(&personal_work);
+
         let root = widgets::scrolled(&column);
         root.add_css_class("home-page");
         let (weak, page) = (app.downgrade(), root.downgrade());

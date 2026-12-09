@@ -4,7 +4,7 @@ import Foundation
 /// Linux and Windows read the same rows from
 /// `gtk/src/models/workspace_sidebar.rs`, in the same words.
 public enum WorkspaceSidebarCopy {
-    public static let home = "Home"
+    public static let home = "Orchestrator"
     public static let sessions = "Sessions"
     public static let machines = "Your machines"
     public static let savedViews = "Saved views"

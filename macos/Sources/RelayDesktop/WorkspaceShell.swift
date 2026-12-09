@@ -9,6 +9,27 @@ struct WorkspaceShell<Content: View>: View {
     var relay: RelayModel
     var updater: AppUpdater
     @ViewBuilder let content: () -> Content
+    @State private var showsSidebar = true
+    @State private var history: [Destination] = []
+    @State private var historyIndex = -1
+
+    private struct Destination: Equatable {
+        let page: DesktopPage
+        let session: LocalSessionRow?
+        static func == (lhs: Self, rhs: Self) -> Bool { lhs.page == rhs.page && lhs.session?.id == rhs.session?.id }
+    }
+    private var destination: Destination { Destination(page: model.page, session: model.selectedLocalSession) }
+    private func navigate(_ index: Int) {
+        guard history.indices.contains(index) else { return }
+        historyIndex = index
+        model.page = history[index].page
+        model.selectedLocalSession = history[index].session
+    }
+    private func remember() {
+        guard history.indices.contains(historyIndex) == false || history[historyIndex] != destination else { return }
+        history = Array(history.prefix(historyIndex + 1)) + [destination]
+        historyIndex = history.count - 1
+    }
 
     var body: some View {
         let _ = BodyEvaluations.record("WorkspaceShell")
@@ -20,12 +41,11 @@ struct WorkspaceShell<Content: View>: View {
                 Divider().hidden().overlay(CloudTheme.border)
             }
             HStack(spacing: 0) {
-                if model.page.isSettings {
-                    sidebar
-                } else {
-                    WorkspaceNavigation()
+                if showsSidebar {
+                    if model.page.isSettings { sidebar }
+                    else { WorkspaceNavigation(relay: relay, updater: updater) }
+                    Divider().hidden().overlay(CloudTheme.border)
                 }
-                Divider().hidden().overlay(CloudTheme.border)
                 VStack(spacing: 0) {
                     if model.page.isSettings {
                         topBar
@@ -38,6 +58,8 @@ struct WorkspaceShell<Content: View>: View {
             Divider().hidden().overlay(CloudTheme.border)
             WorkspaceStatusBar(relay: relay)
         }
+        .onChange(of: destination, initial: true) { remember() }
+        .onChange(of: model.readIdentity) { history = []; historyIndex = -1; remember() }
         .alert("Could not change Receive messages", isPresented: Binding(
             get: { relay.receiveMessagesError != nil },
             set: { if !$0 { relay.receiveMessagesError = nil } }
@@ -103,11 +125,19 @@ struct WorkspaceShell<Content: View>: View {
     private var globalHeader: some View {
         @Bindable var model = model
         return HStack(spacing: 20) {
-            Button { model.showHome() } label: {
-                HeaderBrandView().zoomFrame(height: 44)
+            HStack(spacing: 12) {
+                Button { showsSidebar.toggle() } label: { Image(systemName: "sidebar.left") }
+                    .help(showsSidebar ? "Hide sidebar" : "Show sidebar").accessibilityLabel(showsSidebar ? "Hide sidebar" : "Show sidebar")
+                Button { navigate(historyIndex - 1) } label: { Image(systemName: "arrow.left") }
+                    .disabled(historyIndex <= 0).accessibilityLabel("Back").keyboardShortcut("[", modifiers: .command)
+                Button { navigate(historyIndex + 1) } label: { Image(systemName: "arrow.right") }
+                    .disabled(historyIndex + 1 >= history.count).accessibilityLabel("Forward").keyboardShortcut("]", modifiers: .command)
+                Spacer(minLength: 0)
+                Button { model.showLocalSessions(); model.showsSessionSearch = true } label: { Image(systemName: "magnifyingglass") }
+                    .accessibilityLabel("Search sessions").keyboardShortcut("k", modifiers: .command)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(WorkspaceSidebarCopy.home)
+            .buttonStyle(CloudControlStyle(flat: true, height: 30, horizontalPadding: 4))
+            .zoomFrame(width: showsSidebar ? WorkspaceNavigation.width - 48 : 136)
             if model.page == .home || model.page.isMachine {
                 Text(model.page.title).zoomFont(size: 15, weight: .semibold).lineLimit(1)
                 Spacer(minLength: 0)
@@ -116,7 +146,8 @@ struct WorkspaceShell<Content: View>: View {
                     .buttonStyle(CloudControlStyle(flat: true, height: 32))
                 Spacer(minLength: 0)
             } else if model.page == .sessions && model.selectedLocalSession == nil {
-                SessionHeaderSearch(relay: relay)
+                Text("Sessions").zoomFont(size: 15, weight: .medium)
+                Spacer(minLength: 0)
             } else if !model.page.isSettings, let row = model.selectedLocalSession {
                 HStack(spacing: 12) {
                     backToSessionsButton
@@ -141,14 +172,11 @@ struct WorkspaceShell<Content: View>: View {
                 Spacer(minLength: 0)
             }
             HStack(spacing: 6) {
-                if model.page == .sessions && model.selectedLocalSession == nil {
-                    SavedSessionViewControls()
-                }
-                HeaderAccountButton(relay: relay, updater: updater)
+                if model.page.isSettings { HeaderAccountButton(relay: relay, updater: updater) }
             }
         }
         .zoomPadding(.horizontal, 24)
-        .zoomFrame(height: 64)
+        .zoomFrame(height: 48)
         .background(CloudTheme.sidebar)
     }
 
@@ -305,6 +333,7 @@ extension AppUpdateState {
 struct HeaderAccountButton: View {
     var relay: RelayModel
     var updater: AppUpdater
+    var expanded = false
     @Environment(AppModel.self) private var model
     @State private var isShowingMenu = false
     @State private var isConfirmingLogOut = false
@@ -317,12 +346,19 @@ struct HeaderAccountButton: View {
     var body: some View {
         let _ = BodyEvaluations.record("HeaderAccountButton")
         Button { isShowingMenu.toggle() } label: {
+            HStack(spacing: 10) {
             PersonAvatar(name: name, url: model.accountAvatarURL.flatMap(URL.init(string:)), size: 30)
                 .overlay(alignment: .bottomTrailing) {
                     Circle().fill(connection.color).zoomFrame(width: 7, height: 7)
                         .background(Circle().fill(CloudTheme.sidebar).zoomPadding(-2))
                 }
                 .zoomFrame(width: 40, height: 40)
+            if expanded {
+                Text(name).zoomFont(size: 13).lineLimit(1)
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.down").zoomFont(size: 10).foregroundStyle(CloudTheme.secondary)
+            }
+            }
         }
         .buttonStyle(NavButtonStyle(kind: .icon, isSelected: isShowingMenu))
         .help("Signed in as \(email)")

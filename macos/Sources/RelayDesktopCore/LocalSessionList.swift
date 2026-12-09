@@ -188,7 +188,8 @@ public struct LocalSessionRow: Identifiable, Equatable {
 }
 
 public enum LocalSessionGrouping: String, CaseIterable, Identifiable, Codable {
-    case none = "None", harness = "Harness", project = "Project", status = "Status", week = "Week"
+    case none = "None", harness = "Harness", project = "Project", status = "Status", week = "Week", thread = "Thread", machine = "Machine"
+    public var title: String { self == .none ? "No grouping" : self == .harness ? "Agent tool" : self == .thread ? "By thread" : rawValue }
     public var id: String { rawValue }
 
     /// Cloud groups weeks from Monday in UTC, independent of the machine timezone.

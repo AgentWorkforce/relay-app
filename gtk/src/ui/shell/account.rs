@@ -29,7 +29,11 @@ impl App {
         user.set_widget_name("header-person-avatar");
         user.set_halign(gtk::Align::Center);
         user.set_valign(gtk::Align::Center);
-        shell.account_button.set_child(Some(&user));
+        let row = hbox(10, &[]);
+        row.append(&user);
+        row.append(&text(&name, &[]).ellipsized());
+        row.append(&widgets::icon("pan-down-symbolic", 10));
+        shell.account_button.set_child(Some(&row));
         let email = email.unwrap_or_else(|| "Signed in".into());
         shell
             .account_button

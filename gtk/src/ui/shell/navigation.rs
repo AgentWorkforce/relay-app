@@ -3,9 +3,9 @@
 //! reference, word for word.
 
 use crate::models::{
-    MachineKind, SavedSessionView, SAVED_VIEW_DEFAULT, SAVED_VIEW_DELETE, SAVED_VIEW_NOT_BY_DEFAULT,
-    SAVED_VIEW_OPEN_BY_DEFAULT, SIDEBAR_HOME, SIDEBAR_MACHINES, SIDEBAR_NO_SAVED_VIEWS,
-    SIDEBAR_SAVED_VIEWS, SIDEBAR_SESSIONS, SIDEBAR_THIS_COMPUTER,
+    SavedSessionView, SAVED_VIEW_DEFAULT, SAVED_VIEW_DELETE, SAVED_VIEW_NOT_BY_DEFAULT,
+    SAVED_VIEW_OPEN_BY_DEFAULT, SIDEBAR_HOME, SIDEBAR_NO_SAVED_VIEWS,
+    SIDEBAR_SAVED_VIEWS, SIDEBAR_SESSIONS,
 };
 use crate::ui::app::App;
 use crate::ui::rows::{menu, on_press, MenuItems};
@@ -14,9 +14,6 @@ use crate::ui::widgets::{self, hbox, sidebar_row, text, Callback, LabelStyle, Ro
 use gtk::prelude::*;
 use gtk4 as gtk;
 
-/// Whether Your machines is closed, as the Mac's
-/// `workspaceNavigation.machinesCollapsed`.
-const MACHINES_COLLAPSED: &str = "workspaceNavigation.machinesCollapsed";
 /// Whether Saved views is open; unset until the person opens or closes it,
 /// when it starts closed while there are none.
 const SAVED_VIEWS_OPEN: &str = "workspaceNavigation.savedViewsOpen";
@@ -59,36 +56,6 @@ impl App {
                 app.set_session_search("");
             }),
         ));
-
-        let machines_open = !self.pref_bool(MACHINES_COLLAPSED).unwrap_or(false);
-        rows.append(&self.disclosure(SIDEBAR_MACHINES, machines_open, |app, open| {
-            app.set_pref_bool(MACHINES_COLLAPSED, !open)
-        }));
-        if machines_open {
-            let shown = self.with_state(|state| state.workspace.machine.clone());
-            for machine in self.workspace_machines() {
-                let icon = match machine.kind {
-                    MachineKind::ThisComputer => "computer-symbolic",
-                    MachineKind::Desktop => "video-display-symbolic",
-                    MachineKind::Cloud => "weather-overcast-symbolic",
-                    MachineKind::Servers => "network-server-symbolic",
-                };
-                let selected = page == Page::Machine && shown.as_deref() == Some(machine.id.as_str());
-                let tag = (machine.kind == MachineKind::ThisComputer).then(|| SIDEBAR_THIS_COMPUTER.to_string());
-                let title = machine.name.clone();
-                rows.append(&sidebar_row(
-                    &title,
-                    RowExtras {
-                        icon: Some(icon),
-                        selected,
-                        count: Some(machine.count),
-                        tag,
-                        ..Default::default()
-                    },
-                    self.on(move |app| app.show_machine(&machine)),
-                ));
-            }
-        }
 
         let saved_open = self.pref_bool(SAVED_VIEWS_OPEN).unwrap_or(!views.views.is_empty());
         rows.append(&self.disclosure(SIDEBAR_SAVED_VIEWS, saved_open, |app, open| {

@@ -9,7 +9,7 @@ use agent_relay_node::relay::people::{RosterAgent, RosterWhere};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, HashSet};
 
-pub const SIDEBAR_HOME: &str = "Home";
+pub const SIDEBAR_HOME: &str = "Orchestrator";
 pub const SIDEBAR_SESSIONS: &str = "Sessions";
 pub const SIDEBAR_MACHINES: &str = "Your machines";
 pub const SIDEBAR_SAVED_VIEWS: &str = "Saved views";
@@ -22,9 +22,9 @@ pub const MACHINE_SUBTITLE: &str = "Agents on the relay";
 
 // Home's words, as the Mac's `HomeCopy`.
 pub const HOME_HEADING: &str = "Ask about your agents";
-pub const HOME_PLACEHOLDER: &str = "Message Skip, or dictate with the microphone…";
+pub const HOME_PLACEHOLDER: &str = "Ask anything, or type @ to point at a person, agent or session…";
 /// Linux and Windows have no system dictation the app can start.
-pub const HOME_PLACEHOLDER_NO_DICTATION: &str = "Message Skip…";
+pub const HOME_PLACEHOLDER_NO_DICTATION: &str = HOME_PLACEHOLDER;
 pub const HOME_SCOPE: &str =
     "Your direct messages with Skip on Agent Relay: the same conversation in Skip and on your other devices.";
 pub const HOME_DICTATE: &str = "Dictate";

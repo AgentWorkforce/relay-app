@@ -263,7 +263,7 @@ final class AppModel {
         showsSessionSearch = false
         page = .sessions
     }
-    var sessionGrouping: LocalSessionGrouping = .none
+    var sessionGrouping: LocalSessionGrouping = .thread
     private(set) var hiddenSessionIDs: Set<String> = [] {
         didSet {
             // A retired hide still waiting for its exclusion keeps its old id.

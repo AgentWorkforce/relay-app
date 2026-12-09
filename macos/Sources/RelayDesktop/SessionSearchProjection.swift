@@ -59,7 +59,8 @@ struct SessionSearchSnapshot {
             if Task.isCancelled { break }
             let key: String
             switch grouping {
-            case .none: key = ""
+            case .none, .thread: key = ""
+            case .machine: key = "This computer"
             case .harness: key = harnessNames[row.source] ?? row.source
             case .project: key = row.project.isEmpty ? "No project" : row.project
             case .status: key = metadata[row.id]?.uploadState?.title ?? SessionUploadState.discovering.title
