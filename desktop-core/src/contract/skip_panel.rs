@@ -116,10 +116,20 @@ pub struct SkipAppAction {
 /// Whether this app can call Skip by voice from the panel.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
 pub struct SkipVoiceState {
+    /// A call through Agent Relay Cloud (`voice_start`) can start. Always
+    /// false with Skip on the person's own provider.
     pub available: bool,
-    /// Why calling is unavailable, in words for the person; none when it is
-    /// available.
+    /// Why such a call is unavailable, in words for the person; none when it
+    /// is available.
     pub reason: Option<String>,
+    /// How the app may talk with Skip instead, when it can: `local_turns`,
+    /// the app's own speech recognition and speech feeding
+    /// `skip_panel.ask_stream` with `spoken` set, and the answer read with
+    /// `ask_read` spoken as it arrives (`ask_cancel` when the person talks
+    /// over it). Only while the panel is on and a provider is ready. None
+    /// from an older core: no spoken loop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
