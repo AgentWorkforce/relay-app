@@ -779,7 +779,7 @@ The capability probe checks executable, sign-in and required CLI flags without a
 | `skip_panel.ask_stream` | As `skip_panel.ask` | `{"id"}`; a cancellable local provider process, owned by the authenticated bridge identity and the connection that started it. The apps use a fresh greeted connection per question; it is not a pooled socket. | 2c |
 | `skip_panel.ask_read` | `{"id","seen"}` | `{"seq","text","tool"?,"answer"?}`; reads local CLI output only on the owning connection. Foreign reads are `not_found`; terminal reads consume the result. | 2c |
 | `skip_panel.ask_cancel` | `{"id"}` | `{}`; cancels the owning local process and descendants. Foreign cancellation has no effect; connection loss also cancels its owned runs. | 2c |
-| `skip_panel.voice_state` | — | `{"available":false,"reason"}`; local Claude/Codex do not implement the former audio-call protocol. macOS dictation is a separate system text-entry control. | 2c |
+| `skip_panel.voice_state` | — | `{"available":false,"reason","mode"?}`; local Claude/Codex do not implement the former audio-call protocol. macOS dictation is a separate system text-entry control. `mode` is `local_turns` while the panel is on and a provider is available: the core can answer spoken questions (`skip_panel.ask_stream` with `spoken`); it says only that the core is ready, on every platform, and an app without speech recognition and speech of its own (GTK and Windows today) does not offer spoken turns. An older core sends no `mode` | 2c |
 | `skip_panel.voice_start` | Legacy WebRTC offer | `refused`; no Cloud request | 2c |
 | `skip_panel.voice_usage` | Legacy call usage | `invalid_params`; no Cloud request | 2c |
 
