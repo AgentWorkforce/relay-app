@@ -41,7 +41,7 @@ final class LocalAssistantTests: XCTestCase {
         XCTAssertEqual(core.callCount("messages.send"), 0)
         XCTAssertEqual(core.callCount("messages.history"), 0)
         XCTAssertEqual(core.callCount("skip_panel.voice_start"), 0)
-        XCTAssertEqual(core.callCount("skip_panel.voice_state"), 0)
+        XCTAssertEqual(core.callCount("skip_panel.voice_usage"), 0)
     }
 
     func testFailureRestoresDraftAndScopesWithoutRetry() async {
