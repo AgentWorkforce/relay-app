@@ -10,8 +10,8 @@ mod render;
 use super::app::App;
 use super::widgets::{self, hbox, text, vbox, LabelStyle};
 use crate::models::{
-    HOME_DICTATE, HOME_DICTATION_UNAVAILABLE, HOME_HEADING, HOME_PLACEHOLDER_NO_DICTATION,
-    HOME_SCOPE, HOME_SEND, SKIP_CALL, SKIP_TITLE, SKIP_YOU,
+    HOME_DICTATE, HOME_HEADING, HOME_PLACEHOLDER_NO_DICTATION, HOME_SCOPE, HOME_SEND, SKIP_CALL,
+    SKIP_TITLE, SKIP_YOU,
 };
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -22,6 +22,8 @@ const TICK: std::time::Duration = std::time::Duration::from_secs(5);
 /// Ticks between reads of whether Skip is on: 30 s.
 const STATE_TICKS: u32 = 6;
 const MARK_ICON: &str = "starred-symbolic";
+const DICTATION_UNAVAILABLE: &str = "On-device speech recognition is not implemented in this app on Linux or Windows. Recognized words cannot enter the draft here.";
+const CONVERSATION_UNAVAILABLE: &str = "On-device speech recognition and synthesis are not implemented in this app on Linux or Windows. Local text assistance remains available.";
 
 /// Home's conversation with Skip.
 pub struct SkipPanel {
@@ -36,6 +38,7 @@ pub struct SkipPanel {
     pub captured_session_keys: RefCell<std::collections::HashMap<String, Vec<String>>>,
     pub context_chips: gtk::Box,
     pub send: gtk::Button,
+    pub dictate: gtk::Button,
     /// Calling Skip: insensitive here, with the core's reason as its tooltip.
     pub call: gtk::Button,
     /// What Skip answers from, while it is on.
@@ -92,15 +95,11 @@ impl SkipPanel {
         );
         // Shown, as on the Mac, but unavailable: said so rather than hidden.
         dictate.set_sensitive(false);
-        dictate.set_tooltip_text(Some(HOME_DICTATION_UNAVAILABLE));
-        widgets::name(
-            &dictate,
-            &format!("{HOME_DICTATE}: {HOME_DICTATION_UNAVAILABLE}"),
-        );
+        dictate.set_tooltip_text(Some(DICTATION_UNAVAILABLE));
+        widgets::name(&dictate, HOME_DICTATE);
         buttons.append(&dictate);
-        // The Mac calls Skip from here; this app has no voice connection, so
-        // the button is shown unavailable with the core's reason (drawn in
-        // `render`).
+        // Even an explicit local_turns capability cannot enable this until
+        // this app has a native on-device STT/TTS driver on Linux/Windows.
         let call = widgets::icon_button(
             "call-start-symbolic",
             SKIP_CALL,
@@ -153,6 +152,7 @@ impl SkipPanel {
             captured_session_keys: RefCell::default(),
             context_chips,
             send,
+            dictate,
             call,
             scope,
             suggestions,
