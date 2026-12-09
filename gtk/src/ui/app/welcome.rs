@@ -65,11 +65,6 @@ impl App {
             (account, error, state.starting_sign_in)
         });
         let panel = vbox(28, &[]);
-        // Signing in chooses to share only the sessions picked later: said
-        // before any button that makes that choice, as the Mac does.
-        panel.append(&crate::ui::sharing_disclosure::disclosure(
-            &crate::models::sign_in_disclosure_policy(),
-        ));
         panel.append(&self.sign_in_choices(starting));
         let works = vbox(0, &["signin-works-with"]);
         crate::ui::zoom::margins(&works, 12, 0, 0, 0);
