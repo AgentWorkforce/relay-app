@@ -1,4 +1,5 @@
 use super::*;
+use chrono::TimeZone;
 
 pub(super) fn diagnostics_has_one_heading_and_single_line_request_columns(
     runtime: &tokio::runtime::Runtime,
@@ -6,11 +7,22 @@ pub(super) fn diagnostics_has_one_heading_and_single_line_request_columns(
     let case = Case::new(runtime);
     case.sign_in();
     case.app.show_window();
-    case.core.answer("diagnostics.requests", json!({"entries": [{
-        "id": "parity-row", "started_at_ms": 0, "service": "Cloud", "method": "GET",
-        "endpoint": "https://example.invalid/a/very/long/workspace/path", "request": "{}", "response": "{}",
-        "status": 503, "duration_ms": 650, "failed": true
-    }]}));
+    let entry = |id: &str, hour, minute, second| {
+        let started = chrono::Local
+            .with_ymd_and_hms(2026, 12, 9, hour, minute, second)
+            .single()
+            .expect("fixture local time")
+            .timestamp_millis();
+        json!({"id": id, "started_at_ms": started, "service": "Cloud", "method": "GET",
+            "endpoint": "https://example.invalid/a/very/long/workspace/path", "request": "{}", "response": "{}",
+            "status": 503, "duration_ms": 650, "failed": true})
+    };
+    case.core.answer(
+        "diagnostics.requests",
+        json!({"entries": [
+            entry("thin-digits", 11, 11, 11), entry("wide-digits", 8, 8, 8)
+        ]}),
+    );
     case.app.go(Page::Settings(Pane::Diagnostics));
     case.app.refresh_request_log();
     case.pump(|case| {
@@ -37,26 +49,47 @@ pub(super) fn diagnostics_has_one_heading_and_single_line_request_columns(
             headings, 2,
             "One sidebar destination and one content heading"
         );
-        let mut row = None;
+        let mut rows = Vec::new();
         walk(&shell.settings.column.clone().upcast(), &mut |widget| {
             if widget.has_css_class("request-compact-row") {
-                row = widget.clone().downcast::<gtk::Box>().ok();
+                rows.push(widget.clone().downcast::<gtk::Box>().unwrap());
             }
         });
-        let row = row.expect("rendered request row");
-        let fields = labels(&row);
-        assert!(fields[0].starts_with("GET "));
-        assert_eq!(fields[1].len(), 8);
-        assert_eq!(fields[1].matches(':').count(), 2);
-        assert_eq!(&fields[2..], &["503", "650 ms"]);
-        let mut previous_right = 0.0;
-        walk(&row.clone().upcast(), &mut |widget| {
-            if let Some(label) = widget.downcast_ref::<gtk::Label>() {
-                assert_eq!(label.layout().line_count(), 1);
-                let bounds = label.compute_bounds(&row).unwrap();
-                assert!(bounds.x() >= previous_right);
-                previous_right = bounds.x() + bounds.width();
-            }
-        });
+        assert_eq!(rows.len(), 2);
+        let mut columns = Vec::new();
+        for (row, clock) in rows.iter().zip(["11:11:11", "08:08:08"]) {
+            let fields = labels(row);
+            assert!(fields[0].starts_with("GET "));
+            assert_eq!(&fields[1..], &[clock, "503", "650 ms"]);
+            let mut previous_right = 0.0;
+            let mut bounds = Vec::new();
+            walk(&row.clone().upcast(), &mut |widget| {
+                if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                    let area = label.compute_bounds(row).unwrap();
+                    assert!(
+                        area.x() >= previous_right,
+                        "request columns must not overlap"
+                    );
+                    previous_right = area.x() + area.width();
+                    if !label.has_css_class("request-endpoint") {
+                        let (text_width, text_height) = label.layout().pixel_size();
+                        assert!(
+                            text_width <= label.width(),
+                            "metadata must fit its allocated width"
+                        );
+                        assert!(
+                            text_height <= label.height(),
+                            "metadata must fit its allocated height"
+                        );
+                        bounds.push((area.x(), area.width()));
+                    }
+                }
+            });
+            columns.push(bounds);
+        }
+        assert_eq!(
+            columns[0], columns[1],
+            "different clock digits must not move any metadata column"
+        );
     }
 }

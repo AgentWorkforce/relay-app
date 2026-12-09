@@ -251,8 +251,6 @@ struct WorkspaceShell<Content: View>: View {
         SidebarRow(title: title, symbol: symbol, icon: icon, selected: selected, count: count, live: live,
                    badge: badge, action: action)
     }
-
-
 }
 
 /// The window's footer: the machine's session count and live agents. Its
