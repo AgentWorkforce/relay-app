@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Sign-in is shorter.** On macOS and Linux, the sign-in screen no longer shows the *Before you choose what to share* explainer. It is still in Settings › Session sharing, next to the upload policy it describes.
+
 - **Session details show when an agent is ending.** On macOS, Linux and Windows, ending a spawned agent shows a progress indicator and “Ending agent…” in its details until the operation finishes. Switching to another session keeps that feedback and any failure with the session being ended.
 
 - **macOS:** Reconnecting keeps an unanswered page question in its original composer; Home restores its own draft and chosen context separately.

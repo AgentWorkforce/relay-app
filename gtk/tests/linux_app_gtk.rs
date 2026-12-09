@@ -1246,14 +1246,10 @@ fn signed_out_shows_sign_in_and_records_the_launch(runtime: &tokio::runtime::Run
         .window_labels()
         .contains(&"Works with all your agents".to_string()));
     assert!(!buttons(case.app.window(), "Continue with Google").is_empty());
-    // The sharing disclosure is said before the sign-in buttons choose to
-    // share only the sessions picked later.
+    // The sharing disclosure lives in Settings › Session sharing, not in
+    // sign-in.
     let labels = case.window_labels();
-    assert!(labels.contains(&agent_relay_app::models::sharing_disclosure_copy::TITLE.to_string()));
-    assert!(labels.contains(&agent_relay_app::models::sign_in_disclosure_policy()));
-    assert!(labels.contains(
-        &agent_relay_app::models::sharing_disclosure_copy::HIDE_DELETE_DETAIL.to_string()
-    ));
+    assert!(!labels.contains(&agent_relay_app::models::sharing_disclosure_copy::TITLE.to_string()));
     // The fake core reports the production site, so no "Development"
     // badge, whatever site this binary was built for: the core's word
     // wins (`signed_out_names_a_development_site` has the other answer).
