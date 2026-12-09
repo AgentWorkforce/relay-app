@@ -2,6 +2,21 @@
 use super::*;
 use agent_relay_app::models::{SessionColumn, SessionColumnLayout, SESSION_COLUMNS_KEY};
 
+pub(super) fn set_window_size(case: &Case, width: i32, height: i32) {
+    let window = case.app.window();
+    window.unmaximize();
+    window.set_default_size(width, height);
+    if cfg!(windows) {
+        // GDK's Win32 backend applies a changed default size when mapping,
+        // rather than resizing an already shown window. Keep the same window
+        // and table controls; Linux and macOS exercise the live resize path.
+        window.set_visible(false);
+        window.present();
+    }
+    case.pump(|_| (window.width() - width).abs() <= 8);
+    case.settle();
+}
+
 fn table_fits_live_resize_without_changing_display(runtime: &tokio::runtime::Runtime) {
     let case = Case::seeded(
         runtime,
@@ -32,14 +47,11 @@ fn table_fits_live_resize_without_changing_display(runtime: &tokio::runtime::Run
         .and_downcast::<gtk::ScrolledWindow>()
         .expect("The actual outer table scroller");
     let window = case.app.window();
-    window.unmaximize();
     let mut retained_row = None;
     for (width, machine_visible) in [(980, false), (1280, true), (1100, true), (980, false)] {
-        // Keep the same mapped window and table: recreating either would miss
+        // Keep the same window and table controls: recreating either would miss
         // the resize callback and compact-to-wide restoration regression.
-        window.set_default_size(width, 800);
-        case.pump(|_| (window.width() - width).abs() <= 8);
-        case.settle();
+        set_window_size(&case, width, 800);
         assert!(window.is_mapped());
         assert!(shell.agent_chats.root.width() > 0);
         let horizontal = outer.hadjustment();
@@ -165,7 +177,7 @@ fn optional_columns_fit_1008_and_keep_saved_display(runtime: &tokio::runtime::Ru
     let saved = Preferences::load(case.prefs_path.clone())
         .get(SESSION_COLUMNS_KEY)
         .cloned();
-    case.app.window().set_default_size(1280, 800);
+    set_window_size(&case, 1280, 800);
     case.pump(|case| case.app.window().width() == 1280 && !case.chats().is_empty());
     case.settle();
     let shell = case.app.shell().unwrap();
@@ -255,7 +267,7 @@ fn optional_columns_fit_1008_and_keep_saved_display(runtime: &tokio::runtime::Ru
 fn compact_uploads_expose_full_state_and_distinct_glyphs(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
-    case.app.window().set_default_size(980, 800);
+    set_window_size(&case, 980, 800);
     case.pump(|case| {
         case.app.window().width() == 980 && case.chats().contains(&"codex:one".into())
     });
