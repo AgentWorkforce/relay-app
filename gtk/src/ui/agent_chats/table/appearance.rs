@@ -52,10 +52,16 @@ pub(super) fn status(value: &str) -> gtk::Widget {
     root.upcast()
 }
 
-pub(super) fn upload(app: &App, row: &LocalSessionRow) -> gtk::Widget {
+pub(super) fn upload(app: &App, row: &LocalSessionRow, icon_only: bool) -> gtk::Widget {
     let root = hbox(6, &[]);
     let Some(upload) = &row.upload else {
-        root.append(&text("Indexing", &["secondary"]));
+        if icon_only {
+            root.append(&widgets::glyph("clock", 14, "secondary"));
+        } else {
+            root.append(&text("Indexing", &["secondary"]));
+        }
+        root.set_tooltip_text(Some("Indexing"));
+        widgets::name(&root, "Indexing");
         return root.upcast();
     };
     let state = app.with_state(|s| SessionUploadState::of(upload, s.status.as_ref()));
@@ -82,7 +88,10 @@ pub(super) fn upload(app: &App, row: &LocalSessionRow) -> gtk::Widget {
     } else {
         state.icon_title().trim_end_matches('…').into()
     };
-    root.append(&text(&label, &["secondary"]).ellipsized());
+    if !icon_only {
+        root.append(&text(&label, &["secondary"]).ellipsized());
+    }
+    widgets::name(&root, &format!("Upload for {}: {label}", row.title()));
     root.set_tooltip_text(Some(state.detail()));
     root.upcast()
 }

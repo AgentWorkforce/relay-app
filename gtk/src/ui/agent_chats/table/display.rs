@@ -14,6 +14,18 @@ const GROUPS: [&str; 7] = [
 const GROUP_VALUES: [u32; 7] = [5, 0, 1, 2, 3, 6, 4];
 
 pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
+    let weak = app.downgrade();
+    let previous = std::cell::Cell::new(0);
+    panel.root.add_tick_callback(move |root, _| {
+        let width = (root.width() as f64 / crate::ui::zoom::current().factor()).round() as i32;
+        // Recompute shrinking columns as well as the compact breakpoint.
+        if width > 0 && previous.replace(width) != width {
+            if let Some(app) = weak.upgrade() {
+                app.render_agent_chats();
+            }
+        }
+        gtk::glib::ControlFlow::Continue
+    });
     let ask = gtk::Entry::new();
     ask.set_hexpand(true);
     ask.set_placeholder_text(Some("Ask Skip about these sessions…"));

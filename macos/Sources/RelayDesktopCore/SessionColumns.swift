@@ -62,6 +62,7 @@ public struct SessionColumnLayout: Equatable {
     public private(set) var order = SessionColumn.allCases
     public private(set) var hidden = Set(SessionColumn.allCases.filter { !$0.defaultVisible })
     public private(set) var widths: [SessionColumn: CGFloat] = [:]
+    public private(set) var hidesUploadLabel = false
     public var visible: [SessionColumn] { order.filter { !hidden.contains($0) } }
     /// Give long session titles spare space, even after columns are reordered.
     public var expandingColumn: SessionColumn? { visible.contains(.session) ? .session : visible.last }
@@ -88,6 +89,25 @@ public struct SessionColumnLayout: Equatable {
         })) ?? Data()
     }
     public func width(for column: SessionColumn) -> CGFloat { widths[column] ?? column.width }
+    /// Match the prototype's compact table without saving responsive changes
+    /// over the person's Display choices or column widths.
+    public func presented(in availableWidth: CGFloat) -> Self {
+        guard availableWidth.isFinite, availableWidth > 0 else { return self }
+        let compact = availableWidth <= 760
+        guard compact || availableWidth < minimumWidth else { return self }
+        var result = self
+        let core: Set<SessionColumn> = [.session, .status, .updated, .relay, .upload]
+        let retained = compact ? visible.filter { core.contains($0) } : visible
+        let kept = retained.isEmpty ? Array(visible.prefix(1)) : retained
+        result.hidden.formUnion(visible.filter { !kept.contains($0) })
+        result.hidesUploadLabel = compact
+        if compact { for column in kept { result.widths[column] = column == .upload ? 24 : column.width } }
+        if let expanding = result.expandingColumn {
+            let fixed = kept.filter { $0 != expanding }.reduce(CGFloat(64 + kept.count * 12)) { $0 + result.width(for: $1) }
+            result.widths[expanding] = max(compact ? 120 : 30, availableWidth - fixed)
+        }
+        return result
+    }
     public mutating func setWidth(_ width: CGFloat, for column: SessionColumn) {
         guard width.isFinite else { return }
         widths[column] = min(1200, max(column.minimumWidth, width.rounded()))

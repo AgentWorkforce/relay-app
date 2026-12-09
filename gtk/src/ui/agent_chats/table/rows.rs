@@ -72,7 +72,9 @@ fn table_row(
                 }
             }
             SessionColumn::Status => holder.append(&appearance::status(&activity(app, row))),
-            SessionColumn::Upload => holder.append(&appearance::upload(app, row)),
+            SessionColumn::Upload => {
+                holder.append(&appearance::upload(app, row, layout.hides_upload_label()))
+            }
             _ => {
                 let value = match column {
                     SessionColumn::Machine => gtk::glib::host_name().to_string(),

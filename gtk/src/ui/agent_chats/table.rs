@@ -21,7 +21,8 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
         .shell()
         .map(|s| s.pages.sessions.grouping.get())
         .unwrap_or(5);
-    let layout = app.session_columns();
+    let width = (panel.root.width() as f64 / crate::ui::zoom::current().factor()).round() as i32;
+    let layout = app.session_columns().presented(width);
     let selection = app.with_state(|state| state.session_selection.clone());
     let groups = match app.topics_source() {
         TopicsSource::WorkGroups(groups) => TopicsSource::WorkGroups(
@@ -359,7 +360,9 @@ fn column_header(
         .map(|s| s.pages.sessions.sort.get())
         .unwrap_or_default();
     let active = column.sort_column() == Some(sort.column);
-    let label = if column == SessionColumn::Session {
+    let label = if column == SessionColumn::Upload && layout.hides_upload_label() {
+        String::new()
+    } else if column == SessionColumn::Session {
         format!("Session  {}", panel.pager.total())
     } else if active {
         format!(
@@ -371,6 +374,7 @@ fn column_header(
         column.title().into()
     };
     let button = gtk::Button::with_label(&label);
+    widgets::name(&button, column.title());
     button.add_css_class("flat");
     if active {
         button.add_css_class("sort-active");
