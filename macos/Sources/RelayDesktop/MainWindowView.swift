@@ -58,9 +58,7 @@ struct MainWindowView: View {
     /// Home, as Skip is told about it. Only Home talks to Skip.
     private var skipPage: SkipPageSnapshot? {
         guard model.skipPanel.isEnabled, model.page == .home else { return nil }
-        let rows = model.sessionSearchSource.rows(model: model, relay: model.relay).values
-        let sessions = SkipPageDescriber.sessions(Array(rows.prefix(60)), search: "")
-        return SkipPageSnapshot(key: "local-assistant", title: "Skip", text: sessions.text, basis: sessions.basis)
+        return model.skipPanel.visiblePage(owner: model.readIdentity, hidden: model.hiddenSessionIDs)
     }
 
     /// Whose pages these are: another site, person or workspace starts

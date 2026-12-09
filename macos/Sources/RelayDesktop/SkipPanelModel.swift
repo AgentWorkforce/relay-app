@@ -139,6 +139,7 @@ final class SkipPanelModel {
     var draft = ""
     var scopes: [OrchestratorScope] = []
     private var capturedContext: [String: String] = [:]
+    @ObservationIgnored private var visibleSessionRows: [LocalSessionRow] = []
     /// The page conversation's own composer (`SkipPanelView`): its typed
     /// questions, and one taken back when the connection drops. Never Home's
     /// direct-message draft, so a call's words never become a message.
@@ -220,6 +221,7 @@ final class SkipPanelModel {
             draft = ""
             scopes = []
             capturedContext = [:]
+            visibleSessionRows = []
             pageDraft = ""
             error = nil
             // The page shown is read again for whoever is signed in now.
@@ -453,10 +455,21 @@ final class SkipPanelModel {
     }
 
     /// Runs the selected local provider. No Relay messages or hosted fallback.
-    func sendLocal() async {
+    func sendLocal(taskTopics: [WorkGroupTopic]? = nil, taskOwner: String? = nil) async {
         guard canSendLocal else { return }
+        guard taskOwner == nil || taskOwner == identity else { return }
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        let context = scopes
+        let context = scopes.map { scope -> OrchestratorScope in
+            guard scope.kind == "Task", scope.reference.hasPrefix("work-group:") else { return scope }
+            let id = String(scope.reference.dropFirst("work-group:".count))
+            if let group = taskTopics?.first(where: { $0.id == id }),
+               let (current, detail) = OrchestratorEvidence.task(group, visible: visibleSessionRows) {
+                capturedContext[scope.id] = detail
+                return current
+            }
+            capturedContext[scope.id] = "No current owner-qualified task evidence is available. Reference only; the task may have expired or become unavailable."
+            return OrchestratorScope(kind: "Task", title: "Unavailable task", reference: scope.reference)
+        }
         let requestContext = context.isEmpty ? nil : context.map {
             "\($0.kind): \($0.title)\nReference: \($0.reference)\n\(capturedContext[$0.id] ?? "Only the reference is available; no transcript has been read.")"
         }.joined(separator: "\n\n")
@@ -482,9 +495,36 @@ final class SkipPanelModel {
         if identity == owner, generation == requestGeneration { localTask = nil }
     }
 
-    func captureContext(reference: String, text: String) {
-        guard isEnabled else { return }
-        capturedContext[reference] = String(text.suffix(10_000))
+    /// A picker choice belongs to the owner and connection that displayed it.
+    struct ContextSelectionToken: Equatable {
+        fileprivate let owner: String
+        fileprivate let generation: Int
+    }
+
+    var contextSelectionToken: ContextSelectionToken {
+        ContextSelectionToken(owner: identity, generation: generation)
+    }
+
+    func recordVisibleSessions(_ rows: [LocalSessionRow], owner: String) {
+        guard isEnabled, owner == identity else { return }
+        visibleSessionRows = Array(rows.prefix(60))
+    }
+
+    func visibleSessions(owner: String) -> [LocalSessionRow] {
+        isEnabled && owner == identity ? visibleSessionRows : []
+    }
+
+    func visiblePage(owner: String, hidden: Set<String> = []) -> SkipPageSnapshot {
+        let rows = visibleSessions(owner: owner).filter { !hidden.contains($0.id) }
+        let sessions = SkipPageDescriber.sessions(rows, search: "")
+        return SkipPageSnapshot(key: "local-assistant", title: "Skip", text: sessions.text, basis: sessions.basis)
+    }
+
+    @discardableResult
+    func captureContext(reference: String, text: String, token: ContextSelectionToken? = nil) -> Bool {
+        guard isEnabled, token == nil || token == contextSelectionToken else { return false }
+        capturedContext[reference] = String(text.prefix(10_000))
+        return true
     }
 
     private func restorePendingDraft() {
@@ -496,6 +536,7 @@ final class SkipPanelModel {
 
     private func invalidateLocalRequest() {
         generation += 1
+        visibleSessionRows = []
         localTask?.cancel()
         localTask = nil
         isSettingPending = false

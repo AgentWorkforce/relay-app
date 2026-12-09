@@ -43,6 +43,8 @@ mod messages;
 mod mobile_native_continuation;
 mod openclaw_tools;
 mod optimistic;
+mod orchestrator_evidence;
+pub use orchestrator_evidence::*;
 pub use optimistic::ClaudeDeliveryStatusOptimistic;
 mod coordination_advisories;
 mod organization_policy;

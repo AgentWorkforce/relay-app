@@ -205,7 +205,7 @@ fn rows_per_page(case: &Case, rows: usize) {
         .set_selected(index as u32);
 }
 
-fn show_hidden_control(case: &Case) -> gtk::CheckButton {
+fn show_hidden_control(case: &Case) -> gtk::Switch {
     let mut display = None;
     walk(
         case.app
@@ -224,15 +224,19 @@ fn show_hidden_control(case: &Case) -> gtk::CheckButton {
     );
     let display = display.expect("Display");
     display.popup();
-    let mut checks = Vec::new();
+    let mut switches = Vec::new();
+    let mut labelled = false;
     walk(display.popover().unwrap().upcast_ref(), &mut |widget| {
-        if let Some(check) = widget.downcast_ref::<gtk::CheckButton>() {
-            if check.label().as_deref() == Some("Show hidden sessions") {
-                checks.push(check.clone());
-            }
+        if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+            labelled |= label.text() == "Show hidden sessions";
+        }
+        if let Some(switch) = widget.downcast_ref::<gtk::Switch>() {
+            switches.push(switch.clone());
         }
     });
-    checks.pop().expect("Show hidden sessions")
+    assert!(labelled, "Display labels its hidden-session switch");
+    assert_eq!(switches.len(), 1, "Display has one hidden-session switch");
+    switches.pop().expect("Show hidden sessions")
 }
 
 fn paged_case(runtime: &tokio::runtime::Runtime) -> Case {

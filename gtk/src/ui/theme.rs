@@ -241,8 +241,9 @@ button.skip-link label, button.skip-link image { color: $accent; }
 .session-table-row checkbutton, .session-table-header checkbutton { min-width: 28px; min-height: 20px; padding: 0; margin: 0; }
 .session-table-row checkbutton check, .session-table-header checkbutton check { min-width: 9px; min-height: 9px; margin: 0; padding: 0; border: 1px solid $tertiary; border-radius: 2px; background: transparent; }
 .session-table-row checkbutton check:checked, .session-table-header checkbutton check:checked { background: $accent; }
-.session-table-row switch { min-width: 30px; min-height: 18px; border: 0; background: $switch_off; margin: 0; padding: 0; }
+.session-table-row switch { min-width: 30px; min-height: 18px; border: 0; background: alpha($text, 0.16); margin: 0; padding: 0; }
 .session-table-row switch:checked { background: $accent; }
+.session-table-row switch:disabled { opacity: 0.4; }
 .session-table-row switch slider { min-width: 14px; min-height: 14px; border: 0; margin: 2px; background: white; padding: 0; }
 .session-table-avatar { background: white; border-radius: 100%; }
 .agent-tile.session-table-badge { min-width: 11px; min-height: 11px; padding: 0; border-radius: 100%; border: 1.5px solid white; background: $window; }

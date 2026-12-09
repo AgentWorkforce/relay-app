@@ -15,9 +15,19 @@ pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
     let ask = gtk::Entry::new();
     ask.set_hexpand(true);
     ask.set_placeholder_text(Some("Ask Skip about these sessions…"));
+    let draft_owner = track_ask_owner(app, &ask);
     let send = std::rc::Rc::new(app.on({
         let ask = ask.clone();
         move |app| {
+            if draft_owner.borrow().as_ref()
+                != Some(&(
+                    app.projects_identity(),
+                    app.with_state(|state| state.generation),
+                ))
+            {
+                ask.set_text("");
+                return;
+            }
             if ask.text().trim().is_empty() || !app.skip_enabled() {
                 return;
             }
@@ -33,6 +43,22 @@ pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
                 reference: format!("[Sessions filter: {title}]"),
             };
             if let Some(shell) = app.shell() {
+                let visible = shell.agent_chats.keys.borrow().clone();
+                let rows: Vec<_> = app
+                    .session_rows()
+                    .into_iter()
+                    .filter(|row| visible.contains(&row.key()) && !app.session_hidden(&row.key()))
+                    .take(60)
+                    .collect();
+                shell.skip.captured_context.borrow_mut().insert(
+                    scope.reference.clone(),
+                    crate::models::skip_sessions_page(
+                        &rows,
+                        &filter,
+                        chrono::Utc::now().timestamp_millis(),
+                    )
+                    .text,
+                );
                 {
                     let mut scopes = shell.skip.scopes.borrow_mut();
                     if !scopes.contains(&scope) {
@@ -69,6 +95,27 @@ pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
         }
     });
     panel.search_controls.append(&display);
+}
+
+type AskOwner = std::rc::Rc<std::cell::RefCell<Option<(String, u64)>>>;
+
+fn track_ask_owner(app: &App, ask: &gtk::Entry) -> AskOwner {
+    let draft_owner: AskOwner = std::rc::Rc::default();
+    let owner = draft_owner.clone();
+    let weak = app.downgrade();
+    ask.connect_changed(move |field| {
+        if field.text().is_empty() {
+            owner.replace(None);
+        } else if owner.borrow().is_none() {
+            if let Some(app) = weak.upgrade() {
+                owner.replace(Some((
+                    app.projects_identity(),
+                    app.with_state(|state| state.generation),
+                )));
+            }
+        }
+    });
+    draft_owner
 }
 
 fn display_options(app: &App, pop: &gtk::Popover) {

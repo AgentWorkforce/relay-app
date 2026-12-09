@@ -100,7 +100,7 @@ impl App {
     }
 
     fn local_assistant_page(&self) -> SkipPageSnapshot {
-        let rows = self.local_session_rows();
+        let rows = super::context::visible_sessions(self);
         let page =
             crate::models::skip_sessions_page(&rows, "", chrono::Utc::now().timestamp_millis());
         SkipPageSnapshot::new("local-assistant".into(), "Skip".into(), page.text)
@@ -118,7 +118,25 @@ impl App {
         if typed.is_empty() {
             return;
         }
-        let scopes = shell.skip.scopes.borrow().clone();
+        let scopes = shell
+            .skip
+            .scopes
+            .borrow()
+            .iter()
+            .map(|scope| {
+                if scope.kind == "Task" {
+                    let (current, detail) = super::context::task_evidence(self, scope);
+                    shell
+                        .skip
+                        .captured_context
+                        .borrow_mut()
+                        .insert(current.reference.clone(), detail);
+                    current
+                } else {
+                    scope.clone()
+                }
+            })
+            .collect::<Vec<_>>();
         let text = crate::models::orchestrator_message(&typed, &scopes);
         let mut page = self.local_assistant_page();
         if !scopes.is_empty() {

@@ -19,6 +19,10 @@ pub(super) fn button(app: &App, entry: &Input) -> gtk::MenuButton {
     let input = entry.clone();
     popover.connect_show(move |pop| {
         if let Some(app) = weak.upgrade() {
+            if !app.skip_enabled() {
+                pop.popdown();
+                return;
+            }
             categories(&app, pop, &input);
             app.refresh_work_groups();
         }
@@ -34,6 +38,8 @@ pub(super) fn button(app: &App, entry: &Input) -> gtk::MenuButton {
 }
 
 fn categories(app: &App, pop: &gtk::Popover, entry: &Input) {
+    let identity = app.projects_identity();
+    let generation = app.with_state(|state| state.generation);
     let content = vbox(6, &[]);
     widgets::pad(&content, 14, None, None);
     crate::ui::zoom::size(&content, 300, -1);
@@ -52,19 +58,35 @@ fn categories(app: &App, pop: &gtk::Popover, entry: &Input) {
         words.append(&text(detail, &["caption", "secondary"]));
         choice.set_child(Some(&words));
         let (app, pop, entry) = (app.clone(), pop.clone(), entry.clone());
-        choice.connect_clicked(move |_| choices(&app, &pop, &entry, kind));
+        let identity = identity.clone();
+        choice.connect_clicked(move |_| {
+            if current(&app, &identity, generation) {
+                choices(&app, &pop, &entry, kind);
+            } else {
+                pop.popdown();
+            }
+        });
         content.append(&choice);
     }
     pop.set_child(Some(&content));
 }
 
 fn choices(app: &App, pop: &gtk::Popover, entry: &Input, kind: &'static str) {
+    let identity = app.projects_identity();
+    let generation = app.with_state(|state| state.generation);
     let content = vbox(10, &[]);
     widgets::pad(&content, 14, None, None);
     crate::ui::zoom::size(&content, 300, -1);
     let back = widgets::button(&format!("‹ {kind}"), &["flat"], {
         let (app, pop, entry) = (app.clone(), pop.clone(), entry.clone());
-        move || categories(&app, &pop, &entry)
+        let identity = identity.clone();
+        move || {
+            if current(&app, &identity, generation) {
+                categories(&app, &pop, &entry)
+            } else {
+                pop.popdown()
+            }
+        }
     });
     content.append(&back);
     let search = gtk::SearchEntry::new();
@@ -92,8 +114,13 @@ fn choices(app: &App, pop: &gtk::Popover, entry: &Input, kind: &'static str) {
         }
         choice.set_child(Some(&words));
         let (entry, pop, app) = (entry.clone(), pop.clone(), app.clone());
+        let identity = identity.clone();
         let label = format!("{title} {detail}").to_lowercase();
         choice.connect_clicked(move |_| {
+            if !current(&app, &identity, generation) {
+                pop.popdown();
+                return;
+            }
             if entry.text().ends_with('@') {
                 let mut text = entry.text().to_string();
                 text.pop();
@@ -127,46 +154,27 @@ fn choices(app: &App, pop: &gtk::Popover, entry: &Input, kind: &'static str) {
     pop.set_child(Some(&content));
 }
 
+fn current(app: &App, identity: &str, generation: u64) -> bool {
+    app.skip_enabled()
+        && app.projects_identity() == identity
+        && app.with_state(|state| state.generation == generation)
+}
+
 fn references(app: &App, kind: &str) -> Vec<(String, String, String)> {
+    let visible = visible_sessions(app);
+    let now = chrono::Utc::now();
     match kind {
         "Task" => {
             if let crate::models::TopicsSource::WorkGroups(groups) = app.topics_source() {
-                if !groups.is_empty() {
-                    return groups
-                        .into_iter()
-                        .map(|group| {
-                            let reference = format!("[Task: {}; group: {}]", group.label, group.id);
-                            (
-                                group.label,
-                                format!(
-                                    "{}\n{}",
-                                    crate::models::work_group_sessions(group.member_count),
-                                    group
-                                        .members
-                                        .iter()
-                                        .flat_map(|member| member.flattened())
-                                        .take(60)
-                                        .map(|member| format!(
-                                            "{} [{}]",
-                                            member.name,
-                                            member.session.key()
-                                        ))
-                                        .collect::<Vec<_>>()
-                                        .join("\n")
-                                ),
-                                reference,
-                            )
-                        })
-                        .collect();
-                }
+                return groups
+                    .iter()
+                    .filter_map(|group| {
+                        crate::models::orchestrator_task_evidence(group, &visible, now)
+                    })
+                    .map(|(scope, detail)| (scope.title, detail, scope.reference))
+                    .collect();
             }
-            app.with_state(|state| state.workspace.topics())
-                .into_iter()
-                .map(|topic| {
-                    let reference = format!("[Task: {}; project: {}]", topic.name, topic.id);
-                    (topic.name, topic.summary, reference)
-                })
-                .collect()
+            Vec::new()
         }
         "Agent" | "Person" => app.with_state(|state| {
             let mut agents: Vec<_> = state
@@ -180,7 +188,19 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String)> {
                 .map(|agent| {
                     (
                         agent.name.clone(),
-                        agent.description.clone(),
+                        format!(
+                            "{}\n{}",
+                            agent.description,
+                            crate::models::orchestrator_metadata(
+                                &crate::models::orchestrator_roster_rows(
+                                    agent,
+                                    &state.roster,
+                                    &visible
+                                ),
+                                None,
+                                now
+                            )
+                        ),
                         format!(
                             "[{kind}: @{}]",
                             agent.address.as_ref().unwrap_or(&agent.name)
@@ -189,8 +209,7 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String)> {
                 })
                 .collect()
         }),
-        "Session" => app
-            .session_rows()
+        "Session" => visible
             .into_iter()
             .take(200)
             .map(|row| {
@@ -209,7 +228,45 @@ fn references(app: &App, kind: &str) -> Vec<(String, String, String)> {
             .collect(),
         _ => ["Today", "This week", "This month"]
             .into_iter()
-            .map(|time| (time.into(), String::new(), format!("[Time: {time}]")))
+            .map(|time| {
+                (
+                    time.into(),
+                    crate::models::orchestrator_metadata(&visible, Some(time), now),
+                    format!("[Time: {time}]"),
+                )
+            })
             .collect(),
     }
+}
+
+pub(super) fn visible_sessions(app: &App) -> Vec<crate::models::LocalSessionRow> {
+    let keys = app
+        .shell()
+        .map(|shell| shell.agent_chats.row_keys())
+        .unwrap_or_default();
+    app.session_rows()
+        .into_iter()
+        .filter(|row| keys.contains(&row.key()) && !app.session_hidden(&row.key()))
+        .take(60)
+        .collect()
+}
+
+pub(super) fn task_evidence(
+    app: &App,
+    scope: &crate::models::OrchestratorScope,
+) -> (crate::models::OrchestratorScope, String) {
+    if let Some(id) = scope.reference.strip_prefix("work-group:") {
+        if let crate::models::TopicsSource::WorkGroups(groups) = app.topics_source() {
+            if let Some(group) = groups.iter().find(|group| group.id == id) {
+                if let Some(current) = crate::models::orchestrator_task_evidence(
+                    group,
+                    &visible_sessions(app),
+                    chrono::Utc::now(),
+                ) {
+                    return current;
+                }
+            }
+        }
+    }
+    (crate::models::OrchestratorScope { kind: "Task".into(), title: "Unavailable task".into(), reference: scope.reference.clone() }, "No current owner-qualified task evidence is available. Reference only; the task may have expired or become unavailable.".into())
 }

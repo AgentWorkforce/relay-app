@@ -49,12 +49,14 @@ struct OrchestratorContextButton: View {
                             let choices = choices(category).filter {
                                 search.isEmpty || ($0.title + " " + $0.detail).localizedCaseInsensitiveContains(search)
                             }
+                            let owner = model.readIdentity
+                            let token = model.skipPanel.contextSelectionToken
                             if choices.isEmpty {
                                 Text("No \(category.rawValue.lowercased()) context available.")
                                     .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(8)
                             }
                             ForEach(choices) { choice in
-                                Button { insert(choice, kind: category) } label: {
+                                Button { insert(choice, kind: category, owner: owner, token: token) } label: {
                                     VStack(alignment: .leading, spacing: 3) {
                                         Text(choice.title).zoomFont(size: 13).lineLimit(2)
                                         if !choice.detail.isEmpty {
@@ -89,8 +91,12 @@ struct OrchestratorContextButton: View {
         }
     }
 
-    private func insert(_ choice: Choice, kind: Kind) {
-        model.skipPanel.captureContext(reference: choice.reference, text: choice.detail)
+    private func insert(_ choice: Choice, kind: Kind, owner: String, token: SkipPanelModel.ContextSelectionToken) {
+        guard model.isCoreConnected, owner == model.readIdentity,
+              model.skipPanel.captureContext(reference: choice.reference, text: choice.detail, token: token) else {
+            showing = false
+            return
+        }
         if draft.hasSuffix("@") { draft.removeLast() }
         if !scopes.contains(where: { $0.id == choice.reference }) {
             scopes.append(OrchestratorScope(kind: kind.rawValue, title: choice.title, reference: choice.reference))
@@ -99,26 +105,26 @@ struct OrchestratorContextButton: View {
     }
 
     private func choices(_ kind: Kind) -> [Choice] {
+        let visible = model.skipPanel.visibleSessions(owner: model.readIdentity).filter { !model.hiddenSessionIDs.contains($0.id) }
         switch kind {
         case .task:
-            if let topics = model.workGroupTopics, !topics.isEmpty {
-                return topics.map { Choice(id: $0.id, title: $0.label, detail: WorkGroupsCopy.sessions($0.memberCount) + "\n" + $0.members.flatMap(\.flattened).prefix(60).map { "\($0.name) [\($0.session.key)]" }.joined(separator: "\n"),
-                                            reference: "[Task: \($0.label); group: \($0.id)]") }
+            return (model.workGroupTopics ?? []).compactMap { topic in
+                guard let (scope, detail) = OrchestratorEvidence.task(topic, visible: visible) else { return nil }
+                return Choice(id: topic.id, title: scope.title, detail: detail, reference: scope.reference)
             }
-            return model.workTopics.map { Choice(id: $0.id, title: $0.name, detail: $0.summary,
-                                                 reference: "[Task: \($0.name); project: \($0.id)]") }
         case .person, .agent:
             return model.relay.roster.filter { $0.kind == (kind == .person ? "human" : "agent") }
                 .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-                .map { Choice(id: $0.address ?? $0.name, title: $0.name, detail: $0.description,
-                              reference: "[\(kind.rawValue): @\($0.address ?? $0.name)]") }
+                .map { agent in Choice(id: agent.address ?? agent.name, title: agent.name,
+                    detail: agent.description + "\n" + OrchestratorEvidence.metadata(OrchestratorEvidence.rosterRows(agent, roster: model.relay.roster, visible: visible)),
+                    reference: "[\(kind.rawValue): @\(agent.address ?? agent.name)]") }
         case .session:
-            return model.sessionSearchSource.rows(model: model, relay: model.relay).values.prefix(200).map {
+            return visible.map {
                 Choice(id: $0.id, title: $0.title, detail: SkipPageDescriber.session($0, entries: model.skipPanel.transcript?.id == $0.id ? model.skipPanel.transcript?.entries ?? [] : []).text,
                        reference: "[Session: \($0.title); source: \($0.source); id: \($0.sessionID)]")
             }
         case .time:
-            return ["Today", "This week", "This month"].map { Choice(id: $0, title: $0, detail: "", reference: "[Time: \($0)]") }
+            return ["Today", "This week", "This month"].map { Choice(id: $0, title: $0, detail: OrchestratorEvidence.metadata(visible, period: $0), reference: "[Time: \($0)]") }
         }
     }
 }
@@ -127,6 +133,7 @@ struct OrchestratorContextButton: View {
 /// owner-bound Skip conversation, with the chosen scope visible in the draft.
 struct AskOrchestratorBar: View {
     let scope: String
+    var rows: [LocalSessionRow]? = nil
     @Environment(AppModel.self) private var model
     @State private var question = ""
 
@@ -143,6 +150,7 @@ struct AskOrchestratorBar: View {
             .zoomFont(size: 14).zoomPadding(.horizontal, 12).zoomFrame(height: 36)
             .background(RoundedRectangle(cornerRadius: 10).stroke(CloudTheme.border))
             .zoomPadding(.horizontal, 18).zoomPadding(.vertical, 8)
+            .onChange(of: model.readIdentity) { question = "" }
         }
     }
     private func ask() {
@@ -155,8 +163,8 @@ struct AskOrchestratorBar: View {
             model.skipPanel.captureContext(reference: context, text: SkipPageDescriber.session(row,
                 entries: model.skipPanel.transcript?.id == row.id ? model.skipPanel.transcript?.entries ?? [] : []).text)
         } else {
-            let rows = Array(model.sessionSearchSource.rows(model: model, relay: model.relay).values.prefix(60))
-            model.skipPanel.captureContext(reference: context, text: SkipPageDescriber.sessions(rows, search: model.sessionSearch).text)
+            let visible = (rows ?? model.skipPanel.visibleSessions(owner: model.readIdentity)).filter { !model.hiddenSessionIDs.contains($0.id) }
+            model.skipPanel.captureContext(reference: context, text: OrchestratorEvidence.metadata(visible))
         }
         if !model.skipPanel.scopes.contains(where: { $0.id == scope.id }) { model.skipPanel.scopes.append(scope) }
         model.skipPanel.draft = SkipDirect.restored(question, into: model.skipPanel.draft)
