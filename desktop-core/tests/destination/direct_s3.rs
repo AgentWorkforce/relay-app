@@ -1135,9 +1135,11 @@ fn a_pending_object_is_decided_on_a_later_pass_without_another_put() {
 }
 
 /// An object a pass stored that expired unread: the receiver no longer
-/// knows its key (404 `upload_unknown`), so the batch is not acknowledged;
-/// it forgets the key and the next pass stores the object again, which is
-/// then admitted. Nothing is dropped and the object is put once more only.
+/// knows its key (404 `upload_unknown`), so the batch is not acknowledged.
+/// Control, asked afresh, still offers direct upload: the batch forgets the
+/// key and the next pass stores the object again, under the credentials
+/// that ask returned, and it is then admitted. Nothing is dropped and the
+/// object is put once more only.
 #[test]
 fn an_expired_object_the_receiver_no_longer_knows_is_stored_again() {
     isolated(
@@ -1175,6 +1177,7 @@ fn an_expired_object_the_receiver_no_longer_knows_is_stored_again() {
                 assert_eq!(status.acknowledged_records, 3);
                 drop(conn);
                 let requests = fake.join();
+                assert_eq!(count(&requests, "POST", CREDENTIALS), 2);
                 assert_eq!(count(&requests, "PUT", "/"), 2);
                 assert_eq!(count(&requests, "GET", "/v1/delivery/admission"), 5);
                 assert_eq!(count(&requests, "POST", "/v1/delivery/batches"), 0);
@@ -1216,16 +1219,18 @@ fn an_admitted_batch_is_never_stored_again() {
 }
 
 /// A kept key whose admission answers a 404 naming no such code, or 501,
-/// is a receiver with nothing to say: the batch stays queued as before.
+/// is a receiver with nothing to say: the batch stays queued as before. A
+/// 501 asks Control afresh, which still offers direct upload here; another
+/// 404 asks nothing.
 #[test]
 fn a_kept_key_without_an_unknown_answer_stays_queued() {
     isolated(
         "direct_s3::a_kept_key_without_an_unknown_answer_stays_queued",
         |home| {
-            for later in [
-                error(404, "not_found"),
-                nested_error(404, "not_found"),
-                error(501, "not_implemented"),
+            for (later, asks) in [
+                (error(404, "not_found"), 1),
+                (nested_error(404, "not_found"), 1),
+                (error(501, "not_implemented"), 2),
             ] {
                 let (_directory, path, conn, job_id) = queue();
                 let fake = serve(
@@ -1244,7 +1249,125 @@ fn a_kept_key_without_an_unknown_answer_stays_queued() {
                 assert_eq!(status.acceptance_level.as_deref(), Some("queued"));
                 assert_eq!(status.acknowledged_records, 3);
                 drop(conn);
-                assert_eq!(count(&fake.join(), "PUT", "/"), 1);
+                let requests = fake.join();
+                assert_eq!(count(&requests, "PUT", "/"), 1);
+                assert_eq!(count(&requests, "POST", CREDENTIALS), asks);
+                assert_eq!(count(&requests, "POST", "/v1/delivery/batches"), 0);
+            }
+        },
+    );
+}
+
+/// The receiver cannot speak for a kept key (404 `upload_unknown`: the
+/// tenant left its direct-upload allowlist; or 501) and Control, asked
+/// afresh, no longer offers direct upload: the batch is posted once, the
+/// same request as the stored object (same batch id and digest), and is
+/// acknowledged once. Nothing is put again, and later passes send nothing.
+#[test]
+fn a_kept_key_is_posted_once_direct_upload_is_withdrawn() {
+    isolated(
+        "direct_s3::a_kept_key_is_posted_once_direct_upload_is_withdrawn",
+        |home| {
+            for later in [
+                error(404, "upload_unknown"),
+                nested_error(404, "upload_unknown"),
+                error(501, "not_implemented"),
+            ] {
+                let (directory, path, conn, job_id) = queue();
+                let fake = serve(
+                    Box::new(|base, index, _| match index {
+                        0 => Reply::json(200, sts(base, "fixture-session-token")),
+                        _ => error(404, "history_upload_direct_off"),
+                    }),
+                    stored(),
+                    Box::new(move |_, index, request| match index {
+                        0..=2 => admission(request, "pending", None),
+                        _ => later.clone(),
+                    }),
+                );
+                auth(home, &fake.base, "org-fixture");
+                let receiver = direct(&fake.base);
+                drain_at(&path, &receiver, 0);
+                assert!(batches(&conn, &job_id)[0].1.is_some());
+
+                drain_at(&path, &receiver, DAY_MS);
+                let status = delivery::status(&conn, &job_id).unwrap();
+                assert_eq!(status.acceptance_level.as_deref(), Some("durable"));
+                assert_eq!(status.acknowledged_records, 3);
+                assert!(batches(&conn, &job_id).iter().all(|(_, key)| key.is_none()));
+                drain_at(&path, &receiver, 2 * DAY_MS);
+                let status = delivery::status(&conn, &job_id).unwrap();
+                assert_eq!(status.acknowledged_records, 3);
+                drop(conn);
+
+                let requests = fake.join();
+                assert_eq!(count(&requests, "POST", CREDENTIALS), 2);
+                assert_eq!(count(&requests, "PUT", "/"), 1);
+                assert_eq!(count(&requests, "GET", "/v1/delivery/admission"), 4);
+                let posts: Vec<_> = requests
+                    .iter()
+                    .filter(|request| request.path() == "/v1/delivery/batches")
+                    .collect();
+                assert_eq!(posts.len(), 1);
+                let put = requests.iter().find(|r| r.method == "PUT").unwrap();
+                let object: Value =
+                    serde_json::from_slice(&zstd::bulk::decompress(&put.body, 1 << 24).unwrap())
+                        .unwrap();
+                let posted = posts[0].json();
+                assert_eq!(posted["batch"]["batch_id"], object["batch"]["batch_id"]);
+                assert_eq!(posted, object, "the same request, so the same digest");
+                assert_nothing_handed_out_is_stored(directory.path());
+            }
+        },
+    );
+}
+
+/// The receiver no longer knows a kept key and the fresh ask of Control
+/// fails transiently (busy, unavailable, unreachable): nothing is put or
+/// posted, and the batch keeps its key in retry_wait, so a later pass asks
+/// admission and Control again.
+#[test]
+fn an_unknown_key_whose_recheck_fails_keeps_waiting() {
+    isolated(
+        "direct_s3::an_unknown_key_whose_recheck_fails_keeps_waiting",
+        |home| {
+            for failed in [
+                error(503, "upload_credentials_unavailable"),
+                error(429, "rate_limited"),
+                error(500, "internal"),
+            ] {
+                let (directory, path, conn, job_id) = queue();
+                let fake = serve(
+                    Box::new(move |base, index, _| match index {
+                        0 => Reply::json(200, sts(base, "fixture-session-token")),
+                        _ => failed.clone(),
+                    }),
+                    stored(),
+                    Box::new(move |_, index, request| match index {
+                        0..=2 => admission(request, "pending", None),
+                        _ => error(404, "upload_unknown"),
+                    }),
+                );
+                auth(home, &fake.base, "org-fixture");
+                let receiver = direct(&fake.base);
+                drain_at(&path, &receiver, 0);
+                let kept = batches(&conn, &job_id)[0].1.clone();
+                assert!(kept.is_some());
+
+                drain_at(&path, &receiver, DAY_MS);
+                let status = delivery::status(&conn, &job_id).unwrap();
+                assert_eq!(status.acknowledged_records, 0);
+                assert_eq!(status.failure.as_deref(), Some("transient"));
+                assert_eq!(
+                    batches(&conn, &job_id),
+                    vec![("retry_wait".to_string(), kept)]
+                );
+                drop(conn);
+                let requests = fake.join();
+                assert_eq!(count(&requests, "POST", CREDENTIALS), 2);
+                assert_eq!(count(&requests, "PUT", "/"), 1);
+                assert_eq!(count(&requests, "POST", "/v1/delivery/batches"), 0);
+                assert_nothing_handed_out_is_stored(directory.path());
             }
         },
     );

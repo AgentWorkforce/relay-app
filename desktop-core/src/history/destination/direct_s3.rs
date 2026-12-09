@@ -41,6 +41,7 @@ mod admission;
 mod ask;
 mod credentials;
 mod private_storage;
+mod recheck;
 mod sigv4;
 mod storage;
 #[cfg(test)]
@@ -343,9 +344,11 @@ fn coded(body: &[u8]) -> Option<Vec<u8>> {
 pub(super) type Sent<T> = std::result::Result<T, Box<ReceiverFailure>>;
 
 /// The direct route for a send, or `None` to post the batch. A batch whose
-/// object an earlier pass stored waits on admission only: it is never put
-/// or posted again. Otherwise only a first send goes direct: a retry
-/// carries an earlier verdict that the batch route resumes from.
+/// object an earlier pass stored waits on admission only: it is not put
+/// again under its key, and is posted only once Control, asked afresh
+/// after the receiver could not speak for the object, no longer offers
+/// direct upload (see `recheck`). Otherwise only a first send goes direct:
+/// a retry carries an earlier verdict that the batch route resumes from.
 pub(super) fn route(
     stage: Stage<'_>,
     source: Option<&DirectUploadSource>,
@@ -355,7 +358,8 @@ pub(super) fn route(
     budget: &CallBudget<'_>,
 ) -> Option<std::result::Result<DeliveryAcknowledgment, ReceiverFailure>> {
     if let Some(key) = context.upload_key {
-        return Some(resume(stage, source, key, batch, budget).map_err(|failure| *failure));
+        let resumed = resume(stage, source, payload, key, batch, budget).transpose()?;
+        return Some(resumed.map_err(|failure| *failure));
     }
     let first = context.accepted_revision_ids.is_empty()
         && context.suppressed_revision_ids.is_empty()
@@ -408,19 +412,21 @@ fn send(
         &upload.batch_id,
         &upload.revision_ids,
     )
-    .map(Some)
 }
 
 /// Ask again about the object an earlier send stored for `batch` under
-/// `key`: nothing is put and no credentials are asked for. Admission is
-/// asked where the source names, else at the receiver's own base URL.
+/// `key`: nothing is put. Admission is asked where the source names, else
+/// at the receiver's own base URL. Credentials are asked for only when the
+/// receiver cannot speak for the object (see `recheck`); `None` posts the
+/// batch.
 fn resume(
     stage: Stage<'_>,
     source: Option<&DirectUploadSource>,
+    payload: &PreparedPayload,
     key: &str,
     batch: &HistoryExportBatch,
     budget: &CallBudget<'_>,
-) -> Sent<DeliveryAcknowledgment> {
+) -> Sent<Option<DeliveryAcknowledgment>> {
     let receiver_only = DirectUploadSource {
         api_url: String::new(),
         workspace_id: String::new(),
@@ -441,7 +447,14 @@ fn resume(
         .iter()
         .map(|record| record.revision_id.clone())
         .collect();
-    decide(&call, key, Stored::Earlier, &batch.batch_id, &revisions)
+    let payload = source.map(|_| payload);
+    decide(
+        &call,
+        key,
+        Stored::Earlier(payload),
+        &batch.batch_id,
+        &revisions,
+    )
 }
 
 impl Call<'_> {

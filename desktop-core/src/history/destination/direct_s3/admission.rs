@@ -7,7 +7,8 @@
 //! leaves it queued: the object is stored, and the pipeline decides on it.
 //! A receiver that does not know an object an earlier pass stored (404
 //! `upload_unknown`: the inbox let it expire unread) has not taken it, so
-//! the batch forgets the key and stores its object again.
+//! the batch forgets the key and stores its object again, once Control
+//! still offers direct upload (see `recheck`).
 use super::super::{
     check_account, failure_of, guard, http_error,
     post::http_agent,
@@ -17,7 +18,7 @@ use super::super::{
     AcceptanceLevel, DeliveryAcknowledgment, DeliveryFailure, ReceiverFailure, Result,
     StoredUpload,
 };
-use super::{credentials::CONTRACT, sigv4::uri_encode, Call, Sent};
+use super::{credentials::CONTRACT, recheck, sigv4::uri_encode, Call, PreparedPayload, Sent};
 use chrono::Utc;
 use serde::Deserialize;
 use std::time::Duration;
@@ -34,11 +35,12 @@ const LONGEST_PENDING_WAIT: Duration = Duration::from_secs(300);
 const UNKNOWN: &str = "upload_unknown";
 
 /// When the object a decision is about was stored: by this send, or by an
-/// earlier pass whose key the batch kept.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Stored {
+/// earlier pass whose key the batch kept, with the batch's payload when a
+/// direct source is configured (`None` when none is).
+#[derive(Clone, Copy)]
+pub(super) enum Stored<'a> {
     Now,
-    Earlier,
+    Earlier(Option<&'a PreparedPayload>),
 }
 
 /// What the pipeline's admission of the stored object at `key` means for
@@ -48,28 +50,31 @@ pub(super) enum Stored {
 /// batch is set aside and never posted. A session the receiver no longer
 /// takes keeps the key; one it refuses (403) forgets it, so a retry after
 /// another sign-in stores the object again under that session. An object
-/// an earlier pass stored that the receiver does not know (expired unread)
-/// forgets the key too, so the next pass stores it again: once per such
-/// answer, on the backoff schedule. Right after this send's own PUT the
-/// receiver may not have seen the object yet, so it stays queued.
+/// an earlier pass stored that the receiver does not know, or that a
+/// receiver without the route (501) cannot speak for, is decided by asking
+/// Control afresh (see `recheck`): `None` posts the batch now. Right after
+/// this send's own PUT the receiver may not have seen the object yet, so
+/// it stays queued.
 pub(super) fn decide(
     call: &Call<'_>,
     key: &str,
-    stored: Stored,
+    stored: Stored<'_>,
     batch_id: &str,
     revision_ids: &[String],
-) -> Sent<DeliveryAcknowledgment> {
+) -> Sent<Option<DeliveryAcknowledgment>> {
     let pending = Some(StoredUpload::Pending(key.to_owned()));
-    let failure = match decision(call, key) {
-        Ok(Decision::Unknown) if stored == Stored::Earlier => {
-            eprintln!("upload inbox no longer knows a batch's object; storing it again");
-            ReceiverFailure {
-                upload: Some(StoredUpload::Forgotten),
-                ..DeliveryFailure::Transient.into()
-            }
+    let failure = match (decision(call, key), stored) {
+        (Ok(Decision::Unknown), Stored::Earlier(payload)) => {
+            return recheck::unknown(call, payload, key)
         }
-        Ok(Decision::Queued | Decision::Unknown) => return Ok(queued(batch_id, revision_ids)),
-        Ok(Decision::Pending(wait)) => ReceiverFailure {
+        (Ok(Decision::NoRoute), Stored::Earlier(payload)) => {
+            let withdrawn = recheck::withdrawn(call, payload);
+            return Ok((!withdrawn).then(|| queued(batch_id, revision_ids)));
+        }
+        (Ok(Decision::Queued | Decision::Unknown | Decision::NoRoute), _) => {
+            return Ok(Some(queued(batch_id, revision_ids)))
+        }
+        (Ok(Decision::Pending(wait)), _) => ReceiverFailure {
             retry_after_ms: wait.map(|wait| {
                 let wait = wait.min(LONGEST_PENDING_WAIT).as_millis() as i64;
                 Utc::now().timestamp_millis().saturating_add(wait)
@@ -77,7 +82,7 @@ pub(super) fn decide(
             upload: pending,
             ..DeliveryFailure::Transient.into()
         },
-        Ok(Decision::Refused(refusal)) => {
+        (Ok(Decision::Refused(refusal)), _) => {
             eprintln!(
                 "upload inbox refused a batch; setting it aside code={}",
                 refusal.code.name()
@@ -87,7 +92,7 @@ pub(super) fn decide(
                 ..DeliveryFailure::ReceiverRejected.into()
             }
         }
-        Err(error) => {
+        (Err(error), _) => {
             let failure = verdict(&error);
             let upload = match failure.failure {
                 DeliveryFailure::PermissionDenied => Some(StoredUpload::Forgotten),
@@ -243,6 +248,8 @@ enum Step {
     Status(AdmissionStatus, Option<Duration>),
     /// The receiver does not know the object (404 `upload_unknown`).
     Unknown,
+    /// The receiver has no admission route (501).
+    NoRoute,
     Stop,
 }
 
@@ -252,6 +259,7 @@ enum Step {
 enum Unanswered {
     Busy(Option<i64>),
     Unknown,
+    NoRoute,
     Stop,
 }
 impl std::fmt::Display for Unanswered {
@@ -271,6 +279,8 @@ enum Decision {
     Refused(Refusal),
     /// The receiver does not know the object.
     Unknown,
+    /// The receiver has no admission route.
+    NoRoute,
 }
 
 /// Poll the admission of the object at `key` up to [`POLLS`] times. A
@@ -284,6 +294,7 @@ fn decision(call: &Call<'_>, key: &str) -> Result<Decision> {
             }
             Step::Status(AdmissionStatus::Pending, wait) => wait,
             Step::Unknown => return Ok(Decision::Unknown),
+            Step::NoRoute => return Ok(Decision::NoRoute),
             Step::Status(AdmissionStatus::Admitted, _) | Step::Stop => return Ok(Decision::Queued),
         };
         asked = wait;
@@ -328,6 +339,7 @@ fn poll(call: &Call<'_>, key: &str) -> Result<Step> {
     match error.downcast_ref::<Unanswered>() {
         Some(Unanswered::Busy(at)) => Ok(Step::Status(AdmissionStatus::Pending, wait_until(*at))),
         Some(Unanswered::Unknown) => Ok(Step::Unknown),
+        Some(Unanswered::NoRoute) => Ok(Step::NoRoute),
         Some(Unanswered::Stop) => Ok(Step::Stop),
         None if matches!(
             failure_of(&error),
@@ -345,8 +357,8 @@ fn poll(call: &Call<'_>, key: &str) -> Result<Step> {
 /// 401 and 403 (`upload_tenant_mismatch` for a key that is not this
 /// session's) are the session's, mapped as a batch's are; 503 asks to poll
 /// again; 404 `upload_unknown` is an object the receiver does not know;
-/// anything else (a 404 naming another code or none, 400 `invalid_delivery`
-/// for a key it cannot read, 501 for a receiver without the route) leaves
+/// 501 is a receiver without the route; anything else (a 404 naming another
+/// code or none, 400 `invalid_delivery` for a key it cannot read) leaves
 /// nothing to wait on, and the stored object stays queued.
 fn unanswered(error: ureq::Error) -> anyhow::Error {
     match error {
@@ -358,6 +370,7 @@ fn unanswered(error: ureq::Error) -> anyhow::Error {
             Some(UNKNOWN) => Unanswered::Unknown.into(),
             _ => Unanswered::Stop.into(),
         },
+        ureq::Error::Status(501, _) => Unanswered::NoRoute.into(),
         _ => Unanswered::Stop.into(),
     }
 }
