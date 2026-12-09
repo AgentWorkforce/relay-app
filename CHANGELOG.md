@@ -14,6 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **GitHub Copilot can receive Relay messages on Windows.** The per-user Copilot app with a direct runtime and the Copilot harness in VS Code now use the same native MCP bridge and owned message hooks as macOS. Agent Relay verifies the running Copilot session through the public core and resumes a chat while its stop hook waits. Start a new chat after repairing the provider connection to load the hooks.
 - **Sign-in and setup are shorter.** On macOS and Linux, the sign-in screen no longer shows the *Before you choose what to share* explainer, and on macOS, Linux and Windows the command-line install and setup no longer print it before asking for an upload policy. It is still in Settings › Session sharing, next to the upload policy it describes.
 
 - **Connecting sessions to Relay no longer depends on what you upload.** On macOS, Linux and Windows, Settings has a new *Automatically connect sessions to Relay* switch beside Upload policy. It alone decides which sessions join Agent Relay by themselves; Upload policy only decides which sessions upload. Putting a session on the relay yourself no longer starts uploading it. A session you hid, turned Upload off for or deleted from Cloud still stays off the relay. Nothing changes when you update: if you used an earlier version, sessions keep joining by themselves only when they upload until you first change the new switch, and a session you had already put on the relay but that was not uploaded yet is still uploaded once, as before.
@@ -28,7 +29,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **GitHub Copilot chats are told how to go on the relay.** On macOS, Linux and Windows, Agent Relay's tools in a Copilot chat now tell it to call `join_relay`, with no name needed, and never to use socket commands or another Agent Relay connector. When a chat that is not on the relay yet tries a relay tool, it is told to have you put it on the relay in Agent Relay and then join, instead of only being told to reconnect the server.
 
-- **A first MCP join can put a verified Copilot or Codex chat on the relay.** On macOS, a verified GitHub Copilot chat in VS Code or a Codex chat can say “go on the relay” without a separate local registration command. The chat's own hook registers it and syncs its Desktop identity before its MCP `join_relay` call. On Linux and Windows, Codex has the same first-join flow; Copilot's native chat verification remains unavailable there.
+- **A first MCP join can put a verified Copilot or Codex chat on the relay.** On macOS and Windows, a verified GitHub Copilot chat in the desktop app or VS Code, or a Codex chat, can say “go on the relay” without a separate local registration command. The chat's own hook registers it and syncs its Desktop identity before its MCP `join_relay` call. On Linux, Codex has the same first-join flow; Copilot's native chat verification remains unavailable there.
 
 - **Your messages from the Relay iOS app reach Claude Code chats in the Claude desktop app.** On macOS, Linux and Windows, a direct message you send from the Relay iOS app to a Claude Code chat hosted in the Claude desktop app's Code tab is now delivered through the chat's inbox. Before, it was refused.
 
