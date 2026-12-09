@@ -7,6 +7,11 @@ use super::*;
 /// The registry is one per process: tests that open questions take turns.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// The owner a test's question has: connection `connection` of core 1.
+pub(crate) fn by(connection: Option<u64>) -> Owner {
+    Owner { core: 1, connection }
+}
+
 pub(crate) async fn serial() -> tokio::sync::MutexGuard<'static, ()> {
     SERIAL.lock().await
 }
@@ -15,7 +20,7 @@ pub(crate) async fn serial() -> tokio::sync::MutexGuard<'static, ()> {
 async fn progress_is_read_as_it_is_written_then_the_whole_answer() {
     let _turn = serial().await;
     let (go, wait) = tokio::sync::oneshot::channel::<()>();
-    let question = open(None, move |_, progress| async move {
+    let question = open(by(None), move |_, progress| async move {
         progress(Progress::Tool("thinking".into()));
         progress(Progress::Text("It is ".into()));
         let _ = wait.await;
@@ -23,7 +28,7 @@ async fn progress_is_read_as_it_is_written_then_the_whole_answer() {
         Ok("It is waiting.\nSUGGESTIONS: Why? | Next?".to_string())
     })
     .unwrap();
-    let first = read(None, &SkipAskReadParams {
+    let first = read(by(None), &SkipAskReadParams {
         id: question.id.clone(),
         seen: 0,
     })
@@ -34,7 +39,7 @@ async fn progress_is_read_as_it_is_written_then_the_whole_answer() {
     go.send(()).unwrap();
     let mut seen = first.seq;
     let whole = loop {
-        let now = read(None, &SkipAskReadParams {
+        let now = read(by(None), &SkipAskReadParams {
             id: question.id.clone(),
             seen,
         })
@@ -50,7 +55,7 @@ async fn progress_is_read_as_it_is_written_then_the_whole_answer() {
     assert_eq!(whole.message, "It is waiting.");
     assert_eq!(whole.suggestions, ["Why?", "Next?"]);
     // Read whole, it is forgotten.
-    let gone = read(None, &SkipAskReadParams { id: question.id, seen }).await.unwrap_err();
+    let gone = read(by(None), &SkipAskReadParams { id: question.id, seen }).await.unwrap_err();
     assert_eq!(gone.data.kind, ErrorKind::NotFound);
 }
 
@@ -78,16 +83,16 @@ async fn a_question_is_stopped_and_forgotten_when_cancelled() {
     let _turn = serial().await;
     let stopped = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
     let kept = stopped.clone();
-    let question = open(None, move |cancel, _| {
+    let question = open(by(None), move |cancel, _| {
         *kept.lock().unwrap() = Some(cancel.clone());
         until_stopped(cancel)
     })
     .unwrap();
-    cancel(None, &SkipAskCancelParams {
+    cancel(by(None), &SkipAskCancelParams {
         id: question.id.clone(),
     });
     assert!(stopped.lock().unwrap().as_ref().unwrap().load(Ordering::Relaxed));
-    let gone = read(None, &SkipAskReadParams {
+    let gone = read(by(None), &SkipAskReadParams {
         id: question.id,
         seen: 0,
     })
@@ -102,7 +107,7 @@ async fn a_question_nobody_reads_is_stopped_and_forgotten() {
     let _turn = serial().await;
     let stopped = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
     let kept = stopped.clone();
-    let question = open(None, move |cancel, _| {
+    let question = open(by(None), move |cancel, _| {
         *kept.lock().unwrap() = Some(cancel.clone());
         until_stopped(cancel)
     })
@@ -114,7 +119,7 @@ async fn a_question_nobody_reads_is_stopped_and_forgotten() {
 
     sweep_at(Instant::now() + IDLE);
     assert!(cancel.load(Ordering::Relaxed));
-    let gone = read(None, &SkipAskReadParams {
+    let gone = read(by(None), &SkipAskReadParams {
         id: question.id,
         seen: 0,
     })
@@ -127,11 +132,11 @@ async fn a_question_nobody_reads_is_stopped_and_forgotten() {
 #[tokio::test]
 async fn only_a_few_questions_are_open_at_once() {
     let _turn = serial().await;
-    let pending = || open(None, |cancel, _| until_stopped(cancel));
+    let pending = || open(by(None), |cancel, _| until_stopped(cancel));
     let ids: Vec<String> = (0..OPEN).map(|_| pending().unwrap().id).collect();
     assert_eq!(pending().unwrap_err().data.kind, ErrorKind::Busy);
     for id in ids {
-        cancel(None, &SkipAskCancelParams { id });
+        cancel(by(None), &SkipAskCancelParams { id });
     }
     all_forgotten().await;
 }
@@ -143,7 +148,7 @@ async fn a_stopped_question_keeps_its_place_until_its_run_ends() {
     // Runs that only end when let go, however often they are stopped.
     let slow = || {
         let release = release.clone();
-        open(None, move |_, _| async move {
+        open(by(None), move |_, _| async move {
             while !release.load(Ordering::SeqCst) {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
@@ -152,8 +157,8 @@ async fn a_stopped_question_keeps_its_place_until_its_run_ends() {
     };
     for _ in 0..OPEN {
         let id = slow().unwrap().id;
-        cancel(None, &SkipAskCancelParams { id: id.clone() });
-        let gone = read(None, &SkipAskReadParams { id, seen: 0 }).await.unwrap_err();
+        cancel(by(None), &SkipAskCancelParams { id: id.clone() });
+        let gone = read(by(None), &SkipAskReadParams { id, seen: 0 }).await.unwrap_err();
         assert_eq!(gone.data.kind, ErrorKind::NotFound);
     }
     // Stopping and asking again never has more than OPEN runs open.
@@ -161,7 +166,7 @@ async fn a_stopped_question_keeps_its_place_until_its_run_ends() {
     release.store(true, Ordering::SeqCst);
     all_forgotten().await;
     let again = slow().unwrap().id;
-    cancel(None, &SkipAskCancelParams { id: again });
+    cancel(by(None), &SkipAskCancelParams { id: again });
     all_forgotten().await;
 }
 
@@ -170,14 +175,14 @@ async fn a_question_is_its_connection_s_alone_and_stops_when_it_closes() {
     let _turn = serial().await;
     let stopped = Arc::new(Mutex::new(None::<Arc<AtomicBool>>));
     let kept = stopped.clone();
-    let question = open(Some(7), move |cancel, _| {
+    let question = open(by(Some(7)), move |cancel, _| {
         *kept.lock().unwrap() = Some(cancel.clone());
         until_stopped(cancel)
     })
     .unwrap();
     let cancel_flag = stopped.lock().unwrap().clone().unwrap();
     // Another connection, or the core itself, can neither stop nor read it.
-    for other in [Some(8), None] {
+    for other in [by(Some(8)), by(None), Owner { core: 2, connection: Some(7) }] {
         cancel(
             other,
             &SkipAskCancelParams {
@@ -197,10 +202,12 @@ async fn a_question_is_its_connection_s_alone_and_stops_when_it_closes() {
         assert_eq!(hidden.data.kind, ErrorKind::NotFound);
     }
     // Another connection closing leaves it; its own closing stops it.
-    connection_closed(Some(8));
-    connection_closed(None);
+    connection_closed(by(Some(8)));
+    connection_closed(by(None));
+    // The same connection id on another core is another connection.
+    connection_closed(Owner { core: 2, connection: Some(7) });
     assert!(!cancel_flag.load(Ordering::SeqCst));
-    connection_closed(Some(7));
+    connection_closed(by(Some(7)));
     assert!(cancel_flag.load(Ordering::SeqCst));
     all_forgotten().await;
 }

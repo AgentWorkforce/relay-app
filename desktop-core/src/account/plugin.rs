@@ -179,6 +179,17 @@ impl Account {
 /// The methods this account answers, as a build registers them.
 pub struct AccountMethods(pub Arc<Account>);
 
+impl AccountMethods {
+    /// Who a Skip question from `context` belongs to: this core's account
+    /// and the bridge connection.
+    fn skip_owner(&self, context: &CallContext) -> crate::skip_panel::answers::Owner {
+        crate::skip_panel::answers::Owner {
+            core: Arc::as_ptr(&self.0) as usize,
+            connection: context.connection_id,
+        }
+    }
+}
+
 impl MethodExtension for AccountMethods {
     fn specs(&self) -> Vec<MethodSpec> {
         crate::contract::account_specs()
@@ -213,7 +224,7 @@ impl MethodExtension for AccountMethods {
             }
             if method.starts_with("skip_panel.") {
                 let panel = crate::skip_panel::for_core(core);
-                if let Some(answer) = crate::skip_panel::call(core, context, &panel, method, raw.clone()).await {
+                if let Some(answer) = crate::skip_panel::call(core, context, self.skip_owner(context), &panel, method, raw.clone()).await {
                     return Some(answer);
                 }
             }
@@ -242,7 +253,7 @@ impl MethodExtension for AccountMethods {
     fn connection_closed(&self, context: &CallContext) {
         self.0.service_callers.callers.connection_closed(context);
         // Skip's questions it asked stop, with their provider runs.
-        crate::skip_panel::answers::connection_closed(context.connection_id);
+        crate::skip_panel::answers::connection_closed(self.skip_owner(context));
     }
 }
 

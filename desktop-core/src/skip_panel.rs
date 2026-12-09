@@ -177,7 +177,7 @@ impl SkipPanel {
     /// connection holds, so it stops as a streamed one does.
     pub(crate) async fn ask(
         &self,
-        owner: Option<u64>,
+        owner: answers::Owner,
         params: &SkipAskParams,
     ) -> Result<SkipAnswer, RpcError> {
         let question = self.ask_stream(owner, params).await?;
@@ -415,11 +415,11 @@ async fn admit_person(core: &Arc<Core>, context: &CallContext) -> Result<(), Rpc
 pub(crate) async fn call(
     core: &Arc<Core>,
     context: &CallContext,
+    owner: answers::Owner,
     panel: &SkipPanel,
     method_name: &str,
     raw: Value,
 ) -> Option<Result<Value, RpcError>> {
-    let owner = context.connection_id;
     if ASKS.contains(&method_name) {
         if let Err(refused) = admit_person(core, context).await {
             return Some(Err(refused));
