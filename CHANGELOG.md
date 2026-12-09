@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows:** Settings shows its page heading once. Compact diagnostic requests keep their time on one line and align time, status and duration with the redesigned columns.
+
 - **macOS:** Reconnecting keeps an unanswered page question in its original composer; Home restores its own draft and chosen context separately.
 - **Connecting sessions to Relay no longer depends on what you upload.** On macOS, Linux and Windows, Settings has a new *Automatically connect sessions to Relay* switch beside Upload policy. It alone decides which sessions join Agent Relay by themselves; Upload policy only decides which sessions upload. Putting a session on the relay yourself no longer starts uploading it. A session you hid, turned Upload off for or deleted from Cloud still stays off the relay. Nothing changes when you update: if you used an earlier version, sessions keep joining by themselves only when they upload until you first change the new switch, and a session you had already put on the relay but that was not uploaded yet is still uploaded once, as before.
 - **macOS:** Settings adopts the compact prototype layout, with All agents grouped by setup and detection, separate Messages and Starting agents pages, and Sharing & privacy for automatic Relay connections and uploads. Session details resize and remember their width and visibility; edit an agent's Relay name directly in its details. Request diagnostics show compact rows that expand to their existing evidence.
