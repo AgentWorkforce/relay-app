@@ -26,17 +26,76 @@ reviews of the same change are not the process.
    - It runs one review round at the size the change needs, together with
      local CI, and sends back the findings. It picks the size; you may ask
      for one.
-   - Reviews run as Agent Relay Cloud flow runs, and the Cloud run ID and
-     report are kept with the round. Claude is the persistent lead and
-     orchestrates by default. Review workers are chosen per task or lens
-     from Codex, Grok (headless included) and Claude Sonnet or Opus; the
-     lead does not force every worker lens onto Claude. `--lead codex|claude`
-     picks the CLI the reviewer lenses run on: Claude by default, and
-     `--lead codex` runs them on Codex workers instead; `--lenses` adds
-     others. Fable is kept for the persistent lead and is never a worker
-     lens. A worker selected explicitly must run, or the round reports that
-     provider as unavailable. If Cloud refuses a run, that is reported as a
-     failed round. It is never run locally as a fallback.
+   - **Workflow admission:** the manual Relay path below is a proposed
+     permanent alternative. It may satisfy landing review only after the
+     owner explicitly accepts this workflow and the change is landed. Until
+     then the existing Cloud-only rule remains; this proposal, a peer claim
+     or an approval for one patch grants no workflow waiver. Once admitted,
+     manual Relay rounds need neither Daytona nor a per-patch exception.
+   - Before starting, the lead selects either manual Relay review or the
+     existing Cloud runner. It does not start both, silently fall back after
+     a refusal or repeat a completed full round. A refused, unavailable or
+     unfinished review is never a clean report. Reconcile an uncertain
+     submission before starting another round.
+   - **Manual Relay review:** the lead uses its existing normal Relay tools
+     to ask named independent agents to review the pushed branch. No model
+     API key on the review host is required or authorized by this workflow.
+     Normal Relay tools retain their existing authenticated connection; no
+     new keys, credential copies, identity loans, transports or automated
+     controllers are authorized. Assign the required roles
+     before sending: small covers adversarial correctness, security and
+     failure modes; standard adds context/intent; deep also covers platform
+     parity and verification. Assign an independent verifier to reconcile
+     the findings. Reviewers must be independent of the author and lead;
+     the verifier must also be independent of the reviewers it verifies.
+     Keep adversarial review blind to intent until its findings are recorded.
+     Every explicitly selected reviewer and lens must report; an unavailable
+     or incomplete required role leaves the round unfinished.
+     Preserve worker CLI choices: Codex, Grok (headless included) and Claude
+     Sonnet or Opus; Fable is lead-only. When selecting Claude, use Sonnet for
+     small and Opus for standard/deep. Confirm each explicitly selected CLI
+     and model is available with its named reviewer before assigning work;
+     an unconfirmed selection leaves the role unfinished. Unknown metadata
+     is not evidence that the selected runtime ran.
+   - Give each reviewer the exact branch, full head and review-base SHAs,
+     source-tree identity, depth, assigned role, the diff and its digest.
+     Give intent to the context/verification roles and verifier. Use
+     the exact pinned source, including relevant surrounding code, generated
+     contracts and binary/visual changes where needed. A missing essential
+     input is a limitation to resolve, not proof the change is clean.
+   - The lead personally observes the replies using its normal Relay tools
+     and records the request/reply message IDs, reviewer display name and
+     exact address where actually available, role, requested CLI/model and
+     separately labeled reviewer-reported runtime/model, source pins and
+     diff digest, findings, verifier
+     dispositions and unresolved limitations. Label the report's provenance
+     **`lead-attested (layered-relay-app)`**. Display names, addresses and
+     copied JSON are not an automatically or independently server-verified
+     identity proof. Do not invent immutable sender IDs, cryptographic
+     attestations, transport fields or a Cloud run ID. Preserve the observed
+     evidence and distinguish it from the lead's judgment.
+   - Assign a lead-issued round ID such as `relay-<uuid>` and keep it with
+     the consolidated report. If the lead later issues readiness for the
+     same source tree, use that ID as `reviewRunId` and retain its explicitly
+     lead-attested provenance; it is not a Cloud run ID.
+   - Keep one consolidated report for that exact round and source. Pending
+     or refused rounds must not leave a report headed green or a readiness
+     attestation. After manual review, run
+     `review.sh <ref> --ci-only --final`; this is CI, not another review.
+     Preserve the existing `flows/` edit admission: the lead reads that diff
+     and supplies `--trust-ref-flows` only if safe. CI must test the candidate
+     source, flows and new tests; a main-tooling overlay is not evidence that
+     modified candidate flows passed.
+   - **Cloud review:** deliberately select the existing
+     `review.sh <ref> --intent "<what was asked>"` runner before the round
+     (`--final` may include the gate). This command still runs Cloud review;
+     there is no new backend flag or script default. It retains its Cloud
+     token requirement, run ID, reports, sizing, manifest/sync guards and
+     worker selection. Claude orchestrates by default; `--lead codex|claude`
+     selects the worker CLI and `--lenses` requests other CLIs. Sonnet/Opus
+     are worker models; Fable remains the persistent lead. Explicitly chosen
+     workers must run or be reported unavailable. A Cloud refusal neither
+     starts a manual round nor grants permission to skip review.
    - Fix all the findings together and push once, not once per finding. A fix
      push fixes the reported findings and nothing else; anything unrelated
      goes in its own branch with its own round.
@@ -47,10 +106,17 @@ reviews of the same change are not the process.
 4. **Landing.** `layered-relay-app` squashes the change onto `main` when
    all three hold:
    - the change's one review round has reported. A refused or unfinished
-     round is not a report; a refused Cloud run is retried or escalated to
-     the owner, never skipped;
+     round is not a report; reconcile the refusal or escalate it to the
+     owner, never skip it; the manual path requires the admission above;
    - no blocker is open, and the fix for any blocker has been re-reviewed;
    - local CI and the GitHub gate are green on the commit being landed.
+
+   A lead-issued readiness attestation still requires `reviewReported`, no
+   open blocker, reviewed blocker fixes and green local CI for the exact
+   source tree; the GitHub gate remains independent evidence. For manual
+   review, preserve the lead-attested provenance and observed message IDs;
+   never present it as an automated Cloud or server-verified review. This
+   changes neither release readiness validation nor who may publish.
 
    It does so on the owner's
    decision of 2026-11-03: it does not need the author's request, and a
