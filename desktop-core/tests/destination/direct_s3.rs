@@ -58,6 +58,14 @@ fn error(status: u16, code: &str) -> Reply {
     Reply::json(status, json!({ "error": code }))
 }
 
+/// The receiver's real error shape: the code nested under `error`.
+fn nested_error(status: u16, code: &str) -> Reply {
+    Reply::json(
+        status,
+        json!({ "error": { "code": code, "message": "No upload" }, "correlationId": "c-1" }),
+    )
+}
+
 /// What each route answers, by the route's own request count.
 type Route = Box<dyn FnMut(&str, usize, &Request) -> Reply + Send>;
 
@@ -1135,41 +1143,43 @@ fn an_expired_object_the_receiver_no_longer_knows_is_stored_again() {
     isolated(
         "direct_s3::an_expired_object_the_receiver_no_longer_knows_is_stored_again",
         |home| {
-            let (directory, path, conn, job_id) = queue();
-            let fake = serve(
-                grants(),
-                stored(),
-                Box::new(|_, index, request| match index {
-                    0..=2 => admission(request, "pending", None),
-                    3 => error(404, "upload_unknown"),
-                    _ => admission(request, "admitted", None),
-                }),
-            );
-            auth(home, &fake.base, "org-fixture");
-            let receiver = direct(&fake.base);
-            drain_at(&path, &receiver, 0);
-            assert!(batches(&conn, &job_id)[0].1.is_some());
+            for unknown in [error as fn(u16, &str) -> Reply, nested_error] {
+                let (directory, path, conn, job_id) = queue();
+                let fake = serve(
+                    grants(),
+                    stored(),
+                    Box::new(move |_, index, request| match index {
+                        0..=2 => admission(request, "pending", None),
+                        3 => unknown(404, "upload_unknown"),
+                        _ => admission(request, "admitted", None),
+                    }),
+                );
+                auth(home, &fake.base, "org-fixture");
+                let receiver = direct(&fake.base);
+                drain_at(&path, &receiver, 0);
+                assert!(batches(&conn, &job_id)[0].1.is_some());
 
-            // Fifteen days on, the inbox let the object expire.
-            drain_at(&path, &receiver, 15 * DAY_MS);
-            let status = delivery::status(&conn, &job_id).unwrap();
-            assert_eq!(status.acknowledged_records, 0);
-            assert_eq!(status.failure.as_deref(), Some("transient"));
-            assert_eq!(
-                batches(&conn, &job_id),
-                vec![("retry_wait".to_string(), None)]
-            );
+                // Fifteen days on, the inbox let the object expire.
+                drain_at(&path, &receiver, 15 * DAY_MS);
+                let status = delivery::status(&conn, &job_id).unwrap();
+                assert_eq!(status.acknowledged_records, 0);
+                assert_eq!(status.failure.as_deref(), Some("transient"));
+                assert_eq!(
+                    batches(&conn, &job_id),
+                    vec![("retry_wait".to_string(), None)]
+                );
 
-            drain_at(&path, &receiver, 16 * DAY_MS);
-            let status = delivery::status(&conn, &job_id).unwrap();
-            assert_eq!(status.acceptance_level.as_deref(), Some("queued"));
-            assert_eq!(status.acknowledged_records, 3);
-            drop(conn);
-            let requests = fake.join();
-            assert_eq!(count(&requests, "PUT", "/"), 2);
-            assert_eq!(count(&requests, "GET", "/v1/delivery/admission"), 5);
-            assert_eq!(count(&requests, "POST", "/v1/delivery/batches"), 0);
-            assert_nothing_handed_out_is_stored(directory.path());
+                drain_at(&path, &receiver, 16 * DAY_MS);
+                let status = delivery::status(&conn, &job_id).unwrap();
+                assert_eq!(status.acceptance_level.as_deref(), Some("queued"));
+                assert_eq!(status.acknowledged_records, 3);
+                drop(conn);
+                let requests = fake.join();
+                assert_eq!(count(&requests, "PUT", "/"), 2);
+                assert_eq!(count(&requests, "GET", "/v1/delivery/admission"), 5);
+                assert_eq!(count(&requests, "POST", "/v1/delivery/batches"), 0);
+                assert_nothing_handed_out_is_stored(directory.path());
+            }
         },
     );
 }
@@ -1212,7 +1222,11 @@ fn a_kept_key_without_an_unknown_answer_stays_queued() {
     isolated(
         "direct_s3::a_kept_key_without_an_unknown_answer_stays_queued",
         |home| {
-            for later in [error(404, "not_found"), error(501, "not_implemented")] {
+            for later in [
+                error(404, "not_found"),
+                nested_error(404, "not_found"),
+                error(501, "not_implemented"),
+            ] {
                 let (_directory, path, conn, job_id) = queue();
                 let fake = serve(
                     grants(),
