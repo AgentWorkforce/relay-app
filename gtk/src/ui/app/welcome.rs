@@ -7,20 +7,17 @@ use super::*;
 
 /// The scrolling sign-in column, found again when the screen is redrawn.
 const SCROLLER: &str = "signin-scroller";
+/// A person resizing the column must not postpone restoration indefinitely.
+const RESIZE_FRAME_LIMIT: u8 = 8;
 
 /// A replacement has no useful adjustment value until it has been laid out.
 /// Preserve its intended offset if another redraw arrives before then.
 pub(super) struct SignInScroll {
     scroller: glib::WeakRef<gtk::ScrolledWindow>,
-    target: f64,
+    user_offset: f64,
 }
 
 impl App {
-    pub fn sign_in_with_provider(&self, provider: SignInProvider) {
-        self.inner.sign_in_provider.set(provider);
-        self.start_sign_in(false, None, Some(provider));
-    }
-
     /// The split welcome around `panel`: the brand panel and the light
     /// sign-in panel, whose column scrolls when it is taller than the window.
     pub(super) fn welcome(&self, panel: &gtk::Box) -> gtk::Box {
@@ -101,17 +98,18 @@ impl App {
         // Starting a sign-in or a site's login configuration arriving draws
         // the screen again: the column stays where the person scrolled it,
         // and scrolls to its foot to show an error said there.
-        let offset = self
+        let user_offset = self
             .pending_sign_in_offset()
-            .or_else(|| self.sign_in_offset());
+            .or_else(|| self.sign_in_offset())
+            .unwrap_or(0.0);
         let welcome = self.welcome(&panel);
         let target = if shows_error {
             f64::INFINITY
         } else {
-            offset.unwrap_or(0.0)
+            user_offset
         };
         if let Some(scroller) = sign_in_scroller(&welcome) {
-            self.scroll_sign_in_once_laid_out(&scroller, target);
+            self.scroll_sign_in_once_laid_out(&scroller, target, user_offset);
         }
         self.replace(&welcome);
     }
@@ -121,7 +119,7 @@ impl App {
         let scroller = sign_in_scroller(&shown)?;
         let pending = self.inner.sign_in_scroll.borrow();
         let pending = pending.as_ref()?;
-        (pending.scroller.upgrade().as_ref() == Some(&scroller)).then_some(pending.target)
+        (pending.scroller.upgrade().as_ref() == Some(&scroller)).then_some(pending.user_offset)
     }
 
     fn owns_sign_in_scroll(&self, scroller: &gtk::ScrolledWindow) -> bool {
@@ -134,20 +132,27 @@ impl App {
             == Some(scroller)
     }
 
-    /// Frame callbacks run before layout. Observe the same allocated bounds
-    /// in consecutive frames before restoring, and let the next redraw inherit
-    /// the target meanwhile. A genuinely shorter column still clamps to its end.
-    fn scroll_sign_in_once_laid_out(&self, scroller: &gtk::ScrolledWindow, target: f64) {
+    /// Frame callbacks run before layout. Prefer consecutive settled bounds,
+    /// but restore after eight positive-allocation frames even while resizing.
+    /// Another redraw inherits the person's offset, not an error's bottom target.
+    /// A genuinely shorter column still clamps to its end.
+    fn scroll_sign_in_once_laid_out(
+        &self,
+        scroller: &gtk::ScrolledWindow,
+        target: f64,
+        user_offset: f64,
+    ) {
         if target <= 0.0 {
             self.inner.sign_in_scroll.borrow_mut().take();
             return;
         }
         self.inner.sign_in_scroll.replace(Some(SignInScroll {
             scroller: scroller.downgrade(),
-            target,
+            user_offset,
         }));
         let weak = self.downgrade();
         let previous = Cell::new(None);
+        let allocated_frames = Cell::new(0_u8);
         scroller.add_tick_callback(move |scroller, _| {
             let Some(app) = weak.upgrade() else {
                 return glib::ControlFlow::Break;
@@ -166,7 +171,9 @@ impl App {
                 previous.set(None);
                 return glib::ControlFlow::Continue;
             }
-            if previous.replace(Some(bounds)) != Some(bounds) {
+            let frames = allocated_frames.get().saturating_add(1);
+            allocated_frames.set(frames);
+            if previous.replace(Some(bounds)) != Some(bounds) && frames < RESIZE_FRAME_LIMIT {
                 return glib::ControlFlow::Continue;
             }
             let end = (bounds.2 - bounds.3).max(0.0);

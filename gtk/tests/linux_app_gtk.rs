@@ -1501,7 +1501,7 @@ fn a_failed_login_config_call_asks_again(runtime: &tokio::runtime::Runtime) {
         .any(|label| label == "Example Org"));
 }
 
-/// Scope a tall component fixture to these two windows, so the scrolling
+/// Scope a tall component fixture to these windows, so the scrolling
 /// contract does not depend on the amount of sign-in copy or desktop DPI.
 /// The real window keeps its production minimum and the fixture applies to
 /// replacement forms as well. Drop removes the display-level provider even
@@ -1519,6 +1519,7 @@ impl Drop for SignInScrollStyle {
 
 fn scrollable_sign_in_case(runtime: &tokio::runtime::Runtime) -> (Case, SignInScrollStyle) {
     let case = Case::new(runtime);
+    case.app.window().set_default_size(980, 650);
     case.pump(|case| case.app.with_state(|state| state.preview_count == 1));
     let provider = gtk::CssProvider::new();
     provider.load_from_data(
@@ -1575,6 +1576,94 @@ fn consecutive_sign_in_redraws_keep_the_pending_scroll(runtime: &tokio::runtime:
         let end = sign_in_scroll_end(case);
         end > 40.0 && sign_in_scroller(case).vadjustment().value() == end
     });
+}
+
+/// A short-lived error must not replace the person's scroll position with
+/// its own pending scroll-to-bottom when a second redraw removes the error.
+fn clearing_a_sign_in_error_before_layout_keeps_the_persons_scroll(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let (case, _style) = scrollable_sign_in_case(runtime);
+    case.settle();
+    sign_in_scroller(&case).vadjustment().set_value(40.0);
+    case.app
+        .update_state(|state| state.sign_in_error = Some("Transient synthetic failure".into()));
+    case.app.show_sign_in();
+    let error_scroller = sign_in_scroller(&case);
+    // No main-loop dispatch between the two replacements: the error's
+    // pending scroll-to-bottom has not had a layout/frame in which to run.
+    case.app.update_state(|state| state.sign_in_error = None);
+    case.app.show_sign_in();
+    assert_ne!(sign_in_scroller(&case), error_scroller);
+    assert!(!case
+        .window_labels()
+        .iter()
+        .any(|label| label == "Transient synthetic failure"));
+    case.pump(|case| {
+        sign_in_scroll_end(case) > 40.0 && sign_in_scroller(case).vadjustment().value() >= 40.0
+    });
+    assert_eq!(case.app.sign_in_offset(), Some(40.0));
+}
+
+/// GTK lays out a different content height every frame, like a column whose
+/// bounds keep changing during resize. Scroll restoration must happen while
+/// those allocations are still changing, not only once resizing stops.
+fn resizing_sign_in_restores_scroll_before_the_allocations_settle(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let (case, _style) = scrollable_sign_in_case(runtime);
+    case.settle();
+    sign_in_scroller(&case).vadjustment().set_value(40.0);
+    case.app.show_sign_in();
+    let scroller = sign_in_scroller(&case);
+    let viewport = scroller
+        .child()
+        .and_then(|child| child.downcast::<gtk::Viewport>().ok())
+        .expect("The actual form is in the scroller's viewport");
+    let form = viewport.child().expect("The viewport contains the form");
+    form.set_height_request(1200);
+    let frames = Rc::new(Cell::new(0));
+    let allocations = Rc::new(RefCell::new(Vec::new()));
+    let restored_while_resizing = Rc::new(Cell::new(false));
+    let (seen_frames, seen_allocations, seen_restore) = (
+        frames.clone(),
+        allocations.clone(),
+        restored_while_resizing.clone(),
+    );
+    scroller.add_tick_callback(move |scroller, _| {
+        let frame = seen_frames.get() + 1;
+        seen_frames.set(frame);
+        let adjustment = scroller.vadjustment();
+        if scroller.height() > 0 && adjustment.page_size() > 0.0 {
+            seen_allocations.borrow_mut().push(adjustment.upper());
+            if adjustment.value() == 40.0 {
+                seen_restore.set(true);
+            }
+        }
+        // This requests a real GTK layout; no adjustment bounds or restore
+        // helper are supplied by the test. Continue well past a few frames.
+        form.set_height_request(1200 + frame * 17);
+        if frame < 32 {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
+    });
+    case.pump(|_| frames.get() == 32);
+    let allocations = allocations.borrow();
+    assert!(
+        allocations.len() >= 16,
+        "Keep resizing through real allocations"
+    );
+    assert!(
+        allocations.windows(2).all(|bounds| bounds[0] != bounds[1]),
+        "The fixture must keep the actual content bounds changing: {allocations:?}"
+    );
+    assert!(
+        restored_while_resizing.get(),
+        "Restore the person's position before continuous resizing ends"
+    );
+    assert_eq!(case.app.sign_in_offset(), Some(40.0));
 }
 
 /// The sign-in screen's scrolling column.
@@ -6114,6 +6203,14 @@ fn libtest_arguments_select_cases(_: &tokio::runtime::Runtime) {
 }
 
 const TESTS: &[(&str, Test)] = &[
+    (
+        "resizing_sign_in_restores_scroll_before_the_allocations_settle",
+        resizing_sign_in_restores_scroll_before_the_allocations_settle,
+    ),
+    (
+        "clearing_a_sign_in_error_before_layout_keeps_the_persons_scroll",
+        clearing_a_sign_in_error_before_layout_keeps_the_persons_scroll,
+    ),
     (
         "consecutive_sign_in_redraws_keep_the_pending_scroll",
         consecutive_sign_in_redraws_keep_the_pending_scroll,

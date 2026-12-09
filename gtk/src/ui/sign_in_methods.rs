@@ -37,6 +37,12 @@ thread_local! {
 }
 
 impl App {
+    /// Starts sign-in using the provider chosen on this screen.
+    pub fn sign_in_with_provider(&self, provider: SignInProvider) {
+        self.inner.sign_in_provider.set(provider);
+        self.start_sign_in(false, None, Some(provider));
+    }
+
     /// The sign-in screen, asking for the site's login configuration when
     /// it has none yet.
     pub fn show_sign_in(&self) {
