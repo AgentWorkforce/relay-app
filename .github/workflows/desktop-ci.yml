@@ -320,6 +320,9 @@ jobs:
       - name: Test probe bridge validation
         run: bash scripts/test-probe-bridge.sh
 
+      - name: Test Windows display setup and failure cleanup without native calls
+        run: python3 scripts/test_windows_test_display.py
+
       - name: Test CI change detection and snapshot reuse
         run: |
           python3 scripts/test_ci_changes.py
@@ -1054,8 +1057,19 @@ jobs:
       - name: Test the app's wording and state
         run: cargo test --manifest-path gtk/Cargo.toml --locked --no-default-features --features gtk --lib
 
+      # Native desktop sessions can still start at 1024x768. Configure a
+      # supported temporary mode without weakening the GUI allocations.
+      - name: Prepare the Windows GUI test display
+        shell: pwsh
+        run: python scripts/windows_test_display.py prepare --state "$env:RUNNER_TEMP/relay-gtk-display.json"
+
       - name: Test the app's window
         run: cargo test --manifest-path gtk/Cargo.toml --locked --no-default-features --features gtk --test linux_app_gtk
+
+      - name: Restore the Windows GUI test display
+        if: always()
+        shell: pwsh
+        run: python scripts/windows_test_display.py restore --state "$env:RUNNER_TEMP/relay-gtk-display.json"
 
       - name: Test the app's hosting of the core
         run: cargo test --manifest-path gtk/Cargo.toml --locked --no-default-features --features gtk --test linux_app_hosting
