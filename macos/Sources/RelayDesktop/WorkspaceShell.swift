@@ -66,10 +66,6 @@ struct WorkspaceShell<Content: View>: View {
                     Divider().hidden().overlay(CloudTheme.border)
                 }
                 VStack(spacing: 0) {
-                    if model.page.isSettings {
-                        topBar
-                        Divider().hidden().overlay(CloudTheme.border)
-                    }
                     content()
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -256,22 +252,6 @@ struct WorkspaceShell<Content: View>: View {
                    badge: badge, action: action)
     }
 
-    // MARK: Top bar
-
-    private var topBar: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.page.title).zoomFont(size: 15, weight: .semibold).lineLimit(1)
-                if !model.page.subtitle.isEmpty {
-                    Text(model.page.subtitle).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .help(model.page.subtitle)
-                }
-            }
-            Spacer(minLength: 12)
-        }
-        .zoomPadding(.horizontal, 28).zoomFrame(height: 64)
-    }
 
 }
 
