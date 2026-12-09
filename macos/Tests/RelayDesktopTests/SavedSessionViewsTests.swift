@@ -40,7 +40,7 @@ import XCTest
         XCTAssertTrue(afterDeletion.savedSessionViews.views.isEmpty)
         XCTAssertNil(afterDeletion.savedSessionViews.defaultID)
         XCTAssertEqual(afterDeletion.sessionSearch, "")
-        XCTAssertEqual(afterDeletion.sessionGrouping, .none)
+        XCTAssertEqual(afterDeletion.sessionGrouping, .thread)
     }
 
     func testBookmarkTracksConfigurationRatherThanLastOpenedView() throws {
@@ -95,7 +95,7 @@ import XCTest
         XCTAssertTrue(SavedSessionViews(data: Data("broken".utf8)).views.isEmpty)
     }
 
-    func testSavingWithoutDefaultPreservesExistingStartupBehavior() throws {
+    func testSavingWithoutDefaultKeepsByThreadStartup() throws {
         let suite = "saved-views-no-default-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
         defer { defaults.removePersistentDomain(forName: suite) }
@@ -106,7 +106,20 @@ import XCTest
         let restarted = AppModel(manageSystemServices: false, defaults: defaults)
         XCTAssertEqual(restarted.savedSessionViews.views.count, 1)
         XCTAssertEqual(restarted.sessionSearch, "")
-        XCTAssertEqual(restarted.sessionGrouping, .none)
+        XCTAssertEqual(restarted.sessionGrouping, .thread)
+    }
+
+    func testAnExplicitNoGroupingDefaultSurvivesTheByThreadStartupDefault() throws {
+        let suite = "saved-views-explicit-none-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = AppModel(manageSystemServices: false, defaults: defaults)
+        XCTAssertEqual(app.sessionGrouping, .thread)
+        app.sessionGrouping = .none
+        let id = try XCTUnwrap(app.savedSessionViews.save(name: "Ungrouped", configuration: app.sessionViewConfiguration, makeDefault: true))
+        let restarted = AppModel(manageSystemServices: false, defaults: defaults)
+        XCTAssertEqual(restarted.savedSessionViews.defaultID, id)
+        XCTAssertEqual(restarted.sessionGrouping, .none, "An explicit saved choice takes precedence over a fresh-install default")
     }
 
     func testSaveFormRendersWithKeyboardFocus() async throws {

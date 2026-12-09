@@ -33,6 +33,7 @@ struct LocalSessionsView: View {
     private var pageGroups: [SessionTableGroup] { SessionTableGroup.onPage(model.sessionResults.groups, rows: rows) }
 
     var body: some View {
+        let _ = BodyEvaluations.record("LocalSessionsView")
         Group {
             if let row = model.selectedLocalSession {
                 LocalTranscriptView(row: row, client: model.client, relay: relay).id(row.id)
