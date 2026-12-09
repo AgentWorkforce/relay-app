@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 mod antigravity;
 mod claude_hook;
 mod codex;
+mod codex_header_helper;
 mod copilot;
 mod cursor;
 mod cursor_guide;
@@ -316,7 +317,22 @@ impl Installer {
             return warnings;
         }
         if selected.iter().any(|id| id == "codex") {
-            if !codex::install(&self.codex, binding, &helper, self.helper.server(), logout) {
+            let codex_credential_helper = format!("{helper} --provider codex");
+            let codex_helper = codex_header_helper::install(
+                &self.codex.home,
+                self.helper.server(),
+                &codex_credential_helper,
+            );
+            if !codex_helper.is_ok_and(|command| {
+                codex::install(
+                    &self.codex,
+                    binding,
+                    &command,
+                    Some(&helper),
+                    self.helper.server(),
+                    logout,
+                )
+            }) {
                 warnings.push("Codex hosted Agent Relay MCP setup could not use your Agent Relay sign-in. Existing configuration was preserved; check the Relay entry and that the installed Codex supports HTTP header helpers and MCP logout.".into());
             }
         }
@@ -364,6 +380,15 @@ impl Installer {
 /// coexists moves its entries from the shared `~/.local/bin` copy to its own
 /// (`probe_copy`). Any other profile's entries already run the shared copy.
 fn managed_helper(existing: &str, expected: &str) -> bool {
+    if existing == expected {
+        return true;
+    }
+    if let (Some(old), Some(new)) = (
+        codex_header_helper::scope(existing),
+        codex_header_helper::scope(expected),
+    ) {
+        return old == new;
+    }
     [" --site ", " \"--site\" "].iter().any(|separator| {
         existing
             .split_once(separator)
@@ -379,6 +404,12 @@ fn managed_helper(existing: &str, expected: &str) -> bool {
 /// none, and the two run different executables. Neither build migrates or
 /// removes the other's entry.
 fn other_build(existing: &str, expected: &str) -> bool {
+    if let (Some(old), Some(new)) = (
+        codex_header_helper::scope(existing),
+        codex_header_helper::scope(expected),
+    ) {
+        return old != new;
+    }
     desktop_helper(existing) && helper_socket(existing) != helper_socket(expected)
 }
 

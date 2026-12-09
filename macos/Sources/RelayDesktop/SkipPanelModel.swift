@@ -12,7 +12,7 @@ enum SkipPanelLayout: String, CaseIterable {
 enum SkipPanelCopy {
     static let title = "Skip"
     static let settingTitle = "Skip panel (preview)"
-    static let settingDetail = "Home shows your direct messages with Skip on Agent Relay: the same conversation as in Skip and on your other devices. What you send there goes to Skip as you. On a call with Skip (macOS), what Home shows, your current work, machines and live agents, goes to Agent Relay Cloud with each question you ask out loud."
+    static let settingDetail = "Skip summarizes the page you're on and answers questions about it. What the page shows, including a session's latest transcript lines and tool calls, goes to Agent Relay Cloud, even for sessions you don't upload."
     static let settingKey = "skip_panel"
     static let environmentOn = "Turned on by AGENT_RELAY_SKIP_CHAT."
     static let environmentOff = "Turned off by AGENT_RELAY_SKIP_CHAT."
@@ -117,11 +117,10 @@ struct SkipPageThread {
     var failedAt: Date?
 }
 
-/// Skip in the app, through the core's `skip_panel.*`: whether it is on,
-/// and Home's conversation with Skip, the person's direct messages with it
-/// on Agent Relay (`sendDirect`, `SkipDirect`). The page conversations
-/// below (`show`, `summarize`, `ask`) are the side panel's, which Home no
-/// longer uses: each page keeps its own while the app runs; nothing is saved.
+/// Skip on the page the person is looking at, through the core's
+/// `skip_panel.*`: it summarizes each page as it opens, points out what
+/// needs the person, and answers questions about it. Each page keeps its
+/// own conversation while the app runs; nothing is saved.
 @MainActor
 @Observable
 final class SkipPanelModel {
@@ -140,21 +139,7 @@ final class SkipPanelModel {
     }
 
     private(set) var state: SkipPanelState?
-    /// Home's composer: a message to Skip in the person's direct messages.
-    /// Nothing the page conversation or a call does reaches it.
     var draft = ""
-    /// The page conversation's own composer (`SkipPanelView`): its typed
-    /// questions, and one taken back when the connection drops. Never Home's
-    /// direct-message draft, so a call's words never become a message.
-    var pageDraft = ""
-    /// Home's conversation with Skip: what the relay does not list yet.
-    private(set) var direct = SkipDirect()
-    /// Why the last send to Skip was refused.
-    private(set) var directError: String?
-    /// Whether a page shown is summarized on its own. Home's conversation
-    /// is the direct messages with Skip, so Home is not: its page is kept
-    /// only for calls, which ask about it when the person speaks.
-    @ObservationIgnored var summarizesPages = false
     private(set) var isSettingPending = false
     /// The core's sentence for the last failed setting change.
     private(set) var error: String?
@@ -180,42 +165,27 @@ final class SkipPanelModel {
     @ObservationIgnored private var generation = 0
     /// Runs one of Skip's app actions; false when it could not.
     @ObservationIgnored var perform: (SkipAppAction) -> Bool = { _ in false }
-    /// A call with Skip about the page shown.
-    let call: SkipCallModel
 
-    init(client: CoreClient, defaults: UserDefaults = .standard, call: SkipCallServices? = nil) {
+    init(client: CoreClient, defaults: UserDefaults = .standard) {
         self.client = client
         self.defaults = defaults
-        self.call = SkipCallModel(services: call ?? .live(client))
         layout = defaults.string(forKey: Self.layoutKey).flatMap(SkipPanelLayout.init(rawValue:)) ?? .expanded
-        self.call.ask = { [weak self] text, partial in
-            guard let self else { throw CancellationError() }
-            return try await self.askSpoken(text, partial: partial)
-        }
-        self.call.history = { [weak self] in self?.earlierTurns() ?? [] }
     }
 
     var isEnabled: Bool { state?.enabled ?? false }
     var thread: SkipPageThread? { page.flatMap { threads[$0.key] } }
     var isAsking: Bool { thread?.asking ?? false }
     var canAsk: Bool {
-        page != nil && !isAsking && !pageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        page != nil && !isAsking && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// Reads whether the panel is on for `identity`, and keeps reading it.
     func run(identity: String) async {
         if identity != self.identity {
-            // A call never carries on as someone else.
-            if !self.identity.isEmpty, call.isOnCall {
-                Task { await call.end(because: SkipVoiceCopy.identityChanged) }
-            }
             self.identity = identity
             threads = [:]
             draft = ""
-            pageDraft = ""
             error = nil
-            direct.follow(identity)
-            directError = nil
             // The page shown is read again for whoever is signed in now.
             scheduleSummary()
         }
@@ -224,29 +194,22 @@ final class SkipPanelModel {
                 let turnedOn = loaded.enabled && !(state?.enabled ?? false)
                 state = loaded
                 if turnedOn { scheduleSummary() }
-                await call.refreshAvailability()
             }
             try? await Task.sleep(for: .seconds(30))
         }
     }
 
-    /// The core connection changed. Conversations and the drafts are kept;
+    /// The core connection changed. Conversations and the draft are kept;
     /// whatever was being asked is let go: a question goes back into the
-    /// page's own composer (never Home's direct-message draft), and the
-    /// page's summary is asked again where pages are summarized.
+    /// draft and the page's summary is asked again.
     func connectionChanged() {
         generation += 1
-        // A call's questions go through the core: one that was lost ends the
-        // call, as another account does, rather than carry on half-heard.
-        if call.isOnCall {
-            Task { await call.end(because: SkipVoiceCopy.lost) }
-        }
         summaryTask?.cancel()
         retryTask?.cancel()
         for key in threads.keys where threads[key]?.asking == true {
             threads[key]?.asking = false
             if threads[key]?.turns.last?.role == "user", let question = threads[key]?.turns.popLast() {
-                if key == page?.key, pageDraft.isEmpty { pageDraft = question.content }
+                if key == page?.key, draft.isEmpty { draft = question.content }
             }
         }
         scheduleSummary()
@@ -269,7 +232,7 @@ final class SkipPanelModel {
     /// ago and it has changed since.
     private func scheduleSummary() {
         summaryTask?.cancel()
-        guard summarizesPages, isEnabled, layout != .collapsed, let page else { return }
+        guard isEnabled, layout != .collapsed, let page else { return }
         if let thread = threads[page.key] {
             guard !thread.asking else { return }
             // Time passing alone is no change: only what the page shows counts.
@@ -342,70 +305,25 @@ final class SkipPanelModel {
         }
     }
 
-    /// Asks the page composer's draft, or `question`, about this page.
+    /// Asks the draft, or `question`, about this page.
     func ask(_ question: String? = nil) async {
-        let text = (question ?? pageDraft).trimmingCharacters(in: .whitespacesAndNewlines)
-        guard page != nil, !text.isEmpty, !isAsking else { return }
+        let text = (question ?? draft).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let page, !text.isEmpty, !isAsking else { return }
         let identity = self.identity
         let generation = self.generation
-        if question == nil { pageDraft = "" }
-        do {
-            _ = try await send(text)
-        } catch {
-            // A failed question goes back in the composer, for the same
-            // person on the same connection.
-            if question == nil, identity == self.identity, generation == self.generation, pageDraft.isEmpty {
-                pageDraft = text
-            }
-        }
-    }
-
-    /// Asks `text`, spoken on a call, about this page, as a typed question
-    /// is asked: it and the answer join the page's conversation and the
-    /// answer's actions run. `partial` is told the answer so far as Skip
-    /// writes it, when the core reads it that way. The answer's words, to be
-    /// said.
-    func askSpoken(_ text: String, partial: @escaping @MainActor (String) -> Void = { _ in }) async throws -> String {
-        guard page != nil else { throw SkipCallError(SkipVoiceCopy.pageGone) }
-        guard !isAsking else { throw SkipCallError(SkipVoiceCopy.busy) }
-        return try await send(text, spoken: true, partial: partial).message
-    }
-
-    /// The page's summary and its questions and answers, oldest first.
-    func earlierTurns() -> [SkipTurn] {
-        guard let thread else { return [] }
-        return (thread.summary.map { [SkipTurn(content: $0, role: "assistant")] } ?? []) + thread.turns
-    }
-
-    /// Asks `text` about the page shown and keeps the exchange on that page.
-    /// `spoken`: asked on a call, so Skip is asked for a sentence or two to say.
-    /// `partial`: told the answer so far as Skip writes it.
-    private func send(
-        _ text: String, spoken: Bool = false, partial: (@MainActor (String) -> Void)? = nil
-    ) async throws -> SkipAnswer {
-        guard let page else { throw SkipCallError(SkipPanelCopy.noPage) }
-        let identity = self.identity
-        let generation = self.generation
+        if question == nil { draft = "" }
         var thread = threads[page.key] ?? SkipPageThread(text: page.text)
-        let earlier = earlierTurns()
+        let earlier = (thread.summary.map { [SkipTurn(content: $0, role: "assistant")] } ?? []) + thread.turns
         thread.turns.append(SkipTurn(content: text, role: "user"))
         thread.suggestions = []
         thread.asking = true
         thread.error = nil
         threads[page.key] = thread
         do {
-            let params = SkipAskParams(
-                page: SkipPage(text: page.text, title: page.title), question: text, spoken: spoken, turns: earlier
-            )
-            let answer = if let partial, client.offers(CoreMethod.skipPanelAskStream) {
-                try await streamed(params, partial: partial)
-            } else {
-                try await client.skipPanelAsk(params)
-            }
-            // A call hung up while Skip answered: nothing is added or run.
-            try Task.checkCancellation()
-            guard generation == self.generation else { throw SkipCallError(SkipVoiceCopy.lost) }
-            guard identity == self.identity else { throw SkipCallError(SkipVoiceCopy.identityChanged) }
+            let answer = try await client.skipPanelAsk(SkipAskParams(
+                page: SkipPage(text: page.text, title: page.title), question: text, turns: earlier
+            ))
+            guard identity == self.identity, generation == self.generation else { return }
             threads[page.key]?.turns.append(SkipTurn(content: answer.message, role: "assistant"))
             threads[page.key]?.suggestions = answer.suggestions
             threads[page.key]?.actions = []
@@ -413,43 +331,12 @@ final class SkipPanelModel {
             // The person asked: Skip's actions run now, in order, and each
             // is noted on the page it was asked from.
             for action in answer.actions { run(action, from: page.key) }
-            return answer
         } catch {
-            // A changed connection already took the question back.
-            if identity == self.identity, generation == self.generation {
-                threads[page.key]?.turns.removeLast()
-                threads[page.key]?.asking = false
-                if !(error is CancellationError) { threads[page.key]?.error = error.localizedDescription }
-            }
-            throw error
-        }
-    }
-
-    /// Asks `params` with the answer read as Skip writes it: `partial` is
-    /// told the answer so far each time there is more. A failed or cancelled
-    /// read stops the question at the core.
-    private func streamed(_ params: SkipAskParams, partial: @MainActor (String) -> Void) async throws -> SkipAnswer {
-        let id = try await client.skipPanelAskStream(params).id
-        var seen = 0
-        var text = ""
-        do {
-            while true {
-                try Task.checkCancellation()
-                let read = try await client.skipPanelAskRead(SkipAskReadParams(id: id, seen: seen))
-                try Task.checkCancellation()
-                if let answer = read.answer { return answer }
-                seen = max(seen, read.seq)
-                if read.text != text {
-                    text = read.text
-                    partial(text)
-                }
-            }
-        } catch {
-            // Its own task, since this one may be the one cancelled: a
-            // hung-up call's question is stopped at the core too.
-            let client = client
-            Task { _ = try? await client.skipPanelAskCancel(SkipAskCancelParams(id: id)) }
-            throw error
+            guard identity == self.identity, generation == self.generation else { return }
+            threads[page.key]?.turns.removeLast()
+            threads[page.key]?.asking = false
+            threads[page.key]?.error = error.localizedDescription
+            if question == nil, draft.isEmpty { draft = text }
         }
     }
 
@@ -460,72 +347,6 @@ final class SkipPanelModel {
         guard let key else { return }
         threads[key]?.done.append(ran ? SkipPanelCopy.done(action) : SkipPanelCopy.notFound)
         if ran { threads[key]?.actions.removeAll { $0 == action } }
-    }
-
-    // MARK: Home's conversation with Skip
-
-    /// Whether the draft can go to Skip: the panel is on, the conversation
-    /// has been read (so a lost send can be matched to what it lists), and
-    /// no send is on its way.
-    func canSendDirect(listed: [DirectMessage]?) -> Bool {
-        isEnabled && listed != nil && !direct.isSending
-            && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    /// Sends the draft to Skip as the signed-in person, in their direct
-    /// messages with Skip. A refused send puts the text back; one lost on
-    /// the way stays, marked as not confirmed, and is never sent again on
-    /// its own. An answer for someone signed in before lands nowhere.
-    func sendDirect(relay: RelayModel) async {
-        guard isEnabled, relay.shownHistory(at: SkipDirect.endpoint) != nil,
-              let expect = relay.messagingOwner, let token = direct.begin(draft) else { return }
-        let owner = identity
-        let account = relay.sendAccountToken
-        let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        draft = ""
-        directError = nil
-        let current = { owner == self.identity && account == relay.sendAccountToken }
-        do {
-            // The core sends only as `expect`: one made just before an
-            // account switch is refused, never sent as the next account.
-            let sent = try await client.messagesSend(
-                SendParams(address: nil, expect: expect, text: text, to: SkipDirect.endpoint)
-            )
-            // The send is settled for its owner (`answered` drops another
-            // owner's), so a later send is never held back; what it reads
-            // and shows waits for the same account.
-            _ = direct.answered(token, owner: owner, .sent(sent.messageId))
-            guard current() else { return }
-            await relay.refreshConversation(SkipDirect.endpoint)
-            guard current() else { return }
-            if let listed = relay.shownHistory(at: SkipDirect.endpoint)?.messages { readDirect(listed) }
-        } catch let error as CoreError where SkipDirect.neverSent(kind: error.kind) {
-            let back = direct.answered(token, owner: owner, .rejected)
-            guard current() else { return }
-            // Back in the box, before anything typed since: nothing lost.
-            if let back { draft = SkipDirect.restored(back, into: draft) }
-            directError = error.message
-        } catch {
-            _ = direct.answered(token, owner: owner, .unknown)
-        }
-    }
-
-    /// A read of the conversation with Skip listed `listed`.
-    func readDirect(_ listed: [DirectMessage]) {
-        direct.read(listed, owner: identity)
-    }
-
-    /// The person chose to send a lost message again: its text goes to the
-    /// composer, before anything already typed there, to send by hand.
-    func retractDirect(_ token: Int) {
-        guard let text = direct.retract(token) else { return }
-        draft = SkipDirect.restored(text, into: draft)
-    }
-
-    /// The person dismissed a lost message: it may have reached Skip, and
-    /// is not sent again.
-    func dismissDirect(_ token: Int) {
-        _ = direct.retract(token)
     }
 
     func setEnabled(_ enabled: Bool) async {
@@ -540,13 +361,6 @@ final class SkipPanelModel {
             self.error = error.localizedDescription
         }
     }
-}
-
-/// A call's failure, in words for the person.
-struct SkipCallError: LocalizedError {
-    let message: String
-    init(_ message: String) { self.message = message }
-    var errorDescription: String? { message }
 }
 
 /// What each page shows, as text for Skip. GTK describes its pages the same

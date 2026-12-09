@@ -860,7 +860,7 @@ impl App {
 
     pub fn refresh_page(&self) {
         match self.page() {
-            Page::Home => self.refresh_home(),
+            Page::Home => self.refresh_projects(false),
             Page::Sessions => {
                 self.refresh_uploader(true);
                 self.refresh_local();
