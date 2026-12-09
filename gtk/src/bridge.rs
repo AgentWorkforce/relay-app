@@ -915,41 +915,6 @@ pub(super) mod tests {
         core.stop().await;
     }
 
-    /// Topics' `work_groups.read`: a typed, repeatable read that a core
-    /// without an account neither offers nor answers.
-    #[tokio::test(flavor = "multi_thread")]
-    async fn work_groups_are_read_as_a_typed_repeatable_read() {
-        use agent_relay_desktop_core::contract::method::WorkGroupsRead;
-        use agent_relay_desktop_core::contract::work_groups::WorkGroupsOutcome;
-        use agent_relay_node::relay::contract::NoParams;
-        let (_directory, path) = socket_directory();
-        let core = FakeCore::start(&path).unwrap();
-        let (bridge, _events) = attach(&path);
-        let missing = bridge.call::<WorkGroupsRead>(NoParams {}).await.unwrap_err();
-        assert_eq!(missing.kind(), Some(ErrorKind::MethodNotFound));
-        assert!(!bridge.offers(WorkGroupsRead::NAME));
-        bridge.stop().await;
-
-        let page = json!({"contract": "session-intel-work-groups/1", "groups": []});
-        core.answer(WorkGroupsRead::NAME, crate::fake_core::work_groups(&[page.clone()]));
-        let (bridge, _events) = attach(&path);
-        let read = bridge.call::<WorkGroupsRead>(NoParams {}).await.unwrap();
-        assert_eq!((read.outcome, read.pages, read.reason), (WorkGroupsOutcome::Ok, vec![page], None));
-        assert!(bridge.offers(WorkGroupsRead::NAME));
-        assert_eq!(core.called(WorkGroupsRead::NAME).last(), Some(&json!({})));
-        core.answer(
-            WorkGroupsRead::NAME,
-            crate::fake_core::no_work_groups("denied", "Not a member."),
-        );
-        let refused = bridge.call::<WorkGroupsRead>(NoParams {}).await.unwrap();
-        assert_eq!(refused.outcome, WorkGroupsOutcome::Denied);
-        assert!(refused.pages.is_empty());
-        assert!(is_read(WorkGroupsRead::NAME));
-        assert_eq!(call_timeout(WorkGroupsRead::NAME), READ_TIMEOUT);
-        bridge.stop().await;
-        core.stop().await;
-    }
-
     #[tokio::test(flavor = "multi_thread")]
     async fn an_answer_that_does_not_fit_the_contract_is_unreadable() {
         let (_directory, path) = socket_directory();

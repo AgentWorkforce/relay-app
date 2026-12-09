@@ -48,7 +48,8 @@ final class SharingDisclosureTests: XCTestCase {
             .appendingPathComponent("Sources/RelayDesktop")
         let sidebar = try String(contentsOf: sources.appendingPathComponent("LocalSessionSidebar.swift"), encoding: .utf8)
         XCTAssertTrue(sidebar.contains("\"Delete from Cloud\""))
-        XCTAssertEqual(AgentChatsPanel.unhide, "Unhide")
-        XCTAssertTrue(SharingDisclosureCopy.hideDeleteDetail.contains(AgentChatsPanel.unhide))
+        let table = try String(contentsOf: sources.appendingPathComponent("LocalSessionsView.swift"), encoding: .utf8)
+        XCTAssertTrue(table.contains("Text(\"Unhide\")"))
+        XCTAssertTrue(SharingDisclosureCopy.hideDeleteDetail.contains("Unhide"))
     }
 }

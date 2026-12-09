@@ -38,8 +38,6 @@ import Vision
         }.environment(app))
         let window = TranscriptRenderWindow(contentRect: NSRect(x:0, y:0, width:1100, height:760), styleMask:[.borderless], backing:.buffered, defer:false)
         window.isReleasedWhenClosed = false
-        // CI renders light; pin it so a dark-mode Mac reads the same image.
-        window.appearance = NSAppearance(named: .aqua)
         window.contentView = host
         host.frame = NSRect(x: 0, y: 0, width: 1100, height: 760)
         window.makeKeyAndOrderFront(nil)
@@ -50,8 +48,8 @@ import Vision
         try await Task.sleep(for: .milliseconds(250))
         host.layoutSubtreeIfNeeded()
         // Pipe-heavy rows confuse Vision's full-image text direction detector.
-        // Read the reader's leading columns in crops, retaining every assertion.
-        let leading = readerCrops(in: host)
+        // Read their leading columns separately, retaining every assertion.
+        let leadingFraction = min(1, 420 / host.bounds.width)
         let initial = try recognized(in: host).map(\.text).joined(separator:"\n")
         for label in ["Activity", "System prompt", "Attached image", "Visible answer", "Shared files", "Interruptions", "Overflow", "Boundary"] {
             XCTAssertTrue(initial.contains(label), "Missing rendered label: \(label)\n\(initial)")
@@ -59,12 +57,12 @@ import Vision
         for hidden in ["PRIVATE SETUP BODY", "PRIVATE TOOL BODY", "Image unavailable", "tool calls", "Refresh transcript"] {
             XCTAssertFalse(initial.contains(hidden), "Closed reader content appeared: \(hidden)")
         }
-        let header = try wordBounds("Messages", in: host, regions: leading)
-        let value = try wordBounds("Interruptions", in: host, regions: leading)
+        let header = try wordBounds("Messages", in: host)
+        let value = try wordBounds("Interruptions", in: host)
         XCTAssertEqual(header.minX * host.bounds.width, value.minX * host.bounds.width, accuracy: 8,
                        "The rendered Markdown must align table columns; a zero budget would render raw pipes with different offsets")
-        let overflowHeader = try wordBounds("Overflow", in: host, regions: leading)
-        let overflowValue = try wordBounds("Boundary", in: host, regions: leading)
+        let overflowHeader = try wordBounds("Overflow", in: host, leadingFraction: leadingFraction)
+        let overflowValue = try wordBounds("Boundary", in: host, leadingFraction: leadingFraction)
         XCTAssertGreaterThan(abs(overflowHeader.minX - overflowValue.minX) * host.bounds.width, 20,
                              "An oversized table stays as pipe text rather than allocating a grid")
         XCTAssertFalse(app.showsSessionDetails)
@@ -77,42 +75,21 @@ import Vision
         XCTAssertTrue(try recognized(in: host).contains { $0.text.contains("Refresh transcript") })
     }
 
-    /// Crops of the reader's leading columns, right of the window's side
-    /// panel. Which crop Vision reads a pipe-heavy row in varies with the
-    /// image and the macOS release (CI runs macOS 15), so words are looked
-    /// for in each.
-    private func readerCrops(in host: NSView) -> [CGRect] {
-        let width = host.bounds.width
-        let start = WorkspaceNavigation.width
-        return [(start, 420), (start - 40, 300), (start, 220)].map { x, span in
-            CGRect(x: x / width, y: 0, width: min(1 - x / width, span / width), height: 1)
-        }
-    }
-
-    private func wordBounds(_ word: String, in host: NSView, regions: [CGRect]) throws -> CGRect {
-        let image = try captureImage(in: host)
-        for region in regions {
-            for observation in try observations(in: image, region: region) {
-                guard let candidate = observation.topCandidates(1).first,
-                      let range = candidate.string.range(of: word),
-                      let rectangle = try candidate.boundingBox(for: range) else { continue }
-                let box = rectangle.boundingBox
-                return CGRect(x: region.minX + box.minX * region.width, y: region.minY + box.minY * region.height,
-                              width: box.width * region.width, height: box.height * region.height)
-            }
+    private func wordBounds(_ word: String, in host: NSView, leadingFraction: CGFloat = 1) throws -> CGRect {
+        for observation in try observations(in: host, leadingFraction: leadingFraction) {
+            guard let candidate = observation.topCandidates(1).first,
+                  let range = candidate.string.range(of: word),
+                  let rectangle = try candidate.boundingBox(for: range) else { continue }
+            let box = rectangle.boundingBox
+            return CGRect(x: box.minX * leadingFraction, y: box.minY,
+                          width: box.width * leadingFraction, height: box.height)
         }
         XCTFail("Missing rendered word: \(word)")
         throw NSError(domain: "TranscriptRenderingTests", code: 1)
     }
 
     private func captureImage(in host: NSView) throws -> CGImage {
-        // Always 2x: CI's headless runners capture at 1x, where Vision misses
-        // words of this size that it reads at a Retina display's 2x.
-        let scale: CGFloat = 2
-        let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(host.bounds.width * scale),
-            pixelsHigh: Int(host.bounds.height * scale), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
-            isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
-        bitmap.size = host.bounds.size
+        let bitmap = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
         host.cacheDisplay(in: host.bounds, to: bitmap)
         if let directory = ProcessInfo.processInfo.environment["SESSION_COLUMNS_PREVIEW"] {
             try FileManager.default.createDirectory(atPath: directory, withIntermediateDirectories: true)
@@ -121,6 +98,10 @@ import Vision
             captureIndex += 1
         }
         return try XCTUnwrap(bitmap.cgImage)
+    }
+
+    private func observations(in host: NSView, leadingFraction: CGFloat = 1) throws -> [VNRecognizedTextObservation] {
+        try observations(in: captureImage(in: host), region: CGRect(x: 0, y: 0, width: leadingFraction, height: 1))
     }
 
     private func observations(in image: CGImage, region: CGRect) throws -> [VNRecognizedTextObservation] {
@@ -140,8 +121,9 @@ import Vision
         // Dense pipe rows can confuse full-image direction detection. Keep
         // controls independently readable and map every crop back to the window.
         let regions = [CGRect(x: 0, y: 0, width: 1, height: 1),
+                       CGRect(x: 0, y: 0, width: min(1, 420 / host.bounds.width), height: 1),
                        CGRect(x: 0, y: 1 - header, width: 1, height: header),
-                       CGRect(x: 0.7, y: 0, width: 0.3, height: 1)] + readerCrops(in: host)
+                       CGRect(x: 0.7, y: 0, width: 0.3, height: 1)]
         return try regions.flatMap { region in
             try observations(in: image, region: region).compactMap { observation in
                 guard let candidate = observation.topCandidates(1).first else { return nil }

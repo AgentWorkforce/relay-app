@@ -1,4 +1,4 @@
-//! A title being renamed, shown in the session rows until the core settles it.
+//! Title reconciliation and controls shared by session table redraws.
 use super::*;
 use crate::ui::state::State;
 
@@ -43,6 +43,23 @@ impl App {
                         edit.observed(&row.title());
                     }
                 }
+            }
+        });
+    }
+}
+
+impl App {
+    pub(super) fn connect_session_pagination(&self, adjustment: &gtk::Adjustment) {
+        let weak = self.downgrade();
+        adjustment.connect_value_changed(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.load_more_sessions_if_needed();
+            }
+        });
+        let weak = self.downgrade();
+        adjustment.connect_changed(move |_| {
+            if let Some(app) = weak.upgrade() {
+                app.load_more_sessions_if_needed();
             }
         });
     }

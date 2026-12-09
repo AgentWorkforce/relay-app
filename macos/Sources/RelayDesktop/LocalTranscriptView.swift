@@ -481,12 +481,8 @@ private struct TranscriptEntryView: View {
                     } else { AgentIconView(source: source, size: 16) }
                     Text(user ? model.accountName ?? "You" : source.lowercased() == "claude" ? "Claude Code" : AgentIconView.name(for: source)).zoomFont(size: 12, weight: .semibold)
                         .foregroundStyle(CloudTheme.secondary)
-                        // A narrow reader beside the chat list keeps the
-                        // name and time on one line each.
-                        .fixedSize()
                     Text(Date(timeIntervalSince1970: Double(entry.timestampMs) / 1000), style: .time)
                         .zoomFont(size: 10).foregroundStyle(CloudTheme.secondary.opacity(0.7))
-                        .fixedSize()
                     Spacer()
                     copyButton.opacity(hovering || copyFocused ? 1 : 0)
                 }

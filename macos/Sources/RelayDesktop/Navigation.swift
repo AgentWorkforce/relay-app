@@ -2,13 +2,10 @@ import AppKit
 import RelayDesktopCore
 import SwiftUI
 
-/// The window’s Home, Chat, sessions on this machine, the agents on
-/// another machine, or a Settings pane.
+/// The window’s Chat, sessions on this machine, or a Settings pane.
 enum DesktopPage: Hashable {
     var telemetrySurface: TelemetrySurface {
         switch self {
-        case .home: return .projects
-        case .machine: return .agents
         case .chat: return .messages
         case .sessions: return .sessions
         case .settings(let pane):
@@ -25,17 +22,9 @@ enum DesktopPage: Hashable {
         }
     }
 
-    case home
     case chat
     case sessions
-    /// Your machines' row for another computer, by `WorkspaceMachine.id`.
-    case machine(String)
     case settings(SettingsPane)
-
-    var isMachine: Bool {
-        if case .machine = self { return true }
-        return false
-    }
 
     var isSettings: Bool {
         if case .settings = self { return true }
@@ -44,19 +33,16 @@ enum DesktopPage: Hashable {
 
     var title: String {
         switch self {
-        case .home: return WorkspaceSidebarCopy.home
         case .chat: return "Chat"
-        case .sessions: return WorkspaceSidebarCopy.sessions
-        case .machine(let name): return name
+        case .sessions: return "Sessions"
         case .settings(let pane): return pane.title
         }
     }
 
     var subtitle: String {
         switch self {
-        case .home, .chat: return ""
+        case .chat: return ""
         case .sessions: return "This machine"
-        case .machine: return "Agents on the relay"
         case .settings(let pane): return pane.subtitle
         }
     }

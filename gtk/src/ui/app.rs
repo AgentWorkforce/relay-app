@@ -8,7 +8,6 @@
 
 use super::desktop::{Answer, Confirmation, Desktop};
 
-mod account;
 mod actions;
 mod connection;
 mod content;
@@ -470,9 +469,8 @@ impl App {
         self.sync_tools_account();
         self.render();
         if self.with_state(|state| state.connected()) {
-            // A sign-in lands on Home, as the Mac's window opens there.
             if landed {
-                self.go(Page::Home);
+                self.go(Page::Sessions);
             }
             self.render_chrome();
             if matches!(self.page(), Page::Settings(_)) && !self.inner.updating.get() {
@@ -849,9 +847,7 @@ impl App {
         shell.page_error.set_tooltip_text(error.as_deref());
         shell.page_error.set_visible(error.is_some());
         match page {
-            Page::Home => self.render_home(),
             Page::Sessions => self.render_sessions(),
-            Page::Machine => self.render_machine_page(),
             Page::Chat => self.render_chat(),
             Page::Messages => self.render_messages(),
             Page::Settings(_) => self.render_settings(),
@@ -860,13 +856,10 @@ impl App {
 
     pub fn refresh_page(&self) {
         match self.page() {
-            Page::Home => self.refresh_projects(false),
             Page::Sessions => {
                 self.refresh_uploader(true);
                 self.refresh_local();
-                self.refresh_topic_sources();
             }
-            Page::Machine => self.refresh_roster(),
             Page::Chat => self.refresh_chat_page(),
             Page::Messages => {
                 if let Some(shown) = self.shown_chat() {
@@ -911,6 +904,76 @@ impl App {
             self.refresh_settings_delivery(page);
         }
         self.notification_display_tick(ticks);
+    }
+
+    // Account.
+
+    pub fn confirm_workspace_sign_out(&self) {
+        if self.with_state(|state| state.busy || state.signing_out) {
+            return;
+        }
+        let name = self.with_state(|state| state.workspace_name());
+        let answer = self.confirm(Confirmation::new(
+            "Sign out to switch workspace?",
+            &format!("Uploads stop and stay tied to {name}. Sign back in to that workspace to resume without uploading existing history again."),
+            "Sign out",
+        ).destructive());
+        let weak = self.downgrade();
+        glib::spawn_future_local(async move {
+            if answer.await {
+                if let Some(app) = weak.upgrade() {
+                    app.sign_out();
+                }
+            }
+        });
+    }
+
+    pub fn confirm_logout(&self) {
+        if self.with_state(|state| state.busy || state.signing_out) {
+            return;
+        }
+        let answer = self.confirm(
+            Confirmation::new(
+                "Log out of Agent Relay?",
+                "Uploads stop and you will need to sign in again to reconnect.",
+                "Log out",
+            )
+            .destructive(),
+        );
+        let weak = self.downgrade();
+        glib::spawn_future_local(async move {
+            if answer.await {
+                if let Some(app) = weak.upgrade() {
+                    app.sign_out();
+                }
+            }
+        });
+    }
+
+    fn sign_out(&self) {
+        self.update_state(|state| {
+            state.signing_out = true;
+            state.sign_out_answered = false;
+        });
+        self.render();
+        self.call::<agent_relay_desktop_core::contract::method::AccountSignOut>(NoParams {}, |app, result| {
+            app.update_state(|state| {
+                state.sign_out_answered = true;
+                state.sign_in_error = result.as_ref().err().map(|error| {
+                    format!(
+                        "Could not finish disconnecting. Uploads may still be running. Sign in again to retry cleanup. {}",
+                        error.message
+                    )
+                });
+                // Signed out, the disconnect screen stays until the snapshot
+                // no longer shows the account, which arrives on the event
+                // stream and may trail this answer.
+                if result.is_err() || !state.account_present() {
+                    state.signing_out = false;
+                }
+            });
+            app.render();
+        });
     }
 
     // Dialogs.

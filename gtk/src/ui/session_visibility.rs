@@ -111,13 +111,7 @@ impl App {
         }
         if stored != previous {
             self.update_state(|s| s.session_query.hidden_retry_attempt = 0);
-            // While hidden sessions show, the query leaves none out, so the
-            // same pages stand and only the first is read again.
-            if self.show_hidden_sessions() {
-                self.session_first_page_changed();
-            } else {
-                self.session_query_changed();
-            }
+            self.session_query_changed();
             self.refresh_uploader(true);
         }
         self.update_tray();

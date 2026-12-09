@@ -1173,8 +1173,7 @@ async fn a_page_question_goes_to_skip_chat_with_the_briefing_and_saves_nothing()
     h.add_session(&codex("thread-1"), "/Users/me/storefront");
     h.answer_chat(reply("fix-ci is waiting on CI.\nSUGGESTIONS: Why? | What next?"));
 
-    // Turned off, Skip is not asked.
-    panel.set_enabled(false).unwrap();
+    // Off, Skip is not asked.
     let error = ask(json!("Who is stuck?")).await.unwrap().unwrap_err();
     assert_eq!(error.data.kind, ErrorKind::Refused);
     assert!(h.cloud.calls("POST /workspaces/workspace/skip/chat").is_empty());
