@@ -97,15 +97,17 @@ fn an_older_listing_cannot_restore_a_settled_item() {
         .into_iter()
         .filter(|item| item.request_id != Q_OLD)
         .collect();
+    let old_read = data.read_epoch();
+    data.settle(Q_OLD);
     data.apply(state(remaining, 2));
-    assert!(!data.apply(state(mixed(), 1)));
+    assert!(!data.apply_read(old_read, state(mixed(), 1)));
     assert_eq!(data.count(), 2);
     assert!(data.item(Q_OLD).is_none());
     assert_eq!(data.open.as_deref(), Some(Q_NEW));
-    data.clear();
+    let current_read = data.read_epoch();
     assert!(
-        data.apply(state(mixed(), 0)),
-        "A new core or owner starts a fresh revision scope"
+        data.apply_read(current_read, state(mixed(), 0)),
+        "A restarted core's revision zero is accepted without clearing the owner"
     );
     assert_eq!(data.count(), 3);
 }

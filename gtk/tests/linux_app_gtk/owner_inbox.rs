@@ -391,8 +391,28 @@ fn a_swipe_stages_exact_actions_and_replaces_a_changed_review(runtime: &tokio::r
         OWNER_INBOX_APPROVE
     )
     .is_empty());
+    approval["alerted"] = json!(true);
+    case.answer("owner_inbox.status", listing(&[approval.clone()], 2));
+    case.app.refresh_owner_inbox();
+    case.pump(|case| {
+        case.app.with_state(|state| {
+            state
+                .owner_inbox
+                .item(P_URGENT)
+                .is_some_and(|item| item.alerted)
+        })
+    });
+    case.settle();
+    assert!(
+        !buttons(
+            &case.app.shell().unwrap().owner_inbox.root,
+            OWNER_INBOX_APPROVE
+        )
+        .is_empty(),
+        "Delivery bookkeeping keeps the staged review"
+    );
     approval["actions"][0]["command"] = json!("git push origin another");
-    case.answer("owner_inbox.status", listing(&[approval], 2));
+    case.answer("owner_inbox.status", listing(&[approval], 3));
     case.app.refresh_owner_inbox();
     case.pump(|case| {
         buttons(
@@ -407,7 +427,87 @@ fn a_swipe_stages_exact_actions_and_replaces_a_changed_review(runtime: &tokio::r
     );
 }
 
+fn a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let (case, _) = signed_in_with(runtime, mixed());
+    case.pump(|case| count(case) == 3);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let wait = release.clone();
+    case.answer(
+        "owner_inbox.status",
+        Answer::with(move |_| {
+            let wait = wait.clone();
+            async move {
+                wait.notified().await;
+                Ok(listing(&mixed(), 1))
+            }
+        }),
+    );
+    let calls = case.called("owner_inbox.status").len();
+    case.app.refresh_owner_inbox();
+    case.pump(|case| case.called("owner_inbox.status").len() > calls);
+    case.app.decide_owner_inbox(
+        P_URGENT,
+        agent_relay_desktop_core::contract::owner_inbox::OwnerInboxDecision::Approve,
+    );
+    case.pump(|case| count(case) == 2);
+    // Only the already-started read is stale; any coalesced follow-up sees
+    // the settled list and must not wait on the first read's latch.
+    case.answer(
+        "owner_inbox.status",
+        listing(
+            &mixed()
+                .into_iter()
+                .filter(|item| item["request_id"] != P_URGENT)
+                .collect::<Vec<_>>(),
+            2,
+        ),
+    );
+    release.notify_one();
+    case.settle();
+    assert_eq!(
+        count(&case),
+        2,
+        "The read begun before the decision cannot restore it"
+    );
+    assert!(case
+        .app
+        .with_state(|state| state.owner_inbox.item(P_URGENT).is_none()));
+    // The same owner, shell and draft survive a new core's revision sequence.
+    page_button(&case, "normal-asker").emit_clicked();
+    let shell = case.app.shell().unwrap();
+    shell
+        .owner_inbox
+        .set_answer_text("Keep this draft across reconnect");
+    case.answer(
+        "owner_inbox.status",
+        listing(
+            &[item(
+                Q_NORMAL,
+                "normal",
+                "2026-12-01T00:00:00Z",
+                "normal-asker",
+            )],
+            0,
+        ),
+    );
+    case.app.refresh_owner_inbox();
+    case.pump(|case| count(case) == 1);
+    assert_eq!(
+        shell.owner_inbox.answer_text(),
+        "Keep this draft across reconnect"
+    );
+    assert_eq!(case.called("owner_inbox.decide").len(), 1);
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted",
+        a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted,
+    ),
     (
         "a_swipe_stages_exact_actions_and_replaces_a_changed_review",
         a_swipe_stages_exact_actions_and_replaces_a_changed_review,

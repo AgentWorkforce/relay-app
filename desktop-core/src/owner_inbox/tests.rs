@@ -972,10 +972,6 @@ async fn a5_a_refused_sign_in_asks_for_sign_in_and_is_not_used_again() {
                 status: 401,
                 message: None,
             },
-            CloudError::Status {
-                status: 403,
-                message: None,
-            },
         ] {
             let mut rig = Rig::new(flavor);
             let s = &rig.site;
@@ -1022,6 +1018,63 @@ async fn a5_a_refused_sign_in_asks_for_sign_in_and_is_not_used_again() {
             assert_eq!(error.data.kind, ErrorKind::NotFound);
             assert_eq!(rig.site.posts().len(), 1);
         }
+    }
+}
+
+#[tokio::test]
+async fn an_action_forbidden_for_one_item_keeps_the_other_items_and_sign_in() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        for id in [Q1, Q2] {
+            s.hold(
+                WS_A,
+                ALICE,
+                s.question(id, "normal", "2026-12-01T00:00:00Z", "builder"),
+            );
+        }
+        rig.tick().await;
+        rig.site.fail(CloudError::Status {
+            status: 403,
+            message: None,
+        });
+        let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+        assert_eq!(error.data.kind, ErrorKind::CloudRefused);
+        assert_eq!(rig.state().status, "ready");
+        assert_eq!(rig.state().count, 2);
+        rig.inbox.answer(Q2, "yes").await.unwrap();
+        assert_eq!(rig.state().count, 1);
+        assert_eq!(rig.site.posts().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn a_backlog_delivers_a_bounded_batch_without_losing_pending_items() {
+    for flavor in flavors() {
+        let mut rig = Rig::new(flavor);
+        let s = &rig.site;
+        for index in 0..8 {
+            let id = format!("huq_burst{index:08}");
+            s.hold(
+                WS_A,
+                ALICE,
+                s.question(&id, "blocking", "2026-12-01T00:00:00Z", "builder"),
+            );
+        }
+        rig.tick().await;
+        assert_eq!(rig.state().count, 8);
+        assert_eq!(rig.delivery.sent().len(), alerts::MAX_PER_POLL);
+        assert_eq!(
+            rig.state().items.iter().filter(|item| item.alerted).count(),
+            alerts::MAX_PER_POLL
+        );
+        rig.now += POLL_EVERY;
+        rig.tick().await;
+        assert_eq!(rig.delivery.sent().len(), alerts::MAX_PER_POLL * 2);
+        rig.now += POLL_EVERY;
+        rig.tick().await;
+        assert_eq!(rig.delivery.sent().len(), 8);
+        assert!(rig.state().items.iter().all(|item| item.alerted));
     }
 }
 

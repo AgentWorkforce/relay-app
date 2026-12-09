@@ -101,6 +101,8 @@ pub struct OwnerInboxData {
     pub status: String,
     pub truncated: bool,
     revision: Option<u64>,
+    // Local action/read ordering; a core restart can reset its revision.
+    read_epoch: u64,
     pub filter: OwnerInboxFilter,
     /// The item opened in place.
     pub open: Option<String>,
@@ -123,21 +125,20 @@ impl OwnerInboxData {
             self.status = state.status;
             return changed;
         }
-        // A status read started before an answer may finish after it.
-        // Never let that older snapshot restore an already-settled item.
-        if self
-            .revision
-            .is_some_and(|revision| state.revision < revision)
-        {
-            return false;
-        }
-        let changed = self.revision != Some(state.revision) || self.status != state.status;
+        // Revisions are process-local. The controller uses read_epoch to
+        // discard reads started before a settled action, including errors.
+        let mut items = state.items;
+        sort(&mut items);
+        let changed = self.revision != Some(state.revision)
+            || self.status != state.status
+            || self.items != items
+            || self.count != state.count as usize
+            || self.truncated != state.truncated;
         self.revision = Some(state.revision);
         self.status = state.status;
         self.truncated = state.truncated;
         self.count = state.count as usize;
-        self.items = state.items;
-        sort(&mut self.items);
+        self.items = items;
         // A notification's item opens with the first listing after its
         // click; one no longer listed was settled elsewhere.
         if let Some(wanted) = self.wanted.take() {
@@ -155,7 +156,21 @@ impl OwnerInboxData {
 
     /// Forgets everything: sign-out, or another account or workspace.
     pub fn clear(&mut self) {
-        *self = OwnerInboxData::default();
+        let read_epoch = self.read_epoch.wrapping_add(1);
+        *self = OwnerInboxData {
+            read_epoch,
+            ..OwnerInboxData::default()
+        };
+    }
+
+    /// Captured by a status read; settling an action or clearing invalidates it.
+    pub fn read_epoch(&self) -> u64 {
+        self.read_epoch
+    }
+
+    /// Applies only a read begun in the current local action/owner scope.
+    pub fn apply_read(&mut self, epoch: u64, state: OwnerInboxState) -> bool {
+        epoch == self.read_epoch && self.apply(state)
     }
 
     /// The sidebar row's count.
@@ -191,6 +206,7 @@ impl OwnerInboxData {
 
     /// An answered or decided item leaves the list at once.
     pub fn settle(&mut self, request_id: &str) {
+        self.read_epoch = self.read_epoch.wrapping_add(1);
         let before = self.items.len();
         self.items.retain(|item| item.request_id != request_id);
         if self.items.len() < before {
@@ -206,6 +222,7 @@ impl OwnerInboxData {
 
     /// Takes a failed answer or decision.
     pub fn failed(&mut self, request_id: &str, error: &CoreError) -> OwnerInboxOutcome {
+        self.read_epoch = self.read_epoch.wrapping_add(1);
         let outcome = outcome(error);
         if self.sending.as_deref() == Some(request_id) {
             self.sending = None;

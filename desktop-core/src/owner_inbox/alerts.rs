@@ -22,6 +22,8 @@ pub const BODY: &str = "An agent is waiting for you in Agent Relay.";
 pub const LINK: &str = "agent-relay-owner-inbox:";
 /// An app's report that it can show notifications counts for this long.
 pub const DISPLAY_REPORT_LIVE: Duration = Duration::from_secs(150);
+/// Bound a newly discovered backlog; later polls deliver the remaining items.
+pub(super) const MAX_PER_POLL: usize = 3;
 
 pub(super) const READY: &str = "ready";
 pub(super) const NO_APP: &str = "no_app";
@@ -111,26 +113,41 @@ impl Inbox {
             .filter(|item| !state.alerted.contains(&item.request_id))
             .filter(|item| !journal.contains(&scope, &item.request_id))
             .map(|item| item.request_id.clone())
+            .take(MAX_PER_POLL)
             .collect();
-        let mut status = READY;
-        for id in owed {
-            let ids = [id];
-            if journal.record(&scope, &ids, journal::unix_now()).is_err() {
-                // Not notified, so nothing is lost: the item stays listed
-                // and the next listing tries again.
-                status = STORE_FAILED;
-                break;
+        state.notification_status = READY;
+        let epoch = state.epoch;
+        // One durable reservation for the bounded batch, without holding the
+        // state lock during file I/O. Recheck the live person and action epoch
+        // before delivering anything reserved here.
+        drop(state);
+        if owed.is_empty() {
+            return;
+        }
+        if journal.record(&scope, &owed, journal::unix_now()).is_err() {
+            let mut state = self.state();
+            if self.current_listing(&mut state, principal, epoch, now) {
+                state.notification_status = STORE_FAILED;
             }
-            if delivery.notify(TITLE, BODY, &ids[0]).is_err() {
-                journal.unrecord(&scope, &ids);
+            return;
+        }
+        let mut state = self.state();
+        if !self.current_listing(&mut state, principal, epoch, now) {
+            drop(state);
+            journal.unrecord(&scope, &owed);
+            return;
+        }
+        for (index, id) in owed.iter().enumerate() {
+            if delivery.notify(TITLE, BODY, id).is_err() {
+                state.notification_status = FAILED;
+                drop(state);
+                // Failed and unattempted deliveries remain owed next poll.
+                journal.unrecord(&scope, &owed[index..]);
                 debug(format_args!("a notification could not be requested"));
-                status = FAILED;
-                break;
+                return;
             }
-            let [id] = ids;
-            state.alerted.insert(id);
+            state.alerted.insert(id.clone());
             state.revision += 1;
         }
-        state.notification_status = status;
     }
 }

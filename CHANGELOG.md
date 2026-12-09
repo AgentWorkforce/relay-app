@@ -18,7 +18,11 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Linux and Windows: review Inbox approvals.** Approval rows offer the same review buttons and horizontal swipe gestures as macOS. Review keeps every action field visible and requires a final Approve or Deny; changing accounts or the request invalidates the staged decision.
 
+- **macOS: Needs your input.** Requires the workspace's Inbox server route; an unavailable route shows an unavailable message. Core reconnects retain the inbox and accept the restarted core's updates. A newly discovered backlog sends at most three notifications per poll; the remaining items stay counted. Notification delivery alone does not invalidate an approval review. A permission denial for one request keeps the rest of the inbox and the current sign-in.
+
 - **macOS: Needs your input.** A *Needs your input* row under Sessions counts the questions and approval requests your own agents are waiting on, and opens them as one list, the most pressing first and then the oldest, with *All*, *Questions* and *Approvals* to choose a kind. Click an item to open it in place: type an answer to a question and send it, or Approve or Deny an approval request, and *Open session* opens the agent's chat. An item answered or decided somewhere else leaves the list; one that expired says *Request expired*. Clicking an item's notification opens it here. Signing out or switching account or workspace empties the list. What an item says and what you answer are shown only in your window and are never written to the app's logs.
+
+- **Linux and Windows:** Inbox availability, reconnects, bounded notification batches, and request-level permission denials behave as on macOS. Notification delivery alone keeps a staged approval review valid.
 
 - **Linux and Windows: Needs your input.** The sidebar has the same *Needs your input* row and list as macOS, with the same kinds, answers, Approve and Deny, *Open session* and *Request expired*. Clicking an item's notification opens it in the window. Signing out or switching account or workspace empties the list, and nothing an item says or you answer is logged.
 

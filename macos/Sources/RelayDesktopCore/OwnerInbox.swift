@@ -194,15 +194,16 @@ public struct OwnerInboxList: Equatable, Sendable {
             status = state.status
             return changed
         }
-        // A status read started before an answer may finish after it.
-        // Never let that older snapshot restore an already-settled item.
-        if let revision, state.revision < revision { return false }
+        // Revisions belong to one core process and may restart at zero.
+        // The controller rejects reads that predate a settled action.
+        let sorted = OwnerInbox.sorted(state.items)
         let changed = revision != state.revision || status != state.status
+            || items != sorted || count != state.count || truncated != state.truncated
         revision = state.revision
         status = state.status
         truncated = state.truncated
         count = state.count
-        items = OwnerInbox.sorted(state.items)
+        items = sorted
         // A notification's item opens with the first listing after its
         // click; one no longer listed was settled elsewhere.
         if let wanted { self.wanted = nil; openItem(wanted) }

@@ -302,7 +302,7 @@ impl App {
 
     /// Links can open an agent before search, unread state, or selection
     /// makes it visible in the sidebar.
-    fn chat_agents_with_unlisted(&self, include_unlisted: bool) -> Vec<ChatAgent> {
+    pub(super) fn chat_agents_with_unlisted(&self, include_unlisted: bool) -> Vec<ChatAgent> {
         // Someone else's agent is listed when the search finds it, while
         // it is the one shown, and whenever it sent you a message you have
         // not opened.

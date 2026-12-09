@@ -48,7 +48,15 @@ impl App {
     pub(super) fn owner_review_matches(&self, review: &Staged) -> bool {
         review.identity == self.projects_identity()
             && self.with_state(|state| {
-                state.owner_inbox.item(&review.item.request_id) == Some(&review.item)
+                state
+                    .owner_inbox
+                    .item(&review.item.request_id)
+                    .is_some_and(|current| {
+                        // Alert delivery is bookkeeping, not part of the request.
+                        let mut request = current.clone();
+                        request.alerted = review.item.alerted;
+                        request == review.item
+                    })
             })
     }
 

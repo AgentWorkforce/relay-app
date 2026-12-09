@@ -20,6 +20,8 @@ final class OwnerInboxModel {
     private let client: CoreClient
     /// Bumped by `clear`: an answer from before it is dropped.
     private var generation = 0
+    /// Local read ordering, independent of the core's per-process revision.
+    private var readGeneration = 0
 
     init(client: CoreClient) { self.client = client }
 
@@ -29,13 +31,15 @@ final class OwnerInboxModel {
     /// Reads the inbox; the core answers from what it last listed.
     func refresh() async {
         let current = generation
+        readGeneration += 1
+        let read = readGeneration
         do {
             let state = try await client.ownerInboxStatus()
-            guard current == generation else { return }
+            guard current == generation, read == readGeneration else { return }
             list.apply(state)
             keepAnswer()
         } catch let error as CoreError where error.kind == "not_signed_in" {
-            if current == generation { clear() }
+            if current == generation, read == readGeneration { clear() }
         } catch {
             // Any other failure keeps what was last read.
         }
@@ -92,6 +96,7 @@ final class OwnerInboxModel {
     func clear(preservePendingLink: Bool = false) {
         let wanted = preservePendingLink ? list.wanted : nil
         generation += 1
+        readGeneration += 1
         list = OwnerInboxList()
         list.wanted = wanted
         answer = ""
@@ -107,6 +112,7 @@ final class OwnerInboxModel {
     }
 
     private func settled(_ id: String, _ state: OwnerInboxState) {
+        readGeneration += 1
         list.settle(id)
         list.apply(state)
         if answerFor == id { answer = "" }
@@ -116,6 +122,7 @@ final class OwnerInboxModel {
     /// Answered or decided elsewhere, or gone: the item leaves. Expired: it
     /// says so and the list is read again. Anything else keeps it.
     private func failed(_ id: String, _ error: Error) async {
+        readGeneration += 1
         if list.failed(id, error) == .expired { await refresh() }
         keepAnswer()
     }

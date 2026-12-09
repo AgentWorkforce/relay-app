@@ -41,6 +41,12 @@ final class OwnerInboxTests: XCTestCase {
         let before = try XCTUnwrap(formatter.date(from: "2026-12-01T12:00:00Z"))
         let after = try XCTUnwrap(formatter.date(from: "2026-12-03T00:00:00Z"))
         XCTAssertTrue(review.canConfirm(current: item, identity: review.identity, now: before))
+        let notified = OwnerInboxItem(actions: item.actions, alerted: true, createdAt: item.createdAt,
+            expiresAt: item.expiresAt, kind: item.kind, requestId: item.requestId, severity: item.severity)
+        XCTAssertTrue(review.canConfirm(current: notified, identity: review.identity, now: before), "Notification delivery does not change reviewed actions")
+        let changed = OwnerInboxItem(actions: [.string("Changed action")], alerted: true, createdAt: item.createdAt,
+            expiresAt: item.expiresAt, kind: item.kind, requestId: item.requestId, severity: item.severity)
+        XCTAssertFalse(review.canConfirm(current: changed, identity: review.identity, now: before))
         XCTAssertFalse(review.canConfirm(current: item, identity: "another-site|owner|workspace", now: before))
         XCTAssertFalse(review.canConfirm(current: nil, identity: review.identity, now: before))
         XCTAssertFalse(review.canConfirm(current: item, identity: review.identity, now: after))
@@ -98,11 +104,19 @@ final class OwnerInboxTests: XCTestCase {
         XCTAssertEqual(model.count, 0)
         XCTAssertTrue(model.list.items.isEmpty)
         XCTAssertEqual(core.callCount("owner_inbox.decide"), 1)
-        model.clear()
+        core.stop()
+        let replacement = FakeCore(path: core.path, pid: core.pid + 1)
+        defer { replacement.stop() }
         let restarted = try wire(Self.state([item], 0))
-        core.on("owner_inbox.status") { _ in restarted }
+        replacement.on("owner_inbox.status") { _ in restarted }
         await model.refresh()
-        XCTAssertEqual(model.count, 1, "A new core or owner starts a fresh revision scope")
+        XCTAssertEqual(model.count, 1, "The same model accepts revision zero after its core socket restarts")
+        XCTAssertEqual(replacement.callCount("owner_inbox.status"), 1)
+        model.toggle(item.requestId)
+        replacement.on("owner_inbox.decide") { _ in ["status": "denied", "state": settled] }
+        await model.decide(item.requestId, .deny)
+        XCTAssertEqual(model.count, 0)
+        XCTAssertEqual(replacement.callCount("owner_inbox.decide"), 1)
     }
 
     func testAnItemAnsweredElsewhereLeavesAndCloses() {
@@ -298,6 +312,34 @@ final class OwnerInboxTests: XCTestCase {
             XCTAssertNil(app.ownerInbox.list.open)
             XCTAssertTrue(app.ownerInbox.answer.isEmpty)
         }
+    }
+
+    func testAppModelKeepsItsOwnerAndDraftWhileItsCoreRestarts() async {
+        let first = FakeCore()
+        defer { first.stop() }
+        first.on("owner_inbox.status") { _ in Self.listing(Self.mixed(), 99) }
+        first.setStatus(FakeCore.snapshot(revision: 9, account: FakeCore.signedIn))
+        let app = appModel(for: first)
+        await app.bootstrapIfNeeded()
+        defer { app.shutdown() }
+        let loaded = await eventually { app.isCoreConnected && app.ownerInbox.count == 3 }
+        XCTAssertTrue(loaded)
+        app.ownerInbox.toggle(Self.qOld)
+        app.ownerInbox.answer = "Keep the same owner's draft"
+        let identity = app.readIdentity
+        first.stop()
+        let next = FakeCore(path: first.path, pid: first.pid + 1)
+        defer { next.stop() }
+        next.on("owner_inbox.status") { _ in Self.listing([Self.mixed()[0]], 0) }
+        next.setStatus(FakeCore.snapshot(revision: 0, account: FakeCore.signedIn, pid: next.pid))
+        let reconnected = await eventually { app.isCoreConnected && app.core?.daemon.pid == next.pid }
+        XCTAssertTrue(reconnected)
+        await app.ownerInbox.refresh()
+        XCTAssertEqual(app.readIdentity, identity)
+        XCTAssertEqual(app.ownerInbox.count, 1)
+        XCTAssertEqual(app.ownerInbox.list.open, Self.qOld)
+        XCTAssertEqual(app.ownerInbox.answer, "Keep the same owner's draft")
+        XCTAssertGreaterThan(next.callCount("owner_inbox.status"), 0)
     }
 
     func testAppModelOpensTheNotifiedItemAndTheRequestersChat() async {

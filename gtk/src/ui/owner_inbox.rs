@@ -13,7 +13,7 @@
 use super::app::App;
 use super::state::Page;
 use crate::bridge::CoreError;
-use crate::models::{owner_inbox_answer_ok, owner_inbox_link_item, OwnerInboxOutcome, CHAT_LINK};
+use crate::models::{owner_inbox_answer_ok, owner_inbox_link_item, OwnerInboxOutcome};
 use agent_relay_desktop_core::contract::method;
 use agent_relay_desktop_core::contract::owner_inbox::{
     OwnerInboxAnswerParams, OwnerInboxDecideParams, OwnerInboxDecision, OwnerInboxState,
@@ -70,26 +70,30 @@ impl App {
     /// Reads the inbox; the poll timer asks every tick, since the core
     /// answers from what it last listed.
     pub fn refresh_owner_inbox(&self) {
+        let epoch = self.with_state(|state| state.owner_inbox.read_epoch());
         self.once::<method::OwnerInboxStatus>(
             "owner_inbox",
             NoParams {},
             App::refresh_owner_inbox,
-            |app, result| match result {
-                Ok(state) => app.apply_owner_inbox(state),
-                Err(error) if error.kind() == Some(ErrorKind::NotSignedIn) => {
-                    app.update_state(|state| state.owner_inbox.clear());
-                    app.owner_inbox_changed();
+            move |app, result| {
+                if app.with_state(|state| state.owner_inbox.read_epoch()) != epoch {
+                    return;
                 }
-                // Any other failure keeps what was last read.
-                Err(_) => {}
+                match result {
+                    Ok(state) => {
+                        if app.update_state(|data| data.owner_inbox.apply_read(epoch, state)) {
+                            app.owner_inbox_changed();
+                        }
+                    }
+                    Err(error) if error.kind() == Some(ErrorKind::NotSignedIn) => {
+                        app.update_state(|state| state.owner_inbox.clear());
+                        app.owner_inbox_changed();
+                    }
+                    // Any other failure keeps what was last read.
+                    Err(_) => {}
+                }
             },
         );
-    }
-
-    fn apply_owner_inbox(&self, state: OwnerInboxState) {
-        if self.update_state(|data| data.owner_inbox.apply(state)) {
-            self.owner_inbox_changed();
-        }
     }
 
     /// The sidebar's count and, while it shows, the page.
@@ -219,6 +223,17 @@ impl App {
 
     /// Opens the session of the agent that asked, in Chat.
     pub(super) fn open_owner_inbox_session(&self, requester: &str) {
-        self.open_chat_link(&format!("{CHAT_LINK}{requester}"));
+        let key = self
+            .chat_agents_with_unlisted(true)
+            .into_iter()
+            .find(|agent| {
+                agent
+                    .relay_names()
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(requester))
+            })
+            .map(|agent| agent.key());
+        self.window().present();
+        self.show_chat_page(key.as_deref());
     }
 }

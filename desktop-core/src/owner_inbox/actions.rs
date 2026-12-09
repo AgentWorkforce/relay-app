@@ -7,7 +7,7 @@
 //! logged. An item the site says is settled (answered, decided, expired or
 //! gone, 404 or 409) leaves the inbox and the notified journal at once, and
 //! the inbox is listed again; a listing that was asked for before cannot
-//! bring it back. A sign-in the site refuses for an action (401 or 403)
+//! bring it back. A sign-in the site refuses for an action (401)
 //! clears the inbox and waits for the person to sign in again; no action or
 //! listing is retried with it, and another sign-in starts afresh.
 
@@ -109,11 +109,7 @@ impl Inbox {
         // the inbox asks the person to sign in again.
         let refused = matches!(
             result,
-            Err(CloudError::Rejected
-                | CloudError::Status {
-                    status: 401 | 403,
-                    ..
-                })
+            Err(CloudError::Rejected | CloudError::Status { status: 401, .. })
         );
         let now = Instant::now();
         let mut journal = self.journal();
@@ -176,10 +172,13 @@ fn gone(kind: OwnerInboxKind) -> RpcError {
 fn refusal(error: &CloudError, kind: OwnerInboxKind) -> RpcError {
     match error {
         CloudError::SignedOut => RpcError::new(ErrorKind::NotSignedIn, error.to_string()),
-        CloudError::Rejected
-        | CloudError::Status {
-            status: 401 | 403, ..
-        } => RpcError::new(ErrorKind::Unauthorized, "Sign in to Agent Relay again."),
+        CloudError::Rejected | CloudError::Status { status: 401, .. } => {
+            RpcError::new(ErrorKind::Unauthorized, "Sign in to Agent Relay again.")
+        }
+        CloudError::Status { status: 403, .. } => RpcError::new(
+            ErrorKind::CloudRefused,
+            "You don't have permission to answer or decide this request.",
+        ),
         CloudError::Status { status: 404, .. } => gone(kind),
         CloudError::Status {
             status: 409,

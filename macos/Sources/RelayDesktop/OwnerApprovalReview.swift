@@ -17,7 +17,15 @@ struct OwnerApprovalReview: Identifiable {
     }
 
     func canConfirm(current: OwnerInboxItem?, identity: String, now: Date) -> Bool {
-        guard identity == self.identity, current == item else { return false }
+        guard identity == self.identity, let current else { return false }
+        // Delivery bookkeeping can change while this sheet is open. Every
+        // request field, including future contract fields, must still match.
+        guard let data = try? JSONEncoder().encode(current),
+              var fields = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return false }
+        fields["alerted"] = item.alerted
+        guard let normalized = try? JSONSerialization.data(withJSONObject: fields),
+              let request = try? JSONDecoder().decode(OwnerInboxItem.self, from: normalized),
+              request == item else { return false }
         guard let expires = item.expiresAt else { return true }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
