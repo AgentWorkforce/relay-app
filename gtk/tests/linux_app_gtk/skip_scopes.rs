@@ -27,8 +27,47 @@ fn context(case: &Case) -> String {
 fn time_scope_carries_visible_metadata_without_reading_more_history(
     runtime: &tokio::runtime::Runtime,
 ) {
-    let case = Case::with(runtime, local);
-    open(&case);
+    let case = Case::with(runtime, |core| {
+        local(core);
+        // This UI case uses the real clock: give its visible sessions known
+        // activity times. Undated activity is deliberately excluded by Time.
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut listed = sessions();
+        listed["sessions"][0]["first_activity_ms"] = json!(now);
+        listed["sessions"][0]["last_activity_ms"] = json!(now);
+        let mut old = upload_row(
+            "codex",
+            "old-fix",
+            "Fix from an earlier week",
+            "/w/api",
+            true,
+            "uploaded",
+        );
+        old["first_activity_ms"] = json!(now - 14 * 24 * 60 * 60 * 1000);
+        old["last_activity_ms"] = old["first_activity_ms"].clone();
+        listed["sessions"].as_array_mut().unwrap().extend([
+            old,
+            upload_row(
+                "codex",
+                "undated-fix",
+                "Fix with no timestamp",
+                "/w/api",
+                true,
+                "uploaded",
+            ),
+        ]);
+        core.answer("uploader.sessions.list", listed);
+    });
+    case.set_state(workspace_snapshot());
+    case.pump(|case| {
+        case.app.with_state(|state| {
+            state.connected()
+                && state.status.is_some()
+                && state.sessions.len() == 4
+                && state.local_sessions.len() == 3
+        }) && case.app.skip_enabled()
+    });
+    case.settle();
     case.app.go(Page::Sessions);
     case.app.set_session_search("title:Fix");
     case.settle();
@@ -39,9 +78,16 @@ fn time_scope_carries_visible_metadata_without_reading_more_history(
     buttons(&popover, "This week")[0].emit_clicked();
     send(&case, "What changed?");
     let text = context(&case);
-    assert!(text.contains("Requested time filter: This week") && text.contains("Fix login"));
+    assert!(
+        text.contains("Requested time filter: This week") && text.contains("Fix login"),
+        "{text}"
+    );
     assert!(text.contains("updated_at=") && text.contains("created_at="));
     assert!(!text.contains("Docs") && !text.contains("API work"));
+    assert!(
+        !text.contains("Fix from an earlier week") && !text.contains("Fix with no timestamp"),
+        "{text}"
+    );
     assert_eq!(case.called("uploader.sessions.list").len(), reads);
 }
 
