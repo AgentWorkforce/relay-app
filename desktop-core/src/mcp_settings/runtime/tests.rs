@@ -133,7 +133,7 @@ fn explicit_runtime_check_retries_inside_the_maintenance_cooldown() {
     let codex_helper = codex_header_helper::install(
         &app.codex.home,
         app.server(),
-        &alice.helper(&command).unwrap(),
+        &format!("{} --provider codex", alice.helper(&command).unwrap()),
     )
     .unwrap();
     fs::write(
@@ -256,17 +256,21 @@ async fn account_sign_out_immediately_discards_proof_without_a_periodic_refresh(
             delivery_timing: Default::default(),
         },
         Plugins {
-            extensions: vec![Arc::new(crate::account::plugin::AccountMethods(account.clone()))],
+            extensions: vec![Arc::new(crate::account::plugin::AccountMethods(
+                account.clone(),
+            ))],
             account: Some(account.clone().into_plugin()),
             ..Default::default()
         },
     );
-    core.hub
-        .update(|status| status.account.state = agent_relay_node::relay::state::SignInState::SignedIn);
+    core.hub.update(|status| {
+        status.account.state = agent_relay_node::relay::state::SignInState::SignedIn
+    });
     account.sign_out().await.unwrap();
     // Simulate the same account returning immediately, before any core refresh.
-    core.hub
-        .update(|status| status.account.state = agent_relay_node::relay::state::SignInState::SignedIn);
+    core.hub.update(|status| {
+        status.account.state = agent_relay_node::relay::state::SignInState::SignedIn
+    });
     assert!(app.runtime_detail("codex", Some(&alice), true).is_none());
     assert!(
         app.runtime
@@ -289,8 +293,12 @@ fn provider_health_never_turns_green_for_failed_partial_or_unattempted_runtime()
     agent_relay_node::platform::fs::set_mode(&command, 0o700).unwrap();
     fs::create_dir_all(&app.codex.home).unwrap();
     let helper = alice.helper(&command).unwrap();
-    let codex_helper =
-        codex_header_helper::install(&app.codex.home, app.server(), &helper).unwrap();
+    let codex_helper = codex_header_helper::install(
+        &app.codex.home,
+        app.server(),
+        &format!("{helper} --provider codex"),
+    )
+    .unwrap();
     fs::write(
         app.codex.home.join("config.toml"),
         codex::render("", &alice.endpoint().unwrap(), &codex_helper, &mut |_| true).unwrap(),

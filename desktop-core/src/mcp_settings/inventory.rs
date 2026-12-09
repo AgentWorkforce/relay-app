@@ -176,7 +176,9 @@ impl Installer {
             detail,
             ..mcp
         };
-        if matches!(tool.state.as_str(), "configured" | "installed") && !self.antigravity_attestation() {
+        if matches!(tool.state.as_str(), "configured" | "installed")
+            && !self.antigravity_attestation()
+        {
             tool.state = "action_required".into();
             tool.status_label = "Messaging unavailable".into();
             tool.detail = "Relay MCP and Antigravity's delivery hooks are installed, but this account has not enabled Antigravity chat identity yet. Availability refreshes automatically.".into();
@@ -287,7 +289,12 @@ impl Installer {
         }
         if id == "codex" {
             let expected_helper = helper.and_then(|command| {
-                codex_header_helper::expected(&self.codex.home, self.helper.server(), command).ok()
+                codex_header_helper::expected(
+                    &self.codex.home,
+                    self.helper.server(),
+                    &format!("{command} --provider codex"),
+                )
+                .ok()
             });
             let legacy_helper = helper;
             let helper = expected_helper.as_deref();
@@ -310,11 +317,7 @@ impl Installer {
             let present = entries.is_some_and(|s| s.iter().any(|(_, s)| present_entry(s)));
             let configured = self.helper_usable()
                 && entries.is_some_and(|servers| {
-                    servers
-                        .iter()
-                        .filter(|(_, s)| present_entry(s))
-                        .count()
-                        == 1
+                    servers.iter().filter(|(_, s)| present_entry(s)).count() == 1
                         && servers
                             .get(self.helper.server())
                             .is_some_and(|server| verification::codex(server, endpoint, helper))

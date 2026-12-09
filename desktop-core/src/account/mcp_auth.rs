@@ -8,6 +8,7 @@ use capability::Finding;
 use super::health::HealthCheck;
 use super::*;
 use crate::contract::account::{McpHeaders, McpHeadersParams};
+use crate::mcp_settings::Binding;
 
 impl Account {
     pub(super) fn prepare_sign_out(&self) {
@@ -30,6 +31,52 @@ impl Account {
                     "Sign in to the configured Agent Relay account and workspace first.",
                 )
             })?;
+        if let Some(provider) = request.provider.as_deref() {
+            if provider != "codex" {
+                return Err(RpcError::invalid_params(
+                    "Unsupported MCP credential provider.",
+                ));
+            }
+            let binding = Binding {
+                site_url: check.target.site_url.clone(),
+                workspace_id: request.workspace_id,
+                account_id: request.account_id,
+            };
+            let installer = self.mcp_config.get().ok_or_else(|| {
+                RpcError::new(
+                    ErrorKind::NotSignedIn,
+                    "Connect Codex in Agent Relay first.",
+                )
+            })?;
+            if !installer.provider_ids().iter().any(|id| id == provider) {
+                return Err(RpcError::new(
+                    ErrorKind::NotSignedIn,
+                    "Connect Codex in Agent Relay first.",
+                ));
+            }
+            // Refresh before serving: the in-memory grant can expire between
+            // background maintenance passes, and Codex calls this helper for
+            // each HTTP request rather than retaining the bearer in config.
+            self.refresh_provider_credentials(Vec::new(), false).await;
+            let token = installer.grant_bearer(provider, &binding).ok_or_else(|| {
+                RpcError::new(
+                    ErrorKind::NotSignedIn,
+                    "Agent Relay is preparing Codex's MCP credential. Check the Codex connection.",
+                )
+            })?;
+            if !self.health_is_current(&check) {
+                return Err(RpcError::new(
+                    ErrorKind::NotSignedIn,
+                    "Agent Relay sign-in changed. Reconnect this MCP configuration.",
+                ));
+            }
+            return Ok(McpHeaders {
+                headers: std::collections::BTreeMap::from([(
+                    "Authorization".into(),
+                    format!("Bearer {token}"),
+                )]),
+            });
+        }
         let (token, _) = self
             .desktop_credential(&check, agent_relay_node::relay::state::now_ms(), false)
             .await

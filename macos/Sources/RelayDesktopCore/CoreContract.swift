@@ -6308,17 +6308,20 @@ public struct McpHeaders: Codable, Equatable, Hashable, Sendable {
 /// Pinned destination for the credential-only hosted MCP header helper.
 public struct McpHeadersParams: Codable, Equatable, Hashable, Sendable {
     public let accountId: String
+    public let provider: String?
     public let siteUrl: String
     public let workspaceId: String
 
-    public init(accountId: String, siteUrl: String, workspaceId: String) {
+    public init(accountId: String, provider: String? = nil, siteUrl: String, workspaceId: String) {
         self.accountId = accountId
+        self.provider = provider
         self.siteUrl = siteUrl
         self.workspaceId = workspaceId
     }
 
     enum CodingKeys: String, CodingKey {
         case accountId = "account_id"
+        case provider
         case siteUrl = "site_url"
         case workspaceId = "workspace_id"
     }
@@ -6326,6 +6329,7 @@ public struct McpHeadersParams: Codable, Equatable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.accountId = try c.decode(String.self, forKey: .accountId)
+        self.provider = try c.decodeIfPresent(String.self, forKey: .provider)
         self.siteUrl = try c.decode(String.self, forKey: .siteUrl)
         self.workspaceId = try c.decode(String.self, forKey: .workspaceId)
     }
@@ -6333,6 +6337,7 @@ public struct McpHeadersParams: Codable, Equatable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.accountId, forKey: .accountId)
+        try c.encodeIfPresent(self.provider, forKey: .provider)
         try c.encode(self.siteUrl, forKey: .siteUrl)
         try c.encode(self.workspaceId, forKey: .workspaceId)
     }

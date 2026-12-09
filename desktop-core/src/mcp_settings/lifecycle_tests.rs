@@ -150,8 +150,12 @@ fn unsupported_installs_are_rejected_and_configured_is_never_live_verified() {
     let helper = b
         .helper(&crate::probe_copy::destination(root.path()))
         .unwrap();
-    let codex_helper =
-        codex_header_helper::install(&app.codex.home, app.server(), &helper).unwrap();
+    let codex_helper = codex_header_helper::install(
+        &app.codex.home,
+        app.server(),
+        &format!("{helper} --provider codex"),
+    )
+    .unwrap();
     fs::write(
         app.codex.home.join("config.toml"),
         codex::render("", &b.endpoint().unwrap(), &codex_helper, &mut |_| true).unwrap(),
@@ -370,8 +374,12 @@ fn missing_or_nonexecutable_helper_is_never_reported_as_configured() {
     let command = crate::probe_copy::destination(root.path());
     let helper = b.helper(&command).unwrap();
     fs::create_dir_all(&app.codex.home).unwrap();
-    let codex_helper =
-        codex_header_helper::install(&app.codex.home, app.server(), &helper).unwrap();
+    let codex_helper = codex_header_helper::install(
+        &app.codex.home,
+        app.server(),
+        &format!("{helper} --provider codex"),
+    )
+    .unwrap();
     fs::write(
         app.codex.home.join("config.toml"),
         codex::render("", &b.endpoint().unwrap(), &codex_helper, &mut |_| true).unwrap(),
