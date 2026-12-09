@@ -21,20 +21,15 @@ pub struct Inclusion {
     pub deleted_from_cloud: bool,
 }
 
-/// A core without the `history` feature keeps no store to read.
-
-/// The sessions whose uploads Cloud confirmed deleted. This journal is
-/// saved only after Cloud confirms deletion. A missing journal means none;
-/// an unreadable or malformed one must fail closed.
-pub fn deleted_uploads(directory: &Path) -> Result<std::collections::HashSet<SessionIdentity>> {
-    let tombstones: std::collections::BTreeMap<String, Vec<SessionIdentity>> =
-        match std::fs::read(directory.join("deleted-uploads.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
-            Err(error) => return Err(error.into()),
-        };
-    Ok(tombstones.into_values().flatten().collect())
+/// The sessions a person excluded (Hide, or Upload off): saved denials,
+/// never the sharing mode's automatic withholds.
+pub fn person_excluded(directory: &Path) -> Result<std::collections::HashSet<SessionIdentity>> {
+    let conn = delivery::open_db_readonly(&directory.join("history.db"))?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    Ok(delivery::user_exclusions(&conn)?.into_iter().collect())
 }
+
+/// A core without the `history` feature keeps no store to read.
 
 /// What the install shares, and each of `sessions`' [`Inclusion`], in order.
 pub fn inclusion(
@@ -45,7 +40,15 @@ pub fn inclusion(
     let conn = delivery::open_db_readonly(&directory.join("history.db"))?;
     conn.busy_timeout(Duration::from_secs(5))?;
     let scoped = delivery::is_session_job(&conn, &config.job_id)?;
-    let deleted = deleted_uploads(directory)?;
+    // This journal is saved only after Cloud confirms deletion. A missing
+    // journal means none; an unreadable or malformed one must fail closed.
+    let tombstones: std::collections::BTreeMap<String, Vec<SessionIdentity>> =
+        match std::fs::read(directory.join("deleted-uploads.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
+            Err(error) => return Err(error.into()),
+        };
+    let deleted: std::collections::HashSet<_> = tombstones.into_values().flatten().collect();
     let read = sessions
         .iter()
         .map(|identity| {

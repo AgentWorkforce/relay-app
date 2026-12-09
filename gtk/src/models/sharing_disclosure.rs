@@ -44,6 +44,8 @@ mod tests {
             ("antigravityDetail", copy::ANTIGRAVITY_DETAIL),
             ("selectionsTitle", copy::SELECTIONS_TITLE),
             ("selectionsDetail", copy::SELECTIONS_DETAIL),
+            ("relayMetadataTitle", copy::RELAY_METADATA_TITLE),
+            ("relayMetadataDetail", copy::RELAY_METADATA_DETAIL),
             ("hideDeleteTitle", copy::HIDE_DELETE_TITLE),
             ("hideDeleteDetail", copy::HIDE_DELETE_DETAIL),
             (

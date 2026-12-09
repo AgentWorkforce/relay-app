@@ -16,6 +16,8 @@ public enum SharingDisclosureCopy {
     public static let antigravityDetail = "Antigravity conversations include your requests, Antigravity's replies and the step records it saves with them, such as tool calls and reasoning, along with conversation titles and the subagent conversations it started."
     public static let selectionsTitle = "Your choices are kept"
     public static let selectionsDetail = "Sessions you turned Upload session on or off for keep that choice when the upload policy changes. Changing the policy never deletes anything already uploaded."
+    public static let relayMetadataTitle = "Sessions on the relay"
+    public static let relayMetadataDetail = "With Automatically connect sessions to Relay on, sessions you run on this computer join your workspace's relay by themselves so its agents can message them. Your workspace sees each one's name, title, repository and computer. That is not an upload: a session's conversation uploads only as your upload policy says. Hide a chat, or turn the setting off in Settings, to keep sessions off the relay."
     public static let hideDeleteTitle = "Hidden chats and Delete from Cloud"
     public static let hideDeleteDetail = "A chat you hid has stopped sharing and keeps any copy already in Cloud; Unhide shows it again without turning its sharing back on. Delete from Cloud removes a session's cloud copies and stops future uploads; your local history stays on this computer."
     /// The Mac's `OrganizationPolicy.managed`, after a policy the
@@ -53,6 +55,7 @@ public enum SharingDisclosureCopy {
             Point(title: antigravityTitle, detail: antigravityDetail),
             Point(title: selectionsTitle, detail: selectionsDetail),
             Point(title: hideDeleteTitle, detail: hideDeleteDetail),
+            Point(title: relayMetadataTitle, detail: relayMetadataDetail),
         ]
     }
 }

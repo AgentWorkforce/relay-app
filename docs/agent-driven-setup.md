@@ -42,9 +42,11 @@ the systemd user unit is the sole startup owner and does not use the GUI-only
 relocatable tree themselves.
 
 Headless startup applies the agent-led defaults: Claude Code direct delivery,
-automatic activation of the eligible interactive sessions the upload policy
-shares, and upload mode `selected`: nothing uploads and nothing joins the relay
-by itself until a session is chosen, as in the apps. A sign-in
+automatic activation of the eligible interactive sessions, and upload mode
+`selected`: nothing uploads until a session is chosen, as in the apps. Joining
+the relay and uploading are separate (an install upgraded from an earlier
+core keeps joining only what it uploads until the person sets
+`auto_activate`; see `docs/relay-core.md`). A sign-in
 through `/setup/sign-in` installs the uploader in that mode. The bootstrap never
 changes an install's sharing mode, so it never widens what an install shares and
 never narrows a mode its owner chose (`new` or `all` from Settings). A durable
@@ -265,7 +267,7 @@ All responses use `{"ok":true,"data":…}` or
 | `GET /setup/status` | Sign-in, uploader, defaults, registration, webhook and integration state |
 | `POST /setup/sign-in` | Reuse an eligible login or start device approval; optional `{"workspace":"UUID","acknowledge_uninspected_schedules":false}`. Browser-capable local clients can opt in with `flow:"browser"`. |
 | `POST /setup/sharing` | `{"mode":"selected"}`, `new`, or `all` |
-| `POST /setup/auto-activate` | `{"enabled":true}`; eligible interactive sessions the upload policy shares are activated automatically, subject to the safety limits below |
+| `POST /setup/auto-activate` | `{"enabled":true}`; eligible interactive sessions are activated automatically, whatever the upload policy, except those you hid, turned Upload off for or deleted from Cloud, subject to the safety limits below |
 | `POST /setup/direct-delivery` | `{"enabled":true}` sets Claude Code `crossSessionInbound` to `accept` (`false` removes it); `{"default":true}` applies the first-run default, which keeps a value the user already set and answers `{"direct_delivery","user_choice"}` |
 | `POST /register` | Register only the calling session; optional name, description and `mcp` (`"agent-relay-sessions"` if the session has those tools, `"none"` if not) |
 | `DELETE /register` | Remove only the calling session |
@@ -425,13 +427,13 @@ service to replace those roots; an empty value disables only the directory
 filter. At most five sessions are registered per minute; there is no limit on
 how many stay on the relay. Devin Cloud sessions an automation started (Devin
 reviews) are never listed or auto-activated, and one with no activity in the
-last 24 hours is listed but not auto-activated. A session is auto-activated
-only when the upload policy uploads it: under `selected`, once the person turns
-on Upload session; under `new`, when it started after setup; under `all`,
-unless you stopped uploading it. A session the uploader never collects is not held back. Sessions a
-person or the session itself puts on the relay always upload. An auto-activated
-identity whose eligible process ends, or whose session stops uploading, is
-removed after a five-minute grace period. A manually
+last 24 hours is listed but not auto-activated. Auto-activation does not depend on the upload policy:
+every eligible session is auto-activated except one you hid, turned Upload off
+for, or deleted from Cloud (an install upgraded from an earlier core keeps
+activating only what it uploads until you set `auto_activate`). Putting a
+session on the relay never uploads it. An auto-activated identity whose
+eligible process ends, or that you hide or turn Upload off for, is removed
+after a five-minute grace period. A manually
 enabled or self-registered identity whose session ends keeps its name and its
 queued messages, but is neither listed nor heartbeated as present until the
 session runs again.

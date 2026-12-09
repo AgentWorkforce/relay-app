@@ -47,6 +47,7 @@ mod agent_settings_rows;
 pub mod app;
 pub mod chat;
 mod appearance_preview;
+mod auto_connect_settings;
 mod core_settings;
 pub mod desktop;
 mod google_glyph;

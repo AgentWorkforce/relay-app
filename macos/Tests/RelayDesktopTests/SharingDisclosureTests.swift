@@ -11,6 +11,7 @@ final class SharingDisclosureTests: XCTestCase {
             "Antigravity",
             "Your choices are kept",
             "Hidden chats and Delete from Cloud",
+            "Sessions on the relay",
         ])
         XCTAssertEqual(points[1].detail, "POLICY")
         XCTAssertTrue(points[2].detail.contains("tool calls and reasoning"))

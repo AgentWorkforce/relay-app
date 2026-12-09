@@ -32,13 +32,17 @@ fn target(id: &str) -> SessionTarget {
 }
 
 /// An install of the relay's workspace sharing `mode`, holding `chosen`
-/// (selected), `other` (captured, never selected) and `deleted` (its upload
-/// deleted from Cloud).
+/// (selected), `other` (captured, never selected), `hidden` (selected, then
+/// hidden or its upload turned off: a saved exclusion), `withheld` (held
+/// back by the sharing mode itself, not by a person) and `deleted` (its
+/// upload deleted from Cloud).
 fn fixture(mode: &str) -> Fixture {
     let install = crate::history::delivery_status::status_tests::install(&[
         "codex:chosen",
         "codex:other",
         "codex:deleted",
+        "codex:hidden",
+        "codex:withheld",
     ]);
     let config_path = install.path().join("config.json");
     let mut config: serde_json::Value =
@@ -49,9 +53,17 @@ fn fixture(mode: &str) -> Fixture {
     let job = config["job_id"].as_str().unwrap();
     // Sharing `all` keeps the all-sources job; the others choose members.
     if mode != "all" {
-        delivery::adopt_session_job(&conn, job, &[identity("chosen"), identity("deleted")])
-            .unwrap();
+        delivery::adopt_session_job(
+            &conn,
+            job,
+            &[identity("chosen"), identity("deleted"), identity("hidden")],
+        )
+        .unwrap();
     }
+    // Hide and Upload off both save this exclusion.
+    delivery::set_session_excluded(&conn, &identity("hidden"), true).unwrap();
+    // The sharing mode's own withhold, which is no person's choice.
+    delivery::set_policy_excluded(&conn, &identity("withheld"), true).unwrap();
     std::fs::write(
         install.path().join("deleted-uploads.json"),
         serde_json::to_vec(&BTreeMap::from([(
@@ -100,7 +112,7 @@ fn fixture(mode: &str) -> Fixture {
 }
 
 fn targets() -> Vec<SessionTarget> {
-    ["chosen", "other", "deleted"]
+    ["chosen", "other", "deleted", "hidden", "withheld"]
         .into_iter()
         .map(target)
         .chain([SessionTarget::new(SessionKind::OpenClaw, "agent")])
@@ -132,12 +144,15 @@ fn only(ids: &[&str]) -> Admission {
 }
 
 /// Every Upload policy admits the same sessions to join by themselves:
-/// all but the one whose upload was deleted. An upgraded install that has
+/// all but those a person kept off the relay, by hiding one or turning its
+/// upload off, or by deleting its upload from Cloud. An upgraded install that has
 /// not chosen keeps what it admitted before, and the person's choice
 /// either way ends that.
 #[tokio::test]
 async fn joining_by_itself_is_apart_from_upload_policy_unless_an_upgrade_keeps_it() {
-    let everything = only(&["chosen", "other", "openclaw"]);
+    // An automatic withhold is Upload policy's, so it does not keep a
+    // session off the relay; a person's Hide or Upload off does.
+    let everything = only(&["chosen", "other", "withheld", "openclaw"]);
     let before = [
         ("selected", only(&["chosen", "openclaw"])),
         ("new", only(&["chosen", "openclaw"])),
@@ -167,9 +182,11 @@ async fn joining_by_itself_is_apart_from_upload_policy_unless_an_upgrade_keeps_i
     }
 }
 
-/// Without an install of the relay's workspace here, nothing uploads and
-/// nothing was deleted from here: every session may join by itself. A
-/// deletion journal that cannot be read fails closed, and says why.
+/// Without an install here, nothing uploads and no choice was saved here:
+/// every session may join by itself. Another workspace's install holds
+/// that workspace's choices, not this relay's. The install's own saved
+/// exclusions keep their sessions off without the deletion journal, and
+/// choices that cannot be read fail closed, and say why.
 #[tokio::test]
 async fn nothing_uploading_does_not_keep_sessions_off_the_relay() {
     let f = fixture("selected");
@@ -187,10 +204,13 @@ async fn nothing_uploading_does_not_keep_sessions_off_the_relay() {
         "directory": f.install.path().to_str().unwrap(),
     })));
     std::fs::remove_file(f.install.path().join("deleted-uploads.json")).unwrap();
-    assert_eq!(admission(&f, AutoConnect::default()).await, Admission::All);
+    assert_eq!(
+        admission(&f, AutoConnect::default()).await,
+        only(&["chosen", "other", "deleted", "withheld", "openclaw"])
+    );
     std::fs::write(f.install.path().join("deleted-uploads.json"), b"not json").unwrap();
     assert!(matches!(
         admission(&f, AutoConnect::default()).await,
-        Admission::Unknown(Some(why)) if why.starts_with("Could not read which uploads were deleted")
+        Admission::Unknown(Some(why)) if why.starts_with("Could not read which sessions you kept off the relay")
     ));
 }

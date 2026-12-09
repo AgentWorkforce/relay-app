@@ -4,8 +4,10 @@
 //! setting's alone ([`admitted`]), and joining never asks a session to
 //! upload: Upload policy alone decides that (`history::auto_connect`, which
 //! also keeps an upgraded install's earlier behaviour until the person
-//! chooses). Only a Cloud-confirmed deletion (the `deleted-uploads.json`
-//! journal) keeps a session off the relay, and takes the matching
+//! chooses). A person's own choices still keep a session off the relay:
+//! Hide and Upload off (a saved exclusion, never the sharing mode's
+//! automatic withhold), and a Cloud-confirmed deletion (the
+//! `deleted-uploads.json` journal), which also takes the matching
 //! registered sessions off it. Checked whenever the agents change and on
 //! every uploader supervision tick. An install a newer probe runs is left
 //! alone.
@@ -81,13 +83,15 @@ pub fn pending(
         .collect()
 }
 
-/// Which of `targets` may join the relay by themselves: every one whose
-/// upload Cloud did not confirm deleted ([`independent`]). An upgraded
-/// install that still follows Upload policy admits what the sharing policy
-/// admits: the sessions the install uploads (under `selected` those a person
-/// chose, under `new` those started after setup, under `all` those not
-/// withheld), and those the uploader never collects, which are not the
-/// policy's to hold back.
+/// Which of `targets` may join the relay by themselves: every one but those
+/// a person kept off it, whatever Upload policy shares. A person keeps a
+/// session off by hiding it or turning its upload off (a saved exclusion,
+/// which automatic relay registration must never reverse), or by deleting
+/// its upload from Cloud. An upgraded install that still follows Upload
+/// policy (`follows`) admits what the sharing policy admits: the sessions
+/// the install uploads (under `selected` those a person chose, under `new`
+/// those started after setup, under `all` those not withheld), and those
+/// the uploader never collects, which are not the policy's to hold back.
 pub async fn admitted(
     core: &Core,
     uploader: &Arc<Uploader>,
@@ -102,59 +106,8 @@ pub async fn admitted(
             .as_ref()
             .and_then(|cloud| cloud.account_workspace_id.clone())
     });
-    if uploads.auto_connect.follows_upload_policy() {
-        admitted_by(uploader, looked, workspace, targets).await
-    } else {
-        independent(uploader, workspace, targets).await
-    }
-}
-
-/// Every one of `targets` but those whose upload Cloud confirmed deleted,
-/// whatever uploads. Without an install of the relay's workspace here,
-/// nothing was deleted from here.
-async fn independent(
-    uploader: Option<Arc<Uploader>>,
-    workspace: Option<String>,
-    targets: Vec<SessionTarget>,
-) -> Admission {
-    let directory = uploader
-        .and_then(|uploader| uploader.install())
-        .filter(|install| workspace.is_none() || install.target.workspace_id == workspace)
-        .and_then(|install| install.directory.map(PathBuf::from));
-    let Some(directory) = directory else {
-        return Admission::All;
-    };
-    let read = tokio::task::spawn_blocking(move || {
-        crate::history::delivery_status::deleted_uploads(&directory)
-    })
-    .await;
-    let deleted: HashSet<String> = match read {
-        Ok(Ok(deleted)) => deleted
-            .into_iter()
-            .map(|identity| format!("{}:{}", identity.source, identity.session_id))
-            .collect(),
-        Ok(Err(error)) => return Admission::Unknown(Some(undeleted(&error.to_string()))),
-        Err(error) => return Admission::Unknown(Some(undeleted(&error.to_string()))),
-    };
-    if deleted.is_empty() {
-        return Admission::All;
-    }
-    Admission::Only(
-        targets
-            .into_iter()
-            .filter(|target| {
-                !target
-                    .upload_key()
-                    .is_some_and(|key| deleted.contains(&key))
-            })
-            .collect(),
-    )
-}
-
-fn undeleted(why: &str) -> String {
-    format!(
-        "Could not read which uploads were deleted, so no session joins the relay by itself: {why}"
-    )
+    let follows = uploads.auto_connect.follows_upload_policy();
+    admitted_by(uploader, looked, workspace, targets, follows).await
 }
 
 async fn admitted_by(
@@ -162,6 +115,7 @@ async fn admitted_by(
     looked: bool,
     workspace: Option<String>,
     targets: Vec<SessionTarget>,
+    follows: bool,
 ) -> Admission {
     let Some(uploader) = uploader else {
         return Admission::All;
@@ -171,17 +125,23 @@ async fn admitted_by(
         .map(|target| (target.upload_key(), target))
         .partition(|(key, _)| key.is_none());
     let Some(install) = uploader.install() else {
-        // Before the account first looks, wait for it. After, nothing
-        // uploads here (never connected, disconnected or signed out), so
-        // no session that could upload joins by itself.
+        // No install here: nothing uploads and no choice was saved here,
+        // so joining is the setting's alone.
+        if !follows {
+            return Admission::All;
+        }
+        // Following uploads: before the account first looks, wait for it.
+        // After, nothing uploads here (never connected, disconnected or
+        // signed out), so no session that could upload joins by itself.
         return if looked {
             Admission::Only(uncollected.into_iter().map(|(_, target)| target).collect())
         } else {
             Admission::Unknown(None)
         };
     };
-    // Another workspace's install does not decide this relay. With the
-    // relay's account workspace unknown, the install here still does.
+    // Another workspace's install does not decide this relay, nor hold its
+    // choices: they are that workspace's sessions. With the relay's account
+    // workspace unknown, the install here still does.
     if workspace.is_some() && install.target.workspace_id != workspace {
         return Admission::All;
     }
@@ -212,40 +172,62 @@ async fn admitted_by(
         Err(error) if error.data.kind == agent_relay_node::relay::protocol::ErrorKind::Busy => {
             return Admission::Unknown(None)
         }
-        Err(error) => return Admission::Unknown(Some(unread(&error.message))),
+        Err(error) => return Admission::Unknown(Some(unread(&error.message, follows))),
     };
     let read = tokio::task::spawn_blocking(move || {
-        crate::history::delivery_status::inclusion(&directory, &identities)
+        use crate::history::delivery_status::{inclusion, person_excluded};
+        let (_, read) = inclusion(&directory, &identities)?;
+        // Not following uploads, only a person's own denials keep a
+        // session off; the sharing mode's withholds are not theirs.
+        let denied = if follows {
+            Default::default()
+        } else {
+            person_excluded(&directory)?
+        };
+        let denied: Vec<bool> = identities.iter().map(|i| denied.contains(i)).collect();
+        anyhow::Ok((read, denied))
     })
     .await;
     drop(reader);
     match read {
-        Ok(Ok((_, read))) if read.len() == collected.len() => Admission::Only(
-            uncollected
-                .into_iter()
-                .map(|(_, target)| target)
-                .chain(
-                    collected
-                        .into_iter()
-                        .zip(read)
-                        // A session whose upload Cloud confirmed deleted stays
-                        // off, even if the process stopped before its local
-                        // exclusion was saved.
-                        .filter(|(_, inclusion)| {
-                            inclusion.included && !inclusion.deleted_from_cloud
-                        })
-                        .map(|((_, target), _)| target),
-                )
-                .collect(),
-        ),
-        Ok(Ok(_)) => Admission::Unknown(Some(unread("the read was incomplete"))),
-        Ok(Err(error)) => Admission::Unknown(Some(unread(&error.to_string()))),
-        Err(error) => Admission::Unknown(Some(unread(&error.to_string()))),
+        Ok(Ok((read, denied)))
+            if read.len() == collected.len() && denied.len() == collected.len() =>
+        {
+            Admission::Only(
+                uncollected
+                    .into_iter()
+                    .map(|(_, target)| target)
+                    .chain(
+                        collected
+                            .into_iter()
+                            .zip(read.into_iter().zip(denied))
+                            // A session whose upload Cloud confirmed deleted stays
+                            // off, even if the process stopped before its local
+                            // exclusion was saved.
+                            .filter(|(_, (inclusion, denied))| {
+                                !inclusion.deleted_from_cloud
+                                    && if follows { inclusion.included } else { !denied }
+                            })
+                            .map(|((_, target), _)| target),
+                    )
+                    .collect(),
+            )
+        }
+        Ok(Ok(_)) => Admission::Unknown(Some(unread("the read was incomplete", follows))),
+        Ok(Err(error)) => Admission::Unknown(Some(unread(&error.to_string(), follows))),
+        Err(error) => Admission::Unknown(Some(unread(&error.to_string(), follows))),
     }
 }
 
-fn unread(why: &str) -> String {
-    format!("Could not read which sessions upload, so no session joins the relay by itself: {why}")
+/// Why nothing joins by itself: what could not be read, uploads or the
+/// person's choices that keep sessions off the relay.
+fn unread(why: &str, follows: bool) -> String {
+    let what = if follows {
+        "which sessions upload"
+    } else {
+        "which sessions you kept off the relay"
+    };
+    format!("Could not read {what}, so no session joins the relay by itself: {why}")
 }
 
 /// The upload keys of `registrations`, and of those a person (or the
@@ -764,7 +746,7 @@ mod tests {
 
         // Nothing uploads here: the policy has nothing to hold back.
         assert_eq!(
-            admitted_by(None, false, workspace.clone(), targets.clone()).await,
+            admitted_by(None, false, workspace.clone(), targets.clone(), true).await,
             Admission::All
         );
         let root = tempfile::tempdir().unwrap();
@@ -772,7 +754,13 @@ mod tests {
             ProcessRunner::new(root.path().join("must-not-run")).with_env("HOME", root.path()),
         )));
         let admitted = |looked: bool, workspace: Option<String>| {
-            admitted_by(Some(uploader.clone()), looked, workspace, targets.clone())
+            admitted_by(
+                Some(uploader.clone()),
+                looked,
+                workspace,
+                targets.clone(),
+                true,
+            )
         };
         // Not attached before the account looked: wait, quietly. Still
         // none once it looked: nothing uploads here, so only what never

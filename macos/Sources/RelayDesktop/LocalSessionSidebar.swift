@@ -142,7 +142,7 @@ struct LocalSessionSidebar: View {
                                     }
                                 )).labelsHidden().toggleStyle(RelaySwitchStyle())
                                     .disabled(model.hiddenSessionIDs.contains(row.id) || !model.canSelectSession(upload))
-                                    .help("Upload this session and future changes to Cloud. While it uploads, it can join the relay by itself.")
+                                    .help("Upload this session and future changes to Cloud. This doesn't put it on the relay.")
                             }
                         }
                         if uploading && !model.canDeleteFromCloud { ManagedByOrganizationLine() }

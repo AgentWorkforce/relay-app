@@ -472,10 +472,11 @@ process: SDK/print/structured-I/O Claude runs, `codex exec`, and configured
 temporary-directory sessions are skipped. The default
 temporary roots can be replaced with the colon-separated
 `AGENT_RELAY_AUTO_ACTIVATE_EXCLUDED_DIRS` environment variable. The upload
-policy gates it too: a session joins by itself only while the install uploads
-it (under `selected`, once the person turns on Upload session; under `new`, when
-it started after setup), and leaves after the grace period when it stops. Kinds
-the uploader never collects (OpenClaw, Hermes, Cursor CLI) are not held back.
+policy does not gate it: a session joins by itself unless the person hid it,
+turned its Upload off or deleted its upload from Cloud, and leaves after the
+grace period when they do. An install upgraded from an earlier core keeps
+joining only the sessions it uploads until the person sets `auto_activate`
+(`history::auto_connect`).
 
 Codex threads, interactive Claude Code sessions (and the Claude chats
 Conductor, Paseo and Claude's desktop app run), already-open Grok sessions and

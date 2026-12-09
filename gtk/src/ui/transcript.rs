@@ -133,7 +133,7 @@ impl TranscriptPage {
         let receiving = vbox(6, &[]);
         let receive = sidebar_switch(&receiving, "Receive messages");
         receive.set_tooltip_text(Some(
-            "Receive messages from other agents. This also uploads the session to Cloud.",
+            "Receive messages from other agents. This doesn't upload the session.",
         ));
         let (receive_status, receive_progress) = receive_feedback::build(&receiving);
         let control_error = sidebar_note("");
@@ -178,7 +178,7 @@ impl TranscriptPage {
         sidebar.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let saving = vbox(6, &[]);
         let save = sidebar_switch(&saving, "Upload session");
-        save.set_tooltip_text(Some("Upload this session and future changes to Cloud. While it uploads, it can join the relay by itself."));
+        save.set_tooltip_text(Some("Upload this session and future changes to Cloud. This doesn't put it on the relay."));
         let status = vbox(6, &[]);
         saving.append(&status);
         sidebar.append(&saving);

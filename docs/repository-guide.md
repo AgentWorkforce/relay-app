@@ -155,7 +155,7 @@ Sessions automatically.
 
 The menu-bar panel counts how many sessions are receiving messages, local
 only, uploaded and not. Each row's switch puts the session on the relay, which
-gives it a name to message and uploads it. Search filters the list; opening a
+gives it a name to message; it does not upload it. Search filters the list; opening a
 row shows its transcript, address, ids, folder and upload. An
 `agentrelay://message` link opens the message composer. Workspace and Claude
 Code delivery settings live in **Settings › Messages**.

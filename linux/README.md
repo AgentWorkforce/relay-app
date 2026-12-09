@@ -171,7 +171,7 @@ includes both message states again. Sessions stay current automatically.
   As on macOS, a running Codex, Claude Code, Grok, OpenCode, Muse or Devin
   session on the relay is one row with its transcript, joined by the core's
   upload key, so its transcript shows its real messaging state; putting one on
-  the relay also uploads it. Registered Grok CLI sessions use Grok's title.
+  the relay does not upload it. Registered Grok CLI sessions use Grok's title.
   Claude app, OpenClaw, Hermes, Pi and Oh My Pi relay rows are listed on their own.
   As on macOS, Grok sessions explicitly marked as subagents stay in local
   history but do not appear as separate rows, even without a recorded parent;
@@ -1654,8 +1654,7 @@ git's files, cached 30 seconds), and a one-line *doing* made of the session's
 title and the in-progress item of its own to-do list (Claude Code's task list or
 TodoWrite, Codex's `update_plan`), at most 120 characters with invite links and
 workspace keys left out. Only sessions shared with the workspace (included in
-uploads, as every session on the relay is unless someone stopped uploading it)
-say it. It is
+uploads; being on the relay does not include a session) say it. It is
 published as `activity` roster metadata only when it changes, at most once every
 two minutes for an agent and six times a minute for the computer, through the
 same retried, paused-on-limit path as titles. `roster.list` and `roster.get`

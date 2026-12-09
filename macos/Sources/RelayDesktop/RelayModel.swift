@@ -286,7 +286,7 @@ final class RelayModel {
         if workspace == nil { return "Connect a relay workspace first" }
         return session.uploadKey == nil
             ? "Put on the relay to message it by name"
-            : "Put on the relay to message it by name. Sessions on the relay are uploaded."
+            : "Put on the relay to message it by name. This doesn't upload it."
     }
 
     // MARK: Refresh

@@ -71,7 +71,9 @@ impl AutoConnect {
             None => {
                 let saved = Saved {
                     follows_upload_policy: app_data_dir.join(STORE_FILE).exists(),
-                    since: chrono::Utc::now().to_rfc3339(),
+                    // Seconds, as registrations record theirs.
+                    since: chrono::Utc::now()
+                        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
                 };
                 let unsaved = save(&path, &saved).is_err();
                 (saved, unsaved)
@@ -220,6 +222,10 @@ mod tests {
         // Saved: the next start reads it rather than deciding again, and the
         // store's presence then no longer matters.
         let since = saved(dir).since;
+        // Whole seconds, as registrations record theirs: one made in the
+        // same second as this start is not taken as made before it.
+        assert!(since.ends_with('Z') && !since.contains('.'), "{since}");
+        assert!(!upgraded.registered_before(&since));
         assert!(AutoConnect::open(dir).follows_upload_policy());
         assert_eq!(saved(dir).since, since);
 

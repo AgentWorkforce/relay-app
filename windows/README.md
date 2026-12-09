@@ -839,8 +839,7 @@ git's files, cached 30 seconds), and a one-line *doing* made of the session's
 title and the in-progress item of its own to-do list (Claude Code's task list or
 TodoWrite, Codex's `update_plan`), at most 120 characters with invite links and
 workspace keys left out. Only sessions shared with the workspace (included in
-uploads, as every session on the relay is unless someone stopped uploading it)
-say it. It is
+uploads; being on the relay does not include a session) say it. It is
 published as `activity` roster metadata only when it changes, at most once every
 two minutes for an agent and six times a minute for the computer, through the
 same retried, paused-on-limit path as titles. `roster.list` and `roster.get`
