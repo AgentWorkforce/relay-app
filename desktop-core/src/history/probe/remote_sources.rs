@@ -115,7 +115,7 @@ impl<'a> Host<'a> {
             data_dir: db
                 .parent()
                 .map(Path::to_path_buf)
-                .unwrap_or_else(|| home.join(".agentworkforce/probe")),
+                .unwrap_or_else(|| super::root_in(home)),
             keychain: claude_cloud::system_keychain(),
             claude: !cfg!(test),
         }
