@@ -28,7 +28,9 @@ pub(super) fn expected(home: &Path, server: &str, command: &str) -> io::Result<S
     let path = path
         .to_str()
         .ok_or_else(|| io::Error::other("Codex MCP helper path is not UTF-8"))?;
-    quote(path).ok_or_else(|| io::Error::other("Codex MCP helper path cannot be quoted"))
+    // Codex Desktop passes this value to process launching as one executable
+    // path. Shell quoting would become literal filename characters.
+    Ok(path.to_owned())
 }
 
 #[cfg(unix)]
@@ -106,22 +108,24 @@ mod tests {
     fn codex_gets_one_executable_path_that_runs_the_bound_helper() {
         let root = tempfile::tempdir().unwrap();
         let probe = root.path().join("probe");
+        let codex_home = root.path().join("Codex home with spaces");
+        fs::create_dir_all(&codex_home).unwrap();
         fs::write(&probe, "#!/bin/sh\nprintf '{\"ready\":\"yes\"}\\n'\n").unwrap();
         private_fs::set_mode(&probe, 0o700).unwrap();
         let command = format!("{} mcp-headers --account first", probe.display());
-        let helper = install(root.path(), "agent-relay", &command).unwrap();
+        let helper = install(&codex_home, "agent-relay", &command).unwrap();
         assert_eq!(
             helper,
-            expected(root.path(), "agent-relay", &command).unwrap()
+            expected(&codex_home, "agent-relay", &command).unwrap()
         );
         assert_eq!(
-            install(root.path(), "agent-relay", &command).unwrap(),
+            install(&codex_home, "agent-relay", &command).unwrap(),
             helper
         );
         let output = Command::new(&helper).output().unwrap();
         assert!(output.status.success());
         assert_eq!(output.stdout, b"{\"ready\":\"yes\"}\n");
-        let next = expected(root.path(), "agent-relay", &format!("{command} next")).unwrap();
+        let next = expected(&codex_home, "agent-relay", &format!("{command} next")).unwrap();
         assert_ne!(helper, next);
     }
 }
