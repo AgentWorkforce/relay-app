@@ -1517,15 +1517,33 @@ fn a_sign_in_redraw_keeps_the_column_where_it_was_scrolled(runtime: &tokio::runt
     case.pump(|case| sign_in_scroll_end(case) > 40.0);
     let before = sign_in_scroller(&case);
     before.vadjustment().set_value(40.0);
+    let before_offset = before.vadjustment().value();
+    assert!(
+        before_offset >= 39.0,
+        "the column was not scrolled: {before_offset}"
+    );
     case.app.show_sign_in();
-    case.pump(|case| sign_in_scroller(case) != before && case.app.sign_in_offset() == Some(40.0));
+    case.pump(|case| {
+        let end = sign_in_scroll_end(case);
+        // GTK may round the adjustment on a different display scale.
+        sign_in_scroller(case) != before
+            && end > 0.0
+            && case
+                .app
+                .sign_in_offset()
+                .is_some_and(|offset| (offset - before_offset.min(end)).abs() <= 1.0)
+    });
     case.app.update_state(|state| {
         state.sign_in_error = Some("Agent Relay could not be reached.".to_string());
     });
     case.app.show_sign_in();
     case.pump(|case| {
         let end = sign_in_scroll_end(case);
-        end > 40.0 && case.app.sign_in_offset() == Some(end)
+        end > 40.0
+            && case
+                .app
+                .sign_in_offset()
+                .is_some_and(|offset| (offset - end).abs() <= 1.0)
     });
 }
 
