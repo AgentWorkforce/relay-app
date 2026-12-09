@@ -86,6 +86,8 @@ pub(super) struct Inner {
     /// The sign-in progress screen's heading, detail, code and browser
     /// button.
     signing: RefCell<Option<(gtk::Label, gtk::Label, gtk::Label, gtk::Button)>>,
+    /// Restoration owned by the current sign-in scroller until layout settles.
+    sign_in_scroll: RefCell<Option<welcome::SignInScroll>>,
     /// Reads in flight by name, each with the ticket of the call that owns
     /// the entry, and the read to run again once each ends.
     in_flight: RefCell<HashMap<&'static str, u64>>,
@@ -134,6 +136,7 @@ impl App {
                 window: options.window,
                 shell: RefCell::new(None),
                 signing: RefCell::new(None),
+                sign_in_scroll: RefCell::new(None),
                 in_flight: RefCell::default(),
                 next_ticket: Cell::new(0),
                 rerun: RefCell::default(),
@@ -674,11 +677,6 @@ impl App {
             let count = result.map(|preview| preview.sessions.len()).unwrap_or(0);
             app.update_state(|state| state.preview_count = count);
         });
-    }
-
-    pub fn sign_in_with_provider(&self, provider: SignInProvider) {
-        self.inner.sign_in_provider.set(provider);
-        self.start_sign_in(false, None, Some(provider));
     }
 
     /// Opens the browser account chooser, sharing only the sessions chosen in

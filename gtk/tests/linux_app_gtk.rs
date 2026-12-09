@@ -1524,16 +1524,48 @@ fn a_failed_login_config_call_asks_again(runtime: &tokio::runtime::Runtime) {
         .any(|label| label == "Example Org"));
 }
 
-/// Drawing the sign-in screen again, as starting a sign-in or a site's
-/// login configuration arriving does, keeps the column where the person
-/// scrolled it in the smallest window, and scrolls to an error said at its
-/// foot.
-fn a_sign_in_redraw_keeps_the_column_where_it_was_scrolled(runtime: &tokio::runtime::Runtime) {
+/// Scope a tall component fixture to these two windows, so the scrolling
+/// contract does not depend on the amount of sign-in copy or desktop DPI.
+/// The real window keeps its production minimum and the fixture applies to
+/// replacement forms as well. Drop removes the display-level provider even
+/// when a case panics, keeping later cases independent.
+struct SignInScrollStyle {
+    display: gtk::gdk::Display,
+    provider: gtk::CssProvider,
+}
+
+impl Drop for SignInScrollStyle {
+    fn drop(&mut self) {
+        gtk::style_context_remove_provider_for_display(&self.display, &self.provider);
+    }
+}
+
+fn scrollable_sign_in_case(runtime: &tokio::runtime::Runtime) -> (Case, SignInScrollStyle) {
     let case = Case::new(runtime);
     case.pump(|case| case.app.with_state(|state| state.preview_count == 1));
-    case.app.window().set_default_size(980, 650);
+    let provider = gtk::CssProvider::new();
+    provider.load_from_data(
+        ".signin-scroll-fixture .signin-scroller > viewport > box { min-height: 1000px; }",
+    );
+    let display = gtk::prelude::WidgetExt::display(case.app.window());
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+    );
+    let style = SignInScrollStyle { display, provider };
+    case.app.window().add_css_class("signin-scroll-fixture");
     case.app.show_window();
     case.pump(|case| sign_in_scroll_end(case) > 40.0);
+    (case, style)
+}
+
+/// Drawing the sign-in screen again, as starting a sign-in or a site's
+/// login configuration arriving does, keeps the column where the person
+/// scrolled the clipped column, and scrolls to an error said at its
+/// foot.
+fn a_sign_in_redraw_keeps_the_column_where_it_was_scrolled(runtime: &tokio::runtime::Runtime) {
+    let (case, _style) = scrollable_sign_in_case(runtime);
     let before = sign_in_scroller(&case);
     before.vadjustment().set_value(40.0);
     case.app.show_sign_in();
@@ -1545,6 +1577,26 @@ fn a_sign_in_redraw_keeps_the_column_where_it_was_scrolled(runtime: &tokio::runt
     case.pump(|case| {
         let end = sign_in_scroll_end(case);
         end > 40.0 && case.app.sign_in_offset() == Some(end)
+    });
+}
+
+/// A second async redraw can arrive before the first replacement is laid
+/// out. It must keep the user's scroll intent rather than read zero from
+/// the first replacement's still-unallocated adjustment.
+fn consecutive_sign_in_redraws_keep_the_pending_scroll(runtime: &tokio::runtime::Runtime) {
+    let (case, _style) = scrollable_sign_in_case(runtime);
+    case.settle();
+    sign_in_scroller(&case).vadjustment().set_value(40.0);
+    case.app.show_sign_in();
+    case.app.show_sign_in();
+    case.pump(|case| sign_in_scroller(case).vadjustment().value() == 40.0);
+    case.app
+        .update_state(|state| state.sign_in_error = Some("Synthetic sign-in failure".into()));
+    case.app.show_sign_in();
+    case.app.show_sign_in();
+    case.pump(|case| {
+        let end = sign_in_scroll_end(case);
+        end > 40.0 && sign_in_scroller(case).vadjustment().value() == end
     });
 }
 
@@ -6260,6 +6312,10 @@ fn libtest_arguments_select_cases(_: &tokio::runtime::Runtime) {
 const TESTS: &[(&str, Test)] = &[
     ("session_details_width_and_fold_survive_actions", session_details::width_and_fold_survive_actions),
     ("session_details_inline_rename_drops_stale_blur", session_details::inline_rename_drops_stale_blur),
+    (
+        "consecutive_sign_in_redraws_keep_the_pending_scroll",
+        consecutive_sign_in_redraws_keep_the_pending_scroll,
+    ),
     (
         "provider_layout_fits_narrow_and_wide_windows",
         tools::provider_layout_fits_narrow_and_wide_windows,
