@@ -28,6 +28,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **A first MCP join can put a verified Copilot or Codex chat on the relay.** On macOS, a verified GitHub Copilot chat in VS Code or a Codex chat can say “go on the relay” without a separate local registration command. The chat's own hook registers it and syncs its Desktop identity before its MCP `join_relay` call. On Linux and Windows, Codex has the same first-join flow; Copilot's native chat verification remains unavailable there.
 
+- **Your messages from the Relay iOS app reach Claude Code chats in the Claude desktop app.** On macOS, Linux and Windows, a direct message you send from the Relay iOS app to a Claude Code chat hosted in the Claude desktop app's Code tab is now delivered through the chat's inbox. Before, it was refused.
+
 ## v2026.12.6
 
 - **Skip on Home and Your work are back to beta only.** On macOS, Linux and Windows, Home no longer shows your direct messages with Skip, the call button (macOS) or the *Your work* section in this release; they stay in beta. The rest of what v2026.12.5 added is unchanged.
