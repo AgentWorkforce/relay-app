@@ -87,13 +87,7 @@ where
                     "Agent Relay Cloud returned unreadable work groups. Try again.",
                 ));
             }
-            if page["contract"].as_str()
-                != Some(if version == 2 {
-                    "session-intel-work-groups/2"
-                } else {
-                    "session-intel-work-groups/1"
-                })
-            {
+            if page["contract"].as_str() != Some(contract_name(version)) {
                 return Ok(missing(
                     WorkGroupsOutcome::Unavailable,
                     Some("The work-group contract changed during the read.".into()),
@@ -122,6 +116,13 @@ where
                 Some(next) => cursor = Some(next),
             }
         }
+    }
+}
+
+fn contract_name(version: u8) -> &'static str {
+    match version {
+        2 => "session-intel-work-groups/2",
+        _ => "session-intel-work-groups/1",
     }
 }
 

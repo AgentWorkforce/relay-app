@@ -133,7 +133,45 @@ fn auto_connect_failed_write_restores_the_confirmed_value(runtime: &tokio::runti
     uploads_unchanged(&case);
 }
 
+fn auto_connect_disclosure_tracks_the_background_service(runtime: &tokio::runtime::Runtime) {
+    for marker in [None, Some(true), Some(false)] {
+        let case = Case::with(runtime, |core| {
+            let mut status = uploader();
+            if let Some(follows) = marker {
+                status["auto_connect"] = json!({"follows_upload_policy": follows});
+            }
+            core.answer("uploader.status", check::<method::UploaderStatus>(status));
+        });
+        case.sign_in();
+        case.app.go(Page::Settings(Pane::General));
+        let expected = match marker {
+            None => "This core connects only sessions included by Upload policy.",
+            Some(true) => {
+                "Changing this setting makes automatic connections independent of Upload policy."
+            }
+            Some(false) => "Upload policy separately controls history sharing.",
+        };
+        case.pump(|case| {
+            case.settings_labels()
+                .iter()
+                .any(|line| line.contains(expected))
+        });
+        let labels = case.settings_labels();
+        let warning = "On this background service, connecting a session to Relay can also upload its history.";
+        assert_eq!(
+            labels.iter().any(|line| line.contains(warning)),
+            marker.is_none()
+        );
+        assert!(case.called("settings.set").is_empty());
+        uploads_unchanged(&case);
+    }
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "auto_connect_disclosure_tracks_the_background_service",
+        auto_connect_disclosure_tracks_the_background_service,
+    ),
     (
         "auto_connect_changes_only_enrollment_and_confirms_the_core_result",
         auto_connect_changes_only_enrollment_and_confirms_the_core_result,

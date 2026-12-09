@@ -1089,7 +1089,7 @@ pub(super) fn provider_preferences_have_one_home(runtime: &tokio::runtime::Runti
         .contains(&"Claude Code folders".into()));
     case.app.go(Page::Settings(Pane::General));
     case.pump(|case| case.settings_labels().contains(&"Upload policy".into()));
-    assert!(case.settings_labels().contains(&"Applies to all providers. Shared sessions are visible to your workspace. Putting a session on the relay doesn't upload it.".into()));
+    assert!(case.settings_labels().contains(&"Applies to all providers. Shared sessions are visible to your workspace. On this background service, connecting a session to Relay can also upload its history.".into()));
     // Every session integration has one home, including Cursor's local hooks.
     let mut controls = settings();
     controls["codex_stop_hook"] = json!(false);
