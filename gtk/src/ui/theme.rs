@@ -297,7 +297,7 @@ button.sidebar-disclosure image { color: $secondary; }
 .request-compact:last-child { border-bottom: 0; }
 .request-compact > title { padding: 8px 16px; min-height: 24px; }
 .request-compact > title > expander { min-width: 0; min-height: 0; opacity: 0; margin: 0; }
-.request-compact-row label { font-size: 12px; }
+.request-compact-row label { font-size: 12px; font-feature-settings: "tnum"; }
 .request-failed-dot { background: $red; }
 .request-compact > box { padding: 0 16px 12px; }
 .diagnostic-disclosure { background: $card; border: 1px solid $border; border-radius: 8px; padding: 16px; }

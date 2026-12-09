@@ -250,7 +250,7 @@ fn request_heading(entry: &RequestEntry, time: &str) -> gtk::Box {
     endpoint.set_hexpand(true);
     label.append(&endpoint);
     let timestamp = text(time, &["secondary"]);
-    timestamp.set_single_line_mode(true);
+    timestamp.set_width_chars(8);
     label.append(&timestamp);
     let status = text(
         &entry
@@ -272,7 +272,6 @@ fn request_heading(entry: &RequestEntry, time: &str) -> gtk::Box {
             &["secondary"]
         },
     );
-    status.set_single_line_mode(true);
     super::super::zoom::size(&status, 52, -1);
     label.append(&status);
     let duration = text(
@@ -282,7 +281,6 @@ fn request_heading(entry: &RequestEntry, time: &str) -> gtk::Box {
             .unwrap_or_else(|| "—".into()),
         &["secondary"],
     );
-    duration.set_single_line_mode(true);
     super::super::zoom::size(&duration, 64, -1);
     duration.set_xalign(1.0);
     label.append(&duration);

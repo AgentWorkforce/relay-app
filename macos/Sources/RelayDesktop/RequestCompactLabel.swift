@@ -27,13 +27,21 @@ struct RequestCompactLabel: View {
         }
         .accessibilityElement(children: .combine)
     }
+
     /// The prototype's compact clock uses HH:mm:ss, without a wrapping day period.
-    /// Keep the person's current zone.
-    static func timestamp(_ milliseconds: Int, timeZone: TimeZone = .current) -> String {
+    /// The cached default follows zone changes and is never mutated by test overrides.
+    private static let currentClock = makeClock(timeZone: .autoupdatingCurrent)
+
+    private static func makeClock(timeZone: TimeZone) -> DateFormatter {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.timeZone = timeZone
         formatter.dateFormat = "HH:mm:ss"
+        return formatter
+    }
+
+    static func timestamp(_ milliseconds: Int, timeZone: TimeZone? = nil) -> String {
+        let formatter = timeZone.map { makeClock(timeZone: $0) } ?? currentClock
         return formatter.string(from: Date(timeIntervalSince1970: Double(milliseconds) / 1000))
     }
 }

@@ -12,6 +12,13 @@ import XCTest
         XCTAssertEqual(RequestCompactLabel.timestamp(0, timeZone: TimeZone(secondsFromGMT: 19_800)!), "05:30:00")
     }
 
+    func testInjectedClockDoesNotChangeCachedCurrentZone() {
+        let current = RequestCompactLabel.timestamp(0)
+        XCTAssertEqual(RequestCompactLabel.timestamp(0, timeZone: TimeZone(secondsFromGMT: 19_800)!), "05:30:00")
+        XCTAssertEqual(RequestCompactLabel.timestamp(0, timeZone: TimeZone(secondsFromGMT: -25_200)!), "17:00:00")
+        XCTAssertEqual(RequestCompactLabel.timestamp(0), current)
+    }
+
     func testCompactRequestKeepsItsClockAndColumnsOnOneLine() throws {
         let entry = RequestEntry(durationMs: 650, endpoint: "https://example.invalid/a/very/long/workspace/path",
             failed: true, id: "layout", method: "GET", request: "{}", response: "{}", service: "Cloud", startedAtMs: 0, status: 503)
