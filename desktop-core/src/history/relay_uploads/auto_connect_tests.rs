@@ -242,3 +242,37 @@ async fn nothing_joins_by_itself_before_the_account_looks_for_an_install() {
         Admission::All
     );
 }
+
+/// Sign-out and disconnect detach the install but keep its store, with the
+/// person's Hide and Upload off: those sessions stay off the relay. Choices
+/// that cannot be read keep every session off; no install kept at all, none.
+#[tokio::test]
+async fn a_signed_out_install_still_keeps_hidden_sessions_off_the_relay() {
+    let f = fixture("selected");
+    f.uploader.attach(None);
+    assert_eq!(admission(&f, AutoConnect::default()).await, Admission::All);
+    let retained = crate::history::sources::probe_root(f.core.config()).join("workspace");
+    std::fs::create_dir_all(&retained).unwrap();
+    std::fs::write(retained.join("signed-out.json"), b"{}").unwrap();
+    let conn = delivery::open_db(&retained.join("history.db")).unwrap();
+    delivery::set_session_excluded(&conn, &identity("hidden"), true).unwrap();
+    delivery::set_policy_excluded(&conn, &identity("withheld"), true).unwrap();
+    drop(conn);
+    assert_eq!(
+        admission(&f, AutoConnect::default()).await,
+        only(&["chosen", "other", "deleted", "withheld", "openclaw"])
+    );
+    // Following uploads, no session that could upload joins anyway.
+    assert_eq!(
+        admission(&f, AutoConnect::upgraded("2026-11-01T00:00:00Z")).await,
+        only(&["openclaw"])
+    );
+    let unreadable = retained.with_file_name("unreadable");
+    std::fs::create_dir_all(&unreadable).unwrap();
+    std::fs::write(unreadable.join("signed-out.json"), b"{}").unwrap();
+    std::fs::write(unreadable.join("history.db"), b"not a database").unwrap();
+    assert_eq!(
+        admission(&f, AutoConnect::default()).await,
+        Admission::Unknown(None)
+    );
+}

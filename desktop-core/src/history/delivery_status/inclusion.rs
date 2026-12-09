@@ -29,6 +29,27 @@ pub fn person_excluded(directory: &Path) -> Result<std::collections::HashSet<Ses
     Ok(delivery::user_exclusions(&conn)?.into_iter().collect())
 }
 
+/// The sessions a person excluded in the installs signed out under `root`
+/// (`signed-out.json` beside their `history.db`): sign-out and disconnect
+/// keep their stores, and with them those choices. None there: none.
+pub fn retained_person_excluded(
+    root: &Path,
+) -> Result<std::collections::HashSet<SessionIdentity>> {
+    let mut excluded = std::collections::HashSet::new();
+    let entries = match std::fs::read_dir(root) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(excluded),
+        Err(error) => return Err(error.into()),
+    };
+    for entry in entries {
+        let directory = entry?.path();
+        if directory.join("signed-out.json").exists() {
+            excluded.extend(person_excluded(&directory)?);
+        }
+    }
+    Ok(excluded)
+}
+
 /// A core without the `history` feature keeps no store to read.
 
 /// What the install shares, and each of `sessions`' [`Inclusion`], in order.

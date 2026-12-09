@@ -107,7 +107,8 @@ pub async fn admitted(
             .and_then(|cloud| cloud.account_workspace_id.clone())
     });
     let follows = uploads.auto_connect.follows_upload_policy();
-    admitted_by(uploader, looked, workspace, targets, follows).await
+    let retained = crate::history::sources::probe_root(core.config());
+    admitted_by(uploader, looked, workspace, targets, follows, Some(retained)).await
 }
 
 async fn admitted_by(
@@ -116,6 +117,7 @@ async fn admitted_by(
     workspace: Option<String>,
     targets: Vec<SessionTarget>,
     follows: bool,
+    retained: Option<PathBuf>,
 ) -> Admission {
     let Some(uploader) = uploader else {
         return Admission::All;
@@ -131,15 +133,16 @@ async fn admitted_by(
         if !looked {
             return Admission::Unknown(None);
         }
-        // It looked and found none: nothing uploads and no choice was saved
-        // here. Independent, joining is the setting's alone; following
+        // It looked and found none: nothing uploads here. Following
         // uploads (never connected, disconnected or signed out), no session
         // that could upload joins by itself.
-        return if follows {
-            Admission::Only(uncollected.into_iter().map(|(_, target)| target).collect())
-        } else {
-            Admission::All
-        };
+        if follows {
+            return Admission::Only(uncollected.into_iter().map(|(_, target)| target).collect());
+        }
+        // Independent, joining is the setting's, but a signed-out or
+        // disconnected install keeps its store, and with it the person's
+        // Hide and Upload off: those still keep their sessions off.
+        return retained_admission(retained, uncollected, collected).await;
     };
     // Another workspace's install does not decide this relay, nor hold its
     // choices: they are that workspace's sessions. With the relay's account
@@ -218,6 +221,42 @@ async fn admitted_by(
         Ok(Ok(_)) => Admission::Unknown(Some(unread("the read was incomplete", follows))),
         Ok(Err(error)) => Admission::Unknown(Some(unread(&error.to_string(), follows))),
         Err(error) => Admission::Unknown(Some(unread(&error.to_string(), follows))),
+    }
+}
+
+/// Every target but those a person excluded in a retained install under
+/// `root`. None retained: all. Choices that cannot be read fail closed.
+async fn retained_admission(
+    root: Option<PathBuf>,
+    uncollected: Vec<(Option<String>, SessionTarget)>,
+    collected: Vec<(Option<String>, SessionTarget)>,
+) -> Admission {
+    let Some(root) = root else {
+        return Admission::All;
+    };
+    let excluded = tokio::task::spawn_blocking(move || {
+        crate::history::delivery_status::retained_person_excluded(&root)
+    })
+    .await;
+    match excluded {
+        Ok(Ok(excluded)) if excluded.is_empty() => Admission::All,
+        Ok(Ok(excluded)) => Admission::Only(
+            uncollected
+                .into_iter()
+                .chain(collected.into_iter().filter(|(key, _)| {
+                    !key.as_deref()
+                        .and_then(|key| key.split_once(':'))
+                        .is_some_and(|(source, session_id)| {
+                            excluded.contains(&SessionIdentity {
+                                source: source.into(),
+                                session_id: session_id.into(),
+                            })
+                        })
+                }))
+                .map(|(_, target)| target)
+                .collect(),
+        ),
+        Ok(Err(_)) | Err(_) => Admission::Unknown(None),
     }
 }
 
@@ -748,7 +787,7 @@ mod tests {
 
         // Nothing uploads here: the policy has nothing to hold back.
         assert_eq!(
-            admitted_by(None, false, workspace.clone(), targets.clone(), true).await,
+            admitted_by(None, false, workspace.clone(), targets.clone(), true, None).await,
             Admission::All
         );
         let root = tempfile::tempdir().unwrap();
@@ -762,6 +801,7 @@ mod tests {
                 workspace,
                 targets.clone(),
                 true,
+                None,
             )
         };
         // Not attached before the account looked: wait, quietly. Still
