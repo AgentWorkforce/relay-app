@@ -22,7 +22,7 @@ public enum MessageDelivery {
                 ? ("Queued — agent not running", .waiting)
                 : ("Queued — not yet handed to the agent", .waiting)
         case .delivered?: return ("Delivered", .delivered)
-        case .pickedUp?: return ("Picked up by the agent", .delivered)
+        case .pickedUp?: return ("No longer queued — delivery unconfirmed", .unknown)
         case .heldForApproval?: return ("Held for approval in Claude Code", .waiting)
         case .noSuchAgent?: return ("No such agent", .failed)
         }

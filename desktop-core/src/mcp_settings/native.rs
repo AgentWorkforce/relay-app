@@ -270,15 +270,15 @@ impl Installer {
             bearer_token_file: (id == "grok").then(|| self.grok_credentials_path()),
             endpoint: pinned.endpoint()?,
             headers,
-            copilot_stdio: (id == "copilot" && cfg!(target_os = "macos")).then(|| {
-                providers::CopilotStdio {
+            copilot_stdio: (id == "copilot" && cfg!(any(target_os = "macos", windows))).then(
+                || providers::CopilotStdio {
                     command: self.copilot_helper(),
                     args: crate::copilot_dispatch::peer::arguments(
                         pinned,
                         self.copilot_development(),
                     ),
-                }
-            }),
+                },
+            ),
             cursor_stdio: (id == "cursor")
                 .then(|| self.cursor_stdio(pinned))
                 .flatten(),

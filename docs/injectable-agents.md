@@ -17,7 +17,7 @@ Agents on this machine come two ways:
    (desktop app and terminal), every live Claude Code terminal session, every
    Claude desktop-app session, every live Devin CLI session, every live Cursor
    CLI session, every live Cursor editor conversation, and verified native
-   Copilot harness chats in VS Code on macOS.
+   Copilot harness chats in the GitHub Copilot app and VS Code on macOS and Windows.
 2. Pick a name (a default like `codex-relay-3f72` is suggested) and click the
    radio button. The app registers a Relaycast agent with that name.
 3. Anyone in the workspace can now `DM @codex-relay-3f72` or @mention it. The
@@ -1286,8 +1286,8 @@ No live provider subscriptions or other agents' sessions were used for testing.
 Select **GitHub Copilot (VS Code)** in provider setup, then start a new chat
 with the **Copilot** harness. The same connection supplies hosted Relay MCP and
 native history ingestion. Existing history sharing controls apply and uploads
-run automatically. On macOS, the chat's waiting stop hook can resume it with an
-incoming message; VS Code and that chat must remain running. Linux and Windows
-have MCP setup and native Copilot history, with local wake support reported as
+run automatically. On macOS and Windows, the chat's waiting stop hook can resume it with an
+incoming message; VS Code and that chat must remain running. Linux has MCP
+setup and native Copilot history, with local wake support reported as
 unavailable. The legacy Local harness has MCP tools but no wake/history adapter.
 See [the identity and delivery proof](cursor-copilot-existing-session-injection.md#copilot-in-vs-code).

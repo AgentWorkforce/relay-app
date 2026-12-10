@@ -59,7 +59,7 @@ fn one_choice_installs_both_mcp_formats_hooks_and_revokes_them_together() {
         json5::from_str(&fs::read_to_string(&app.native.locations.copilot).unwrap()).unwrap();
     assert_eq!(
         modern["mcpServers"][COPILOT_MCP_SERVER]["type"],
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", windows)) {
             "stdio"
         } else {
             "http"
@@ -69,7 +69,7 @@ fn one_choice_installs_both_mcp_formats_hooks_and_revokes_them_together() {
         modern["mcpServers"][COPILOT_MCP_SERVER]["tools"],
         json!(["*"])
     );
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", windows)) {
         assert!(modern["mcpServers"][COPILOT_MCP_SERVER]
             .get("headers")
             .is_none());
@@ -100,14 +100,19 @@ fn one_choice_installs_both_mcp_formats_hooks_and_revokes_them_together() {
     );
     assert!(legacy["inputs"].is_array());
     assert!(app.copilot_hooks_ready());
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", windows)) {
         let path = app
             .copilot_config()
             .hooks_file()
             .with_file_name("agent-relay-desktop-mcp.json");
         let observer: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
         assert_eq!(observer["hooks"].as_object().unwrap().len(), 1);
-        assert!(observer["hooks"]["preMcpToolCall"][0]["command"]
+        let field = if cfg!(windows) {
+            "powershell"
+        } else {
+            "command"
+        };
+        assert!(observer["hooks"]["preMcpToolCall"][0][field]
             .as_str()
             .unwrap()
             .contains("copilot-mcp-observe"));
@@ -118,13 +123,13 @@ fn one_choice_installs_both_mcp_formats_hooks_and_revokes_them_together() {
     assert!(row.supported && row.selected);
     assert_eq!(
         row.state,
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", windows)) {
             "installed"
         } else {
             "configured"
         }
     );
-    if !cfg!(target_os = "macos") {
+    if !cfg!(any(target_os = "macos", windows)) {
         assert_eq!(row.status_label, "Connected");
         assert!(!row.detail.contains("availability refreshes automatically"));
         assert!(row.detail.contains("unavailable on this platform"));
@@ -137,11 +142,13 @@ fn one_choice_installs_both_mcp_formats_hooks_and_revokes_them_together() {
             .join("hooks/agent-relay.json")
             .exists());
     }
-    assert!(row.detail.contains(if cfg!(target_os = "macos") {
-        "Start a new chat in GitHub Copilot desktop or VS Code"
-    } else {
-        "Start a new chat"
-    }));
+    assert!(row
+        .detail
+        .contains(if cfg!(any(target_os = "macos", windows)) {
+            "Start a new chat in GitHub Copilot desktop or VS Code"
+        } else {
+            "Start a new chat"
+        }));
     app.set_copilot_attestation_source(std::sync::Arc::new(|| false));
     let unavailable = app.report(Some(&binding), Some("ready".into()));
     assert_eq!(
@@ -160,7 +167,7 @@ fn one_choice_installs_both_mcp_formats_hooks_and_revokes_them_together() {
             .find(|row| row.id == "copilot")
             .unwrap()
             .state,
-        if cfg!(target_os = "macos") {
+        if cfg!(any(target_os = "macos", windows)) {
             "action_required"
         } else {
             "configured"

@@ -1,4 +1,4 @@
-//! GitHub Copilot desktop on macOS, or VS Code with its Copilot Chat extension.
+//! GitHub Copilot desktop, or VS Code with its Copilot Chat extension.
 //! Both UIs use the same provider detection and setup text.
 use super::*;
 mod bundled;
@@ -27,10 +27,16 @@ impl Platform {
         }
     }
 }
+impl Default for Platform {
+    fn default() -> Self {
+        Self::current()
+    }
+}
 
 /// Where VS Code and its extensions are looked for. Building it reads no files.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Search {
+    platform: Platform,
     desktop_installs: Vec<PathBuf>,
     installs: Vec<PathBuf>,
     command: Option<&'static str>,
@@ -119,15 +125,23 @@ impl Search {
                 )
             }
         };
+        let desktop_installs = match platform {
+            Platform::Mac => [system.join("Applications"), home.join("Applications")]
+                .into_iter()
+                .map(|root| root.join("GitHub Copilot.app"))
+                .collect(),
+            Platform::Windows => {
+                let local =
+                    var("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"));
+                // Keep detection aligned with the public core's verified
+                // direct-host proof. Other installer layouts remain unlisted.
+                vec![local.join("Programs/GitHub Copilot/github.exe")]
+            }
+            Platform::Linux => Vec::new(),
+        };
         Self {
-            desktop_installs: if platform == Platform::Mac {
-                [system.join("Applications"), home.join("Applications")]
-                    .into_iter()
-                    .map(|root| root.join("GitHub Copilot.app"))
-                    .collect()
-            } else {
-                Vec::new()
-            },
+            platform,
+            desktop_installs,
             installs,
             command: Some(command),
             // Relative PATH entries resolve against the app's working
@@ -144,7 +158,11 @@ impl Search {
         let desktop = self
             .desktop_installs
             .iter()
-            .find(|app| app.join("Contents/MacOS/github").is_file())
+            .find(|app| match self.platform {
+                Platform::Mac => app.join("Contents/MacOS/github").is_file(),
+                Platform::Windows => app.is_file(),
+                Platform::Linux => false,
+            })
             .cloned();
         let on_path = self
             .command
@@ -279,13 +297,18 @@ mod tests {
         let search = Search::for_platform(Platform::Mac, &home, &|_| None, vec![], root.path());
         let app = root.path().join("Applications/GitHub Copilot.app");
         fs::create_dir_all(&app).unwrap();
-        assert!(!search.detect().ready(), "an empty app directory is not installed");
+        assert!(
+            !search.detect().ready(),
+            "an empty app directory is not installed"
+        );
         executable(&app.join("Contents/MacOS/github"));
         let detection = search.detect();
         assert!(detection.ready());
         assert_eq!(detection.desktop.as_ref(), Some(&app));
         assert!(detection.vscode.is_none() && detection.extension.is_none());
-        assert!(search.detail(&detection).contains("GitHub Copilot desktop: detected at"));
+        assert!(search
+            .detail(&detection)
+            .contains("GitHub Copilot desktop: detected at"));
     }
 
     #[test]
@@ -510,6 +533,12 @@ mod tests {
         fs::create_dir_all(extensions.join("github.copilot-chat-0.22.4")).unwrap();
         let found = search.detect();
         assert_eq!(found.vscode, Some(per_user));
+        assert!(found.ready());
+
+        let desktop = local.join("Programs/GitHub Copilot/github.exe");
+        executable(&desktop);
+        let found = search.detect();
+        assert_eq!(found.desktop, Some(desktop));
         assert!(found.ready());
 
         // Without the environment, Windows falls back to the profile's AppData

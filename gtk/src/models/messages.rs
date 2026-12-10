@@ -31,7 +31,10 @@ pub fn delivery_note(
             DeliveryTone::Waiting,
         ),
         Some(MessageState::Delivered) => ("Delivered", DeliveryTone::Delivered),
-        Some(MessageState::PickedUp) => ("Picked up by the agent", DeliveryTone::Delivered),
+        Some(MessageState::PickedUp) => (
+            "No longer queued — delivery unconfirmed",
+            DeliveryTone::Unknown,
+        ),
         Some(MessageState::HeldForApproval) => {
             ("Held for approval in Claude Code", DeliveryTone::Waiting)
         }
@@ -155,7 +158,7 @@ mod tests {
         );
         assert_eq!(
             delivery_note(Some(MessageState::PickedUp), Some(&live)),
-            ("Picked up by the agent", DeliveryTone::Delivered)
+            ("No longer queued — delivery unconfirmed", DeliveryTone::Unknown)
         );
         assert_eq!(
             delivery_note(Some(MessageState::HeldForApproval), None),

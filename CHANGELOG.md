@@ -14,6 +14,14 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Message status no longer implies receipt when delivery is uncertain.** On macOS, Linux and Windows, a message that is no longer queued now says *No longer queued — delivery unconfirmed* because that state can also follow a refusal.
+
+- **Your messages to a Codex chat in the ChatGPT desktop app reach it.** On macOS, Linux and Windows, a direct message from you to a Codex chat in the ChatGPT desktop app, including one sent from the Relay phone app, now arrives in that chat's inbox. Before, Agent Relay could choose native input for it, find no window to type into and refuse the message. A message already chosen for native input is still never sent as a message from a peer.
+
+- **GitHub Copilot app chats get Relay messages without an hour's delay.** On macOS and Windows, a message handed to a GitHub Copilot app chat when it stops could wait about an hour before it showed up, because the app runs its stop hook again before it starts the continued turn. Agent Relay now lets that second stop return at once while the earlier message is still unconfirmed, so the message arrives within seconds.
+
+- **GitHub Copilot can receive Relay messages on Windows.** The per-user Copilot app with a direct runtime and the Copilot harness in VS Code now use the same native MCP bridge and owned message hooks as macOS. Agent Relay verifies the running Copilot session through the public core and resumes a chat while its stop hook waits. Start a new chat after repairing the provider connection to load the hooks.
+
 - **Windows: Open at login now repairs the background service automatically.** When *Open at login* is on but the background service's logon task is missing, turned off or still points to an earlier copy of Agent Relay, Agent Relay registers it again once when it starts, without stopping the service that is running. Before, Settings showed a warning and an *Open at login* button to click. If the repair fails, the warning, the button and the error stay in Settings and the next start tries again. With *Open at login* off, nothing is changed.
 
 - **macOS: site builds show no Skip.** In a self-hosted or customer site build, the Skip panel and its Settings › Messages switch no longer appear, and Skip chat, including its *Sign in to Agent Relay to use Skip* prompt, is not offered. Home, which had nothing on it there, is no longer in the sidebar or shown at all: the window opens on Sessions, and a sign-in and the logo in the header go to Sessions. Topics no longer falls back to Skip's projects, and an agent on another computer no longer opens to its session history, so none of them shows *Skip is not available in this build.* Builds for agentrelay.com are unchanged.
@@ -40,7 +48,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **GitHub Copilot chats are told how to go on the relay.** On macOS, Linux and Windows, Agent Relay's tools in a Copilot chat now tell it to call `join_relay`, with no name needed, and never to use socket commands or another Agent Relay connector. When a chat that is not on the relay yet tries a relay tool, it is told to have you put it on the relay in Agent Relay and then join, instead of only being told to reconnect the server.
 
-- **A first MCP join can put a verified Copilot or Codex chat on the relay.** On macOS, a verified GitHub Copilot chat in VS Code or a Codex chat can say “go on the relay” without a separate local registration command. The chat's own hook registers it and syncs its Desktop identity before its MCP `join_relay` call. On Linux and Windows, Codex has the same first-join flow; Copilot's native chat verification remains unavailable there.
+- **A first MCP join can put a verified Copilot or Codex chat on the relay.** On macOS and Windows, a verified GitHub Copilot chat in the desktop app or VS Code, or a Codex chat, can say “go on the relay” without a separate local registration command. The chat's own hook registers it and syncs its Desktop identity before its MCP `join_relay` call. On Linux, Codex has the same first-join flow; Copilot's native chat verification remains unavailable there.
 
 - **Your messages from the Relay iOS app reach Claude Code chats in the Claude desktop app.** On macOS, Linux and Windows, a direct message you send from the Relay iOS app to a Claude Code chat hosted in the Claude desktop app's Code tab is now delivered through the chat's inbox. Before, it was refused.
 

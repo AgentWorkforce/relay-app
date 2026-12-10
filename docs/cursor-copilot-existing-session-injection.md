@@ -15,7 +15,7 @@ hook waits for the next message and starts a turn with it
 Cloud agents are a different route ([Cursor Cloud](cursor-cloud.md)).
 
 The current VS Code **Copilot harness** has a verified native hook route on
-macOS ([Copilot in VS Code](#copilot-in-vs-code)). Standalone Copilot CLI and
+macOS and Windows ([Copilot in VS Code](#copilot-in-vs-code)). Standalone Copilot CLI and
 the older VS Code Local harness remain separate, unsupported delivery routes.
 
 ## Connect a Cursor CLI session
@@ -308,18 +308,22 @@ the Claude session that started it.
 
 ## GitHub Copilot desktop
 
-On macOS, the **GitHub Copilot** provider also detects the standalone GitHub
-Copilot app. Version 1.4.2 starts a GitHub-signed SDK runtime from its versioned
+On macOS and Windows, the **GitHub Copilot** provider also detects the standalone GitHub
+Copilot app. On macOS, version 1.4.2 starts a GitHub-signed SDK runtime from its versioned
 cache with `--server --stdio`. The shared core checks that runtime, its direct
 GitHub-signed desktop parent and sealed installed app, and the native session
 hold before accepting a lifecycle hook. Other processes cannot name its chats.
-Each native session remains separate when one runtime holds several.
+Each native session remains separate when one runtime holds several. On Windows,
+the direct `github.exe` host starts a GitHub-signed versioned `copilot.exe`
+from the local app cache; the core checks both running images, their paths and
+the exact session hold. An Agency-wrapped runtime needs a separate verified
+parent proof and is not recognized by this route.
 
 Setup uses the existing `~/.copilot/mcp-config.json` native bridge and owned
 hook files. Start a new desktop chat after setup so it loads them. The app and
 native runtime must remain running to receive messages through those hooks.
 The existing Copilot artwork names these sessions on macOS and GTK; native
-messaging remains unavailable on Linux and Windows.
+messaging remains unavailable on Linux.
 
 RelayHistory owns acquisition for both desktop and VS Code journals through
 its existing `copilot` source. Its mixed-host conformance test covers discovery,
@@ -385,15 +389,15 @@ single-use nonce. The proof does not establish cryptographic endpoint identity
 from a field the hook does not provide.
 
 Choose **GitHub Copilot** in provider setup and start a new chat
-with the **Copilot** harness. On macOS the native `~/.copilot/mcp-config.json`
+with the **Copilot** harness. On macOS and Windows the native `~/.copilot/mcp-config.json`
 uses the running app's `copilot-mcp` stdio bridge, pinned to the selected site,
 account and workspace. The legacy VS Code global user configuration retains
 HTTP for ordinary workspace tools under the distinct `relayhistory` server name.
 VS Code can forward its global MCP configuration into the native harness and
 stores root enablement by name, so using `agentrelay` for both would collide.
-Linux and Windows retain HTTP in both
-formats and report native messaging unavailable. Setup also installs the owned
-native hook file and a separate no-op `preMcpToolCall` observer file on macOS;
+Linux retains HTTP in both
+formats and reports native messaging unavailable. Setup also installs the owned
+native hook file and a separate no-op `preMcpToolCall` observer file on macOS and Windows;
 the observer enables the SDK's control journal without changing tool arguments
 or permission decisions. Existing user hooks and other
 MCP servers stay intact. History uses RelayHistory's existing `copilot` reader;
