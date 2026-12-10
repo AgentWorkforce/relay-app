@@ -82,6 +82,21 @@ fn profile_installer(home: &Path, config: &Config, coexists: bool) -> Installer 
     installer(home).with_core_sockets(config, Some(bundled.as_path()).filter(|_| coexists))
 }
 
+#[test]
+fn a_profile_installs_an_antigravity_sidecar_for_its_own_socket() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let (config, _) = profile(home, "wakeqa");
+    let app = profile_installer(home, &config, true);
+    fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+    app.set_antigravity_delivery(true).unwrap();
+    let sidecar: Value = serde_json::from_slice(
+        &fs::read(home.join(".gemini/config/sidecars/agent-relay-wake/sidecar.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(sidecar["args"], serde_json::json!(["antigravity-sidecar", "--profile", "devaws"]));
+}
+
 /// The executable a site profile's entries run: its own copy when built to
 /// coexist, the shared one otherwise.
 fn profile_executable(home: &Path, config: &Config, coexists: bool) -> PathBuf {

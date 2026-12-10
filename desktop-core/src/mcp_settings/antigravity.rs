@@ -67,8 +67,10 @@ impl Installer {
     /// `AntigravitySettings` does: a development build's probe copy is
     /// not the executable the core accepts a hook caller from.
     fn antigravity_settings(&self) -> AntigravitySettings {
+        let config = AntigravityConfig::from_env(&|_| None, &self.home);
+        config.set_build(self.antigravity_build.clone());
         AntigravitySettings::new(
-            &AntigravityConfig::from_env(&|_| None, &self.home),
+            &config,
             std::env::current_exe().unwrap_or_default(),
         )
     }
