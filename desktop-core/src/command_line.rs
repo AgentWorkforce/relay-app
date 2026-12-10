@@ -29,6 +29,7 @@ const CORE_COMMANDS: &[(&str, &str)] = &[
 
 /// This build's own commands, beside the core's and the collector's.
 const DESKTOP_COMMANDS: &[(&str, &str)] = &[
+    ("devin-acp", "Agent Relay's managed native Devin ACP connection"),
     ("copilot-mcp", "Agent Relay's native Copilot MCP transport"),
     ("copilot-mcp-observe", "Agent Relay's native Copilot MCP event observer"),
     ("setup", "Sign in and set up this computer without the app"),

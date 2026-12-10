@@ -29,6 +29,9 @@ pub(super) fn mcp_installer(
 }
 
 impl Account {
+    pub(crate) fn refresh_devin_setup(&self, binding: Option<&crate::mcp_settings::Binding>) -> Vec<String> {
+        self.core().map(|core| crate::devin_dispatch::refresh_account(self, &core, binding)).unwrap_or_default()
+    }
     /// The core's turn-end advisories: always registered (plugins are fixed at
     /// startup), handing out nothing while the setting is off. The account
     /// starts their poller with its other watchers.
@@ -194,6 +197,9 @@ impl MethodExtension for AccountMethods {
         raw: Value,
     ) -> BoxFuture<'a, Option<Result<Value, RpcError>>> {
         Box::pin(async move {
+            if let Some(answer) = crate::devin_dispatch::call(&self.0, core, context, method, raw.clone()).await {
+                return Some(answer);
+            }
             if method.starts_with("spawn_callers.") {
                 return self
                     .0
@@ -445,7 +451,9 @@ impl AccountPlugin for Plugin {
                 account_id: status.person.as_ref()?.id.clone()?,
             })
         })();
-        installer.refresh(binding.as_ref())
+        let mut warnings = installer.refresh(binding.as_ref());
+        warnings.extend(crate::devin_dispatch::refresh_account(&self.0, core, binding.as_ref()));
+        warnings
     }
 
     fn session_route<'a>(
@@ -455,6 +463,9 @@ impl AccountPlugin for Plugin {
         uid: u32,
         request: &'a Request,
     ) -> Option<BoxFuture<'a, Result<Value, OutboundError>>> {
+        if crate::devin_dispatch::which(request) {
+            return Some(Box::pin(crate::devin_dispatch::route(self.0.clone(), outbound, pid, uid, request)));
+        }
         if request.path == "/codex/stop-hook" && request.method == "POST" {
             if let Ok(fields) = serde_json::from_slice::<Value>(&request.body) {
                 if fields["hook_event_name"] == "PreToolUse"

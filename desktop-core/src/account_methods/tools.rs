@@ -99,6 +99,7 @@ pub(super) async fn run(
     let force_external = action == "check";
     let retry_removals = matches!(action, "uninstall" | "select");
     let changed_selection = matches!(action, "select" | "enable" | "uninstall" | "disable");
+    let refresh_wake = action != "status";
     let action = action.to_string();
     let final_installer = installer.clone();
     let final_binding = binding.clone();
@@ -114,6 +115,11 @@ pub(super) async fn run(
         account
             .refresh_provider_credentials(Vec::new(), retry_removals)
             .await;
+    }
+    if refresh_wake && result.is_ok() {
+        let account=account.clone();let binding=binding_for_external.clone();
+        tokio::task::spawn_blocking(move || account.refresh_devin_setup(binding.as_ref())).await
+            .map_err(|_|RpcError::invalid_params("Devin connection setup could not complete."))?;
     }
     let refreshed_installer = final_installer.clone();
     let mut report = if changed_selection && result.is_ok() {

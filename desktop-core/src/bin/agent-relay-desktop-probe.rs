@@ -35,6 +35,7 @@ fn main() {
     }
     if let [command, rest @ ..] = arguments.as_slice() {
         match command.as_str() {
+            "devin-acp" => std::process::exit(agent_relay_desktop_core::devin_dispatch::main(rest)),
             "copilot-mcp-observe" => std::process::exit(
                 agent_relay_desktop_core::copilot_dispatch::observer::run(rest),
             ),

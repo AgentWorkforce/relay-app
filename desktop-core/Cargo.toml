@@ -97,7 +97,9 @@ service-callers-dev-attest = []
 # unsupported_owner_does_not_hold_a_later_peer_in_the_delivery_loop,
 # mobile_owner_lookup_failure_waits_without_enqueuing_or_permanent_refusal).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "e304a1004bb967e7f3f313be3974c5b5b9a29f1d", default-features = false }
+# Review dependency: relay #2400. Held until reviewed and merged; update to
+# the accepted Core revision in both manifests before landing this branch.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "ef78df61dfac0fba2ff1a473f1cd5c52409f9a19", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
@@ -139,7 +141,7 @@ sha2 = "0.10"
 tar = "0.4"
 tempfile = "3"
 toml_edit = "0.25"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "sync", "time", "signal", "process"] }
 # The version and TLS stack the relaycast SDK already links, for the node
 # socket it does not expose (see src/relay/sdk_gaps.rs).
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }

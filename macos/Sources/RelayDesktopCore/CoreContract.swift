@@ -100,6 +100,8 @@ public enum CoreMethod {
     public static let toolsCheck = "tools.check"
     public static let toolsSelect = "tools.select"
     public static let toolsManage = "tools.manage"
+    public static let devinWakeStatus = "devin.wake.status"
+    public static let devinWakeSet = "devin.wake.set"
     public static let telemetryRecord = "telemetry.record"
     public static let cursorCloudModelsList = "cursor_cloud.models.list"
     public static let cursorCloudRepositoriesList = "cursor_cloud.repositories.list"
@@ -4195,6 +4197,70 @@ public enum DeliverySettlement: RawRepresentable, Codable, CaseIterable, Hashabl
     public func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
+    }
+}
+
+public struct DevinWakeParams: Codable, Equatable, Hashable, Sendable {
+    public let enabled: Bool
+
+    public init(enabled: Bool) {
+        self.enabled = enabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.enabled, forKey: .enabled)
+    }
+}
+
+public struct DevinWakeState: Codable, Equatable, Hashable, Sendable {
+    public let available: Bool
+    public let configured: Bool
+    public let connected: Bool
+    public let detail: String
+    public let enabled: Bool
+
+    public init(available: Bool, configured: Bool, connected: Bool, detail: String, enabled: Bool) {
+        self.available = available
+        self.configured = configured
+        self.connected = connected
+        self.detail = detail
+        self.enabled = enabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case available
+        case configured
+        case connected
+        case detail
+        case enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.available = try c.decode(Bool.self, forKey: .available)
+        self.configured = try c.decode(Bool.self, forKey: .configured)
+        self.connected = try c.decode(Bool.self, forKey: .connected)
+        self.detail = try c.decode(String.self, forKey: .detail)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.available, forKey: .available)
+        try c.encode(self.configured, forKey: .configured)
+        try c.encode(self.connected, forKey: .connected)
+        try c.encode(self.detail, forKey: .detail)
+        try c.encode(self.enabled, forKey: .enabled)
     }
 }
 
@@ -14421,6 +14487,18 @@ extension CoreClient {
     @discardableResult
     public func toolsManage(_ params: ToolsManageParams) async throws -> ToolsReport {
         try await call(CoreMethod.toolsManage, params)
+    }
+
+    /// `devin.wake.status`; only a core built with an account answers it.
+    @discardableResult
+    public func devinWakeStatus() async throws -> DevinWakeState {
+        try await call(CoreMethod.devinWakeStatus, NoParams())
+    }
+
+    /// `devin.wake.set`; only a core built with an account answers it.
+    @discardableResult
+    public func devinWakeSet(_ params: DevinWakeParams) async throws -> DevinWakeState {
+        try await call(CoreMethod.devinWakeSet, params)
     }
 
     /// `telemetry.record`; only a core built with an account answers it.

@@ -171,6 +171,12 @@ impl App {
 
     pub(in crate::ui) fn provider_preferences(&self, column: &gtk::Box, id: &str) {
         self.provider_message_preferences(column, id);
+        if id == "devin" {
+            let (section, group) = settings_section("Automatic wake-up", None);
+            let unavailable = text("Unavailable", &["secondary"]);
+            group.append(&settings_row("Automatic wake-up", "Automatic wake-up requires a compatible signed Devin Desktop on macOS. It is unavailable on this platform or installation.", "dialog-information-symbolic", Some(unavailable.upcast_ref()), &[]).0);
+            column.append(&section);
+        }
         if matches!(id, "codex" | "claude" | "grok") {
             self.provider_opening_preferences(column, Some(id));
         }

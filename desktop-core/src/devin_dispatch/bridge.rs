@@ -304,6 +304,12 @@ impl Bridge {
                 .values()
                 .all(|p| p.params["sessionId"].as_str() != Some(sid))
     }
+    pub fn relay_state(&self) -> Option<(String, bool)> {
+        self.sessions
+            .keys()
+            .next()
+            .map(|sid| (sid.clone(), self.can_relay(sid)))
+    }
     pub fn relay(
         &mut self,
         sid: &str,
