@@ -297,6 +297,12 @@ impl App {
     /// Every agent on this computer, then your agents elsewhere, as the
     /// page lists them now.
     pub(super) fn chat_agents(&self) -> Vec<ChatAgent> {
+        self.chat_agents_with_unlisted(false)
+    }
+
+    /// Links can open an agent before search, unread state, or selection
+    /// makes it visible in the sidebar.
+    pub(super) fn chat_agents_with_unlisted(&self, include_unlisted: bool) -> Vec<ChatAgent> {
         // Someone else's agent is listed when the search finds it, while
         // it is the one shown, and whenever it sent you a message you have
         // not opened.
@@ -306,7 +312,8 @@ impl App {
         // Workspace agents have no special assistant admission. In
         // particular, the workspace's Skip is never a local-provider fallback.
         let others = |agent: &ChatAgent| {
-            (!query.trim().is_empty() && agent.matches(&query))
+            include_unlisted
+                || (!query.trim().is_empty() && agent.matches(&query))
                 || shown.as_deref() == Some(agent.key().as_str())
                 || self.chat_unread(&agent.relay_names()) > 0
         };

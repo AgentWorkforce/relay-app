@@ -1,0 +1,265 @@
+import Foundation
+
+/// Needs your input: the questions and approval requests the person's own
+/// agents are waiting on, from the core's `owner_inbox.*`. Linux and
+/// Windows have the same rules and words in `gtk/src/models/owner_inbox.rs`.
+///
+/// What an item says is shown in the window only: nothing here logs it.
+public enum OwnerInboxCopy {
+    public static let title = "Needs your input"
+    public static let subtitle = "Questions and approval requests from your agents."
+    public static let all = "All"
+    public static let questions = "Questions"
+    public static let approvals = "Approvals"
+    public static let empty = "Nothing needs your input right now."
+    public static let emptyFiltered = "Nothing of this kind needs your input."
+    public static let loading = "Reading what needs your input…"
+    public static let offline = "Agent Relay can't reach your inbox right now. What's shown may be out of date."
+    public static let signInAgain = "Sign in to Agent Relay again to see what needs your input."
+    public static let unavailable = "Your workspace doesn't have an inbox yet."
+    public static let truncated = "There are more than these. Answer some to see the rest."
+    public static let expired = "Request expired"
+    public static let answerPlaceholder = "Your answer"
+    public static let send = "Send answer"
+    public static let approve = "Approve"
+    public static let deny = "Deny"
+    public static let openSession = "Open session"
+    public static let sending = "Sending…"
+    public static let blocking = "Blocking"
+    public static let urgent = "Urgent"
+    public static let question = "Question"
+    public static let approval = "Approval"
+    public static let unknownAgent = "An agent"
+    public static let actions = "Wants to run"
+    public static let singleUse = "Approval covers one use."
+}
+
+public enum OwnerInbox {
+    /// The link a notification opens an item with: this and the item's id
+    /// (desktop-core's `owner_inbox::LINK`).
+    public static let link = "agent-relay-owner-inbox:"
+    /// The conflict an expired item gets (desktop-core's `owner_inbox::EXPIRED`).
+    public static let expiredMessage = "Request expired"
+    /// The longest answer the core takes.
+    public static let maxAnswer = 4000
+
+    /// The item a notification's link opens; nil for any other link.
+    public static func linkItem(_ link: String) -> String? {
+        guard link.hasPrefix(Self.link) else { return nil }
+        let id = String(link.dropFirst(Self.link.count))
+        let prefix = id.prefix(4)
+        let rest = id.dropFirst(4)
+        guard prefix == "huq_" || prefix == "apq_", (8...64).contains(rest.count),
+              rest.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else { return nil }
+        return id
+    }
+
+    /// Most severe first, then oldest, then by id; the core sends them so.
+    public static func sorted(_ items: [OwnerInboxItem]) -> [OwnerInboxItem] {
+        items.sorted { a, b in
+            if rank(a.severity) != rank(b.severity) { return rank(a.severity) < rank(b.severity) }
+            if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
+            return a.requestId < b.requestId
+        }
+    }
+
+    private static func rank(_ severity: OwnerInboxSeverity) -> Int {
+        switch severity {
+        case .blocking: return 0
+        case .urgent: return 1
+        case .normal: return 2
+        case .unknown: return 3
+        }
+    }
+
+    /// What a failed answer or decision means.
+    public static func outcome(_ error: Error) -> OwnerInboxOutcome {
+        guard let error = error as? CoreError else { return .failed(error.localizedDescription) }
+        switch error.kind {
+        case "conflict" where error.message == expiredMessage: return .expired
+        case "conflict", "not_found": return .leave
+        default: return .failed(error.message)
+        }
+    }
+
+    /// Whether the item's own expiry has passed; nil never expires.
+    public static func isExpired(_ item: OwnerInboxItem, now: Date = Date()) -> Bool {
+        guard let at = item.expiresAt, let date = rfc3339(at) else { return false }
+        return date <= now
+    }
+
+    private static func rfc3339(_ text: String) -> Date? {
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+    }
+
+    /// An approval request's action, as words.
+    public static func actionText(_ action: JSONValue) -> String {
+        if case .string(let text) = action { return text }
+        if case .object(let fields) = action {
+            for key in ["summary", "description", "label", "command"] {
+                if case .string(let text)? = fields[key] { return text }
+            }
+        }
+        guard let data = try? JSONEncoder().encode(action) else { return "" }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    /// Who asked.
+    public static func requester(_ item: OwnerInboxItem) -> String {
+        item.requesterName ?? OwnerInboxCopy.unknownAgent
+    }
+
+    /// Whether an answer can be sent: 1 to 4000 characters, not only spaces.
+    public static func answerOK(_ answer: String) -> Bool {
+        !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && answer.count <= maxAnswer
+    }
+
+    /// "Question", "Approval", led by how pressing it is.
+    public static func kindWords(_ item: OwnerInboxItem) -> String {
+        let kind = item.kind == .approval ? OwnerInboxCopy.approval : OwnerInboxCopy.question
+        switch item.severity {
+        case .blocking: return "\(OwnerInboxCopy.blocking) · \(kind)"
+        case .urgent: return "\(OwnerInboxCopy.urgent) · \(kind)"
+        default: return kind
+        }
+    }
+
+    /// A row's one line: the question, or the first action asked for.
+    public static func summary(_ item: OwnerInboxItem) -> String {
+        let first = item.question ?? item.actions.first.map(actionText) ?? item.note ?? ""
+        return first.split(separator: "\n", omittingEmptySubsequences: false).first.map(String.init) ?? ""
+    }
+}
+
+/// Which items the list shows.
+public enum OwnerInboxFilter: CaseIterable, Hashable, Sendable {
+    case all, questions, approvals
+
+    public var label: String {
+        switch self {
+        case .all: return OwnerInboxCopy.all
+        case .questions: return OwnerInboxCopy.questions
+        case .approvals: return OwnerInboxCopy.approvals
+        }
+    }
+
+    public func shows(_ kind: OwnerInboxKind) -> Bool {
+        switch self {
+        case .all: return true
+        case .questions: return kind == .question
+        case .approvals: return kind == .approval
+        }
+    }
+}
+
+/// What a failed answer or decision means for the item.
+public enum OwnerInboxOutcome: Equatable, Sendable {
+    /// Answered or decided elsewhere, or gone: it leaves the list.
+    case leave
+    /// It expired: "Request expired", and the list is read again.
+    case expired
+    /// It stays; the sentence says why.
+    case failed(String)
+}
+
+/// What the window knows of the inbox, for the account shown now.
+public struct OwnerInboxList: Equatable, Sendable {
+    public private(set) var items: [OwnerInboxItem] = []
+    public private(set) var count = 0
+    /// The core's `status`; empty until read.
+    public private(set) var status = ""
+    public private(set) var truncated = false
+    private var revision: Int?
+    public var filter: OwnerInboxFilter = .all
+    /// The item opened in place.
+    public var open: String?
+    /// An item to open with the next listing (a notification's).
+    public var wanted: String?
+    /// The item an answer or decision is being sent for.
+    public var sending: String?
+    /// "Request expired", or why the last action failed.
+    public var notice: String?
+
+    public init() {}
+
+    /// Takes the core's state; true when what the window shows changed.
+    /// Signed out, it holds nothing and counts nothing.
+    @discardableResult
+    public mutating func apply(_ state: OwnerInboxState) -> Bool {
+        if !state.signedIn || state.status == "signed_out" {
+            let changed = !items.isEmpty || count != 0 || status != state.status
+            self = OwnerInboxList()
+            status = state.status
+            return changed
+        }
+        // Revisions belong to one core process and may restart at zero.
+        // The controller rejects reads that predate a settled action.
+        let sorted = OwnerInbox.sorted(state.items)
+        let changed = revision != state.revision || status != state.status
+            || items != sorted || count != state.count || truncated != state.truncated
+        revision = state.revision
+        status = state.status
+        truncated = state.truncated
+        count = state.count
+        items = sorted
+        // A notification's item opens with the first listing after its
+        // click; one no longer listed was settled elsewhere.
+        if let wanted { self.wanted = nil; openItem(wanted) }
+        if let open, item(open) == nil { self.open = nil }
+        return changed
+    }
+
+    /// The listed items the filter shows: most severe first, then oldest.
+    public var shown: [OwnerInboxItem] { items.filter { filter.shows($0.kind) } }
+
+    public func item(_ requestId: String) -> OwnerInboxItem? { items.first { $0.requestId == requestId } }
+
+    /// Opens a listed item in place, showing every kind when the filter
+    /// would hide it; false when it is not listed.
+    @discardableResult
+    public mutating func openItem(_ requestId: String) -> Bool {
+        guard let kind = item(requestId)?.kind else { return false }
+        if !filter.shows(kind) { filter = .all }
+        open = requestId
+        notice = nil
+        return true
+    }
+
+    /// An answered or decided item leaves the list at once.
+    public mutating func settle(_ requestId: String) {
+        let before = items.count
+        items.removeAll { $0.requestId == requestId }
+        if items.count < before { count = max(0, count - 1) }
+        if open == requestId { open = nil }
+        if sending == requestId { sending = nil }
+    }
+
+    /// Takes a failed answer or decision.
+    @discardableResult
+    public mutating func failed(_ requestId: String, _ error: Error) -> OwnerInboxOutcome {
+        let outcome = OwnerInbox.outcome(error)
+        if sending == requestId { sending = nil }
+        switch outcome {
+        case .leave: settle(requestId)
+        case .expired:
+            settle(requestId)
+            notice = OwnerInboxCopy.expired
+        case .failed(let message): notice = message
+        }
+        return outcome
+    }
+
+    /// The sentence that stands for the list when the core says why it has
+    /// none, or that it may be stale.
+    public var statusNote: String? {
+        switch status {
+        case "", "loading": return OwnerInboxCopy.loading
+        case "offline": return OwnerInboxCopy.offline
+        case "sign_in_again": return OwnerInboxCopy.signInAgain
+        case "unavailable": return OwnerInboxCopy.unavailable
+        default: return nil
+        }
+    }
+}

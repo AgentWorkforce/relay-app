@@ -9,7 +9,7 @@ enum DesktopPage: Hashable {
         switch self {
         case .home: return .projects
         case .machine: return .agents
-        case .chat: return .messages
+        case .chat, .ownerInbox: return .messages
         case .sessions: return .sessions
         case .settings(let pane):
             switch pane {
@@ -28,6 +28,8 @@ enum DesktopPage: Hashable {
     case home
     case chat
     case sessions
+    /// Needs your input: what the person's own agents are waiting on.
+    case ownerInbox
     /// Your machines' row for another computer, by `WorkspaceMachine.id`.
     case machine(String)
     case settings(SettingsPane)
@@ -47,6 +49,7 @@ enum DesktopPage: Hashable {
         case .home: return WorkspaceSidebarCopy.home
         case .chat: return "Chat"
         case .sessions: return WorkspaceSidebarCopy.sessions
+        case .ownerInbox: return OwnerInboxCopy.title
         case .machine(let name): return name
         case .settings(let pane): return pane.title
         }
@@ -56,6 +59,7 @@ enum DesktopPage: Hashable {
         switch self {
         case .home, .chat: return ""
         case .sessions: return "This machine"
+        case .ownerInbox: return OwnerInboxCopy.subtitle
         case .machine: return "Agents on the relay"
         case .settings(let pane): return pane.subtitle
         }
