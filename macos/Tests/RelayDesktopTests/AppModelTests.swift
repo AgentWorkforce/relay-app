@@ -2900,6 +2900,7 @@ final class AppModelTests: XCTestCase {
     /// A core without Skip (a site build) leaves Skip's methods out of its
     /// hello: the Skip panel is neither read nor turned on.
     func testCoreWithoutSkipIsNeverAskedForThePanel() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
@@ -2920,6 +2921,7 @@ final class AppModelTests: XCTestCase {
     /// A core that offers Skip is read as before.
     func testCoreWithSkipOffersThePanel() async {
         core.on("chat.projects") { _ in ["refreshing": false, "stale": false] }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
