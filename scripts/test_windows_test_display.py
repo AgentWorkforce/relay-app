@@ -174,6 +174,13 @@ class DisplayTests(unittest.TestCase):
         self.assertIn("--test linux_app_gtk", windows[suite:restore])
         self.assertIn("if: always()", windows[restore:].split("- name:", 1)[0])
         self.assertIn("windows_test_display.py restore", windows[restore:])
+        setup = windows.index("name: Set up Python for Windows GUI display tooling")
+        self.assertLess(setup, prepare)
+        self.assertIn("actions/setup-python@", windows[setup:prepare])
+        self.assertIn("architecture: ${{ matrix.arch }}", windows[setup:prepare])
+        for start in [prepare, suite]:
+            step = windows[start:].split("- name:", 1)[0]
+            self.assertNotIn("continue-on-error", step)
 
     def test_state_must_stay_under_runner_temp(self):
         env = {"RUNNER_TEMP": self.directory.name}
@@ -191,6 +198,38 @@ class DisplayTests(unittest.TestCase):
         display.restore(fake, self.path, "run")
         self.assertEqual(fake.active, fake.original)
         self.assertTrue(json.loads(self.path.read_text())["restored"])
+
+    def test_final_measurement_refusal_still_fails_and_restores(self):
+        fake = FakeDisplay()
+        fake.original = fake.active = mode(1920, 1080)
+        enough = fake.measure()
+        insufficient = replace(enough, work_width=1024, work_height=720)
+        with mock.patch.object(fake, "measure", side_effect=[enough, insufficient]):
+            with self.assertRaisesRegex(RuntimeError, "Logical work area"):
+                display.prepare(fake, self.path, "run")
+        self.assertEqual(fake.active, fake.original)
+        self.assertTrue(json.loads(self.path.read_text())["restored"])
+
+    def test_restore_without_snapshot_never_constructs_native_api(self):
+        env = {"GITHUB_ACTIONS": "true", "RUNNER_OS": "Windows",
+               "RUNNER_TEMP": self.directory.name}
+        with mock.patch.object(display, "WindowsDisplay") as native, \
+                mock.patch.object(display.sys, "platform", "win32"), \
+                mock.patch.object(display.sys, "argv", ["helper", "restore", "--state", str(self.path)]), \
+                mock.patch.dict(display.os.environ, env, clear=True):
+            display.main()
+            native.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_restore_replaces_a_stale_interrupted_save(self):
+        fake = FakeDisplay()
+        display.prepare(fake, self.path, "run")
+        temporary = self.path.with_name(self.path.name + ".tmp")
+        temporary.write_text("incomplete earlier save", encoding="utf-8")
+        display.restore(fake, self.path, "run")
+        self.assertEqual(fake.active, fake.original)
+        self.assertTrue(json.loads(self.path.read_text())["restored"])
+        self.assertFalse(temporary.exists())
 
     def test_already_suitable_display_is_not_changed_and_cleanup_is_idempotent(self):
         fake = FakeDisplay()

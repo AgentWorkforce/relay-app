@@ -88,6 +88,12 @@ class Measurement:
                 math.ceil((800 + 32) * scale) + 2 * (self.frame_y + self.padding) + self.caption)
 
     def fits(self):
+        # 1440x900 is the CI fixture's logical workspace contract, not the
+        # product's window minimum. It deliberately exceeds required() so
+        # the GTK monitor preflight and the exact 1280-client/1008-table
+        # allocation tests have the same floor across native DPI/backends.
+        # A runner unable to advertise this workspace must fail the lane;
+        # shrinking or skipping the fixture would hide a missing regression.
         width, height = self.required()
         return (self.dpi >= 96 and self.work_width >= width and self.work_height >= height
                 and self.work_width * 96 // self.dpi >= 1440
@@ -222,6 +228,9 @@ def checked_path(path, environment):
 
 def write_state(path, state):
     temporary = path.with_name(path.name + ".tmp")
+    # A killed earlier save can leave an incomplete temporary snapshot.
+    # Remove only our known temporary name; never follow a stale symlink.
+    temporary.unlink(missing_ok=True)
     with temporary.open("x", encoding="utf-8") as output:
         json.dump(state, output)
         output.flush()

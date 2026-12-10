@@ -1057,6 +1057,12 @@ jobs:
       - name: Test the app's wording and state
         run: cargo test --manifest-path gtk/Cargo.toml --locked --no-default-features --features gtk --lib
 
+      - name: Set up Python for Windows GUI display tooling
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+          architecture: ${{ matrix.arch }}
+
       # Native desktop sessions can still start at 1024x768. Configure a
       # supported temporary mode without weakening the GUI allocations.
       - name: Prepare the Windows GUI test display
