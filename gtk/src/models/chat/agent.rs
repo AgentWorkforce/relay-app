@@ -219,14 +219,21 @@ impl ChatAgent {
 
     /// Whether it is the cloud Skip lead, which coordinates the team's
     /// tasks: the agent named `skip` that runs in Agent Relay Cloud. An
-    /// agent of that name on someone's computer is not it.
+    /// agent of that name on someone's computer is not it, and a build that
+    /// does not offer Skip (a site build, `skip::available`) has no lead.
     pub fn is_skip_lead(&self) -> bool {
-        matches!(
-            &self.place,
-            ChatPlace::Elsewhere(remote)
-                if remote.name.eq_ignore_ascii_case(SKIP_LEAD)
-                    && remote.where_runs == RosterWhere::Cloud
-        )
+        self.is_skip_lead_where(agent_relay_desktop_core::skip::available())
+    }
+
+    /// [`Self::is_skip_lead`] in a build that offers Skip or not.
+    pub fn is_skip_lead_where(&self, skip_available: bool) -> bool {
+        skip_available
+            && matches!(
+                &self.place,
+                ChatPlace::Elsewhere(remote)
+                    if remote.name.eq_ignore_ascii_case(SKIP_LEAD)
+                        && remote.where_runs == RosterWhere::Cloud
+            )
     }
 
     /// Whether the agent is yours: every agent on this computer is, and an

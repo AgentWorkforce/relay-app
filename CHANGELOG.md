@@ -14,6 +14,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS: site builds show no Skip.** In a self-hosted or customer site build, the Skip panel and its Settings › Messages switch no longer appear, and Skip chat, including its *Sign in to Agent Relay to use Skip* prompt, is not offered. Builds for agentrelay.com are unchanged.
+
+- **Linux and Windows: site builds show no Skip.** In a self-hosted or customer site build, the Skip panel and its Settings › Messages switch no longer appear, Skip chat is not offered, and Chat no longer lists Agent Relay Cloud's Skip lead first or reads its replies for tasks. Builds for agentrelay.com are unchanged.
+
 - **macOS: Antigravity answers finish promptly.** Antigravity stops showing *Working* a few seconds after a reply. Later messages wait for the chat's next turn. Adding Antigravity writes its tools before setup returns; the provider page explains that a new chat must use `join_relay` after Antigravity is reopened.
 
 - **Linux and Windows: Antigravity answers finish promptly.** Antigravity stops showing *Working* a few seconds after a reply, and adding it writes its tools before setup returns. Messages arriving later wait for the chat's next turn; the provider page explains how to load and verify `join_relay` in a new chat.

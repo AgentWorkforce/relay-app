@@ -181,7 +181,9 @@ pub struct AccountMethods(pub Arc<Account>);
 
 impl MethodExtension for AccountMethods {
     fn specs(&self) -> Vec<MethodSpec> {
-        crate::contract::account_specs()
+        // A site build lists none of Skip's methods (`skip`); the generated
+        // contract still carries them all (`contract::all_specs`).
+        crate::skip::offered(crate::contract::account_specs())
     }
 
     fn call<'a>(
@@ -204,6 +206,9 @@ impl MethodExtension for AccountMethods {
             }
             if let Some(answer) = crate::provider_methods::call(core, method, &raw).await {
                 return Some(answer);
+            }
+            if crate::skip::is_skip_method(method) && !crate::skip::available() {
+                return Some(Err(crate::skip::refused()));
             }
             if let Some(answer) = crate::cloud_chat::call(core, method, raw.clone()).await {
                 return Some(answer);
