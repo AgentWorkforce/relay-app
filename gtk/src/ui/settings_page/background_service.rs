@@ -59,6 +59,14 @@ impl App {
                 spinner.start();
                 Some(spinner.upcast())
             }
+            // This copy can register the missing service: the automatic
+            // repair did not (or has yet to) run.
+            Some(service)
+                if !service.installed && service.registrable && gui_startup == Some(true) =>
+            {
+                extra.push(notice(service_wording::NOT_REGISTERED, Tone::Warn));
+                Some(button("Open at login", &["primary"], self.on(App::enable_service)).upcast())
+            }
             Some(service) if !service.installed => {
                 extra.push(notice(
                     if keeps_connected {
@@ -71,10 +79,13 @@ impl App {
                 None
             }
             Some(service) if gui_startup.is_some_and(|gui| gui != service.enabled) => {
-                extra.push(notice(
-                    "The app and background service have different login settings. Choose Open at login to start both, or turn the switch off to schedule neither.",
-                    Tone::Warn,
-                ));
+                extra.push(notice(service_wording::MISMATCH, Tone::Warn));
+                Some(button("Open at login", &["primary"], self.on(App::enable_service)).upcast())
+            }
+            Some(service)
+                if service.stale && service.registrable && gui_startup == Some(true) =>
+            {
+                extra.push(notice(service_wording::STALE, Tone::Warn));
                 Some(button("Open at login", &["primary"], self.on(App::enable_service)).upcast())
             }
             Some(_) => None,

@@ -62,4 +62,28 @@ final class StartupSettingsTests: XCTestCase {
         XCTAssertTrue(model.launchAtLogin)
         XCTAssertNotNil(model.lastError)
     }
+
+    /// Each launch repairs the core's registration with no click: a core that
+    /// is not registered is registered, and one registered for an earlier
+    /// copy of the app is registered again for this one.
+    func testLaunchRepairsAMissingOrStaleServiceRegistration() async {
+        for (status, known, unregisters) in [(CoreServiceStatus.notRegistered, nil as String?, 0),
+                                             (.enabled, "build-0", 1)] {
+            let service = FakeService(status: status)
+            let suite = "startup-settings-test-\(UUID())"
+            let defaults = UserDefaults(suiteName: suite)!
+            if let known { defaults.set(known, forKey: AppModel.registeredCoreKey) }
+            let model = AppModel(client: CoreClient(socketPath: "/tmp/startup-test-\(UUID().uuidString.prefix(8)).sock"),
+                                 service: service, unregisterSettle: 0, startupTimeout: 60_000_000_000,
+                                 manageSystemServices: false, defaults: defaults, loginItem: FakeLoginItem(),
+                                 connectionBackoffLimit: 0.003)
+            await model.bootstrapIfNeeded()
+            XCTAssertEqual(service.registered, 1, "\(status)")
+            XCTAssertEqual(service.unregistered, unregisters, "\(status)")
+            XCTAssertEqual(service.status, .enabled, "\(status)")
+            XCTAssertEqual(defaults.string(forKey: AppModel.registeredCoreKey), "build-1", "\(status)")
+            model.shutdown()
+            defaults.removePersistentDomain(forName: suite)
+        }
+    }
 }
