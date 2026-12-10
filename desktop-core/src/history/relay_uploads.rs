@@ -35,6 +35,9 @@ pub struct RelayUploads {
     shared: Mutex<BTreeSet<String>>,
     /// One pass at a time.
     running: tokio::sync::Mutex<()>,
+    /// The core whose settings say whether chats join by themselves
+    /// (`may_ask_to_join`), once [`watch`] starts.
+    core: std::sync::OnceLock<std::sync::Weak<Core>>,
     /// The account has looked for this computer's install at least once:
     /// none attached after that means nothing uploads here.
     looked: std::sync::atomic::AtomicBool,
@@ -142,13 +145,19 @@ async fn admitted_by(
         // Independent, joining is the setting's, but a signed-out or
         // disconnected install keeps its store, and with it the person's
         // Hide and Upload off: those still keep their sessions off.
-        return retained_admission(retained, uncollected, collected).await;
+        return retained_admission(retained, None, uncollected, collected).await;
     };
     // Another workspace's install does not decide this relay, nor hold its
     // choices: they are that workspace's sessions. With the relay's account
-    // workspace unknown, the install here still does.
+    // workspace unknown, the install here still does. Independent, the
+    // installs retained here still keep their sessions off, as with none
+    // attached.
     if workspace.is_some() && install.target.workspace_id != workspace {
-        return Admission::All;
+        if follows {
+            return Admission::All;
+        }
+        let attached = install.directory.map(PathBuf::from);
+        return retained_admission(retained, attached, uncollected, collected).await;
     }
     let Some(directory) = install.directory.map(PathBuf::from) else {
         return Admission::All;
@@ -225,9 +234,11 @@ async fn admitted_by(
 }
 
 /// Every target but those a person excluded in a retained install under
-/// `root`. None retained: all. Choices that cannot be read fail closed.
+/// `root`, other than the `attached` one. None retained: all. Choices that
+/// cannot be read fail closed, and say why.
 async fn retained_admission(
     root: Option<PathBuf>,
+    attached: Option<PathBuf>,
     uncollected: Vec<(Option<String>, SessionTarget)>,
     collected: Vec<(Option<String>, SessionTarget)>,
 ) -> Admission {
@@ -235,7 +246,7 @@ async fn retained_admission(
         return Admission::All;
     };
     let excluded = tokio::task::spawn_blocking(move || {
-        crate::history::delivery_status::retained_person_excluded(&root)
+        crate::history::delivery_status::retained_person_excluded(&root, attached.as_deref())
     })
     .await;
     match excluded {
@@ -256,7 +267,8 @@ async fn retained_admission(
                 .map(|(_, target)| target)
                 .collect(),
         ),
-        Ok(Err(_)) | Err(_) => Admission::Unknown(None),
+        Ok(Err(error)) => Admission::Unknown(Some(unread(&error.to_string(), false))),
+        Err(error) => Admission::Unknown(Some(unread(&error.to_string(), false))),
     }
 }
 
@@ -515,6 +527,7 @@ impl RelayUploads {
 /// supervision tick runs the others.
 pub async fn watch(core: Arc<Core>, uploader: Arc<Uploader>, uploads: Arc<RelayUploads>) {
     use agent_relay_node::relay::protocol::Topic;
+    let _ = uploads.core.set(Arc::downgrade(&core));
     let mut events = core.hub.subscribe();
     loop {
         match events.recv().await {
@@ -556,6 +569,12 @@ impl agent_relay_node::relay::daemon::SessionPolicy for UploaderPolicy {
     }
 
     fn may_ask_to_join(&self) -> Option<bool> {
+        // Independent of Upload policy, a chat may be asked to join when it
+        // would not join by itself: `auto_activate` is not on.
+        if !self.uploads.auto_connect.follows_upload_policy() {
+            let core = self.uploads.core.get().and_then(std::sync::Weak::upgrade)?;
+            return Some(!core.store.read(|store| store.auto_activates()));
+        }
         let installed = self
             .uploader
             .install()
@@ -587,8 +606,9 @@ fn leaving_after_clear(agents: &[String]) -> String {
     )
 }
 
-/// Whether a chat not on the relay may be asked to join: only when the install
-/// shares the sessions the person selects. The attached install, updated
+/// Whether a chat not on the relay may be asked to join, for an upgraded
+/// install that still follows Upload policy: only when the install shares
+/// the sessions the person selects. The attached install, updated
 /// synchronously when sharing changes, decides first, then the last status the
 /// uploader read; with neither the answer is unknown.
 fn ask_to_join(installed: Option<String>, last_status: Option<String>) -> Option<bool> {

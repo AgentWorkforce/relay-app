@@ -271,8 +271,120 @@ async fn a_signed_out_install_still_keeps_hidden_sessions_off_the_relay() {
     std::fs::create_dir_all(&unreadable).unwrap();
     std::fs::write(unreadable.join("signed-out.json"), b"{}").unwrap();
     std::fs::write(unreadable.join("history.db"), b"not a database").unwrap();
+    assert!(matches!(
+        admission(&f, AutoConnect::default()).await,
+        Admission::Unknown(Some(why)) if why.starts_with("Could not read which sessions you kept off the relay")
+    ));
+}
+
+/// A retained store under the probe root holding `hidden` (a person's
+/// exclusion), `withheld` (the sharing mode's) and `deleted` (in the
+/// Cloud-deletion journal only), beside `marker`, if any.
+fn retain(f: &Fixture, name: &str, marker: Option<&str>) -> PathBuf {
+    let retained = crate::history::sources::probe_root(f.core.config()).join(name);
+    std::fs::create_dir_all(&retained).unwrap();
+    if let Some(marker) = marker {
+        std::fs::write(retained.join(marker), b"{}").unwrap();
+    }
+    let conn = delivery::open_db(&retained.join("history.db")).unwrap();
+    delivery::set_session_excluded(&conn, &identity("hidden"), true).unwrap();
+    delivery::set_policy_excluded(&conn, &identity("withheld"), true).unwrap();
+    std::fs::write(
+        retained.join("deleted-uploads.json"),
+        serde_json::to_vec(&BTreeMap::from([("codex:deleted", vec![identity("deleted")])]))
+            .unwrap(),
+    )
+    .unwrap();
+    retained
+}
+
+/// Older builds' disconnects removed `config.json` but kept `history.db`:
+/// a decommissioned store's Hide, Upload off and Cloud deletions keep their
+/// sessions off too, and one that cannot be read keeps every session off
+/// and says why. A store still configured is an install's own, not retained.
+#[tokio::test]
+async fn a_decommissioned_install_still_keeps_hidden_and_deleted_sessions_off() {
+    let f = fixture("selected");
+    f.uploader.attach(None);
+    let retained = retain(&f, "decommissioned", None);
+    let kept_off = only(&["chosen", "other", "withheld", "openclaw"]);
+    assert_eq!(admission(&f, AutoConnect::default()).await, kept_off);
+    // A signed-out store's Cloud deletions count as well.
+    std::fs::write(retained.join("signed-out.json"), b"{}").unwrap();
+    assert_eq!(admission(&f, AutoConnect::default()).await, kept_off);
+    std::fs::remove_file(retained.join("signed-out.json")).unwrap();
+    std::fs::write(retained.join("config.json"), b"{}").unwrap();
+    assert_eq!(admission(&f, AutoConnect::default()).await, Admission::All);
+    std::fs::remove_file(retained.join("config.json")).unwrap();
+    std::fs::write(retained.join("deleted-uploads.json"), b"not json").unwrap();
+    assert!(matches!(
+        admission(&f, AutoConnect::default()).await,
+        Admission::Unknown(Some(why)) if why.starts_with("Could not read which sessions you kept off the relay")
+    ));
+    std::fs::remove_file(retained.join("deleted-uploads.json")).unwrap();
+    std::fs::write(retained.join("history.db"), b"not a database").unwrap();
+    assert!(matches!(
+        admission(&f, AutoConnect::default()).await,
+        Admission::Unknown(Some(_))
+    ));
+}
+
+/// With another workspace's install attached, the stores retained here
+/// still keep their sessions off when joining is independent; that
+/// install's own choices do not, and following uploads admits every one,
+/// as before.
+#[tokio::test]
+async fn another_workspaces_install_leaves_retained_hides_in_force() {
+    let f = fixture("selected");
+    let elsewhere = retain(&f, "elsewhere", Some("config.json"));
+    let elsewhere = elsewhere.to_str().unwrap();
+    f.uploader.attach(Install::from_json(&serde_json::json!({
+        "site_url": "https://agentrelay.com",
+        "workspace_id": "another",
+        "directory": elsewhere,
+    })));
+    assert_eq!(admission(&f, AutoConnect::default()).await, Admission::All);
+    retain(&f, "signed-out", Some("signed-out.json"));
     assert_eq!(
         admission(&f, AutoConnect::default()).await,
-        Admission::Unknown(None)
+        only(&["chosen", "other", "withheld", "openclaw"])
     );
+    assert_eq!(
+        admission(&f, AutoConnect::upgraded("2026-11-01T00:00:00Z")).await,
+        Admission::All
+    );
+}
+
+/// Apart from Upload policy, a chat may be asked to join exactly when it
+/// would not join by itself; before the core is known there is no answer.
+/// An upgraded install that follows uploads asks only under `selected`.
+#[tokio::test]
+async fn asking_to_join_follows_auto_activate_unless_an_upgrade_follows_uploads() {
+    let f = fixture("all");
+    let policy = |auto_connect: AutoConnect| UploaderPolicy {
+        uploader: f.uploader.clone(),
+        uploads: Arc::new(RelayUploads {
+            auto_connect,
+            ..Default::default()
+        }),
+    };
+    let independent = policy(AutoConnect::default());
+    assert_eq!(independent.may_ask_to_join(), None);
+    let _ = independent.uploads.core.set(Arc::downgrade(&f.core));
+    assert_eq!(independent.may_ask_to_join(), Some(true));
+    for (setting, asks) in [(Some(true), false), (Some(false), true), (None, true)] {
+        f.core.store.update(|store| store.auto_activate = setting).unwrap();
+        assert_eq!(independent.may_ask_to_join(), Some(asks), "{setting:?}");
+    }
+    let upgraded = policy(AutoConnect::upgraded("2026-11-01T00:00:00Z"));
+    let _ = upgraded.uploads.core.set(Arc::downgrade(&f.core));
+    for (mode, asks) in [("selected", true), ("all", false)] {
+        f.uploader.attach(Install::from_json(&serde_json::json!({
+            "site_url": "https://agentrelay.com",
+            "workspace_id": "workspace",
+            "directory": f.install.path().to_str().unwrap(),
+            "sharing_mode": mode,
+        })));
+        assert_eq!(upgraded.may_ask_to_join(), Some(asks), "{mode}");
+    }
 }

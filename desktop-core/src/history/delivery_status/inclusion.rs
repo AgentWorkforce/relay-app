@@ -29,11 +29,16 @@ pub fn person_excluded(directory: &Path) -> Result<std::collections::HashSet<Ses
     Ok(delivery::user_exclusions(&conn)?.into_iter().collect())
 }
 
-/// The sessions a person excluded in the installs signed out under `root`
-/// (`signed-out.json` beside their `history.db`): sign-out and disconnect
-/// keep their stores, and with them those choices. None there: none.
+/// The sessions a person kept off in the installs retained under `root`
+/// but attached nowhere: signed out (`signed-out.json` beside their
+/// `history.db`), or decommissioned by an older build's disconnect (a
+/// `history.db` with neither that nor `config.json`). Sign-out and
+/// disconnect keep their stores, and with them a person's exclusions and
+/// Cloud-confirmed deletions. `attached` (another workspace's install) is
+/// not retained. None there: none. Any that cannot be read fails it all.
 pub fn retained_person_excluded(
     root: &Path,
+    attached: Option<&Path>,
 ) -> Result<std::collections::HashSet<SessionIdentity>> {
     let mut excluded = std::collections::HashSet::new();
     let entries = match std::fs::read_dir(root) {
@@ -43,11 +48,32 @@ pub fn retained_person_excluded(
     };
     for entry in entries {
         let directory = entry?.path();
-        if directory.join("signed-out.json").exists() {
+        if attached.is_some_and(|attached| attached == directory) {
+            continue;
+        }
+        let signed_out = directory.join("signed-out.json").try_exists()?;
+        let decommissioned = !signed_out
+            && directory.join("history.db").try_exists()?
+            && !directory.join("config.json").try_exists()?;
+        if signed_out || decommissioned {
             excluded.extend(person_excluded(&directory)?);
+            excluded.extend(deleted_from_cloud(&directory)?);
         }
     }
     Ok(excluded)
+}
+
+/// The sessions whose uploads Cloud confirmed deleted (`deleted-uploads.json`).
+/// This journal is saved only after Cloud confirms deletion. A missing
+/// journal means none; an unreadable or malformed one must fail closed.
+fn deleted_from_cloud(directory: &Path) -> Result<std::collections::HashSet<SessionIdentity>> {
+    let tombstones: std::collections::BTreeMap<String, Vec<SessionIdentity>> =
+        match std::fs::read(directory.join("deleted-uploads.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes)?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
+            Err(error) => return Err(error.into()),
+        };
+    Ok(tombstones.into_values().flatten().collect())
 }
 
 /// A core without the `history` feature keeps no store to read.
@@ -61,15 +87,7 @@ pub fn inclusion(
     let conn = delivery::open_db_readonly(&directory.join("history.db"))?;
     conn.busy_timeout(Duration::from_secs(5))?;
     let scoped = delivery::is_session_job(&conn, &config.job_id)?;
-    // This journal is saved only after Cloud confirms deletion. A missing
-    // journal means none; an unreadable or malformed one must fail closed.
-    let tombstones: std::collections::BTreeMap<String, Vec<SessionIdentity>> =
-        match std::fs::read(directory.join("deleted-uploads.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes)?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
-            Err(error) => return Err(error.into()),
-        };
-    let deleted: std::collections::HashSet<_> = tombstones.into_values().flatten().collect();
+    let deleted = deleted_from_cloud(directory)?;
     let read = sessions
         .iter()
         .map(|identity| {
