@@ -413,9 +413,10 @@ fn a_grok_bot_chat_opens_in_grok_bot() {
     assert_eq!(link("claude", "0123456789"), "");
 }
 
-#[test]
-fn only_the_cloud_skip_is_the_skip_lead_and_only_chat_admits_it() {
-    let roster: Vec<RosterAgent> = serde_json::from_value(serde_json::json!([
+/// A roster with the cloud Skip lead, a namesake on someone's computer, and
+/// one of your own agents in Cloud.
+fn skip_roster() -> Vec<RosterAgent> {
+    serde_json::from_value(serde_json::json!([
         {"name": "skip", "address": "skip@cloud", "kind": "agent", "where": "cloud",
          "status": "active", "liveness": "live", "last_seen_ms": 5, "description": "",
          "host": null, "owner_hash": "h-skip", "session_id": null, "is_self": false},
@@ -427,20 +428,49 @@ fn only_the_cloud_skip_is_the_skip_lead_and_only_chat_admits_it() {
          "status": "active", "liveness": "live", "last_seen_ms": 9, "description": "",
          "host": null, "owner_hash": null, "session_id": null, "is_self": true}
     ]))
-    .unwrap();
+    .unwrap()
+}
+
+fn agent_names(agents: &[ChatAgent]) -> Vec<String> {
+    agents.iter().map(ChatAgent::name).collect()
+}
+
+#[test]
+fn only_the_cloud_skip_is_the_skip_lead_and_only_chat_admits_it() {
+    let roster = skip_roster();
+    let lead = |agent: &ChatAgent| agent.is_skip_lead_where(true);
     // Someone else's agents, the lead included, are not listed unasked:
     // the sessions list shows the lead only as it shows any other agent.
-    let unasked = chat_elsewhere_agents(&roster, &[], i64::MAX, |_| false);
-    let names =
-        |agents: &[ChatAgent]| -> Vec<String> { agents.iter().map(ChatAgent::name).collect() };
-    assert_eq!(names(&unasked), ["ops"]);
+    let unasked = chat_elsewhere_agents_where(&roster, &[], i64::MAX, |_| false, true);
+    assert_eq!(agent_names(&unasked), ["ops"]);
     // Chat admits the lead, and lists it first. A namesake on someone's
     // computer is not the lead: not admitted, and its replies are not read
     // for tasks.
-    let chat = chat_elsewhere_agents(&roster, &[], i64::MAX, ChatAgent::is_skip_lead);
-    assert_eq!(names(&chat), ["skip", "ops"]);
-    assert!(chat[0].is_skip_lead());
-    let all = chat_elsewhere_agents(&roster, &[], i64::MAX, |_| true);
+    let chat = chat_elsewhere_agents_where(&roster, &[], i64::MAX, lead, true);
+    assert_eq!(agent_names(&chat), ["skip", "ops"]);
+    assert!(lead(&chat[0]));
+    let all = chat_elsewhere_agents_where(&roster, &[], i64::MAX, |_| true, true);
     let namesake = all.iter().find(|agent| agent.name() == "Skip").unwrap();
-    assert!(!namesake.is_skip_lead());
+    assert!(!lead(namesake));
+}
+
+#[test]
+fn a_site_build_has_no_skip_lead_in_chat() {
+    let roster = skip_roster();
+    let lead = |agent: &ChatAgent| agent.is_skip_lead_where(false);
+    // Chat admits only the lead among others' agents; a site build has none,
+    // so the cloud `skip` is not listed, first or at all.
+    let chat = chat_elsewhere_agents_where(&roster, &[], i64::MAX, lead, false);
+    assert_eq!(agent_names(&chat), ["ops"]);
+    // Listed when asked for, it is an ordinary agent: no lead.
+    let all = chat_elsewhere_agents_where(&roster, &[], i64::MAX, |_| true, false);
+    assert!(all.iter().all(|agent| !lead(agent)));
+}
+
+#[test]
+fn the_skip_lead_follows_the_build() {
+    let available = agent_relay_desktop_core::skip::available();
+    let chat = chat_elsewhere_agents(&skip_roster(), &[], i64::MAX, ChatAgent::is_skip_lead);
+    let expected: &[&str] = if available { &["skip", "ops"] } else { &["ops"] };
+    assert_eq!(agent_names(&chat), expected);
 }

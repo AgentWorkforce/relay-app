@@ -57,8 +57,12 @@ impl App {
     }
 
     /// Reads whether the panel is on; a core built without it never
-    /// answers, and nothing shows.
+    /// answers, and nothing shows. A build that does not offer Skip (a site
+    /// build, `skip::available`) does not ask.
     pub(in crate::ui) fn load_skip_panel(&self) {
+        if !agent_relay_desktop_core::skip::available() {
+            return;
+        }
         self.once::<method::SkipPanelState>("skip_panel", NoParams {}, App::load_skip_panel, |app, result| {
             let Ok(loaded) = result else {
                 return;

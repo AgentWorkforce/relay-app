@@ -478,12 +478,25 @@ pub fn elsewhere_activity(agent: &RosterAgent) -> ChatActivity {
 ///
 /// Other people's agents in the workspace are many: one is listed only when
 /// `others` admits it (a search that matches it, or the one shown). The
-/// cloud Skip lead is always listed, first.
+/// cloud Skip lead, when the caller admits it, is listed first; a build that
+/// does not offer Skip has no lead (`ChatAgent::is_skip_lead`).
 pub fn chat_elsewhere_agents(
     roster: &[RosterAgent],
     rows: &[LocalSessionRow],
     now_ms: i64,
     others: impl Fn(&ChatAgent) -> bool,
+) -> Vec<ChatAgent> {
+    let skip_available = agent_relay_desktop_core::skip::available();
+    chat_elsewhere_agents_where(roster, rows, now_ms, others, skip_available)
+}
+
+/// [`chat_elsewhere_agents`] in a build that offers Skip or not.
+pub fn chat_elsewhere_agents_where(
+    roster: &[RosterAgent],
+    rows: &[LocalSessionRow],
+    now_ms: i64,
+    others: impl Fn(&ChatAgent) -> bool,
+    skip_available: bool,
 ) -> Vec<ChatAgent> {
     let mut agents: Vec<ChatAgent> = roster
         .iter()
@@ -514,7 +527,7 @@ pub fn chat_elsewhere_agents(
         .collect();
     sort_agents(&mut agents);
     // The Skip lead, when the caller lists it, heads your agents elsewhere.
-    agents.sort_by_key(|agent| !agent.is_skip_lead());
+    agents.sort_by_key(|agent| !agent.is_skip_lead_where(skip_available));
     agents
 }
 
