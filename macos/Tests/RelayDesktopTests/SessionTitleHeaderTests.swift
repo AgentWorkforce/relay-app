@@ -5,24 +5,46 @@ import Vision
 @testable import RelayDesktop
 @testable import RelayDesktopCore
 
-@MainActor func titleText(in host: NSView) throws -> [String: CGRect] {
+@MainActor private func titleRect(_ rect: CGRect) -> [String: Double] {
+    ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
+}
+
+@MainActor func titleText(in host: NSView, diagnostics: URL? = nil) throws -> [String: CGRect] {
     // Keep the full-frame recognition for visibility and resting geometry.
     // Re-recognizing a crop can change segmentation or lose the exact title.
     let bitmap = try SessionRenderFixture.bitmap(for: host)
+    if let diagnostics {
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+            .write(to: diagnostics.appendingPathExtension("png"))
+    }
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
     request.recognitionLanguages = ["en-US"]
     try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
     var result: [String: CGRect] = [:]
+    var observations: [[String: Any]] = []
     for observation in request.results ?? [] {
         guard let text = observation.topCandidates(1).first else { continue }
+        var matches: [String: [String: Double]] = [:]
         // Extract individual labels even when Vision combines adjacent controls.
         for label in ["Rename title", "Done", "Cancel", "Polish session titles", "Polish", "Codex", "Back to sessions"] {
             guard let range = text.string.range(of: label), let box = try text.boundingBox(for: range) else { continue }
-            result[label] = CGRect(x: box.boundingBox.minX * host.bounds.width,
+            let rect = CGRect(x: box.boundingBox.minX * host.bounds.width,
                 y: box.boundingBox.minY * host.bounds.height,
                 width: box.boundingBox.width * host.bounds.width, height: box.boundingBox.height * host.bounds.height)
+            result[label] = rect
+            matches[label] = titleRect(rect)
         }
+        observations.append(["text": text.string, "confidence": text.confidence,
+                             "normalized_box": titleRect(observation.boundingBox), "matches": matches])
+    }
+    if let diagnostics {
+        try JSONSerialization.data(withJSONObject: ["observations": observations,
+            "selected_labels": result.mapValues(titleRect), "host_bounds": titleRect(host.bounds),
+            "host_flipped": host.isFlipped,
+            "bitmap_pixels": ["width": bitmap.pixelsWide, "height": bitmap.pixelsHigh]],
+            options: [.prettyPrinted, .sortedKeys])
+            .write(to: diagnostics.appendingPathExtension("json"))
     }
     return result
 }
@@ -53,9 +75,16 @@ import Vision
         let row = LocalSessionRow.merge(uploads: [Fixture.uploadSession(sessionId: "header", title: title, cwd: "/work/relay-desktop", status: .uploaded)], sessions: [])[0]
         app.page = .sessions
         app.selectedLocalSession = row
-        let directory = URL(fileURLWithPath: "/tmp/relay-title-polish", isDirectory: true)
+        let renderRoot = ProcessInfo.processInfo.environment["REQUEST_RENDER_DIR"].flatMap { $0.isEmpty ? nil : $0 }
+        let directory = renderRoot.map {
+            URL(fileURLWithPath: $0, isDirectory: true).appendingPathComponent("session-title-header", isDirectory: true)
+        } ?? URL(fileURLWithPath: "/tmp/relay-title-polish", isDirectory: true)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         for (dark, width) in [(false, 1100.0), (true, 1100.0), (false, 980.0)] {
+            let theme = dark ? "dark" : "light"
+            func diagnostic(_ state: String) -> URL {
+                directory.appendingPathComponent("\(theme)-\(Int(width))-\(state)")
+            }
             let host = NSHostingView(rootView: WorkspaceShell(relay: app.relay, updater: updater) {
                 Color.clear
             }.environment(app).environment(\.colorScheme, dark ? .dark : .light))
@@ -85,7 +114,7 @@ import Vision
             }
             XCTAssertEqual(app.relay.titleState(for: row).supported, true)
             XCTAssertEqual(app.relay.titleState(for: row).generatedTitle, "Polish the session title editor")
-            let resting = try titleText(in: host)
+            let resting = try titleText(in: host, diagnostics: diagnostic("resting-ocr"))
             let rename = try XCTUnwrap(resting["Rename title"])
             XCTAssertNotNil(resting["Back to sessions"])
             XCTAssertNotNil(resting["Codex"])
@@ -98,14 +127,33 @@ import Vision
             let field = try XCTUnwrap(window.firstResponder as? NSTextView)
             XCTAssertEqual(field.string, title)
             field.setSelectedRange(NSRange(location: 0, length: 0))
-            let editing = try titleText(in: host)
+            var geometry: [String: Any] = [
+                "native_first_character_window_rect": titleRect(window.convertFromScreen(
+                    field.firstRect(forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil))),
+                "text_container_inset": ["width": field.textContainerInset.width, "height": field.textContainerInset.height],
+                "field_bounds": titleRect(field.bounds), "field_frame": titleRect(field.frame),
+                "field_visible_rect": titleRect(field.visibleRect),
+                "text_container_origin": ["x": field.textContainerOrigin.x, "y": field.textContainerOrigin.y],
+                "window_backing_scale": window.backingScaleFactor,
+            ]
+            if let container = field.textContainer { geometry["line_fragment_padding"] = container.lineFragmentPadding }
+            try JSONSerialization.data(withJSONObject: geometry, options: [.prettyPrinted, .sortedKeys])
+                .write(to: diagnostic("editing-native").appendingPathExtension("json"))
+            let editing = try titleText(in: host, diagnostics: diagnostic("editing-ocr"))
+            try snapshot("editing")
+            if renderRoot != nil {
+                // Preserve a later frame too: selection may scroll the native
+                // field independently of the SwiftUI header's layout.
+                try await Task.sleep(for: .milliseconds(300))
+                host.layoutSubtreeIfNeeded()
+                _ = try titleText(in: host, diagnostics: diagnostic("editing-later-ocr"))
+            }
             // Done/Cancel may clip the full title. Compare the same visible
             // leading word with OCR in both states, rather than mixing an
             // ink box with NSTextView's inset-dependent glyph rectangle.
             let editedLeadingWord = try XCTUnwrap(editing["Polish"])
             XCTAssertEqual(editedLeadingWord.minX, beforeLeadingWord.minX, accuracy: 2)
             XCTAssertEqual(editedLeadingWord.midY, beforeLeadingWord.midY, accuracy: 3)
-            try snapshot("editing")
             let cancel = try XCTUnwrap(editing["Cancel"])
             clickTitleControl(CGPoint(x: cancel.midX, y: cancel.midY), window: window)
             try await settle()
