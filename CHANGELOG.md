@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Message status no longer implies receipt when delivery is uncertain.** On macOS, Linux and Windows, a message that is no longer queued now says *No longer queued — delivery unconfirmed* because that state can also follow a refusal.
+
 - **Linux and Windows:** Sign-in redraws preserve a scroll position that is still being restored, including when settings arrive before the replacement has finished its layout. Errors still scroll into view.
 
 - **Sign-in and setup are shorter.** On macOS and Linux, the sign-in screen no longer shows the *Before you choose what to share* explainer, and on macOS, Linux and Windows the command-line install and setup no longer print it before asking for an upload policy. It is still in Settings › Session sharing, next to the upload policy it describes.

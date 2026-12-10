@@ -67,13 +67,13 @@ final class OutgoingReceiptTests: XCTestCase {
         XCTAssertEqual(try decode(answer([socketOnly])).label(sendState: "Sent"), "Sent")
     }
 
-    func testFailedAndDeadLetteredRowsAreModelledButShowTheSendState() throws {
+    func testFailedAndDeadLetteredRowsShowDeliveryFailure() throws {
         let failed = try decode(answer([row(state: "failed", status: "failed", accepted: false, extra: ["error": "unit"])]))
         let dead = try decode(answer([row(state: "failed", status: "dead_lettered", accepted: false, extra: ["dead_lettered_at": at])]))
         XCTAssertEqual(failed.settlement, .failed)
         XCTAssertEqual(dead.settlement, .failed)
-        XCTAssertEqual(failed.label(sendState: "Sent"), "Sent")
-        XCTAssertEqual(dead.label(sendState: "Queued"), "Queued")
+        XCTAssertEqual(failed.label(sendState: "Sent"), "Could not deliver")
+        XCTAssertEqual(dead.label(sendState: "Queued"), "Could not deliver")
     }
 
     func testUnknownStateIsUnknown() throws {
@@ -238,7 +238,7 @@ final class OutgoingReceiptTests: XCTestCase {
         for sendState in [ordinary, continuing, handoff] {
             XCTAssertEqual(OutgoingReceipt.unknown.label(sendState: sendState), sendState)
             XCTAssertEqual(OutgoingReceipt(settlement: .pending).label(sendState: sendState), sendState)
-            XCTAssertEqual(OutgoingReceipt(settlement: .failed).label(sendState: sendState), sendState)
+            XCTAssertEqual(OutgoingReceipt(settlement: .failed).label(sendState: sendState), "Could not deliver")
             XCTAssertEqual(OutgoingReceipt(settlement: .accepted(at: atDate), legacyCursorAt: atDate).label(sendState: sendState), "Accepted")
             XCTAssertEqual(OutgoingReceipt(settlement: .unknown, legacyCursorAt: atDate).label(sendState: sendState), sendState,
                            "a read cursor alone is no receipt")
