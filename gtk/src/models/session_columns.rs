@@ -113,12 +113,14 @@ pub struct SessionColumnLayout {
     pub order: Vec<SessionColumn>,
     hidden: HashSet<SessionColumn>,
     widths: HashMap<SessionColumn, i32>,
+    compact: bool,
 }
 impl Default for SessionColumnLayout {
     fn default() -> Self {
         Self {
             order: SessionColumn::ALL.to_vec(),
             widths: HashMap::new(),
+            compact: false,
             hidden: SessionColumn::ALL
                 .into_iter()
                 .filter(|c| !c.default_visible())
@@ -189,6 +191,110 @@ impl SessionColumnLayout {
     pub fn width(&self, column: SessionColumn) -> i32 {
         self.widths.get(&column).copied().unwrap_or(column.width())
     }
+    /// A view-only projection; never persist it over the person's Display choices.
+    pub fn presented(&self, available_width: i32) -> Self {
+        let visible = self.visible();
+        let required =
+            64 + visible.len() as i32 * 12 + visible.iter().map(|c| self.width(*c)).sum::<i32>();
+        if available_width <= 0 || (available_width > 760 && available_width >= required) {
+            return self.clone();
+        }
+        let mut result = self.clone();
+        if available_width <= 760 {
+            result.apply_compact_columns();
+        }
+        result.hide_columns_to_fit(available_width, true);
+        if result.minimum_fitted_width() > available_width && !result.compact {
+            result.apply_compact_columns();
+        }
+        result.hide_columns_to_fit(available_width, false);
+        if let Some(expanding) = result.expanding_column() {
+            let kept = result.visible();
+            let fixed = 64
+                + kept.len() as i32 * 12
+                + kept
+                    .iter()
+                    .filter(|column| **column != expanding)
+                    .map(|column| result.width(*column))
+                    .sum::<i32>();
+            result.widths.insert(
+                expanding,
+                (available_width - fixed).max(expanding.minimum_width()),
+            );
+        }
+        result
+    }
+
+    fn core_column(column: SessionColumn) -> bool {
+        matches!(
+            column,
+            SessionColumn::Session
+                | SessionColumn::Status
+                | SessionColumn::Updated
+                | SessionColumn::Relay
+                | SessionColumn::Upload
+        )
+    }
+
+    fn minimum_fitted_width(&self) -> i32 {
+        let visible = self.visible();
+        64 + visible.len() as i32 * 12
+            + visible
+                .iter()
+                .map(|column| {
+                    if Some(*column) == self.expanding_column() {
+                        column.minimum_width()
+                    } else {
+                        self.width(*column)
+                    }
+                })
+                .sum::<i32>()
+    }
+
+    fn apply_compact_columns(&mut self) {
+        let visible = self.visible();
+        let mut kept: Vec<_> = visible
+            .iter()
+            .copied()
+            .filter(|column| Self::core_column(*column))
+            .collect();
+        if kept.is_empty() {
+            kept.extend(visible.first().copied());
+        }
+        self.hidden
+            .extend(visible.into_iter().filter(|column| !kept.contains(column)));
+        self.compact = true;
+        for column in kept {
+            self.widths.insert(
+                column,
+                if column == SessionColumn::Upload {
+                    24
+                } else {
+                    column.width()
+                },
+            );
+        }
+    }
+
+    fn hide_columns_to_fit(&mut self, width: i32, optional_only: bool) {
+        let expanding = self.expanding_column();
+        for column in self
+            .visible()
+            .into_iter()
+            .rev()
+            .filter(|column| Some(*column) != expanding)
+        {
+            if self.minimum_fitted_width() <= width {
+                break;
+            }
+            if !optional_only || !Self::core_column(column) {
+                self.hidden.insert(column);
+            }
+        }
+    }
+    pub fn hides_upload_label(&self) -> bool {
+        self.compact
+    }
     pub fn has_widths(&self) -> bool {
         !self.widths.is_empty()
     }
@@ -231,6 +337,71 @@ impl SessionColumnLayout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn compact_table_fits_minimum_window_without_overwriting_display_choices() {
+        let mut saved = SessionColumnLayout::default();
+        saved.set_width(SessionColumn::Session, 555);
+        saved.set_width(SessionColumn::Upload, 350);
+        saved.set_visible(SessionColumn::Project, true);
+        let compact = saved.presented(980 - 272);
+        let visible = compact.visible();
+        let required =
+            64 + visible.len() as i32 * 12 + visible.iter().map(|c| compact.width(*c)).sum::<i32>();
+        assert!(required <= 708);
+        assert!(!visible.contains(&SessionColumn::Machine));
+        assert!(!visible.contains(&SessionColumn::Project));
+        assert_eq!(compact.width(SessionColumn::Upload), 24);
+        assert!(compact.hides_upload_label());
+        assert_eq!(compact.width(SessionColumn::Session), 336);
+        assert_eq!(saved.presented(2000), saved);
+        let intermediate = SessionColumnLayout::default().presented(800);
+        assert!(intermediate.visible().contains(&SessionColumn::Machine));
+        assert!(
+            64 + intermediate.visible().len() as i32 * 12
+                + intermediate
+                    .visible()
+                    .iter()
+                    .map(|c| intermediate.width(*c))
+                    .sum::<i32>()
+                <= 800
+        );
+        assert!(!intermediate.hides_upload_label());
+        assert!(!saved.presented(2000).hides_upload_label());
+    }
+    #[test]
+    fn optional_columns_keep_session_minimum_and_fit_the_available_width() {
+        let mut saved = SessionColumnLayout::default();
+        saved.set_visible(SessionColumn::Model, true);
+        saved.set_visible(SessionColumn::Directory, true);
+        for width in [708, 800, 828, 1008] {
+            let shown = saved.presented(width);
+            assert!(shown.width(SessionColumn::Session) >= 120);
+            let needed = 64
+                + shown.visible().len() as i32 * 12
+                + shown
+                    .visible()
+                    .iter()
+                    .map(|column| shown.width(*column))
+                    .sum::<i32>();
+            assert!(needed <= width, "{width}: {needed}");
+        }
+        assert!(!saved
+            .presented(1008)
+            .visible()
+            .contains(&SessionColumn::Model));
+        saved.set_width(SessionColumn::Upload, 1200);
+        let fallback = saved.presented(1008);
+        assert!(fallback.hides_upload_label());
+        assert!(fallback.width(SessionColumn::Session) >= 120);
+        let needed = 64
+            + fallback.visible().len() as i32 * 12
+            + fallback
+                .visible()
+                .iter()
+                .map(|column| fallback.width(*column))
+                .sum::<i32>();
+        assert!(needed <= 1008);
+    }
     #[test]
     fn session_takes_spare_width_and_defaults_fit_the_window() {
         let mut layout = SessionColumnLayout::default();

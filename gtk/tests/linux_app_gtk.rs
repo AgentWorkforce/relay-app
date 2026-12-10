@@ -70,6 +70,8 @@ mod work_group_topics;
 mod zoom;
 #[path = "linux_app_gtk/session_details.rs"]
 mod session_details;
+#[path = "linux_app_gtk/session_table_resize.rs"]
+mod session_table_resize;
 
 /// Inspect the actual action subtree, including its loaded provider artwork.
 /// A plain gtk::Button label (the old refresh path) cannot satisfy this.
@@ -1687,6 +1689,9 @@ fn signed_in_lands_on_local_sessions(runtime: &tokio::runtime::Runtime) {
     assert!(shell.header_title.get_visible());
     assert!(!shell.topbar.is_visible());
     assert!(!shell.topbar_separator.is_visible());
+    // Optional columns and the Upload label collapse at narrow startup sizes.
+    // Verify the full header at an explicitly allocated wide size instead.
+    session_table_resize::set_window_size(&case, session_table_resize::WIDE_WINDOW_WIDTH, 800);
     let table = labels(&shell.agent_chats.root);
     for column in [
         "Machine",
@@ -6908,6 +6913,7 @@ fn main() -> ExitCode {
         .chain(cobrand::TESTS)
         .chain(auto_connect::TESTS)
         .chain(session_queries::TESTS)
+        .chain(session_table_resize::TESTS)
         .chain(skip_panel::TESTS)
         .chain(skip_scopes::TESTS)
         .chain(work_group_topics::TESTS)
@@ -6935,6 +6941,9 @@ fn main() -> ExitCode {
     }
     if let Err(error) = gtk::init() {
         eprintln!("linux_app_gtk needs a display: {error}");
+        return ExitCode::FAILURE;
+    }
+    if !session_table_resize::ci_display_ready() {
         return ExitCode::FAILURE;
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()

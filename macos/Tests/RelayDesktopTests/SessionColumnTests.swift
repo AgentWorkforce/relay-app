@@ -22,6 +22,43 @@ final class SessionColumnTests: XCTestCase {
         XCTAssertEqual(layout.expandingColumn, layout.visible.last)
     }
 
+    func testCompactTableFitsMinimumWindowWithoutOverwritingDisplayChoices() {
+        var saved = SessionColumnLayout()
+        saved.setWidth(555, for: .session)
+        saved.setWidth(350, for: .upload)
+        saved.setVisible(true, for: .project)
+        let compact = saved.presented(in: 980 - 272)
+        XCTAssertLessThanOrEqual(compact.minimumWidth, 708)
+        XCTAssertFalse(compact.visible.contains(.machine))
+        XCTAssertFalse(compact.visible.contains(.project))
+        XCTAssertEqual(compact.width(for: .upload), 24)
+        XCTAssertTrue(compact.hidesUploadLabel)
+        XCTAssertEqual(compact.width(for: .session), 336)
+        XCTAssertEqual(saved.presented(in: 2000), saved)
+        let intermediate = SessionColumnLayout().presented(in: 800)
+        XCTAssertTrue(intermediate.visible.contains(.machine))
+        XCTAssertLessThanOrEqual(intermediate.minimumWidth, 800)
+        XCTAssertFalse(intermediate.hidesUploadLabel)
+        XCTAssertFalse(saved.presented(in: 2000).hidesUploadLabel)
+    }
+
+    func testOptionalColumnsCannotShrinkSessionBelowItsMinimum() {
+        var saved = SessionColumnLayout()
+        saved.setVisible(true, for: .model)
+        saved.setVisible(true, for: .directory)
+        for width: CGFloat in [708, 800, 828, 1008] {
+            let shown = saved.presented(in: width)
+            XCTAssertGreaterThanOrEqual(shown.width(for: .session), 120)
+            XCTAssertLessThanOrEqual(shown.minimumWidth, width)
+        }
+        XCTAssertFalse(saved.presented(in: 1008).visible.contains(.model))
+        saved.setWidth(1200, for: .upload)
+        let fallback = saved.presented(in: 1008)
+        XCTAssertTrue(fallback.hidesUploadLabel)
+        XCTAssertGreaterThanOrEqual(fallback.width(for: .session), 120)
+        XCTAssertLessThanOrEqual(fallback.minimumWidth, 1008)
+    }
+
     func testDefaultsAndEveryColumnCanBeHiddenExceptTheLast() {
         var layout = SessionColumnLayout()
         XCTAssertEqual(layout.visible, [.session, .machine, .status, .updated, .relay, .upload])

@@ -7,6 +7,7 @@ fn table_row(
     layout: &SessionColumnLayout,
     selection: &std::collections::BTreeSet<String>,
     depth: usize,
+    panel: &AgentChatsPanel,
 ) -> gtk::Box {
     let root = hbox(12, &["session-table-row"]);
     if selection.contains(&row.key()) {
@@ -72,7 +73,9 @@ fn table_row(
                 }
             }
             SessionColumn::Status => holder.append(&appearance::status(&activity(app, row))),
-            SessionColumn::Upload => holder.append(&appearance::upload(app, row)),
+            SessionColumn::Upload => {
+                holder.append(&appearance::upload(app, row, layout.hides_upload_label()))
+            }
             _ => {
                 let value = match column {
                     SessionColumn::Machine => gtk::glib::host_name().to_string(),
@@ -104,7 +107,7 @@ fn table_row(
                 holder.append(&text(&value, &[]).ellipsized());
             }
         }
-        root.append(&column_widget(&holder, layout, column, 56));
+        root.append(&column_widget(panel, &holder, layout, column, 56));
     }
     root
 }
@@ -152,7 +155,7 @@ pub(super) fn append_thread_row(
     row: &LocalSessionRow,
     depth: usize,
 ) {
-    let widget = table_row(app, row, data.layout, data.selection, depth);
+    let widget = table_row(app, row, data.layout, data.selection, depth, data.panel);
     if data
         .rows
         .iter()

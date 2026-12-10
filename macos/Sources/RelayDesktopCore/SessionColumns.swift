@@ -62,6 +62,7 @@ public struct SessionColumnLayout: Equatable {
     public private(set) var order = SessionColumn.allCases
     public private(set) var hidden = Set(SessionColumn.allCases.filter { !$0.defaultVisible })
     public private(set) var widths: [SessionColumn: CGFloat] = [:]
+    public private(set) var hidesUploadLabel = false
     public var visible: [SessionColumn] { order.filter { !hidden.contains($0) } }
     /// Give long session titles spare space, even after columns are reordered.
     public var expandingColumn: SessionColumn? { visible.contains(.session) ? .session : visible.last }
@@ -88,6 +89,48 @@ public struct SessionColumnLayout: Equatable {
         })) ?? Data()
     }
     public func width(for column: SessionColumn) -> CGFloat { widths[column] ?? column.width }
+    /// Match the prototype's compact table without saving responsive changes
+    /// over the person's Display choices or column widths.
+    public func presented(in availableWidth: CGFloat) -> Self {
+        guard availableWidth.isFinite, availableWidth > 0 else { return self }
+        guard availableWidth <= 760 || availableWidth < minimumWidth else { return self }
+        var result = self
+        if availableWidth <= 760 { result.applyCompactColumns() }
+        result.hideColumnsToFit(availableWidth, optionalOnly: true)
+        if result.minimumFittedWidth > availableWidth && !result.hidesUploadLabel {
+            result.applyCompactColumns()
+        }
+        result.hideColumnsToFit(availableWidth, optionalOnly: false)
+        if let expanding = result.expandingColumn {
+            let fixed = result.visible.filter { $0 != expanding }.reduce(CGFloat(64 + result.visible.count * 12)) { $0 + result.width(for: $1) }
+            result.widths[expanding] = max(expanding.minimumWidth, availableWidth - fixed)
+        }
+        return result
+    }
+
+    private static let coreColumns: Set<SessionColumn> = [.session, .status, .updated, .relay, .upload]
+
+    private var minimumFittedWidth: CGFloat {
+        visible.reduce(CGFloat(64 + visible.count * 12)) { total, column in
+            total + (column == expandingColumn ? column.minimumWidth : width(for: column))
+        }
+    }
+
+    private mutating func applyCompactColumns() {
+        let retained = visible.filter { Self.coreColumns.contains($0) }
+        let kept = retained.isEmpty ? Array(visible.prefix(1)) : retained
+        hidden.formUnion(visible.filter { !kept.contains($0) })
+        hidesUploadLabel = true
+        for column in kept { widths[column] = column == .upload ? 24 : column.width }
+    }
+
+    private mutating func hideColumnsToFit(_ width: CGFloat, optionalOnly: Bool) {
+        let expanding = expandingColumn
+        for column in visible.reversed() where column != expanding {
+            guard minimumFittedWidth > width else { break }
+            if !optionalOnly || !Self.coreColumns.contains(column) { hidden.insert(column) }
+        }
+    }
     public mutating func setWidth(_ width: CGFloat, for column: SessionColumn) {
         guard width.isFinite else { return }
         widths[column] = min(1200, max(column.minimumWidth, width.rounded()))

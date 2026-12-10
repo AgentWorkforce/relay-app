@@ -21,7 +21,8 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
         .shell()
         .map(|s| s.pages.sessions.grouping.get())
         .unwrap_or(5);
-    let layout = app.session_columns();
+    let width = (panel.root.width() as f64 / crate::ui::zoom::current().factor()).round() as i32;
+    let layout = app.session_columns().presented(width);
     let selection = app.with_state(|state| state.session_selection.clone());
     let groups = match app.topics_source() {
         TopicsSource::WorkGroups(groups) => TopicsSource::WorkGroups(
@@ -35,6 +36,18 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
     let topics = app.with_state(|state| state.workspace.topics());
     let now = chrono::Utc::now();
     let statuses: Vec<_> = rows.iter().map(|row| activity(app, row)).collect();
+    let uploads: Vec<_> = app.with_state(|state| {
+        rows.iter()
+            .map(|row| {
+                (
+                    row.upload
+                        .as_ref()
+                        .map(|upload| SessionUploadState::of(upload, state.status.as_ref())),
+                    state.stopping.contains(&row.key()),
+                )
+            })
+            .collect()
+    });
     let presence = match &groups {
         TopicsSource::WorkGroups(groups) => groups
             .iter()
@@ -52,7 +65,7 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
         _ => Vec::new(),
     };
     let signature = format!(
-        "table|{:?}|{:?}|{presence:?}|{:?}|{:?}|{}|{}|{:?}|{}|{:?}|{selection:?}|{groups:?}|{topics:?}|{}",
+        "table|{:?}|{:?}|{uploads:?}|{presence:?}|{:?}|{:?}|{}|{}|{:?}|{}|{:?}|{selection:?}|{groups:?}|{topics:?}|{}",
         panel.collapsed.borrow(),
         statuses,
         app.session_view_configuration(),
@@ -68,6 +81,7 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
         return;
     }
     *panel.drawn.borrow_mut() = signature;
+    panel.flexible_cells.borrow_mut().clear();
     clear(&panel.table_header);
     clear(&panel.list);
     let adjustment = panel.scroller.vadjustment();
@@ -344,7 +358,7 @@ fn header(
         let button = column_header(app, panel, layout, column);
         panel
             .table_header
-            .append(&column_widget(&button, layout, column, 32));
+            .append(&column_widget(panel, &button, layout, column, 32));
     }
 }
 
@@ -359,7 +373,9 @@ fn column_header(
         .map(|s| s.pages.sessions.sort.get())
         .unwrap_or_default();
     let active = column.sort_column() == Some(sort.column);
-    let label = if column == SessionColumn::Session {
+    let label = if column == SessionColumn::Upload && layout.hides_upload_label() {
+        String::new()
+    } else if column == SessionColumn::Session {
         format!("Session  {}", panel.pager.total())
     } else if active {
         format!(
@@ -371,6 +387,7 @@ fn column_header(
         column.title().into()
     };
     let button = gtk::Button::with_label(&label);
+    widgets::name(&button, column.title());
     button.add_css_class("flat");
     if active {
         button.add_css_class("sort-active");
@@ -444,12 +461,17 @@ fn activity(app: &App, row: &LocalSessionRow) -> String {
 
 /// A long machine name must not move its cells away from the header grid.
 fn column_widget(
+    panel: &AgentChatsPanel,
     widget: &impl IsA<gtk::Widget>,
     layout: &SessionColumnLayout,
     column: SessionColumn,
     height: i32,
 ) -> gtk::Widget {
     if Some(column) == layout.expanding_column() {
+        panel
+            .flexible_cells
+            .borrow_mut()
+            .push(widget.as_ref().clone());
         return widget.as_ref().clone();
     }
     let fixed = widgets::Sized::new(
@@ -459,4 +481,15 @@ fn column_widget(
     );
     fixed.set_overflow(gtk::Overflow::Hidden);
     fixed.upcast()
+}
+
+/// Resize retained controls without rebuilding row contents or signal handlers.
+fn resize_flexible_cells(panel: &AgentChatsPanel, layout: &SessionColumnLayout) {
+    if let Some(column) = layout.expanding_column() {
+        for widget in panel.flexible_cells.borrow().iter() {
+            // The normal zoom redraw rebuilds registered base sizes. Do not
+            // append a new zoom-registry entry for every live-resize pixel.
+            widget.set_width_request(crate::ui::zoom::px(layout.width(column)));
+        }
+    }
 }

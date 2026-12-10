@@ -2891,6 +2891,9 @@ fn hidden_sessions_stop_sharing_and_can_be_shown_without_reenabling(
     case.settle();
     assert!(!page.transcript.save.is_sensitive());
     assert!(!page.transcript.receive.is_sensitive());
+    // The controller refuses Unhide while a hide is still stopping uploads.
+    // Wait for that operation rather than assuming a fixed settle completed it.
+    case.pump(|case| !case.app.with_state(|state| state.hiding_sessions.contains("codex:one")));
     case.app
         .set_sessions_hidden(vec!["codex:one".into()], false);
     case.settle();

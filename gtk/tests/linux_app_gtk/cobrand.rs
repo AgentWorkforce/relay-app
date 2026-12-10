@@ -39,7 +39,7 @@ extern "C" {
 
 /// The accessible label `widget` is read out by, checked against `label`.
 #[track_caller]
-fn assert_read_out_as(widget: &gtk::Box, label: &str) {
+pub(super) fn assert_read_out_as(widget: &gtk::Box, label: &str) {
     use glib::translate::ToGlibPtr;
     let expected = std::ffi::CString::new(label).unwrap();
     let widget: *mut gtk::ffi::GtkWidget = widget.upcast_ref::<gtk::Widget>().to_glib_none().0;

@@ -13,7 +13,58 @@ const GROUPS: [&str; 7] = [
 // Keep stored saved-view indices stable while matching the macOS menu order.
 const GROUP_VALUES: [u32; 7] = [5, 0, 1, 2, 3, 6, 4];
 
+fn watch_table_width(app: &App, panel: &AgentChatsPanel) {
+    let weak = app.downgrade();
+    let previous = std::cell::RefCell::new(None);
+    let geometry = std::cell::Cell::new(None);
+    panel.root.add_tick_callback(move |root, _| {
+        let zoom = crate::ui::zoom::current();
+        let width = (root.width() as f64 / zoom.factor()).round() as i32;
+        if width <= 0 || geometry.replace(Some((width, zoom))) == Some((width, zoom)) {
+            return gtk::glib::ControlFlow::Continue;
+        }
+        let Some(app) = weak.upgrade() else {
+            return gtk::glib::ControlFlow::Break;
+        };
+        let layout = app.session_columns().presented(width);
+        let key = resize_key(&layout);
+        let changed = previous.borrow().as_ref() != Some(&key);
+        if changed {
+            previous.replace(Some(key));
+            app.render_agent_chats();
+        } else if let Some(shell) = app.shell() {
+            super::resize_flexible_cells(&shell.agent_chats, &layout);
+        }
+        gtk::glib::ControlFlow::Continue
+    });
+}
+
+fn resize_key(
+    layout: &SessionColumnLayout,
+) -> (Vec<(SessionColumn, i32)>, bool, crate::prefs::UiZoom) {
+    let shape = layout
+        .visible()
+        .into_iter()
+        .map(|column| {
+            (
+                column,
+                if Some(column) == layout.expanding_column() {
+                    0
+                } else {
+                    layout.width(column)
+                },
+            )
+        })
+        .collect();
+    (
+        shape,
+        layout.hides_upload_label(),
+        crate::ui::zoom::current(),
+    )
+}
+
 pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
+    watch_table_width(app, panel);
     let ask = gtk::Entry::new();
     ask.set_hexpand(true);
     ask.set_placeholder_text(Some("Ask Skip about these sessions…"));
@@ -192,6 +243,12 @@ fn display_options(app: &App, pop: &gtk::Popover) {
     chips.set_min_children_per_line(1);
     chips.set_max_children_per_line(3);
     let layout = app.session_columns();
+    let hidden_note = text(
+        "Some columns are hidden until the window is wider.",
+        &["caption", "secondary"],
+    )
+    .wrapped();
+    hidden_note.set_visible(temporarily_hidden(app, &layout));
     for column in [
         SessionColumn::Harness,
         SessionColumn::Model,
@@ -203,6 +260,7 @@ fn display_options(app: &App, pop: &gtk::Popover) {
         choice.add_css_class("session-column-chip");
         choice.set_active(layout.visible().contains(&column));
         let weak = app.downgrade();
+        let hidden_note = hidden_note.clone();
         choice.connect_toggled(move |choice| {
             if let Some(app) = weak.upgrade() {
                 let mut layout = app.session_columns();
@@ -213,12 +271,14 @@ fn display_options(app: &App, pop: &gtk::Popover) {
                     .borrow_mut()
                     .set(SESSION_COLUMNS_KEY, layout.value());
                 app.render_agent_chats();
+                hidden_note.set_visible(temporarily_hidden(&app, &layout));
                 app.refresh_saved_view_indicator();
             }
         });
         chips.insert(&choice, -1);
     }
     columns.append(&chips);
+    columns.append(&hidden_note);
     root.append(&columns);
     root.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
     let reset = widgets::button("Reset display", &["flat"], {
@@ -248,4 +308,19 @@ fn display_options(app: &App, pop: &gtk::Popover) {
     );
     root.append(&reset);
     pop.set_child(Some(&root));
+}
+
+fn temporarily_hidden(app: &App, layout: &SessionColumnLayout) -> bool {
+    let width = app
+        .shell()
+        .map(|shell| {
+            (shell.agent_chats.root.width() as f64 / crate::ui::zoom::current().factor()).round()
+                as i32
+        })
+        .unwrap_or(0);
+    let shown = layout.presented(width).visible();
+    layout
+        .visible()
+        .iter()
+        .any(|column| !shown.contains(column))
 }

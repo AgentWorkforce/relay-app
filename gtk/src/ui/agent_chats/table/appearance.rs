@@ -52,38 +52,57 @@ pub(super) fn status(value: &str) -> gtk::Widget {
     root.upcast()
 }
 
-pub(super) fn upload(app: &App, row: &LocalSessionRow) -> gtk::Widget {
+pub(super) fn upload(app: &App, row: &LocalSessionRow, icon_only: bool) -> gtk::Widget {
     let root = hbox(6, &[]);
     let Some(upload) = &row.upload else {
-        root.append(&text("Indexing", &["secondary"]));
+        if icon_only {
+            root.append(&widgets::glyph("clock", 14, "secondary"));
+        } else {
+            root.append(&text("Indexing", &["secondary"]));
+        }
+        root.set_tooltip_text(Some("Indexing"));
+        widgets::name(&root, &format!("Upload for {}: Indexing", row.title()));
         return root.upcast();
     };
-    let state = app.with_state(|s| SessionUploadState::of(upload, s.status.as_ref()));
-    let (symbol, color) = match state {
-        SessionUploadState::Uploaded => ("checkmark.circle", "green"),
-        SessionUploadState::Local => ("externaldrive", "secondary"),
-        SessionUploadState::Waiting => ("clock", "orange"),
-        _ => (state.symbol(), "accent"),
+    let (state, stopping) = app.with_state(|s| {
+        (
+            SessionUploadState::of(upload, s.status.as_ref()),
+            s.stopping.contains(&row.key()),
+        )
+    });
+    let (symbol, color) = if stopping {
+        ("stop.circle", "secondary")
+    } else {
+        match state {
+            SessionUploadState::Uploaded => ("checkmark.circle", "green"),
+            SessionUploadState::Local => ("externaldrive", "secondary"),
+            SessionUploadState::Waiting => ("hourglass", "orange"),
+            _ => (state.symbol(), "accent"),
+        }
     };
-    if state == SessionUploadState::Uploading {
+    if state == SessionUploadState::Uploading && !stopping {
         root.append(&widgets::upload_activity_icon(14));
     } else {
         root.append(&widgets::glyph(symbol, 14, color));
     }
-    let label = if state == SessionUploadState::Waiting {
-        upload
-            .upload_hold_until_ms
-            .map(|until| {
-                let minutes =
-                    ((until - chrono::Utc::now().timestamp_millis()).max(0) + 59_999) / 60_000;
-                format!("In {} min", minutes.max(1))
-            })
-            .unwrap_or_else(|| state.icon_title().into())
+    let full_label = if stopping {
+        "Deleting…".into()
     } else {
-        state.icon_title().trim_end_matches('…').into()
+        crate::models::upload_label(state, upload, chrono::Utc::now().timestamp_millis())
     };
-    root.append(&text(&label, &["secondary"]).ellipsized());
-    root.set_tooltip_text(Some(state.detail()));
+    let detail = if stopping {
+        "Deleting the cloud copy and stopping future uploads"
+    } else {
+        state.detail()
+    };
+    let label = full_label
+        .replace("Uploads in", "In")
+        .replace("Uploading…", "Uploading");
+    if !icon_only {
+        root.append(&text(&label, &["secondary"]).ellipsized());
+    }
+    widgets::name(&root, &format!("Upload for {}: {full_label}", row.title()));
+    root.set_tooltip_text(Some(&format!("{full_label}\n{detail}")));
     root.upcast()
 }
 
