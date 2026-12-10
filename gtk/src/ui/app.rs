@@ -95,6 +95,10 @@ pub(super) struct Inner {
     pub(super) claude_delivery_changes: Cell<usize>,
     /// Settings are being drawn: switches set while drawing change nothing.
     pub(super) updating: Cell<bool>,
+    /// Open at login was applied (by the person or by the automatic startup
+    /// repair) during this run, so the repair is not tried again until the
+    /// app next starts.
+    pub(super) startup_applied: Cell<bool>,
     timers_started: Cell<bool>,
     pub(super) sign_in_provider: Cell<SignInProvider>,
     pub(super) search_telemetry: RefCell<HashMap<TelemetrySurface, glib::SourceId>>,
@@ -142,6 +146,7 @@ impl App {
                 sign_in_provider: Cell::new(SignInProvider::Google),
                 claude_delivery_changes: Cell::new(0),
                 updating: Cell::new(false),
+                startup_applied: Cell::new(false),
                 timers_started: Cell::new(false),
                 search_telemetry: RefCell::default(),
             }),

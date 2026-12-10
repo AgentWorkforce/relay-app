@@ -718,6 +718,27 @@ pub fn default_unit_path(home: &Path) -> PathBuf {
     home.join(".config/systemd/user/agent-relay.service")
 }
 
+/// Writes the systemd user unit at `unit_path` from `template`, the unit in
+/// `tree`, with `ExecStart` pointed at `tree`. Only writes the file: the
+/// caller reloads systemd.
+#[cfg(unix)]
+pub fn write_unit(template: &Path, tree: &Path, unit_path: &Path) -> io::Result<()> {
+    let unit = fs::read_to_string(template)?
+        .split_inclusive('\n')
+        .map(|line| match line.strip_prefix("ExecStart=/usr/") {
+            Some(rest) => format!("ExecStart={}/usr/{rest}", tree.display()),
+            None => line.to_owned(),
+        })
+        .collect::<String>();
+    write_atomically(unit_path, unit.as_bytes())
+}
+
+/// Windows has the logon task instead of a systemd unit.
+#[cfg(not(unix))]
+pub fn write_unit(_template: &Path, _tree: &Path, _unit_path: &Path) -> io::Result<()> {
+    Err(io::ErrorKind::Unsupported.into())
+}
+
 /// Installs `release` under `root` (one directory per version) beside the
 /// running version and moves the systemd user unit at `unit_path` to it.
 /// Returns the new `usr/bin/agent-relay-desktop`. The running version stays
@@ -762,15 +783,7 @@ pub fn install_tarball(
 
     let template = tree.join(install::UNIT);
     if template.exists() {
-        let unit = fs::read_to_string(&template).map_err(UpdateError::io(&template))?;
-        let unit = unit
-            .split_inclusive('\n')
-            .map(|line| match line.strip_prefix("ExecStart=/usr/") {
-                Some(rest) => format!("ExecStart={}/usr/{rest}", tree.display()),
-                None => line.to_owned(),
-            })
-            .collect::<String>();
-        write_atomically(unit_path, unit.as_bytes()).map_err(UpdateError::io(unit_path))?;
+        write_unit(&template, &tree, unit_path).map_err(UpdateError::io(unit_path))?;
         for command in [
             &["systemctl", "--user", "daemon-reload"][..],
             // Only a running unit restarts: one the person never enabled or

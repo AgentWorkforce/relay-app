@@ -14,6 +14,12 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Windows: Open at login now repairs the background service automatically.** When *Open at login* is on but the background service's logon task is missing, turned off or still points to an earlier copy of Agent Relay, Agent Relay registers it again once when it starts, without stopping the service that is running. Before, Settings showed a warning and an *Open at login* button to click. If the repair fails, the warning, the button and the error stay in Settings and the next start tries again. With *Open at login* off, nothing is changed.
+
+- **Linux: Open at login now repairs the background service automatically.** When *Open at login* is on but the background service's user unit is missing, turned off or still points to an earlier copy of Agent Relay, Agent Relay writes and enables it again once when it starts, without restarting the service that is running; the new copy runs from the next login. Before, Settings showed a warning and an *Open at login* button to click. If the repair fails, the warning, the button and the error stay in Settings and the next start tries again. With *Open at login* off, nothing is changed. A unit installed by a system package is only turned on, never rewritten.
+
+- **macOS: Open at login keeps repairing the background service automatically.** As before, each launch registers the background service when it is missing or registered for an earlier copy of Agent Relay, and applies the *Open at login* choice to it. A service you turned off in System Settings › General › Login Items cannot be turned back on by an app; Settings still asks you to allow it there.
+
 - **macOS: Antigravity answers finish promptly.** Antigravity stops showing *Working* a few seconds after a reply. Later messages wait for the chat's next turn. Adding Antigravity writes its tools before setup returns; the provider page explains that a new chat must use `join_relay` after Antigravity is reopened.
 
 - **Linux and Windows: Antigravity answers finish promptly.** Antigravity stops showing *Working* a few seconds after a reply, and adding it writes its tools before setup returns. Messages arriving later wait for the chat's next turn; the provider page explains how to load and verify `join_relay` in a new chat.

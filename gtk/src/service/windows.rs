@@ -14,7 +14,7 @@
 //! runs ([`ensure`]), as the Linux per-user install writes its systemd unit;
 //! the person turns it on in Settings.
 
-use super::{wording, ServiceStart, ServiceState, UserService};
+use super::{registration_stale, wording, ServiceStart, ServiceState, UserService};
 use crate::updates::{self, CommandOutput};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -297,20 +297,18 @@ pub fn register(
 /// turned off when it is missing. True when the definition changed.
 pub fn ensure(run: Call<'_>, task: &str, exe: &Path, user: &str) -> Result<bool, String> {
     let definition = query(run, task).map_err(|_| wording::ENABLE_FAILED.to_string())?;
-    let target = exe.display().to_string();
     match definition {
-        Some(definition)
-            if definition
-                .command
-                .as_deref()
-                .is_some_and(|command| command.eq_ignore_ascii_case(&target))
-                && definition.arguments.as_deref() == Some("--headless") =>
-        {
-            Ok(false)
-        }
+        Some(definition) if runs(&definition, exe) => Ok(false),
         Some(definition) => register(run, task, exe, user, definition.enabled).map(|_| true),
         None => register(run, task, exe, user, false).map(|_| true),
     }
+}
+
+/// Whether `definition` runs `exe --headless`.
+pub fn runs(definition: &Definition, exe: &Path) -> bool {
+    definition.command.is_some()
+        && !registration_stale(definition.command.as_deref(), exe)
+        && definition.arguments.as_deref() == Some("--headless")
 }
 
 /// `agent-relay.exe --headless` at logon, through `schtasks`.
@@ -320,17 +318,26 @@ pub struct LogonTask {
     /// The app the task runs, when it must be defined anew.
     exe: Option<PathBuf>,
     user: Option<String>,
+    /// `exe` is a per-user install, whose task the app keeps pointed at
+    /// itself. A build never repoints (or creates) the task on its own.
+    per_user: bool,
 }
 
 impl Default for LogonTask {
     fn default() -> LogonTask {
+        use agent_relay_desktop_core::install;
         let user = current_user(&|name| std::env::var_os(name));
+        let exe = install::current_exe().ok();
+        let per_user = exe
+            .as_deref()
+            .is_some_and(|exe| install::install_kind(exe) == install::InstallKind::Tarball);
         LogonTask::new(
             Box::new(|argv| updates::run(argv, TIMEOUT)),
             &name(user.as_deref()),
-            agent_relay_desktop_core::install::current_exe().ok(),
+            exe,
             user,
         )
+        .per_user(per_user)
     }
 }
 
@@ -346,6 +353,22 @@ impl LogonTask {
             task: task.to_string(),
             exe,
             user,
+            per_user: false,
+        }
+    }
+
+    /// Whether this copy is a per-user install, which keeps the task
+    /// registered for itself.
+    pub fn per_user(mut self, per_user: bool) -> LogonTask {
+        self.per_user = per_user;
+        self
+    }
+
+    /// This copy's program and account, when it may register the task.
+    fn registrant(&self) -> Option<(&Path, &str)> {
+        match (&self.exe, &self.user) {
+            (Some(exe), Some(user)) if self.per_user => Some((exe, user)),
+            _ => None,
         }
     }
 
@@ -362,13 +385,19 @@ impl LogonTask {
     /// The task's state; an error only when `schtasks` did not answer.
     fn read_state(&self) -> io::Result<ServiceState> {
         let call = self.call();
+        let registrant = self.registrant();
         let Some(definition) = query(&call, &self.task)? else {
-            return Ok(ServiceState::default());
+            return Ok(ServiceState {
+                registrable: registrant.is_some(),
+                ..ServiceState::default()
+            });
         };
         Ok(ServiceState {
             installed: true,
             enabled: definition.enabled,
             active: running(&call, &self.task)?,
+            stale: registrant.is_some_and(|(exe, _)| !runs(&definition, exe)),
+            registrable: registrant.is_some(),
         })
     }
 }
@@ -411,10 +440,9 @@ impl UserService for LogonTask {
 
     fn set_start_at_login(&self, enabled: bool) -> Result<(), String> {
         let call = self.call();
-        let exists = query(&call, &self.task)
-            .map_err(|_| "Task Scheduler could not read the login setting.".to_string())?
-            .is_some();
-        if !exists {
+        let definition = query(&call, &self.task)
+            .map_err(|_| "Task Scheduler could not read the login setting.".to_string())?;
+        let Some(definition) = definition else {
             if !enabled {
                 return Ok(());
             }
@@ -422,6 +450,14 @@ impl UserService for LogonTask {
                 return Err(wording::ENABLE_FAILED.into());
             };
             return register(&call, &self.task, exe, user, true);
+        };
+        // A per-user install's task that runs another copy is defined anew,
+        // turned on. `/Create /F` changes the definition only: a running
+        // core is not ended.
+        if let Some((exe, user)) = self.registrant().filter(|_| enabled) {
+            if !runs(&definition, exe) {
+                return register(&call, &self.task, exe, user, true);
+            }
         }
         report(
             self.schtasks(&[
@@ -536,7 +572,8 @@ mod tests {
                 TASK,
                 Some(PathBuf::from(EXE)),
                 Some(r"PC\a".into()),
-            ),
+            )
+            .per_user(true),
             calls,
         )
     }
@@ -698,6 +735,56 @@ mod tests {
         let (failing, _) = task(&[("/XML", 0, XML_ON), ("/Change", 1, "")]);
         assert!(failing.set_start_at_login(false).is_err());
         assert!(failing.set_start_at_login(true).is_err());
+    }
+
+    #[test]
+    fn a_task_for_another_copy_is_stale_and_redefined_on_without_ending_it() {
+        let moved = XML_ON.replace(r"1.0.0", r"0.9.0");
+        let (service, calls) = task(&[("/XML", 0, moved.as_str()), ("/FO", 0, RUNNING)]);
+        let state = service.state();
+        assert!(state.installed && state.enabled && state.stale && state.registrable);
+        assert_eq!(
+            super::super::startup_repair(Some(true), &state),
+            super::super::StartupRepair::Repair
+        );
+        service.set_start_at_login(true).unwrap();
+        assert!(calls
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|call| call[1] == "/Create" && call[3] == TASK && call[6] == "/F"));
+        assert!(!ran(&calls, &["schtasks", "/Change", "/TN", TASK, "/ENABLE"]));
+        assert!(!ran(&calls, &["schtasks", "/End", "/TN", TASK]));
+        assert!(!ran(&calls, &["schtasks", "/Run", "/TN", TASK]));
+
+        // Turning startup off never redefines it.
+        let (off, calls) = task(&[("/XML", 0, moved.as_str())]);
+        off.set_start_at_login(false).unwrap();
+        assert!(!calls.lock().unwrap().iter().any(|call| call[1] == "/Create"));
+
+        // The task for this copy is not stale; a build never repoints it.
+        let (current, _) = task(&[("/XML", 0, XML_ON), ("/FO", 0, RUNNING)]);
+        assert!(!current.state().stale);
+        let (build, calls) = task(&[("/XML", 0, moved.as_str()), ("/FO", 0, RUNNING)]);
+        let build = build.per_user(false);
+        let state = build.state();
+        assert!(!state.stale && !state.registrable);
+        build.set_start_at_login(true).unwrap();
+        assert!(!calls.lock().unwrap().iter().any(|call| call[1] == "/Create"));
+        assert!(ran(&calls, &["schtasks", "/Change", "/TN", TASK, "/ENABLE"]));
+    }
+
+    #[test]
+    fn a_missing_task_is_registrable_only_by_a_per_user_install() {
+        let (service, _) = task(&[("/XML", 1, "")]);
+        let state = service.state();
+        assert!(!state.installed && state.registrable);
+        assert_eq!(
+            super::super::startup_repair(Some(true), &state),
+            super::super::StartupRepair::Repair
+        );
+        let (build, _) = task(&[("/XML", 1, "")]);
+        assert!(!build.per_user(false).state().registrable);
     }
 
     #[test]

@@ -525,6 +525,7 @@ impl UserService for FakeService {
             enabled: !self.disabled.load(std::sync::atomic::Ordering::SeqCst)
                 && !self.unavailable.load(std::sync::atomic::Ordering::SeqCst),
             active: !self.unavailable.load(std::sync::atomic::Ordering::SeqCst),
+            ..ServiceState::default()
         }
     }
 
@@ -2111,6 +2112,79 @@ fn startup_upgrade_failure_shows_mismatch_without_retry_loop(runtime: &tokio::ru
         2,
         "explicit Off must not be migrated back On"
     );
+}
+
+/// A service left off (or by a task registered off) while Open at login is
+/// on, after the one-time migration has run: each app start repairs it once
+/// through the Open at login path, never stopping the core.
+fn open_at_login_repairs_the_service_once_per_start(runtime: &tokio::runtime::Runtime) {
+    let service = Arc::new(FakeService::default());
+    service
+        .disabled
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    service
+        .login_error
+        .lock()
+        .unwrap()
+        .replace("Scheduler refused the change".into());
+    let migrated = |prefs: &mut Preferences| {
+        prefs.set("unifiedStartup.v1", true.into()).unwrap();
+    };
+    let case = Case::seeded(runtime, |_| {}, service.clone(), migrated);
+    case.sign_in();
+    case.app.go(Page::Settings(Pane::General));
+    case.pump(|case| {
+        case.app
+            .with_state(|s| s.settings_error.is_some() && !s.login_item_wanted.is_pending())
+    });
+    assert!(case.app.with_state(|s| s
+        .settings_error
+        .as_deref()
+        .unwrap()
+        .contains("Scheduler refused the change")));
+    assert!(case
+        .settings_labels()
+        .iter()
+        .any(|label| label.contains("different login settings")));
+    // A failed repair is not retried until the next start.
+    case.app.load_settings();
+    case.app.refresh_service();
+    case.settle();
+    assert_eq!(*service.calls.lock().unwrap(), vec!["login_on"]);
+    assert!(!service.state().enabled);
+    drop(case);
+
+    // The next start repairs it.
+    let case = Case::seeded(runtime, |_| {}, service.clone(), migrated);
+    case.sign_in();
+    case.pump(|case| {
+        case.service.state().enabled && case.app.with_state(|s| !s.login_item_wanted.is_pending())
+    });
+    case.app.refresh_service();
+    case.settle();
+    assert_eq!(*service.calls.lock().unwrap(), vec!["login_on", "login_on"]);
+    assert!(case.app.with_state(|s| s.settings_error.is_none()));
+    assert_eq!(case.called("login_item.set"), vec![json!({"enabled": true})]);
+}
+
+/// With Open at login off, a service that is off is left off.
+fn open_at_login_off_leaves_the_service_alone(runtime: &tokio::runtime::Runtime) {
+    let service = Arc::new(FakeService::default());
+    service
+        .disabled
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let case = Case::seeded(
+        runtime,
+        |core| core.answer("login_item.status", json!({"enabled": false})),
+        service,
+        |prefs| prefs.set("unifiedStartup.v1", true.into()).unwrap(),
+    );
+    case.sign_in();
+    case.pump(|case| case.app.with_state(|s| s.login_item == Some(false)));
+    case.app.refresh_service();
+    case.settle();
+    assert!(case.service.calls.lock().unwrap().is_empty());
+    assert!(case.called("login_item.set").is_empty());
 }
 
 fn startup_without_service_still_changes_gui_registration(runtime: &tokio::runtime::Runtime) {
@@ -6349,6 +6423,14 @@ const TESTS: &[(&str, Test)] = &[
     (
         "startup_upgrade_failure_shows_mismatch_without_retry_loop",
         startup_upgrade_failure_shows_mismatch_without_retry_loop,
+    ),
+    (
+        "open_at_login_repairs_the_service_once_per_start",
+        open_at_login_repairs_the_service_once_per_start,
+    ),
+    (
+        "open_at_login_off_leaves_the_service_alone",
+        open_at_login_off_leaves_the_service_alone,
     ),
     (
         "startup_without_service_still_changes_gui_registration",

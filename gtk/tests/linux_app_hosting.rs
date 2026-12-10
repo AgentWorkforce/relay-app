@@ -211,6 +211,7 @@ impl UserService for FakeService {
             installed: true,
             enabled: true,
             active: true,
+            ..ServiceState::default()
         }
     }
 

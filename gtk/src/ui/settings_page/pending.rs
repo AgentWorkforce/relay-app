@@ -216,6 +216,7 @@ impl App {
             return;
         }
         self.startup_choice_made();
+        self.inner.startup_applied.set(true);
         let driving = self.update_state(|state| {
             state.settings_error = None;
             let driving = state.login_item_wanted.is_pending();
