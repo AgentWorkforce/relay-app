@@ -2,8 +2,8 @@
 
 This review branch is held. It is not a released Desktop build, and a signed
 Desktop end-to-end result has not been recorded. The public Core dependency
-currently names the review head of relay #2400; replace it with the reviewed,
-merged Core revision before landing.
+names merged relay #2400 at `46890f694c1b4ff659a3d8049659a586279930a6`.
+Application review and signed end-to-end validation remain required.
 
 Connecting Devin prepares automatic wake-up by default. Repair, reconnect and
 workspace changes retain an explicit Off preference. Status reads do not write
