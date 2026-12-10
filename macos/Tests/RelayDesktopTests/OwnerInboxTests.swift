@@ -322,9 +322,14 @@ final class OwnerInboxTests: XCTestCase {
         let app = appModel(for: first)
         await app.bootstrapIfNeeded()
         defer { app.shutdown() }
-        let loaded = await eventually { app.isCoreConnected && app.ownerInbox.count == 3 }
-        XCTAssertTrue(loaded)
+        let attached = await eventually { app.isCoreConnected && app.phase == .attached }
+        XCTAssertTrue(attached)
+        // The window's navigation normally polls the inbox. This model-only
+        // fixture has no mounted view, so load it before opening the draft.
+        await app.ownerInbox.refresh()
+        XCTAssertEqual(app.ownerInbox.count, 3)
         app.ownerInbox.toggle(Self.qOld)
+        XCTAssertEqual(app.ownerInbox.list.open, Self.qOld)
         app.ownerInbox.answer = "Keep the same owner's draft"
         let identity = app.readIdentity
         first.stop()
