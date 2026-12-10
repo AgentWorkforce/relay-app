@@ -2988,6 +2988,7 @@ final class AppModelTests: XCTestCase {
     /// hello: Home's current work, Topics' Skip fallback, the panel's
     /// switch and remote session history are neither asked for nor shown.
     func testCoreWithoutSkipIsNeverAskedForProjectsOrThePanel() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
@@ -3013,6 +3014,7 @@ final class AppModelTests: XCTestCase {
     /// A core that offers Skip is read as before.
     func testCoreWithSkipIsAskedForProjects() async {
         core.on("chat.projects") { _ in ["refreshing": false, "stale": false] }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
