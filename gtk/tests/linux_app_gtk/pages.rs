@@ -1983,7 +1983,7 @@ fn a_send_shows_what_relaycast_holds_and_follows_it(runtime: &tokio::runtime::Ru
         recipient(Some("live"), Some("picked_up"), true),
     );
     case.emit("invalidated", json!({"what": "sessions"}));
-    case.pump(|_| delivery(&chat) == "Picked up by the agent");
+    case.pump(|_| delivery(&chat) == "No longer queued — delivery unconfirmed");
     // Writing the next message drops the note.
     chat.text.buffer().set_text("n");
     assert_eq!(
@@ -2010,7 +2010,7 @@ fn only_the_shown_conversation_and_unsettled_sends_are_followed(runtime: &tokio:
         "roster.get",
         recipient(Some("live"), Some("picked_up"), true),
     );
-    case.pump(|_| delivery(&chat) == "Picked up by the agent");
+    case.pump(|_| delivery(&chat) == "No longer queued — delivery unconfirmed");
     // A third conversation is shown; the first's send is settled and the
     // second has none.
     case.open_conversation("@quiet");

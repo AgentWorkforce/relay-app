@@ -43,7 +43,7 @@ fn every_authoritative_change_revokes_pending_calls() {
         "uninstall",
         "signout",
     ];
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", windows)) {
         cases.extend(["hooks", "observer"]);
     }
     for change in cases {

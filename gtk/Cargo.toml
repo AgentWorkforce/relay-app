@@ -95,7 +95,7 @@ unicode-normalization = "0.1"
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "74aec4b283e3bc4f2c4a86c3f20d7cfe976c48c3", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "3257a7bc69c6cd961bf2e0d9770ce23365493220", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
