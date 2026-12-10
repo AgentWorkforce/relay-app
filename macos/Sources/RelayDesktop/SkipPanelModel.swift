@@ -172,6 +172,10 @@ final class SkipPanelModel {
         layout = defaults.string(forKey: Self.layoutKey).flatMap(SkipPanelLayout.init(rawValue:)) ?? .expanded
     }
 
+    /// Whether the core offers the panel (`AppModel.skipOffered`); a site
+    /// build's does not, and it is neither read nor turned on.
+    var isOffered = true
+
     var isEnabled: Bool { state?.enabled ?? false }
     var thread: SkipPageThread? { page.flatMap { threads[$0.key] } }
     var isAsking: Bool { thread?.asking ?? false }
@@ -190,7 +194,7 @@ final class SkipPanelModel {
             scheduleSummary()
         }
         while !Task.isCancelled {
-            if let loaded = try? await client.skipPanelState(), identity == self.identity {
+            if isOffered, let loaded = try? await client.skipPanelState(), identity == self.identity {
                 let turnedOn = loaded.enabled && !(state?.enabled ?? false)
                 state = loaded
                 if turnedOn { scheduleSummary() }
@@ -350,7 +354,7 @@ final class SkipPanelModel {
     }
 
     func setEnabled(_ enabled: Bool) async {
-        guard !isSettingPending else { return }
+        guard isOffered, !isSettingPending else { return }
         isSettingPending = true
         defer { isSettingPending = false }
         error = nil

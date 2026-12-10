@@ -2897,6 +2897,38 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.selectedLocalSession?.sessionID, "a")
     }
 
+    /// A core without Skip (a site build) leaves Skip's methods out of its
+    /// hello: the Skip panel is neither read nor turned on.
+    func testCoreWithoutSkipIsNeverAskedForThePanel() async {
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let connected = await eventually { model.isCoreConnected && model.phase == .attached }
+        XCTAssertTrue(connected)
+        XCTAssertFalse(model.skipOffered)
+        XCTAssertFalse(model.skipPanel.isOffered)
+        let calls = core.callCount("skip_panel.state")
+        let polled = Task { await model.skipPanel.run(identity: "person") }
+        try? await Task.sleep(for: .milliseconds(200))
+        polled.cancel()
+        await model.skipPanel.setEnabled(true)
+        XCTAssertEqual(core.callCount("skip_panel.state"), calls)
+        XCTAssertEqual(core.callCount("skip_panel.set_enabled"), 0)
+        XCTAssertNil(model.skipPanel.state)
+    }
+
+    /// A core that offers Skip is read as before.
+    func testCoreWithSkipOffersThePanel() async {
+        core.on("chat.projects") { _ in ["refreshing": false, "stale": false] }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let connected = await eventually { model.isCoreConnected && model.phase == .attached }
+        XCTAssertTrue(connected)
+        XCTAssertTrue(model.skipOffered)
+        XCTAssertTrue(model.skipPanel.isOffered)
+    }
+
     private func model(service: FakeService = FakeService(status: .enabled), version: String? = "1.0.0", unregisterSettle: UInt64 = 0,
                        startupTimeout: UInt64 = 20_000_000_000,
                        coreVersionRecheckDelay: UInt64 = 30_000_000_000) -> AppModel {

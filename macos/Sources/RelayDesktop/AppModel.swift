@@ -45,6 +45,13 @@ final class AppModel {
     private(set) var isCoreConnected = false {
         didSet { if oldValue && !isCoreConnected { tools.reset() } }
     }
+    /// Whether the running core offers Skip, from its hello: a site build's
+    /// core leaves Skip's methods out and refuses them, so the Skip panel is
+    /// neither read nor turned on. True until a core says otherwise, as
+    /// before.
+    private(set) var skipOffered = true {
+        didSet { skipPanel.isOffered = skipOffered }
+    }
     private(set) var isCheckingAccountHealth = false
     private(set) var accountHealthError: String?
     /// The core's last snapshot. Views read the slices below, which change
@@ -1484,6 +1491,9 @@ final class AppModel {
                 refusalRepairs = 0
                 coreProblem = nil
                 coreNeedsApproval = false
+                // The core offers all of Skip's methods or none of them.
+                let offered = client.offers(CoreMethod.chatProjects)
+                if skipOffered != offered { skipOffered = offered }
                 isCoreConnected = true
                 // Reads interrupted by the previous core may have surfaced a
                 // temporary transport error. The new snapshot and refreshes

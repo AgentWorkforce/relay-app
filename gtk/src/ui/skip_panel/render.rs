@@ -173,6 +173,10 @@ impl App {
     }
 
     fn change_skip_panel(&self, enabled: bool) {
+        // The core refuses the panel on a build without Skip.
+        if !agent_relay_desktop_core::skip::available() {
+            return;
+        }
         let started = self.update_state(|state| {
             if state.skip.setting_pending {
                 return false;
