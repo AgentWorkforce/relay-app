@@ -390,6 +390,7 @@ struct SkipTurnRow: View {
                         .textSelection(.enabled)
                 }
             }
+            .fixedSize(horizontal: false, vertical: true)
             .padding(.horizontal, zoom.scale(12))
             .padding(.vertical, zoom.scale(9))
             .background(RoundedRectangle(cornerRadius: 10).fill(mine ? CloudTheme.hover : CloudTheme.card))
