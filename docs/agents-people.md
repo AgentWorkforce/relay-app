@@ -41,7 +41,7 @@ the sent message's row there:
 |---|---|
 | `queued` | its row is `queued`: not yet handed to the agent's host |
 | `delivered` | its row is `delivered`: handed to the host, not yet acknowledged |
-| `picked_up` | no row: the agent acknowledged (or refused) it |
+| `picked_up` | no row: the agent acknowledged or refused it; this does not confirm delivery into the chat |
 | `no_such_agent` | no agent has the name or address |
 | `null` | the record cannot tell: a server without `pending_deliveries`, an unknown row status, or a full list without the message |
 
@@ -84,9 +84,9 @@ does.
 macOS's Message an Agent sheet looks the recipient up as it is entered and
 warns inline before queueing for one that is `offline` (**Queue Anyway**).
 After a send it shows the message state (**Queued — agent not running** or
-**Queued — not yet handed to the agent**, **Delivered**, **Picked up by the
-agent**, **No such agent**, or **Sent — delivery unknown**), read again two
-seconds after the send, on `sessions`, `roster` and `messages`
+**Queued — not yet handed to the agent**, **Delivered**, **No longer queued —
+delivery unconfirmed**, **No such agent**, or **Sent — delivery unknown**),
+read again two seconds after the send, on `sessions`, `roster` and `messages`
 invalidations, and every 10 seconds while the sheet is open. Writing the next
 message or closing the sheet drops the note. Beneath the composer it says
 whether a reply is expected, with when the recipient was last seen.
