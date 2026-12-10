@@ -5,7 +5,9 @@ import Vision
 @testable import RelayDesktop
 @testable import RelayDesktopCore
 
-@MainActor func titleText(in host: NSView, measureTitle: Bool = true) throws -> [String: CGRect] {
+@MainActor func titleText(in host: NSView) throws -> [String: CGRect] {
+    // Keep the full-frame recognition for visibility and resting geometry.
+    // Re-recognizing a crop can change segmentation or lose the exact title.
     let bitmap = try SessionRenderFixture.bitmap(for: host)
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
@@ -21,30 +23,6 @@ import Vision
                 y: box.boundingBox.minY * host.bounds.height,
                 width: box.boundingBox.width * host.bounds.width, height: box.boundingBox.height * host.bounds.height)
         }
-    }
-    if measureTitle, let title = result["Polish session titles"] {
-        // Vision interpolates substring bounds when it groups the title with
-        // Rename or Done/Cancel. Measure the title as a complete observation
-        // in its own crop so changing those controls cannot move its OCR box.
-        let image = try XCTUnwrap(bitmap.cgImage)
-        let scale = CGFloat(image.width) / host.bounds.width
-        let crop = CGRect(x: (title.minX - 12) * scale,
-            y: (host.bounds.height - title.maxY - 4) * scale,
-            width: (title.width + 24) * scale, height: (title.height + 8) * scale)
-            .integral.intersection(CGRect(x: 0, y: 0, width: CGFloat(image.width), height: CGFloat(image.height)))
-        let cropped = try XCTUnwrap(image.cropping(to: crop))
-        let isolated = VNRecognizeTextRequest()
-        isolated.recognitionLevel = .accurate
-        isolated.recognitionLanguages = ["en-US"]
-        try VNImageRequestHandler(cgImage: cropped, options: [:]).perform([isolated])
-        let observation = try XCTUnwrap(isolated.results?.first {
-            $0.topCandidates(1).first?.string == "Polish session titles"
-        })
-        let bounds = observation.boundingBox
-        result["Polish session titles"] = CGRect(
-            x: (crop.minX + bounds.minX * crop.width) / scale,
-            y: host.bounds.height - (crop.maxY - bounds.minY * crop.height) / scale,
-            width: bounds.width * crop.width / scale, height: bounds.height * crop.height / scale)
     }
     return result
 }
@@ -119,7 +97,7 @@ import Vision
             let field = try XCTUnwrap(window.firstResponder as? NSTextView)
             XCTAssertEqual(field.string, title)
             field.setSelectedRange(NSRange(location: 0, length: 0))
-            let editing = try titleText(in: host, measureTitle: false)
+            let editing = try titleText(in: host)
             // Editing reserves Done/Cancel space, so the field may clip the
             // full title. Measure its actual first glyph line rather than
             // requiring Vision to recognize text beyond that viewport.
