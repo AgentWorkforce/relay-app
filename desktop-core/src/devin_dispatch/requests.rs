@@ -32,6 +32,9 @@ pub struct Requests {
     pending: BTreeMap<String, Request>,
 }
 impl Requests {
+    pub fn valid_id(id: &Value) -> bool {
+        Self::key(id).is_ok()
+    }
     pub fn new(side: Side) -> Self {
         Self {
             side,
