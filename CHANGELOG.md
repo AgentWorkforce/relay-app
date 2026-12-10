@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+## v2026.12.8
+
 - **Message status no longer implies receipt when delivery is uncertain.** On macOS, Linux and Windows, a message that is no longer queued now says *No longer queued — delivery unconfirmed* because that state can also follow a refusal.
 
 - **Your messages to a Codex chat in the ChatGPT desktop app reach it.** On macOS, Linux and Windows, a direct message from you to a Codex chat in the ChatGPT desktop app, including one sent from the Relay phone app, now arrives in that chat's inbox. Before, Agent Relay could choose native input for it, find no window to type into and refuse the message. A message already chosen for native input is still never sent as a message from a peer.
