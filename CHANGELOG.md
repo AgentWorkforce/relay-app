@@ -18,6 +18,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Your messages to a Codex chat in the ChatGPT desktop app reach it.** On macOS, Linux and Windows, a direct message from you to a Codex chat in the ChatGPT desktop app, including one sent from the Relay phone app, now arrives in that chat's inbox. Before, Agent Relay could choose native input for it, find no window to type into and refuse the message. A message already chosen for native input is still never sent as a message from a peer.
 
+- **macOS (beta):** Long Skip replies wrap fully and scroll with the conversation, without squeezed paragraphs or overlapping list items. Linux and Windows already use naturally sized, wrapping message rows.
+
 - **Linux and Windows:** Sign-in redraws preserve a scroll position that is still being restored, including when settings arrive before the replacement has finished its layout. Errors still scroll into view.
 
 - **GitHub Copilot app chats get Relay messages without an hour's delay.** On macOS and Windows, a message handed to a GitHub Copilot app chat when it stops could wait about an hour before it showed up, because the app runs its stop hook again before it starts the continued turn. Agent Relay now lets that second stop return at once while the earlier message is still unconfirmed, so the message arrives within seconds.

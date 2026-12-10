@@ -16,8 +16,10 @@ struct ChatMarkdownView: View {
         VStack(alignment: .leading, spacing: conversation ? 12 : 8) {
             ForEach(Array(blocks.enumerated()), id: \.offset) { _, block in
                 blockView(block)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .lineLimit(nil)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
