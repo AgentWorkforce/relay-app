@@ -16,9 +16,12 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Message status no longer implies receipt when delivery is uncertain.** On macOS, Linux and Windows, a message that is no longer queued now says *No longer queued — delivery unconfirmed* because that state can also follow a refusal.
 
+- **Your messages to a Codex chat in the ChatGPT desktop app reach it.** On macOS, Linux and Windows, a direct message from you to a Codex chat in the ChatGPT desktop app, including one sent from the Relay phone app, now arrives in that chat's inbox. Before, Agent Relay could choose native input for it, find no window to type into and refuse the message. A message already chosen for native input is still never sent as a message from a peer.
+
 - **Linux and Windows:** Sign-in redraws preserve a scroll position that is still being restored, including when settings arrive before the replacement has finished its layout. Errors still scroll into view.
 
 - **The window opens on the Sessions table again.** On macOS, Linux and Windows, Agent Relay opens on *Sessions*, the full-width table of every session on this computer, laid out as in v2026.11.23: *Session*, *Status*, *Project*, *Updated*, *Messages* and *Upload* columns, with the *Table display* button to choose columns and grouping, sort by a column and select many sessions at once. The left panel with *Home*, *Sessions*, *Topics*, *Your machines* and *Saved views* is gone, and so are the Home and Your machines pages; saved views are back beside *Table display*. The Skip panel is off unless you turn on Settings › Messages › *Skip panel (preview)*, as before Home.
+
 - **GitHub Copilot can receive Relay messages on Windows.** The per-user Copilot app with a direct runtime and the Copilot harness in VS Code now use the same native MCP bridge and owned message hooks as macOS. Agent Relay verifies the running Copilot session through the public core and resumes a chat while its stop hook waits. Start a new chat after repairing the provider connection to load the hooks.
 
 - **Sign-in and setup are shorter.** On macOS and Linux, the sign-in screen no longer shows the *Before you choose what to share* explainer, and on macOS, Linux and Windows the command-line install and setup no longer print it before asking for an upload policy. It is still in Settings › Session sharing, next to the upload policy it describes.
