@@ -70,10 +70,16 @@ impl Page {
 
     /// [`Page::landing`] for a build that does or does not offer Skip.
     pub fn landing_where(skip_available: bool) -> Page {
-        if skip_available {
-            Page::Home
-        } else {
+        Page::Home.shown_where(skip_available)
+    }
+
+    /// The page shown for `self`: Sessions in place of Home on a build
+    /// without Home (`State::home_offered`), where Home is never shown.
+    pub fn shown_where(self, home_offered: bool) -> Page {
+        if self == Page::Home && !home_offered {
             Page::Sessions
+        } else {
+            self
         }
     }
 
@@ -256,6 +262,11 @@ pub struct State {
 
     // Navigation, as on the Mac.
     pub page: Page,
+    /// Whether the build has Home, in the left panel and as a page: only
+    /// where it offers Skip (`skip::available`). A site build's Home has
+    /// nothing on it, so Sessions stands in for it. The Mac's
+    /// `AppModel.homeOffered`.
+    pub home_offered: bool,
     pub session_source: Option<String>,
     pub session_search: String,
     pub restored_default_session_view: bool,
@@ -912,6 +923,28 @@ mod tests {
         let skip = agent_relay_desktop_core::skip::available();
         assert_eq!(Page::landing(), Page::landing_where(skip));
         assert_eq!(State::new(InstallKind::Source).page, Page::landing());
+    }
+
+    #[test]
+    fn a_build_without_home_never_holds_home() {
+        assert_eq!(Page::Home.shown_where(true), Page::Home);
+        assert_eq!(Page::Home.shown_where(false), Page::Sessions);
+        assert_eq!(Page::Chat.shown_where(false), Page::Chat);
+        let mut state = State::new(InstallKind::Source);
+        assert_eq!(
+            state.home_offered,
+            agent_relay_desktop_core::skip::available()
+        );
+        // A Home held before the build is known to have none moves to Sessions.
+        state.page = Page::Home;
+        state.set_home_offered(false);
+        assert_eq!(state.page, Page::Sessions);
+        // Another page stays put, and leaving the account lands on Sessions.
+        state.page = Page::Chat;
+        state.set_home_offered(false);
+        assert_eq!(state.page, Page::Chat);
+        state.forget_account_view();
+        assert_eq!(state.page, Page::Sessions);
     }
 
     #[test]

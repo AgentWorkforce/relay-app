@@ -3024,12 +3024,18 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.skipPanel.isOffered)
         XCTAssertEqual(model.topicsSource, .skipProjects)
         XCTAssertEqual(model.page, .home)
+        // Home is in the sidebar and goes Home, as before.
+        XCTAssertTrue(model.homeOffered)
+        model.showLocalSessions()
+        model.showHome()
+        XCTAssertEqual(model.page, .home)
         await model.refreshProjects()
         XCTAssertGreaterThan(core.callCount("chat.projects"), 0)
     }
 
-    /// A core without Skip (a site build) opens the window on Sessions, and
-    /// a sign-in lands there: Home would have no conversation.
+    /// A core without Skip (a site build) has no Home: not in the sidebar,
+    /// never shown. The window opens on Sessions, a sign-in lands there,
+    /// and anything that goes Home shows Sessions.
     func testCoreWithoutSkipLandsOnSessions() async {
         XCTAssertEqual(DesktopPage.landing(skipOffered: true), .home)
         XCTAssertEqual(DesktopPage.landing(skipOffered: false), .sessions)
@@ -3041,11 +3047,14 @@ final class AppModelTests: XCTestCase {
         let connected = await eventually { model.isCoreConnected && model.phase == .attached }
         XCTAssertTrue(connected)
         XCTAssertFalse(model.skipOffered)
-        // The Home the window opened on is left once the core says so.
+        // The Home the window opened on is left once the core says so, and
+        // the sidebar has no Home row.
         XCTAssertEqual(model.page, .sessions)
-        // Home stays reachable, and once chosen it is not left.
+        XCTAssertFalse(model.homeOffered)
+        // The sidebar's and header's Home both call showHome.
+        model.showSettingsWindow(.about)
         model.showHome()
-        XCTAssertEqual(model.page, .home)
+        XCTAssertEqual(model.page, .sessions)
 
         model.showSettingsWindow(.about)
         core.setStatus(FakeCore.snapshot(revision: 3, account: ["state": "pending_approval", "phase": "waiting_for_browser"]))
@@ -3093,18 +3102,24 @@ final class AppModelTests: XCTestCase {
         )
     }
 
-    /// Learning the core has no Skip never moves the person off a Home they
-    /// opened themselves before it connected.
-    func testCoreWithoutSkipKeepsAHomeThePersonChose() async {
+    /// A Home held before the core is known to have no Skip, whether the
+    /// window opened (or was restored) on it or the person chose it, moves
+    /// to Sessions once the core says so, and stays off Home after.
+    func testCoreWithoutSkipMovesAHomeChosenBeforeItConnected() async {
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
+        XCTAssertTrue(model.homeOffered)
         model.showHome()
+        XCTAssertEqual(model.page, .home)
         await model.bootstrapIfNeeded()
         defer { model.shutdown() }
         let connected = await eventually { model.isCoreConnected && model.phase == .attached }
         XCTAssertTrue(connected)
         XCTAssertFalse(model.skipOffered)
-        XCTAssertEqual(model.page, .home)
+        XCTAssertFalse(model.homeOffered)
+        XCTAssertEqual(model.page, .sessions)
+        model.showHome()
+        XCTAssertEqual(model.page, .sessions)
     }
 
     private func model(service: FakeService = FakeService(status: .enabled), version: String? = "1.0.0", unregisterSettle: UInt64 = 0,

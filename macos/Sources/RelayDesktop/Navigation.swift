@@ -33,8 +33,8 @@ enum DesktopPage: Hashable {
     case settings(SettingsPane)
 
     /// Where the window opens and a sign-in lands: Home, or Sessions with
-    /// a core that does not offer Skip (a site build), whose Home has no
-    /// conversation. GTK's `Page::landing`.
+    /// a core that does not offer Skip (a site build), which has no Home
+    /// (`AppModel.homeOffered`). GTK's `Page::landing`.
     static func landing(skipOffered: Bool) -> DesktopPage {
         skipOffered ? .home : .sessions
     }

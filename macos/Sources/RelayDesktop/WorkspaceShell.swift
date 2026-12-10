@@ -107,7 +107,8 @@ struct WorkspaceShell<Content: View>: View {
                 HeaderBrandView().zoomFrame(height: 44)
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(WorkspaceSidebarCopy.home)
+            // Sessions without Home (`showHome`).
+            .accessibilityLabel(model.homeOffered ? WorkspaceSidebarCopy.home : WorkspaceSidebarCopy.sessions)
             if model.page == .home || model.page.isMachine {
                 Text(model.page.title).zoomFont(size: 15, weight: .semibold).lineLimit(1)
                 Spacer(minLength: 0)

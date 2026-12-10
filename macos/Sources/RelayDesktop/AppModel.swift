@@ -47,20 +47,21 @@ final class AppModel {
         didSet { if oldValue && !isCoreConnected { tools.reset() } }
     }
     /// Whether the running core offers Skip, from its hello: a site build's
-    /// core leaves Skip's methods out and refuses them, so Home's current
-    /// work, Skip's projects in Topics, another computer's session history
-    /// and the Skip panel are neither asked for nor shown. True until a
-    /// core says otherwise, as before. Without Skip the window opens on
-    /// Sessions (`DesktopPage.landing(skipOffered:)`): learning it moves the
-    /// window off the Home it opened on, never off a Home the person chose.
+    /// core leaves Skip's methods out and refuses them, so Home, Skip's
+    /// projects in Topics, another computer's session history and the Skip
+    /// panel are neither asked for nor shown. True until a core says
+    /// otherwise, as before. Without Skip there is no Home (`homeOffered`):
+    /// learning it moves the window off any Home it holds, to Sessions.
     private(set) var skipOffered = true {
         didSet {
             skipPanel.isOffered = skipOffered
-            if !skipOffered && page == .home && !homeChosen { page = DesktopPage.landing(skipOffered: false) }
+            if !homeOffered && page == .home { page = .sessions }
         }
     }
-    /// Whether the person opened Home themselves (`showHome`).
-    @ObservationIgnored private var homeChosen = false
+    /// Whether the window has Home, in the sidebar and as a page: only with
+    /// a core that offers Skip. A site build's Home has nothing on it, so
+    /// Sessions stands in for it. GTK's `State::home_offered`.
+    var homeOffered: Bool { skipOffered }
     private(set) var isCheckingAccountHealth = false
     private(set) var accountHealthError: String?
     /// The core's last snapshot. Views read the slices below, which change
@@ -1999,9 +2000,10 @@ final class AppModel {
         }
     }
 
+    /// Home, or Sessions without Home (`homeOffered`).
     func showHome() {
+        guard homeOffered else { showLocalSessions(); return }
         selectedLocalSession = nil
-        homeChosen = true
         page = .home
     }
 

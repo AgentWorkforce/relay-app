@@ -227,8 +227,16 @@ impl State {
         self.workspace = Default::default();
         self.work_groups = Default::default();
         // Rebuilding the signed-in shell lands where a fresh launch does.
-        self.page = Page::landing();
+        self.page = Page::landing_where(self.home_offered);
         self.page_error = None;
+    }
+
+    /// Sets whether the build has Home (`home_offered`); without it, a Home
+    /// already held moves to Sessions, as the Mac's does when its core
+    /// turns out not to offer Skip.
+    pub fn set_home_offered(&mut self, offered: bool) {
+        self.home_offered = offered;
+        self.page = self.page.shown_where(offered);
     }
 }
 

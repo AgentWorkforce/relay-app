@@ -8,9 +8,9 @@
 //! (`agent_chats.rs`) lists the same projects with [`topic_row`] when the
 //! pipeline's work groups (`work_group_topics.rs`) could not be read.
 //!
-//! A build without Skip (a site build, `skip::available`) has no projects:
-//! it never asks for them, and Home shows neither Skip's conversation nor
-//! the current work. The window opens on Sessions there (`Page::landing`).
+//! A build without Skip (a site build, `skip::available`) has no projects
+//! and no Home: it never asks for them, Home is not in the left panel, and
+//! Sessions is shown in its place (`State::home_offered`).
 
 use super::app::App;
 use super::state::Page;

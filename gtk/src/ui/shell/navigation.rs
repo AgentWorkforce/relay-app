@@ -1,5 +1,5 @@
-//! The window's left panel outside Settings: Home and Sessions, Your
-//! machines, and Saved views. The Mac's `WorkspaceNavigation.swift` is the
+//! The window's left panel outside Settings: Home (where the build has it)
+//! and Sessions, Your machines, and Saved views. The Mac's `WorkspaceNavigation.swift` is the
 //! reference, word for word.
 
 use crate::models::{
@@ -36,15 +36,18 @@ impl App {
                     .map(|view| view.id)
             })
             .flatten();
-        rows.append(&sidebar_row(
-            SIDEBAR_HOME,
-            RowExtras {
-                icon: Some("go-home-symbolic"),
-                selected: page == Page::Home,
-                ..Default::default()
-            },
-            self.on(|app| app.go(Page::Home)),
-        ));
+        // A build without Home (a site build) starts at Sessions.
+        if self.with_state(|state| state.home_offered) {
+            rows.append(&sidebar_row(
+                SIDEBAR_HOME,
+                RowExtras {
+                    icon: Some("go-home-symbolic"),
+                    selected: page == Page::Home,
+                    ..Default::default()
+                },
+                self.on(|app| app.go(Page::Home)),
+            ));
+        }
         let total = self.with_state(|state| state.status.as_ref().map(|status| status.total_sessions as usize));
         rows.append(&sidebar_row(
             SIDEBAR_SESSIONS,

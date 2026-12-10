@@ -77,7 +77,14 @@ impl Shell {
         super::zoom::size(&sessions_button, -1, 44);
         super::zoom::margins(&sessions_button, 0, 14, 0, 0);
         sessions_button.set_valign(gtk::Align::Center);
-        widgets::name(&sessions_button, crate::models::SIDEBAR_HOME);
+        // It goes Home, or to Sessions on a build without Home (`go`).
+        let home_offered = app.with_state(|state| state.home_offered);
+        let home_name = if home_offered {
+            crate::models::SIDEBAR_HOME
+        } else {
+            crate::models::SIDEBAR_SESSIONS
+        };
+        widgets::name(&sessions_button, home_name);
         let home = app.on(|app| app.go(Page::Home));
         sessions_button.connect_clicked(move |_| home());
         header.append(&sessions_button);
@@ -229,6 +236,8 @@ impl App {
 
     /// Shows `page`.
     pub fn go(&self, page: Page) {
+        // A build without Home shows Sessions for it.
+        let page = self.with_state(|state| page.shown_where(state.home_offered));
         // SearchEntry debounces search-changed. Save its current text before
         // navigation destroys the entry and cancels that pending notification.
         let pending = self.shell().and_then(|shell| {

@@ -32,6 +32,7 @@ impl State {
             sign_out_answered: false,
             preview_count: 0,
             page: Page::landing(),
+            home_offered: agent_relay_desktop_core::skip::available(),
             session_source: None,
             session_search: String::new(),
             restored_default_session_view: false,

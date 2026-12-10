@@ -1,9 +1,9 @@
 import RelayDesktopCore
 import SwiftUI
 
-/// The window's left panel outside Settings: Home and Sessions, Your
-/// machines, and Saved views. `gtk/src/ui/shell/navigation.rs` on Linux
-/// and Windows.
+/// The window's left panel outside Settings: Home (with a core that offers
+/// Skip) and Sessions, Your machines, and Saved views.
+/// `gtk/src/ui/shell/navigation.rs` on Linux and Windows.
 struct WorkspaceNavigation: View {
     /// The panel's width; Settings' panel matches it.
     static let width: CGFloat = 244
@@ -18,8 +18,11 @@ struct WorkspaceNavigation: View {
         let current = model.page == .sessions ? model.currentSavedSessionView : nil
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
-                SidebarRow(title: WorkspaceSidebarCopy.home, symbol: "house", selected: model.page == .home) {
-                    model.showHome()
+                // A site build has no Home: Sessions is the first row.
+                if model.homeOffered {
+                    SidebarRow(title: WorkspaceSidebarCopy.home, symbol: "house", selected: model.page == .home) {
+                        model.showHome()
+                    }
                 }
                 SidebarRow(title: WorkspaceSidebarCopy.sessions, symbol: "list.bullet.rectangle",
                            selected: model.page == .sessions && current == nil, count: model.localSessionTotal) {

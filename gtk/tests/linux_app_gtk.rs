@@ -1682,9 +1682,11 @@ fn signed_in_lands_on_local_sessions(runtime: &tokio::runtime::Runtime) {
     );
     assert!(shell.sidebar.get_visible());
     let panel = labels(&shell.sidebar_rows);
-    for row in ["Home", "Sessions", "Your machines", "Saved views"] {
+    for row in ["Sessions", "Your machines", "Saved views"] {
         assert!(panel.contains(&row.to_string()), "{row} in {panel:?}");
     }
+    // Home is there only where the build has it (not a site build).
+    assert_eq!(panel.contains(&"Home".to_string()), skip::available());
     assert_eq!(shell.header_title.get_visible(), landing == Page::Home);
     assert!(shell
         .header_search
@@ -1723,6 +1725,40 @@ fn signed_in_lands_on_local_sessions(runtime: &tokio::runtime::Runtime) {
         shell.pages.sessions.count.text(),
         "2 sessions on this machine"
     );
+}
+
+fn a_build_without_home_shows_sessions_in_its_place(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    // A build without Skip (a site build) has no Home. A Home held before
+    // that is known, as a restored page would be, moves to Sessions.
+    case.app.update_state(|state| {
+        state.page = Page::Home;
+        state.set_home_offered(false);
+    });
+    assert_eq!(case.app.page(), Page::Sessions);
+    case.sign_in_home();
+    let shell = case.app.shell().unwrap();
+    assert_eq!(case.app.page(), Page::Sessions);
+    assert_eq!(shell.page_stack.visible_child_name().unwrap(), "sessions");
+    // The left panel has no Home; Sessions is its first row.
+    let panel = labels(&shell.sidebar_rows);
+    assert!(!panel.contains(&"Home".to_string()), "{panel:?}");
+    assert_eq!(panel.first().map(String::as_str), Some("Sessions"));
+    assert!(!shell.header_title.get_visible());
+    // A sign-in's landing, the header's brand button and anything else
+    // that goes Home show Sessions.
+    let lands_on_sessions = |go_home: &dyn Fn()| {
+        case.app.go(Page::Settings(Pane::About));
+        case.settle();
+        go_home();
+        case.settle();
+        assert_eq!(case.app.page(), Page::Sessions);
+        assert_eq!(shell.page_stack.visible_child_name().unwrap(), "sessions");
+        assert!(!labels(&shell.sidebar_rows).contains(&"Home".to_string()));
+    };
+    lands_on_sessions(&|| case.app.go(Page::landing()));
+    lands_on_sessions(&|| case.app.go(Page::Home));
+    lands_on_sessions(&|| shell.sessions_button.emit_clicked());
 }
 
 fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
@@ -6458,6 +6494,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "signed_in_lands_on_local_sessions",
         signed_in_lands_on_local_sessions,
+    ),
+    (
+        "a_build_without_home_shows_sessions_in_its_place",
+        a_build_without_home_shows_sessions_in_its_place,
     ),
     (
         "header_layout_and_avatar_navigation",
