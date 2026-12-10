@@ -327,7 +327,7 @@ public final class CoreClient: @unchecked Sendable {
         CoreMethod.sessionsOverviewGet, CoreMethod.sessionsOverviewEvents,
         CoreMethod.peopleList, CoreMethod.linksParse, CoreMethod.loginItemStatus,
         CoreMethod.chatConversation, CoreMethod.chatHistory,
-        CoreMethod.chatProjects, CoreMethod.contractorsStatus,
+        CoreMethod.chatProjects, CoreMethod.contractorsStatus, CoreMethod.ownerInboxStatus,
     ]
 
     static func isRead(_ method: String) -> Bool { repeatableReads.contains(method) }
