@@ -183,7 +183,7 @@ and preserve in-doubt outcomes.
 
 | Surface | Proposed scope |
 | --- | --- |
-| macOS | Primary live proof, on supported arm64 and x64 vendor builds. Native settings use the shared capability and person-only activation. |
+| macOS | Primary live proof, on supported arm64 and x64 vendor builds. Native settings show the connected-provider default (on), preserve an explicit off, and share capability status. |
 | GTK/Linux | Matching capability, default-on connection behavior, labels and failure states. Enable only where a compatible Devin Desktop ACP client and runtime are present and the same live acceptance passes. Otherwise report unavailable and retain the existing supported delivery route. |
 | Windows | Unavailable in this design's first implementation: the current local Devin adapter is Unix-only. GTK's Windows view explains this and does not install a registry entry or advertise automatic wake. Supporting a generic ACP registry on Windows is not evidence that Relay's Devin binding/delivery route works there. |
 
