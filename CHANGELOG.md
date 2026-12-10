@@ -30,6 +30,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Linux and Windows (beta): Needs your input.** The sidebar has the same *Needs your input* row and list as macOS, with the same kinds, answers, Approve and Deny, *Open session* and *Request expired*. Clicking an item's notification opens it in the window. Signing out or switching account or workspace empties the list, and nothing an item says or you answer is logged.
 
+- **macOS (beta):** Long Skip replies wrap fully and scroll with the conversation, without squeezed paragraphs or overlapping list items. Linux and Windows already use naturally sized, wrapping message rows.
+
 - **Linux and Windows:** Sign-in redraws preserve a scroll position that is still being restored, including when settings arrive before the replacement has finished its layout. Errors still scroll into view.
 
 - **GitHub Copilot app chats get Relay messages without an hour's delay.** On macOS and Windows, a message handed to a GitHub Copilot app chat when it stops could wait about an hour before it showed up, because the app runs its stop hook again before it starts the continued turn. Agent Relay now lets that second stop return at once while the earlier message is still unconfirmed, so the message arrives within seconds.

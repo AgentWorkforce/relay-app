@@ -40,13 +40,15 @@ struct HomePage: View {
 
     var body: some View {
         if model.skipPanel.isEnabled {
-            ScrollView {
-                HomeConversation(panel: model.skipPanel)
-                    .padding(.horizontal, zoom.scale(28))
-                    .padding(.vertical, zoom.scale(36))
-                    .frame(maxWidth: zoom.scale(696))
-                    .containerRelativeFrame(.vertical, alignment: .center)
-                    .frame(maxWidth: .infinity)
+            GeometryReader { viewport in
+                ScrollView {
+                    HomeConversation(panel: model.skipPanel)
+                        .padding(.horizontal, zoom.scale(28))
+                        .padding(.vertical, zoom.scale(36))
+                        .frame(maxWidth: zoom.scale(696))
+                        // Center short conversations; let longer ones grow and scroll.
+                        .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+                }
             }
             .background(CloudTheme.background)
         }
