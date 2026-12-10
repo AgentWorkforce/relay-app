@@ -240,15 +240,33 @@ fn a_member_count_that_does_not_match_is_refused() {
 #[test]
 fn topics_come_from_work_groups_only_when_they_were_read() {
     let topics = WorkGroupTopic::list(&page("page-one").groups);
-    let source = TopicsSource::new(Some(topics.clone()));
+    let source = TopicsSource::new_where(Some(topics.clone()), true);
     assert_eq!(source, TopicsSource::WorkGroups(topics));
     assert_eq!(source.label(), "From your sessions");
-    assert_eq!(TopicsSource::new(None), TopicsSource::SkipProjects);
-    assert_eq!(TopicsSource::new(None).label(), "Skip's projects");
+    assert_eq!(TopicsSource::new_where(None, true), TopicsSource::SkipProjects);
+    assert_eq!(TopicsSource::new_where(None, true).label(), "Skip's projects");
     // An empty traversal is an answer: no topics, not Skip's projects.
     assert_eq!(
-        TopicsSource::new(Some(vec![])),
+        TopicsSource::new_where(Some(vec![]), true),
         TopicsSource::WorkGroups(vec![])
+    );
+}
+
+/// A build without Skip (a site build) never falls back to Skip's
+/// projects, so Topics never asks for `chat.projects`.
+#[test]
+fn topics_never_fall_back_to_skip_without_skip() {
+    let topics = WorkGroupTopic::list(&page("page-one").groups);
+    assert_eq!(
+        TopicsSource::new_where(Some(topics.clone()), false),
+        TopicsSource::WorkGroups(topics)
+    );
+    let unread = TopicsSource::new_where(None, false);
+    assert_eq!(unread, TopicsSource::WorkGroups(vec![]));
+    assert_eq!(unread.label(), "From your sessions");
+    assert_eq!(
+        TopicsSource::new(None),
+        TopicsSource::new_where(None, agent_relay_desktop_core::skip::available())
     );
 }
 

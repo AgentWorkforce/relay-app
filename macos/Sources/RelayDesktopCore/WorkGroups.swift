@@ -319,8 +319,10 @@ public enum TopicsSource: Equatable, Sendable {
 
     /// Work groups only when a read succeeded; an unavailable or refused
     /// read never widens to other data, it falls back to Skip's projects.
-    public init(workGroups: [WorkGroupTopic]?) {
-        self = workGroups.map(Self.workGroups) ?? .skipProjects
+    /// A core without Skip (`skipOffered` false, a site build) never falls
+    /// back to Skip's projects: no read is no topics yet.
+    public init(workGroups: [WorkGroupTopic]?, skipOffered: Bool = true) {
+        self = workGroups.map(Self.workGroups) ?? (skipOffered ? .skipProjects : .workGroups([]))
     }
 
     public var label: String {

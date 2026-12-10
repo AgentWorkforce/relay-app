@@ -189,4 +189,13 @@ final class WorkGroupsTests: XCTestCase {
         // An empty traversal is an answer: no topics, not Skip's projects.
         XCTAssertEqual(TopicsSource(workGroups: []), .workGroups([]))
     }
+
+    /// A core without Skip (a site build) never falls back to Skip's
+    /// projects, so Topics never asks for `chat.projects`.
+    func testTopicsNeverFallBackToSkipWithoutSkip() throws {
+        let topics = WorkGroupTopic.list(try Self.page("page-one").groups)
+        XCTAssertEqual(TopicsSource(workGroups: topics, skipOffered: false), .workGroups(topics))
+        XCTAssertEqual(TopicsSource(workGroups: nil, skipOffered: false), .workGroups([]))
+        XCTAssertEqual(TopicsSource(workGroups: nil, skipOffered: false).label, "From your sessions")
+    }
 }

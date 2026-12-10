@@ -40,7 +40,8 @@ impl App {
             .set_visible(thread.as_ref().is_none_or(|thread| thread.turns.is_empty()));
         panel.entry.set_sensitive(enabled);
         panel.scope.set_visible(enabled);
-        panel.off.set_visible(!enabled);
+        // A build without Skip (a site build) has nothing to turn on.
+        panel.off.set_visible(!enabled && agent_relay_desktop_core::skip::available());
         panel.off_text.set_text(&off);
         panel.turn_on.set_sensitive(can_turn_on);
         self.render_skip_composer();
@@ -142,6 +143,10 @@ impl App {
     }
 
     pub(super) fn change_skip_panel(&self, enabled: bool) {
+        // The core refuses the panel on a build without Skip.
+        if !agent_relay_desktop_core::skip::available() {
+            return;
+        }
         let started = self.update_state(|state| {
             if state.skip.setting_pending {
                 return false;

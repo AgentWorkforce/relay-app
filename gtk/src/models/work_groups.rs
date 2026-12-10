@@ -487,7 +487,18 @@ impl TopicsSource {
     /// Work groups only when a read succeeded; an unavailable or refused
     /// read never widens to other data, it falls back to Skip's projects.
     pub fn new(work_groups: Option<Vec<WorkGroupTopic>>) -> Self {
-        work_groups.map_or(Self::SkipProjects, Self::WorkGroups)
+        Self::new_where(work_groups, agent_relay_desktop_core::skip::available())
+    }
+
+    /// As [`TopicsSource::new`], for a build that does or does not offer
+    /// Skip (`skip_available`). A build without Skip (a site build) never
+    /// falls back to Skip's projects: no read is no topics yet.
+    pub fn new_where(work_groups: Option<Vec<WorkGroupTopic>>, skip_available: bool) -> Self {
+        match work_groups {
+            Some(topics) => Self::WorkGroups(topics),
+            None if skip_available => Self::SkipProjects,
+            None => Self::WorkGroups(Vec::new()),
+        }
     }
 
     pub fn label(&self) -> &'static str {

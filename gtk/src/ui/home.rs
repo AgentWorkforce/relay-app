@@ -7,6 +7,9 @@
 //! asks Cloud to group the sessions again. Topics on Sessions
 //! (`agent_chats.rs`) lists the same projects with [`topic_row`] when the
 //! pipeline's work groups (`work_group_topics.rs`) could not be read.
+//!
+//! A build without Skip (a site build, `skip::available`) has no projects:
+//! it never asks for them and does not show the current work.
 
 use super::app::App;
 use super::state::Page;
@@ -18,6 +21,7 @@ use crate::models::{
 use agent_relay_desktop_core::cloud_chat::SkipWorkState;
 use agent_relay_desktop_core::contract::chat::ProjectSession;
 use agent_relay_desktop_core::contract::method;
+use agent_relay_desktop_core::skip;
 use agent_relay_node::relay::contract::NoParams;
 use gtk::{glib, prelude::*};
 use gtk4 as gtk;
@@ -96,6 +100,10 @@ impl App {
     }
 
     fn read_projects(&self, refresh: bool, reads: u32) {
+        // The core refuses the projects on a build without Skip.
+        if !skip::available() {
+            return;
+        }
         let identity = self.projects_identity();
         self.update_state(|state| {
             let workspace = &mut state.workspace;
@@ -202,6 +210,10 @@ impl App {
         };
         self.render_skip_panel();
         let home = &shell.home;
+        if !skip::available() {
+            home.current_work.set_visible(false);
+            return;
+        }
         let (topics, projects, error, loading, open, missing) = self.with_state(|state| {
             let workspace = &state.workspace;
             (

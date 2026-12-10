@@ -38,7 +38,8 @@ struct HomePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: zoom.scale(28)) {
                 HomeConversation(panel: panel)
-                HomeCurrentWork()
+                // A core without Skip (a site build) has no projects.
+                if model.skipOffered { HomeCurrentWork() }
             }
             .padding(.horizontal, zoom.scale(28))
             .padding(.vertical, zoom.scale(36))
@@ -137,7 +138,7 @@ private struct HomeConversation: View {
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(composerFocused ? CloudTheme.primary : CloudTheme.input, lineWidth: 1))
             if panel.isEnabled {
                 Text(HomeCopy.scope).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
-            } else {
+            } else if panel.isOffered {
                 HStack(spacing: zoom.scale(10)) {
                     Text(panel.error ?? HomeCopy.off).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
                     Spacer(minLength: 0)

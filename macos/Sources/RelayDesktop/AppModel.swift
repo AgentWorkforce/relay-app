@@ -46,6 +46,14 @@ final class AppModel {
     private(set) var isCoreConnected = false {
         didSet { if oldValue && !isCoreConnected { tools.reset() } }
     }
+    /// Whether the running core offers Skip, from its hello: a site build's
+    /// core leaves Skip's methods out and refuses them, so Home's current
+    /// work, Skip's projects in Topics, another computer's session history
+    /// and the Skip panel are neither asked for nor shown. True until a
+    /// core says otherwise, as before.
+    private(set) var skipOffered = true {
+        didSet { skipPanel.isOffered = skipOffered }
+    }
     private(set) var isCheckingAccountHealth = false
     private(set) var accountHealthError: String?
     /// The core's last snapshot. Views read the slices below, which change
@@ -1508,6 +1516,9 @@ final class AppModel {
                 refusalRepairs = 0
                 coreProblem = nil
                 coreNeedsApproval = false
+                // The core offers all of Skip's methods or none of them.
+                let offered = client.offers(CoreMethod.chatProjects)
+                if skipOffered != offered { skipOffered = offered }
                 isCoreConnected = true
                 // Reads interrupted by the previous core may have surfaced a
                 // temporary transport error. The new snapshot and refreshes
@@ -1897,8 +1908,9 @@ final class AppModel {
         workGroupsRead = WorkGroupTopic.topics(answer, workspace: workspace)
     }
 
-    /// What Topics lists: work groups when read, else Skip's projects.
-    var topicsSource: TopicsSource { TopicsSource(workGroups: workGroupTopics) }
+    /// What Topics lists: work groups when read, else Skip's projects on a
+    /// core that offers Skip.
+    var topicsSource: TopicsSource { TopicsSource(workGroups: workGroupTopics, skipOffered: skipOffered) }
 
     /// Every session on this computer, with its edited title, whatever the
     /// Sessions list shows: the list's projection (`sessionResults`) is fed
@@ -1938,6 +1950,8 @@ final class AppModel {
     /// build one, once; while it builds, the report is read again every few
     /// seconds for up to two minutes.
     func refreshProjects(refresh: Bool = false) async {
+        // A core without Skip (a site build) refuses the projects.
+        guard skipOffered else { return }
         let identity = readIdentity
         if identity != projectsIdentity {
             projectsIdentity = identity

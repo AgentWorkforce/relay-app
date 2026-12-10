@@ -3,6 +3,10 @@
 //! (desktop-core's `chat.history`), newest page first and older pages on
 //! request; Message writes to it. The Mac's `MachinePage` and
 //! `RemoteSessionView` (`WorkspaceNavigation.swift`) are the reference.
+//!
+//! The core serves `chat.history` only on a build with Skip; on one
+//! without (a site build, `skip::available`) an agent does not open, and
+//! Message is all its row offers.
 
 use super::app::App;
 use super::state::{Page, RemoteSession};
@@ -14,6 +18,7 @@ use crate::models::{
 };
 use agent_relay_desktop_core::contract::chat::{ChatHistoryParams, SessionEvent};
 use agent_relay_desktop_core::contract::method;
+use agent_relay_desktop_core::skip;
 use agent_relay_node::relay::people::RosterAgent;
 use gtk::prelude::*;
 use gtk4 as gtk;
@@ -65,6 +70,9 @@ impl App {
 
     /// Opens an agent's session on the machine page.
     fn open_remote_session(&self, agent: &RosterAgent) {
+        if !skip::available() {
+            return;
+        }
         let identity = self.projects_identity();
         self.update_state(|state| state.workspace.remote = Some(RemoteSession::new(agent.clone(), identity)));
         self.render_machine_page();
@@ -73,6 +81,9 @@ impl App {
 
     /// Reads the open session's next page: the newest first, then older.
     fn read_remote_session(&self) {
+        if !skip::available() {
+            return;
+        }
         let params = self.update_state(|state| {
             let remote = state.workspace.remote.as_mut()?;
             let id = remote.agent.session_id.clone().filter(|id| !id.is_empty())?;
@@ -138,7 +149,11 @@ impl App {
         let identity = self.projects_identity();
         let (id, remote, roster) = self.with_state(|state| {
             // A session opened for another person or workspace never shows.
-            let remote = state.workspace.remote.clone().filter(|remote| remote.identity == identity);
+            let remote = state
+                .workspace
+                .remote
+                .clone()
+                .filter(|remote| skip::available() && remote.identity == identity);
             (state.workspace.machine.clone(), remote, state.roster.clone())
         });
         let machine = id.as_ref().and_then(|id| machines.iter().find(|machine| &machine.id == id));
@@ -200,11 +215,6 @@ impl App {
     fn machine_agent_row(&self, agent: &RosterAgent) -> gtk::Box {
         let row = hbox(12, &[]);
         widgets::pad(&row, 4, Some(16), None);
-        let open = gtk::Button::new();
-        open.add_css_class("sidebar-row");
-        open.set_hexpand(true);
-        widgets::action_cursor(&open);
-        open.set_tooltip_text(Some(MACHINE_OPEN_SESSION));
         let content = hbox(12, &[]);
         widgets::pad(&content, 6, Some(8), None);
         content.append(&widgets::agent_badge(agent.provider.as_deref().unwrap_or_default(), 24));
@@ -214,12 +224,23 @@ impl App {
         words.append(&text(&machine_agent_detail(agent), &["caption", "secondary"]).ellipsized());
         content.append(&words);
         content.append(&activity(elsewhere_activity(agent)));
-        open.set_child(Some(&content));
-        widgets::name(&open, &format!("{}: {MACHINE_OPEN_SESSION}", agent.name));
-        let shown = agent.clone();
-        let show = self.on(move |app| app.open_remote_session(&shown));
-        open.connect_clicked(move |_| show());
-        row.append(&open);
+        if skip::available() {
+            let open = gtk::Button::new();
+            open.add_css_class("sidebar-row");
+            open.set_hexpand(true);
+            widgets::action_cursor(&open);
+            open.set_tooltip_text(Some(MACHINE_OPEN_SESSION));
+            open.set_child(Some(&content));
+            widgets::name(&open, &format!("{}: {MACHINE_OPEN_SESSION}", agent.name));
+            let shown = agent.clone();
+            let show = self.on(move |app| app.open_remote_session(&shown));
+            open.connect_clicked(move |_| show());
+            row.append(&open);
+        } else {
+            // Nothing to open: the row is the agent, and Message.
+            content.set_hexpand(true);
+            row.append(&content);
+        }
         row.append(&self.message_button(agent));
         row
     }

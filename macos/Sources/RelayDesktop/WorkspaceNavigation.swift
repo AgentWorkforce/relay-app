@@ -164,7 +164,8 @@ struct SidebarRow: View {
 }
 
 /// Your machines' page for another computer: its agents on the relay. An
-/// agent opens to its session, read from Agent Relay's history.
+/// agent opens to its session, read from Agent Relay's history, on a core
+/// that offers Skip; a site build's does not, and an agent does not open.
 struct MachinePage: View {
     let machineID: String
     @Environment(AppModel.self) private var model
@@ -176,7 +177,7 @@ struct MachinePage: View {
         let groups = machine?.agentGroups(in: model.relay.roster) ?? []
         let agents = groups.flatMap(\.agents)
         Group {
-            if let open {
+            if let open, model.skipOffered {
                 RemoteSessionView(agent: open) { self.open = nil }
                     .id(open.address ?? open.name)
             } else {
@@ -229,28 +230,15 @@ private struct MachineAgentRow: View {
     var body: some View {
         let activity = ChatActivity(agent: agent)
         HStack(spacing: 12) {
-            Button(action: openSession) {
-                HStack(spacing: 12) {
-                    AgentIconView(source: agent.provider ?? "", size: 24)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(agent.name).zoomFont(size: 13, weight: .medium).lineLimit(1)
-                            .foregroundStyle(CloudTheme.foreground)
-                        Text(MachineAgentRow.detail(agent)).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    HStack(spacing: 5) {
-                        Circle().fill(activity == .working ? CloudTheme.success : CloudTheme.secondary)
-                            .zoomFrame(width: 6, height: 6)
-                        Text(activity.title)
-                    }
-                    .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
-                    .zoomFrame(width: 90, alignment: .leading)
-                }
-                .zoomPadding(.horizontal, 8).zoomPadding(.vertical, 6)
-                .contentShape(Rectangle())
+            if model.skipOffered {
+                Button(action: openSession) { content(activity) }
+                    .buttonStyle(NavButtonStyle(kind: .sidebar))
+                    .help("Open the session")
+            } else {
+                // A core without Skip (a site build) has no session history:
+                // the row is the agent, and Message.
+                content(activity)
             }
-            .buttonStyle(NavButtonStyle(kind: .sidebar))
-            .help("Open the session")
             Button("Message") {
                 model.messageEndpoint = agent.address ?? agent.name
                 model.isComposingMessage = true
@@ -258,6 +246,27 @@ private struct MachineAgentRow: View {
             .buttonStyle(CloudControlStyle(flat: true, height: 28))
         }
         .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 4)
+    }
+
+    private func content(_ activity: ChatActivity) -> some View {
+        HStack(spacing: 12) {
+            AgentIconView(source: agent.provider ?? "", size: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(agent.name).zoomFont(size: 13, weight: .medium).lineLimit(1)
+                    .foregroundStyle(CloudTheme.foreground)
+                Text(MachineAgentRow.detail(agent)).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            HStack(spacing: 5) {
+                Circle().fill(activity == .working ? CloudTheme.success : CloudTheme.secondary)
+                    .zoomFrame(width: 6, height: 6)
+                Text(activity.title)
+            }
+            .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+            .zoomFrame(width: 90, alignment: .leading)
+        }
+        .zoomPadding(.horizontal, 8).zoomPadding(.vertical, 6)
+        .contentShape(Rectangle())
     }
 
     static func detail(_ agent: RosterAgent) -> String {
@@ -340,7 +349,7 @@ struct RemoteSessionView: View {
     }
 
     private func load() async {
-        guard let id = agent.sessionId, !id.isEmpty, !loading else { return }
+        guard model.skipOffered, let id = agent.sessionId, !id.isEmpty, !loading else { return }
         let identity = model.readIdentity
         loading = true
         defer { loading = false; loaded = true }

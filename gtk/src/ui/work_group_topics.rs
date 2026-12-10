@@ -40,10 +40,12 @@ const INDENT: i32 = 14;
 
 impl App {
     /// Reads what Topics lists from when Sessions is shown: the work groups,
-    /// and Skip's projects once when none were read.
+    /// and Skip's projects once when none were read, on a build with Skip.
     pub(in crate::ui) fn refresh_topic_sources(&self) {
         self.refresh_work_groups();
-        if self.with_state(|state| state.workspace.projects.is_none()) {
+        if agent_relay_desktop_core::skip::available()
+            && self.with_state(|state| state.workspace.projects.is_none())
+        {
             self.refresh_projects(false);
         }
     }
