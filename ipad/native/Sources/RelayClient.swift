@@ -2538,8 +2538,9 @@ private enum SecureStore {
     func nativeContinuationNotice(for agent: RelayAgent) -> String? {
         (conversationAgentMetadata[agent.name] ?? agent).nativeContinuationNotice
     }
-    /// "Read" or "Accepted" for the latest outgoing message's proven
-    /// receipt (see `OutgoingReceipt.label`), otherwise its confirmed send state.
+    /// "Read", "Accepted" or "Could not deliver" for the latest outgoing
+    /// message's proven receipt (see `OutgoingReceipt.label`), otherwise
+    /// its confirmed send state.
     func deliveryLabel(to agent: RelayAgent) -> String {
         outgoingReceipt(for: agent).label(sendState: (conversationAgentMetadata[agent.name] ?? agent).sentStateLabel)
     }
