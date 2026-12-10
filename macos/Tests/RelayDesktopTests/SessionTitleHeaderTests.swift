@@ -9,8 +9,51 @@ import Vision
     ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
 }
 
+@MainActor private func titleInk(_ bitmap: NSBitmapImageRep, size: CGSize, near rect: CGRect) throws -> CGRect {
+    // OCR/native rectangles only locate a small search region. Measure the
+    // rendered ink itself in both states, at the bitmap's actual scale.
+    let sx = CGFloat(bitmap.pixelsWide) / size.width
+    let sy = CGFloat(bitmap.pixelsHigh) / size.height
+    let left = max(0, Int(floor((rect.minX - 8) * sx)))
+    let right = min(bitmap.pixelsWide, Int(ceil((rect.minX + 16) * sx)))
+    let top = max(0, Int(floor((size.height - rect.midY - 12) * sy)))
+    let bottom = min(bitmap.pixelsHigh, Int(ceil((size.height - rect.midY + 12) * sy)))
+    let w = try XCTUnwrap(right > left ? right - left : nil)
+    let h = try XCTUnwrap(bottom > top ? bottom - top : nil)
+    func luminance(_ x: Int, _ y: Int) throws -> CGFloat {
+        let c = try XCTUnwrap(bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB))
+        return 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+    }
+    let background = try (luminance(left, top) + luminance(right - 1, top) + luminance(left, bottom - 1) + luminance(right - 1, bottom - 1)) / 4
+    var ink = [Bool](repeating: false, count: w * h)
+    for y in 0..<h { for x in 0..<w {
+        let l = try luminance(left + x, top + y)
+        ink[y * w + x] = background > 0.5 ? l < background - 0.3 : l > background + 0.3
+    }}
+    var components: [CGRect] = []
+    for start in ink.indices where ink[start] {
+        var queue = [start], index = 0
+        ink[start] = false
+        var minX = start % w, maxX = minX, minY = start / w, maxY = minY
+        while index < queue.count {
+            let p = queue[index]; index += 1
+            let x = p % w, y = p / w
+            minX = min(minX, x); maxX = max(maxX, x); minY = min(minY, y); maxY = max(maxY, y)
+            for (nx, ny) in [(x-1,y),(x+1,y),(x,y-1),(x,y+1)] where nx >= 0 && nx < w && ny >= 0 && ny < h {
+                let n = ny * w + nx
+                if ink[n] { ink[n] = false; queue.append(n) }
+            }
+        }
+        let b = CGRect(x: CGFloat(left + minX) / sx, y: size.height - CGFloat(top + maxY + 1) / sy,
+                       width: CGFloat(maxX-minX+1) / sx, height: CGFloat(maxY-minY+1) / sy)
+        // Exclude the thin insertion caret and horizontal focus decoration.
+        if b.width >= 2 && b.height >= 5 { components.append(b) }
+    }
+    return try XCTUnwrap(components.min(by: { $0.minX < $1.minX }))
+}
+
 @MainActor func titleText(in host: NSView, diagnostics: URL? = nil) throws -> [String: CGRect] {
-    // Keep the full-frame recognition for visibility and resting geometry.
+    // Keep the full-frame recognition for visibility and coarse location.
     // Re-recognizing a crop can change segmentation or lose the exact title.
     let bitmap = try SessionRenderFixture.bitmap(for: host)
     if let diagnostics {
@@ -121,7 +164,7 @@ import Vision
             try snapshot("resting")
             let beforeTitle = try XCTUnwrap(resting[title])
             XCTAssertLessThan(rename.minX - beforeTitle.maxX, 45, "Rename stays beside the visible session title")
-            let beforeLeadingWord = try XCTUnwrap(resting["Polish"])
+            let beforeInk = try titleInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: beforeTitle)
             clickTitleControl(CGPoint(x: rename.midX, y: rename.midY), window: window)
             try await settle()
             let field = try XCTUnwrap(window.firstResponder as? NSTextView)
@@ -140,6 +183,14 @@ import Vision
             try JSONSerialization.data(withJSONObject: geometry, options: [.prettyPrinted, .sortedKeys])
                 .write(to: diagnostic("editing-native").appendingPathExtension("json"))
             let editing = try titleText(in: host, diagnostics: diagnostic("editing-ocr"))
+            // Vision can include focus decoration in its box. Use the native
+            // rect only to locate ink, with the same pixel measurement as the
+            // resting label. Capture this before the later diagnostic frame.
+            let nativeLine = window.convertFromScreen(field.firstRect(
+                forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil))
+            let editingInk = try titleInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: nativeLine)
+            try JSONSerialization.data(withJSONObject: ["resting": titleRect(beforeInk), "editing": titleRect(editingInk)],
+                options: [.prettyPrinted, .sortedKeys]).write(to: diagnostic("ink-bounds").appendingPathExtension("json"))
             try snapshot("editing")
             if renderRoot != nil {
                 // Preserve a later frame too: selection may scroll the native
@@ -148,12 +199,8 @@ import Vision
                 host.layoutSubtreeIfNeeded()
                 _ = try titleText(in: host, diagnostics: diagnostic("editing-later-ocr"))
             }
-            // Done/Cancel may clip the full title. Compare the same visible
-            // leading word with OCR in both states, rather than mixing an
-            // ink box with NSTextView's inset-dependent glyph rectangle.
-            let editedLeadingWord = try XCTUnwrap(editing["Polish"])
-            XCTAssertEqual(editedLeadingWord.minX, beforeLeadingWord.minX, accuracy: 2)
-            XCTAssertEqual(editedLeadingWord.midY, beforeLeadingWord.midY, accuracy: 3)
+            XCTAssertEqual(editingInk.minX, beforeInk.minX, accuracy: 2)
+            XCTAssertEqual(editingInk.midY, beforeInk.midY, accuracy: 3)
             let cancel = try XCTUnwrap(editing["Cancel"])
             clickTitleControl(CGPoint(x: cancel.midX, y: cancel.midY), window: window)
             try await settle()
