@@ -33,11 +33,15 @@ pub use agent_relay_desktop_core::feed;
 pub use agent_relay_desktop_core::feed::is_newer;
 use agent_relay_desktop_core::feed::release_version as version;
 mod http;
+mod unit;
 use crate::build_profile::Profile;
 pub use channels::latest_for_channel;
 use channels::{latest_in, parse_release_for_channel};
 pub use cloud::{CloudFeed, FeedRelease};
 pub use http::{fetch, request, FeedRequest, FeedResponse, Request};
+#[cfg(unix)]
+pub use unit::default_unit_path;
+pub use unit::write_unit;
 
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -709,34 +713,6 @@ fn extract(data: &[u8], into: &Path) -> Result<(), UpdateError> {
         }
     }
     Ok(())
-}
-
-/// `~/.config/systemd/user/agent-relay.service`, the unit a per-user install
-/// points at its tree.
-#[cfg(unix)]
-pub fn default_unit_path(home: &Path) -> PathBuf {
-    home.join(".config/systemd/user/agent-relay.service")
-}
-
-/// Writes the systemd user unit at `unit_path` from `template`, the unit in
-/// `tree`, with `ExecStart` pointed at `tree`. Only writes the file: the
-/// caller reloads systemd.
-#[cfg(unix)]
-pub fn write_unit(template: &Path, tree: &Path, unit_path: &Path) -> io::Result<()> {
-    let unit = fs::read_to_string(template)?
-        .split_inclusive('\n')
-        .map(|line| match line.strip_prefix("ExecStart=/usr/") {
-            Some(rest) => format!("ExecStart={}/usr/{rest}", tree.display()),
-            None => line.to_owned(),
-        })
-        .collect::<String>();
-    write_atomically(unit_path, unit.as_bytes())
-}
-
-/// Windows has the logon task instead of a systemd unit.
-#[cfg(not(unix))]
-pub fn write_unit(_template: &Path, _tree: &Path, _unit_path: &Path) -> io::Result<()> {
-    Err(io::ErrorKind::Unsupported.into())
 }
 
 /// Installs `release` under `root` (one directory per version) beside the

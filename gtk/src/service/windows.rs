@@ -672,8 +672,15 @@ mod tests {
         assert_eq!(disabled.start(), ServiceStart::NotEnabled);
         assert!(!ran(&calls, &["schtasks", "/Run", "/TN", TASK]));
 
+        // The fixture is a per-user install, which registers a missing task.
         let (missing, _) = task(&[("/XML", 1, "")]);
-        assert_eq!(missing.state(), ServiceState::default());
+        assert_eq!(
+            missing.state(),
+            ServiceState {
+                registrable: true,
+                ..ServiceState::default()
+            }
+        );
         assert_eq!(missing.state().label(), "Not installed");
         assert_eq!(missing.start(), ServiceStart::NotEnabled);
     }
