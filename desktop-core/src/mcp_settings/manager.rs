@@ -232,6 +232,15 @@ impl Installer {
         }
     }
 
+    /// An explicit Add installs Antigravity's MCP entry before returning.
+    fn install_enabled_antigravity(&self, id: &str, action: &str, binding: Option<&Binding>) {
+        if id == antigravity::ID && action == "enable" {
+            if let Some(binding) = binding {
+                self.install_antigravity_now(binding);
+            }
+        }
+    }
+
     /// Enable records sidebar visibility without claiming local installation.
     /// Supported providers reconcile through the existing refresh lifecycle;
     /// unsupported providers can disable visibility without touching their files.
@@ -279,11 +288,7 @@ impl Installer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(id);
-        if id == antigravity::ID && action == "enable" {
-            if let Some(binding) = binding {
-                self.install_antigravity_now(binding);
-            }
-        }
+        self.install_enabled_antigravity(id, action, binding);
         self.sync_hooks(id, action);
         if action == "uninstall" {
             if id == "codex" {
