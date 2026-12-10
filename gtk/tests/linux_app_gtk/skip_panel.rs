@@ -77,6 +77,20 @@ fn the_skip_panel_is_hidden_until_turned_on(runtime: &tokio::runtime::Runtime) {
     assert!(case.called("skip_panel.ask").is_empty());
 }
 
+/// Home shows Skip's conversation, its heading and composer, only in a
+/// build that offers Skip. A build without Skip (a site build) opens on
+/// Sessions, and Home, when opened, shows none of it.
+fn home_shows_skip_only_where_the_build_offers_it(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, |core| on(core, false));
+    case.sign_in_home();
+    assert_eq!(case.app.page(), Page::landing());
+    case.app.go(Page::Home);
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    assert_eq!(shell.page_stack.visible_child_name().unwrap(), "home");
+    assert_eq!(shell.skip.root.get_visible(), skip::available());
+}
+
 fn the_skip_panel_summarizes_answers_and_navigates(runtime: &tokio::runtime::Runtime) {
     let case = Case::with(runtime, answers);
     case.sign_in_home();
@@ -177,6 +191,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "the_skip_panel_is_hidden_until_turned_on",
         the_skip_panel_is_hidden_until_turned_on,
+    ),
+    (
+        "home_shows_skip_only_where_the_build_offers_it",
+        home_shows_skip_only_where_the_build_offers_it,
     ),
     (
         "the_skip_panel_summarizes_answers_and_navigates",

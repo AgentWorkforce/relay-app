@@ -37,9 +37,12 @@ struct HomePage: View {
         let panel = model.skipPanel
         ScrollView {
             VStack(alignment: .leading, spacing: zoom.scale(28)) {
-                HomeConversation(panel: panel)
-                // A core without Skip (a site build) has no projects.
-                if model.skipOffered { HomeCurrentWork() }
+                // A core without Skip (a site build) has neither Skip's
+                // conversation nor its projects.
+                if model.skipOffered {
+                    HomeConversation(panel: panel)
+                    HomeCurrentWork()
+                }
             }
             .padding(.horizontal, zoom.scale(28))
             .padding(.vertical, zoom.scale(36))

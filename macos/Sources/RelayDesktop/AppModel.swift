@@ -50,10 +50,17 @@ final class AppModel {
     /// core leaves Skip's methods out and refuses them, so Home's current
     /// work, Skip's projects in Topics, another computer's session history
     /// and the Skip panel are neither asked for nor shown. True until a
-    /// core says otherwise, as before.
+    /// core says otherwise, as before. Without Skip the window opens on
+    /// Sessions (`DesktopPage.landing(skipOffered:)`): learning it moves the
+    /// window off the Home it opened on, never off a Home the person chose.
     private(set) var skipOffered = true {
-        didSet { skipPanel.isOffered = skipOffered }
+        didSet {
+            skipPanel.isOffered = skipOffered
+            if !skipOffered && page == .home && !homeChosen { page = DesktopPage.landing(skipOffered: false) }
+        }
     }
+    /// Whether the person opened Home themselves (`showHome`).
+    @ObservationIgnored private var homeChosen = false
     private(set) var isCheckingAccountHealth = false
     private(set) var accountHealthError: String?
     /// The core's last snapshot. Views read the slices below, which change
@@ -1727,7 +1734,7 @@ final class AppModel {
             Task { await refreshSessionPreview() }
         }
         if (before == .signingIn || before == .waitingForBrowser) && (after == .preparingSessions || after == .attached) {
-            page = .home
+            page = DesktopPage.landing(skipOffered: skipOffered)
             showMainWindow()
         }
         if after == .attached && before != .attached {
@@ -1994,6 +2001,7 @@ final class AppModel {
 
     func showHome() {
         selectedLocalSession = nil
+        homeChosen = true
         page = .home
     }
 

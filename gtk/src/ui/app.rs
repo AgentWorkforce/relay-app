@@ -476,9 +476,9 @@ impl App {
         self.sync_tools_account();
         self.render();
         if self.with_state(|state| state.connected()) {
-            // A sign-in lands on Home, as the Mac's window opens there.
+            // A sign-in lands where the window opens (`Page::landing`).
             if landed {
-                self.go(Page::Home);
+                self.go(Page::landing());
             }
             self.render_chrome();
             if matches!(self.page(), Page::Settings(_)) && !self.inner.updating.get() {

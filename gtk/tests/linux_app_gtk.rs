@@ -28,6 +28,7 @@ use agent_relay_app::ui::tray::{self, Tray, TrayEntry, TrayModel};
 use agent_relay_app::ui::widgets::{buttons, labels, walk};
 use agent_relay_app::ui::{App, Options};
 use agent_relay_desktop_core::contract::account::SharingMode;
+use agent_relay_desktop_core::skip;
 use agent_relay_node::relay::contract::agents::SettingsChange;
 use agent_relay_node::relay::contract::connection::CoreNotification;
 use agent_relay_node::relay::contract::{method, reader, Method};
@@ -1602,17 +1603,23 @@ fn an_account_without_a_workspace_offers_the_dashboard_and_try_again(
 fn signed_in_lands_on_local_sessions(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in_home();
-    // The window opens on Home, with the left panel's Home, Sessions, Your
-    // machines and Saved views.
-    assert_eq!(case.app.page(), Page::Home);
+    // The window opens on Home, or on Sessions in a build without Skip (a
+    // site build), with the left panel's Home, Sessions, Your machines and
+    // Saved views.
+    let landing = Page::landing();
+    assert_eq!(landing, Page::landing_where(skip::available()));
+    assert_eq!(case.app.page(), landing);
     let shell = case.app.shell().unwrap();
-    assert_eq!(shell.page_stack.visible_child_name().unwrap(), "home");
+    assert_eq!(
+        shell.page_stack.visible_child_name().unwrap(),
+        landing.stack_name()
+    );
     assert!(shell.sidebar.get_visible());
     let panel = labels(&shell.sidebar_rows);
     for row in ["Home", "Sessions", "Your machines", "Saved views"] {
         assert!(panel.contains(&row.to_string()), "{row} in {panel:?}");
     }
-    assert!(shell.header_title.get_visible());
+    assert_eq!(shell.header_title.get_visible(), landing == Page::Home);
     assert!(shell
         .header_search
         .first_child()
@@ -5850,7 +5857,7 @@ fn a_failed_sign_out_returns_to_the_account(runtime: &tokio::runtime::Runtime) {
     case.app.confirm_logout();
     case.pump(|case| case.app.with_state(|state| state.sign_out_answered));
     case.pump(|case| case.app.view() == Some(View::Connected));
-    assert_eq!(case.app.page(), Page::Home);
+    assert_eq!(case.app.page(), Page::landing());
     assert_eq!(
         case.app
             .shell()
@@ -5858,7 +5865,7 @@ fn a_failed_sign_out_returns_to_the_account(runtime: &tokio::runtime::Runtime) {
             .page_stack
             .visible_child_name()
             .as_deref(),
-        Some("home")
+        Some(Page::landing().stack_name())
     );
     assert!(case
         .app
@@ -5896,7 +5903,7 @@ fn leaving_the_account_for_a_new_approval_forgets_its_view(runtime: &tokio::runt
     // page.
     case.set_state(workspace_snapshot());
     case.pump(|case| case.app.view() == Some(View::Connected));
-    assert_eq!(case.app.page(), Page::Home);
+    assert_eq!(case.app.page(), Page::landing());
     assert_eq!(
         case.app
             .shell()
@@ -5904,7 +5911,7 @@ fn leaving_the_account_for_a_new_approval_forgets_its_view(runtime: &tokio::runt
             .page_stack
             .visible_child_name()
             .as_deref(),
-        Some("home")
+        Some(Page::landing().stack_name())
     );
 }
 

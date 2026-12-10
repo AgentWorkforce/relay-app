@@ -227,7 +227,7 @@ impl State {
         self.workspace = Default::default();
         self.work_groups = Default::default();
         // Rebuilding the signed-in shell lands where a fresh launch does.
-        self.page = Page::Home;
+        self.page = Page::landing();
         self.page_error = None;
     }
 }

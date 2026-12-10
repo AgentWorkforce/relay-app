@@ -1026,6 +1026,8 @@ final class AppModelTests: XCTestCase {
     }
 
     func testAccountReattachmentLandsOnHome() async {
+        // A core that offers Skip; one without lands on Sessions.
+        core.on("chat.projects") { _ in ["refreshing": false, "stale": false] }
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
         XCTAssertEqual(model.page, .home)
@@ -2938,6 +2940,7 @@ final class AppModelTests: XCTestCase {
     /// screen and its projection is empty: by row id, session id or
     /// `source:sessionId`, and not one that is not on this computer.
     func testSkipOpensASessionFromHomeWithoutTheSessionsList() async {
+        core.on("chat.projects") { _ in ["refreshing": false, "stale": false] }
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
         await model.bootstrapIfNeeded()
@@ -2963,6 +2966,7 @@ final class AppModelTests: XCTestCase {
             ["sessions": [], "local_sessions": [], "verification_pending": false, "revision": 1, "unchanged": false,
              "candidates_scanned": 0, "next_cursor": NSNull()]
         }
+        core.on("chat.projects") { _ in ["refreshing": false, "stale": false] }
         core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
         let model = model()
         model.sessionSearch = "matches nothing"
@@ -3017,8 +3021,52 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.skipOffered)
         XCTAssertTrue(model.skipPanel.isOffered)
         XCTAssertEqual(model.topicsSource, .skipProjects)
+        XCTAssertEqual(model.page, .home)
         await model.refreshProjects()
         XCTAssertGreaterThan(core.callCount("chat.projects"), 0)
+    }
+
+    /// A core without Skip (a site build) opens the window on Sessions, and
+    /// a sign-in lands there: Home would have no conversation.
+    func testCoreWithoutSkipLandsOnSessions() async {
+        XCTAssertEqual(DesktopPage.landing(skipOffered: true), .home)
+        XCTAssertEqual(DesktopPage.landing(skipOffered: false), .sessions)
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        XCTAssertEqual(model.page, .home)
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let connected = await eventually { model.isCoreConnected && model.phase == .attached }
+        XCTAssertTrue(connected)
+        XCTAssertFalse(model.skipOffered)
+        // The Home the window opened on is left once the core says so.
+        XCTAssertEqual(model.page, .sessions)
+        // Home stays reachable, and once chosen it is not left.
+        model.showHome()
+        XCTAssertEqual(model.page, .home)
+
+        model.showSettingsWindow(.about)
+        core.setStatus(FakeCore.snapshot(revision: 3, account: ["state": "pending_approval", "phase": "waiting_for_browser"]))
+        let waiting = await eventually { model.phase == .waitingForBrowser }
+        XCTAssertTrue(waiting)
+        core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
+        let reattached = await eventually { model.phase == .attached }
+        XCTAssertTrue(reattached)
+        XCTAssertEqual(model.page, .sessions)
+    }
+
+    /// Learning the core has no Skip never moves the person off a Home they
+    /// opened themselves before it connected.
+    func testCoreWithoutSkipKeepsAHomeThePersonChose() async {
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        model.showHome()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let connected = await eventually { model.isCoreConnected && model.phase == .attached }
+        XCTAssertTrue(connected)
+        XCTAssertFalse(model.skipOffered)
+        XCTAssertEqual(model.page, .home)
     }
 
     private func model(service: FakeService = FakeService(status: .enabled), version: String? = "1.0.0", unregisterSettle: UInt64 = 0,

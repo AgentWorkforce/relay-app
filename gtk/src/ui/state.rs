@@ -60,6 +60,23 @@ pub enum Page {
 }
 
 impl Page {
+    /// Where the window opens, and where a sign-in or a new account lands:
+    /// Home, or Sessions on a build without Skip (a site build,
+    /// `skip::available`), whose Home has no conversation. The Mac's
+    /// `DesktopPage.landing(skipOffered:)`.
+    pub fn landing() -> Page {
+        Page::landing_where(agent_relay_desktop_core::skip::available())
+    }
+
+    /// [`Page::landing`] for a build that does or does not offer Skip.
+    pub fn landing_where(skip_available: bool) -> Page {
+        if skip_available {
+            Page::Home
+        } else {
+            Page::Sessions
+        }
+    }
+
     pub fn section(self) -> Section {
         match self {
             Page::Home | Page::Sessions | Page::Machine | Page::Chat | Page::Messages => {
@@ -888,6 +905,16 @@ mod tests {
     }
 
     #[test]
+    fn the_window_opens_on_home_only_where_the_build_offers_skip() {
+        assert_eq!(Page::landing_where(true), Page::Home);
+        // A site build's Home has no conversation: it opens on Sessions.
+        assert_eq!(Page::landing_where(false), Page::Sessions);
+        let skip = agent_relay_desktop_core::skip::available();
+        assert_eq!(Page::landing(), Page::landing_where(skip));
+        assert_eq!(State::new(InstallKind::Source).page, Page::landing());
+    }
+
+    #[test]
     fn leaving_the_account_forgets_what_its_pages_held() {
         let mut state = local(json!([session(
             "codex",
@@ -895,7 +922,7 @@ mod tests {
             true,
             serde_json::Value::Null
         )]));
-        assert_eq!(state.page, Page::Home);
+        assert_eq!(state.page, Page::landing());
         state.page = Page::Settings(Pane::About);
         state.hiding_sessions.insert("codex:a".into());
         state
@@ -935,7 +962,7 @@ mod tests {
         assert!(state.work_groups.topics.is_none());
         assert!(state.work_groups.identity.is_empty());
         assert!(state.work_groups.open.is_empty());
-        assert_eq!(state.page, Page::Home);
+        assert_eq!(state.page, Page::landing());
         assert!(state.hiding_sessions.is_empty());
         assert!(state.session_query.hidden_confirmed.is_empty());
         assert!(!state.session_query.hidden_retry_scheduled);

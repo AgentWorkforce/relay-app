@@ -32,6 +32,13 @@ enum DesktopPage: Hashable {
     case machine(String)
     case settings(SettingsPane)
 
+    /// Where the window opens and a sign-in lands: Home, or Sessions with
+    /// a core that does not offer Skip (a site build), whose Home has no
+    /// conversation. GTK's `Page::landing`.
+    static func landing(skipOffered: Bool) -> DesktopPage {
+        skipOffered ? .home : .sessions
+    }
+
     var isMachine: Bool {
         if case .machine = self { return true }
         return false

@@ -9,7 +9,8 @@
 //! pipeline's work groups (`work_group_topics.rs`) could not be read.
 //!
 //! A build without Skip (a site build, `skip::available`) has no projects:
-//! it never asks for them and does not show the current work.
+//! it never asks for them, and Home shows neither Skip's conversation nor
+//! the current work. The window opens on Sessions there (`Page::landing`).
 
 use super::app::App;
 use super::state::Page;
@@ -210,6 +211,8 @@ impl App {
         };
         self.render_skip_panel();
         let home = &shell.home;
+        // Skip's conversation: its heading and composer.
+        shell.skip.root.set_visible(skip::available());
         if !skip::available() {
             home.current_work.set_visible(false);
             return;
