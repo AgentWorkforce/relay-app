@@ -1233,17 +1233,83 @@ fn signed_out_shows_sign_in_and_records_the_launch(runtime: &tokio::runtime::Run
         .contains(&"Works with all your agents".to_string()));
     assert!(!buttons(case.app.window(), "Continue with Google").is_empty());
     // The sharing disclosure is said before the sign-in buttons choose to
-    // share only the sessions picked later.
+    // share only the sessions picked later: in full, or on a site build
+    // in one line over a closed Details.
     let labels = case.window_labels();
-    assert!(labels.contains(&agent_relay_app::models::sharing_disclosure_copy::TITLE.to_string()));
-    assert!(labels.contains(&agent_relay_app::models::sign_in_disclosure_policy()));
-    assert!(labels.contains(
-        &agent_relay_app::models::sharing_disclosure_copy::HIDE_DELETE_DETAIL.to_string()
-    ));
+    assert_eq!(
+        labels.contains(&agent_relay_app::models::sharing_disclosure_copy::TITLE.to_string()),
+        skip::available()
+    );
+    assert_eq!(
+        labels.contains(&agent_relay_app::models::sign_in_disclosure_policy()),
+        skip::available()
+    );
+    assert_eq!(
+        labels.contains(
+            &agent_relay_app::models::sharing_disclosure_copy::SIGN_IN_POLICY_NOTE.to_string()
+        ),
+        !skip::available()
+    );
     // The fake core reports the production site, so no "Development"
     // badge, whatever site this binary was built for: the core's word
     // wins (`signed_out_names_a_development_site` has the other answer).
     assert_eq!(development_badge(&case), None);
+}
+
+/// Sign-in's sharing disclosure: in full on a build for agentrelay.com, as
+/// before; on a site build, the one line that nothing uploads until chosen
+/// over a closed Details holding the heading and every point unchanged.
+fn the_sign_in_disclosure_is_short_only_on_a_site_build(_runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::sharing_disclosure_copy as copy;
+    use agent_relay_app::ui::sharing_disclosure::sign_in_disclosure_where;
+    let policy = agent_relay_app::models::sign_in_disclosure_policy();
+    let points = copy::points(&policy);
+    let expanders = |root: &gtk::Box| {
+        let mut found = Vec::new();
+        walk(root.upcast_ref(), &mut |widget| {
+            if let Some(expander) = widget.downcast_ref::<gtk::Expander>() {
+                found.push(expander.clone());
+            }
+        });
+        found
+    };
+
+    let full = sign_in_disclosure_where(&policy, false);
+    let shown = labels(&full);
+    assert_eq!(shown[0], copy::TITLE);
+    for (title, detail) in &points {
+        assert!(shown.contains(&title.to_string()), "{title} is missing");
+        assert!(shown.contains(detail), "{title}'s detail is missing");
+    }
+    assert!(!shown.contains(&copy::SIGN_IN_POLICY_NOTE.to_string()));
+    assert!(expanders(&full).is_empty());
+
+    let short = sign_in_disclosure_where(&policy, true);
+    let details = expanders(&short);
+    assert_eq!(details.len(), 1);
+    let details = &details[0];
+    assert_eq!(details.label().as_deref(), Some(copy::DETAILS));
+    assert!(!details.is_expanded(), "Details starts closed");
+    // Shown: the short line and Details, and nothing of the points.
+    let shown = labels(&short);
+    assert_eq!(
+        shown.first().map(String::as_str),
+        Some(copy::SIGN_IN_POLICY_NOTE)
+    );
+    assert!(!shown.contains(&copy::TITLE.to_string()));
+    for (title, detail) in &points {
+        assert!(!shown.contains(&title.to_string()), "{title} is shown");
+        assert!(!shown.contains(detail), "{title}'s detail is shown");
+    }
+    // Inside Details: the heading and all six points, unchanged.
+    let inside = labels(&details.child().expect("the disclosure inside Details"));
+    assert_eq!(inside, labels(&full));
+    details.set_expanded(true);
+    let opened = labels(&short);
+    for (title, detail) in &points {
+        assert!(opened.contains(&title.to_string()), "{title} is missing");
+        assert!(opened.contains(detail), "{title}'s detail is missing");
+    }
 }
 
 /// The sign-in screen's "Development" label's tooltip, when it shows one.
@@ -6336,6 +6402,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "signed_out_shows_sign_in_and_records_the_launch",
         signed_out_shows_sign_in_and_records_the_launch,
+    ),
+    (
+        "the_sign_in_disclosure_is_short_only_on_a_site_build",
+        the_sign_in_disclosure_is_short_only_on_a_site_build,
     ),
     (
         "signed_out_names_a_development_site",

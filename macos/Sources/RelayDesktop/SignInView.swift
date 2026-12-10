@@ -172,9 +172,10 @@ struct SignInView: View {
     @ViewBuilder
     private var signIn: some View {
         // Signing in chooses to share only the sessions picked later: said
-        // before any button that makes that choice.
-        SharingDisclosureView(policy: SharingDisclosureCopy.signInPolicy,
-                              foreground: foreground, secondary: Color(red: 0.66, green: 0.72, blue: 0.78))
+        // before any button that makes that choice; a site build says it in
+        // one line over a closed Details.
+        SignInSharingDisclosure(skipOffered: model.skipOffered,
+                                foreground: foreground, secondary: Color(red: 0.66, green: 0.72, blue: 0.78))
             .zoomPadding(.bottom, 20)
         // From the click until the core's snapshot shows the attempt, no
         // second one starts.

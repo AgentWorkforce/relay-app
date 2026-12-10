@@ -3057,6 +3057,42 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.page, .sessions)
     }
 
+    /// Sign-in's sharing disclosure on a site build, whose core does not
+    /// offer Skip: one line that nothing uploads until chosen, over a closed
+    /// Details holding the heading and all six points unchanged.
+    func testSiteBuildSignInShowsTheShortLineOverClosedDetails() async {
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let signedOut = await eventually { model.isCoreConnected && model.phase == .signedOut }
+        XCTAssertTrue(signedOut)
+        XCTAssertFalse(model.skipOffered)
+        let points = SharingDisclosureCopy.points(policy: SharingDisclosureCopy.signInPolicy)
+        XCTAssertEqual(points.count, 6)
+        XCTAssertEqual(
+            SignInSharingDisclosure.layout(skipOffered: model.skipOffered),
+            .short(line: "Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another.",
+                   details: "Details", points: points)
+        )
+        XCTAssertFalse(SignInSharingDisclosure.detailsOpenAtFirst)
+    }
+
+    /// A build for agentrelay.com, whose core offers Skip, keeps sign-in's
+    /// full disclosure as before.
+    func testProductionSignInShowsTheFullDisclosure() async {
+        core.on("chat.projects") { _ in ["refreshing": false, "stale": false] }
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let signedOut = await eventually { model.isCoreConnected && model.phase == .signedOut }
+        XCTAssertTrue(signedOut)
+        XCTAssertTrue(model.skipOffered)
+        XCTAssertEqual(
+            SignInSharingDisclosure.layout(skipOffered: model.skipOffered),
+            .full(points: SharingDisclosureCopy.points(policy: SharingDisclosureCopy.signInPolicy))
+        )
+    }
+
     /// Learning the core has no Skip never moves the person off a Home they
     /// opened themselves before it connected.
     func testCoreWithoutSkipKeepsAHomeThePersonChose() async {

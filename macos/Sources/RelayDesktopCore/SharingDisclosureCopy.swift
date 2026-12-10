@@ -11,6 +11,9 @@ public enum SharingDisclosureCopy {
     public static let cliSessionsDetail = "Agent Relay reads the sessions you run in coding CLIs on this computer, such as Claude Code and Codex, from their local transcripts: your prompts, the agent's replies and its tool activity. Sharing a session uploads that content to your workspace."
     public static let policyTitle = "Your upload policy"
     public static let signInPolicyNote = "Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another."
+    /// The disclosure's whole text behind it, closed at first, in a site
+    /// build's sign-in, under `signInPolicyNote` alone.
+    public static let details = "Details"
     public static let relayNotUploaded = "Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that."
     public static let antigravityTitle = "Antigravity"
     public static let antigravityDetail = "Antigravity conversations include your requests, Antigravity's replies and the step records it saves with them, such as tool calls and reasoning, along with conversation titles and the subagent conversations it started."

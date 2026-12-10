@@ -14,6 +14,9 @@ pub const POLICY_TITLE: &str = "Your upload policy";
 /// After the policy line in sign-in, which always starts with "Only
 /// sessions I choose".
 pub const SIGN_IN_POLICY_NOTE: &str = "Nothing uploads until you turn on Upload session for a session, unless your organization's policy sets another.";
+/// The disclosure's whole text behind it, closed at first, in a site
+/// build's sign-in, under [`SIGN_IN_POLICY_NOTE`] alone.
+pub const DETAILS: &str = "Details";
 /// After the policy line, always.
 pub const RELAY_NOT_UPLOADED: &str = "Putting a session on the relay doesn't upload it: your upload policy and each session's Upload session switch decide that.";
 

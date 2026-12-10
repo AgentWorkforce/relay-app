@@ -66,8 +66,9 @@ impl App {
         });
         let panel = vbox(28, &[]);
         // Signing in chooses to share only the sessions picked later: said
-        // before any button that makes that choice, as the Mac does.
-        panel.append(&crate::ui::sharing_disclosure::disclosure(
+        // before any button that makes that choice, as the Mac does; a
+        // site build says it in one line over a closed Details.
+        panel.append(&crate::ui::sharing_disclosure::sign_in_disclosure(
             &crate::models::sign_in_disclosure_policy(),
         ));
         panel.append(&self.sign_in_choices(starting));

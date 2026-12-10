@@ -39,6 +39,7 @@ mod tests {
             ("cliSessionsDetail", copy::CLI_SESSIONS_DETAIL),
             ("policyTitle", copy::POLICY_TITLE),
             ("signInPolicyNote", copy::SIGN_IN_POLICY_NOTE),
+            ("details", copy::DETAILS),
             ("relayNotUploaded", copy::RELAY_NOT_UPLOADED),
             ("antigravityTitle", copy::ANTIGRAVITY_TITLE),
             ("antigravityDetail", copy::ANTIGRAVITY_DETAIL),
