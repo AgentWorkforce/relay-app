@@ -233,18 +233,7 @@ fn owned_privately(path: &Path) -> bool {
 /// included.
 #[cfg(target_os = "macos")]
 pub fn signed_by_anthropic(bundle: &Path) -> bool {
-    use security_framework::os::macos::code_signing::{Flags, SecRequirement, SecStaticCode};
-    let Some(url) = core_foundation::url::CFURL::from_path(bundle, true) else {
-        return false;
-    };
-    let Ok(code) = SecStaticCode::from_path(&url, Flags::NONE) else {
-        return false;
-    };
-    let Ok(requirement) = ANTHROPIC_REQUIREMENT.parse::<SecRequirement>() else {
-        return false;
-    };
-    code.check_validity(Flags::STRICT_VALIDATE, &requirement)
-        .is_ok()
+    crate::code_signing::static_valid(bundle, true, ANTHROPIC_REQUIREMENT)
 }
 
 #[cfg(not(target_os = "macos"))]
