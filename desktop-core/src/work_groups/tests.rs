@@ -2,6 +2,48 @@ use super::*;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 
+#[tokio::test]
+async fn v2_requires_explicit_local_opt_in_and_a_server_v2_traversal() {
+    for flag in [None, Some("0"), Some("true"), Some("")] {
+        let result = read_configured(flag, |version, _| {
+            assert_eq!(version, 1);
+            async { Ok(page("page-two")) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(result.negotiated_contract, None);
+    }
+    let result = read_configured(Some("1"), |version, _| {
+        assert_eq!(version, 2);
+        async {
+            Ok(serde_json::json!({"contract":"session-intel-work-groups/2","nextCursor":null}))
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(result.negotiated_contract, Some(2));
+    let refused = read_configured(None, |_, _| async {
+        Ok(serde_json::json!({"contract":"session-intel-work-groups/2","nextCursor":null}))
+    })
+    .await
+    .unwrap();
+    assert_eq!(refused.outcome, WorkGroupsOutcome::Unavailable);
+    assert_eq!(refused.negotiated_contract, None);
+}
+
+#[test]
+fn an_older_answer_does_not_enable_generated_labels() {
+    let answer: WorkGroupsAnswer = serde_json::from_value(serde_json::json!({
+        "outcome":"ok", "pages":[], "reason":null
+    }))
+    .unwrap();
+    assert_eq!(answer.negotiated_contract, None);
+    assert!(serde_json::to_value(answer)
+        .unwrap()
+        .get("negotiated_contract")
+        .is_none());
+}
+
 /// The pinned goldens in `shared/work-groups/`, as the apps test them.
 fn page(name: &str) -> Value {
     let text = match name {

@@ -165,7 +165,9 @@ impl App {
         list: &gtk::Box,
         drawn: &RefCell<String>,
     ) {
-        let shown: Vec<&WorkGroupTopic> = topics
+        let now = chrono::Utc::now();
+        let current: Vec<_> = topics.iter().map(|topic| topic.refreshed(now)).collect();
+        let shown: Vec<&WorkGroupTopic> = current
             .iter()
             .filter(|topic| topic.matches(search))
             .collect();
@@ -173,7 +175,6 @@ impl App {
             let groups = &state.work_groups;
             (groups.open.clone(), groups.missing.clone())
         });
-        let now = chrono::Utc::now();
         // Who is present now, by topic, in outline order.
         let present: Vec<Vec<bool>> = shown
             .iter()
@@ -291,6 +292,7 @@ fn work_group_row(
 /// Topics' row header and Home's Your work card header. The Mac's
 /// `WorkGroupTopicHeader` draws the same.
 pub(in crate::ui) fn work_group_header(topic: &WorkGroupTopic, present: &[bool]) -> gtk::Box {
+    let topic = topic.refreshed(chrono::Utc::now());
     let content = vbox(6, &[]);
     widgets::pad(&content, 14, None, None);
 
@@ -307,6 +309,10 @@ pub(in crate::ui) fn work_group_header(topic: &WorkGroupTopic, present: &[bool])
         top.append(&tag(WORK_GROUP_COMPLETED));
     }
     content.append(&top);
+
+    if !topic.generated_summary.is_empty() {
+        content.append(&text(&topic.generated_summary, &["secondary"]).wrapped());
+    }
 
     if !topic.pull_requests.is_empty() {
         let pulls: Vec<String> = topic.pull_requests.iter().map(|pull| pull.text()).collect();

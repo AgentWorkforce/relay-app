@@ -25,6 +25,22 @@ use std::future::Future;
 /// Pages one traversal may take before it is abandoned as unavailable.
 pub const MAX_PAGES: usize = 20;
 
+/// Opt-in only after the owner admits the server's Beta rollout. Unset,
+/// malformed and all other values keep the production read on contract 1.
+pub const V2_ENVIRONMENT: &str = "AGENT_RELAY_WORK_GROUPS_V2";
+
+async fn read_configured<F, Fut>(
+    environment: Option<&str>,
+    fetch: F,
+) -> Result<WorkGroupsAnswer, RpcError>
+where
+    F: FnMut(u8, Option<String>) -> Fut,
+    Fut: Future<Output = Result<Value, CloudError>>,
+{
+    let enabled = environment == Some("1");
+    read_versioned(fetch, if enabled { 2 } else { 1 }, enabled).await
+}
+
 /// Reads every page of one traversal through `fetch`, which asks for the
 /// page after `cursor` (the first page for `None`). A stale cursor restarts
 /// the traversal once, from the first page; pages already read are dropped,
@@ -102,6 +118,7 @@ where
             match next {
                 None => {
                     return Ok(WorkGroupsAnswer {
+                        negotiated_contract: (version == 2).then_some(2),
                         outcome: WorkGroupsOutcome::Ok,
                         pages,
                         reason: None,
@@ -128,6 +145,7 @@ fn contract_name(version: u8) -> &'static str {
 
 fn missing(outcome: WorkGroupsOutcome, reason: Option<String>) -> WorkGroupsAnswer {
     WorkGroupsAnswer {
+        negotiated_contract: None,
         outcome,
         pages: Vec::new(),
         reason,
@@ -198,7 +216,9 @@ pub async fn call(core: &Core, method: &str, raw: Value) -> Option<Result<Value,
                 ));
             }
             let cloud = &core.plugins.cloud;
-            read_versioned(
+            let config = core.config();
+            read_configured(
+                config.env.get(V2_ENVIRONMENT).map(String::as_str),
                 |version, cursor| {
                     cloud.request(
                         "GET",
@@ -206,8 +226,6 @@ pub async fn call(core: &Core, method: &str, raw: Value) -> Option<Result<Value,
                         None,
                     )
                 },
-                1,
-                false,
             )
             .await
         })

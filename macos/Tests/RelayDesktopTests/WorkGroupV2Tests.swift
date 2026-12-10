@@ -5,6 +5,33 @@ import XCTest
 final class WorkGroupV2Tests: XCTestCase {
     private let now = WorkGroupsTests.date("2000-01-01T00:15:00Z")
 
+    func testProductionLabelsRequireNegotiatedV2AndExpireWithoutMembershipChanges() throws {
+        let value = try WorkGroupsTests.json("v2-a-exact-labelled")
+        let answer = WorkGroupsAnswer(negotiatedContract: 2, outcome: .ok, pages: [value])
+        let shown = try XCTUnwrap(WorkGroupTopic.topics(answer, workspace: "example-workspace", now: now))
+        XCTAssertEqual(shown.first?.label, "Bucket and worker migration")
+        XCTAssertTrue(shown.first?.generatedSummary.hasPrefix("Moving the pipeline buckets") == true)
+        let expired = try XCTUnwrap(WorkGroupTopic.topics(answer, workspace: "example-workspace", now: WorkGroupsTests.date("2000-01-03T00:00:00Z")))
+        XCTAssertEqual(expired.first?.label, WorkGroupsCopy.untitled)
+        XCTAssertEqual(expired.first?.generatedSummary, "")
+        XCTAssertEqual(shown.first?.members, expired.first?.members)
+        guard case let .object(original) = value else { XCTFail("Expected a page object"); return }
+        var off = original
+        off["labels"] = .object(["state": .string("off")])
+        let disabled = WorkGroupsAnswer(negotiatedContract: 2, outcome: .ok, pages: [.object(off)])
+        let plain = try XCTUnwrap(WorkGroupTopic.topics(disabled, workspace: "example-workspace", now: now))
+        XCTAssertEqual(plain.first?.label, WorkGroupsCopy.untitled)
+        XCTAssertEqual(plain.first?.generatedSummary, "")
+        XCTAssertEqual(plain.first?.members, shown.first?.members)
+        XCTAssertNil(WorkGroupTopic.topics(answer, workspace: "another-workspace", now: now))
+        XCTAssertNil(WorkGroupTopic.topics(WorkGroupsAnswer(outcome: .ok, pages: [value]), workspace: "example-workspace", now: now))
+        XCTAssertNil(WorkGroupTopic.topics(WorkGroupsAnswer(negotiatedContract: 3, outcome: .ok, pages: [value]), workspace: "example-workspace", now: now))
+        let semantic = WorkGroupsAnswer(negotiatedContract: 2, outcome: .ok, pages: [try WorkGroupsTests.json("v2-d-semantic-labelled")])
+        let exact = try XCTUnwrap(WorkGroupTopic.topics(semantic, workspace: "example-workspace", now: now))
+        XCTAssertFalse(exact.isEmpty)
+        XCTAssertFalse(exact.contains { $0.id.hasPrefix("wg_semantic_") })
+    }
+
     func testCanonicalLabelledExactGroupHasSeparateTitleAndSummary() throws {
         let page = try WorkGroupsTests.page("v2-a-exact-labelled")
         let groups = try WorkGroupsTraversal.groups([page], workspace: "example-workspace")

@@ -13750,21 +13750,28 @@ public struct WorkEvidence: Codable, Equatable, Hashable, Sendable {
 
 /// `work_groups.read`'s result: one whole traversal, or why there is none.
 public struct WorkGroupsAnswer: Codable, Equatable, Hashable, Sendable {
+    /// Contract 2 only after this core opted in and the server served a
+    /// complete v2 traversal. Absent from older cores and all v1 answers.
+    /// Apps require this marker before displaying generated labels.
+    public let negotiatedContract: Int?
     public let outcome: WorkGroupsOutcome
     /// Every page of the traversal, verbatim (contract
-    /// `session-intel-work-groups/1`), when the outcome is `ok`; else empty.
+    /// `session-intel-work-groups/1` or explicitly negotiated `/2`), when
+    /// the outcome is `ok`; else empty.
     /// The apps check the pages as one consistent answer before showing any.
     public let pages: [JSONValue]
     /// The control plane's own words when the outcome is not `ok`.
     public let reason: String?
 
-    public init(outcome: WorkGroupsOutcome, pages: [JSONValue], reason: String? = nil) {
+    public init(negotiatedContract: Int? = nil, outcome: WorkGroupsOutcome, pages: [JSONValue], reason: String? = nil) {
+        self.negotiatedContract = negotiatedContract
         self.outcome = outcome
         self.pages = pages
         self.reason = reason
     }
 
     enum CodingKeys: String, CodingKey {
+        case negotiatedContract = "negotiated_contract"
         case outcome
         case pages
         case reason
@@ -13772,6 +13779,7 @@ public struct WorkGroupsAnswer: Codable, Equatable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.negotiatedContract = try c.decodeIfPresent(Int.self, forKey: .negotiatedContract)
         self.outcome = try c.decode(WorkGroupsOutcome.self, forKey: .outcome)
         self.pages = try c.decode([JSONValue].self, forKey: .pages)
         self.reason = try c.decodeIfPresent(String.self, forKey: .reason)
@@ -13779,6 +13787,7 @@ public struct WorkGroupsAnswer: Codable, Equatable, Hashable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.negotiatedContract, forKey: .negotiatedContract)
         try c.encode(self.outcome, forKey: .outcome)
         try c.encode(self.pages, forKey: .pages)
         try c.encode(self.reason, forKey: .reason)

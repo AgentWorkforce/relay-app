@@ -4,8 +4,8 @@
 //! Mac's `macos/Sources/RelayDesktopCore/WorkGroups.swift` is the reference;
 //! the words and the nesting match it.
 
+mod reader;
 mod v2;
-use agent_relay_desktop_core::contract::work_groups::{WorkGroupsAnswer, WorkGroupsOutcome};
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
@@ -346,7 +346,7 @@ impl WorkGroupTopic {
         Self::with_generated_labels(group, now, false)
     }
 
-    /// Future contract qualification only; beta callers keep generated labels off.
+    /// Labels are enabled only for a traversal explicitly negotiated by the core.
     pub fn with_generated_labels(group: &WorkGroup, now: DateTime<Utc>, enabled: bool) -> Self {
         let display = if enabled {
             v2::display(&group.raw, now)
@@ -464,51 +464,6 @@ impl WorkGroupTopic {
                 .pull_requests
                 .iter()
                 .any(|pull| pull.text().to_lowercase().contains(&search))
-    }
-
-    /// The topics a `work_groups.read` answer gives for `workspace`, or
-    /// `None` when Topics should show Skip's projects: the read was
-    /// unavailable or denied, or its pages are not one consistent traversal.
-    pub fn from_answer(answer: &WorkGroupsAnswer, workspace: &str) -> Option<Vec<Self>> {
-        if answer.outcome != WorkGroupsOutcome::Ok {
-            return None;
-        }
-        let pages = answer
-            .pages
-            .iter()
-            .map(|page| serde_json::from_value::<WorkGroupsPage>(page.clone()))
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?;
-        if pages
-            .iter()
-            .any(|page| page.contract != WORK_GROUPS_CONTRACT)
-        {
-            return None;
-        }
-        work_groups_traversal(&pages, workspace)
-            .ok()
-            .map(|groups| Self::list(&groups))
-    }
-
-    /// Open requests first, then open and unknown work, finished work last;
-    /// otherwise the pipeline's own order.
-    pub fn list(groups: &[WorkGroup]) -> Vec<Self> {
-        let rank = |topic: &Self| {
-            if topic.open_requests > 0 {
-                0
-            } else if topic.state == WorkGroupState::Completed {
-                2
-            } else {
-                1
-            }
-        };
-        let mut topics: Vec<Self> = groups
-            .iter()
-            .filter(|group| group.kind != "semantic")
-            .map(Self::new)
-            .collect();
-        topics.sort_by_key(rank);
-        topics
     }
 }
 

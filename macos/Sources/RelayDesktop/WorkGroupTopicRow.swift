@@ -53,6 +53,7 @@ struct WorkGroupTopicHeader: View {
     @Environment(\.uiZoom) private var zoom
 
     var body: some View {
+        let topic = self.topic.refreshed(at: now)
         VStack(alignment: .leading, spacing: zoom.scale(6)) {
             HStack(alignment: .firstTextBaseline, spacing: zoom.scale(6)) {
                 Text(topic.label).zoomFont(size: 14, weight: .semibold).lineLimit(2)
@@ -60,6 +61,10 @@ struct WorkGroupTopicHeader: View {
                 Spacer(minLength: 8)
                 if topic.suggested { tag(WorkGroupsCopy.suggested) }
                 if topic.state == .completed { tag(WorkGroupsCopy.completed) }
+            }
+            if !topic.generatedSummary.isEmpty {
+                Text(topic.generatedSummary).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             if !topic.pullRequests.isEmpty {
                 Label(topic.pullRequests.map(\.text).joined(separator: ", "), systemImage: "arrow.triangle.pull")

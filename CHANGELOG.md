@@ -14,6 +14,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS:** Work-group topics can show a separate generated title and summary after the workspace's v2 rollout is explicitly enabled. Labels expire back to the task label, and automatic semantic groups remain unavailable. The feature stays off by default.
+
+- **Linux and Windows:** Work-group topics match macOS's admitted v2 titles and summaries, with the same expiry and membership checks. The feature stays off by default.
+
 - **Linux and Windows:** Sign-in redraws preserve a scroll position that is still being restored, including when settings arrive before the replacement has finished its layout. Errors still scroll into view.
 
 - **Sign-in and setup are shorter.** On macOS and Linux, the sign-in screen no longer shows the *Before you choose what to share* explainer, and on macOS, Linux and Windows the command-line install and setup no longer print it before asking for an upload policy. It is still in Settings › Session sharing, next to the upload policy it describes.
