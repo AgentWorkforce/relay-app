@@ -2137,8 +2137,16 @@ adding it turns on the core's Antigravity hooks (`antigravity_direct_delivery`,
 `~/.gemini/config/hooks.json`) and installs a managed stdio MCP bridge in
 `~/.gemini/config/mcp_config.json` under `mcpServers`. The bridge keeps its
 revocable provider grant inside Core and forwards calls with the current
-conversation's identity; the configuration contains no grant. Uninstalling it,
-or clearing it in the chooser, takes both out and
+conversation's identity; the configuration contains no grant. With a grant
+already available, the chooser and Add provider write the MCP entry before
+returning; a grant that arrives later is installed by the normal refresh.
+The row says **Tools installed** because a chat's own `join_relay` call, not
+file setup, verifies that chat. After adding or repairing Antigravity, quit
+and reopen it before starting a new chat so its tool catalog is loaded. The
+Stop hook waits through a five-second idle window, with up to two additional
+seconds for an in-flight response. A message arriving later stays queued for
+the chat's next turn. Uninstalling it, or
+clearing it in the chooser, takes both out and
 leaves other servers. Its one row merges the two: hooks on with no entry say
 **Tools not added**, a file that is not a JSON object is left unchanged and
 named, and a ready row tells the person a chat goes on the relay with

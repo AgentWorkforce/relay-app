@@ -162,7 +162,7 @@ impl Installer {
 }
 
 /// The row once the MCP entry is ready and the hooks are on.
-pub(super) const READY: &str = "Agent Relay's tools are in Antigravity's ~/.gemini/config/mcp_config.json and its hooks are in ~/.gemini/config/hooks.json. If Antigravity was open when you added it, restart Antigravity to load the tools. Then ask a chat to ‘go on the relay’: it joins with the join_relay tool. Messages reach a chat at its next step or when its turn ends.";
+pub(super) const READY: &str = "Agent Relay's tools and hooks are installed. After adding or repairing Antigravity, quit and reopen it, then start a new chat and ask it to ‘go on the relay’. That chat must call the join_relay tool; file setup alone does not verify that a running chat loaded the tools. If the tool is missing, repair Antigravity in Providers and reopen it. Messages arriving after a chat finishes wait for its next turn.";
 /// Messaging is on, from Settings or an earlier build, without the tools.
 pub(super) const NO_TOOLS: &str = "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json, but its tools are not in ~/.gemini/config/mcp_config.json, so Antigravity chats cannot go on the relay. Add Antigravity to put them there.";
 /// A config file the entry cannot be written into safely.
@@ -189,7 +189,7 @@ pub(super) fn merge(hooks: &Row, mcp: &ToolIntegration) -> (String, String, Stri
         "not_installed" => own(hooks.state, hooks.label, &hooks.detail),
         _ if !mcp.selected => own("action_required", "Tools not added", NO_TOOLS),
         _ if matches!(mcp.state.as_str(), "configured" | "installed") => {
-            own(&mcp.state, &mcp.status_label, READY)
+            own("installed", "Tools installed", READY)
         }
         _ => entry(),
     }
@@ -258,18 +258,96 @@ mod tests {
             std::collections::BTreeMap::from([(ID.into(), "fixture-only-grant".into())]),
         );
         app.select(vec![ID.into()], Some(&binding), None).unwrap();
-        assert!(app.refresh(Some(&binding)).is_empty());
         let config = fs::read_to_string(home.join(".gemini/config/mcp_config.json")).unwrap();
         let mcp: Value = serde_json::from_str(&config).unwrap();
         assert!(!config.contains("fixture-only-grant"));
         assert_eq!(mcp["mcpServers"][NAME]["args"][0], "antigravity-mcp");
         assert!(app.antigravity_delivery_on());
         assert!(app.antigravity_dispatch_hosted(Some(&binding)).is_some());
+        assert!(app.refresh(Some(&binding)).is_empty());
         let before = app.report(Some(&binding), None).tools.into_iter().find(|tool| tool.id == ID).unwrap();
         assert_eq!(before.status_label, "Messaging unavailable");
         app.set_antigravity_attestation_source(std::sync::Arc::new(|| true));
-        let ready = app.report(Some(&binding), None).tools.into_iter().find(|tool| tool.id == ID).unwrap();
+        let ready = app
+            .report(Some(&binding), None)
+            .tools
+            .into_iter()
+            .find(|tool| tool.id == ID)
+            .unwrap();
+        assert_eq!(
+            (ready.state.as_str(), ready.status_label.as_str()),
+            ("installed", "Tools installed")
+        );
         assert_eq!(ready.detail, READY);
+    }
+
+    #[test]
+    fn adding_antigravity_installs_its_mcp_entry_before_returning() {
+        if !SUPPORTED {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        assert!(!home.join(".gemini/config/mcp_config.json").exists());
+        assert!(!home.join(".gemini/config/hooks.json").exists());
+        let app = fixture(home);
+        let binding = Binding {
+            site_url: "https://agentrelay.com".into(),
+            workspace_id: "workspace".into(),
+            account_id: "account".into(),
+        };
+        app.set_provider_credentials(
+            &binding,
+            std::collections::BTreeMap::from([(ID.into(), "fixture-only-grant".into())]),
+        );
+
+        let report = app.manage(ID, "enable", Some(&binding), None).unwrap();
+        let tool = report.tools.iter().find(|tool| tool.id == ID).unwrap();
+        assert!(tool.selected);
+        let config: Value =
+            serde_json::from_slice(&fs::read(home.join(".gemini/config/mcp_config.json")).unwrap())
+                .unwrap();
+        assert_eq!(config["mcpServers"][NAME]["args"][0], "antigravity-mcp");
+        assert!(app.antigravity_delivery_on());
+        let hooks: Value =
+            serde_json::from_slice(&fs::read(home.join(".gemini/config/hooks.json")).unwrap())
+                .unwrap();
+        assert_eq!(hooks["agent-relay"]["Stop"][0]["timeout"], 10);
+        assert!(hooks["agent-relay"]["Stop"][0]["command"]
+            .as_str()
+            .unwrap()
+            .contains("antigravity-hook --event stop"));
+    }
+
+    #[test]
+    fn fresh_add_finishes_when_the_provider_grant_arrives_later() {
+        if !SUPPORTED {
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        fs::create_dir_all(home.join(".gemini/antigravity")).unwrap();
+        let app = fixture(home);
+        let binding = Binding {
+            site_url: "https://agentrelay.com".into(),
+            workspace_id: "workspace".into(),
+            account_id: "account".into(),
+        };
+
+        app.manage(ID, "enable", Some(&binding), None).unwrap();
+        assert!(app.antigravity_delivery_on());
+        assert!(!home.join(".gemini/config/mcp_config.json").exists());
+
+        app.set_provider_credentials(
+            &binding,
+            std::collections::BTreeMap::from([(ID.into(), "fixture-only-grant".into())]),
+        );
+        assert!(app.refresh(Some(&binding)).is_empty());
+        let config: Value =
+            serde_json::from_slice(&fs::read(home.join(".gemini/config/mcp_config.json")).unwrap())
+                .unwrap();
+        assert_eq!(config["mcpServers"][NAME]["args"][0], "antigravity-mcp");
     }
 
     #[test]
