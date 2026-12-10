@@ -1,6 +1,7 @@
 //! The same goldens and cases as the Mac's `WorkGroupsTests.swift`.
 
 use super::*;
+use agent_relay_desktop_core::contract::work_groups::{WorkGroupsAnswer, WorkGroupsOutcome};
 
 fn page(name: &str) -> WorkGroupsPage {
     let text = match name {
@@ -284,6 +285,7 @@ fn a_core_answer_becomes_topics_only_when_it_is_one_traversal() {
         "../../../../shared/work-groups/after-revocation.json"
     ));
     let answer = |outcome, pages: Vec<serde_json::Value>| WorkGroupsAnswer {
+        negotiated_contract: None,
         outcome,
         pages,
         reason: None,
@@ -445,6 +447,7 @@ fn beta_rejects_unexpected_v2_and_ignores_generated_labels_and_semantic_groups()
     assert_eq!(topic.label, WORK_GROUP_UNTITLED);
     assert!(topic.generated_summary.is_empty());
     let answer = WorkGroupsAnswer {
+        negotiated_contract: None,
         outcome: WorkGroupsOutcome::Ok,
         pages: vec![serde_json::from_str(include_str!(
             "../../../../shared/work-groups/v2-a-exact-labelled.json"
@@ -457,4 +460,77 @@ fn beta_rejects_unexpected_v2_and_ignores_generated_labels_and_semantic_groups()
     assert!(WorkGroupTopic::list(&groups)
         .iter()
         .all(|topic| !topic.id.starts_with("semantic")));
+}
+
+#[test]
+fn admitted_v2_labels_expire_without_changing_membership() {
+    let page = serde_json::from_str(include_str!(
+        "../../../../shared/work-groups/v2-a-exact-labelled.json"
+    ))
+    .unwrap();
+    let answer = WorkGroupsAnswer {
+        negotiated_contract: Some(2),
+        outcome: WorkGroupsOutcome::Ok,
+        pages: vec![page],
+        reason: None,
+    };
+    let shown =
+        WorkGroupTopic::from_answer_at(&answer, "example-workspace", at("2000-01-01T00:15:00Z"))
+            .unwrap();
+    assert_eq!(shown[0].label, "Bucket and worker migration");
+    assert!(shown[0]
+        .generated_summary
+        .starts_with("Moving the pipeline buckets"));
+    let expired =
+        WorkGroupTopic::from_answer_at(&answer, "example-workspace", at("2000-01-03T00:00:00Z"))
+            .unwrap();
+    assert_eq!(expired[0].label, WORK_GROUP_UNTITLED);
+    assert!(expired[0].generated_summary.is_empty());
+    assert_eq!(shown[0].members, expired[0].members);
+    let mut disabled = answer.clone();
+    disabled.pages[0]["labels"]["state"] = serde_json::json!("off");
+    let plain =
+        WorkGroupTopic::from_answer_at(&disabled, "example-workspace", at("2000-01-01T00:15:00Z"))
+            .unwrap();
+    assert_eq!(plain[0].label, WORK_GROUP_UNTITLED);
+    assert!(plain[0].generated_summary.is_empty());
+    assert_eq!(plain[0].members, shown[0].members);
+    assert!(WorkGroupTopic::from_answer_at(
+        &answer,
+        "another-workspace",
+        at("2000-01-01T00:15:00Z")
+    )
+    .is_none());
+    let mut unmarked = answer.clone();
+    unmarked.negotiated_contract = None;
+    assert!(WorkGroupTopic::from_answer(&unmarked, "example-workspace").is_none());
+    let mut unknown = answer;
+    unknown.negotiated_contract = Some(3);
+    assert!(WorkGroupTopic::from_answer(&unknown, "example-workspace").is_none());
+}
+
+#[test]
+fn v2_admission_never_enables_semantic_groups_or_relabels_v1() {
+    let mut answer = WorkGroupsAnswer {
+        negotiated_contract: Some(2),
+        outcome: WorkGroupsOutcome::Ok,
+        pages: vec![serde_json::from_str(include_str!(
+            "../../../../shared/work-groups/v2-d-semantic-labelled.json"
+        ))
+        .unwrap()],
+        reason: None,
+    };
+    let shown =
+        WorkGroupTopic::from_answer_at(&answer, "example-workspace", at("2000-01-01T00:15:00Z"))
+            .unwrap();
+    assert!(!shown.is_empty());
+    assert!(shown
+        .iter()
+        .all(|topic| !topic.id.starts_with("wg_semantic_")));
+    answer.pages =
+        vec![
+            serde_json::from_str(include_str!("../../../../shared/work-groups/page-one.json"))
+                .unwrap(),
+        ];
+    assert!(WorkGroupTopic::from_answer(&answer, "example-workspace").is_none());
 }

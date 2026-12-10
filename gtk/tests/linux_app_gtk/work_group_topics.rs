@@ -392,8 +392,19 @@ fn an_outage_and_a_refusal_both_show_unavailable(runtime: &tokio::runtime::Runti
 /// A session's presence lapses at its expiry, without another read.
 fn a_topics_presence_lapses_at_its_expiry(runtime: &tokio::runtime::Runtime) {
     let present = |seconds| {
-        let members = vec![member("codex", "one", json!("Lead session"), present_for(seconds))];
-        read(vec![group("explicit.export", "explicit", json!(EXPORT), "open", members)])
+        let members = vec![member(
+            "codex",
+            "one",
+            json!("Lead session"),
+            present_for(seconds),
+        )];
+        read(vec![group(
+            "explicit.export",
+            "explicit",
+            json!(EXPORT),
+            "open",
+            members,
+        )])
     };
     // The presence's clock starts once the app has started and drawn the
     // topics, so a slow start cannot spend it before it is first shown.
@@ -441,7 +452,53 @@ fn another_workspace_never_sees_the_last_ones_work_groups(runtime: &tokio::runti
         .with_state(|state| state.work_groups.topics.is_none()));
 }
 
+fn negotiated_v2_labels_are_shown_only_with_the_core_marker(runtime: &tokio::runtime::Runtime) {
+    let mut page: Value = serde_json::from_str(include_str!(
+        "../../../shared/work-groups/v2-a-exact-labelled.json"
+    ))
+    .unwrap();
+    page["workspace"] = json!(WORKSPACE);
+    let now = chrono::Utc::now();
+    page["asOf"] = json!(now.to_rfc3339());
+    page["groups"][0]["generation"]["generatedAt"] =
+        json!((now - chrono::Duration::minutes(1)).to_rfc3339());
+    page["groups"][0]["generation"]["expiresAt"] =
+        json!((now + chrono::Duration::hours(1)).to_rfc3339());
+    let title = page["groups"][0]["title"].as_str().unwrap().to_owned();
+    let summary = page["groups"][0]["generatedSummary"]["text"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let answer = check::<agent_relay_desktop_core::contract::method::WorkGroupsRead>(json!({
+        "negotiated_contract":2, "outcome":"ok", "pages":[page], "reason":null
+    }));
+    let case = topics(runtime, |core| core.answer(READ, answer.clone()));
+    case.pump(|case| says(case, &title) && says(case, &summary));
+    assert!(says(&case, "3 sessions"));
+    let mut off = answer.clone();
+    off["pages"][0]["labels"]["state"] = json!("off");
+    case.core.answer(READ, off);
+    read_again(&case);
+    case.pump(|case| !says(case, &title) && !says(case, &summary));
+    assert!(says(&case, WORK_GROUP_UNTITLED) && says(&case, "3 sessions"));
+    case.core.answer(READ, answer.clone());
+    read_again(&case);
+    case.pump(|case| says(case, &title) && says(case, &summary));
+    let mut unmarked = answer;
+    unmarked
+        .as_object_mut()
+        .unwrap()
+        .remove("negotiated_contract");
+    case.core.answer(READ, unmarked);
+    read_again(&case);
+    case.pump(|case| !says(case, &title) && !says(case, &summary));
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "negotiated_v2_labels_are_shown_only_with_the_core_marker",
+        negotiated_v2_labels_are_shown_only_with_the_core_marker,
+    ),
     (
         "topics_list_the_work_groups_read_for_the_person",
         topics_list_the_work_groups_read_for_the_person,

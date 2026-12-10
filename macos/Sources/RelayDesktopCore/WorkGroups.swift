@@ -236,7 +236,7 @@ public struct WorkGroupTopic: Identifiable, Equatable, Sendable {
     public init(_ group: WorkGroup, now: Date = Date(), allowGeneratedLabels: Bool = false) {
         id = group.id
         let summary = group.summary?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        // Beta does not enable model-authored labels. Parser tests opt in explicitly.
+        // Only an explicitly negotiated traversal enables model-authored labels.
         let display = allowGeneratedLabels ? WorkGroupV2.display(group.raw, at: now) : (title: nil as String?, summary: nil as String?)
         label = display.title ?? (summary.isEmpty ? WorkGroupsCopy.untitled : summary)
         generatedSummary = display.summary ?? ""
@@ -293,11 +293,15 @@ public struct WorkGroupTopic: Identifiable, Equatable, Sendable {
     /// Open requests first, then open and unknown work, finished work last;
     /// otherwise the pipeline's own order.
     public static func list(_ groups: [WorkGroup]) -> [Self] {
+        list(groups, now: Date(), allowGeneratedLabels: false)
+    }
+
+    private static func list(_ groups: [WorkGroup], now: Date, allowGeneratedLabels: Bool) -> [Self] {
         func rank(_ topic: Self) -> Int {
             if topic.openRequests > 0 { return 0 }
             return topic.state == .completed ? 2 : 1
         }
-        return groups.filter { $0.kind != "semantic" }.map { Self($0) }.enumerated().sorted { lhs, rhs in
+        return groups.filter { $0.kind != "semantic" }.map { Self($0, now: now, allowGeneratedLabels: allowGeneratedLabels) }.enumerated().sorted { lhs, rhs in
             let left = rank(lhs.element), right = rank(rhs.element)
             return left != right ? left < right : lhs.offset < rhs.offset
         }.map(\.element)
@@ -343,15 +347,19 @@ public struct WorkGroupTopic: Identifiable, Equatable, Sendable {
 
 extension WorkGroupTopic {
     /// The topics a `work_groups.read` answer gives for `workspace`, or nil
-    /// when Topics should show Skip's projects: the read was unavailable or
-    /// denied, or its pages are not one consistent traversal.
-    public static func topics(_ answer: WorkGroupsAnswer, workspace: String) -> [WorkGroupTopic]? {
+    /// for an unavailable or denied read, or pages that are not one
+    /// consistent traversal. The caller keeps its unavailable/session view.
+    public static func topics(_ answer: WorkGroupsAnswer, workspace: String, now: Date = Date()) -> [WorkGroupTopic]? {
         guard answer.outcome == .ok else { return nil }
+        guard answer.negotiatedContract == nil || answer.negotiatedContract == 2 else { return nil }
+        let v2 = answer.negotiatedContract == 2
+        let expected = v2 ? WorkGroupsPage.contractV2 : WorkGroupsPage.contract
         let encoder = JSONEncoder()
         guard let pages = try? answer.pages.map({ try WorkGroupsPage.decode(encoder.encode($0)) }),
-              pages.allSatisfy({ $0.contract == WorkGroupsPage.contract }),
+              pages.allSatisfy({ $0.contract == expected }),
               let groups = try? WorkGroupsTraversal.groups(pages, workspace: workspace) else { return nil }
-        return list(groups)
+        let labels = v2 && pages.first?.labels?.state == "on"
+        return list(groups, now: now, allowGeneratedLabels: labels)
     }
 }
 

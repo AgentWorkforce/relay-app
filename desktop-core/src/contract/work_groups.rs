@@ -8,9 +8,15 @@ use serde_json::Value;
 /// `work_groups.read`'s result: one whole traversal, or why there is none.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema, Deserialize)]
 pub struct WorkGroupsAnswer {
+    /// Contract 2 only after this core opted in and the server served a
+    /// complete v2 traversal. Absent from older cores and all v1 answers.
+    /// Apps require this marker before displaying generated labels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub negotiated_contract: Option<u8>,
     pub outcome: WorkGroupsOutcome,
     /// Every page of the traversal, verbatim (contract
-    /// `session-intel-work-groups/1`), when the outcome is `ok`; else empty.
+    /// `session-intel-work-groups/1` or explicitly negotiated `/2`), when
+    /// the outcome is `ok`; else empty.
     /// The apps check the pages as one consistent answer before showing any.
     pub pages: Vec<Value>,
     /// The control plane's own words when the outcome is not `ok`.

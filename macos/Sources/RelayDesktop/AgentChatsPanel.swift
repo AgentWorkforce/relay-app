@@ -106,16 +106,20 @@ struct AgentChatsPanel: View {
                 Text(source.label).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
                 switch source {
                 case let .workGroups(all):
-                    let topics = all.filter { $0.matches(search) }
-                    if topics.isEmpty {
-                        Text(search.isEmpty ? WorkGroupsCopy.empty : WorkGroupsCopy.noMatch)
-                            .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(.vertical, 8)
-                    }
-                    ScrollView {
-                        LazyVStack(spacing: 0) {
-                            ForEach(topics) { topic in
-                                WorkGroupTopicRow(topic: topic)
-                                Divider().overlay(CloudTheme.border)
+                    TimelineView(.periodic(from: .now, by: 30)) { context in
+                        let topics = all.map { $0.refreshed(at: context.date) }.filter { $0.matches(search) }
+                        VStack(alignment: .leading, spacing: zoom.scale(10)) {
+                            if topics.isEmpty {
+                                Text(search.isEmpty ? WorkGroupsCopy.empty : WorkGroupsCopy.noMatch)
+                                    .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(.vertical, 8)
+                            }
+                            ScrollView {
+                                LazyVStack(spacing: 0) {
+                                    ForEach(topics) { topic in
+                                        WorkGroupTopicRow(topic: topic)
+                                        Divider().overlay(CloudTheme.border)
+                                    }
+                                }
                             }
                         }
                     }
