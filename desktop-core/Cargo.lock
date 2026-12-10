@@ -69,7 +69,7 @@ dependencies = [
 [[package]]
 name = "agent-relay-node"
 version = "0.1.0"
-source = "git+https://github.com/AgentWorkforce/relay?rev=4ab72147860afd2fb5ea76c83e50f90b36248d4e#4ab72147860afd2fb5ea76c83e50f90b36248d4e"
+source = "git+https://github.com/AgentWorkforce/relay?rev=a0be984514427c439f3d90822ffc02d12ad89491#a0be984514427c439f3d90822ffc02d12ad89491"
 dependencies = [
  "anyhow",
  "atomicwrites",

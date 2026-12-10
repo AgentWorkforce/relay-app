@@ -94,7 +94,7 @@ fn a_profile_installs_an_antigravity_sidecar_for_its_own_socket() {
         &fs::read(home.join(".gemini/config/sidecars/agent-relay-wake/sidecar.json")).unwrap(),
     )
     .unwrap();
-    assert_eq!(sidecar["args"], serde_json::json!(["antigravity-sidecar", "--profile", "devaws"]));
+    assert_eq!(sidecar["args"], serde_json::json!(["antigravity-sidecar", "--profile=devaws"]));
 }
 
 /// The executable a site profile's entries run: its own copy when built to
