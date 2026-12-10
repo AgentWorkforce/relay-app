@@ -99,7 +99,7 @@ service-callers-dev-attest = []
 # Move it in desktop-core and gtk together.
 # Review dependency: relay #2400. Held until reviewed and merged; update to
 # the accepted Core revision in both manifests before landing this branch.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "ef78df61dfac0fba2ff1a473f1cd5c52409f9a19", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "056bd645831edf5ced66059e6f4346e95be3ce13", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
