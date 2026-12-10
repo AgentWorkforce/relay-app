@@ -1883,8 +1883,11 @@ fn settings_and_back_to_sessions_navigate(runtime: &tokio::runtime::Runtime) {
     case.app.open_section(Section::Settings);
     assert_eq!(case.app.page(), Page::Settings(Pane::General));
     assert!(shell.sidebar.is_visible());
-    assert!(shell.topbar.is_visible());
-    assert!(shell.topbar_separator.is_visible());
+    assert!(
+        !shell.topbar.is_visible(),
+        "Settings owns its content heading"
+    );
+    assert!(!shell.topbar_separator.is_visible());
     assert!(shell.settings_back.is_visible());
     assert!(shell.settings_back.is_ancestor(&shell.header));
     assert!(buttons(&shell.sidebar, "Back to sessions").is_empty());

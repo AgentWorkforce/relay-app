@@ -46,7 +46,7 @@ import XCTest
         }
     }
 
-    func testDiagnosticsHasOneContentHeadingAndOneSidebarDestination() async throws {
+    func testDiagnosticsHasOneContentHeading() async throws {
         let core = FakeCore()
         defer { core.stop() }
         let suite = "settings-parity-\(UUID())"
@@ -59,7 +59,7 @@ import XCTest
         let updater = AppUpdater(defaults: defaults, development: true, terminate: {})
         let host = NSHostingView(rootView: WorkspaceShell(relay: model.relay, updater: updater) {
             SettingsPaneView(pane: .diagnostics, updater: updater)
-        }.environment(model).background(CloudTheme.background))
+        }.environment(model).environment(\.uiZoom, UIZoom(percent: 100)).background(CloudTheme.background))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 780),
             styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
@@ -67,17 +67,28 @@ import XCTest
         window.orderFront(nil)
         defer { window.close() }
         try await Task.sleep(for: .milliseconds(200))
-        let text = try recognize(host).compactMap { $0.topCandidates(1).first?.string }
-        XCTAssertEqual(text.filter { $0 == "Diagnostics" }.count, 2, "One sidebar destination and one content title")
+        // Provider rows and scrolling affect whether the sidebar destination is
+        // visible. Keep the whole shell, including any duplicate topbar, but
+        // recognize only its content column when counting content headings.
+        let text = try recognize(host, excludingLeadingWidth: WorkspaceNavigation.width + 1)
+            .compactMap { $0.topCandidates(1).first?.string }
+        XCTAssertEqual(text.filter { $0 == "Diagnostics" }.count, 1, "One content title, without a duplicate topbar heading")
         XCTAssertEqual(text.filter { $0.contains(SettingsPane.diagnostics.subtitle) }.count, 1)
     }
 
-    private func recognize(_ host: NSView) throws -> [VNRecognizedTextObservation] {
+    private func recognize(_ host: NSView, excludingLeadingWidth: CGFloat = 0) throws -> [VNRecognizedTextObservation] {
         host.layoutSubtreeIfNeeded()
         let bitmap = try SessionRenderFixture.bitmap(for: host)
+        var image = try XCTUnwrap(bitmap.cgImage)
+        if excludingLeadingWidth > 0 {
+            let scale = CGFloat(image.width) / host.bounds.width
+            let leading = excludingLeadingWidth * scale
+            image = try XCTUnwrap(image.cropping(to: CGRect(x: leading, y: 0,
+                width: CGFloat(image.width) - leading, height: CGFloat(image.height))))
+        }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
-        try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
         return request.results ?? []
     }
 }
