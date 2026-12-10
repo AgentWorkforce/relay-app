@@ -28,13 +28,13 @@ rust_roots = ["src"]
 
 [baseline.file_loc]
 "src/bridge.rs" = 505
-"src/ui/app.rs" = 841
+"src/ui/app.rs" = 782
 "src/ui/messages.rs" = 639
 "src/ui/session_controls.rs" = 655
 "src/ui/sessions_page.rs" = 1744
 "src/ui/settings_page.rs" = 953
 "src/ui/widgets.rs" = 699
-"src/updates.rs" = 676
+"src/updates.rs" = 668
 
 [baseline.cyclomatic]
 "src/ui/session_controls.rs::SessionControls::build" = 33
