@@ -32,12 +32,18 @@ pub(super) struct Row {
 
 impl Installer {
     pub fn set_antigravity_attestation_source(&self, verified: super::claude_hook::Verified) {
-        *self.antigravity_attestation.lock().unwrap_or_else(|e| e.into_inner()) = Some(verified);
+        *self
+            .antigravity_attestation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(verified);
     }
 
     pub fn antigravity_attestation(&self) -> bool {
-        self.antigravity_attestation.lock().unwrap_or_else(|e| e.into_inner())
-            .as_ref().is_some_and(|verified| verified())
+        self.antigravity_attestation
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|verified| verified())
     }
     /// The selected managed transport, whose provider grant stays in Core.
     pub(crate) fn antigravity_dispatch_hosted(
@@ -134,6 +140,7 @@ impl Installer {
     pub(super) fn antigravity_row(&self, selected: bool) -> Row {
         let detected = self.antigravity_detected();
         let delivery = self.antigravity_delivery_on();
+        let wake = delivery && self.antigravity_settings().wake_enabled();
         let failure = self.antigravity_failure(delivery);
         let selected = selected || delivery;
         let (state, label, detail) = if !SUPPORTED {
@@ -144,8 +151,10 @@ impl Installer {
             )
         } else if let Some(failure) = failure {
             ("action_required", "Action needed", failure)
+        } else if delivery && !wake {
+            ("action_required", "Wakeup off", "Agent Relay's Antigravity hooks are on, but its idle-wake sidecar is missing or turned off. Repair Antigravity in Providers, then quit and reopen Antigravity to receive messages while idle.".to_string())
         } else if delivery {
-            ("configured", "Messaging on", "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json. A message reaches an Antigravity conversation at its next step or when its turn ends.".to_string())
+            ("configured", "Messaging on", "Agent Relay's hooks and wake sidecar are installed. An open Antigravity App 2.39+ chat wakes for new messages after its turn; CLI and standalone IDE chats receive them at their next step.".to_string())
         } else if selected {
             ("action_required", "Messaging off", "Agent Relay's Antigravity hooks are off, so messages to Antigravity conversations wait unheard. Turn messaging on to add them back.".to_string())
         } else {
@@ -162,7 +171,7 @@ impl Installer {
 }
 
 /// The row once the MCP entry is ready and the hooks are on.
-pub(super) const READY: &str = "Agent Relay's tools and hooks are installed. After adding or repairing Antigravity, quit and reopen it, then start a new chat and ask it to ‘go on the relay’. That chat must call the join_relay tool; file setup alone does not verify that a running chat loaded the tools. If the tool is missing, repair Antigravity in Providers and reopen it. Messages arriving after a chat finishes wait for its next turn.";
+pub(super) const READY: &str = "Agent Relay's tools, hooks and wake sidecar are installed. After adding or repairing Antigravity, quit and reopen it, then start a new chat and ask it to ‘go on the relay’. That chat must call the join_relay tool; file setup alone does not verify that a running chat loaded the tools. If the tool is missing, repair Antigravity in Providers and reopen it. Open Antigravity App 2.39+ chats wake for new messages after their turn finishes; CLI and standalone IDE chats receive messages at their next step.";
 /// Messaging is on, from Settings or an earlier build, without the tools.
 pub(super) const NO_TOOLS: &str = "Agent Relay's hooks are in Antigravity's ~/.gemini/config/hooks.json, but its tools are not in ~/.gemini/config/mcp_config.json, so Antigravity chats cannot go on the relay. Add Antigravity to put them there.";
 /// A config file the entry cannot be written into safely.
@@ -263,9 +272,15 @@ mod tests {
         assert!(!config.contains("fixture-only-grant"));
         assert_eq!(mcp["mcpServers"][NAME]["args"][0], "antigravity-mcp");
         assert!(app.antigravity_delivery_on());
+        assert!(app.antigravity_settings().wake_enabled());
         assert!(app.antigravity_dispatch_hosted(Some(&binding)).is_some());
         assert!(app.refresh(Some(&binding)).is_empty());
-        let before = app.report(Some(&binding), None).tools.into_iter().find(|tool| tool.id == ID).unwrap();
+        let before = app
+            .report(Some(&binding), None)
+            .tools
+            .into_iter()
+            .find(|tool| tool.id == ID)
+            .unwrap();
         assert_eq!(before.status_label, "Messaging unavailable");
         app.set_antigravity_attestation_source(std::sync::Arc::new(|| true));
         let ready = app
@@ -279,6 +294,16 @@ mod tests {
             ("installed", "Tools installed")
         );
         assert_eq!(ready.detail, READY);
+
+        fs::write(
+            home.join(".gemini/config/config.json"),
+            r#"{"sidecars":{"agent-relay-wake":{"enabled":false}}}"#,
+        )
+        .unwrap();
+        assert!(!app.antigravity_settings().wake_enabled());
+        let disabled = row(&app);
+        assert_eq!(disabled.state, "action_required");
+        assert_eq!(disabled.status_label, "Wakeup off");
     }
 
     #[test]
@@ -310,6 +335,7 @@ mod tests {
                 .unwrap();
         assert_eq!(config["mcpServers"][NAME]["args"][0], "antigravity-mcp");
         assert!(app.antigravity_delivery_on());
+        assert!(app.antigravity_settings().wake_enabled());
         let hooks: Value =
             serde_json::from_slice(&fs::read(home.join(".gemini/config/hooks.json")).unwrap())
                 .unwrap();
@@ -318,6 +344,15 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("antigravity-hook --event stop"));
+        let sidecar: Value = serde_json::from_slice(
+            &fs::read(home.join(".gemini/config/sidecars/agent-relay-wake/sidecar.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(sidecar["args"], serde_json::json!(["antigravity-sidecar"]));
+        let global: Value =
+            serde_json::from_slice(&fs::read(home.join(".gemini/config/config.json")).unwrap())
+                .unwrap();
+        assert_eq!(global["sidecars"]["agent-relay-wake"]["enabled"], true);
     }
 
     #[test]

@@ -97,7 +97,7 @@ service-callers-dev-attest = []
 # unsupported_owner_does_not_hold_a_later_peer_in_the_delivery_loop,
 # mobile_owner_lookup_failure_waits_without_enqueuing_or_permanent_refusal).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "4bda4477e9278ef6d222ff7289c74bf0bb8a62ab", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "b3343187ce76fa7768d085a7ad1e81723b61876d", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }
