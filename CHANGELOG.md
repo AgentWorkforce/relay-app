@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Message status no longer implies receipt when delivery is uncertain.** On macOS, Linux and Windows, a message that is no longer queued now says *No longer queued — delivery unconfirmed* because that state can also follow a refusal.
+
 - **Linux and Windows:** Sign-in redraws preserve a scroll position that is still being restored, including when settings arrive before the replacement has finished its layout. Errors still scroll into view.
 
 - **The window opens on the Sessions table again.** On macOS, Linux and Windows, Agent Relay opens on *Sessions*, the full-width table of every session on this computer, laid out as in v2026.11.23: *Session*, *Status*, *Project*, *Updated*, *Messages* and *Upload* columns, with the *Table display* button to choose columns and grouping, sort by a column and select many sessions at once. The left panel with *Home*, *Sessions*, *Topics*, *Your machines* and *Saved views* is gone, and so are the Home and Your machines pages; saved views are back beside *Table display*. The Skip panel is off unless you turn on Settings › Messages › *Skip panel (preview)*, as before Home.
