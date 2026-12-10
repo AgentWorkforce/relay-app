@@ -4620,6 +4620,15 @@ fn coordination_notification_status_is_its_own_line(runtime: &tokio::runtime::Ru
     case.app.go(Page::Settings(Pane::Relay));
     case.pump(|case| case.settings_labels().contains(&LEGACY.to_string()));
     case.settle();
+    // LEGACY can already show from the reads signing in made while opening
+    // Settings reads the status again; each status answer shows IDLE until
+    // the display report it starts answers. Check once every status read
+    // the core answered has had its report.
+    case.pump(|case| {
+        let reports = case.called("coordination_advisories.notifications.display");
+        let reads = case.called("coordination_advisories.status");
+        reports.len() >= reads.len() && case.settings_labels().contains(&LEGACY.to_string())
+    });
     let shown = case.settings_labels();
     for line in [
         COORDINATION_NOTIFICATIONS_TITLE,
