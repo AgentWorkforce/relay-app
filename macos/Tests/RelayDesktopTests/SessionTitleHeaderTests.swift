@@ -17,7 +17,7 @@ import Vision
     for observation in request.results ?? [] {
         guard let text = observation.topCandidates(1).first else { continue }
         // Extract individual labels even when Vision combines adjacent controls.
-        for label in ["Rename title", "Done", "Cancel", "Polish session titles", "Codex", "Back to sessions"] {
+        for label in ["Rename title", "Done", "Cancel", "Polish session titles", "Polish", "Codex", "Back to sessions"] {
             guard let range = text.string.range(of: label), let box = try text.boundingBox(for: range) else { continue }
             result[label] = CGRect(x: box.boundingBox.minX * host.bounds.width,
                 y: box.boundingBox.minY * host.bounds.height,
@@ -92,19 +92,19 @@ import Vision
             try snapshot("resting")
             let beforeTitle = try XCTUnwrap(resting[title])
             XCTAssertLessThan(rename.minX - beforeTitle.maxX, 45, "Rename stays beside the visible session title")
+            let beforeLeadingWord = try XCTUnwrap(resting["Polish"])
             clickTitleControl(CGPoint(x: rename.midX, y: rename.midY), window: window)
             try await settle()
             let field = try XCTUnwrap(window.firstResponder as? NSTextView)
             XCTAssertEqual(field.string, title)
             field.setSelectedRange(NSRange(location: 0, length: 0))
             let editing = try titleText(in: host)
-            // Editing reserves Done/Cancel space, so the field may clip the
-            // full title. Measure its actual first glyph line rather than
-            // requiring Vision to recognize text beyond that viewport.
-            let fieldLine = field.firstRect(forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil)
-            let editedTitle = window.convertFromScreen(fieldLine)
-            XCTAssertEqual(editedTitle.minX, beforeTitle.minX, accuracy: 2)
-            XCTAssertEqual(editedTitle.midY, beforeTitle.midY, accuracy: 3)
+            // Done/Cancel may clip the full title. Compare the same visible
+            // leading word with OCR in both states, rather than mixing an
+            // ink box with NSTextView's inset-dependent glyph rectangle.
+            let editedLeadingWord = try XCTUnwrap(editing["Polish"])
+            XCTAssertEqual(editedLeadingWord.minX, beforeLeadingWord.minX, accuracy: 2)
+            XCTAssertEqual(editedLeadingWord.midY, beforeLeadingWord.midY, accuracy: 3)
             try snapshot("editing")
             let cancel = try XCTUnwrap(editing["Cancel"])
             clickTitleControl(CGPoint(x: cancel.midX, y: cancel.midY), window: window)
