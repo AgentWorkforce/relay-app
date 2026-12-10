@@ -5,7 +5,7 @@ import Vision
 @testable import RelayDesktop
 @testable import RelayDesktopCore
 
-@MainActor func titleText(in host: NSView) throws -> [String: CGRect] {
+@MainActor func titleText(in host: NSView, measureTitle: Bool = true) throws -> [String: CGRect] {
     let bitmap = try SessionRenderFixture.bitmap(for: host)
     let request = VNRecognizeTextRequest()
     request.recognitionLevel = .accurate
@@ -22,7 +22,7 @@ import Vision
                 width: box.boundingBox.width * host.bounds.width, height: box.boundingBox.height * host.bounds.height)
         }
     }
-    if let title = result["Polish session titles"] {
+    if measureTitle, let title = result["Polish session titles"] {
         // Vision interpolates substring bounds when it groups the title with
         // Rename or Done/Cancel. Measure the title as a complete observation
         // in its own crop so changing those controls cannot move its OCR box.
@@ -119,7 +119,7 @@ import Vision
             let field = try XCTUnwrap(window.firstResponder as? NSTextView)
             XCTAssertEqual(field.string, title)
             field.setSelectedRange(NSRange(location: 0, length: 0))
-            let editing = try titleText(in: host)
+            let editing = try titleText(in: host, measureTitle: false)
             // Editing reserves Done/Cancel space, so the field may clip the
             // full title. Measure its actual first glyph line rather than
             // requiring Vision to recognize text beyond that viewport.
