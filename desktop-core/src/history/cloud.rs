@@ -1187,13 +1187,18 @@ pub(crate) mod tests {
     pub(crate) fn read_http_request(
         stream: &mut std::net::TcpStream,
     ) -> (String, std::collections::HashMap<String, String>, String) {
+        read_http_request_with_timeout(stream, std::time::Duration::from_secs(5))
+    }
+
+    fn read_http_request_with_timeout(
+        stream: &mut std::net::TcpStream,
+        timeout: std::time::Duration,
+    ) -> (String, std::collections::HashMap<String, String>, String) {
         use std::io::{BufRead, BufReader, Read};
 
         // Accepted sockets inherit nonblocking mode on macOS.
         stream.set_nonblocking(false).unwrap();
-        stream
-            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
-            .unwrap();
+        stream.set_read_timeout(Some(timeout)).unwrap();
         let mut reader = BufReader::new(stream.try_clone().unwrap());
         let mut first_line = String::new();
         reader.read_line(&mut first_line).unwrap();
@@ -2344,30 +2349,19 @@ pub(crate) mod tests {
                         Err(_) => panic!("device client did not complete expected request"),
                     }
                 };
-                // Accepted sockets inherit nonblocking mode on macOS. The
-                // request reader below intentionally uses blocking reads.
-                stream.set_nonblocking(false).unwrap();
-                stream
-                    .set_read_timeout(Some(std::time::Duration::from_secs(3)))
-                    .unwrap();
-                let mut request = Vec::new();
-                let mut buffer = [0; 1024];
-                while !request.windows(4).any(|v| v == b"\r\n\r\n") {
-                    let len = stream.read(&mut buffer).unwrap();
-                    assert!(len > 0);
-                    request.extend_from_slice(&buffer[..len]);
-                }
-                let headers = String::from_utf8_lossy(&request);
-                assert!(headers.starts_with(if index == 0 {
+                // Drain the framed POST body before closing the socket. A
+                // header-only read can leave split body bytes unread and
+                // reset the connection before the client receives the reply.
+                let (line, headers, _) =
+                    read_http_request_with_timeout(&mut stream, std::time::Duration::from_secs(3));
+                assert!(line.starts_with(if index == 0 {
                     "POST /cloud/api/v1/auth/device/start "
                 } else {
                     "POST /cloud/api/v1/auth/device/token "
                 }));
-                assert!(!headers.to_lowercase().contains("authorization:"));
+                assert!(!headers.contains_key("authorization"));
                 // Both are JSON POSTs to the site, so both name it.
-                assert!(headers
-                    .to_lowercase()
-                    .contains(&format!("\r\norigin: {origin}\r\n")));
+                assert_eq!(headers.get("origin"), Some(&origin));
                 let body = if index == 0 {
                     serde_json::json!({"device_code":"synthetic-device-code", "verification_uri_complete":format!("{}/cloud/device?user_code=synthetic-code", if wrong_origin { "https://other.invalid" } else { &origin }), "expires_in":10, "interval":1})
                 } else if let Some(error) = token_error {
@@ -2384,6 +2378,49 @@ pub(crate) mod tests {
             }
         });
         (site, server)
+    }
+
+    /// Neither device endpoint may reply/close while its JSON POST body is
+    /// still arriving separately from the headers.
+    #[test]
+    fn device_auth_fixture_drains_split_start_and_token_posts() {
+        let (site, server) = device_server(201, false, Some("expired_token"));
+        let address = site.strip_prefix("http://").unwrap();
+        let posts = [
+            ("start", r#"{"client_name":"Synthetic split client"}"#),
+            (
+                "token",
+                r#"{"device_code":"synthetic-device-code","grant_type":"urn:ietf:params:oauth:grant-type:device_code"}"#,
+            ),
+        ];
+        for (path, body) in posts {
+            let mut client = std::net::TcpStream::connect(address).unwrap();
+            client
+                .set_read_timeout(Some(std::time::Duration::from_millis(200)))
+                .unwrap();
+            write!(client, "POST /cloud/api/v1/auth/device/{path} HTTP/1.1\r\nHost: {address}\r\nOrigin: {site}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).unwrap();
+            let early = client.read(&mut [0; 1]);
+            assert!(
+                matches!(early, Err(ref error) if matches!(error.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock)),
+                "{path} replied before the body arrived: {early:?}"
+            );
+            client.write_all(body.as_bytes()).unwrap();
+            client
+                .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                .unwrap();
+            let mut response = String::new();
+            client.read_to_string(&mut response).unwrap();
+            let (head, body) = response.split_once("\r\n\r\n").unwrap();
+            let body: serde_json::Value = serde_json::from_str(body).unwrap();
+            if path == "start" {
+                assert!(head.starts_with("HTTP/1.1 201 "));
+                assert_eq!(body["device_code"], "synthetic-device-code");
+            } else {
+                assert!(head.starts_with("HTTP/1.1 400 "));
+                assert_eq!(body["error"], "expired_token");
+            }
+        }
+        server.join().unwrap();
     }
 
     fn device_bearer(site: &str, announce: &mut dyn FnMut(&DeviceApproval)) -> Result<String> {
