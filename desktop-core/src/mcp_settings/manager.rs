@@ -166,6 +166,11 @@ impl Installer {
             }
             return Err(error);
         }
+        if ids.iter().any(|id| id == antigravity::ID) {
+            if let Some(binding) = binding {
+                self.install_antigravity_now(binding);
+            }
+        }
         self.remove_deselected(&previous, &ids, binding);
         if ids.iter().any(|id| id == "cursor") && !cursor_was_selected {
             self.request_cursor_hooks();
@@ -274,6 +279,11 @@ impl Installer {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(id);
+        if id == antigravity::ID && action == "enable" {
+            if let Some(binding) = binding {
+                self.install_antigravity_now(binding);
+            }
+        }
         self.sync_hooks(id, action);
         if action == "uninstall" {
             if id == "codex" {

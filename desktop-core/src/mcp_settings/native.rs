@@ -355,6 +355,22 @@ impl Installer {
         warnings
     }
 
+    /// Complete Antigravity's file setup before an explicit Add or provider
+    /// choice returns. The general refresh still retries when its grant is
+    /// not ready yet; an available grant must not leave a new chat racing a
+    /// later background pass to find `join_relay`.
+    pub(super) fn install_antigravity_now(&self, binding: &Binding) {
+        let Some(config) = self.hosted(antigravity::ID, Some(binding)) else {
+            return;
+        };
+        if let Err(error) = self.write_native(antigravity::ID, &config) {
+            self.failures
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(antigravity::ID.into(), error);
+        }
+    }
+
     fn write_native(&self, id: &str, config: &HostedConfig) -> Result<(), String> {
         if id == "copilot" {
             return self.write_copilot(config);
