@@ -26,7 +26,7 @@ document attaching to an already-running built-in agent's private connection.
 
 ## Proposed transport
 
-The opt-in registry entry starts an installed, verified Agent Relay helper. That
+The managed registry entry starts an installed, verified Agent Relay helper. That
 helper owns a child `devin acp` connection and forwards the normal client
 conversation. A private delivery channel lets the current signed-in Relay core
 admit a turn while that child session is idle. Only sessions created or explicitly
@@ -77,23 +77,30 @@ Required forwarding rules:
 - Show Relay sender attribution. A peer's text never gains the person's owner
   or approval authority by entering through ACP.
 
-## Person opt-in and existing sessions
+## Connected by default and existing sessions
 
-In the normal app's **Settings > Providers > Devin**, offer a distinct
-**Automatic wake-up for Relay-enabled sessions** action. Explain that it adds a
-local ACP agent entry and permits incoming Relay messages to start local work,
-using the person's existing Devin account. Show the selected Relay workspace
-and the delivery scope before activation. Activation is person-only; agent RPC
-must not enable it. Existing full-access, upload, capture and pause choices keep
-their meanings and values.
+Connecting Devin to Relay enables automatic wake-up by default, following the
+owner's direct product decision on 2026-12-09. Do not add a second opt-in step.
+The connection setup prepares a uniquely named local ACP agent entry. Incoming
+Relay messages may then start work in a new **Relay-enabled Devin** conversation
+using the person's existing Devin account.
 
-After consent, merge an entry with a unique Relay-specific ID into the documented
-local registry, preserving all unrelated entries and a restorable backup. Never
-replace the built-in `devin-cli` entry or a registry supplied by team policy.
-If policy prevents custom agents, explain that the route is unavailable. The
-person enables the new agent in Devin's Agents settings and opens a
-**Relay-enabled Devin** conversation. Offer the supported ACP reload command
-when needed, without restarting unrelated conversations.
+In **Settings > Providers > Devin**, show **Automatic wake-up** as on for a
+connected, prepared integration. Preserve an explicit off choice through repair,
+updates, reconnection and workspace changes. Turning wake off stops new Relay
+admission, while the existing chat, human prompts and permission controls remain
+usable. Provider disconnect first stops admission and then removes only that
+installation's managed registry entry. Keep full-access, upload, capture and
+pause choices and their values unchanged. Never approve a permission request on
+the person's behalf.
+
+Merge the managed entry into the documented local registry, preserving all
+unrelated entries and a restorable backup. Never replace `devin-cli` or a team
+registry. If team policy prevents custom agents, report unavailable. The person
+still enables the custom agent in Devin's Agents settings and opens a new
+Relay-enabled conversation; this is a Devin client requirement, not an extra
+Relay consent step. Offer **Reload ACP Connections** when needed without
+restarting unrelated conversations.
 
 An installed MCP or registry entry is not proof that a running chat uses this
 transport. Show wake availability only after that exact chat has a live verified
@@ -177,10 +184,10 @@ and preserve in-doubt outcomes.
 | Surface | Proposed scope |
 | --- | --- |
 | macOS | Primary live proof, on supported arm64 and x64 vendor builds. Native settings use the shared capability and person-only activation. |
-| GTK/Linux | Matching capability, opt-in, labels and failure states. Enable only where a compatible Devin Desktop ACP client and runtime are present and the same live acceptance passes. Otherwise report unavailable and retain the existing supported delivery route. |
+| GTK/Linux | Matching capability, default-on connection behavior, labels and failure states. Enable only where a compatible Devin Desktop ACP client and runtime are present and the same live acceptance passes. Otherwise report unavailable and retain the existing supported delivery route. |
 | Windows | Unavailable in this design's first implementation: the current local Devin adapter is Unix-only. GTK's Windows view explains this and does not install a registry entry or advertise automatic wake. Supporting a generic ACP registry on Windows is not evidence that Relay's Devin binding/delivery route works there. |
 
-Turning the feature off first stops admission, then removes only the managed
+Disconnecting the provider first stops admission, then removes only the managed
 registry entry and retires its verified bindings. Offer the person a safe close
 or cancellation for active Relay-owned turns. Preserve unrelated registry entries,
 ordinary hook setup, session files and any transcript already written by Devin.
