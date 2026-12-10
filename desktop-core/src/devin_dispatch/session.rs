@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 const MAX_HISTORY: usize = 2 * 1024 * 1024;
 const MAX_TICKETS: usize = 256;
 const MAX_TICKET_BYTES: usize = 8 * 1024 * 1024;
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Delivery {
     Inserted,
     InDoubt,

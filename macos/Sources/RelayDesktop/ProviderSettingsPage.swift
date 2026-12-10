@@ -24,6 +24,9 @@ struct ProviderSettingsPage: View {
             VStack(alignment: .leading, spacing: 24) {
                 ProviderSetupOptions(providerID: provider.id, tools: tools)
                 ProviderSpawnSettings(providerID: provider.id)
+                if provider.id == "devin" {
+                    DevinWakeSettings(client: model.client, connectionState: provider.state)
+                }
                 if Self.opensLocalSessions(provider.id) {
                     SessionOpeningSettingsSection(source: provider.id)
                 }

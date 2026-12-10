@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS: Devin automatic wake-up follows the connection.** Connecting Devin prepares automatic wake-up for new Relay-enabled Devin conversations by default. An explicit Off survives repair and reconnection. Native Stop pauses automatic work until your next prompt; permission decisions stay in Devin. Built-in conversations keep their existing hook delivery. Linux and Windows show automatic wake-up as unavailable.
+
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.
 
 - **macOS: idle Antigravity App chats wake again.** An open Antigravity App chat receives a Relay message after it has finished answering without waiting for your next prompt. Agent Relay installs a managed Antigravity sidecar that starts a new turn; its hooks still hand over the message and record delivery. Antigravity App 2.39 or later is required.

@@ -25,8 +25,7 @@ pub mod antigravity_dispatch;
 mod codex_join;
 pub mod cursor_guide;
 pub mod desktop_identity;
-#[cfg(test)]
-mod devin_dispatch;
+pub mod devin_dispatch;
 pub mod executable_identity;
 pub mod feed;
 pub mod feed_headers;

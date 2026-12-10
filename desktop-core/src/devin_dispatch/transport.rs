@@ -25,6 +25,8 @@ pub struct Relay {
 /// checks the exact live binding/policy/owned child and durably records Core's
 /// Submitted transition. A cancelled/failed call cannot authorize a write.
 pub trait Authority: Send + Sync {
+    fn observe(&self, _state: Option<(String, bool)>) {}
+    fn native_input(&self, _method: &str) {}
     fn submit<'a>(&'a self, relay: &'a Relay) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
     fn settle<'a>(
         &'a self,
@@ -175,12 +177,14 @@ where
     let mut output_line = Vec::new();
     let result=async {
         loop {
+            authority.observe(bridge.relay_state());
             if let Some(work)=pending.take() {
                 let mut submit=authority.submit(&work);
                 let authorized=loop {
                     tokio::select!{biased;
                         incoming=frame(&mut input,&mut input_line)=>{
                             let Some(incoming)=incoming? else{break None;};
+                            authority.native_input(incoming["method"].as_str().unwrap_or(""));
                             let cancel=matches!(incoming["method"].as_str(),Some("session/cancel"|"session/close"));
                             let out=bridge.frontend(&incoming).map_err(protocol)?;
                             if effects(out,&mut child,&mut stdin,&mut client,authority).await?{break None;}
@@ -203,7 +207,7 @@ where
                 continue;
             }
             tokio::select!{biased;
-                incoming=frame(&mut input,&mut input_line)=>{let Some(incoming)=incoming? else{break;};let out=bridge.frontend(&incoming).map_err(protocol)?;if effects(out,&mut child,&mut stdin,&mut client,authority).await?{break;}},
+                incoming=frame(&mut input,&mut input_line)=>{let Some(incoming)=incoming? else{break;};authority.native_input(incoming["method"].as_str().unwrap_or(""));let out=bridge.frontend(&incoming).map_err(protocol)?;if effects(out,&mut child,&mut stdin,&mut client,authority).await?{break;}},
                 incoming=frame(&mut output,&mut output_line)=>{let Some(incoming)=incoming? else{break;};let out=bridge.child(&incoming).map_err(protocol)?;if effects(out,&mut child,&mut stdin,&mut client,authority).await?{break;}},
                 work=relay.recv(),if controls_open=>{match work{Some(work)=>{if bridge.can_relay(&work.session){pending=Some(work);}else{let _=tokio::time::timeout(WRITE_BUDGET,authority.settle(&work.ticket,Delivery::NotSubmitted)).await;}},None=>controls_open=false}},
             }

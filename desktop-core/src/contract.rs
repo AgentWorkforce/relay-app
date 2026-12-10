@@ -9,6 +9,7 @@ pub mod cloud_transcript;
 pub mod contractors;
 pub mod coordination;
 pub mod cursor_cloud;
+pub mod devin_wake;
 pub mod platform;
 pub mod replicas;
 pub mod service_callers;
@@ -28,6 +29,7 @@ use cloud_transcript::*;
 use contractors::*;
 use coordination::*;
 use cursor_cloud::*;
+use devin_wake::*;
 use platform::*;
 use replicas::*;
 use service_callers::*;
@@ -101,6 +103,8 @@ methods! {
     ToolsCheck = "tools.check", NoParams => ToolsReport;
     ToolsSelect = "tools.select", ToolsSelectParams => ToolsReport;
     ToolsManage = "tools.manage", ToolsManageParams => ToolsReport;
+    DevinWakeStatus = "devin.wake.status", NoParams => DevinWakeState;
+    DevinWakeSet = "devin.wake.set", DevinWakeParams => DevinWakeState;
     TelemetryRecord = "telemetry.record", crate::telemetry::TelemetryEvent => Done;
 
     // Cloud's provider routes and session summaries.
