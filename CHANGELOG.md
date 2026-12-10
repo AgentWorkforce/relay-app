@@ -14,6 +14,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **GitHub Copilot app chats on Windows can join Relay and receive messages.** On Windows, a chat in the GitHub Copilot app that runs through the observed direct-host runtime now joins Agent Relay and receives messages through its native hooks. Agent Relay accepts a hook only after it verifies the app's GitHub-signed running host and versioned command-line tool, their exact per-user paths, their direct process relationship and the chat that holds the session. Copilot in VS Code on Windows is unchanged and still unavailable.
+
+- **Your messages to a Codex chat in the ChatGPT desktop app reach it.** On macOS, Linux and Windows, a direct message from you to a Codex chat in the ChatGPT desktop app, including one sent from the Relay phone app, now arrives in that chat's inbox. Before, Agent Relay could choose native input for it, find no window to type into and refuse the message. A message already chosen for native input is still never sent as a message from a peer.
+
 - **Linux and Windows:** Sign-in redraws preserve a scroll position that is still being restored, including when settings arrive before the replacement has finished its layout. Errors still scroll into view.
 
 - **Sign-in and setup are shorter.** On macOS and Linux, the sign-in screen no longer shows the *Before you choose what to share* explainer, and on macOS, Linux and Windows the command-line install and setup no longer print it before asking for an upload policy. It is still in Settings › Session sharing, next to the upload policy it describes.
