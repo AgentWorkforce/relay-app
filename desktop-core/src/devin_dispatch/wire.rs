@@ -131,8 +131,9 @@ pub fn permission(params: &Value, session: &str) -> Result<Value, Invalid> {
 }
 
 /// The adapter supplies a stable message ID for each current correlated
-/// message/thought stream. Unknown variants fail closed instead of producing
-/// an unrecognized state transition that the native client could hide.
+/// message/thought stream. Unknown display variants return Unsupported so the
+/// actor can ignore them without ending the authenticated connection. This
+/// mapper never grants permission or changes foreground authority.
 pub fn update(params: &Value, session: &str, message: &str) -> Result<Value, Invalid> {
     if params["sessionId"].as_str() != Some(session) {
         return Err(Invalid::Session);

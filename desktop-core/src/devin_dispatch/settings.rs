@@ -68,55 +68,104 @@ pub fn refresh(
             Ok(())
         };
     }
-    let path = state_path(core);
-    let previous = setup::load(&path)?;
-    let connected = binding.is_some_and(|b| installer.devin_connection_ready(b));
-    let registry = installer.devin_registry();
-    // Off must remain effective even when the native runtime/helper currently
-    // needs repair. configure persists the stop before any registry operation.
     if preference == Some(false) {
-        if let Some(old) = previous.clone() {
-            setup::configure(&path, &registry, old, connected, preference)?;
-            return Ok(());
+        return disable(core, Some(installer), binding).map(|_| ());
+    }
+    let path = state_path(core);
+    let connected = binding.is_some_and(|b| installer.devin_connection_ready(b));
+    if !connected && setup::load(&path)?.is_none() {
+        return if preference == Some(true) {
+            Err(unavailable())
+        } else {
+            Ok(())
+        };
+    }
+    let registry = installer.devin_registry();
+    setup::configure_with(&path, Some(&registry), connected, preference, |previous| {
+        if !connected {
+            return previous.cloned().ok_or_else(unavailable);
         }
-    }
-    if !connected {
-        if let Some(old) = previous {
-            setup::configure(&path, &registry, old, false, preference)?;
+        let binding = binding.ok_or_else(unavailable)?;
+        if !installer.prepare_devin_helper() {
+            return Err(unavailable());
         }
-        return Ok(());
-    }
-    let binding = binding.ok_or_else(unavailable)?;
-    if !installer.prepare_devin_helper() {
-        return Err(unavailable());
-    }
-    let runtime = runtime::locate(&core.config().home).ok_or_else(unavailable)?;
-    let generation = previous
-        .as_ref()
-        .filter(|old| old.scope == scope(binding))
-        .map(|old| old.generation.clone())
-        .unwrap_or_else(|| agent_relay_node::relay::store::random_uuid());
-    let entry = setup::entry(
-        &entry_id(core),
-        &installer.copilot_helper(),
-        &arguments(core, binding, &generation, &runtime.executable),
-    );
-    let choice = setup::Choice::new(scope(binding), &generation, entry)?;
-    if preference.is_none()
-        && previous.as_ref().is_some_and(|old| {
-            old.scope == choice.scope
-                && old.entry == choice.entry
-                && old.enabled == (old.preference != Some(false))
-        })
-        && setup::registry_matches(&registry, &choice.entry)?
-    {
-        return Ok(());
-    }
-    if !runtime.signed() {
-        return Err(unavailable());
-    }
-    setup::configure(&path, &registry, choice, true, preference)?;
+        let runtime = runtime::locate(&core.config().home).ok_or_else(unavailable)?;
+        let generation = previous
+            .filter(|old| old.scope == scope(binding))
+            .map(|old| old.generation.clone())
+            .unwrap_or_else(agent_relay_node::relay::store::random_uuid);
+        let entry = setup::entry(
+            &entry_id(core),
+            &installer.copilot_helper(),
+            &arguments(core, binding, &generation, &runtime.executable),
+        );
+        let choice = setup::Choice::new(scope(binding), &generation, entry)?;
+        if preference.is_none()
+            && previous.is_some_and(|old| {
+                old.scope == choice.scope
+                    && old.entry == choice.entry
+                    && old.enabled == (old.preference != Some(false))
+            })
+            && setup::registry_matches(&registry, &choice.entry)?
+        {
+            return Ok(choice);
+        }
+        if !runtime.signed() {
+            return Err(unavailable());
+        }
+        Ok(choice)
+    })?;
     Ok(())
+}
+
+/// Persist an explicit Off without requiring a provider, helper or runtime.
+/// Registry cleanup is ancillary: a saved Off is still successful, with a
+/// diagnostic returned to the caller if the registry cannot be repaired.
+pub fn disable(
+    core: &Core,
+    installer: Option<&Installer>,
+    binding: Option<&Binding>,
+) -> io::Result<Option<String>> {
+    let path = state_path(core);
+    let registry = installer.map(Installer::devin_registry);
+    let connected = installer.is_some_and(|i| binding.is_some_and(|b| i.devin_connection_ready(b)));
+    let installed = connected && setup::load(&path)?.is_some();
+    let result = setup::configure_with(
+        &path,
+        registry.as_deref(),
+        installed,
+        Some(false),
+        |previous| {
+            if let Some(previous) = previous {
+                return Ok(previous.clone());
+            }
+            // A disconnected choice is only a durable preference, never an
+            // activation authority. A later connected refresh supplies scope
+            // and runtime under the same setup lock.
+            let scope = binding.map(scope).unwrap_or_else(|| setup::Scope {
+                site: "unbound".into(),
+                workspace: "unbound".into(),
+                account: "unbound".into(),
+            });
+            setup::Choice::new(
+                scope,
+                &agent_relay_node::relay::store::random_uuid(),
+                setup::entry(&entry_id(core), Path::new(""), &[]),
+            )
+        },
+    );
+    match result {
+        Ok(_) => Ok(None),
+        Err(error) => {
+            if setup::load(&path)?.is_some_and(|c| !c.enabled && c.preference == Some(false)) {
+                Ok(Some(format!(
+                    "Automatic wake-up is off. The Devin registry still needs repair: {error}"
+                )))
+            } else {
+                Err(error)
+            }
+        }
+    }
 }
 
 pub fn refresh_account(account: &Account, core: &Core, binding: Option<&Binding>) -> Vec<String> {

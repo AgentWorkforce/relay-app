@@ -1,5 +1,7 @@
 //! The tested Devin Desktop channel. Presence is cheap; signatures are checked
 //! when setup or the authenticated managed route actually starts local work.
+use crate::executable_identity::ExecutableIdentity;
+use agent_relay_node::relay::process::{ProcessInfo, ProcessTable, SystemProcesses};
 use std::path::{Path, PathBuf};
 pub const APP_REQUIREMENT:&str="anchor apple generic and identifier \"com.exafunction.windsurf\" and certificate leaf[subject.OU] = \"83Z2LHX6XW\"";
 pub const NATIVE_REQUIREMENT:&str="anchor apple generic and identifier \"com.exafunction.windsurf.helper\" and certificate leaf[subject.OU] = \"83Z2LHX6XW\"";
@@ -16,6 +18,111 @@ impl Runtime {
         crate::code_signing::static_valid(&self.bundle, true, APP_REQUIREMENT)
             && crate::code_signing::static_valid(&self.executable, false, CLI_REQUIREMENT)
             && crate::code_signing::static_valid(&self.native, false, NATIVE_REQUIREMENT)
+    }
+    /// Capture the image actually launched, before the native frontend can
+    /// send any frame. A pre-launch path seal cannot establish this proof.
+    pub(super) fn child(&self, pid: i32) -> Option<LiveProcess> {
+        let evidence = SystemEvidence::default();
+        let owner = evidence.process(std::process::id() as i32)?;
+        LiveProcess::capture(
+            &evidence,
+            pid,
+            owner.uid,
+            Some(owner.pid),
+            &self.executable,
+            Role::Child,
+        )
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Role {
+    Server,
+    Child,
+}
+pub(super) trait LiveEvidence: Send + Sync {
+    fn process(&self, pid: i32) -> Option<ProcessInfo>;
+    fn executable(&self, pid: i32) -> Option<PathBuf>;
+    fn file(&self, path: &Path) -> Option<ExecutableIdentity>;
+    fn signed(&self, pid: i32, expected: &Path, role: Role) -> bool;
+}
+#[derive(Default)]
+pub(super) struct SystemEvidence(SystemProcesses);
+impl LiveEvidence for SystemEvidence {
+    fn process(&self, pid: i32) -> Option<ProcessInfo> {
+        self.0.process(pid).filter(|_| !self.0.zombie(pid))
+    }
+    fn executable(&self, pid: i32) -> Option<PathBuf> {
+        self.0.executable(pid)
+    }
+    fn file(&self, path: &Path) -> Option<ExecutableIdentity> {
+        ExecutableIdentity::of(path)
+    }
+    fn signed(&self, pid: i32, expected: &Path, role: Role) -> bool {
+        if !cfg!(target_os = "macos") {
+            return false;
+        }
+        match role {
+            Role::Server => self.0.is_trusted_relay_helper(pid, expected),
+            Role::Child => crate::code_signing::live_valid(pid, CLI_REQUIREMENT),
+        }
+    }
+}
+/// A kernel birth plus the installed file identity, rechecked around each
+/// exchange/write. Neither a path nor a JSON response is process authority.
+#[derive(Clone, Debug)]
+pub(super) struct LiveProcess {
+    process: ProcessInfo,
+    expected: PathBuf,
+    file: ExecutableIdentity,
+    role: Role,
+}
+impl LiveProcess {
+    pub(super) fn pid(&self) -> i32 {
+        self.process.pid
+    }
+    pub(super) fn capture(
+        e: &dyn LiveEvidence,
+        pid: i32,
+        uid: u32,
+        parent: Option<i32>,
+        expected: &Path,
+        role: Role,
+    ) -> Option<Self> {
+        let process = e.process(pid).filter(|p| {
+            p.pid == pid
+                && pid > 0
+                && p.uid == uid
+                && p.start != 0
+                && parent.is_none_or(|parent| p.parent == parent)
+        })?;
+        let result = Self {
+            process,
+            expected: expected.into(),
+            file: e.file(expected)?,
+            role,
+        };
+        result.verify_with(e, pid).then_some(result)
+    }
+    pub(super) fn verify(&self, pid: i32) -> bool {
+        self.verify_with(&SystemEvidence::default(), pid)
+    }
+    pub(super) fn verify_with(&self, e: &dyn LiveEvidence, pid: i32) -> bool {
+        if pid != self.process.pid || e.process(pid) != Some(self.process) {
+            return false;
+        }
+        let Some(actual) = e.executable(pid) else {
+            return false;
+        };
+        if e.file(&actual).as_ref() != Some(&self.file)
+            || e.file(&self.expected).as_ref() != Some(&self.file)
+            || !e.signed(pid, &self.expected, self.role)
+        {
+            return false;
+        }
+        e.process(pid) == Some(self.process)
+            && e.executable(pid).as_ref() == Some(&actual)
+            && e.file(&actual).as_ref() == Some(&self.file)
+            && e.file(&self.expected).as_ref() == Some(&self.file)
     }
 }
 #[cfg(target_os = "macos")]
@@ -67,6 +174,9 @@ fn at(bundle: &Path) -> Option<Runtime> {
         version,
     })
 }
+#[cfg(test)]
+#[path = "helper/identity_tests.rs"]
+pub(super) mod identity_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

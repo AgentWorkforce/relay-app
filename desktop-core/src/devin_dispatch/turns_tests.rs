@@ -149,6 +149,15 @@ fn session_limit_does_not_evict_old_idempotency_keys() {
         t.admit(Origin::Human, "new".into(), Some("new")),
         Err(Refusal::Full)
     );
+    // The deliberate keyed retry cap does not retire an otherwise healthy
+    // conversation or consume automatic delivery capacity.
+    let unkeyed = start(t.admit(Origin::Human, "new unkeyed".into(), None).unwrap());
+    t.finish(unkeyed.serial).unwrap();
+    let peer = start(
+        t.admit(Origin::Relay("mail".into()), "peer".into(), None)
+            .unwrap(),
+    );
+    t.finish(peer.serial).unwrap();
 }
 
 #[test]
@@ -205,4 +214,32 @@ fn retained_idempotency_content_has_a_session_byte_budget() {
         t.admit(Origin::Human, "x".repeat(MAX_TEXT), Some("0")),
         Ok(Admission::Existing(1))
     );
+}
+
+#[test]
+fn unkeyed_and_relay_turns_do_not_exhaust_lifetime_budgets() {
+    let mut t = Turns::default();
+    for n in 0..1024 {
+        let p = start(t.admit(Origin::Human, "x".repeat(16384), None).unwrap());
+        t.finish(p.serial).unwrap();
+        let p = start(
+            t.admit(Origin::Relay(format!("m-{n}")), "peer".into(), None)
+                .unwrap(),
+        );
+        t.finish(p.serial).unwrap();
+    }
+    assert!(t.keys.is_empty());
+    assert_eq!(t.retained_bytes, 0);
+    assert_eq!(t.active_bytes, 0);
+}
+
+#[test]
+fn cancel_releases_queued_resource_budget() {
+    let mut t = Turns::default();
+    let p = start(t.admit(Origin::Human, "x".into(), None).unwrap());
+    t.admit(Origin::Human, "y".repeat(MAX_TEXT), None).unwrap();
+    t.cancel();
+    assert_eq!(t.active_bytes, 1);
+    t.finish(p.serial).unwrap();
+    assert_eq!(t.active_bytes, 0);
 }

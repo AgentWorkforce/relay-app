@@ -214,3 +214,91 @@ fn wrong_session_and_malformed_keys_cannot_insert_native_work() {
     );
     assert_eq!(session.foreground(), Foreground::Idle);
 }
+
+#[test]
+fn stop_remains_paused_through_invalid_rejected_and_duplicate_prompts() {
+    let mut s = Session::new("native").unwrap();
+    let prompt = child_prompt(&s.prompt(&human(json!(1), "hello", "key")).unwrap());
+    s.completed(&finished(&prompt, "end_turn")).unwrap();
+    s.cancel();
+    assert!(!s.can_relay());
+    let accepted = s.accepted_prompts();
+    let mut invalid = human(json!(2), "new", "new");
+    invalid["params"]["prompt"] = json!([]);
+    s.prompt(&invalid).unwrap();
+    s.prompt(&human(json!(3), "changed", "key")).unwrap();
+    s.prompt(&human(json!(4), "hello", "key")).unwrap();
+    assert!(!s.can_relay());
+    assert_eq!(s.accepted_prompts(), accepted);
+    let p = child_prompt(&s.prompt(&human(json!(5), "accepted", "new")).unwrap());
+    s.completed(&finished(&p, "end_turn")).unwrap();
+    assert!(s.can_relay());
+    assert_eq!(s.accepted_prompts(), accepted + 1);
+}
+
+#[test]
+fn late_permission_during_stop_is_cancelled_on_original_request_id() {
+    let mut s = Session::new("native").unwrap();
+    s.relay("ticket", "message", "peer").unwrap();
+    s.cancel();
+    let out = s.child_request(&json!({"jsonrpc":"2.0","id":97,"method":"session/request_permission","params":{"sessionId":"native","toolCall":{},"options":[]}})).unwrap();
+    assert!(
+        matches!(&out[..], [Effect::Child(f)] if f["id"] == 97 && f["error"]["code"] == -32800)
+    );
+}
+
+#[test]
+fn future_display_updates_and_late_chunks_do_not_retire_connection() {
+    let mut s = Session::new("native").unwrap();
+    for update in [
+        json!({"sessionUpdate":"future_display_snapshot","value":{}}),
+        json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"late"}}),
+    ] {
+        assert!(s
+            .child_update(
+                &json!({"method":"session/update","params":{"sessionId":"native","update":update}})
+            )
+            .unwrap()
+            .is_empty());
+    }
+    assert!(s.can_relay());
+}
+
+#[test]
+fn escaped_core_maximum_text_fits_serialized_provider_frame() {
+    let mut s = Session::new("native").unwrap();
+    let text = "\u{0001}".repeat(512 * 1024);
+    assert!(s.relay_fits(&text));
+    let out = s.relay("ticket", "message", &text).unwrap();
+    let prompt = child_prompt(&out);
+    assert_eq!(prompt["params"]["prompt"][0]["text"], text);
+}
+
+#[test]
+fn automatic_turns_continue_beyond_recent_receipt_cache() {
+    let mut s = Session::new("native").unwrap();
+    for n in 0..1024 {
+        let p = child_prompt(
+            &s.relay(&format!("t-{n}"), &format!("m-{n}"), "peer")
+                .unwrap(),
+        );
+        assert!(receipt(
+            &s.completed(&finished(&p, "end_turn")).unwrap(),
+            Delivery::Inserted
+        ));
+    }
+    assert!(s.can_relay());
+    assert!(s.tickets.len() <= MAX_TICKETS);
+}
+
+#[test]
+fn known_correlated_positive_completion_reasons_confirm_insertion() {
+    for reason in ["end_turn", "refusal", "max_tokens", "max_turn_requests"] {
+        let mut s = Session::new("native").unwrap();
+        let p = child_prompt(&s.relay("ticket", "message", "peer").unwrap());
+        assert!(receipt(
+            &s.completed(&finished(&p, reason)).unwrap(),
+            Delivery::Inserted
+        ));
+    }
+}

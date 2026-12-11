@@ -28,6 +28,9 @@ pub struct Choice {
     pub scope: Scope,
     pub generation: String,
     pub entry: Value,
+    /// Exact predecessor entries retained until a registry transaction completes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    owned_entries: Vec<Value>,
 }
 impl Choice {
     pub fn new(scope: Scope, generation: &str, entry: Value) -> io::Result<Self> {
@@ -49,10 +52,16 @@ impl Choice {
             scope,
             generation: generation.into(),
             entry,
+            owned_entries: Vec::new(),
         })
     }
     fn valid(&self) -> bool {
         self.version == 2
+            && self.owned_entries.len() <= 16
+            && self
+                .owned_entries
+                .iter()
+                .all(|entry| entry["id"] == self.entry["id"])
             && !self.generation.is_empty()
             && self.generation.len() <= 128
             && self
@@ -114,7 +123,10 @@ fn registry(
         return Err(invalid("Devin registry has duplicate managed IDs"));
     }
     if let Some(index) = matching.first().copied() {
-        let ours = previous.is_some_and(|old| old.version == 2 && old.entry == agents[index]);
+        let ours = previous.is_some_and(|old| {
+            old.valid()
+                && (old.entry == agents[index] || old.owned_entries.contains(&agents[index]))
+        });
         if !ours && agents[index] != desired.entry {
             return Err(invalid(
                 "This Devin registry entry was changed outside Agent Relay",
@@ -299,13 +311,63 @@ pub fn registry_matches(path: &Path, entry: &Value) -> io::Result<bool> {
 /// Off is persisted before any registry change; interrupted setup fails closed.
 /// Changing an explicit preference requires the normal person-control guard;
 /// provider installation follows the existing connection authorization.
+#[cfg(test)]
 pub fn configure(
     state: &Path,
     local_registry: &Path,
-    mut desired: Choice,
+    desired: Choice,
     installed: bool,
     preference: Option<bool>,
 ) -> io::Result<Choice> {
+    configure_with(state, Some(local_registry), installed, preference, |_| {
+        Ok(desired)
+    })
+}
+
+/// Select the generation and entry under the same lock used to publish them.
+/// A pending transaction retains both sides of an interrupted registry repair.
+pub fn configure_with(
+    state: &Path,
+    local_registry: Option<&Path>,
+    installed: bool,
+    preference: Option<bool>,
+    select: impl FnOnce(Option<&Choice>) -> io::Result<Choice>,
+) -> io::Result<Choice> {
+    let _lock = setup_lock(state)?;
+    let original = read(state)?;
+    let previous = load(state)?;
+    let mut desired = select(previous.as_ref())?;
+    if !desired.valid() {
+        return Err(invalid("Invalid managed Devin choice"));
+    }
+    desired.preference = preference.or_else(|| previous.as_ref().and_then(|old| old.preference));
+    if let Some(old) = previous
+        .as_ref()
+        .filter(|old| completed(old, &desired, local_registry, installed))
+    {
+        return Ok(old.clone());
+    }
+    retain_predecessors(&mut desired, previous.as_ref())?;
+    // Publish the successor and ownership proof BEFORE mutating the registry.
+    // A restart can now recognize either the old entry or its owned successor.
+    let stopped = serde_json::to_vec(&desired).map_err(io::Error::other)?;
+    replace(state, original.as_deref(), &stopped, false)?;
+    if let Some(path) = local_registry {
+        update_registry(path, &desired, installed)?;
+    }
+    desired.enabled = installed && desired.preference != Some(false);
+    if local_registry.is_some() {
+        desired.owned_entries.clear();
+    }
+    replace(
+        state,
+        Some(&stopped),
+        &serde_json::to_vec(&desired).map_err(io::Error::other)?,
+        false,
+    )?;
+    Ok(desired)
+}
+fn setup_lock(state: &Path) -> io::Result<File> {
     if cfg!(windows) {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -316,9 +378,6 @@ pub fn configure(
         .parent()
         .ok_or_else(|| invalid("Invalid Devin choice path"))?;
     directory(parent)?;
-    if !desired.valid() {
-        return Err(invalid("Invalid managed Devin choice"));
-    }
     let lock_path = state.with_extension("lock");
     let _ = owned_file(&lock_path)?;
     let mut options = OpenOptions::new();
@@ -330,37 +389,66 @@ pub fn configure(
     }
     let lock = options.open(&lock_path)?;
     fs2::FileExt::lock_exclusive(&lock)?;
-    let original = read(state)?;
-    let previous = original
-        .as_deref()
-        .map(|bytes| {
-            serde_json::from_slice::<Choice>(bytes)
-                .map_err(|_| invalid("Devin wake-up choice is unreadable"))
-        })
-        .transpose()?;
-    desired.preference = preference.or_else(|| previous.as_ref().and_then(|old| old.preference));
-    desired.enabled = false;
-    // Keep the exact installed entry available if a later registry update fails.
-    let mut stopped = previous.clone().unwrap_or_else(|| desired.clone());
-    stopped.enabled = false;
-    stopped.preference = desired.preference;
-    let off = serde_json::to_vec(&stopped).map_err(io::Error::other)?;
-    replace(state, original.as_deref(), &off, false)?;
-    let before = read(local_registry)?;
-    if before.is_some() || installed {
-        let patched = registry(before.as_deref(), &desired, previous.as_ref(), installed)?;
-        if before.as_deref() != Some(patched.as_slice()) {
-            replace(local_registry, before.as_deref(), &patched, true)?;
+    // Validate the opened lock as well as the name checked before opening it.
+    let opened = lock.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if !opened.is_file()
+            || opened.uid() != agent_relay_node::relay::peer::current_uid()
+            || opened.mode() & 0o077 != 0
+        {
+            return Err(invalid("Devin setup lock is not privately owned"));
         }
     }
-    desired.enabled = installed && desired.preference != Some(false);
-    replace(
-        state,
-        Some(&off),
-        &serde_json::to_vec(&desired).map_err(io::Error::other)?,
-        false,
-    )?;
-    Ok(desired)
+    Ok(lock)
+}
+
+fn completed(
+    old: &Choice,
+    desired: &Choice,
+    local_registry: Option<&Path>,
+    installed: bool,
+) -> bool {
+    installed
+        && old.scope == desired.scope
+        && old.generation == desired.generation
+        && old.entry == desired.entry
+        && old.preference == desired.preference
+        && old.enabled == (desired.preference != Some(false))
+        && old.owned_entries.is_empty()
+        && local_registry
+            .is_some_and(|path| registry_matches(path, &desired.entry).unwrap_or(false))
+}
+
+fn retain_predecessors(desired: &mut Choice, previous: Option<&Choice>) -> io::Result<()> {
+    desired.enabled = false;
+    desired.owned_entries.clear();
+    if let Some(old) = previous {
+        for entry in std::iter::once(&old.entry).chain(old.owned_entries.iter()) {
+            if *entry != desired.entry && !desired.owned_entries.contains(entry) {
+                desired.owned_entries.push(entry.clone());
+            }
+        }
+    }
+    if !desired.valid() {
+        return Err(invalid(
+            "Too many interrupted Devin setup transactions; repair required",
+        ));
+    }
+    Ok(())
+}
+
+fn update_registry(path: &Path, desired: &Choice, installed: bool) -> io::Result<()> {
+    let before = read(path)?;
+    if before.is_none() && !installed {
+        return Ok(());
+    }
+    let patched = registry(before.as_deref(), desired, Some(desired), installed)?;
+    if before.as_deref() != Some(patched.as_slice()) {
+        replace(path, before.as_deref(), &patched, true)?;
+    }
+    Ok(())
 }
 #[cfg(test)]
 #[path = "setup_tests.rs"]

@@ -17,6 +17,10 @@ pub struct Binding<B> {
     pub generation: String,
     pub peer: Verified,
     pub registration: B,
+    pub helper_image: std::path::PathBuf,
+    pub native_image: std::path::PathBuf,
+    pub runtime_image: std::path::PathBuf,
+    pub arguments: Vec<String>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refused {
@@ -31,7 +35,12 @@ pub enum Refused {
 #[derive(Clone)]
 enum Attempt<R> {
     Cancelled,
-    Submitted { identity: String, receipt: R },
+    Submitted {
+        identity: String,
+        receipt: R,
+        begun: bool,
+        written: bool,
+    },
     Finished(Delivery),
 }
 #[derive(Clone)]
@@ -42,18 +51,39 @@ struct Shared<B, R> {
     binding: Binding<B>,
     state: Mutex<State<R>>,
     polling: AtomicBool,
+    accepting: Arc<AtomicBool>,
 }
 struct State<R> {
     attempts: BTreeMap<String, Attempt<R>>,
     closed: bool,
+    highest: u64,
+}
+impl<R> State<R> {
+    fn trim(&mut self) {
+        while self.attempts.len() > MAX_ATTEMPTS {
+            let old = self
+                .attempts
+                .iter()
+                .find(|(_, a)| !matches!(a, Attempt::Submitted { .. }))
+                .map(|(ticket, _)| ticket.clone());
+            let Some(old) = old else {
+                break;
+            };
+            self.attempts.remove(&old);
+        }
+    }
 }
 pub struct Registry<B, R> {
     helpers: Mutex<BTreeMap<(u32, i32, u64), Lease<B, R>>>,
+    accepting: Arc<AtomicBool>,
+    setting: tokio::sync::Mutex<()>,
 }
 impl<B, R> Default for Registry<B, R> {
     fn default() -> Self {
         Self {
             helpers: Mutex::new(BTreeMap::new()),
+            accepting: Arc::new(AtomicBool::new(true)),
+            setting: tokio::sync::Mutex::new(()),
         }
     }
 }
@@ -63,14 +93,53 @@ impl<B, R> Drop for Poll<B, R> {
         self.0.inner.polling.store(false, Ordering::Release);
     }
 }
-fn valid(ticket: &str) -> bool {
-    !ticket.is_empty()
-        && ticket.len() <= 128
-        && ticket
+fn sequence(ticket: &str) -> Option<u64> {
+    if ticket.len() > 128
+        || !ticket
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+    {
+        return None;
+    }
+    let (sequence, nonce) = ticket.split_once('_')?;
+    if nonce.is_empty() {
+        return None;
+    }
+    sequence.parse::<u64>().ok().filter(|s| *s > 0)
 }
+fn valid(ticket: &str) -> bool {
+    sequence(ticket).is_some()
+}
+
 impl<B: Clone + Eq, R: Clone> Registry<B, R> {
+    pub async fn setting(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.setting.lock().await
+    }
+    pub fn pause(&self) {
+        self.accepting.store(false, Ordering::Release);
+    }
+    pub fn resume(&self) {
+        self.accepting.store(true, Ordering::Release);
+    }
+    pub fn accepts(&self) -> bool {
+        self.accepting.load(Ordering::Acquire)
+    }
+    /// A saved Off is confirmed only after all zero-write reservations have
+    /// positively deferred, acknowledged a write, or reached a terminal state.
+    /// A busy journal/ledger is pending, never evidence of confirmation.
+    pub fn off_confirmed(&self) -> bool {
+        let Ok(helpers) = self.helpers.try_lock() else {
+            return false;
+        };
+        helpers.values().all(|lease| {
+            lease.inner.state.try_lock().is_ok_and(|state| {
+                !state
+                    .attempts
+                    .values()
+                    .any(|a| matches!(a, Attempt::Submitted { written: false, .. }))
+            })
+        })
+    }
     pub fn lease(&self, binding: Binding<B>) -> Result<Lease<B, R>, Refused> {
         let mut helpers = self.helpers.lock().map_err(|_| Refused::Unavailable)?;
         let p = &binding.peer.helper;
@@ -91,8 +160,10 @@ impl<B: Clone + Eq, R: Clone> Registry<B, R> {
                 state: Mutex::new(State {
                     attempts: BTreeMap::new(),
                     closed: false,
+                    highest: 0,
                 }),
                 polling: AtomicBool::new(false),
+                accepting: self.accepting.clone(),
             }),
         };
         helpers.insert(key, lease.clone());
@@ -174,19 +245,24 @@ impl<B: Clone + Eq, R: Clone> Lease<B, R> {
         if state.closed {
             return Err(Refused::BindingChanged);
         }
+        if !self.inner.accepting.load(Ordering::Acquire) {
+            return Err(Refused::Cancelled);
+        }
         if let Some(old) = state.attempts.get(ticket) {
             return match old {
                 Attempt::Submitted {
                     identity: original,
                     receipt,
+                    ..
                 } if original == identity => Ok(receipt.clone()),
                 Attempt::Submitted { .. } => Err(Refused::ReceiptChanged),
                 Attempt::Cancelled => Err(Refused::Cancelled),
                 Attempt::Finished(_) => Err(Refused::ReceiptChanged),
             };
         }
-        if state.attempts.len() >= MAX_ATTEMPTS {
-            return Err(Refused::Full);
+        let ordinal = sequence(ticket).ok_or(Refused::Invalid)?;
+        if ordinal <= state.highest {
+            return Err(Refused::Cancelled);
         }
         if state
             .attempts
@@ -195,16 +271,92 @@ impl<B: Clone + Eq, R: Clone> Lease<B, R> {
         {
             return Err(Refused::Busy);
         }
+        state.highest = ordinal;
+        state.attempts.insert(ticket.into(), Attempt::Cancelled);
+        state.trim();
         let receipt = prepare()?;
         state.attempts.insert(
             ticket.into(),
             Attempt::Submitted {
                 identity: identity.into(),
                 receipt: receipt.clone(),
+                begun: false,
+                written: false,
             },
         );
+        state.trim();
         Ok(receipt)
     }
+    /// Final authorization and durable Submitted run before returning a write
+    /// permit. Off's gate is checked again inside the supplied journal callback.
+    pub fn begin_write(
+        &self,
+        ticket: &str,
+        prepare: impl FnOnce(&R) -> Result<(), Refused>,
+    ) -> Result<(), Refused> {
+        let mut state = self.inner.state.lock().map_err(|_| Refused::Unavailable)?;
+        if state.closed || !self.inner.accepting.load(Ordering::Acquire) {
+            return Err(Refused::Cancelled);
+        }
+        let Some(Attempt::Submitted {
+            receipt,
+            begun,
+            written,
+            ..
+        }) = state.attempts.get_mut(ticket)
+        else {
+            return Err(Refused::Cancelled);
+        };
+        if *begun || *written {
+            return Err(Refused::ReceiptChanged);
+        }
+        prepare(receipt)?;
+        *begun = true;
+        Ok(())
+    }
+    /// Called only after an actual provider write attempt has completed.
+    pub fn written(&self, ticket: &str) -> Result<(), Refused> {
+        let mut state = self.inner.state.lock().map_err(|_| Refused::Unavailable)?;
+        match state.attempts.get_mut(ticket) {
+            Some(Attempt::Submitted {
+                begun: true,
+                written,
+                ..
+            }) => {
+                *written = true;
+                Ok(())
+            }
+            Some(Attempt::Finished(_)) => Ok(()),
+            _ => Err(Refused::Cancelled),
+        }
+    }
+    /// Positive zero-write acknowledgement, including a cancellation that
+    /// arrives before a delayed Submit. Its tombstone fences that old ticket.
+    pub fn defer(
+        &self,
+        ticket: &str,
+        release: impl FnOnce(&R) -> Result<(), Refused>,
+    ) -> Result<(), Refused> {
+        if !valid(ticket) {
+            return Err(Refused::Invalid);
+        }
+        let mut state = self.inner.state.lock().map_err(|_| Refused::Unavailable)?;
+        match state.attempts.get(ticket) {
+            Some(Attempt::Submitted {
+                receipt,
+                written: false,
+                ..
+            }) => release(receipt)?,
+            Some(Attempt::Cancelled) => return Ok(()),
+            Some(_) => return Err(Refused::ReceiptChanged),
+            None => {}
+        }
+        state.highest = state.highest.max(sequence(ticket).ok_or(Refused::Invalid)?);
+        state.attempts.insert(ticket.into(), Attempt::Cancelled);
+        state.trim();
+        Ok(())
+    }
+
     /// A cancel may arrive before Submit's socket request. Remember it even
     /// when no receipt exists yet; a later Submit cannot create a hidden claim.
     /// A caller uses a fresh attempt ticket for a still-unclaimed later retry.
@@ -232,10 +384,9 @@ impl<B: Clone + Eq, R: Clone> Lease<B, R> {
             Some(Attempt::Finished(old)) if *old == outcome => Ok(()),
             Some(Attempt::Cancelled) if outcome == Delivery::NotSubmitted => Ok(()),
             None if outcome == Delivery::NotSubmitted => {
-                if state.attempts.len() >= MAX_ATTEMPTS {
-                    return Err(Refused::Full);
-                }
+                state.highest = state.highest.max(sequence(ticket).ok_or(Refused::Invalid)?);
                 state.attempts.insert(ticket.into(), Attempt::Cancelled);
+                state.trim();
                 Ok(())
             }
             _ => Err(Refused::ReceiptChanged),

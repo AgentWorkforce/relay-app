@@ -14,7 +14,9 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS: Devin automatic wake-up follows the connection.** Connecting Devin prepares automatic wake-up for new Relay-enabled Devin conversations by default. An explicit Off survives repair and reconnection. Native Stop pauses automatic work until your next prompt; permission decisions stay in Devin. Built-in conversations keep their existing hook delivery. Linux and Windows show automatic wake-up as unavailable.
+- **macOS: Devin automatic wake-up follows the connection.** Connecting Devin prepares automatic wake-up for new Relay-enabled Devin conversations by default. An explicit Off survives repair and reconnection. Native Stop pauses automatic work until your next accepted prompt; permission decisions stay in Devin. Built-in conversations keep their existing hook delivery.
+
+- **Linux and Windows: Devin automatic wake-up is unavailable.** Provider settings report this explicitly.
 
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.
 

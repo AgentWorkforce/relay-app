@@ -26,12 +26,12 @@ fn status(core: &Core, account: &Account) -> DevinWakeState {
             .get()
             .is_some_and(|i| i.devin_connection_ready(b))
     });
-    let runtime = runtime::locate(&core.config().home);
-    let available = runtime.as_ref().is_some_and(|r| r.signed());
-    let choice = setup::load(&settings::state_path(core))
-        .ok()
-        .flatten()
-        .filter(|c| pin.as_ref().is_some_and(|b| c.scope == settings::scope(b)));
+    // Availability is presence only. Setup/activation checks signatures; a
+    // settings read never traverses the entire application seal.
+    let available = runtime::locate(&core.config().home).is_some();
+    let saved = setup::load(&settings::state_path(core)).ok().flatten();
+    let explicit_off = saved.as_ref().is_some_and(|c| c.preference == Some(false));
+    let choice = saved.filter(|c| pin.as_ref().is_some_and(|b| c.scope == settings::scope(b)));
     let configured = available
         && choice.as_ref().is_some_and(|c| {
             account.mcp_config.get().is_some_and(|installer| {
@@ -43,7 +43,11 @@ fn status(core: &Core, account: &Account) -> DevinWakeState {
         && choice
             .as_ref()
             .is_some_and(|c| c.enabled && c.preference != Some(false));
-    let detail = if !available {
+    let detail = if explicit_off && !account.devin_dispatch.off_confirmed() {
+        "Off is saved; waiting for an earlier admission to stop or confirm its write."
+    } else if explicit_off {
+        "Automatic wake-up is off. Human prompts, native Stop and permission controls remain available. Repair and reconnect preserve this choice."
+    } else if !available {
         "Automatic wake-up requires a compatible signed Devin Desktop on macOS. It is unavailable on this platform or installation."
     } else if !connected {
         "Connect Devin to enable automatic wake-up by default. An explicit Off choice is kept when you reconnect."
@@ -52,7 +56,7 @@ fn status(core: &Core, account: &Account) -> DevinWakeState {
     } else if enabled {
         "On for new Relay-enabled Devin conversations. Enable Relay-enabled Devin in Devin’s Agents settings, then open a conversation with it. Keep the chat, Devin and Agent Relay open. Stop pauses automatic work until your next prompt. Existing built-in chats receive messages at their next hook boundary."
     } else {
-        "Automatic wake-up is off. Human prompts, native Stop and permission controls remain available. Repair and reconnect preserve this choice."
+        "Repair the Devin connection to finish preparing automatic wake-up."
     };
     DevinWakeState {
         available,
@@ -84,14 +88,55 @@ pub async fn call(
         {
             return Some(Err(error));
         }
-        Some(answer::<method::DevinWakeSet,_>(raw,|params|async move {
-            tokio::task::spawn_blocking(move || {
-                let core=core.as_ref();let account=account.as_ref();
-                let installer=account.mcp_config.get().ok_or_else(||RpcError::new(ErrorKind::Refused,"Devin setup is unavailable."))?;
-                let pin=binding(&core);
-                settings::refresh(&core,installer,pin.as_ref(),Some(params.enabled)).map_err(|_|RpcError::new(ErrorKind::Refused,"Devin automatic wake-up could not be changed. Repair the connection and try again."))?;
-                Ok(status(&core,&account))
-            }).await.map_err(|_|RpcError::new(ErrorKind::Refused,"Devin setup could not complete."))?
+        Some(answer::<method::DevinWakeSet, _>(raw, |params| async move {
+            let account = std::sync::Arc::new(account);
+            let core = std::sync::Arc::new(core);
+            let setting_account = account.clone();
+            let _setting = setting_account.as_ref().as_ref().devin_dispatch.setting().await;
+            if !params.enabled {
+                account.as_ref().as_ref().devin_dispatch.pause();
+            }
+            let blocking_account = account.clone();
+            let blocking_core = core.clone();
+            let warning = tokio::task::spawn_blocking(move || {
+                let core = blocking_core.as_ref().as_ref();
+                let account = blocking_account.as_ref().as_ref();
+                let pin = binding(core);
+                let warning = if params.enabled {
+                    let installer = account.mcp_config.get().ok_or_else(|| {
+                        RpcError::new(ErrorKind::Refused, "Devin setup is unavailable.")
+                    })?;
+                    settings::refresh(core, installer, pin.as_ref(), Some(true)).map_err(|_| {
+                        RpcError::new(ErrorKind::Refused, "Devin automatic wake-up could not be changed. Repair the connection and try again.")
+                    })?;
+                    None
+                } else {
+                    settings::disable(core, account.mcp_config.get().map(|installer| installer.as_ref()), pin.as_ref()).map_err(|_| {
+                        RpcError::new(ErrorKind::Refused, "Automatic wake-up could not be saved off. Earlier automatic work may still be completing.")
+                    })?
+                };
+                Ok::<_, RpcError>(warning)
+            }).await.map_err(|_| RpcError::new(ErrorKind::Refused, "Devin setup could not complete."))??;
+            if params.enabled {
+                account.as_ref().as_ref().devin_dispatch.resume();
+            } else {
+                let draining_account = account.clone();
+                let draining_core = core.clone();
+                tokio::task::spawn_blocking(move || super::api::drain_off(
+                    draining_account.as_ref().as_ref(), draining_core.as_ref().as_ref(), std::time::Duration::from_secs(30),
+                )).await.unwrap_or(Err(())).map_err(|_| RpcError::new(ErrorKind::Refused,
+                    "Automatic wake-up is saved off, but earlier automatic work has not confirmed cancellation or its write boundary. Keep Agent Relay and Devin open and check again."))?;
+            }
+            // Read again after the fence; a snapshot taken before draining
+            // cannot confirm the current setting or registry state.
+            let mut state = tokio::task::spawn_blocking(move || {
+                status(core.as_ref().as_ref(), account.as_ref().as_ref())
+            }).await.map_err(|_| RpcError::new(ErrorKind::Refused, "Devin status is unavailable."))?;
+            if let Some(warning) = warning {
+                state.detail.push(' ');
+                state.detail.push_str(&warning);
+            }
+            Ok(state)
         }).await)
     } else {
         Some(
@@ -177,6 +222,59 @@ mod tests {
         );
         assert!(!settings::state_path(&core).exists());
         assert!(!root.path().join(".windsurf").exists());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn off_persists_without_a_runtime_installer_or_connected_binding() {
+        let root = tempfile::tempdir().unwrap();
+        let (core, account) = fixture(root.path());
+        assert!(account.mcp_config.get().is_none());
+        assert!(settings::disable(&core, None, None).unwrap().is_none());
+        let choice = setup::load(&settings::state_path(&core)).unwrap().unwrap();
+        assert_eq!(choice.preference, Some(false));
+        assert!(!choice.enabled);
+        assert!(!root.path().join(".windsurf").exists());
+        let state = status(&core, &account);
+        assert!(!state.enabled);
+        assert!(state.detail.starts_with("Automatic wake-up is off."));
+        let lost_binding = Binding {
+            site_url: "https://example.test".into(),
+            workspace_id: "lost-workspace".into(),
+            account_id: "lost-account".into(),
+        };
+        settings::disable(&core, None, Some(&lost_binding)).unwrap();
+        assert_eq!(
+            setup::load(&settings::state_path(&core))
+                .unwrap()
+                .unwrap()
+                .preference,
+            Some(false)
+        );
+    }
+    #[cfg(unix)]
+    #[test]
+    fn a_registry_failure_reports_applied_off_with_its_warning() {
+        let root = tempfile::tempdir().unwrap();
+        let (core, _) = fixture(root.path());
+        let local = agent_relay_node::relay::local::LocalConfig::from_env(&|_| None, root.path());
+        let installer = crate::mcp_settings::Installer::new(
+            root.path().into(),
+            local.codex,
+            local.claude,
+            local.opencode,
+        );
+        let registry = installer.devin_registry();
+        std::fs::create_dir_all(registry.parent().unwrap()).unwrap();
+        std::fs::write(&registry, b"not a registry").unwrap();
+        let warning = settings::disable(&core, Some(&installer), None)
+            .unwrap()
+            .unwrap();
+        assert!(warning.contains("off"));
+        assert!(warning.contains("registry"));
+        let choice = setup::load(&settings::state_path(&core)).unwrap().unwrap();
+        assert_eq!(choice.preference, Some(false));
+        assert!(!choice.enabled);
+        assert_eq!(std::fs::read(&registry).unwrap(), b"not a registry");
     }
     #[tokio::test]
     async fn status_does_not_prepare_a_registry_or_change_the_preference() {

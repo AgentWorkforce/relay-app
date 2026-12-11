@@ -25,7 +25,14 @@ struct ProviderSettingsPage: View {
                 ProviderSetupOptions(providerID: provider.id, tools: tools)
                 ProviderSpawnSettings(providerID: provider.id)
                 if provider.id == "devin" {
-                    DevinWakeSettings(client: model.client, connectionState: provider.state)
+                    DevinWakeSettings(client: model.client, identity: [
+                        model.client.socketPath, String(describing: ObjectIdentifier(model.client)),
+                        String(model.isCoreConnected), String(model.core?.daemon.pid ?? 0),
+                        String(model.core?.daemon.startedAtMs ?? 0),
+                        model.siteURL, model.workspaceID ?? "", model.accountID ?? "",
+                        String(describing: model.account.state), provider.state,
+                        String(provider.selected),
+                    ])
                 }
                 if Self.opensLocalSessions(provider.id) {
                     SessionOpeningSettingsSection(source: provider.id)

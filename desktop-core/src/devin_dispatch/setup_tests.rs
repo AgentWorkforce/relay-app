@@ -165,7 +165,9 @@ fn failed_replacement_retains_old_entry_identity_for_repair() {
     assert!(configure(&state, &reg, next.clone(), true, None).is_err());
     let stopped = load(&state).unwrap().unwrap();
     assert!(!stopped.enabled);
-    assert_eq!(stopped.entry, old.entry);
+    assert_eq!(stopped.entry, next.entry);
+    assert_eq!(stopped.generation, next.generation);
+    assert!(stopped.owned_entries.contains(&old.entry));
     fs::write(&reg, original).unwrap();
     let repaired = configure(&state, &reg, next, true, None).unwrap();
     assert!(repaired.admits(&scope(), "generation-two"));
@@ -233,5 +235,98 @@ fn explicit_off_survives_repair_reconnect_and_workspace_changes() {
         configure(&state, &reg, another, true, Some(true))
             .unwrap()
             .enabled
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn restart_after_registry_replacement_recognizes_the_owned_successor() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state/choice.json");
+    let reg = home.path().join("acp/registry.json");
+    let old = configure(&state, &reg, choice(), true, None).unwrap();
+    let mut next = choice();
+    next.scope.workspace = "successor workspace".into();
+    next.generation = "generation-successor".into();
+    next.entry["description"] = json!("Successor entry");
+    next.owned_entries.push(old.entry.clone());
+    // Exact crash point: the successor intent is durable and the registry
+    // contains it, but final enabled publication has not happened.
+    fs::write(&state, serde_json::to_vec(&next).unwrap()).unwrap();
+    let before = fs::read(&reg).unwrap();
+    let installed = registry(Some(&before), &next, Some(&old), true).unwrap();
+    fs::write(&reg, installed).unwrap();
+    let repaired = configure_with(&state, Some(&reg), true, None, |previous| {
+        let previous = previous.unwrap();
+        assert_eq!(previous.generation, "generation-successor");
+        assert!(!previous.enabled);
+        Ok(previous.clone())
+    })
+    .unwrap();
+    assert!(repaired.admits(&next.scope, "generation-successor"));
+    assert!(repaired.owned_entries.is_empty());
+    assert!(registry_matches(&reg, &next.entry).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn concurrent_first_refreshes_select_one_generation_under_the_setup_lock() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state/choice.json");
+    let reg = home.path().join("acp/registry.json");
+    let ready = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let state = state.clone();
+            let reg = reg.clone();
+            let ready = ready.clone();
+            std::thread::spawn(move || {
+                ready.wait();
+                configure_with(&state, Some(&reg), true, None, |previous| {
+                    let generation = previous
+                        .map(|p| p.generation.clone())
+                        .unwrap_or_else(agent_relay_node::relay::store::random_uuid);
+                    let mut selected = choice();
+                    selected.generation = generation.clone();
+                    selected.entry["description"] = json!(generation);
+                    Ok(selected)
+                })
+                .unwrap()
+            })
+        })
+        .collect();
+    let choices: Vec<_> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+    assert_eq!(choices[0].generation, choices[1].generation);
+    assert_eq!(choices[0].entry, choices[1].entry);
+    assert!(registry_matches(&reg, &choices[0].entry).unwrap());
+}
+
+#[cfg(unix)]
+#[test]
+fn off_is_durable_before_a_registry_failure_and_survives_retry() {
+    let home = tempfile::tempdir().unwrap();
+    let state = home.path().join("state/choice.json");
+    let reg = home.path().join("registry.json");
+    fs::write(&reg, b"not a registry").unwrap();
+    assert!(configure(&state, &reg, choice(), false, Some(false)).is_err());
+    let stopped = load(&state).unwrap().unwrap();
+    assert_eq!(stopped.preference, Some(false));
+    assert!(!stopped.enabled);
+    fs::remove_file(&reg).unwrap();
+    let repaired = configure(&state, &reg, choice(), true, None).unwrap();
+    assert_eq!(repaired.preference, Some(false));
+    assert!(!repaired.admits(&scope(), "generation-one"));
+    use std::os::unix::fs::PermissionsExt;
+    assert_eq!(
+        fs::metadata(&state).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    assert_eq!(
+        fs::metadata(state.with_extension("lock"))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
     );
 }

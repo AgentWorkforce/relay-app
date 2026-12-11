@@ -15,6 +15,8 @@ use tokio::{
 };
 const MAX_FRAME: usize = 4 * 1024 * 1024;
 const WRITE_BUDGET: Duration = Duration::from_secs(2);
+const CANCEL_BUDGET: Duration = Duration::from_secs(2);
+const AUTHORITY_BUDGET: Duration = Duration::from_secs(25);
 pub struct Relay {
     pub session: String,
     pub ticket: String,
@@ -22,12 +24,24 @@ pub struct Relay {
     pub text: String,
 }
 /// This interface has no permissive implementation in the product. `submit`
-/// checks the exact live binding/policy/owned child and durably records Core's
-/// Submitted transition. A cancelled/failed call cannot authorize a write.
+/// reserves exact work; `begin_write` rechecks policy and records Submitted.
+/// `written` acknowledges the actual write boundary; `defer` positively revokes
+/// a provably unwritten grant. A cancelled/failed call cannot authorize a write.
 pub trait Authority: Send + Sync {
     fn observe(&self, _state: Option<(String, bool)>) {}
     fn native_input(&self, _method: &str) {}
+    fn native_prompt_accepted(&self) {}
+    /// Fail closed unless the caller verifies the exact owned live child.
+    fn verify_child(&self, _pid: i32) -> bool {
+        false
+    }
     fn submit<'a>(&'a self, relay: &'a Relay) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
+    fn begin_write<'a>(
+        &'a self,
+        relay: &'a Relay,
+    ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
+    fn written<'a>(&'a self, ticket: &'a str) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+    fn defer<'a>(&'a self, ticket: &'a str) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
     fn settle<'a>(
         &'a self,
         ticket: &'a str,
@@ -116,30 +130,82 @@ async fn effects<W: AsyncWrite + Unpin, A: Authority>(
     authority: &A,
 ) -> io::Result<bool> {
     let mut terminate = false;
+    let mut failure = None;
+    // Receipts are independent of display/permission I/O. A broken writer must
+    // never prevent an already-correlated outcome from reaching durable Core.
+    for effect in &out {
+        if let Effect::Receipt { ticket, outcome } = effect {
+            let _ =
+                tokio::time::timeout(AUTHORITY_BUDGET, authority.settle(ticket, *outcome)).await;
+        }
+    }
     for effect in out {
-        match effect {
+        if failure.is_some() && matches!(effect, Effect::Child(_) | Effect::Client(_)) {
+            continue;
+        }
+        let result = match effect {
             Effect::Child(v) => {
-                write(
-                    stdin.as_mut().ok_or_else(|| {
-                        io::Error::new(io::ErrorKind::BrokenPipe, "Owned ACP stdin is closed")
-                    })?,
-                    &v,
-                )
-                .await?
+                if !child
+                    .id()
+                    .is_some_and(|pid| authority.verify_child(pid as i32))
+                {
+                    Err(io::Error::other("Owned ACP child identity changed"))
+                } else if let Some(stdin) = stdin.as_mut() {
+                    write(stdin, &v).await
+                } else {
+                    Err(io::Error::new(
+                        io::ErrorKind::BrokenPipe,
+                        "Owned ACP stdin is closed",
+                    ))
+                }
             }
-            Effect::Client(v) => write(client, &v).await?,
-            Effect::Receipt { ticket, outcome } => {
-                let _ =
-                    tokio::time::timeout(WRITE_BUDGET, authority.settle(&ticket, outcome)).await;
-            }
+            Effect::Client(v) => write(client, &v).await,
+            Effect::Receipt { .. } => Ok(()),
             Effect::TerminateChild => {
                 drop(stdin.take());
-                stop_owned(child).await?;
                 terminate = true;
+                stop_owned(child).await
+            }
+        };
+        if let Err(error) = result {
+            if failure.is_none() {
+                failure = Some(error);
             }
         }
     }
-    Ok(terminate)
+    match failure {
+        Some(error) => Err(error),
+        None => Ok(terminate),
+    }
+}
+fn native_frame<A: Authority>(
+    bridge: &mut Bridge,
+    incoming: &Value,
+    authority: &A,
+) -> io::Result<Vec<Effect>> {
+    let accepted = bridge.accepted_prompts();
+    let out = bridge.frontend(incoming).map_err(protocol)?;
+    authority.native_input(incoming["method"].as_str().unwrap_or(""));
+    if bridge.accepted_prompts() != accepted {
+        authority.native_prompt_accepted();
+    }
+    Ok(out)
+}
+fn cancellation_deadline(bridge: &Bridge, deadline: &mut Option<tokio::time::Instant>) {
+    if bridge.cancelling() {
+        deadline.get_or_insert_with(|| tokio::time::Instant::now() + CANCEL_BUDGET);
+    } else {
+        *deadline = None;
+    }
+}
+async fn defer<A: Authority>(authority: &A, ticket: &str) -> io::Result<()> {
+    if tokio::time::timeout(AUTHORITY_BUDGET, authority.defer(ticket)).await == Ok(true) {
+        Ok(())
+    } else {
+        Err(io::Error::other(
+            "Core did not acknowledge unwritten ACP deferral",
+        ))
+    }
 }
 /// The caller launches a validated child with piped stdin/stdout and stderr
 /// inherited or discarded (never a pipe left undrained). Only that Child may
@@ -162,6 +228,13 @@ where
             "ACP requires piped stdin/stdout and non-piped stderr",
         ));
     }
+    if !child
+        .id()
+        .is_some_and(|pid| authority.verify_child(pid as i32))
+    {
+        let _ = stop_owned(&mut child).await;
+        return Err(io::Error::other("Owned ACP child identity is unavailable"));
+    }
     let mut stdin = child.stdin.take();
     let Some(stdout) = child.stdout.take() else {
         let _ = stop_owned(&mut child).await;
@@ -170,62 +243,146 @@ where
     let mut input = BufReader::new(frontend);
     let mut output = BufReader::new(stdout);
     let mut bridge = Bridge::default();
-    // One authorization is polled alongside native messages. A person can
-    // Stop or close while Core is checking a request; that abandons the
-    // authorization future before any provider write.
-    let mut pending: Option<Relay> = None;
     let mut controls_open = true;
     // Kept outside select futures: cancellation must never lose a partial line.
     let mut input_line = Vec::new();
     let mut output_line = Vec::new();
-    let result=async {
-        loop {
+    let mut deadline = None;
+    let mut in_flight: Option<String> = None;
+    let mut write_attempted = false;
+    let result = async {
+        'connection: loop {
             authority.observe(bridge.relay_state());
-            if let Some(work)=pending.take() {
-                let mut submit=authority.submit(&work);
-                let authorized=loop {
-                    tokio::select!{biased;
-                        incoming=frame(&mut input,&mut input_line)=>{
-                            let Some(incoming)=incoming? else{break None;};
-                            authority.native_input(incoming["method"].as_str().unwrap_or(""));
-                            let cancel=matches!(incoming["method"].as_str(),Some("session/cancel"|"session/close"));
-                            let out=bridge.frontend(&incoming).map_err(protocol)?;
-                            if effects(out,&mut child,&mut stdin,&mut client,authority).await?{break None;}
-                            if cancel{break None;}
-                        },
-                        incoming=frame(&mut output,&mut output_line)=>{
-                            let Some(incoming)=incoming? else{break None;};
-                            let out=bridge.child(&incoming).map_err(protocol)?;
-                            if effects(out,&mut child,&mut stdin,&mut client,authority).await?{break None;}
-                        },
-                        granted=&mut submit=>break Some(granted),
+            cancellation_deadline(&bridge, &mut deadline);
+            tokio::select! { biased;
+                _ = tokio::time::sleep_until(deadline.unwrap_or_else(|| tokio::time::Instant::now() + CANCEL_BUDGET)), if deadline.is_some() => break,
+                incoming = frame(&mut input, &mut input_line) => {
+                    let Some(incoming) = incoming? else { break; };
+                    let out = native_frame(&mut bridge, &incoming, authority)?;
+                    if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break; }
+                },
+                incoming = frame(&mut output, &mut output_line) => {
+                    let Some(incoming) = incoming? else { break; };
+                    let out = bridge.child(&incoming).map_err(protocol)?;
+                    if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break; }
+                },
+                work = relay.recv(), if controls_open => {
+                    let Some(work) = work else { controls_open = false; continue; };
+                    in_flight = Some(work.ticket.clone());
+                    write_attempted = false;
+                    // Full provider-frame preflight precedes even Core's claim.
+                    // Every benign foreground transition returns the ticket to
+                    // Core rather than terminally consuming an uninserted mail.
+                    if !bridge.can_relay(&work.session) || !bridge.relay_fits(&work.session, &work.text) {
+                        defer(authority, &work.ticket).await?;
+                        in_flight = None;
+                        continue;
                     }
-                };
-                drop(submit);
-                match authorized {
-                    Some(true)=>{let out=bridge.relay(&work.session,&work.ticket,&work.message,&work.text).map_err(protocol)?;if effects(out,&mut child,&mut stdin,&mut client,authority).await?{break;}},
-                    Some(false)=>{let _=tokio::time::timeout(WRITE_BUDGET,authority.settle(&work.ticket,Delivery::NotSubmitted)).await;},
-                    None=>{let _=tokio::time::timeout(WRITE_BUDGET,authority.settle(&work.ticket,Delivery::NotSubmitted)).await;if child.try_wait()?.is_some(){break;}},
-                }
-                continue;
-            }
-            tokio::select!{biased;
-                incoming=frame(&mut input,&mut input_line)=>{let Some(incoming)=incoming? else{break;};authority.native_input(incoming["method"].as_str().unwrap_or(""));let out=bridge.frontend(&incoming).map_err(protocol)?;if effects(out,&mut child,&mut stdin,&mut client,authority).await?{break;}},
-                incoming=frame(&mut output,&mut output_line)=>{let Some(incoming)=incoming? else{break;};let out=bridge.child(&incoming).map_err(protocol)?;if effects(out,&mut child,&mut stdin,&mut client,authority).await?{break;}},
-                work=relay.recv(),if controls_open=>{match work{Some(work)=>{if bridge.can_relay(&work.session){pending=Some(work);}else{let _=tokio::time::timeout(WRITE_BUDGET,authority.settle(&work.ticket,Delivery::NotSubmitted)).await;}},None=>controls_open=false}},
+                    for phase in 0..2 {
+                        if !bridge.can_relay(&work.session) {
+                            defer(authority, &work.ticket).await?;
+                            in_flight = None;
+                            continue 'connection;
+                        }
+                        let admission = if phase == 0 { authority.submit(&work) } else { authority.begin_write(&work) };
+                        let mut admission = Box::pin(tokio::time::timeout(AUTHORITY_BUDGET, admission));
+                        let granted = loop {
+                            cancellation_deadline(&bridge, &mut deadline);
+                            authority.observe(bridge.relay_state());
+                            tokio::select! { biased;
+                                _ = tokio::time::sleep_until(deadline.unwrap_or_else(|| tokio::time::Instant::now() + CANCEL_BUDGET)), if deadline.is_some() => break 'connection,
+                                incoming = frame(&mut input, &mut input_line) => {
+                                    let Some(incoming) = incoming? else { break 'connection; };
+                                    let out = native_frame(&mut bridge, &incoming, authority)?;
+                                    if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break 'connection; }
+                                },
+                                incoming = frame(&mut output, &mut output_line) => {
+                                    let Some(incoming) = incoming? else { break 'connection; };
+                                    let out = bridge.child(&incoming).map_err(protocol)?;
+                                    if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break 'connection; }
+                                },
+                                granted = &mut admission => break granted.unwrap_or(false),
+                            }
+                        };
+                        // Stop, accepted human work and still-pending config
+                        // all win while either Core authorization is in flight.
+                        if !granted || !bridge.can_relay(&work.session) {
+                            defer(authority, &work.ticket).await?;
+                            in_flight = None;
+                            continue 'connection;
+                        }
+                    }
+                    if !child.id().is_some_and(|pid| authority.verify_child(pid as i32)) {
+                        defer(authority, &work.ticket).await?;
+                        in_flight = None;
+                        return Err(io::Error::other("Owned ACP child identity changed"));
+                    }
+                    let out = bridge.relay(&work.session, &work.ticket, &work.message, &work.text).map_err(protocol)?;
+                    let mut display = Vec::new();
+                    // Write the preflighted prompt and acknowledge that exact
+                    // boundary before any fallible display effects. Off waits
+                    // for this acknowledgement or an explicit zero-write defer.
+                    for effect in out {
+                        match effect {
+                            Effect::Child(value) => {
+                                if !child.id().is_some_and(|pid| authority.verify_child(pid as i32)) {
+                                    return Err(io::Error::other("Owned ACP child identity changed"));
+                                }
+                                write_attempted = true;
+                                write(stdin.as_mut().ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "Owned ACP stdin is closed"))?, &value).await?;
+                                // Publish the insertion/running snapshot before processing
+                                // child replies while Core acknowledges the write boundary.
+                                if effects(std::mem::take(&mut display), &mut child, &mut stdin, &mut client, authority).await? { break 'connection; }
+                                let mut acknowledgement = Box::pin(tokio::time::timeout(AUTHORITY_BUDGET, authority.written(&work.ticket)));
+                                loop {
+                                    cancellation_deadline(&bridge, &mut deadline);
+                                    authority.observe(bridge.relay_state());
+                                    tokio::select! { biased;
+                                        _ = tokio::time::sleep_until(deadline.unwrap_or_else(|| tokio::time::Instant::now() + CANCEL_BUDGET)), if deadline.is_some() => break 'connection,
+                                        incoming = frame(&mut input, &mut input_line) => {
+                                            let Some(incoming) = incoming? else { break 'connection; };
+                                            let out = native_frame(&mut bridge, &incoming, authority)?;
+                                            if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break 'connection; }
+                                        },
+                                        incoming = frame(&mut output, &mut output_line) => {
+                                            let Some(incoming) = incoming? else { break 'connection; };
+                                            let out = bridge.child(&incoming).map_err(protocol)?;
+                                            if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break 'connection; }
+                                        },
+                                        acknowledged = &mut acknowledgement => {
+                                            acknowledged.map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "Core did not acknowledge ACP write"))?;
+                                            break;
+                                        },
+                                    }
+                                }
+                            }
+                            other => display.push(other),
+                        }
+                    }
+                    if !write_attempted { return Err(io::Error::other("Authorized ACP work produced no provider frame")); }
+                    in_flight = None;
+                    if effects(display, &mut child, &mut stdin, &mut client, authority).await? { break; }
+                },
             }
         }
         Ok(())
     }.await;
     drop(stdin.take());
     let stopped = stop_owned(&mut child).await;
+    // A cancelled HTTP future may already have reserved/granted work. Core
+    // records an exact-ticket cancellation tombstone, rejecting delayed grants.
+    let deferred = if let Some(ticket) = in_flight.filter(|_| !write_attempted) {
+        defer(authority, &ticket).await
+    } else {
+        Ok(())
+    };
     // Every ambiguous active ticket is retired after the actual owned child
     // stops. If Core cannot be reached its durable claim stays in doubt.
     let out = bridge.disconnected();
     let notified = effects(out, &mut child, &mut stdin, &mut client, authority)
         .await
         .map(|_| ());
-    result.and(stopped).and(notified)
+    result.and(deferred).and(stopped).and(notified)
 }
 #[cfg(test)]
 #[path = "transport_tests.rs"]

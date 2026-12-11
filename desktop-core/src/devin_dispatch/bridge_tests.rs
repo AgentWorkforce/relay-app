@@ -241,3 +241,34 @@ fn native_startup_mcp_extensions_wait_for_initialization_without_granting_author
         .unwrap();
     assert!(matches!(&denied[0],Effect::Child(f) if f["error"]["code"]==-32601));
 }
+
+#[test]
+fn grouped_config_choices_are_accepted_and_fence_relay_until_reply() {
+    let mut b = ready();
+    let f = new(&mut b);
+    b.child(&done(&f, json!({"sessionId":"native-test","configOptions":[{"id":"model","name":"Model","type":"select","options":[{"group":"provider","name":"Provider","options":[{"value":"model-a","name":"A"}]}]}]}))).unwrap();
+    let f = to_child(
+        &b.frontend(&request(
+            3,
+            "session/set_config_option",
+            json!({"sessionId":"native-test","configId":"model","type":"id","value":"model-a"}),
+        ))
+        .unwrap(),
+    );
+    assert_eq!(f["params"]["value"], "model-a");
+    assert!(!b.can_relay("native-test"));
+    b.child(&done(&f, json!({}))).unwrap();
+    assert!(b.can_relay("native-test"));
+}
+
+#[test]
+fn idle_stop_blocks_an_already_queued_offer_before_authorization() {
+    let mut b = live();
+    b.frontend(
+        &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"native-test"}}),
+    )
+    .unwrap();
+    assert_eq!(b.relay_state(), Some(("native-test".into(), false)));
+    let out = b.relay("native-test", "ticket", "message", "peer").unwrap();
+    assert!(!out.iter().any(|effect| matches!(effect, Effect::Child(_))));
+}

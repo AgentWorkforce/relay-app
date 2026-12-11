@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, VecDeque};
 
 const MAX_PROMPTS: usize = 256;
 const MAX_WAITING: usize = 16;
-const MAX_TEXT: usize = 512 * 1024;
+// Serialized ACP params include JSON escaping of up to 512 KiB rendered text.
+const MAX_TEXT: usize = 4 * 1024 * 1024;
 const MAX_RETAINED: usize = 8 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -74,6 +75,7 @@ pub struct Turns {
     cancelling: bool,
     closed: bool,
     retained_bytes: usize,
+    active_bytes: usize,
 }
 
 impl Turns {
@@ -127,19 +129,23 @@ impl Turns {
             return Err(Refusal::Busy);
         }
         if self.waiting.len() >= MAX_WAITING
-            || self.serial >= MAX_PROMPTS as u64
-            || self.retained_bytes.saturating_add(text.len()) > MAX_RETAINED
+            || self.active_bytes.saturating_add(text.len()) > MAX_RETAINED
+            || key.is_some_and(|_| {
+                self.keys.len() >= MAX_PROMPTS
+                    || self.retained_bytes.saturating_add(text.len()) > MAX_RETAINED
+            })
         {
             return Err(Refusal::Full);
         }
-        self.serial += 1;
-        self.retained_bytes += text.len();
+        self.serial = self.serial.checked_add(1).ok_or(Refusal::Full)?;
+        self.active_bytes += text.len();
         let prompt = Prompt {
             serial: self.serial,
             origin,
             text,
         };
         if let Some(key) = key {
+            self.retained_bytes += prompt.text.len();
             self.keys.insert(key.into(), prompt.clone());
         }
         if self.active.is_none() && !self.cancelling {
@@ -184,6 +190,7 @@ impl Turns {
             return Err(Refusal::Stale);
         }
         let finished = self.active.take().ok_or(Refusal::Stale)?;
+        self.active_bytes = self.active_bytes.saturating_sub(finished.text.len());
         self.decisions.clear();
         self.cancelling = false;
         let next = if self.closed {
@@ -202,9 +209,13 @@ impl Turns {
     pub fn cancel(&mut self) -> Cancellation {
         let active = self.active.as_ref().map(|p| p.serial);
         self.cancelling = active.is_some();
+        let queued: Vec<_> = self.waiting.drain(..).collect();
+        for prompt in &queued {
+            self.active_bytes = self.active_bytes.saturating_sub(prompt.text.len());
+        }
         Cancellation {
             active,
-            queued: self.waiting.drain(..).collect(),
+            queued,
             decisions: std::mem::take(&mut self.decisions).into_keys().collect(),
         }
     }

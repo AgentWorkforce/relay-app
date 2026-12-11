@@ -167,7 +167,7 @@ impl Bridge {
         if !option.is_some_and(|o| {
             o["options"]
                 .as_array()
-                .is_some_and(|os| os.iter().any(|v| v["value"] == params["value"]))
+                .is_some_and(|os| config_choice(os, &params["value"]))
         }) {
             return Ok(vec![error(id, -32602, "Unknown configuration choice.")]);
         }
@@ -222,4 +222,13 @@ fn resume(live: &Live, frame: &Value, sid: &str) -> Result<Vec<Effect>, Invalid>
         json!({"configOptions":live.options,"availableCommands":live.commands}),
     ));
     Ok(out)
+}
+
+fn config_choice(options: &[Value], value: &Value) -> bool {
+    options.iter().any(|option| {
+        option.get("value").is_some_and(|v| v == value)
+            || option["options"]
+                .as_array()
+                .is_some_and(|group| config_choice(group, value))
+    })
 }

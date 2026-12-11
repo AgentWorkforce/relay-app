@@ -23,6 +23,9 @@ pub const ROUTE: &str = "/devin/acp";
 #[derive(Clone)]
 pub struct Active {
     receipt: inbox::Receipt,
+    delivery_id: String,
+    message_id: String,
+    text: String,
 }
 pub type Registry = control::Registry<Registration, Active>;
 #[derive(Deserialize)]
@@ -56,6 +59,41 @@ fn process(p: agent_relay_node::relay::process::ProcessInfo) -> proof::Process {
         uid: p.uid,
         parent: p.parent,
         start: p.start,
+    }
+}
+trait Host: Send + Sync {
+    fn runtime(&self, home: &Path) -> Option<runtime::Runtime>;
+    fn evidence(&self, config: &DevinConfig) -> Box<dyn proof::Evidence>;
+    fn static_signed(&self, runtime: &runtime::Runtime) -> bool;
+    fn dead(&self, process: &proof::Process) -> bool;
+}
+struct SystemHost;
+impl Host for SystemHost {
+    fn runtime(&self, home: &Path) -> Option<runtime::Runtime> {
+        if !cfg!(target_os = "macos")
+            || crate::executable_identity::StartedExecutable::current()
+                .is_some_and(|e| e.replaced())
+        {
+            return None;
+        }
+        runtime::locate(home)
+    }
+    fn evidence(&self, config: &DevinConfig) -> Box<dyn proof::Evidence> {
+        Box::new(Evidence {
+            table: SystemProcesses::default(),
+            config: config.clone(),
+        })
+    }
+    fn static_signed(&self, runtime: &runtime::Runtime) -> bool {
+        runtime.signed()
+    }
+    fn dead(&self, p: &proof::Process) -> bool {
+        let table = SystemProcesses::default();
+        table.process_gone(p.pid)
+            || table.zombie(p.pid)
+            || table
+                .process(p.pid)
+                .is_some_and(|now| now.uid != p.uid || now.start != p.start)
     }
 }
 struct Evidence {
@@ -96,18 +134,17 @@ struct Current {
     runtime: runtime::Runtime,
     helper: PathBuf,
     arguments: Vec<String>,
-    evidence: Evidence,
+    evidence: Box<dyn proof::Evidence>,
+    config: DevinConfig,
     controller: proof::Process,
 }
 fn current(
     core: &Arc<Core>,
     account: &Account,
     envelope: &Envelope,
+    host: &dyn Host,
 ) -> Result<Current, OutboundError> {
-    if !cfg!(target_os = "macos")
-        || crate::executable_identity::StartedExecutable::current().is_some_and(|e| e.replaced())
-        || !crate::copilot_dispatch::binding_current(core, &envelope.binding)
-    {
+    if !crate::copilot_dispatch::binding_current(core, &envelope.binding) {
         return Err(refused());
     }
     let installer = account.mcp_config.get().ok_or_else(refused)?;
@@ -121,7 +158,7 @@ fn current(
     if choice.scope != scope || choice.generation != envelope.generation {
         return Err(refused());
     }
-    let runtime = runtime::locate(&core.config().home).ok_or_else(refused)?;
+    let runtime = host.runtime(&core.config().home).ok_or_else(refused)?;
     let helper = installer.copilot_helper();
     let arguments = super::settings::arguments(
         core,
@@ -141,14 +178,9 @@ fn current(
         &|key| core.config().env.get(key).cloned(),
         &core.config().home,
     );
-    let evidence = Evidence {
-        table: SystemProcesses::default(),
-        config,
-    };
+    let evidence = host.evidence(&config);
     let controller = evidence
-        .table
         .process(std::process::id() as i32)
-        .map(process)
         .ok_or_else(refused)?;
     Ok(Current {
         choice,
@@ -156,6 +188,7 @@ fn current(
         helper,
         arguments,
         evidence,
+        config,
         controller,
     })
 }
@@ -165,9 +198,6 @@ fn verify(
     pid: i32,
     envelope: &Envelope,
 ) -> Result<proof::Verified, OutboundError> {
-    if !current.runtime.signed() {
-        return Err(refused());
-    }
     let expected = proof::Expected {
         helper: &current.helper,
         arguments: &current.arguments,
@@ -175,7 +205,7 @@ fn verify(
         runtime: &current.runtime.executable,
     };
     proof::verify(
-        &current.evidence,
+        current.evidence.as_ref(),
         &expected,
         uid,
         pid,
@@ -206,6 +236,39 @@ fn allowed(core: &Core, current: &Current) -> bool {
     // pending_devin_for reapplies the shared per-message approval policy
     // after this check, rather than blocking every approved/admin message.
 }
+/// Runs only inside the public inbox's acquired journal/record lock. These
+/// are current memory-only authority checks, plus the owned setup state read;
+/// this function must never discover or reenter the inbox.
+fn policy_current(
+    core: &Core,
+    account: &Account,
+    envelope: &Envelope,
+    bound: &control::Binding<Registration>,
+    delivery: &str,
+    message: &str,
+    text: &str,
+) -> bool {
+    account.devin_dispatch.accepts()
+        && crate::copilot_dispatch::binding_current(core, &envelope.binding)
+        && core
+            .settings()
+            .get(devin::SETTING)
+            .is_none_or(|v| v == true)
+        && setup::load(&super::settings::state_path(core))
+            .ok()
+            .flatten()
+            .is_some_and(|choice| {
+                choice.admits(&bound.scope, &envelope.generation)
+                    && bound.generation
+                        == format!(
+                            "{}-{}",
+                            choice.generation,
+                            core.plugins.cloud.identity_sync_generation()
+                        )
+            })
+        && registration(core, &bound.registration.target.id).is_ok_and(|r| r == bound.registration)
+        && core.devin_offer_allowed(&bound.registration, delivery, message, text)
+}
 fn hash(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
@@ -225,6 +288,10 @@ fn binding(
         ),
         peer,
         registration,
+        helper_image: current.helper.clone(),
+        native_image: current.runtime.native.clone(),
+        runtime_image: current.runtime.executable.clone(),
+        arguments: current.arguments.clone(),
     }
 }
 fn consumer(
@@ -234,9 +301,14 @@ fn consumer(
     let p = |v: &proof::Process| {
         current
             .evidence
-            .table
             .process(v.pid)
-            .filter(|p| process(p.clone()) == *v)
+            .filter(|p| *p == *v)
+            .map(|p| agent_relay_node::relay::process::ProcessInfo {
+                pid: p.pid,
+                uid: p.uid,
+                parent: p.parent,
+                start: p.start,
+            })
             .ok_or(control::Refused::BindingChanged)
     };
     inbox::Consumer::acp(
@@ -254,22 +326,32 @@ pub async fn route(
     uid: u32,
     request: &Request,
 ) -> Result<Value, OutboundError> {
-    if uid != agent_relay_node::relay::peer::current_uid() || request.body.len() > 8192 {
+    route_with(account, outbound, pid, uid, request, Arc::new(SystemHost)).await
+}
+// The OS-proof seam is private and supplied explicitly per call. Production
+// always selects SystemHost; fixture authorities exist only in cfg(test).
+async fn route_with(
+    account: impl AsRef<Account> + Send + 'static,
+    outbound: &Outbound,
+    pid: i32,
+    uid: u32,
+    request: &Request,
+    host: Arc<dyn Host>,
+) -> Result<Value, OutboundError> {
+    if !which(request)
+        || uid != agent_relay_node::relay::peer::current_uid()
+        || request.body.len() > 8192
+    {
         return Err(refused());
     }
     let envelope: Envelope = serde_json::from_slice(&request.body).map_err(|_| refused())?;
     let core = outbound.core.clone();
     // All kernel, signature and journal work is kept off the async executor.
-    tokio::task::spawn_blocking(move || run(account.as_ref(), &core, pid, uid, envelope))
-        .await
-        .map_err(|_| refused())?
-}
-fn retire_peer(core: &Core, account: &Account, uid: u32, pid: i32) {
-    let table = SystemProcesses::default();
-    let Some(peer) = table.process(pid).filter(|p| p.uid == uid) else {
-        return;
-    };
-    retire_birth(core, account, uid, pid, peer.start);
+    tokio::task::spawn_blocking(move || {
+        run(account.as_ref(), &core, pid, uid, envelope, host.as_ref())
+    })
+    .await
+    .map_err(|_| refused())?
 }
 fn retire_birth(core: &Core, account: &Account, uid: u32, pid: i32, start: u64) {
     let config = DevinConfig::from_env(
@@ -282,32 +364,50 @@ fn retire_birth(core: &Core, account: &Account, uid: u32, pid: i32, start: u64) 
         }
     }
 }
-fn prune(core: &Core, account: &Account) {
-    let table = SystemProcesses::default();
+fn prune_with(core: &Core, account: &Account, host: &dyn Host) {
     if let Ok(bindings) = account.devin_dispatch.bindings() {
         for b in bindings {
-            let p = &b.peer.helper;
-            if table.process_gone(p.pid)
-                || table.zombie(p.pid)
-                || table
-                    .process(p.pid)
-                    .is_some_and(|now| now.uid != p.uid || now.start != p.start)
+            if [&b.peer.helper, &b.peer.controller, &b.peer.child]
+                .into_iter()
+                .any(|p| host.dead(p))
             {
+                let p = &b.peer.helper;
                 retire_birth(core, account, p.uid, p.pid, p.start);
             }
         }
     }
 }
+fn prune(core: &Core, account: &Account) {
+    prune_with(core, account, &SystemHost);
+}
+
 fn run(
     account: &Account,
     core: &Arc<Core>,
     pid: i32,
     uid: u32,
     envelope: Envelope,
+    host: &dyn Host,
 ) -> Result<Value, OutboundError> {
-    let result = dispatch::run_bound(account, core, pid, uid, envelope);
-    if result.is_err() {
-        retire_peer(core, account, uid, pid);
-    }
-    result
+    // A benign lost race or policy refusal does not discard another active
+    // ticket's receipt authority. Only proven-dead process births are retired.
+    dispatch::run_bound(account, core, pid, uid, envelope, host)
 }
+
+/// Off closes admission first and waits for positively reconciled grants.
+/// Unreachable/live consumers do not become implicit cancellation acknowledgements.
+pub fn drain_off(account: &Account, core: &Core, budget: Duration) -> Result<(), ()> {
+    let deadline = Instant::now() + budget;
+    while !account.devin_dispatch.off_confirmed() {
+        prune(core, account);
+        if Instant::now() >= deadline {
+            return Err(());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, unix))]
+#[path = "api_tests.rs"]
+mod tests;

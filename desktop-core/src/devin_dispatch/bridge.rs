@@ -101,11 +101,25 @@ impl Bridge {
             && self
                 .sessions
                 .get(sid)
-                .is_some_and(|s| s.closing.is_none() && s.actor.foreground() == Foreground::Idle)
+                .is_some_and(|s| s.closing.is_none() && s.actor.can_relay())
             && self
                 .pending
                 .values()
                 .all(|p| p.params["sessionId"].as_str() != Some(sid))
+    }
+    pub fn accepted_prompts(&self) -> u64 {
+        self.sessions
+            .values()
+            .map(|live| live.actor.accepted_prompts())
+            .sum()
+    }
+    pub fn cancelling(&self) -> bool {
+        self.sessions.values().any(|live| live.actor.cancelling())
+    }
+    pub fn relay_fits(&self, sid: &str, text: &str) -> bool {
+        self.sessions
+            .get(sid)
+            .is_some_and(|live| live.actor.relay_fits(text))
     }
     pub fn relay_state(&self) -> Option<(String, bool)> {
         self.sessions

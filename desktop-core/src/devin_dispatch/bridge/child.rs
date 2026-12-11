@@ -150,6 +150,9 @@ impl Bridge {
     }
     fn child_event(&mut self, frame: &Value) -> Result<Vec<Effect>, Invalid> {
         let method = frame["method"].as_str().ok_or(Invalid::Frame)?;
+        if method == "session/update" && frame.get("id").is_some() {
+            return Err(Invalid::Frame);
+        }
         if method.starts_with('_') && frame.get("id").is_none() {
             return self.private_event(frame);
         }

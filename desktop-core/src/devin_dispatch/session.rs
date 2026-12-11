@@ -30,7 +30,6 @@ pub enum Effect {
 pub enum Invalid {
     Frame,
     Session,
-    Busy,
     Unmatched,
     Closed,
 }
@@ -58,6 +57,8 @@ pub struct Session {
     history_bytes: usize,
     tickets: BTreeMap<String, Ticket>,
     ticket_bytes: usize,
+    paused: bool,
+    accepted_prompts: u64,
 }
 impl Session {
     /// The driver obtains `sid` only from a correlated session/new response.
@@ -77,10 +78,26 @@ impl Session {
             history_bytes: 0,
             tickets: BTreeMap::new(),
             ticket_bytes: 0,
+            paused: false,
+            accepted_prompts: 0,
         })
     }
     pub fn foreground(&self) -> Foreground {
         self.turns.foreground()
+    }
+    pub fn accepted_prompts(&self) -> u64 {
+        self.accepted_prompts
+    }
+    pub fn cancelling(&self) -> bool {
+        self.turns.foreground() == Foreground::Cancelling
+    }
+    pub fn relay_fits(&self, text: &str) -> bool {
+        let params = json!({"sessionId":self.sid,"prompt":[{"type":"text","text":text}]});
+        let frame = json!({"jsonrpc":"2.0","id":format!("relay:work:{}",u64::MAX),"method":"session/prompt","params":params});
+        text.len() <= 512 * 1024 && frame.to_string().len() < 4 * 1024 * 1024
+    }
+    pub fn can_relay(&self) -> bool {
+        !self.paused && self.turns.foreground() == Foreground::Idle
     }
     fn rpc_error(id: &Value, message: &str) -> Value {
         json!({"jsonrpc":"2.0","id":id,"error":{"code":-32602,"message":message}})
@@ -156,7 +173,27 @@ impl Session {
                 ))])
             }
         };
+        // Validate the complete future child frame, including the adapter's
+        // longest request ID, before accepting/echoing native work.
+        let mut provider_params = params.clone();
+        provider_params
+            .as_object_mut()
+            .ok_or(Invalid::Frame)?
+            .remove("idempotencyKey");
+        let provider_frame = json!({"jsonrpc":"2.0","id":format!("relay:work:{}",u64::MAX),"method":"session/prompt","params":provider_params});
+        if provider_frame.to_string().len() >= 4 * 1024 * 1024 {
+            return Ok(vec![Effect::Client(Self::rpc_error(
+                id,
+                "This prompt exceeds the ACP frame limit.",
+            ))]);
+        }
         let admission=match self.turns.admit(Origin::Human,params.to_string(),key) {Ok(admission)=>admission,Err(_)=>return Ok(vec![Effect::Client(Self::rpc_error(id,"This prompt cannot be accepted; cancel current work or open a new Relay-enabled session."))])};
+        // Only an actually accepted new human prompt resumes automatic work.
+        // Invalid, rejected and idempotent retries leave Stop in force.
+        if !matches!(admission, Admission::Existing(_)) {
+            self.paused = false;
+            self.accepted_prompts = self.accepted_prompts.saturating_add(1);
+        }
         let mut out = vec![];
         let serial = match &admission {
             Admission::Start(p) => p.serial,
@@ -207,21 +244,51 @@ impl Session {
                 .into_iter()
                 .collect());
         }
+        if !self.relay_fits(text) {
+            return Ok(vec![Effect::Receipt {
+                ticket: ticket.into(),
+                outcome: Delivery::NotSubmitted,
+            }]);
+        }
         let bytes = ticket.len() + message_id.len() + text.len();
-        if self.tickets.len() >= MAX_TICKETS
+        // Core owns durable replay protection. Keep only a bounded completed
+        // receipt cache here; completed turns must never exhaust a live chat.
+        while self.tickets.len() >= MAX_TICKETS
             || self.ticket_bytes.saturating_add(bytes) > MAX_TICKET_BYTES
         {
+            let Some(key) = self
+                .tickets
+                .iter()
+                .find(|(_, t)| t.outcome.is_some())
+                .map(|(k, _)| k.clone())
+            else {
+                break;
+            };
+            if let Some(old) = self.tickets.remove(&key) {
+                self.ticket_bytes = self
+                    .ticket_bytes
+                    .saturating_sub(key.len() + old.message_id.len() + old.text.len());
+            }
+        }
+        if !self.can_relay() {
+            self.tickets.insert(
+                ticket.into(),
+                Ticket {
+                    message_id: message_id.into(),
+                    text: text.into(),
+                    outcome: Some(Delivery::NotSubmitted),
+                },
+            );
+            self.ticket_bytes += bytes;
             return Ok(vec![Effect::Receipt {
                 ticket: ticket.into(),
                 outcome: Delivery::NotSubmitted,
             }]);
         }
         let params = json!({"sessionId":self.sid,"prompt":[{"type":"text","text":text}]});
-        let admission = self.turns.admit(
-            Origin::Relay(message_id.into()),
-            params.to_string(),
-            Some(&format!("relay-{message_id}")),
-        );
+        let admission =
+            self.turns
+                .admit(Origin::Relay(message_id.into()), params.to_string(), None);
         let mut out = vec![];
         let prompt = match admission {
             Ok(Admission::Start(prompt)) => prompt,
@@ -272,11 +339,14 @@ impl Session {
             .as_str()
             .ok_or(Invalid::Frame)?;
         if serial == 0 && matches!(kind, "agent_message_chunk" | "agent_thought_chunk") {
-            return Err(Invalid::Unmatched);
+            return Ok(vec![]);
         }
         let stream = format!("relay-output-{serial}-{kind}");
-        let mapped =
-            wire::update(&frame["params"], &self.sid, &stream).map_err(|_| Invalid::Frame)?;
+        let mapped = match wire::update(&frame["params"], &self.sid, &stream) {
+            Ok(mapped) => mapped,
+            Err(wire::Invalid::Unsupported) => return Ok(vec![]),
+            Err(_) => return Err(Invalid::Frame),
+        };
         let mut out = vec![];
         self.emit(mapped["update"].clone(), true, &mut out);
         Ok(out)
@@ -288,8 +358,20 @@ impl Session {
         {
             return Err(Invalid::Session);
         }
+        let original = frame
+            .get("id")
+            .cloned()
+            .filter(Requests::valid_id)
+            .ok_or(Invalid::Frame)?;
+        if matches!(
+            self.turns.foreground(),
+            Foreground::Cancelling | Foreground::Closed
+        ) || self.turns.active().is_none()
+        {
+            return Ok(vec![Effect::Child(json!({"jsonrpc":"2.0","id":original,
+                "error":{"code":-32800,"message":"The foreground request was cancelled."}}))]);
+        }
         let active = self.turns.active().ok_or(Invalid::Unmatched)?.serial;
-        let original = frame.get("id").cloned().ok_or(Invalid::Frame)?;
         let mut forward = frame.clone();
         if method == "session/request_permission" {
             forward["params"] =
@@ -341,6 +423,7 @@ impl Session {
         }
     }
     pub fn cancel(&mut self) -> Vec<Effect> {
+        self.paused = true;
         let cancellation = self.turns.cancel();
         let mut out = vec![];
         self.dismiss(&mut out);

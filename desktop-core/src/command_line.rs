@@ -14,32 +14,74 @@ const CORE_COMMANDS: &[(&str, &str)] = &[
     ("send", "Send a message as the calling session"),
     ("agents", "List the agents the calling session can message"),
     ("whoami", "Print the calling session's name and address"),
-    ("fetch-attachment", "Fetch an attachment the session was sent"),
-    ("connect-send", "Send to the Relay Connect room the session joined"),
-    ("subscribe-channel", "Join or leave a channel as the calling session"),
+    (
+        "fetch-attachment",
+        "Fetch an attachment the session was sent",
+    ),
+    (
+        "connect-send",
+        "Send to the Relay Connect room the session joined",
+    ),
+    (
+        "subscribe-channel",
+        "Join or leave a channel as the calling session",
+    ),
     ("socket-request", "Make a documented session-scoped request"),
     ("settings", "Print or change Agent Relay's settings"),
-    ("subscribe", "Subscribe the calling session to a pull request"),
+    (
+        "subscribe",
+        "Subscribe the calling session to a pull request",
+    ),
     ("codex-stop-hook", "Agent Relay's Codex hook"),
     ("devin-hook", "Agent Relay's Devin lifecycle hook"),
     ("cursor-hook", "Agent Relay's Cursor CLI hook"),
     ("copilot-hook", "Agent Relay's VS Code Copilot hook"),
-    ("claude-session-hook", "Agent Relay's Claude Code SessionStart hook"),
+    (
+        "claude-session-hook",
+        "Agent Relay's Claude Code SessionStart hook",
+    ),
 ];
 
 /// This build's own commands, beside the core's and the collector's.
 const DESKTOP_COMMANDS: &[(&str, &str)] = &[
-    ("devin-acp", "Agent Relay's managed native Devin ACP connection"),
+    (
+        "devin-acp",
+        "Managed native Devin ACP connection (macOS only)",
+    ),
     ("copilot-mcp", "Agent Relay's native Copilot MCP transport"),
-    ("copilot-mcp-observe", "Agent Relay's native Copilot MCP event observer"),
+    (
+        "copilot-mcp-observe",
+        "Agent Relay's native Copilot MCP event observer",
+    ),
     ("setup", "Sign in and set up this computer without the app"),
-    ("mcp-headers", "Print the hosted MCP headers for this account"),
-    ("feed-headers", "Print the release feed headers for this account"),
-    ("feed", "Verify a signed release feed manifest (feed verify)"),
-    ("service-callers", "List service callers, or ask Settings to provision or rotate one"),
-    ("claude-attestation-hook", "Agent Relay's Claude Code tool-call proof hook"),
-    ("teammate-context-hook", "Retired Claude Code SessionStart hook; prints nothing"),
-    ("cursor-guide-hook", "Agent Relay's Cursor hook naming a chat's relay commands"),
+    (
+        "mcp-headers",
+        "Print the hosted MCP headers for this account",
+    ),
+    (
+        "feed-headers",
+        "Print the release feed headers for this account",
+    ),
+    (
+        "feed",
+        "Verify a signed release feed manifest (feed verify)",
+    ),
+    (
+        "service-callers",
+        "List service callers, or ask Settings to provision or rotate one",
+    ),
+    (
+        "claude-attestation-hook",
+        "Agent Relay's Claude Code tool-call proof hook",
+    ),
+    (
+        "teammate-context-hook",
+        "Retired Claude Code SessionStart hook; prints nothing",
+    ),
+    (
+        "cursor-guide-hook",
+        "Agent Relay's Cursor hook naming a chat's relay commands",
+    ),
     ("cursor-mcp", "Agent Relay's attested Cursor MCP transport"),
     ("antigravity-mcp", "Agent Relay's Antigravity MCP transport"),
 ];
@@ -62,10 +104,9 @@ pub fn answer(arguments: &[String]) -> Option<(String, i32)> {
     match arguments {
         // Installers ask before starting this binary. This must stay independent
         // of accounts, the running core, and opening/migrating any local store.
-        [only] if only == "--local-storage-capabilities" => Some((
-            crate::storage_format::capabilities(),
-            0,
-        )),
+        [only] if only == "--local-storage-capabilities" => {
+            Some((crate::storage_format::capabilities(), 0))
+        }
         [] => Some((command().render_help().to_string(), 2)),
         [only] if ["-h", "--help", "help"].contains(&only.as_str()) => {
             Some((command().render_help().to_string(), 0))
@@ -130,7 +171,15 @@ mod tests {
     fn help_lists_setup_the_core_and_the_collector() {
         let (help, code) = answer(&["--help".to_string()]).unwrap();
         assert_eq!(code, 0);
-        for name in ["setup", "mcp-headers", "serve", "call", "status", "cloud", "sharing"] {
+        for name in [
+            "setup",
+            "mcp-headers",
+            "serve",
+            "call",
+            "status",
+            "cloud",
+            "sharing",
+        ] {
             assert!(help.contains(name), "{name} in {help}");
         }
         assert!(help.starts_with("Connect coding sessions to Agent Relay"));
