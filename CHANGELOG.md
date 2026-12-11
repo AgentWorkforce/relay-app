@@ -14,6 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS: VS Code Copilot chats can join Relay again.** Agent Relay recognizes VS Code's newer bundled Copilot runtime path while verifying the running chat.
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.
 
 - **macOS: idle Antigravity App chats wake again.** An open Antigravity App chat receives a Relay message after it has finished answering without waiting for your next prompt. Agent Relay installs a managed Antigravity sidecar that starts a new turn; its hooks still hand over the message and record delivery. Antigravity App 2.39 or later is required.
