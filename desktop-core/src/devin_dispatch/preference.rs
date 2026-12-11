@@ -10,7 +10,6 @@ use agent_relay_node::relay::{
     protocol::{ErrorKind, RpcError},
 };
 use serde_json::Value;
-use std::sync::Arc;
 fn binding(core: &Core) -> Option<Binding> {
     let account = core.plugins.cloud.account()?;
     Some(Binding {
@@ -64,8 +63,8 @@ fn status(core: &Core, account: &Account) -> DevinWakeState {
     }
 }
 pub async fn call(
-    account: &Arc<Account>,
-    core: &Arc<Core>,
+    account: impl AsRef<Account> + Send + Sync + 'static,
+    core: impl AsRef<Core> + Send + Sync + 'static,
     context: &CallContext,
     name: &str,
     raw: Value,
@@ -80,13 +79,14 @@ pub async fn call(
         // Person authority is established before reading/writing a preference,
         // registry, provider state or any operating-system evidence.
         if let Err(error) =
-            agent_relay_node::relay::person_guard::admit_person_control(core, context).await
+            agent_relay_node::relay::person_guard::admit_person_control(core.as_ref(), context)
+                .await
         {
             return Some(Err(error));
         }
         Some(answer::<method::DevinWakeSet,_>(raw,|params|async move {
-            let core=core.clone();let account=account.clone();
             tokio::task::spawn_blocking(move || {
+                let core=core.as_ref();let account=account.as_ref();
                 let installer=account.mcp_config.get().ok_or_else(||RpcError::new(ErrorKind::Refused,"Devin setup is unavailable."))?;
                 let pin=binding(&core);
                 settings::refresh(&core,installer,pin.as_ref(),Some(params.enabled)).map_err(|_|RpcError::new(ErrorKind::Refused,"Devin automatic wake-up could not be changed. Repair the connection and try again."))?;
@@ -96,9 +96,7 @@ pub async fn call(
     } else {
         Some(
             answer::<method::DevinWakeStatus, _>(raw, |_| async move {
-                let core = core.clone();
-                let account = account.clone();
-                tokio::task::spawn_blocking(move || status(&core, &account))
+                tokio::task::spawn_blocking(move || status(core.as_ref(), account.as_ref()))
                     .await
                     .map_err(|_| RpcError::new(ErrorKind::Refused, "Devin status is unavailable."))
             })
@@ -114,6 +112,7 @@ mod tests {
         paths::CorePaths,
         sessions::{CallerMiss, DiscoveredSession, SessionDirectory},
     };
+    use std::sync::Arc;
     struct AgentCaller;
     impl SessionDirectory for AgentCaller {
         fn sessions(&self) -> Vec<DiscoveredSession> {
@@ -163,8 +162,8 @@ mod tests {
             connection_id: Some(1),
         };
         let error = call(
-            &account,
-            &core,
+            account.clone(),
+            core.clone(),
             &context,
             method::DevinWakeSet::NAME,
             serde_json::json!({"enabled":"malformed"}),
@@ -184,8 +183,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (core, account) = fixture(root.path());
         let answer = call(
-            &account,
-            &core,
+            account.clone(),
+            core.clone(),
             &CallContext::default(),
             method::DevinWakeStatus::NAME,
             serde_json::json!({}),

@@ -80,30 +80,16 @@ pub fn verify(
     session: &str,
     controller: Process,
 ) -> Option<Verified> {
-    if !valid_session(session)
-        || controller.uid != uid
-        || controller.start == 0
-        || controller.pid <= 0
-    {
+    if !valid_session(session) {
         return None;
     }
-    let helper = evidence
-        .process(helper_pid)
-        .filter(|p| p.pid == helper_pid && p.uid == uid && p.start != 0)?;
-    let native = evidence
-        .process(helper.parent)
-        .filter(|p| p.uid == uid && p.start != 0)?;
+    let (helper, native) = verify_parent(evidence, expected, uid, helper_pid, controller.clone())?;
     let child = evidence
         .process(child_pid)
         .filter(|p| p.pid == child_pid && p.uid == uid && p.start != 0 && p.parent == helper.pid)?;
-    if !image(evidence, helper.pid, expected.helper)
-        || !image(evidence, native.pid, expected.native)
-        || !image(evidence, child.pid, expected.runtime)
-        || evidence.arguments(helper.pid).get(1..) != Some(expected.arguments)
+    if !image(evidence, child.pid, expected.runtime)
         || evidence.arguments(child.pid).get(1..)
             != Some(["acp".into(), "--process-model".into(), "in-process".into()].as_slice())
-        || !evidence.trusted_relay_helper(helper.pid, expected.helper)
-        || !evidence.signed_native(native.pid)
         || !evidence.signed_runtime(child.pid)
         || !evidence.holds_session(child.pid, session)
     {

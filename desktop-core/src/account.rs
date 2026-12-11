@@ -76,18 +76,8 @@ pub use crate::contract::account::Flow;
 
 pub use crate::contract::account::SignInRequest;
 
-/// The link a browser sign-in waits on: Cloud's login page.
-fn browser_link(url: String) -> SignInLink {
-    SignInLink {
-        verification_url: Some(url.clone()),
-        verification_url_complete: Some(url),
-        user_code: None,
-        expires_at: Some(cloud_session::iso(
-            agent_relay_node::relay::state::now_ms() + BROWSER_WAIT.as_millis() as i64,
-        )),
-        ..SignInLink::default()
-    }
-}
+mod browser_link;
+use browser_link::browser_link;
 
 /// How the attempt starts.
 enum Start {

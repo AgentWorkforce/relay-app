@@ -23,7 +23,7 @@ fn binding() -> Binding<String> {
         registration: "full original registration".into(),
     }
 }
-fn lease() -> Arc<Lease<String, String>> {
+fn lease() -> Lease<String, String> {
     Registry::default().lease(binding()).unwrap()
 }
 #[test]
