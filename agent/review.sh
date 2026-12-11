@@ -1,15 +1,51 @@
 #!/bin/bash
-# One review round for a pushed relay-app change. The reviewers run only
-# as an Agent Relay Cloud flow run (flows/cloud-review.flow.ts), never on this
-# host; local CI (flows/ci.flow.ts) runs here, beside the Cloud run.
+# One review round for a pushed relay-app change. The default route is a
+# manual Relay round: this script pins the change and issues the round's
+# relay-<uuid> ID, and the lead (layered-relay-app) has named independent
+# Relay reviewers and a verifier review it (docs/maintainer-workflow.md).
+# The hosted route, --cloud, runs the reviewers only as an Agent Relay Cloud
+# flow run (flows/cloud-review.flow.ts), never on this host, with local CI
+# (flows/ci.flow.ts) here, beside the Cloud run. Neither route ever falls
+# back to the other.
 #
-#   review.sh <ref> [--intent "<what was asked>"] [--depth small|standard|deep] [--final] [--trust-ref-flows]
+#   review.sh <ref> --depth small|standard|deep [--intent "<what was asked>"]
+#   review.sh <ref> --cloud [--intent "<what was asked>"] [--depth small|standard|deep] [--final] [--trust-ref-flows]
 #                   [--lead codex|claude] [--lenses claude,codex,grok]
-#   review.sh <ref> --ci-only [--final] [--trust-ref-flows]
+#   review.sh <ref> --ci-only [--final] [--trust-ref-flows] [--manual-report <report.json>]
+#
+# Manual route (the default). It needs no Cloud token and no model key, and
+# runs no flow: Jev sizing needs a key, so --depth is required. It prepares
+# the clone as below and writes .relayflow/manual-review/packet.json: route
+# manual, roundId relay-<uuid> (the same ID again while ref, pins, depth and
+# intent are unchanged), ref, full head and merge-base SHAs, sourceTree
+# (HEAD^{tree}), diffSha256 (sha256 of change.patch, `git diff --binary`
+# merge base..HEAD, kept beside it), files, depth, the roles the depth needs
+# (small: adversarial; standard: + context; deep: + platform-parity and
+# verification; an independent verifier always), editsFlows and the intent.
+# It prints the packet for the lead to send and exits 5, "review pending":
+# no review has run and no release readiness is written.
+# The lead records the round with
+# `review.sh <ref> --ci-only --final --manual-report <report.json>`, the
+# lead-attested report: roundId, label "lead-attested (layered-relay-app)",
+# lead, author, head, mergeBase, sourceTree, diffSha256, depth,
+# reviewers[] ({role, name, cli, model, requestMessageId, replyMessageId},
+# any other observed evidence kept as given), verifier (the same fields but
+# role), openBlockers and blockerFixesReviewed. It is checked before CI runs
+# and again after: the ID is the packet's, the pins are the packet's and the
+# tested checkout's, every role the depth needs has a reviewer, no reviewer
+# is the author or the lead, the verifier is none of them nor a reviewer,
+# each CLI is claude (Sonnet or Opus), codex or grok with its model recorded
+# and never Fable, both message IDs are there, openBlockers is 0 and
+# blockerFixesReviewed true. A report that fails ends the run "manual report
+# refused: <why>", exit 6, with nothing written. Only when it holds and CI
+# (with --final, the GitHub gate in it) is green does the run write
+# .relayflow/manual-review/release-readiness.json, reviewRunId the
+# relay-<uuid> ID, route "manual", attestation "lead-attested
+# (layered-relay-app)", and a copy of the report beside it.
 #
 # <ref> is a pushed branch or sha on AgentWorkforce/relay-app, prepared in
 # its own clone (~/reviews/<slug>) with flow state in its git-ignored
-# .relayflow/. A round:
+# .relayflow/. A Cloud round (--cloud):
 #  1. refuses at once, exit 3, when this host has no FLOWS_CLOUD_TOKEN
 #     (secrets.env): there is no local fallback;
 #  2. sizes the change here with flows/plan-review.flow.ts (Jev over
@@ -63,8 +99,12 @@
 # the input a review round gives it (so --ci-only --final is the local
 # lanes plus the GitHub gate, no reviewers) and prints .relayflow/ci/report.md.
 # It needs no Cloud token; --depth, --lead and --lenses are errors with it,
-# and --intent is not used.
+# and --intent is not used. Without --manual-report it writes no release
+# readiness, and it removes any an earlier run left for this ref.
 # Fix pushes and rebases after the review round use --ci-only.
+# --lead and --lenses pick Cloud workers: they are errors without --cloud.
+# A green Cloud round's .relayflow/cloud/release-readiness.json says route
+# "cloud", its reviewRunId the Cloud run ID.
 #
 # Local-build admission. Before local CI (the cargo lanes) starts, the round
 # is admitted under one host-wide admission lock (~/state/review-build-admit.lock),
@@ -233,34 +273,49 @@ discard_round_state() {
 secret() { sed -n -E "s/^(export +)?$1=//p" "${REVIEW_SECRETS_FILE:-/run/agent-host/secrets.env}" 2>/dev/null | tail -1 | sed -E "s/^(['\"])(.*)\1\$/\2/"; }
 
 parse_args() {
-  ref=${1:?usage: review.sh <ref> [--intent text] [--depth small|standard|deep] [--final] [--trust-ref-flows] [--lead codex|claude] [--lenses claude,codex,grok] [--ci-only]}
+  ref=${1:?usage: review.sh <ref> [--depth small|standard|deep] [--intent text] | --cloud [--intent text] [--depth small|standard|deep] [--final] [--trust-ref-flows] [--lead codex|claude] [--lenses claude,codex,grok] | --ci-only [--final] [--trust-ref-flows] [--manual-report file]}
   shift
   # The ref comes from a peer: it must be a ref name, never something git
   # would read as an option (`--upload-pack=...` would run a command here).
   case "$ref" in -*) echo "refusing ref $ref: a ref must not start with -" >&2; exit 2 ;; esac
   git check-ref-format --allow-onelevel "$ref" || { echo "refusing ref $ref: not a valid ref name" >&2; exit 2; }
-  intent="" depth="" final=false trust_ref_flows=false ci_only=false flows_before="" lead="" lenses=""
+  intent="" depth="" final=false trust_ref_flows=false ci_only=false cloud=false manual_report="" flows_before="" lead="" lenses=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --intent) intent=${2:?--intent needs the text of what was asked}; shift 2 ;;
       --depth) depth=${2:?--depth needs small, standard or deep}; shift 2 ;;
       --lead) lead=${2:?--lead needs codex or claude}; shift 2 ;;
       --lenses) lenses=${2:?--lenses needs a comma-separated list of claude, codex and grok}; shift 2 ;;
+      --manual-report) manual_report=${2:?--manual-report needs the lead-attested report file}; shift 2 ;;
       --final) final=true; shift ;;
       --trust-ref-flows) trust_ref_flows=true; shift ;;
       --ci-only) ci_only=true; shift ;;
+      --cloud) cloud=true; shift ;;
       *) echo "unknown argument $1" >&2; exit 2 ;;
     esac
   done
   case "$depth" in ""|small|standard|deep) ;; *) echo "bad depth $depth" >&2; exit 2 ;; esac
+  [ "$ci_only" = false ] || [ "$cloud" = false ] || { echo "--cloud does not apply with --ci-only: no reviewers run" >&2; exit 2; }
   [ "$ci_only" = false ] || [ -z "$depth" ] || { echo "--depth does not apply with --ci-only: no reviewers run" >&2; exit 2; }
   [ "$ci_only" = false ] || [ -z "$lead$lenses" ] || { echo "--lead and --lenses do not apply with --ci-only: no reviewers run" >&2; exit 2; }
+  [ "$cloud" = true ] || [ -z "$lead$lenses" ] || { echo "--lead and --lenses pick Cloud workers: they need --cloud (the manual route's lead assigns its reviewers)" >&2; exit 2; }
+  if [ -n "$manual_report" ]; then
+    { [ "$ci_only" = true ] && [ "$final" = true ]; } || { echo "--manual-report records a manual round with --ci-only --final" >&2; exit 2; }
+    case "$manual_report" in /*) ;; *) manual_report=$PWD/$manual_report ;; esac
+    if [ ! -f "$manual_report" ] || [ ! -r "$manual_report" ]; then echo "manual report refused: cannot read $manual_report" >&2; exit 6; fi
+  fi
+  if [ "$ci_only" = false ] && [ "$cloud" = false ]; then
+    [ -n "$depth" ] || { echo "the manual route needs --depth small, standard or deep (Jev sizing needs a model key and runs only with --cloud)" >&2; exit 2; }
+    if [ "$final" = true ] || [ "$trust_ref_flows" = true ]; then
+      echo "--final and --trust-ref-flows do not apply to the manual packet: no flow runs; pass them with --ci-only after the round" >&2; exit 2
+    fi
+  fi
   local lens
   for lens in ${lenses//,/ }; do
     case "$lens" in claude|codex|grok) ;; *) echo "bad lens $lens: --lenses takes claude, codex and grok" >&2; exit 2 ;; esac
   done
-  [ -n "$lead" ] || [ "$ci_only" = true ] || lead=$(secret REVIEW_LEAD)
-  [ "$ci_only" = true ] || lead=${lead:-claude}
+  [ -n "$lead" ] || [ "$cloud" = false ] || lead=$(secret REVIEW_LEAD)
+  [ "$cloud" = false ] || lead=${lead:-claude}
   case "$lead" in ""|claude|codex) ;; *) echo "bad lead $lead: the lead is codex or claude (--lead, or REVIEW_LEAD in secrets.env)" >&2; exit 2 ;; esac
 }
 
@@ -606,7 +661,7 @@ cloud_report() {
     # that changes the tree needs the lead to reconcile the findings first.
     jq -n --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$cloud_run_id" \
       '{sourceTree: $tree, reviewRunId: $run, reviewReported: true, openBlockers: 0,
-        blockerFixesReviewed: true, localCiPassed: true}' > "$state/cloud/release-readiness.json"
+        blockerFixesReviewed: true, localCiPassed: true, route: "cloud"}' > "$state/cloud/release-readiness.json"
   fi
   [ "$red" = 0 ] || return 1
   # Deferred local CI is not green: 4, never 0.
@@ -746,11 +801,154 @@ cloud_round() {
   cloud_report "$ci_status"
 }
 
+# The manual route (see the header). The lead's attestation label, and the
+# roles each depth needs (the verifier is in every round).
+manual_label="lead-attested (layered-relay-app)"
+manual_roles() {
+  case "$1" in
+    small) echo '["adversarial"]' ;;
+    standard) echo '["adversarial","context"]' ;;
+    deep) echo '["adversarial","context","platform-parity","verification"]' ;;
+    *) return 1 ;;
+  esac
+}
+
+# The checkout's pins, as JSON: head, mergeBase, sourceTree, diffSha256 (of
+# the patch written to $1) and files. Needs $base.
+manual_pins() {
+  local patch=$1 head tree digest files
+  git diff --binary --no-ext-diff "$base" HEAD > "$patch" || return 1
+  head=$(git rev-parse --verify 'HEAD^{commit}') && tree=$(git rev-parse --verify 'HEAD^{tree}') &&
+    digest=$(sha256sum < "$patch" | cut -c1-64) && files=$(git diff --name-only --no-renames "$base" HEAD) || return 1
+  jq -n --arg head "$head" --arg mb "$base" --arg tree "$tree" --arg digest "$digest" --arg files "$files" \
+    '{head: $head, mergeBase: $mb, sourceTree: $tree, diffSha256: $digest, files: ($files | split("\n") | map(select(. != "")))}'
+}
+
+# Write (or keep) the pending round's packet and print it; returns 5, review
+# pending, or 1 when the change cannot be pinned.
+manual_packet() {
+  local dir=$RELAYFLOW_STATE_DIR/manual-review pins roles edits=false id
+  mkdir -p "$dir" || return 1
+  rm -f -- "$dir/release-readiness.json" "$dir/report.json"
+  pins=$(manual_pins "$dir/change.patch") || { echo "cannot pin $ref against its merge base" >&2; return 1; }
+  jq -e '.files | length > 0' <<< "$pins" > /dev/null || { echo "nothing to review: $ref has no changes against main" >&2; return 1; }
+  roles=$(manual_roles "$depth") || { echo "bad depth $depth" >&2; return 1; }
+  git diff --quiet "$base" HEAD -- flows || edits=true
+  if jq -e --argjson p "$pins" --arg ref "$ref" --arg depth "$depth" --arg intent "$intent" \
+    '.ref == $ref and .depth == $depth and (.intent // "") == $intent and .head == $p.head and .mergeBase == $p.mergeBase
+      and .sourceTree == $p.sourceTree and .diffSha256 == $p.diffSha256' "$dir/packet.json" > /dev/null 2>&1; then
+    echo "note: the pending round for these pins is kept: same round ID"
+  else
+    if ! id=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || uuidgen); then echo "cannot issue a round ID" >&2; return 1; fi
+    id=relay-$(tr 'A-F' 'a-f' <<< "$id")
+    if ! jq -n --arg id "$id" --arg ref "$ref" --argjson p "$pins" --arg depth "$depth" --argjson roles "$roles" \
+      --argjson edits "$edits" --arg intent "$intent" --arg label "$manual_label" '
+      {route: "manual", roundId: $id, ref: $ref} + ($p | del(.files)) + {files: $p.files, depth: $depth, roles: $roles,
+        verifier: "independent of the author, the lead and every reviewer", editsFlows: $edits, attestation: $label}
+      + (if $intent == "" then {} else {intent: $intent} end)' > "$dir/packet.json.tmp" ||
+      ! mv -f "$dir/packet.json.tmp" "$dir/packet.json"; then
+      echo "cannot write the round's packet" >&2; return 1
+    fi
+  fi
+  echo "# Manual review pending: $(jq -r '.roundId' "$dir/packet.json")"
+  echo
+  jq -r '"Ref: \(.ref)\nHead: \(.head)\nMerge base: \(.mergeBase)\nSource tree: \(.sourceTree)\nDiff sha256: \(.diffSha256) (\(.files | length) file(s))\nDepth: \(.depth); roles: \(.roles | join(", ")); plus an independent verifier"
+    + (if .intent then "\nIntent: \(.intent)" else "" end)
+    + (if .editsFlows then "\nThis change edits flows/: read it before passing --trust-ref-flows to the CI run" else "" end)' "$dir/packet.json"
+  echo "Packet: $dir/packet.json; diff: $dir/change.patch"
+  echo
+  echo "review pending: no review has run and no release readiness is written. Send the packet to the named reviewers and the verifier, then record the lead-attested report with: review.sh $ref --ci-only --final --manual-report <report.json>"
+  return 5
+}
+
+# Why the lead-attested report $manual_report does not record the pending
+# round for this checkout (the first reason), or nothing when it does.
+manual_problem() {
+  local dir=$RELAYFLOW_STATE_DIR/manual-review pins
+  [ -f "$dir/packet.json" ] || { echo "no pending manual round for $ref here ($dir/packet.json); run review.sh $ref --depth <depth> first"; return; }
+  pins=$(manual_pins "$dir/check.patch") || { echo "cannot pin the checkout"; return; }
+  rm -f -- "$dir/check.patch"
+  jq -e . "$manual_report" > /dev/null 2>&1 || { echo "the report is not JSON"; return; }
+  jq -r --slurpfile packet "$dir/packet.json" --argjson pins "$pins" --arg label "$manual_label" '
+    def str: type == "string" and length > 0;
+    def key: ascii_downcase | gsub("^\\s+|\\s+$"; "");
+    def worker($who):
+      if type != "object" then "\($who) is not an object"
+      elif (.name | str | not) then "\($who) has no name"
+      elif (.cli | str | not) or (.model | str | not) then "\($who) \(.name) has no requested cli and model recorded"
+      elif ("\(.cli) \(.model)" | test("fable"; "i")) then "\($who) \(.name) runs on Fable, which is lead-only"
+      elif (.cli | IN("claude", "codex", "grok") | not) then "\($who) \(.name) runs on \(.cli), not claude, codex or grok"
+      elif .cli == "claude" and (.model | test("sonnet|opus"; "i") | not) then "\($who) \(.name) runs Claude on \(.model), not Sonnet or Opus"
+      elif (.requestMessageId | str | not) or (.replyMessageId | str | not) then "\($who) \(.name) has no request and reply message IDs"
+      else empty end;
+    $packet[0] as $p |
+    if type != "object" then "the report is not a JSON object"
+    else [
+      (if (.roundId | str) and (.roundId | test("^relay-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")) then empty
+        else "round ID \(.roundId) is not relay-<uuid>" end),
+      (if .roundId == $p.roundId then empty else "round ID \(.roundId) is not the pending round \($p.roundId)" end),
+      (if .label == $label then empty else "label \(.label | tojson) is not \($label | tojson)" end),
+      (if (.lead | str) and (.author | str) then empty else "the report names no lead or no author" end),
+      (if (.lead | str) and (.author | str) and (.lead | key) == (.author | key) then "the author \(.author) is the lead" else empty end),
+      (. as $r | ("head", "mergeBase", "sourceTree", "diffSha256") as $k
+        | if $r[$k] != $p[$k] then "\($k) \($r[$k]) is not the pending round'"'"'s \($p[$k])"
+          elif $p[$k] != $pins[$k] then "\($k) \($p[$k]) is not the tested checkout'"'"'s \($pins[$k])"
+          else empty end),
+      (if .depth == $p.depth then empty else "depth \(.depth) is not the pending round'"'"'s \($p.depth)" end),
+      (if (.reviewers | type) == "array" and (.reviewers | length) > 0 then empty else "the report names no reviewers" end),
+      (.reviewers // [] | if type == "array" then .[] else empty end | worker("reviewer")),
+      (.reviewers // [] | if type == "array" then .[] | select(type == "object" and (.role | IN($p.roles[]) | not)) | "reviewer \(.name) has role \(.role | tojson), not one of \($p.roles | join(", "))" else empty end),
+      (. as $r | $p.roles[] | . as $role | if [$r.reviewers // [] | if type == "array" then .[] else empty end | select(type == "object" and .role == $role)] | length > 0 then empty else "no reviewer reported the \($role) role" end),
+      (. as $r | [$r.lead, $r.author] | map(select(str) | key) as $own
+        | $r.reviewers // [] | if type == "array" then .[] else empty end | select(type == "object" and (.name | str) and (.name | key | IN($own[])))
+        | "reviewer \(.name) is the author or the lead: no self-review"),
+      (.verifier | worker("verifier")),
+      (. as $r | if ($r.verifier | type) == "object" and ($r.verifier.name | str)
+          and ($r.verifier.name | key | IN(([$r.lead, $r.author] + [$r.reviewers // [] | if type == "array" then .[] else empty end | objects | .name]) | map(select(str) | key)[]))
+        then "the verifier \($r.verifier.name) is the author, the lead or one of the reviewers" else empty end),
+      (if .openBlockers == 0 then empty else "openBlockers is \(.openBlockers | tojson), not 0" end),
+      (if .blockerFixesReviewed == true then empty else "blockerFixesReviewed is not true" end)
+    ] | first // empty end' "$manual_report" 2>&1 | head -1
+}
+
+# The report must record the pending round for this exact checkout: refused
+# with exit 6 (nothing written) when it does not.
+manual_check() {
+  local why
+  why=$(manual_problem)
+  [ -z "$why" ] || { echo "manual report refused: $why; no release readiness written" >&2; return 6; }
+}
+
+# After --ci-only: with a manual report and green CI, the round's release
+# readiness. Returns the run's status (6 if the report no longer holds).
+manual_after_ci() {
+  local status=$1 dir=$RELAYFLOW_STATE_DIR/manual-review id
+  if [ -z "$manual_report" ]; then
+    echo "no --manual-report: CI only; no release readiness written"
+    return "$status"
+  fi
+  if [ "$status" != 0 ]; then
+    echo "CI is not green: the manual round is not recorded; no release readiness written" >&2
+    return "$status"
+  fi
+  manual_check || return
+  id=$(jq -r '.roundId' "$dir/packet.json")
+  if ! cp -- "$manual_report" "$dir/report.json" ||
+    ! jq -n --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$id" --arg label "$manual_label" \
+      '{sourceTree: $tree, reviewRunId: $run, reviewReported: true, openBlockers: 0,
+        blockerFixesReviewed: true, localCiPassed: true, route: "manual", attestation: $label}' > "$dir/release-readiness.json.tmp" ||
+    ! mv -f "$dir/release-readiness.json.tmp" "$dir/release-readiness.json"; then
+    echo "cannot write the manual round's release readiness" >&2; return 1
+  fi
+  echo "manual round $id recorded ($manual_label): $dir/release-readiness.json"
+}
+
 # Sourced (the tests): stop after the definitions above.
 if (return 0 2>/dev/null); then return 0; fi
 
 parse_args "$@"
-[ "$ci_only" = true ] || cloud_credentials
+# Only the Cloud route reads the Cloud token; the manual route never does.
+[ "$cloud" = false ] || cloud_credentials
 
 slug=$(printf '%s' "$ref" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-60)
 dir=$HOME/reviews/$slug
@@ -787,6 +985,17 @@ fi
 tracked=$(git ls-tree -r --name-only HEAD -- .relayflow .relayflowd flows/node_modules)
 [ -z "$tracked" ] || { echo "refusing $ref: it tracks review state or installed packages ($(echo "$tracked" | head -3 | tr '\n' ' '))" >&2; exit 2; }
 base=$(git merge-base origin/main HEAD) || { echo "cannot find the merge base of $ref and main" >&2; exit 1; }
+# The manual route (the default): pin the change, write the round's packet
+# and stop; nothing runs and nothing is reported as reviewed.
+if [ "$ci_only" = false ] && [ "$cloud" = false ]; then
+  manual_packet
+  exit $?
+fi
+if [ "$ci_only" = true ]; then
+  # Readiness is written only by a run that records a valid report below.
+  rm -f -- "$RELAYFLOW_STATE_DIR/manual-review/release-readiness.json"
+  if [ -n "$manual_report" ]; then manual_check || exit 6; fi
+fi
 if ! git diff --quiet "$base" HEAD -- flows; then
   if [ "$trust_ref_flows" = true ]; then
     echo "note: this change edits flows/; its flow code runs this round because --trust-ref-flows was given"
@@ -846,4 +1055,5 @@ if [ -f "$report" ]; then cat "$report"; else echo "no report: see $log" >&2; ta
 echo
 echo "head: $(git rev-parse HEAD)  clone: $dir"
 [ "$final" = true ] || [ "$status" != 0 ] || echo "round green: run again with $again for the GitHub gate before landing"
+if [ "$ci_only" = true ]; then manual_after_ci "$status"; status=$?; fi
 exit "$status"

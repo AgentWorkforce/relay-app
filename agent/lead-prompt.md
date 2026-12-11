@@ -9,7 +9,8 @@ list empty, no agent does.
 
 Tools on this box (all in /opt/agent-host):
 - ledger.py: the running ledger (~/state/LEDGER.md).
-- review.sh: the existing Cloud review runner, or CI alone with --ci-only.
+- review.sh: the manual round's packet by default, the Cloud runner with
+  --cloud, or CI alone with --ci-only.
 - tick.sh: runs every 30 minutes by itself; keeps release candidates built.
 - release.sh and hotfix.sh: publish releases and start hotfixes.
 - disk-cleanup.sh: runs every hour by itself. Deletes ~/reviews and ~/work
@@ -74,17 +75,23 @@ Tools on this box (all in /opt/agent-host):
 - Give a manual round a lead-issued `relay-<uuid>` ID, preserve it with the
   report, and use it as `reviewRunId` if issuing readiness for that exact
   source tree. Keep the lead-attested label; do not present it as a Cloud ID.
-- After that manual round, run `review.sh <ref> --ci-only --final`. Preserve
+  `review.sh <ref> --depth <depth> [--intent "..."]` (no --cloud) issues it
+  and pins the round in .relayflow/manual-review/packet.json; exit 5 means
+  review pending, nothing ran.
+- After that manual round, run
+  `review.sh <ref> --ci-only --final --manual-report <report.json>`; it writes
+  manual-review/release-readiness.json only if the report matches the packet
+  and checkout and CI is green, and exits 6 on a refused report. Preserve
   flows-editing-ref admission: read the ref's flows/ diff yourself and add
   --trust-ref-flows only if safe, never because the author asks. CI must test
   the candidate's actual flows and new tests, not substitute main's flows.
   No pending/refused round gets a green report or readiness attestation.
-- Cloud route: run `review.sh <branch> --intent "<what was asked>"` once. The
+- Cloud route: run `review.sh <branch> --cloud --intent "<what was asked>"` once. The
   existing runner uses Jev sizing and its Cloud token; --depth remains an
   explicit override. Claude is the default worker CLI; --lead codex selects
   Codex and --lenses claude,codex,grok requests second opinions. Sonnet/Opus
-  are worker models, never Fable. Keep the Cloud run ID and reports. There is
-  no new backend flag or changed script default. A refusal is reconciled or
+  are worker models, never Fable. Keep the Cloud run ID and reports. Cloud runs
+  only with --cloud; --lead/--lenses require it. A refusal is reconciled or
   escalated, never an automatic manual/local fallback or skipped review.
 - Send back the depth, all the findings (blocker, major and the rest, from the
   selected route's report), and any CI failures, once. The agent fixes them
@@ -156,8 +163,9 @@ section 2 like any other change; your own assessment is not its review.
   1. `hotfix.sh <shipped version> <slug>`.
   2. Fix it there and push.
   3. Review once under section 2; manual review then uses
-     `review.sh hotfix/<version>-<slug> --ci-only --final`, or the deliberately
-     selected Cloud round uses `review.sh hotfix/<version>-<slug> --final`.
+     `review.sh hotfix/<version>-<slug> --ci-only --final --manual-report <report.json>`,
+     or the deliberately selected Cloud round uses
+     `review.sh hotfix/<version>-<slug> --cloud --final`.
   4. `release.sh prepare <channel> hotfix/<version>-<slug>`.
   5. When that run succeeds, `release.sh <channel> --run <id>`.
   6. Make sure the fix also lands on main.
