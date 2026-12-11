@@ -163,8 +163,9 @@ owner="${signer%%/*}"
 trusted_root="${AGENT_RELAY_PULL_TRUSTED_ROOT:-}"
 trust_args=()
 if [ -n "$trusted_root" ]; then
-  [ -f "$trusted_root" ] && [ -r "$trusted_root" ] && [ -s "$trusted_root" ] \
-    || fail "AGENT_RELAY_PULL_TRUSTED_ROOT must be a readable, non-empty trusted_root.jsonl"
+  if [ ! -f "$trusted_root" ] || [ ! -r "$trusted_root" ] || [ ! -s "$trusted_root" ]; then
+    fail "AGENT_RELAY_PULL_TRUSTED_ROOT must be a readable, non-empty trusted_root.jsonl"
+  fi
   trust_args=(--custom-trusted-root "$trusted_root")
 fi
 base="$site$API_PATH"
