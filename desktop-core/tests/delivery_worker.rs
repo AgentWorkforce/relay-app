@@ -73,6 +73,7 @@ fn ack(batch: &HistoryExportBatch) -> DeliveryAcknowledgment {
         rejected_revision_ids: vec![],
         isolation_frontier: vec![],
         acceptance_level: AcceptanceLevel::Durable,
+        erased_sessions: vec![],
     }
 }
 
@@ -174,6 +175,7 @@ fn partial_receiver_progress_is_durable_and_reaches_the_next_attempt() {
                     rejected_revision_ids: vec![],
                     isolation_frontier: vec![],
                     acceptance_level: AcceptanceLevel::Durable,
+                    erased_sessions: vec![],
                 });
             }
             assert_eq!(
@@ -191,6 +193,7 @@ fn partial_receiver_progress_is_durable_and_reaches_the_next_attempt() {
                 rejected_revision_ids: vec![],
                 isolation_frontier: vec![],
                 acceptance_level: AcceptanceLevel::Durable,
+                erased_sessions: vec![],
             })
         }
     }

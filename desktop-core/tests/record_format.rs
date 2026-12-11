@@ -191,6 +191,7 @@ fn settle(conn: &Connection, claim: &ClaimedBatch, now: i64) {
             rejected_revision_ids: vec![],
             isolation_frontier: vec![],
             acceptance_level: AcceptanceLevel::Durable,
+            erased_sessions: vec![],
         },
         &|| now,
     )

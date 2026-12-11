@@ -67,6 +67,7 @@ fn ack(claim: &ClaimedBatch) -> DeliveryAcknowledgment {
         rejected_revision_ids: vec![],
         isolation_frontier: vec![],
         acceptance_level: AcceptanceLevel::Durable,
+        erased_sessions: vec![],
     }
 }
 fn claim(conn: &Connection, id: &str, now: i64) -> Option<ClaimedBatch> {
