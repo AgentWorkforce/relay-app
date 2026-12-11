@@ -114,7 +114,13 @@ impl Client {
             if status != 200 {
                 return None;
             }
-            serde_json::from_slice(&body).ok()
+            let value: Value = serde_json::from_slice(&body).ok()?;
+            // Session-socket handlers wrap successful route payloads in data.
+            // Never treat a refusal or an unwrapped lookalike as admission.
+            if value["ok"] != true || !value["data"].is_object() {
+                return None;
+            }
+            Some(value["data"].clone())
         })
         .await
         .ok()?
@@ -399,6 +405,64 @@ pub fn main(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn socket_success_unwraps_the_core_envelope_and_refusals_stay_refused() {
+        use std::io::{BufRead, Read, Write};
+        use std::os::unix::net::UnixListener;
+        for (status, body, expected) in [
+            (
+                200,
+                json!({"ok":true,"data":{"ready":true}}),
+                Some(json!({"ready":true})),
+            ),
+            (
+                409,
+                json!({"ok":false,"error":{"code":"devin_wake_unavailable"}}),
+                None,
+            ),
+            (200, json!({"ok":false,"data":{"ready":true}}), None),
+            (200, json!({"ready":true}), None),
+        ] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("core.sock");
+            let listener = UnixListener::bind(&path).unwrap();
+            let server = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(5)))
+                    .unwrap();
+                let mut reader = std::io::BufReader::new(&stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line.trim_end(), "POST /devin/acp HTTP/1.1");
+                let mut length = 0;
+                loop {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse::<usize>().unwrap();
+                    }
+                }
+                let mut request = vec![0; length];
+                reader.read_exact(&mut request).unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&request).unwrap()["op"],
+                    "bootstrap"
+                );
+                let bytes = serde_json::to_vec(&body).unwrap();
+                write!(stream, "HTTP/1.1 {status} Test\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", bytes.len()).unwrap();
+                stream.write_all(&bytes).unwrap();
+            });
+            let mut client = client();
+            client.args.socket = path;
+            assert_eq!(client.request("bootstrap", None, json!({})).await, expected);
+            server.join().unwrap();
+        }
+    }
     fn client() -> Client {
         let (foreground, _) = watch::channel(None);
         Client {
