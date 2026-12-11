@@ -308,6 +308,16 @@ impl Authority for Client {
     }
 }
 pub fn main(args: &[String]) -> i32 {
+    if matches!(args, [only] if matches!(only.as_str(), "-h" | "--help")) {
+        println!(
+            "Agent Relay's managed native Devin ACP connection\n\n\
+             Usage: agent-relay-probe devin-acp --site <URL> --workspace <ID> \
+             --account <ID> --generation <ID> --runtime <PATH> --socket <PATH>\n\n\
+             Started by Devin Desktop using the Relay-enabled Devin entry.\n\
+             Automatic wake-up is available on macOS."
+        );
+        return 0;
+    }
     if !cfg!(target_os = "macos") {
         eprintln!("Devin automatic wake-up is unavailable on this platform.");
         return 1;
