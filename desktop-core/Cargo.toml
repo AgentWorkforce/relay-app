@@ -139,7 +139,7 @@ sha2 = "0.10"
 tar = "0.4"
 tempfile = "3"
 toml_edit = "0.25"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time", "signal", "process"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "sync", "time", "signal", "process"] }
 # The version and TLS stack the relaycast SDK already links, for the node
 # socket it does not expose (see src/relay/sdk_gaps.rs).
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
