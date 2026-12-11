@@ -305,6 +305,8 @@ jobs:
         if: env.RELEASE_FEED == 'cloud' && env.UNLISTED_CANDIDATE != 'true'
         env:
           DESKTOP_FEED_PUBLISHER_TOKEN: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN }}
+          DESKTOP_FEED_CF_ACCESS_CLIENT_ID: ${{ secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_ID }}
+          DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET: ${{ secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET }}
           PREPARE_ONLY: ${{ github.event_name == 'workflow_run' || inputs.prepare-only }}
         run: |
           set -euo pipefail
@@ -2137,6 +2139,8 @@ jobs:
           CHANNEL: ${{ needs.version.outputs.channel }}
           SOURCE_SHA: ${{ needs.version.outputs.source-sha }}
           DESKTOP_FEED_PUBLISHER_TOKEN: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN }}
+          DESKTOP_FEED_CF_ACCESS_CLIENT_ID: ${{ secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_ID }}
+          DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET: ${{ secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           python3 scripts/release-candidate.py cloud-assets --directory candidate --feed cloud \

@@ -282,6 +282,14 @@ the `.private == false` check for `cloud` profiles. A draft is invisible to
 the read API; publishing is the only step that signs, and it fails unless
 every asset the draft declared has been uploaded.
 
+A site behind Cloudflare Access also needs a service token: set both
+optional `desktop-<id>` environment secrets
+`DESKTOP_FEED_CF_ACCESS_CLIENT_ID` and `DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET`,
+and every publisher request to the site's own origin carries
+`CF-Access-Client-Id` and `CF-Access-Client-Secret` (never another
+origin). With neither set, requests are unchanged; exactly one set fails
+before any request.
+
 ### Workspace isolation
 
 Cloud must keep a profile registry:

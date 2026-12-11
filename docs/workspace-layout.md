@@ -978,6 +978,7 @@ a variable would be in the run log. Create each with `gh secret set <NAME>
 | `RELEASE_FEED` | Optional. Where the profile's updater reads releases, fixed when the app is built: `github:<owner>/<name>`, which must name `RELEASES_REPOSITORY` (unset means `github:` and `RELEASES_REPOSITORY`), or `cloud`, the profile's own site, which needs `DESKTOP_FEED_PUBLIC_KEY` and `DESKTOP_FEED_PUBLISHER_TOKEN` and takes no `RELEASES_REPOSITORY`. Unset builds what a profile built before there was a feed. A `cloud` feed is published to through the publisher bridge (see Publishing to a cloud feed below) | `github:AgentWorkforce/relay-desktop-releases` | the `site-profile` action (exported as `RELEASE_FEED`; the version, publish and promote jobs take their cloud branch on `cloud`); `build-gtk.sh`, `build-windows.sh`, `build-app.sh` (`--release-feed`); `gtk/build.rs` (`RELEASE_FEED`, `build_profile::release_feed()`); the Mac app's `Resources/release-feed.txt` (`AppInfo.releaseFeed`) and the Windows installer's `/DReleaseFeed`, written only when not the default's |
 | `DESKTOP_FEED_PUBLIC_KEY` | The Ed25519 public key, the base64 of 32 bytes, a `cloud` feed's release records are signed with. Required for a `cloud` feed, refused for a `github:` one | not set | the `site-profile` action (masked, exported as `FEED_PUBLIC_KEY`); `build-gtk.sh`, `build-windows.sh`, `build-app.sh` (`--feed-public-key`); `gtk/build.rs` (`DESKTOP_FEED_PUBLIC_KEY`, `build_profile::feed_public_key()`); the Mac app's `Resources/feed-public-key.txt` (`AppInfo.feedPublicKey`) |
 | `DESKTOP_FEED_PUBLISHER_TOKEN` | The token the publisher bridge signs in to the profile's site with to list and publish a `cloud` feed. Required for a `cloud` feed, refused for a `github:` one; only whether it is set reaches the `site-profile` action, and its value reaches only the cloud feed steps' environment, never a command line or a log | not set | the `site-profile` action (`feed-publisher-token-set`); the version job's List the cloud feed step and the publish and promote jobs' cloud publish steps (`scripts/desktop-feed-publish.py`, from the environment variable of the same name) |
+| `DESKTOP_FEED_CF_ACCESS_CLIENT_ID`, `DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET` | Optional, both or neither. A Cloudflare Access service token for a `cloud` feed whose site sits behind Cloudflare Access: when both are set, every publisher request to the site's own origin carries them as `CF-Access-Client-Id` and `CF-Access-Client-Secret`, and a request to any other origin never does; exactly one set fails before any request. Never printed | not set | the version job's List the cloud feed step and the publish and promote jobs' cloud publish steps (`scripts/desktop-feed-publish.py`, from the environment variables of the same names) |
 
 A prepare-only Desktop Release run of a `github:` feed needs
 `RELEASES_REPOSITORY` to name an existing public repository, because the
@@ -1142,7 +1143,11 @@ duplicate one. It also refuses a profile id that is not 1 to 32 lowercase
 letters and digits, and a version that does not match its channel. Every
 request carries `X-Agent-Relay-Profile` and `Authorization: Bearer`, with
 the token read only from `DESKTOP_FEED_PUBLISHER_TOKEN`, redacted in
-everything it prints, and never sent through a redirect. A failed request
+everything it prints, and never sent through a redirect. When the
+optional `DESKTOP_FEED_CF_ACCESS_CLIENT_ID` and
+`DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET` are both set, requests to the site's
+own origin also carry `CF-Access-Client-Id` and `CF-Access-Client-Secret`,
+redacted like the token and never sent to another origin. A failed request
 or an unexpected receipt or envelope exits 1 and leaves the feed's draft
 unpublished. A rerun resumes the same draft and uploads only what it is
 missing. GitHub creates no release, and the releases App and

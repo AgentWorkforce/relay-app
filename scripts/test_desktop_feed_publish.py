@@ -99,6 +99,7 @@ class Feed:
         self.leak = False
         self.page_size = 50
         self.redirect = False
+        self.redirect_to = "http://127.0.0.2/elsewhere"
         self.limited = 0
         # (status, code) answered to every request, as a site without the
         # feed route answers (404, "not_found").
@@ -127,7 +128,7 @@ class Feed:
     def handle(self, method, path, headers, body):
         self.requests.append((method, path, dict(headers)))
         if self.redirect:
-            return 302, {}, {"Location": "http://127.0.0.2/elsewhere"}
+            return 302, {}, {"Location": self.redirect_to}
         if self.answer:
             return self.error(*self.answer)
         if self.limited:
@@ -776,6 +777,211 @@ class FeedTest(FeedHarness):
         self.assertEqual(result.returncode, 2)
         self.assertIn("unrecognized arguments", result.stderr)
 
+
+class Recorder(BaseHTTPRequestHandler):
+    """Another origin: records every request it receives, answers 200."""
+
+    def log_message(self, *args):
+        pass
+
+    def serve(self):
+        self.server.seen.append((self.command, self.path, dict(self.headers)))
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"{}")
+
+    do_GET = do_POST = do_PUT = serve
+
+
+class AccessTest(FeedHarness):
+    """The optional Cloudflare Access service token in front of the site."""
+
+    def setUp(self):
+        super().setUp()
+        self.client_id = secrets.token_hex(16) + ".access"
+        self.secret = secrets.token_hex(32)
+
+    def access_env(self, client_id=None, secret=None):
+        environ = {feed.TOKEN_ENV: self.token}
+        if client_id:
+            environ[feed.ACCESS_ID_ENV] = client_id
+        if secret:
+            environ[feed.ACCESS_SECRET_ENV] = secret
+        return environ
+
+    def main(self, argv, environ, open_url=None):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            status = cli.main(list(argv), environ, open_url or self.open_url)
+        output = stdout.getvalue() + stderr.getvalue()
+        for value in (self.token, self.client_id, self.secret):
+            self.assertNotIn(value, output)
+        return status, stdout.getvalue(), stderr.getvalue()
+
+    def publish_with(self, environ, *extra):
+        if not (self.temp / STABLE).exists():
+            self.stage(STABLE)
+        return self.main(["publish", "--site", SITE, "--profile", PROFILE, "--feed", "cloud",
+                          "--asset-prefix", PREFIX, "--version", STABLE, "--channel", "stable",
+                          "--notes", str(self.temp / "notes.md"), "--directory", str(self.temp / STABLE),
+                          "--assets", str(self.temp / f"{STABLE}.txt"), *extra], environ)
+
+    def access_headers(self, headers):
+        lowered = {key.lower(): value for key, value in headers.items()}
+        return lowered.get("cf-access-client-id"), lowered.get("cf-access-client-secret")
+
+    def test_both_set_sends_the_access_headers_on_every_site_request(self):
+        status, _, err = self.publish_with(self.access_env(self.client_id, self.secret))
+        self.assertEqual(status, 0, err)
+        methods = {method for method, _, _ in self.feed.requests}
+        self.assertEqual(methods, {"GET", "POST", "PUT"})
+        for method, path, headers in self.feed.requests:
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.access_headers(headers), (self.client_id, self.secret))
+        self.feed.requests.clear()
+        status, _, err = self.main(["list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud"],
+                                   self.access_env(self.client_id, self.secret))
+        self.assertEqual(status, 0, err)
+        self.assertEqual([self.access_headers(h) for _, _, h in self.feed.requests],
+                         [(self.client_id, self.secret)])
+
+    def test_neither_set_sends_exactly_the_headers_it_sent_before(self):
+        status, _, err = self.publish_with(self.access_env())
+        self.assertEqual(status, 0, err)
+        for method, path, headers in self.feed.requests:
+            with self.subTest(method=method, path=path):
+                self.assertEqual(self.access_headers(headers), (None, None))
+                self.assertFalse(any(key.lower().startswith("cf-") for key in headers))
+        client = feed.Client(SITE, PROFILE, self.token)
+        self.assertEqual(client.headers(client.base + "/releases"),
+                         {"Authorization": f"Bearer {self.token}", "X-Agent-Relay-Profile": PROFILE})
+
+    def test_a_dry_run_shows_the_access_headers_masked(self):
+        self.stage(STABLE)
+        argv = ["publish", "--site", SITE, "--profile", PROFILE, "--feed", "cloud", "--asset-prefix", PREFIX,
+                "--version", STABLE, "--channel", "stable", "--notes", str(self.temp / "notes.md"),
+                "--directory", str(self.temp / STABLE), "--assets", str(self.temp / f"{STABLE}.txt"), "--dry-run"]
+        status, out, _ = self.main(argv, self.access_env(self.client_id, self.secret))
+        self.assertEqual(status, 0)
+        self.assertIn("CF-Access-Client-Id: ***", out)
+        self.assertIn("CF-Access-Client-Secret: ***", out)
+        status, out, _ = self.main(argv, self.access_env())
+        self.assertEqual(status, 0)
+        self.assertNotIn("CF-Access", out)
+        self.assertEqual(self.feed.requests, [])
+
+    def test_exactly_one_set_is_refused_naming_the_missing_variable(self):
+        cases = ((self.access_env(client_id=self.client_id), feed.ACCESS_SECRET_ENV),
+                 (self.access_env(secret=self.secret), feed.ACCESS_ID_ENV))
+        for environ, missing in cases:
+            for command in ("list", "publish"):
+                with self.subTest(missing=missing, command=command):
+                    if command == "list":
+                        status, out, err = self.main(
+                            ["list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud"], environ)
+                    else:
+                        status, out, err = self.publish_with(environ)
+                    self.assertEqual(status, 2, err)
+                    self.assertIn(f"{missing} is not set but", err)
+                    self.assertEqual(self.feed.requests, [])
+
+    def test_unsafe_values_are_refused_without_printing_them(self):
+        for environ in (self.access_env(self.client_id, self.secret + " x"),
+                        self.access_env(self.client_id + "\n", self.secret)):
+            with self.subTest(environ=sorted(environ)):
+                status, _, err = self.main(["list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud"],
+                                           environ)
+                self.assertEqual(status, 2, err)
+                self.assertIn("must be printable ASCII without spaces", err)
+                self.assertEqual(self.feed.requests, [])
+
+    def test_the_access_headers_go_only_to_the_sites_origin(self):
+        client = feed.Client(SITE, PROFILE, self.token, access=(self.client_id, self.secret))
+        same = (SITE + BASE + "/releases", "https://FEED.invalid:443" + BASE, SITE + "/")
+        other = ("https://other.invalid" + BASE, "http://feed.invalid" + BASE, "https://feed.invalid:8443" + BASE,
+                 "https://feed.invalid@other.invalid" + BASE, "https://feed.invalid.other.invalid" + BASE,
+                 "https://bucket.s3.us-east-1.amazonaws.com/upload?X-Amz-Signature=x", "/relative", "")
+        for url in same:
+            with self.subTest(url=url):
+                self.assertEqual(self.access_headers(client.headers(url)), (self.client_id, self.secret))
+        for url in other:
+            with self.subTest(url=url):
+                headers = client.headers(url)
+                self.assertEqual(self.access_headers(headers), (None, None))
+                self.assertNotIn(self.client_id, json.dumps(headers))
+                self.assertNotIn(self.secret, json.dumps(headers))
+        ported = feed.Client("https://feed.invalid:8443", PROFILE, self.token, access=(self.client_id, self.secret))
+        self.assertEqual(self.access_headers(ported.headers("https://feed.invalid:8443" + BASE)),
+                         (self.client_id, self.secret))
+        self.assertEqual(self.access_headers(ported.headers(SITE + BASE)), (None, None))
+
+    def test_a_redirect_to_another_origin_never_carries_the_access_headers(self):
+        other = ThreadingHTTPServer(("127.0.0.1", 0), Recorder)
+        other.seen = []
+        threading.Thread(target=other.serve_forever, daemon=True).start()
+        self.addCleanup(other.server_close)
+        self.addCleanup(other.shutdown)
+        self.feed.redirect = True
+        self.feed.redirect_to = f"http://127.0.0.1:{other.server_address[1]}{BASE}/releases"
+        for command in ("list", "publish"):
+            with self.subTest(command=command):
+                self.feed.requests.clear()
+                if command == "list":
+                    status, _, err = self.main(["list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud"],
+                                               self.access_env(self.client_id, self.secret))
+                else:
+                    status, _, err = self.publish_with(self.access_env(self.client_id, self.secret))
+                self.assertEqual(status, 1)
+                self.assertIn("redirect, which is never followed", err)
+                self.assertEqual(len(self.feed.requests), 1)
+                self.assertEqual(self.access_headers(self.feed.requests[0][2]), (self.client_id, self.secret))
+                self.assertEqual(other.seen, [])
+
+    def test_the_access_values_never_appear_in_output_or_the_summary(self):
+        environ = self.access_env(self.client_id, self.secret)
+        summary = self.temp / "summary.md"
+        environ["GITHUB_STEP_SUMMARY"] = str(summary)
+        self.feed.limits = None  # the 4096 default: the macOS headless omission is reported to the summary
+        status, out, err = self.publish_with(environ)
+        self.assertEqual(status, 0, err)
+        self.assertIn("macOS assets omitted", out)
+        text = summary.read_text()
+        self.assertTrue(text)
+        self.assertNotIn(self.client_id, text)
+        self.assertNotIn(self.secret, text)
+
+        def echoing(request, timeout):
+            raise OSError(f"reset sending {request.get_header('Cf-access-client-id')}"
+                          f" {request.get_header('Cf-access-client-secret')}")
+        status, _, err = self.main(["list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud"],
+                                   self.access_env(self.client_id, self.secret), echoing)
+        self.assertEqual(status, 1)
+        self.assertIn("reset sending *** ***", err)
+        self.assertNotIn("Traceback", err)
+
+        def crashing(request, timeout):
+            raise RuntimeError(f"{request.get_header('Cf-access-client-secret')}")
+        status, _, err = self.main(["list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud"],
+                                   self.access_env(self.client_id, self.secret), crashing)
+        self.assertEqual(status, 1)
+        self.assertIn("RuntimeError: ***", err)
+
+        # Exactly one set: the refusal still prints neither value.
+        status, _, err = self.main(["list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud"],
+                                   self.access_env(secret=self.secret))
+        self.assertEqual(status, 2)
+
+    def test_the_cli_reads_the_access_token_from_the_environment_only(self):
+        env = {key: value for key, value in os.environ.items()
+               if key not in (feed.TOKEN_ENV, feed.ACCESS_ID_ENV, feed.ACCESS_SECRET_ENV)}
+        env.update(self.access_env(client_id=self.client_id))
+        result = subprocess.run([sys.executable, "-I", str(SCRIPT), "list", "--site", SITE, "--profile", PROFILE,
+                                 "--feed", "cloud"], env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn(f"{feed.ACCESS_SECRET_ENV} is not set but {feed.ACCESS_ID_ENV} is", result.stderr)
+        self.assertNotIn(self.client_id, result.stdout + result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
 
 
 FIXTURES = SCRIPTS.parent / "desktop-core" / "tests" / "fixtures" / "desktop-feed"

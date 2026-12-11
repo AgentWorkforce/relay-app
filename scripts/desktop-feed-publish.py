@@ -3,7 +3,10 @@
 
 A thin CLI over desktop_feed.py, which follows the proposed Cloud contract
 (relay-control docs/desktop-feed.md). The publisher token is read
-from DESKTOP_FEED_PUBLISHER_TOKEN only and is never printed.
+from DESKTOP_FEED_PUBLISHER_TOKEN only and is never printed. A site behind
+Cloudflare Access also takes DESKTOP_FEED_CF_ACCESS_CLIENT_ID and
+DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET (both or neither, never printed), sent
+only to the site's own origin.
 
 Only a profile whose RELEASE_FEED is cloud reaches this script; a github:
 feed publishes to its repository and is refused here.
@@ -129,8 +132,9 @@ def step_summary(environ):
 def run(args, environ, open_url, out):
     feed.check_feed(args.feed)
     token = environ.get(feed.TOKEN_ENV, "")
+    access = feed.check_access(environ)
     client = feed.Client(args.site, args.profile, token, open_url=open_url, out=out,
-                         summary=step_summary(environ))
+                         summary=step_summary(environ), access=access)
     if args.command == "list":
         query = "include_drafts=true" + (f"&channel={args.channel}" if args.channel else "")
         if args.dry_run:
@@ -203,7 +207,7 @@ def run(args, environ, open_url, out):
             args.envelope_out.write_text(json.dumps(envelope, indent=2, sort_keys=True) + "\n", encoding="utf-8")
             client.say(f"Wrote the published envelope to {args.envelope_out}.")
         except OSError as error:
-            print(f"Warning: could not write the published envelope to {args.envelope_out}: {feed.redact(error, '')}",
+            print(f"Warning: could not write the published envelope to {args.envelope_out}: {feed.redact(error, *client.secrets)}",
                   file=sys.stderr)
     client.say(f"Published v{manifest['version']} at {manifest.get('published_at')}.")
     client.say(f"Signed by key_id {envelope.get('key_id')}.")
@@ -217,18 +221,18 @@ def run(args, environ, open_url, out):
 def main(argv=None, environ=None, open_url=None):
     args = parse(sys.argv[1:] if argv is None else argv)
     environ = os.environ if environ is None else environ
-    token = environ.get(feed.TOKEN_ENV, "")
+    secrets = feed.environ_secrets(environ)
 
     def out(text):
-        print(feed.redact(text, token), flush=True)
+        print(feed.redact(text, *secrets), flush=True)
 
     try:
         return run(args, environ, open_url or feed.default_open, out)
     except feed.FeedError as error:
-        print(f"desktop-feed-publish: {feed.redact(error, token)}", file=sys.stderr)
+        print(f"desktop-feed-publish: {feed.redact(error, *secrets)}", file=sys.stderr)
         return 2 if isinstance(error, feed.Refusal) else 1
     except Exception as error:  # never a traceback: it could carry the token
-        print(f"desktop-feed-publish: {type(error).__name__}: {feed.redact(error, token)}", file=sys.stderr)
+        print(f"desktop-feed-publish: {type(error).__name__}: {feed.redact(error, *secrets)}", file=sys.stderr)
         return 1
 
 

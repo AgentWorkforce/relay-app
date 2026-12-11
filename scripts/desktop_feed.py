@@ -41,11 +41,21 @@ bearer token. The token is read from DESKTOP_FEED_PUBLISHER_TOKEN only. It
 is never an argument, never printed, and is redacted from every message
 this module writes, urllib's errors included.
 
+A site behind Cloudflare Access also takes an Access service token: when
+DESKTOP_FEED_CF_ACCESS_CLIENT_ID and DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET
+are both set, every request to the site's own origin (the scheme, host and
+port of --site) carries them as CF-Access-Client-Id and
+CF-Access-Client-Secret; a request to any other origin never does. When
+neither is set nothing changes; exactly one set is refused before any
+request. Like the token, both values come from the environment only and are
+never printed: they are redacted wherever the token is.
+
 Everything is checked before the first request, and the client fails
 closed. It refuses a missing site, profile or token, a feed other than
 cloud, a site that is not an https origin, a malformed name or version,
 and a package not named <asset_prefix>-<version>-. Redirects are refused
-too, so the token never follows one to another host.
+too, so neither the token nor the Access service token ever follows one to
+another host.
 """
 
 import hashlib
@@ -58,6 +68,11 @@ import urllib.request
 
 API_PATH = "/cloud/api/v1/desktop/feed"
 TOKEN_ENV = "DESKTOP_FEED_PUBLISHER_TOKEN"
+# A Cloudflare Access service token in front of the site: both or neither.
+ACCESS_ID_ENV = "DESKTOP_FEED_CF_ACCESS_CLIENT_ID"
+ACCESS_SECRET_ENV = "DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET"
+ACCESS_ID_HEADER = "CF-Access-Client-Id"
+ACCESS_SECRET_HEADER = "CF-Access-Client-Secret"
 MASK = "***"
 # The proposed contract's patterns. Unlike the GitHub feed's YYYY.MM.N, a
 # version's month has no leading zero.
@@ -138,9 +153,19 @@ class Refusal(FeedError):
     (its message says which). A rerun with the same input is refused again."""
 
 
-def redact(text, token):
+def redact(text, *secrets):
+    """The text with every non-empty secret (the publisher token, the Access
+    service token's id and secret) masked, longest first."""
     text = str(text)
-    return text.replace(token, MASK) if token else text
+    for secret in sorted({secret for secret in secrets if secret}, key=len, reverse=True):
+        text = text.replace(secret, MASK)
+    return text
+
+
+def environ_secrets(environ):
+    """Every secret value the environment hands the publisher, set or not, for
+    redaction before anything is checked."""
+    return tuple(environ.get(name, "") for name in (TOKEN_ENV, ACCESS_ID_ENV, ACCESS_SECRET_ENV))
 
 
 def check_site(site):
@@ -165,6 +190,40 @@ def check_token(token):
     if any(ord(c) < 0x21 or ord(c) > 0x7e for c in token):
         raise Refusal(f"{TOKEN_ENV} must be printable ASCII without spaces")
     return token
+
+
+def check_access(environ):
+    """The Cloudflare Access service token (client id, client secret) from
+    the environment, or None when neither variable is set. Exactly one set,
+    or a value with spaces or controls, is refused; the messages name the
+    variables, never their values."""
+    client_id = environ.get(ACCESS_ID_ENV, "")
+    secret = environ.get(ACCESS_SECRET_ENV, "")
+    if not client_id and not secret:
+        return None
+    for name, value, other in ((ACCESS_ID_ENV, client_id, ACCESS_SECRET_ENV),
+                               (ACCESS_SECRET_ENV, secret, ACCESS_ID_ENV)):
+        if not value:
+            raise Refusal(f"{name} is not set but {other} is; a Cloudflare Access service token needs both"
+                          " (or neither, for a site without Access)")
+        if any(ord(c) < 0x21 or ord(c) > 0x7e for c in value):
+            raise Refusal(f"{name} must be printable ASCII without spaces")
+    return client_id, secret
+
+
+def origin(url):
+    """(scheme, host, port) of an absolute URL, the default port filled in;
+    None when it has none."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return None
+    scheme = parts.scheme.lower()
+    default = {"https": 443, "http": 80}.get(scheme)
+    if not parts.hostname or (port or default) is None:
+        return None
+    return scheme, parts.hostname.lower(), port or default
 
 
 def check_feed(feed):
@@ -396,11 +455,16 @@ class Client:
     """One profile's publisher calls. `open_url` is the transport, which
     tests replace; it never changes what is sent."""
 
-    def __init__(self, site, profile, token, open_url=default_open, sleep=time.sleep, out=print, summary=None):
+    def __init__(self, site, profile, token, open_url=default_open, sleep=time.sleep, out=print, summary=None,
+                 access=None):
         self.site = check_site(site)
         self.base = self.site + API_PATH
         self.profile = check_profile(profile)
         self.token = check_token(token)
+        # The Cloudflare Access service token (client id, client secret) from
+        # check_access, or None. Sent only to the site's own origin.
+        self.access = access
+        self.secrets = (self.token, *(access or ()))
         self.open_url = open_url
         self.sleep = sleep
         self.out = out
@@ -408,25 +472,33 @@ class Client:
         # GITHUB_STEP_SUMMARY), besides `out`.
         self.summary = summary
 
-    def headers(self, masked=False):
-        return {"Authorization": "Bearer " + (MASK if masked else self.token),
-                "X-Agent-Relay-Profile": self.profile}
+    def headers(self, url, masked=False):
+        """The headers a request to `url` carries. The Access service token
+        goes only to the site's own origin: never to another one."""
+        headers = {"Authorization": "Bearer " + (MASK if masked else self.token),
+                   "X-Agent-Relay-Profile": self.profile}
+        if self.access and origin(url) is not None and origin(url) == origin(self.site):
+            client_id, secret = (MASK, MASK) if masked else self.access
+            headers[ACCESS_ID_HEADER] = client_id
+            headers[ACCESS_SECRET_HEADER] = secret
+        return headers
 
     def say(self, text):
-        self.out(redact(text, self.token))
+        self.out(redact(text, *self.secrets))
 
     def report(self, title, text):
         """A warning a run must not hide: printed as a workflow warning and
         handed to `summary`."""
         self.say(f"::warning title={title}::{text}")
         if self.summary:
-            self.summary(redact(text, self.token))
+            self.summary(redact(text, *self.secrets))
 
     def call(self, method, path, body=None, headers=None, upload=None):
         """Send one request. A JSON body is serialised; an upload is a path
         streamed with its declared length. Returns a Response for any HTTP
         status; a transport failure is a FeedError."""
-        request_headers = dict(self.headers(), **(headers or {}))
+        url = self.base + path
+        request_headers = dict(self.headers(url), **(headers or {}))
         for attempt in range(RETRIES + 1):
             data = None
             if body is not None:
@@ -435,7 +507,7 @@ class Client:
             stream = open(upload, "rb") if upload else None
             if stream:
                 data = stream
-            request = urllib.request.Request(self.base + path, data=data, method=method,
+            request = urllib.request.Request(url, data=data, method=method,
                                              headers=request_headers)
             try:
                 try:
@@ -447,7 +519,7 @@ class Client:
             except FeedError:
                 raise
             except (OSError, ValueError, urllib.error.URLError) as error:
-                raise FeedError(f"{method} {API_PATH}{path} failed: {redact(error, self.token)}") from None
+                raise FeedError(f"{method} {API_PATH}{path} failed: {redact(error, *self.secrets)}") from None
             finally:
                 if stream:
                     stream.close()
@@ -476,7 +548,7 @@ class Client:
         text = f"{step} failed: HTTP {response.status} {code}{detail}"
         if meaning:
             text += f": {meaning}"
-        raise FeedError(redact(text + extra, self.token))
+        raise FeedError(redact(text + extra, *self.secrets))
 
     def listing(self, channel="", missing_feed_empty=False):
         """Every version of the feed, drafts included, across pages.
@@ -607,7 +679,7 @@ def refuse_too_large(client, step, response, draft=None):
                  " version, since the publisher cannot delete a draft (an admin can).")
     else:
         text += " Nothing was created. Publish fewer assets or shorter notes."
-    raise Refusal(redact(text, client.token))
+    raise Refusal(redact(text, *client.secrets))
 
 
 def plan(version, channel, notes, assets):
@@ -628,7 +700,7 @@ def plan(version, channel, notes, assets):
 def show_plan(client, steps):
     for method, path, body, headers, _ in steps:
         client.say(f"{method} {API_PATH}{path}")
-        shown = dict(client.headers(masked=True), **headers)
+        shown = dict(client.headers(client.base + path, masked=True), **headers)
         if body is not None:
             shown["Content-Type"] = "application/json"
         for name in sorted(shown):

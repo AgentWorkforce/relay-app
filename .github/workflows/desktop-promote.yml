@@ -320,6 +320,8 @@ jobs:
         env:
           SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
           DESKTOP_FEED_PUBLISHER_TOKEN: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN }}
+          DESKTOP_FEED_CF_ACCESS_CLIENT_ID: ${{ secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_ID }}
+          DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET: ${{ secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET }}
         run: |
           set -euo pipefail
           python3 scripts/release-candidate.py cloud-assets --directory candidate --feed cloud \
