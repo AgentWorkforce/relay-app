@@ -151,6 +151,7 @@ pub struct Installer {
     copilot_epoch: std::sync::atomic::AtomicU64,
     copilot_selection: std::sync::Mutex<Option<Vec<String>>>,
     antigravity_failure: std::sync::Mutex<Option<antigravity::HookFailure>>,
+    antigravity_build: agent_relay_node::relay::outbound::Build,
 }
 
 impl Installer {
@@ -200,6 +201,7 @@ impl Installer {
             copilot_epoch: Default::default(),
             copilot_selection: Default::default(),
             antigravity_failure: std::sync::Mutex::new(None),
+            antigravity_build: agent_relay_node::relay::outbound::Build::Production,
         }
     }
 
@@ -217,6 +219,7 @@ impl Installer {
         own_copy: Option<&Path>,
     ) -> Self {
         use agent_relay_node::relay::{outbound, paths, peer};
+        self.antigravity_build = outbound::Build::of(&config.app_data_dir);
         if config.paths.socket != paths::default_socket(&config.home) {
             let env = |key: &str| config.env.get(key).cloned();
             let session = outbound::default_socket(&env, &config.app_data_dir, peer::current_uid());

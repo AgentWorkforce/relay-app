@@ -14,9 +14,15 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS: Antigravity answers finish promptly.** Antigravity stops showing *Working* a few seconds after a reply. Later messages wait for the chat's next turn. Adding Antigravity writes its tools before setup returns; the provider page explains that a new chat must use `join_relay` after Antigravity is reopened.
+- **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.
 
-- **Linux and Windows: Antigravity answers finish promptly.** Antigravity stops showing *Working* a few seconds after a reply, and adding it writes its tools before setup returns. Messages arriving later wait for the chat's next turn; the provider page explains how to load and verify `join_relay` in a new chat.
+- **macOS: idle Antigravity App chats wake again.** An open Antigravity App chat receives a Relay message after it has finished answering without waiting for your next prompt. Agent Relay installs a managed Antigravity sidecar that starts a new turn; its hooks still hand over the message and record delivery. Antigravity App 2.39 or later is required.
+
+- **Linux and Windows: idle Antigravity App chats wake again.** An open Antigravity App chat receives a Relay message after it has finished answering without waiting for your next prompt. The managed sidecar starts a new turn while hooks deliver the message. Antigravity App 2.39 or later is required; Antigravity CLI and standalone IDE chats continue to receive messages at their next hook.
+
+- **macOS: Antigravity answers finish promptly.** Antigravity stops showing *Working* a few seconds after a reply. Adding Antigravity writes its tools before setup returns; the provider page explains that a new chat must use `join_relay` after Antigravity is reopened.
+
+- **Linux and Windows: Antigravity answers finish promptly.** Antigravity stops showing *Working* a few seconds after a reply, and adding it writes its tools before setup returns. The provider page explains how to load and verify `join_relay` in a new chat.
 
 - **Message status no longer implies receipt when delivery is uncertain.** On macOS, Linux and Windows, a message that is no longer queued now says *No longer queued — delivery unconfirmed* because that state can also follow a refusal.
 

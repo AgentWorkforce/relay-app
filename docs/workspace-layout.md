@@ -2144,9 +2144,12 @@ The row says **Tools installed** because a chat's own `join_relay` call, not
 file setup, verifies that chat. After adding or repairing Antigravity, quit
 and reopen it before starting a new chat so its tool catalog is loaded. The
 Stop hook waits through a five-second idle window, with up to two additional
-seconds for an in-flight response. A message arriving later stays queued for
-the chat's next turn. Uninstalling it, or
-clearing it in the chooser, takes both out and
+seconds for an in-flight response. For an open Antigravity App 2.39+ chat, a
+managed sidecar uses Antigravity's `agentapi` to start a new turn when a later
+message arrives; the hook on that turn still hands over and confirms the
+message. Antigravity CLI and standalone IDE chats receive later messages at
+their next hook. Uninstalling it, or
+clearing it in the chooser, takes all three out and
 leaves other servers. Its one row merges the two: hooks on with no entry say
 **Tools not added**, a file that is not a JSON object is left unchanged and
 named, and a ready row tells the person a chat goes on the relay with
