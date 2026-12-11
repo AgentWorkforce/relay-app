@@ -19,6 +19,13 @@ pub enum Invalid {
     Full,
     Unmatched,
 }
+impl std::fmt::Display for Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Invalid Devin requests state: {self:?}")
+    }
+}
+impl std::error::Error for Invalid {}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub original: Value,

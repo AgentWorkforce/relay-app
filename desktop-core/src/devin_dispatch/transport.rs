@@ -163,7 +163,10 @@ where
         ));
     }
     let mut stdin = child.stdin.take();
-    let stdout = child.stdout.take().unwrap();
+    let Some(stdout) = child.stdout.take() else {
+        let _ = stop_owned(&mut child).await;
+        return Err(io::Error::other("ACP child stdout is unavailable"));
+    };
     let mut input = BufReader::new(frontend);
     let mut output = BufReader::new(stdout);
     let mut bridge = Bridge::default();

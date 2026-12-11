@@ -10,6 +10,12 @@ pub enum Invalid {
     Shape,
     Unsupported,
 }
+impl std::fmt::Display for Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Invalid Devin wire state: {self:?}")
+    }
+}
+impl std::error::Error for Invalid {}
 
 pub fn initialize_request(client: &Value) -> Result<Value, Invalid> {
     if client["protocolVersion"].as_u64().is_none_or(|v| v < 2) {
@@ -156,7 +162,7 @@ pub fn update(params: &Value, session: &str, message: &str) -> Result<Value, Inv
                 .remove("entries")
                 .filter(Value::is_array)
                 .ok_or(Invalid::Shape)?;
-            update=json!({"sessionUpdate":"plan_update","plan":{"type":"items","planId":"devin-plan","entries":entries}}).as_object().unwrap().clone();
+            update=json!({"sessionUpdate":"plan_update","plan":{"type":"items","planId":"devin-plan","entries":entries}}).as_object().ok_or(Invalid::Shape)?.clone();
         }
         "config_option_update" => {
             let mapped = config_options(update.get("configOptions").ok_or(Invalid::Shape)?)?;

@@ -34,6 +34,12 @@ pub enum Invalid {
     Unmatched,
     Closed,
 }
+impl std::fmt::Display for Invalid {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Invalid Devin session state: {self:?}")
+    }
+}
+impl std::error::Error for Invalid {}
 
 struct Ticket {
     message_id: String,
@@ -364,7 +370,9 @@ impl Session {
                 Some("end_turn" | "cancelled" | "refusal" | "max_tokens" | "max_turn_requests")
             );
         let reason = if success {
-            frame["result"]["stopReason"].as_str().unwrap()
+            frame["result"]["stopReason"]
+                .as_str()
+                .ok_or(Invalid::Frame)?
         } else {
             "cancelled"
         };

@@ -197,7 +197,7 @@ impl MethodExtension for AccountMethods {
         raw: Value,
     ) -> BoxFuture<'a, Option<Result<Value, RpcError>>> {
         Box::pin(async move {
-            if let Some(answer) = crate::devin_dispatch::call(&self.0, core, context, method, raw.clone()).await {
+            if let Some(answer) = crate::devin_dispatch::call(self.0.clone(), core.clone(), context, method, raw.clone()).await {
                 return Some(answer);
             }
             if method.starts_with("spawn_callers.") {

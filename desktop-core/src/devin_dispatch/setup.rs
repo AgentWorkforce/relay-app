@@ -140,7 +140,7 @@ fn owned_file(path: &Path) -> io::Result<Option<File>> {
     {
         use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
         if !meta.is_file()
-            || meta.uid() != unsafe { libc::geteuid() }
+            || meta.uid() != agent_relay_node::relay::peer::current_uid()
             || meta.mode() & 0o022 != 0
             || meta.len() > MAX_CONFIG
         {
@@ -200,7 +200,10 @@ fn directory(path: &Path) -> io::Result<()> {
     {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let m = fs::symlink_metadata(path)?;
-        if !m.is_dir() || m.uid() != unsafe { libc::geteuid() } || m.mode() & 0o022 != 0 {
+        if !m.is_dir()
+            || m.uid() != agent_relay_node::relay::peer::current_uid()
+            || m.mode() & 0o022 != 0
+        {
             return Err(invalid("Devin setup directory is not privately owned"));
         }
         if created {

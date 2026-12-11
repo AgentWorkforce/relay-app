@@ -18,6 +18,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+mod dispatch;
 pub const ROUTE: &str = "/devin/acp";
 #[derive(Clone)]
 pub struct Active {
@@ -247,7 +248,7 @@ fn consumer(
     .map_err(|_| control::Refused::BindingChanged)
 }
 pub async fn route(
-    account: Arc<Account>,
+    account: impl AsRef<Account> + Send + 'static,
     outbound: &Outbound,
     pid: i32,
     uid: u32,
@@ -259,7 +260,7 @@ pub async fn route(
     let envelope: Envelope = serde_json::from_slice(&request.body).map_err(|_| refused())?;
     let core = outbound.core.clone();
     // All kernel, signature and journal work is kept off the async executor.
-    tokio::task::spawn_blocking(move || run(&account, &core, pid, uid, envelope))
+    tokio::task::spawn_blocking(move || run(account.as_ref(), &core, pid, uid, envelope))
         .await
         .map_err(|_| refused())?
 }
@@ -304,214 +305,9 @@ fn run(
     uid: u32,
     envelope: Envelope,
 ) -> Result<Value, OutboundError> {
-    let result = run_bound(account, core, pid, uid, envelope);
+    let result = dispatch::run_bound(account, core, pid, uid, envelope);
     if result.is_err() {
         retire_peer(core, account, uid, pid);
     }
     result
-}
-fn run_bound(
-    account: &Account,
-    core: &Arc<Core>,
-    pid: i32,
-    uid: u32,
-    envelope: Envelope,
-) -> Result<Value, OutboundError> {
-    // A stale/ended binding cannot keep an old submitted claim looking live.
-    prune(core, account);
-    let initial = match current(core, account, &envelope) {
-        Ok(current) => current,
-        Err(error) => {
-            retire_peer(core, account, uid, pid);
-            return Err(error);
-        }
-    };
-    if envelope.op == "bootstrap" {
-        if envelope.session.is_some()
-            || envelope.child.is_some()
-            || envelope.ticket.is_some()
-            || !initial.runtime.signed()
-        {
-            return Err(refused());
-        }
-        let expected = proof::Expected {
-            helper: &initial.helper,
-            arguments: &initial.arguments,
-            native: &initial.runtime.native,
-            runtime: &initial.runtime.executable,
-        };
-        proof::verify_parent(&initial.evidence, &expected, uid, pid, initial.controller)
-            .ok_or_else(refused)?;
-        return Ok(json!({"ready":true}));
-    }
-    let sid = envelope.session.as_deref().ok_or_else(refused)?;
-    if envelope.op == "finish" {
-        // Completion can legitimately arrive after the owned child has exited.
-        // Authenticate the same helper/native parent and use its immutable saved
-        // child birth; this path grants no new turn or inbox read.
-        if !initial.runtime.signed() {
-            return Err(refused());
-        }
-        let expected = proof::Expected {
-            helper: &initial.helper,
-            arguments: &initial.arguments,
-            native: &initial.runtime.native,
-            runtime: &initial.runtime.executable,
-        };
-        let (helper, native) = proof::verify_parent(
-            &initial.evidence,
-            &expected,
-            uid,
-            pid,
-            initial.controller.clone(),
-        )
-        .ok_or_else(refused)?;
-        let lease = account
-            .devin_dispatch
-            .lookup(uid, pid, helper.start)
-            .map_err(|_| refused())?
-            .ok_or_else(refused)?;
-        let original = lease.binding();
-        if original.peer.helper != helper
-            || original.peer.native != native
-            || original.peer.controller != initial.controller
-            || original.peer.child.pid != envelope.child.ok_or_else(refused)?
-            || original.registration.target.id != sid
-            || original.scope != super::settings::scope(&envelope.binding)
-            || original.generation
-                != format!(
-                    "{}-{}",
-                    initial.choice.generation,
-                    core.plugins.cloud.identity_sync_generation()
-                )
-            || registration(core, sid)? != original.registration
-        {
-            retire_peer(core, account, uid, pid);
-            return Err(refused());
-        }
-        let ticket = envelope.ticket.as_deref().ok_or_else(refused)?;
-        let outcome = match envelope.outcome.as_deref() {
-            Some("inserted") => Delivery::Inserted,
-            Some("not_submitted") => Delivery::NotSubmitted,
-            Some("in_doubt") => Delivery::InDoubt,
-            _ => return Err(refused()),
-        };
-        lease
-            .finish(ticket, outcome, |active, outcome| {
-                let result = match outcome {
-                    Delivery::Inserted => {
-                        inbox::delivered(&initial.evidence.config, &active.receipt)
-                    }
-                    Delivery::NotSubmitted => {
-                        inbox::undelivered(&initial.evidence.config, &active.receipt)
-                    }
-                    Delivery::InDoubt => inbox::in_doubt(&initial.evidence.config, &active.receipt),
-                };
-                result.map_err(|_| control::Refused::Unavailable)
-            })
-            .map_err(|_| refused())?;
-        return Ok(json!({"settled":true}));
-    }
-    let peer = match verify(&initial, uid, pid, &envelope) {
-        Ok(peer) => peer,
-        Err(error) => {
-            retire_peer(core, account, uid, pid);
-            return Err(error);
-        }
-    };
-    let reg = registration(core, sid)?;
-    let bound = binding(core, &envelope, &initial, peer, reg);
-    let lease = account
-        .devin_dispatch
-        .lease(bound.clone())
-        .map_err(|_| refused())?;
-    match envelope.op.as_str() {
-        "poll" => {
-            let _poll = lease.poll().map_err(|_| refused())?;
-            let until = Instant::now() + Duration::from_secs(15);
-            loop {
-                let fresh = current(core, account, &envelope)?;
-                if !allowed(core, &fresh) || registration(core, sid)? != bound.registration {
-                    return Ok(json!({"offers":[]}));
-                }
-                if let Some(offer) = core
-                    .pending_devin_for(&bound.registration)
-                    .into_iter()
-                    .next()
-                {
-                    let checked = verify(&fresh, uid, pid, &envelope)?;
-                    if binding(core, &envelope, &fresh, checked, bound.registration.clone())
-                        != bound
-                    {
-                        return Err(refused());
-                    }
-                    let last = current(core, account, &envelope)?;
-                    if !allowed(core, &last) {
-                        return Ok(json!({"offers":[]}));
-                    }
-                    return Ok(
-                        json!({"offers":[{"delivery_id":offer.delivery_id,"message_id":offer.message_id,"text":offer.text}]}),
-                    );
-                }
-                if Instant::now() >= until {
-                    return Ok(json!({"offers":[]}));
-                }
-                std::thread::sleep(Duration::from_millis(250));
-            }
-        }
-        "submit" => {
-            let ticket = envelope.ticket.as_deref().ok_or_else(refused)?;
-            let delivery = envelope.delivery_id.as_deref().ok_or_else(refused)?;
-            let digest = envelope.digest.as_deref().ok_or_else(refused)?;
-            let identity = format!("{delivery}:{digest}");
-            lease
-                .submit(ticket, &identity, || {
-                    let fresh = current(core, account, &envelope)
-                        .map_err(|_| control::Refused::BindingChanged)?;
-                    let peer = verify(&fresh, uid, pid, &envelope)
-                        .map_err(|_| control::Refused::BindingChanged)?;
-                    if binding(
-                        core,
-                        &envelope,
-                        &fresh,
-                        peer,
-                        registration(core, sid).map_err(|_| control::Refused::BindingChanged)?,
-                    ) != bound
-                    {
-                        return Err(control::Refused::BindingChanged);
-                    }
-                    // Recheck policy after the signature work, with no await before claim.
-                    let last = current(core, account, &envelope)
-                        .map_err(|_| control::Refused::BindingChanged)?;
-                    if !allowed(core, &last) {
-                        return Err(control::Refused::Cancelled);
-                    }
-                    let offer = core
-                        .pending_devin_for(&bound.registration)
-                        .into_iter()
-                        .find(|o| o.delivery_id == delivery && hash(&o.text) == digest)
-                        .ok_or(control::Refused::Cancelled)?;
-                    let who = consumer(&last, &bound)?;
-                    let claim = inbox::claim_exact(
-                        &last.evidence.config,
-                        sid,
-                        &offer.message_id,
-                        &offer.text,
-                        &who,
-                    )
-                    .map_err(|_| control::Refused::Unavailable)?
-                    .ok_or(control::Refused::Cancelled)?;
-                    if inbox::submitted(&last.evidence.config, &claim.receipt).is_err() {
-                        let _ = inbox::in_doubt(&last.evidence.config, &claim.receipt);
-                        return Err(control::Refused::Unavailable);
-                    }
-                    Ok(Active {
-                        receipt: claim.receipt,
-                    })
-                })
-                .map_err(|_| refused())?;
-            Ok(json!({"submitted":true}))
-        }
-        _ => Err(refused()),
-    }
 }

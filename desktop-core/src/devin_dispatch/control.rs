@@ -34,7 +34,11 @@ enum Attempt<R> {
     Submitted { identity: String, receipt: R },
     Finished(Delivery),
 }
+#[derive(Clone)]
 pub struct Lease<B, R> {
+    inner: Arc<Shared<B, R>>,
+}
+struct Shared<B, R> {
     binding: Binding<B>,
     state: Mutex<State<R>>,
     polling: AtomicBool,
@@ -44,7 +48,7 @@ struct State<R> {
     closed: bool,
 }
 pub struct Registry<B, R> {
-    helpers: Mutex<BTreeMap<(u32, i32, u64), Arc<Lease<B, R>>>>,
+    helpers: Mutex<BTreeMap<(u32, i32, u64), Lease<B, R>>>,
 }
 impl<B, R> Default for Registry<B, R> {
     fn default() -> Self {
@@ -53,10 +57,10 @@ impl<B, R> Default for Registry<B, R> {
         }
     }
 }
-pub struct Poll<B, R>(Arc<Lease<B, R>>);
+pub struct Poll<B, R>(Lease<B, R>);
 impl<B, R> Drop for Poll<B, R> {
     fn drop(&mut self) {
-        self.0.polling.store(false, Ordering::Release);
+        self.0.inner.polling.store(false, Ordering::Release);
     }
 }
 fn valid(ticket: &str) -> bool {
@@ -67,12 +71,12 @@ fn valid(ticket: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
 }
 impl<B: Clone + Eq, R: Clone> Registry<B, R> {
-    pub fn lease(&self, binding: Binding<B>) -> Result<Arc<Lease<B, R>>, Refused> {
+    pub fn lease(&self, binding: Binding<B>) -> Result<Lease<B, R>, Refused> {
         let mut helpers = self.helpers.lock().map_err(|_| Refused::Unavailable)?;
         let p = &binding.peer.helper;
         let key = (p.uid, p.pid, p.start);
         if let Some(old) = helpers.get(&key) {
-            return if old.binding == binding {
+            return if old.inner.binding == binding {
                 Ok(old.clone())
             } else {
                 Err(Refused::BindingChanged)
@@ -81,23 +85,20 @@ impl<B: Clone + Eq, R: Clone> Registry<B, R> {
         if helpers.len() >= MAX_HELPERS {
             return Err(Refused::Full);
         }
-        let lease = Arc::new(Lease {
-            binding,
-            state: Mutex::new(State {
-                attempts: BTreeMap::new(),
-                closed: false,
+        let lease = Lease {
+            inner: Arc::new(Shared {
+                binding,
+                state: Mutex::new(State {
+                    attempts: BTreeMap::new(),
+                    closed: false,
+                }),
+                polling: AtomicBool::new(false),
             }),
-            polling: AtomicBool::new(false),
-        });
+        };
         helpers.insert(key, lease.clone());
         Ok(lease)
     }
-    pub fn lookup(
-        &self,
-        uid: u32,
-        pid: i32,
-        start: u64,
-    ) -> Result<Option<Arc<Lease<B, R>>>, Refused> {
+    pub fn lookup(&self, uid: u32, pid: i32, start: u64) -> Result<Option<Lease<B, R>>, Refused> {
         Ok(self
             .helpers
             .lock()
@@ -111,7 +112,7 @@ impl<B: Clone + Eq, R: Clone> Registry<B, R> {
             .lock()
             .map_err(|_| Refused::Unavailable)?
             .values()
-            .map(|lease| lease.binding.clone())
+            .map(|lease| lease.inner.binding.clone())
             .collect())
     }
     /// Retire only the peer's original birth. A reused PID is never its lease.
@@ -125,7 +126,7 @@ impl<B: Clone + Eq, R: Clone> Registry<B, R> {
         let Some(lease) = removed else {
             return Ok(vec![]);
         };
-        let mut state = lease.state.lock().map_err(|_| Refused::Unavailable)?;
+        let mut state = lease.inner.state.lock().map_err(|_| Refused::Unavailable)?;
         state.closed = true;
         Ok(std::mem::take(&mut state.attempts)
             .into_values()
@@ -138,13 +139,20 @@ impl<B: Clone + Eq, R: Clone> Registry<B, R> {
 }
 impl<B: Clone + Eq, R: Clone> Lease<B, R> {
     pub fn binding(&self) -> &Binding<B> {
-        &self.binding
+        &self.inner.binding
     }
-    pub fn poll(self: &Arc<Self>) -> Result<Poll<B, R>, Refused> {
-        if self.state.lock().map_err(|_| Refused::Unavailable)?.closed {
+    pub fn poll(&self) -> Result<Poll<B, R>, Refused> {
+        if self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| Refused::Unavailable)?
+            .closed
+        {
             return Err(Refused::BindingChanged);
         }
-        self.polling
+        self.inner
+            .polling
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .map_err(|_| Refused::Busy)?;
         Ok(Poll(self.clone()))
@@ -162,7 +170,7 @@ impl<B: Clone + Eq, R: Clone> Lease<B, R> {
         if !valid(ticket) || identity.is_empty() || identity.len() > 1024 {
             return Err(Refused::Invalid);
         }
-        let mut state = self.state.lock().map_err(|_| Refused::Unavailable)?;
+        let mut state = self.inner.state.lock().map_err(|_| Refused::Unavailable)?;
         if state.closed {
             return Err(Refused::BindingChanged);
         }
@@ -209,7 +217,7 @@ impl<B: Clone + Eq, R: Clone> Lease<B, R> {
         if !valid(ticket) {
             return Err(Refused::Invalid);
         }
-        let mut state = self.state.lock().map_err(|_| Refused::Unavailable)?;
+        let mut state = self.inner.state.lock().map_err(|_| Refused::Unavailable)?;
         if state.closed {
             return Err(Refused::BindingChanged);
         }

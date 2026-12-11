@@ -183,7 +183,7 @@ impl Turns {
         if self.active.as_ref().map(|p| p.serial) != Some(serial) {
             return Err(Refusal::Stale);
         }
-        let finished = self.active.take().expect("matching active prompt");
+        let finished = self.active.take().ok_or(Refusal::Stale)?;
         self.decisions.clear();
         self.cancelling = false;
         let next = if self.closed {
