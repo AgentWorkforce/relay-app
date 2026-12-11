@@ -24,8 +24,12 @@ impl Sender {
         support: native::Support,
         rows: &[Value],
     ) -> Option<Self> {
-        let row = rows.last()?;
-        (row["native_session"]["kind"] == "claude").then(|| Self {
+        // Exactly one row owns the native SID; a renamed chat's linkable
+        // alias row may follow it.
+        let row = rows
+            .iter()
+            .find(|row| row["native_session"]["kind"] == "claude")?;
+        Some(Self {
             row: row.clone(),
             registration: (
                 registration.agent_id.clone(),

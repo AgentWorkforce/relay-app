@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: a renamed agent can link Relay tools with its current name.** After a rename, Agent Relay Desktop also syncs the agent's current name and address to Agent Relay Cloud, so `join_relay` with the address `/whoami` shows no longer fails as not synced. The original address still links. Only the current name is added: a name replaced by a later rename is not, and neither is a name that another session on the same computer also holds. A Codex chat whose Cloud uses the current name as the chat's Codex sender still links with its original address.
+
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.
 
 - **macOS: idle Antigravity App chats wake again.** An open Antigravity App chat receives a Relay message after it has finished answering without waiting for your next prompt. Agent Relay installs a managed Antigravity sidecar that starts a new turn; its hooks still hand over the message and record delivery. Antigravity App 2.39 or later is required.

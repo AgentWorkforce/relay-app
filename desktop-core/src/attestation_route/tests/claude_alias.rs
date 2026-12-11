@@ -163,7 +163,21 @@ async fn rename_exports_the_stable_link_and_only_the_current_native_credential()
     let legacy = f.ask(IN_REGISTERED, call(REGISTERED, SEND)).await.unwrap();
     assert_eq!(claims(&old)["v"], 1);
     assert_eq!(claims(&legacy)["v"], 1);
-    assert_eq!(f.last_put(), original);
+    // Without the active alias the native row stays the registered one; the
+    // current name is added only as a linkable row without a native SID.
+    let (_, current) = addresses(&f);
+    let mut legacy_export = original.clone();
+    let rows = legacy_export["identities"].as_array_mut().unwrap();
+    let at = rows
+        .iter()
+        .position(|row| row["name"] == "claude-chat")
+        .unwrap();
+    rows.insert(
+        at + 1,
+        json!({"name":"renamed-chat","agent_id":"agent-renamed-chat",
+            "address":current,"token":ALIAS_TOKEN}),
+    );
+    assert_eq!(f.last_put(), legacy_export);
 
     f.negotiate(capabilities(false)).await;
     let mut request = call(REGISTERED, SEND);

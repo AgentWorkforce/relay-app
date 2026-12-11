@@ -368,6 +368,11 @@ pub(super) fn identities(
     if active_alias(registration, support) && registration.alias.is_some() {
         // The original remains linkable. Exactly one row owns the native SID.
         vec![row(registration, own_token, prefix), current]
+    } else if let Some((alias, token)) = registration.alias_credential() {
+        // A renamed session's current name, which `/whoami` and rosters show,
+        // links too. The registered row keeps the native SID and stays the
+        // core's `link_address`; a replaced alias is not sent.
+        vec![current, row(&alias, &token, prefix)]
     } else {
         vec![current]
     }

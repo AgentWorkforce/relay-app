@@ -1,9 +1,13 @@
 //! Build the wire snapshot and keep the provenance used by Claude proofs.
 use super::{claude, native, owner_matches, verified_as_account_workspace, Identities};
 use agent_relay_node::relay::{
-    cloud_session::CloudAccount, state::Verification, store::Target, workspace::Secret,
+    cloud_session::CloudAccount,
+    state::Verification,
+    store::{Registration, Store, Target},
+    workspace::Secret,
 };
 use serde_json::{json, Value};
+use std::borrow::Cow;
 
 #[derive(PartialEq)]
 pub(super) struct Payload {
@@ -106,6 +110,8 @@ impl Identities {
                         || (active_is_account_workspace
                             && key == active_workspace.as_ref().map(|workspace| &workspace.key));
                     (registration.base_url == cloud.base_url && key_matches).then(|| {
+                        let registration = own_names(store, registration, account);
+                        let registration = registration.as_ref();
                         let rows =
                             native::identities(registration, token, &self.machine_prefix, support);
                         if let Some(sender) = claude::Sender::from_rows(
@@ -137,4 +143,36 @@ impl Identities {
             })
         })
     }
+}
+
+/// `registration` with only the names that are its own session's to sync.
+/// Its current alias (the name a rename gave it) is left out when another
+/// session here answers to that name or holds that Relaycast agent, or when
+/// the alias agent is recorded for someone else: the session then syncs
+/// under its registered name alone, and the other session's row is never
+/// renamed, replaced or dropped by this one.
+pub(super) fn own_names<'a>(
+    store: &Store,
+    registration: &'a Registration,
+    account: &CloudAccount,
+) -> Cow<'a, Registration> {
+    let Some(alias) = registration.alias.as_ref() else {
+        return Cow::Borrowed(registration);
+    };
+    let held_elsewhere = store
+        .registrations
+        .iter()
+        .filter(|other| other.target != registration.target)
+        .any(|other| other.answers_to(&alias.name) || other.agent_ids().contains(&alias.agent_id));
+    let owned = store
+        .agent_owners
+        .get(&alias.agent_id)
+        .is_none_or(|owner| owner_matches(owner, account));
+    if !held_elsewhere && owned {
+        return Cow::Borrowed(registration);
+    }
+    Cow::Owned(Registration {
+        alias: None,
+        ..registration.clone()
+    })
 }

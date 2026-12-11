@@ -316,13 +316,35 @@ impl Identities {
     /// was queued after Cloud reported it: that clear drops Cloud's links.
     /// A clear that was already queued, such as an old one still failing,
     /// does not hide what was reported since.
+    ///
+    /// A renamed session may link with its current name instead: asked for
+    /// the registered agent, this answers with the later of its link and
+    /// the link of the alias the sync sends for it.
     pub fn mcp_linked_at(&self, agent_id: &str) -> Option<String> {
         let account = self.plugins.cloud.account()?;
+        let alias = self.store.read(|store| {
+            let registration = store
+                .registrations
+                .iter()
+                .find(|registration| registration.agent_id == agent_id)?;
+            payload::own_names(store, registration, &account)
+                .alias
+                .as_ref()
+                .map(|alias| alias.agent_id.clone())
+        });
         self.forget_cleared_links();
         let links = self.mcp_links();
-        (links.workspace_id == account.workspace_id)
-            .then(|| links.linked_at.get(agent_id).cloned())
-            .flatten()
+        if links.workspace_id != account.workspace_id {
+            return None;
+        }
+        let at = |link: &String| chrono::DateTime::parse_from_rfc3339(link).ok();
+        let own = links.linked_at.get(agent_id);
+        let through_alias = alias.as_deref().and_then(|id| links.linked_at.get(id));
+        match (own, through_alias) {
+            (Some(own), Some(alias)) if at(alias) > at(own) => Some(alias.clone()),
+            (Some(own), _) => Some(own.clone()),
+            (None, alias) => alias.cloned(),
+        }
     }
 
     /// Records the hosted MCP links Cloud reported for `workspace_id`. A
@@ -543,6 +565,8 @@ impl Identities {
 
 #[cfg(test)]
 mod tests {
+    mod renames;
+
     use super::failure::identity_sync_unsupported;
     use super::*;
     use agent_relay_node::relay::cloud_session::{CloudAccess, CloudAccount};
@@ -969,12 +993,17 @@ mod tests {
             Some(json!({"capabilities": {"native_session_identity": 1}}));
         core.sync_desktop_identities().await;
         let writes = cloud.writes();
+        // Without `codex_active_sender` the current name links as a plain
+        // row; native authority stays with the registered one.
         assert_eq!(
             writes[0].2.as_ref().unwrap()["identities"],
             json!([{
                 "name": "original", "address": "original@test-desk-agent-1",
                 "agent_id": "agent-1", "token": "original-fixture",
                 "native_session": { "kind": "codex", "id": chat.target.id }
+            }, {
+                "name": "first-alias", "address": "first-alias@test-desk-agent-2",
+                "agent_id": "agent-2", "token": "initial-fixture",
             }])
         );
 
