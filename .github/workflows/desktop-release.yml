@@ -114,7 +114,7 @@ jobs:
        github.event.workflow_run.head_branch == 'main' &&
        github.event.workflow_run.head_repository.full_name == github.repository)
     name: Resolve version
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     environment: ${{ inputs.profile && format('desktop-{0}', inputs.profile) || '' }}
     permissions:
       contents: read
@@ -430,7 +430,7 @@ jobs:
     name: Desktop CI on main
     needs: version
     if: needs.version.outputs.skip != 'true'
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
@@ -575,12 +575,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+          - runner: ubuntu-24.04
             arch: x64
             rust_target: x86_64-unknown-linux-gnu
             zig_host: x86_64-linux
             zig_sha256: d45312e61ebcc48032b77bc4cf7fd6915c11fa16e4aad116b66c9468211230ea
-          - runner: ${{ vars.CI_LINUX_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
+          - runner: ubuntu-24.04-arm
             arch: arm64
             rust_target: aarch64-unknown-linux-gnu
             zig_host: aarch64-linux
@@ -695,10 +695,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ${{ vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
+          - runner: macos-15
             arch: arm64
             rust_target: aarch64-apple-darwin
-          - runner: ${{ vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
+          - runner: macos-15-intel
             arch: x64
             rust_target: x86_64-apple-darwin
     steps:
@@ -911,7 +911,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: ${{ vars.CI_LINUX_2204_RUNNER || 'ubuntu-22.04' }}
+          - runner: ubuntu-22.04
             arch: x64
             rust_target: x86_64-unknown-linux-gnu
           - runner: ${{ vars.CI_LINUX_2204_ARM64_RUNNER || 'ubuntu-22.04-arm' }}
@@ -1746,7 +1746,7 @@ jobs:
     if: >-
       always() && !cancelled() && needs.version.outputs.skip != 'true' && needs.package-windows-x64.result == 'success' &&
       needs.package-windows-arm64.result == 'success'
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     steps:
       - run: echo 'Both Windows architectures passed packaging and installer checks.'
 

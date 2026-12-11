@@ -1,7 +1,6 @@
-# Fast path: run Desktop CI's checks on Blacksmith runners, outside the shared
-# GitHub-hosted queue, when an urgent fix cannot wait. Anyone with write
-# access (people or agents) may start it; nothing runs until Khaliq approves
-# the fast-path environment.
+# Fast path: run Desktop CI checks on GitHub-hosted runners. Anyone with write
+# access can dispatch the workflow. Jobs require approval through the
+# fast-path environment.
 #
 # What it covers, for the commit `ref` resolves to:
 #   - Linux (x64): the public source check, the shell/script/tooling tests,
@@ -14,9 +13,8 @@
 #     tests.
 #   - Windows x64: the GTK app and desktop core tests under MSYS2.
 # What it does not cover, and why:
-#   - Linux arm64, macOS x64 (Intel) and Windows arm64. Blacksmith has no
-#     Intel macOS or Windows arm64 runners; the arm64 Linux lanes are left to
-#     main's full matrix like a pull request's run.
+#   - Linux arm64, macOS x64 (Intel) and Windows arm64 are covered by
+#     Desktop CI's full matrix.
 #   - The unsigned macOS and Windows packages, and every signed or published
 #     artifact. A release needs every architecture and signing, so there is no
 #     fast-path release: Desktop Release stays the only way to publish.
@@ -51,7 +49,7 @@ jobs:
   source:
     name: Public source check
     environment: fast-path
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       sha: ${{ steps.sha.outputs.sha }}
@@ -72,7 +70,7 @@ jobs:
   shellcheck:
     name: Shell scripts
     needs: source
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -140,7 +138,7 @@ jobs:
     name: Probe
     needs: source
     # The heaviest Rust lane (two crates' tests plus rust-oleum).
-    runs-on: blacksmith-8vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -213,7 +211,7 @@ jobs:
   linux-core:
     name: Linux core (x64)
     needs: source
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     env:
       GLIBC_FLOOR: "2.34"
       ZIG_VERSION: "0.13.0"
@@ -281,7 +279,7 @@ jobs:
     needs: [source, linux-core]
     # Ubuntu 22.04 ships GTK 4.6, the oldest the app runs on (Desktop CI uses
     # this runner for the same lane).
-    runs-on: blacksmith-4vcpu-ubuntu-2204
+    runs-on: ubuntu-22.04
     env:
       GLIBC_FLOOR: "2.34"
     steps:
@@ -396,7 +394,7 @@ jobs:
   linux-package:
     name: Linux package (x64)
     needs: [source, linux-core]
-    runs-on: blacksmith-4vcpu-ubuntu-2204
+    runs-on: ubuntu-22.04
     env:
       GLIBC_FLOOR: "2.34"
     steps:
@@ -447,7 +445,7 @@ jobs:
   macos-swift-tests:
     name: macOS Swift tests (arm64)
     needs: source
-    runs-on: blacksmith-6vcpu-macos-15
+    runs-on: macos-15
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -504,7 +502,7 @@ jobs:
   macos-core-tests:
     name: macOS core tests (arm64)
     needs: source
-    runs-on: blacksmith-6vcpu-macos-15
+    runs-on: macos-15
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -531,8 +529,7 @@ jobs:
   windows-tests:
     name: Windows tests (x64)
     needs: source
-    # Blacksmith Windows is a public beta with x64 only.
-    runs-on: blacksmith-4vcpu-windows-2025
+    runs-on: windows-2025
     defaults:
       run:
         shell: msys2 {0}
@@ -598,7 +595,7 @@ jobs:
     name: Summary
     needs: [source, shellcheck, probe, linux-core, linux-tests, linux-package, macos-swift-tests, macos-core-tests, windows-tests]
     if: always() && needs.source.result == 'success'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     steps:
       - name: Summarize the checks
         env:

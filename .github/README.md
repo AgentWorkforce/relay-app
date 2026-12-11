@@ -1,47 +1,26 @@
 # GitHub Actions: CI, candidate preparation and releases
 
-CI and release builds run on GitHub-hosted runners. Each job picks its runner
-from a repository Actions variable and falls back to the GitHub-hosted label
-below when the variable is unset, so moving a lane is a settings change.
-Read-only jobs use `CI_LINUX_*`; release publishing and changelog promotion use
-`DEPLOY_LINUX_RUNNER`. TestFlight keeps its own GitHub-hosted runner.
-The iOS jobs (the Mobile CI simulator job and the TestFlight upload job) run on
-the GitHub-hosted `xcode-27` image and select Xcode 27.2 through
-`DEVELOPER_DIR`. That label is fixed in the workflow files, not taken from a
-repository variable.
+CI and release builds use GitHub-hosted runners. GTK x64 checks and packaging
+use `ubuntu-22.04`; general Linux x64 jobs and the standalone probe use
+`ubuntu-24.04`. Native macOS jobs use `macos-15` for ARM64 and
+`macos-15-intel` for x64. Desktop CI's Windows x64 checks and unsigned
+packages use `windows-2025`. Windows jobs build with MSYS2's clang toolchain.
 
-| Repository variable | Default runner (when unset) |
+The remaining runner overrides default to these GitHub-hosted images:
+
+| Repository variable | Default runner |
 | --- | --- |
-| `CI_LINUX_RUNNER` | `ubuntu-latest` |
-| `CI_LINUX_ARM64_RUNNER` | `ubuntu-24.04-arm` |
-| `CI_LINUX_2204_RUNNER` | `ubuntu-22.04` |
 | `CI_LINUX_2204_ARM64_RUNNER` | `ubuntu-22.04-arm` |
 | `DEPLOY_LINUX_RUNNER` | `ubuntu-latest` |
-| `CI_MACOS_ARM64_RUNNER` | `macos-15` |
-| `CI_MACOS_X64_RUNNER` | `macos-15-intel` |
 | `CI_WINDOWS_RUNNER` | `windows-latest` |
-| `CI_WINDOWS_CHECKS_RUNNER` | `CI_WINDOWS_RUNNER` |
 | `CI_WINDOWS_ARM64_RUNNER` | `windows-11-arm` |
 
-The macOS variables also choose the runners that sign and notarize release
-disk images; after changing one, publish a beta release and check its images
-before the next stable one. The Windows jobs build with MSYS2's clang
-toolchain, which `msys2/setup-msys2` installs on any image, and install Inno
-Setup with Chocolatey, or winget where Chocolatey is missing, when the image
-lacks it. `CI_WINDOWS_CHECKS_RUNNER` moves only Desktop CI's Windows x64 tests
-and unsigned packages (including the checks Desktop Release runs first);
-Desktop Release's own Windows jobs, which build and sign the installers, keep
-`CI_WINDOWS_RUNNER`.
+The iOS simulator and TestFlight upload use the `xcode-27` runner and
+select Xcode 27.2 through `DEVELOPER_DIR`.
 
 Keep GTK app builds on Ubuntu 22.04: its GTK 4.6 is the supported minimum.
-Each architecture builds and tests natively. Standalone probe CI uses Ubuntu
-24.04 with Zig targeting glibc 2.34. Do not point an ARM variable at an x64
-runner or use the general Ubuntu 24.04 variable for GTK builds.
-
-Set a variable under repository Settings → Secrets and variables → Actions →
-Variables, or with `gh variable set NAME --body VALUE`; delete it to return its
-jobs to the default on the next run. The defaults apply when a variable is
-empty, not when a configured runner is unavailable.
+Each architecture builds and tests natively. Standalone probe CI uses Zig
+targeting glibc 2.34.
 
 ## Parallel CI lanes and required checks
 

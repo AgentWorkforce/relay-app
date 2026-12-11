@@ -17,7 +17,7 @@ permissions:
 jobs:
   agent:
     name: Agent stack checks
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
