@@ -21,7 +21,7 @@
  * secrets file through REVIEW_SECRETS_FILE; CLOUD_POLL_SECONDS is 0, and
  * TMPDIR is the fixture's own, to see the scratch directory go. flows/lib is
  * a git-ignored copy of the real one (with a link to its yaml package), so the
- * context-review state is saved by the real review-state.mjs. The no-token case runs the whole script, to show
+ * context-review state is saved by the real review-state.mjs. Every round passes --cloud, the route that runs Cloud review. The --cloud no-token case runs the whole script, to show
  * it refuses before it clones. Needs bash, git and jq. Nothing is written
  * inside the repository.
  */
@@ -186,7 +186,7 @@ function childEnv(root: string, fake: string): NodeJS.ProcessEnv {
   return { ...env, HOME: root, FAKE: fake, REVIEW_SECRETS_FILE: join(root, "secrets.env"), CLOUD_POLL_SECONDS: "0", TMPDIR: join(root, "tmp"), REVIEW_MIN_FREE_GIB: "0" };
 }
 
-/** Source review.sh in the fixture repo and run one Cloud round with these arguments. */
+/** Source review.sh in the fixture repo and run one Cloud round (--cloud) with these arguments. */
 function round(fx: ReturnType<typeof fixture>, args: string[], extraEnv: NodeJS.ProcessEnv = {}) {
   const r = spawnSync("bash", ["-c", `cd "$REPO" || exit 9
 . "$1"; shift
@@ -194,16 +194,16 @@ export RELAYFLOW_STATE_DIR=$PWD/.relayflow
 parse_args "$@"
 cloud_credentials
 base=$(git merge-base origin/main HEAD)
-cloud_round`, "bash", script, ...args], { cwd: fx.root, env: { ...fx.env, ...extraEnv, REPO: fx.repo }, encoding: "utf8" });
+cloud_round`, "bash", script, ...args, "--cloud"], { cwd: fx.root, env: { ...fx.env, ...extraEnv, REPO: fx.repo }, encoding: "utf8" });
   return { status: r.status, out: `${r.stdout}${r.stderr}` };
 }
 
 const scratchLeft = (fx: ReturnType<typeof fixture>) => readdirSync(join(fx.root, "tmp"));
 const inputOf = (call: string) => JSON.parse(call.slice(call.indexOf("--input ") + "--input ".length));
 
-test("(a) no FLOWS_CLOUD_TOKEN: the whole script refuses with cloud_auth_missing, exit 3, before it clones", () => {
+test("(a) --cloud with no FLOWS_CLOUD_TOKEN: the whole script refuses with cloud_auth_missing, exit 3, before it clones", () => {
   const fx = fixture({ secrets: "TYPESAFE_API_KEY=ts\nFLOWS_CLOUD_TOKEN=\n" });
-  const r = spawnSync("bash", [script, "review/x", "--intent", "x"], { cwd: fx.root, env: fx.env, encoding: "utf8" });
+  const r = spawnSync("bash", [script, "review/x", "--cloud", "--intent", "x"], { cwd: fx.root, env: fx.env, encoding: "utf8" });
   assert.equal(r.status, 3, r.stderr);
   assert.equal(r.stderr.trim(), "round refused: cloud_auth_missing (no FLOWS_CLOUD_TOKEN on this host; reviews run only as Agent Relay Cloud flow runs, never locally)");
   assert.ok(!existsSync(join(fx.root, "reviews")), "no clone was made");
@@ -330,6 +330,7 @@ test("a clean reported round writes an exact-tree release receipt; a red round w
   assert.equal(receipt.reviewReported, true);
   assert.equal(receipt.openBlockers, 0);
   assert.equal(receipt.localCiPassed, true);
+  assert.equal(receipt.route, "cloud");
   assert.match(receipt.sourceTree, /^[a-f0-9]{40}$/);
   const red = fixture({ ciRed: true });
   const failed = round(red, ["review/x", "--intent", "x"]);
@@ -505,7 +506,7 @@ test("--lead: claude by default on the plan's model; REVIEW_LEAD sets the defaul
   assert.deepEqual(inputOf(codex.calls().find((c) => c.startsWith("run --cloud")) ?? ""), { depth: "small", flows: ["adversarial-review"], lead: "codex", dir: "cloud-review" });
   assert.match(codex.read(join(codex.state, "sized-review/report.md")), /^Reviewers on: codex; extra lenses: none$/m);
   const lead = (secrets: string, ...args: string[]) =>
-    spawnSync("bash", ["-c", '. "$1"; shift; parse_args "$@"; echo "$lead"', "bash", script, "review/x", ...args], {
+    spawnSync("bash", ["-c", '. "$1"; shift; parse_args "$@"; echo "$lead"', "bash", script, "review/x", "--cloud", ...args], {
       cwd: fx.root, env: { ...fx.env, REVIEW_SECRETS_FILE: join(fx.root, secrets) }, encoding: "utf8",
     });
   writeFileSync(join(fx.root, "lead.env"), "REVIEW_LEAD=codex\n");
@@ -530,7 +531,7 @@ test("--lenses: extra reviewers in the input, one on the lead's CLI ignored, onl
   const withClaude = fixture({});
   round(withClaude, ["review/x", "--intent", "x", "--lead", "codex", "--lenses", "claude"]);
   assert.deepEqual(inputOf(withClaude.calls().find((c) => c.startsWith("run --cloud")) ?? ""), { depth: "standard", flows: ["adversarial-review", "context-review"], lead: "codex", dir: "cloud-review", lenses: { claude: true }, model: "claude-opus-5-5" });
-  const bad = spawnSync("bash", ["-c", '. "$1"; shift; parse_args "$@"', "bash", script, "review/x", "--lenses", "codex,gemini"], { cwd: fx.root, env: fx.env, encoding: "utf8" });
+  const bad = spawnSync("bash", ["-c", '. "$1"; shift; parse_args "$@"', "bash", script, "review/x", "--cloud", "--lenses", "codex,gemini"], { cwd: fx.root, env: fx.env, encoding: "utf8" });
   assert.equal(bad.status, 2);
   assert.match(bad.stderr, /bad lens gemini/);
 });

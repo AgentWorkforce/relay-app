@@ -75,21 +75,29 @@ reviews of the same change are not the process.
      attestations, transport fields or a Cloud run ID. Preserve the observed
      evidence and distinguish it from the lead's judgment.
    - Assign a lead-issued round ID such as `relay-<uuid>` and keep it with
-     the consolidated report. If the lead later issues readiness for the
+     the consolidated report. `review.sh <ref> --depth small|standard|deep
+     [--intent "<what was asked>"]`, the script's default route, issues it:
+     it pins the head, merge base, source tree, diff digest and files in
+     `.relayflow/manual-review/packet.json`, contacts no Cloud and exits 5,
+     review pending. If the lead later issues readiness for the
      same source tree, use that ID as `reviewRunId` and retain its explicitly
      lead-attested provenance; it is not a Cloud run ID.
    - Keep one consolidated report for that exact round and source. Pending
      or refused rounds must not leave a report headed green or a readiness
      attestation. After manual review, run
-     `review.sh <ref> --ci-only --final`; this is CI, not another review.
+     `review.sh <ref> --ci-only --final --manual-report <report.json>`; this
+     is CI, not another review. It refuses (exit 6) a report that does not
+     match the packet and the tested checkout, and writes
+     `manual-review/release-readiness.json` only when the report holds and
+     CI and the gate are green.
      Preserve the existing `flows/` edit admission: the lead reads that diff
      and supplies `--trust-ref-flows` only if safe. CI must test the candidate
      source, flows and new tests; a main-tooling overlay is not evidence that
      modified candidate flows passed.
-   - **Cloud review:** deliberately select the existing
-     `review.sh <ref> --intent "<what was asked>"` runner before the round
-     (`--final` may include the gate). This command still runs Cloud review;
-     there is no new backend flag or script default. It retains its Cloud
+   - **Cloud review:** deliberately select the existing runner with
+     `review.sh <ref> --cloud --intent "<what was asked>"` before the round
+     (`--final` may include the gate). Cloud review runs only with `--cloud`;
+     without it the script takes the manual route above. It retains its Cloud
      token requirement, run ID, reports, sizing, manifest/sync guards and
      worker selection. Claude orchestrates by default; `--lead codex|claude`
      selects the worker CLI and `--lenses` requests other CLIs. Sonnet/Opus
