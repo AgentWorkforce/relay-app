@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS: VS Code Copilot chats can join Relay again.** Agent Relay recognizes VS Code's newer bundled Copilot runtime path while verifying the running chat.
+
 ## v2026.12.10
 
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.
