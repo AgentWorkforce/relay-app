@@ -696,7 +696,7 @@ esac
         self.assertEqual(exported, [
             'PROFILE=', 'ASSET_PREFIX=AgentRelay', 'SITE_URL=https://agentrelay.com', 'URL_SCHEME=agentrelay',
             'PRODUCT_NAME=Agent Relay', 'BUNDLE_ID=com.agentrelay.desktop',
-            'RELEASES_REPOSITORY=AgentWorkforce/relay-desktop-releases', 'PULL_RELEASES_REPOSITORY=', 'SUPPORT_URL=',
+            'RELEASES_REPOSITORY=AgentWorkforce/relay-desktop-releases', 'PULL_RELEASES_REPOSITORY=', 'PULL_RELEASES_S3_URI=', 'PULL_RELEASES_AWS_ROLE_ARN=', 'SUPPORT_URL=',
             'BRANDING_ICON=', 'BRANDING_COBRAND_MARK=', 'COBRAND_NAME=',
             'BRANDING_WANTED=', 'RELEASE_FEED=github:AgentWorkforce/relay-desktop-releases', 'FEED_PUBLIC_KEY=',
             'DESKTOP_POLICY_DEFAULTS=', 'AGENT_RELAY_HISTORY_UPLOAD_STORAGE_ORIGINS=', 'COEXIST='])
@@ -709,7 +709,7 @@ esac
         self.assertEqual(exported, [
             'PROFILE=acme-7', 'ASSET_PREFIX=Desktop-acme-7', 'SITE_URL=https://relay.example', 'URL_SCHEME=acme-relay',
             'PRODUCT_NAME=Acme Desktop', 'BUNDLE_ID=com.acme.desktop', 'RELEASES_REPOSITORY=acme/desktop-releases',
-            'PULL_RELEASES_REPOSITORY=', 'SUPPORT_URL=https://acme.example/support', 'BRANDING_ICON=',
+            'PULL_RELEASES_REPOSITORY=', 'PULL_RELEASES_S3_URI=', 'PULL_RELEASES_AWS_ROLE_ARN=', 'SUPPORT_URL=https://acme.example/support', 'BRANDING_ICON=',
             'BRANDING_COBRAND_MARK=', 'COBRAND_NAME=', 'BRANDING_WANTED=yes',
             'RELEASE_FEED=github:acme/desktop-releases', 'FEED_PUBLIC_KEY=', 'DESKTOP_POLICY_DEFAULTS=',
             'AGENT_RELAY_HISTORY_UPLOAD_STORAGE_ORIGINS=', 'COEXIST='])
@@ -974,6 +974,58 @@ esac
                 self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertTrue(any(line.startswith(error) for line in result.stdout.splitlines()), result.stdout)
                 self.assertNotIn(inputs['pull_releases_repository'], result.stdout)
+                self.assertEqual(exported, [])
+                self.assertEqual(masks, [])
+
+    def test_site_profile_action_exports_a_cloud_feeds_pull_bucket_masked(self):
+        # PULL_RELEASES_S3_URI: the profile's own prefix of the pull bucket,
+        # with the role Desktop Promote assumes to write it; trimmed, masked.
+        role = 'arn:aws:iam::111111111111:role/desktop-pull-publisher'
+        inputs = dict(self.PROFILE_INPUTS, releases_repository='', release_feed='cloud', feed_public_key=self.FEED_KEY,
+                      feed_publisher_token_set='true', pull_releases_s3_uri=' s3://releases.example/pull/acme-7/ ',
+                      pull_releases_aws_role_arn=f' {role} ')
+        result, exported, masks = self.resolve_site_profile('acme-7', **inputs)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('PULL_RELEASES_S3_URI=s3://releases.example/pull/acme-7/', exported)
+        self.assertIn(f'PULL_RELEASES_AWS_ROLE_ARN={role}', exported)
+        self.assertIn('PULL_RELEASES_REPOSITORY=', exported)
+        self.assertIn('s3://releases.example/pull/acme-7/', masks)
+        self.assertIn(role, masks)
+        fingerprint = hashlib.sha256(base64.b64decode(self.FEED_KEY)).hexdigest()
+        unmasked = result.stdout.replace(''.join(f'::add-mask::{value}\n' for value in masks), '')
+        self.assertEqual(unmasked, f'::notice::Feed public key SHA-256 fingerprint: {fingerprint}\nProfile acme-7\n')
+
+    def test_site_profile_action_refuses_each_bad_pull_bucket(self):
+        cloud = dict(self.PROFILE_INPUTS, releases_repository='', release_feed='cloud',
+                     feed_public_key=self.FEED_KEY, feed_publisher_token_set='true')
+        role = 'arn:aws:iam::111111111111:role/desktop-pull-publisher'
+        uri = 's3://releases.example/pull/acme-7/'
+        for name, profile, inputs, error in [
+                ('the default profile', '', dict(pull_releases_s3_uri=uri, pull_releases_aws_role_arn=role),
+                 "::error::PULL_RELEASES_S3_URI and PULL_RELEASES_AWS_ROLE_ARN are a site profile's settings"),
+                ('a github: feed', 'acme-7', dict(self.PROFILE_INPUTS, pull_releases_s3_uri=uri, pull_releases_aws_role_arn=role),
+                 '::error::PULL_RELEASES_S3_URI and PULL_RELEASES_AWS_ROLE_ARN must be unset for a github: feed'),
+                ("another profile's prefix", 'acme-7',
+                 dict(cloud, pull_releases_s3_uri='s3://releases.example/pull/acme-8/', pull_releases_aws_role_arn=role),
+                 '::error::PULL_RELEASES_S3_URI must be s3://<bucket>/pull/acme-7/'),
+                ('the bucket root', 'acme-7', dict(cloud, pull_releases_s3_uri='s3://releases.example/', pull_releases_aws_role_arn=role),
+                 '::error::PULL_RELEASES_S3_URI must be s3://<bucket>/pull/acme-7/'),
+                ('no trailing slash', 'acme-7',
+                 dict(cloud, pull_releases_s3_uri='s3://releases.example/pull/acme-7', pull_releases_aws_role_arn=role),
+                 '::error::PULL_RELEASES_S3_URI must be s3://<bucket>/pull/acme-7/'),
+                ('a role without a bucket', 'acme-7', dict(cloud, pull_releases_aws_role_arn=role),
+                 '::error::PULL_RELEASES_S3_URI must be s3://<bucket>/pull/acme-7/'),
+                ('a bucket without a role', 'acme-7', dict(cloud, pull_releases_s3_uri=uri),
+                 '::error::PULL_RELEASES_AWS_ROLE_ARN must be set with PULL_RELEASES_S3_URI'),
+                ('a role that is not an IAM role ARN', 'acme-7',
+                 dict(cloud, pull_releases_s3_uri=uri, pull_releases_aws_role_arn='arn:aws:iam::111111111111:user/ci'),
+                 '::error::PULL_RELEASES_AWS_ROLE_ARN must be set with PULL_RELEASES_S3_URI')]:
+            with self.subTest(name):
+                result, exported, masks = self.resolve_site_profile(profile, **inputs)
+                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertTrue(any(line.startswith(error) for line in result.stdout.splitlines()), result.stdout)
+                self.assertNotIn('releases.example', result.stdout)
+                self.assertNotIn('111111111111', result.stdout)
                 self.assertEqual(exported, [])
                 self.assertEqual(masks, [])
 

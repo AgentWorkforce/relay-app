@@ -471,6 +471,8 @@ The profile's release feed is fixed in the apps when they are built
 | `DESKTOP_FEED_PUBLIC_KEY` | must be unset | required; a 32-byte Ed25519 key, base64 |
 | `DESKTOP_FEED_PUBLISHER_TOKEN` | must be unset | required; only whether it is set reaches the action |
 | `PULL_RELEASES_REPOSITORY` | must be unset | optional; `owner/name`, not the default's releases repository |
+| `PULL_RELEASES_S3_URI` | must be unset | optional; `s3://<bucket>/pull/<id>/`, the profile's own prefix |
+| `PULL_RELEASES_AWS_ROLE_ARN` | must be unset | required with `PULL_RELEASES_S3_URI`; `arn:aws:iam::<account>:role/<name>` |
 | `AGENT_RELAY_SITE_URL` | not the default's | not the default's |
 
 `PULL_RELEASES_REPOSITORY`, when a `cloud` profile's environment sets it,
@@ -490,8 +492,21 @@ with the profile's releases App when the App is installed on that repository,
 else with `RELEASES_TOKEN`, and checks access with `gh api repos/<repo>`
 before preparing the bundle, failing when neither can write. A rerun after the
 release exists passes when its `SHA256SUMS` is the same and fails otherwise.
-Unset, the promote prints a notice and skips the bundle. The action exports
-and masks it.
+The action exports and masks it.
+
+`PULL_RELEASES_S3_URI`, when a `cloud` profile's environment sets it, names
+the profile's prefix of a private pull bucket, for a customer whose operator
+reads releases with its own AWS account instead of GitHub
+([Pull model](../docs/enterprise-distribution.md#pull-model)). Desktop
+Promote assumes `PULL_RELEASES_AWS_ROLE_ARN` through GitHub OIDC (the
+`desktop-<id>` environment is the token's subject; no AWS key is stored),
+checks it can list the prefix before preparing the bundle, and uploads the
+same files under `v<version>/`, `SHA256SUMS.sigstore.json` and then
+`SHA256SUMS` last. A rerun after `SHA256SUMS` exists there passes when it is
+the same and fails otherwise. The bucket's region is the repository variable
+`PULL_RELEASES_AWS_REGION` (default `us-west-2`). The action exports and masks
+both. A profile may set either pull destination or both; with neither, the
+promote prints a notice and skips the bundle.
 
 The `site-profile` action refuses any other combination. A profile with an
 unset `RELEASE_FEED` builds and publishes as before. For a `cloud` feed the

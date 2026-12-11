@@ -26,6 +26,13 @@ description: >-
   attested bundle, which the customer's operator publishes to the profile's
   own site (docs/enterprise-distribution.md, Pull model): checked, masked
   and exported; never the default product's releases repository.
+  PULL_RELEASES_S3_URI (optional, s3://<bucket>/pull/<id>/; cloud feeds
+  only) is the profile's prefix in a private bucket where Desktop Promote
+  uploads the same attested bundle, for an operator who reads it with the
+  customer account's own AWS credentials instead of GitHub; it needs
+  PULL_RELEASES_AWS_ROLE_ARN, the role Desktop Promote assumes through
+  GitHub OIDC to write it. Both checked, masked and exported. Either pull
+  destination, or both, may be set.
   DESKTOP_COEXIST (optional, true or false; unset is false) builds the
   profile's Mac app to coexist with Agent Relay: it carries no product
   marker, so it never replaces an installed Agent Relay and is never replaced
@@ -78,6 +85,20 @@ inputs:
       of the repository that receives the pull model's attested bundle. Cloud
       feeds only; refused for the default profile and when it is the default
       product's releases repository.
+    required: false
+    default: ''
+  pull-releases-s3-uri:
+    description: >-
+      The environment's PULL_RELEASES_S3_URI secret (optional):
+      s3://<bucket>/pull/<id>/, the profile's own prefix in the pull bucket.
+      Cloud feeds only; refused for the default profile.
+    required: false
+    default: ''
+  pull-releases-aws-role-arn:
+    description: >-
+      The environment's PULL_RELEASES_AWS_ROLE_ARN secret: the IAM role
+      Desktop Promote assumes (GitHub OIDC) to upload to PULL_RELEASES_S3_URI.
+      Required with it, refused without it.
     required: false
     default: ''
   release-feed:
@@ -160,6 +181,8 @@ runs:
         IN_COEXIST: ${{ inputs.coexist }}
         IN_RELEASES_REPOSITORY: ${{ inputs.releases-repository }}
         IN_PULL_RELEASES_REPOSITORY: ${{ inputs.pull-releases-repository }}
+        IN_PULL_RELEASES_S3_URI: ${{ inputs.pull-releases-s3-uri }}
+        IN_PULL_RELEASES_AWS_ROLE_ARN: ${{ inputs.pull-releases-aws-role-arn }}
         IN_RELEASE_FEED: ${{ inputs.release-feed }}
         IN_FEED_PUBLIC_KEY: ${{ inputs.feed-public-key }}
         IN_FEED_PUBLISHER_TOKEN_SET: ${{ inputs.feed-publisher-token-set }}
@@ -183,6 +206,7 @@ runs:
         if [ -z "$PROFILE" ]; then
           [ -z "$coexist" ] || { echo "::error::DESKTOP_COEXIST is a site profile's setting; the default profile always replaces other Agent Relay apps."; exit 1; }
           [ -z "$IN_PULL_RELEASES_REPOSITORY" ] || { echo "::error::PULL_RELEASES_REPOSITORY is a site profile's setting; the default profile publishes only to its own releases repository."; exit 1; }
+          [ -z "$IN_PULL_RELEASES_S3_URI$IN_PULL_RELEASES_AWS_ROLE_ARN" ] || { echo "::error::PULL_RELEASES_S3_URI and PULL_RELEASES_AWS_ROLE_ARN are a site profile's settings; the default profile publishes only to its own releases repository."; exit 1; }
           [ -z "$IN_COBRAND_NAME" ] || { echo "::error::DESKTOP_COBRAND_NAME is a site profile's setting; the default profile is Agent Relay's own."; exit 1; }
           # Fetch branding never runs for the default profile, so an archive
           # given to it (and a co-brand mark in it) would be ignored without
@@ -200,6 +224,8 @@ runs:
             echo "BUNDLE_ID=$DEFAULT_BUNDLE_ID"
             echo "RELEASES_REPOSITORY=$DEFAULT_RELEASES_REPOSITORY"
             echo "PULL_RELEASES_REPOSITORY="
+            echo "PULL_RELEASES_S3_URI="
+            echo "PULL_RELEASES_AWS_ROLE_ARN="
             echo "SUPPORT_URL="
             echo "BRANDING_ICON="
             echo "BRANDING_COBRAND_MARK="
@@ -252,10 +278,22 @@ runs:
           [ -z "$token_set" ] || { echo "::error::DESKTOP_FEED_PUBLISHER_TOKEN must be unset for a github: feed; only a cloud feed is published with it."; exit 1; }
           key=""
           [ -z "$IN_PULL_RELEASES_REPOSITORY" ] || { echo "::error::PULL_RELEASES_REPOSITORY must be unset for a github: feed; the pull model publishes a cloud feed's release."; exit 1; }
+          [ -z "$IN_PULL_RELEASES_S3_URI$IN_PULL_RELEASES_AWS_ROLE_ARN" ] || { echo "::error::PULL_RELEASES_S3_URI and PULL_RELEASES_AWS_ROLE_ARN must be unset for a github: feed; the pull model publishes a cloud feed's release."; exit 1; }
         fi
         pull=""
         if [ -n "$IN_PULL_RELEASES_REPOSITORY" ]; then
           pull="$(releases_repository "$IN_PULL_RELEASES_REPOSITORY")" || { echo "::error::PULL_RELEASES_REPOSITORY must be owner/name."; exit 1; }
+        fi
+        # The pull bucket: the profile's own prefix, pull/<id>/, so one
+        # profile's bundle never lands where another's operator reads; and
+        # the role that writes it, which the bucket's policy names.
+        pull_s3="$(printf '%s' "$IN_PULL_RELEASES_S3_URI" | tr -d '[:space:]')"
+        pull_role="$(printf '%s' "$IN_PULL_RELEASES_AWS_ROLE_ARN" | tr -d '[:space:]')"
+        if [ -n "$pull_s3" ] || [ -n "$pull_role" ]; then
+          [[ "$pull_s3" =~ ^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/pull/([a-z0-9-]+)/$ ]] && [ "${BASH_REMATCH[1]}" = "$profile" ] \
+            || { echo "::error::PULL_RELEASES_S3_URI must be s3://<bucket>/pull/$profile/: the profile's own prefix of the pull bucket."; exit 1; }
+          [[ "$pull_role" =~ ^arn:aws:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$ ]] \
+            || { echo "::error::PULL_RELEASES_AWS_ROLE_ARN must be set with PULL_RELEASES_S3_URI: the arn:aws:iam::<account>:role/<name> Desktop Promote assumes to upload the bundle."; exit 1; }
         fi
         site="$(site_origin "$IN_SITE_URL")" || { echo "::error::AGENT_RELAY_SITE_URL must be an https origin such as https://relay.example."; exit 1; }
         scheme="$(url_scheme_name "$IN_URL_SCHEME")" || { echo "::error::AGENT_RELAY_URL_SCHEME must be a name such as acme-relay, not a web scheme."; exit 1; }
@@ -317,12 +355,12 @@ runs:
         # The id is the one value that may appear in logs and job outputs, so
         # it must not contain any value masked below: a job output holding a
         # masked value is dropped by the runner.
-        for value in "$site" "$scheme" "$product" "$repository" "$pull" "$bundle" "$support" "$key" "$cobrand"; do
+        for value in "$site" "$scheme" "$product" "$repository" "$pull" "$pull_s3" "$pull_role" "$bundle" "$support" "$key" "$cobrand"; do
           [ -z "$value" ] || case "$profile" in *"$value"*) echo "::error::The profile id must not contain one of the profile's own values (its link scheme or product name, for example)."; exit 1 ;; esac
         done
         # The feed is masked through its repository (github:) or is the
         # word cloud, which is no secret; the key is the profile's own.
-        for value in "$site" "$scheme" "$product" "$repository" "$pull" "$bundle" "$support" "$key" "$policy" "$storage" "$cobrand"; do
+        for value in "$site" "$scheme" "$product" "$repository" "$pull" "$pull_s3" "$pull_role" "$bundle" "$support" "$key" "$policy" "$storage" "$cobrand"; do
           [ -z "$value" ] || echo "::add-mask::$value"
         done
         # A cloud feed's key fingerprint, never the key: the SHA-256 of its
@@ -341,6 +379,8 @@ runs:
           echo "BUNDLE_ID=$bundle"
           echo "RELEASES_REPOSITORY=$repository"
           echo "PULL_RELEASES_REPOSITORY=$pull"
+          echo "PULL_RELEASES_S3_URI=$pull_s3"
+          echo "PULL_RELEASES_AWS_ROLE_ARN=$pull_role"
           echo "SUPPORT_URL=$support"
           echo "BRANDING_ICON="
           echo "BRANDING_COBRAND_MARK="

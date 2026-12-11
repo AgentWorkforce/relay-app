@@ -393,26 +393,105 @@ class CloudWorkflowTests(unittest.TestCase):
                 self.assertNotIn('Acme', result.stdout + result.stderr)
 
 
-    def test_pull_bundle_steps_run_only_for_a_cloud_profile_with_a_pull_repository(self):
-        gate = "if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != ''"
+    def test_pull_bundle_steps_run_only_for_a_cloud_profile_with_a_pull_destination(self):
+        either = ("if: env.RELEASE_FEED == 'cloud' && (env.PULL_RELEASES_REPOSITORY != '' || "
+                  "env.PULL_RELEASES_S3_URI != '')")
+        repository = "if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != ''"
+        bucket = "if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_S3_URI != ''"
         parts = {part.split('\n', 1)[0]: part for part in steps(self.promote_job)}
-        names = ['Check pull repository access', 'Prepare the pull bundle', 'Attest the pull bundle',
-                 'Publish the pull bundle']
-        for name in names:
+        gates = {'Check pull repository access': repository, 'Assume the pull bucket role': bucket,
+                 'Check pull bucket access': bucket, 'Prepare the pull bundle': either,
+                 'Attest the pull bundle': either, 'Add the attestation to the pull bundle': either,
+                 'Publish the pull bundle': repository, 'Upload the pull bundle to the pull bucket': bucket}
+        for name, gate in gates.items():
             self.assertIn(gate, parts[name], name)
-        self.assertIn("if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == ''",
-                      parts['Skip the pull bundle'])
+        self.assertIn("if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == '' && "
+                      "env.PULL_RELEASES_S3_URI == ''", parts['Skip the pull bundle'])
+        self.assertIn("env.PULL_RELEASES_REPOSITORY == '' && env.PULL_RELEASES_S3_URI == ''",
+                      parts['Keep the published envelope'])
         order = list(parts)
         cloud = order.index('Publish prepared assets to the cloud feed')
-        self.assertLess(order.index('Check pull repository access'), cloud)
-        for name in names[1:]:
+        for name in ('Check pull repository access', 'Assume the pull bucket role', 'Check pull bucket access'):
+            self.assertLess(order.index(name), cloud, name)
+        for name in ('Prepare the pull bundle', 'Attest the pull bundle', 'Add the attestation to the pull bundle',
+                     'Publish the pull bundle', 'Upload the pull bundle to the pull bucket'):
             self.assertGreater(order.index(name), cloud, name)
+        self.assertLess(order.index('Add the attestation to the pull bundle'), order.index('Publish the pull bundle'))
+        self.assertLess(order.index('Add the attestation to the pull bundle'),
+                        order.index('Upload the pull bundle to the pull bucket'))
         publish = parts['Publish prepared assets to the cloud feed']
         self.assertIn('--dry-run --request-out publish-request.json', publish)
-        self.assertIn('if [ -n "${PULL_RELEASES_REPOSITORY:-}" ]', publish)
+        self.assertIn('if [ -n "${PULL_RELEASES_REPOSITORY:-}" ] || [ -n "${PULL_RELEASES_S3_URI:-}" ]', publish)
         self.assertNotIn('pull-receipt', self.promote_job)
 
-    def run_cloud_publish(self, root, pull_repository):
+    def test_pull_bucket_role_is_assumed_through_oidc_with_a_pinned_action(self):
+        assume = [part for part in steps(self.promote_job) if part.startswith('Assume the pull bucket role')][0]
+        self.assertRegex(assume, r'uses: aws-actions/configure-aws-credentials@[0-9a-f]{40} # v\d')
+        self.assertIn('role-to-assume: ${{ env.PULL_RELEASES_AWS_ROLE_ARN }}', assume)
+        self.assertNotIn('aws-access-key-id', self.promote)
+        self.assertNotIn('aws-secret-access-key', self.promote)
+        self.assertNotIn('configure-aws-credentials', self.bridge)
+
+    def run_bucket_upload(self, root, published=None):
+        """Runs the upload step with a fake aws over a local directory that
+        stands in for the bucket; PUBLISHED is an existing SHA256SUMS."""
+        step = block(self.promote_job, '- name: Upload the pull bundle to the pull bucket', 6)
+        bucket = root / 'bucket'
+        prefix = bucket / 'pull' / 'x7k2q' / 'v2026.3.1'
+        prefix.mkdir(parents=True)
+        if published is not None:
+            (prefix / 'SHA256SUMS').write_text(published)
+        work = root / 'work'
+        (work / 'pull').mkdir(parents=True)
+        for name, text in (('pull-bundle.json', '{}'), ('publish-request.json', '{}'),
+                           ('SHA256SUMS.sigstore.json', '{}'), ('SHA256SUMS', 'sums\n')):
+            (work / 'pull' / name).write_text(text)
+        aws = root / 'aws'
+        aws.write_text(textwrap.dedent(f'''\
+            #!/bin/bash
+            echo "$*" >> {root}/aws.log
+            local_path() {{ echo "{bucket}/${{1#s3://releases.example/}}"; }}
+            if [ "$1 $2" = "s3api head-object" ]; then
+              [ -f "{bucket}/$6" ] && exit 0
+              echo 'An error occurred (404) when calling the HeadObject operation: Not Found' >&2; exit 254
+            fi
+            if [ "$1 $2" = "s3 cp" ]; then
+              case "$4" in s3://*) cp "$(local_path "$4")" "$5" ;; *) cp "$4" "$(local_path "$5")" ;; esac
+              exit 0
+            fi
+            exit 9
+            '''))
+        aws.chmod(0o755)
+        env = dict(os.environ, PATH=f'{root}{os.pathsep}' + os.environ['PATH'], VERSION='2026.3.1',
+                   PULL_S3_BUCKET='releases.example', PULL_S3_PREFIX='pull/x7k2q/v2026.3.1/',
+                   GITHUB_STEP_SUMMARY=str(root / 'summary'))
+        result = subprocess.run(['bash', '-c', run_block(step)], cwd=work, env=env, capture_output=True, text=True)
+        log = (root / 'aws.log').read_text().splitlines() if (root / 'aws.log').exists() else []
+        return result, log, prefix
+
+    def test_pull_bucket_upload_puts_sha256sums_last(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result, log, prefix = self.run_bucket_upload(Path(temporary))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            uploads = [line.split()[-1].rsplit('/', 1)[1] for line in log if line.startswith('s3 cp')]
+            self.assertEqual(uploads[-2:], ['SHA256SUMS.sigstore.json', 'SHA256SUMS'])
+            self.assertEqual(sorted(path.name for path in prefix.iterdir()),
+                             ['SHA256SUMS', 'SHA256SUMS.sigstore.json', 'publish-request.json', 'pull-bundle.json'])
+
+    def test_pull_bucket_upload_accepts_only_the_same_published_sha256sums(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            result, log, _ = self.run_bucket_upload(Path(temporary), published='sums\n')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('already holds v2026.3.1 with this SHA256SUMS', result.stdout)
+            self.assertFalse([line for line in log if line.startswith('s3 cp pull/')], log)
+        with tempfile.TemporaryDirectory() as temporary:
+            result, log, prefix = self.run_bucket_upload(Path(temporary), published='other\n')
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn('already holds a v2026.3.1 with a different SHA256SUMS', result.stdout)
+            self.assertFalse([line for line in log if line.startswith('s3 cp pull/')], log)
+            self.assertEqual((prefix / 'SHA256SUMS').read_text(), 'other\n')
+
+    def run_cloud_publish(self, root, pull_repository, pull_s3_uri=''):
         step = block(self.promote_job, '- name: Publish prepared assets to the cloud feed', 6)
         (root / 'candidate').mkdir(exist_ok=True)
         (root / 'candidate' / 'release-candidate.json').write_text(json.dumps({'feed': 'cloud', 'unlisted': True}))
@@ -425,7 +504,7 @@ class CloudWorkflowTests(unittest.TestCase):
                    VERSION='2026.3.1', CHANNEL='stable', SITE_URL='https://feed.invalid',
                    ASSET_PREFIX='Desktop-x7k2q', SOURCE_SHA='a' * 40, CANDIDATE_RUN_ID='7',
                    GITHUB_REPOSITORY='AgentWorkforce/relay-app', GITHUB_RUN_ID='99',
-                   PULL_RELEASES_REPOSITORY=pull_repository)
+                   PULL_RELEASES_REPOSITORY=pull_repository, PULL_RELEASES_S3_URI=pull_s3_uri)
         result = subprocess.run(['bash', '-c', run_block(step)], cwd=root, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         return (root / 'calls').read_text().splitlines()
@@ -438,6 +517,14 @@ class CloudWorkflowTests(unittest.TestCase):
             self.assertEqual(len(publish), 1, calls)
             self.assertIn('--dry-run --request-out publish-request.json', publish[0])
             self.assertNotIn('--unlisted', publish[0])
+
+    def test_a_pull_bucket_promote_prepares_the_request_without_contacting_the_feed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            calls = self.run_cloud_publish(root, '', 's3://releases.example/pull/x7k2q/')
+            publish = [call for call in calls if 'desktop-feed-publish.py publish' in call]
+            self.assertEqual(len(publish), 1, calls)
+            self.assertIn('--dry-run --request-out publish-request.json', publish[0])
 
     def test_a_direct_promote_still_publishes_the_unlisted_version(self):
         with tempfile.TemporaryDirectory() as temporary:

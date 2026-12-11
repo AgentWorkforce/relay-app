@@ -6,14 +6,19 @@
 #   agent-relay-desktop-update.sh --profile <id> [--dir <path>] [--token-stdin] [--apply] <version>
 #
 # Desktop Promote attaches the bundle to the release v<version> of the
-# profile's pull repository: publish-request.json (the exact POST /releases
+# profile's pull repository, or uploads it under v<version>/ of the profile's
+# pull bucket prefix (s3://<bucket>/pull/<profile>/v<version>/):
+# publish-request.json (the exact POST /releases
 # body, notes already fitted), pull-bundle.json (the profile, version and
 # channel the bundle was promoted for), the feed's assets, release-notes.md,
 # this script, SHA256SUMS over all of them, and SHA256SUMS.sigstore.json, the
 # provenance attestation of SHA256SUMS by the promote workflow. This script
-# downloads it, then, in this order:
-#   1. verifies the attestation (gh attestation verify): signed by the
-#      promote workflow at refs/heads/main, from a run on refs/heads/main;
+# downloads it (gh release download, or aws s3 cp with the operator's own AWS
+# credentials), then, in this order:
+#   1. verifies the attestation (gh attestation verify --bundle, which needs
+#      no GitHub sign-in: only the public Sigstore trust roots over https):
+#      signed by the promote workflow at refs/heads/main, from a run on
+#      refs/heads/main;
 #   2. checks every file against SHA256SUMS (sha256sum -c);
 #   3. checks pull-bundle.json names --profile, <version> and its channel;
 #      that publish-request.json declares <version>, its channel, and each
@@ -31,8 +36,14 @@
 # The publisher contract is relay-control (docs/desktop-feed.md,
 # openapi.yaml).
 #
-# Environment:
+# Environment (exactly one of the two sources):
 #   AGENT_RELAY_PULL_REPOSITORY   owner/name of the pull repository.
+#   AGENT_RELAY_PULL_S3_URI       s3://<bucket>/<prefix>/, the profile's pull
+#                                 prefix (s3://<bucket>/pull/<profile>/); the
+#                                 bundle is read from v<version>/ under it with
+#                                 the AWS CLI's usual credentials (AWS_PROFILE
+#                                 and so on). Needs aws; gh still verifies the
+#                                 attestation, signed in or not.
 #   AGENT_RELAY_SITE              the deployment's https origin; the API is
 #                                 {site}/cloud/api/v1/desktop/feed.
 #   DESKTOP_FEED_PUBLISHER_TOKEN  the publisher token (--apply only), unless
@@ -112,7 +123,11 @@ done
 [ -n "$version" ] || usage
 [ -n "$profile" ] || fail "--profile <id> is required: the profile the release is published for (X-Agent-Relay-Profile)"
 
-for tool in gh curl jq sha256sum; do
+repository="${AGENT_RELAY_PULL_REPOSITORY:-}"
+s3_uri="${AGENT_RELAY_PULL_S3_URI:-}"
+tools="gh curl jq sha256sum"
+if [ -n "$s3_uri" ]; then tools="$tools aws"; fi
+for tool in $tools; do
   command -v "$tool" > /dev/null 2>&1 || fail "$tool is required and was not found on PATH"
 done
 
@@ -121,8 +136,15 @@ done
   || fail "the version must be YYYY.M.N or YYYY.M.N-beta.N"
 if [[ "$version" == *-beta.* ]]; then channel=beta; else channel=stable; fi
 
-repository="${AGENT_RELAY_PULL_REPOSITORY:-}"
-[[ "$repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "AGENT_RELAY_PULL_REPOSITORY must be owner/name"
+if [ -n "$repository" ] && [ -n "$s3_uri" ]; then
+  fail "set one source: AGENT_RELAY_PULL_REPOSITORY or AGENT_RELAY_PULL_S3_URI, not both"
+elif [ -n "$s3_uri" ]; then
+  # A bucket name and a prefix of plain path segments, ending in /.
+  [[ "$s3_uri" =~ ^s3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/([A-Za-z0-9][A-Za-z0-9._-]*/)+$ ]] \
+    || fail "AGENT_RELAY_PULL_S3_URI must be s3://<bucket>/<prefix>/, such as s3://releases.example/pull/<profile>/"
+else
+  [[ "$repository" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || fail "set AGENT_RELAY_PULL_REPOSITORY (owner/name) or AGENT_RELAY_PULL_S3_URI (s3://<bucket>/<prefix>/)"
+fi
 site="${AGENT_RELAY_SITE:-}"
 site="${site%/}"
 [[ "$site" =~ ^https://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$ ]] \
@@ -161,10 +183,16 @@ else
 fi
 
 # 1. The bundle, and its attestation.
-gh release download "v$version" --repo "$repository" --dir "$dir" \
-  || refuse "downloading release v$version from the pull repository failed"
+if [ -n "$s3_uri" ]; then
+  # Only the flat bundle: a key below a further / is never fetched.
+  aws s3 cp --recursive --only-show-errors --exclude '*/*' "${s3_uri}v$version/" "$dir/" \
+    || refuse "downloading v$version from the pull bucket failed (${s3_uri}v$version/)"
+else
+  gh release download "v$version" --repo "$repository" --dir "$dir" \
+    || refuse "downloading release v$version from the pull repository failed"
+fi
 for name in SHA256SUMS SHA256SUMS.sigstore.json publish-request.json; do
-  [ -f "$dir/$name" ] || refuse "the release has no $name"
+  [ -f "$dir/$name" ] || refuse "the bundle has no $name"
 done
 # The certificate identity is the signing workflow at its ref, exactly; the
 # source ref is the ref the run was dispatched on. Both must be main.

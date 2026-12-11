@@ -129,6 +129,22 @@ case "$1 $2" in
 esac
 SH
 chmod +x "$root/bin/gh"
+# The fake aws: s3 cp --recursive copies the fixture bundle when the source
+# is FAKE_S3_URI's v<version>/ prefix, and copies nothing for any other
+# prefix (S3 lists an empty prefix without error). Every call is logged.
+cat > "$root/bin/aws" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$*" >> "$FAKE_AWS_LOG"
+[ "$1 $2" = "s3 cp" ] || { echo "fake aws: unexpected $*" >&2; exit 9; }
+src="" dest=""
+for arg in "$@"; do
+  case "$arg" in s3://*) src="$arg" ;; /*) dest="$arg" ;; esac
+done
+[ "${FAKE_AWS_EXIT:-0}" = 0 ] || { echo "fatal error: An error occurred (AccessDenied)" >&2; exit "$FAKE_AWS_EXIT"; }
+if [ "$src" = "${FAKE_S3_URI}v${FAKE_S3_VERSION}/" ]; then cp -- "$FAKE_BUNDLE"/* "$dest"; fi
+SH
+chmod +x "$root/bin/aws"
 # The fake curl: logs its arguments (never the token, which reaches curl in
 # a header file), then exits FAKE_CURL_EXIT or runs the real curl.
 real_curl="$(command -v curl)"
@@ -173,8 +189,10 @@ run() {
   : > "$root/requests.jsonl"
   : > "$root/gh.log"
   : > "$root/curl.log"
+  : > "$root/aws.log"
   set +e
   env PATH="$root/bin:$PATH" CURL_CA_BUNDLE="$root/cert.pem" FAKE_GH_LOG="$root/gh.log" FAKE_CURL_LOG="$root/curl.log" \
+    FAKE_AWS_LOG="$root/aws.log" FAKE_S3_URI="$S3_URI" FAKE_S3_VERSION="$VERSION" \
     FAKE_BUNDLE="$BUNDLE" AGENT_RELAY_PULL_REPOSITORY=example-org/desktop-pull AGENT_RELAY_SITE="$SITE" \
     "$@" > "$root/out" 2> "$root/err"
   status=$?
@@ -184,6 +202,7 @@ run() {
 dl() { echo "$root/dl-$RANDOM-$RANDOM"; }
 kinds() { jq -r '"\(.method) \(.path)"' "$root/requests.jsonl"; }
 
+S3_URI=s3://releases.example/pull/x7k2q/
 BUNDLE="$root/bundle"
 make_bundle "$BUNDLE" "$VERSION" stable
 
@@ -391,6 +410,50 @@ BUNDLE="$root/bundle"
 run created bash "$script" --profile "$PROFILE" --dir "$root/dl-back\\slash" "$VERSION"
 check "a --dir with a backslash verifies" [ "$status" -eq 0 ]
 check "a --dir with a backslash checks the declaration" grep -q "Checked the declaration: v$VERSION (stable), 2 assets." "$root/out"
+
+# The pull bucket: the bundle from v<version>/ under the profile's prefix,
+# with the operator's own AWS credentials; the same checks, the same calls.
+# S3 runs the script with the bucket as the only source.
+S3=(env -u AGENT_RELAY_PULL_REPOSITORY AGENT_RELAY_PULL_S3_URI="$S3_URI")
+BUNDLE="$root/bundle"
+run created "${S3[@]}" bash "$script" --profile "$PROFILE" --dir "$(dl)" "$VERSION"
+check "the bucket plan exits 0" [ "$status" -eq 0 ]
+check "the bucket bundle is read from v<version>/, flat, with aws s3 cp" grep -qE \
+  "^s3 cp --recursive --only-show-errors --exclude \*/\* ${S3_URI}v$VERSION/ /" "$root/aws.log"
+check "the bucket bundle never calls gh release download" not_grep -q "^release download" "$root/gh.log"
+check "the bucket bundle's attestation is still verified" grep -qF \
+  -- "--owner AgentWorkforce --cert-identity https://github.com/AgentWorkforce/relay-app/.github/workflows/desktop-promote.yml@refs/heads/main --source-ref refs/heads/main" "$root/gh.log"
+check "the bucket bundle checks the profile" grep -qx "Checked the bundle is profile $PROFILE's v$VERSION." "$root/out"
+target="$(dl)"
+run created "${S3[@]}" bash "$script" --profile "$PROFILE" --dir "$target" --apply --token-stdin "$VERSION" <<< "$TOKEN"
+check "the bucket happy path exits 0" [ "$status" -eq 0 ]
+check "the bucket bundle publishes with the same calls" [ "$(kinds)" = "$expected" ]
+run created "${S3[@]}" env FAKE_ATTEST=fail DESKTOP_FEED_PUBLISHER_TOKEN="$TOKEN" bash "$script" --profile "$PROFILE" --dir "$(dl)" --apply "$VERSION"
+check "a bucket bundle without a valid attestation exits 2" [ "$status" -eq 2 ]
+check "a bucket bundle without a valid attestation sends nothing" [ ! -s "$root/requests.jsonl" ]
+run created "${S3[@]}" bash "$script" --profile "$PROFILE" --dir "$(dl)" 2026.11.9
+check "a version the bucket does not hold exits 2" [ "$status" -eq 2 ]
+check "a version the bucket does not hold is said" grep -q "the bundle has no SHA256SUMS" "$root/err"
+run created "${S3[@]}" env FAKE_AWS_EXIT=1 bash "$script" --profile "$PROFILE" --dir "$(dl)" "$VERSION"
+check "a refused bucket read exits 2" [ "$status" -eq 2 ]
+check "a refused bucket read names the prefix" grep -qF "downloading v$VERSION from the pull bucket failed (${S3_URI}v$VERSION/)" "$root/err"
+run created env AGENT_RELAY_PULL_S3_URI="$S3_URI" bash "$script" --profile "$PROFILE" --dir "$(dl)" "$VERSION"
+check "both sources exit 1" [ "$status" -eq 1 ]
+check "both sources download nothing" [ ! -s "$root/aws.log" ] && [ ! -s "$root/gh.log" ]
+for uri in s3://releases.example/pull/x7k2q s3://Releases/pull/ https://releases.example/pull/ "s3://releases.example/../x/" s3://releases.example/; do
+  run created env -u AGENT_RELAY_PULL_REPOSITORY AGENT_RELAY_PULL_S3_URI="$uri" bash "$script" --profile "$PROFILE" --dir "$(dl)" "$VERSION"
+  check "a malformed bucket URI exits 1 ($uri)" [ "$status" -eq 1 ]
+done
+run created env -u AGENT_RELAY_PULL_REPOSITORY bash "$script" --profile "$PROFILE" --dir "$(dl)" "$VERSION"
+check "no source exits 1" [ "$status" -eq 1 ]
+mkdir "$root/noaws"
+for tool in gh curl jq sha256sum; do ln -s "$(PATH="$root/bin:$PATH" command -v "$tool")" "$root/noaws/$tool"; done
+set +e
+env PATH="$root/noaws" AGENT_RELAY_PULL_S3_URI="$S3_URI" "$BASH" "$script" --profile "$PROFILE" "$VERSION" > "$root/out" 2> "$root/err"
+status=$?
+set -e
+check "the bucket without aws exits 1" [ "$status" -eq 1 ]
+check "the bucket without aws names it" grep -q "aws is required" "$root/err"
 
 # Bad configuration.
 BUNDLE="$root/bundle"

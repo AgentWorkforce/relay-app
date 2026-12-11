@@ -522,17 +522,20 @@ to private addresses as today, and download hosts come only from the signed
 ### Pull model
 
 The pull model is an operator-run publish of an attested bundle: the
-customer deployment's operator takes a release from a GitHub repository and
-publishes it to the deployment's own feed with its publisher token, and that
-deployment's Control signs the manifest with its own KMS key at publish.
-Nothing reaches the customer deployment from ours. The contract is
-relay-control main b503eaad (docs/desktop-feed.md, openapi.yaml).
+customer deployment's operator takes a release from a GitHub repository or
+from the profile's prefix of a private S3 bucket and publishes it to the
+deployment's own feed with its publisher token, and that deployment's
+Control signs the manifest with its own KMS key at publish. Nothing reaches
+the customer deployment from ours. The contract is relay-control main
+b503eaad (docs/desktop-feed.md, openapi.yaml).
 
 **The bundle.** When the profile's environment sets
 `PULL_RELEASES_REPOSITORY`, Desktop Promote creates the release `v<version>`
 in that repository without contacting the profile's site (a prerelease for
-a beta). It prepares the create request under the AWS KMS 4096-byte signer
-limit; the customer operator is the only caller that reaches the feed:
+a beta). When it sets `PULL_RELEASES_S3_URI` (`s3://<bucket>/pull/<id>/`),
+it uploads the same files under `v<version>/` of that prefix (below). It
+prepares the create request under the AWS KMS 4096-byte signer limit; the
+customer operator is the only caller that reaches the feed:
 
 | Asset | What it is |
 |---|---|
@@ -544,13 +547,49 @@ limit; the customer operator is the only caller that reaches the feed:
 | `SHA256SUMS` | sha256 of every file above, bare names |
 | `SHA256SUMS.sigstore.json` | The `actions/attest-build-provenance` bundle for `SHA256SUMS`, signed by the promote job's workflow identity |
 
-**Verification order.** `scripts/agent-relay-desktop-update.sh --profile
-<id> <version>` (needs `gh`, `curl`, `jq`, `sha256sum`;
-`AGENT_RELAY_PULL_REPOSITORY`, `AGENT_RELAY_SITE`) refuses to run without
-`--profile` (exit 1; no environment variable stands in for it) and refuses at
-the first failure after that, exit 2:
+**The pull bucket.** A customer whose operator has no GitHub access reads
+the bundle from a private bucket in an AgentWorkforce AWS account with the
+customer account's own credentials:
 
-1. `gh release download v<version>` into a fresh directory (`--dir` to choose
+- One bucket for every pull profile, one prefix each: `pull/<id>/v<version>/`
+  holds the files above, flat. Block Public Access on, bucket-owner-enforced
+  ownership, SSE-S3 (no KMS key to share across accounts), versioned, and a
+  policy that denies any request without TLS.
+- The bucket policy grants each customer AWS account (its root, so the
+  customer chooses which of its principals may read, by their own IAM
+  policy) `s3:GetObject` on `pull/<id>/*` and `s3:ListBucket` on the bucket
+  with an `s3:prefix` condition of `pull/<id>/*`, nothing else. The
+  publisher role's own policy allows `s3:PutObject`, `s3:GetObject` and the
+  same listing on `pull/*`. Nobody but the bucket's own account administrators can delete
+  or overwrite a version: the bucket is versioned and the role has no
+  delete.
+- Desktop Promote assumes `PULL_RELEASES_AWS_ROLE_ARN` through GitHub OIDC,
+  trusted only for `repo:AgentWorkforce/relay-app:environment:desktop-<id>`
+  of the profiles it publishes, checks it can list the prefix before
+  preparing anything, and uploads every file, then
+  `SHA256SUMS.sigstore.json`, then `SHA256SUMS` last, so an operator who
+  finds `SHA256SUMS` finds the whole bundle. A rerun accepts an existing
+  `SHA256SUMS` only when it is identical.
+- The attestation is verified the same way: `gh attestation verify --bundle`
+  needs no GitHub account or token; it reads only the public Sigstore and
+  GitHub trust roots over https (`tuf-repo-cdn.sigstore.dev`,
+  `tuf-repo.github.com`). An operator on a network without them passes
+  `--custom-trusted-root` a `trusted_root.jsonl` made with `gh attestation
+  trusted-root` on a connected machine.
+
+AgentWorkforce/infra `terraform/modules/aws/desktop-pull-releases` makes the
+bucket, its policy and the publisher role.
+
+**Verification order.** `scripts/agent-relay-desktop-update.sh --profile
+<id> <version>` (needs `gh`, `curl`, `jq`, `sha256sum`, and `aws` for a
+bucket; `AGENT_RELAY_SITE` and exactly one of `AGENT_RELAY_PULL_REPOSITORY`
+and `AGENT_RELAY_PULL_S3_URI`) refuses to run without `--profile` (exit 1; no
+environment variable stands in for it) and refuses at the first failure after
+that, exit 2:
+
+1. `gh release download v<version>`, or `aws s3 cp --recursive` of
+   `<AGENT_RELAY_PULL_S3_URI>v<version>/` (no key below a further `/`) with
+   the AWS CLI's usual credentials, into a fresh directory (`--dir` to choose
    an empty one).
 2. `gh attestation verify SHA256SUMS --bundle SHA256SUMS.sigstore.json
    --owner AgentWorkforce --cert-identity
@@ -592,9 +631,9 @@ create leaves the draft; running the same command again with the same bundle
 resumes it.
 
 **Rerunning Desktop Promote.** Preparing the request is offline and
-deterministic, so a failed attestation or pull-repository upload can rerun
-without a feed receipt. The pull release accepts a rerun only when its
-`SHA256SUMS` is identical. The operator-side publisher is separately
+deterministic, so a failed attestation, pull-repository or pull-bucket upload
+can rerun without a feed receipt. The pull release and the pull bucket accept
+a rerun only when their `SHA256SUMS` is identical. The operator-side publisher is separately
 idempotent: an identical create resumes its draft, while a different release
 already using the version is refused.
 

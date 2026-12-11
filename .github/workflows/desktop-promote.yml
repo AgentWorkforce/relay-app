@@ -55,7 +55,8 @@ jobs:
     environment: ${{ inputs.profile && format('desktop-{0}', inputs.profile) || '' }}
     timeout-minutes: 10
     # id-token and attestations: the pull model's SHA256SUMS provenance
-    # attestation (actions/attest-build-provenance), this job only.
+    # attestation (actions/attest-build-provenance), this job only; id-token
+    # also lets a pull bucket profile assume its upload role (GitHub OIDC).
     permissions:
       contents: read
       actions: read
@@ -83,6 +84,8 @@ jobs:
           bundle-id: ${{ secrets.DESKTOP_BUNDLE_ID }}
           releases-repository: ${{ secrets.RELEASES_REPOSITORY }}
           pull-releases-repository: ${{ secrets.PULL_RELEASES_REPOSITORY }}
+          pull-releases-s3-uri: ${{ secrets.PULL_RELEASES_S3_URI }}
+          pull-releases-aws-role-arn: ${{ secrets.PULL_RELEASES_AWS_ROLE_ARN }}
           release-feed: ${{ secrets.RELEASE_FEED }}
           feed-public-key: ${{ secrets.DESKTOP_FEED_PUBLIC_KEY }}
           feed-publisher-token-set: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN != '' }}
@@ -304,9 +307,39 @@ jobs:
             exit 1
           }
 
+      # The pull bucket (PULL_RELEASES_S3_URI): the profile's prefix of a
+      # private bucket that the customer's AWS account reads with its own
+      # credentials, so its operator needs no GitHub access. The upload role
+      # is assumed through GitHub OIDC (never a stored AWS key), and its
+      # access is checked here, before anything is uploaded anywhere.
+      - name: Assume the pull bucket role
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_S3_URI != ''
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          role-to-assume: ${{ env.PULL_RELEASES_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.PULL_RELEASES_AWS_REGION || 'us-west-2' }}
+          role-session-name: desktop-pull-${{ github.run_id }}
+          mask-aws-account-id: true
+
+      - name: Check pull bucket access
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_S3_URI != ''
+        run: |
+          set -euo pipefail
+          rest="${PULL_RELEASES_S3_URI#s3://}"
+          bucket="${rest%%/*}"
+          echo "::add-mask::$bucket"
+          {
+            echo "PULL_S3_BUCKET=$bucket"
+            echo "PULL_S3_PREFIX=${rest#*/}v$VERSION/"
+          } >> "$GITHUB_ENV"
+          aws s3api list-objects-v2 --bucket "$bucket" --prefix "${rest#*/}" --max-items 1 > /dev/null || {
+            echo "::error::The pull bucket role cannot list the profile's prefix of PULL_RELEASES_S3_URI."
+            exit 1
+          }
+
       - name: Skip the pull bundle
-        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == ''
-        run: echo "::notice::PULL_RELEASES_REPOSITORY is unset; no pull bundle is published."
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == '' && env.PULL_RELEASES_S3_URI == ''
+        run: echo "::notice::PULL_RELEASES_REPOSITORY and PULL_RELEASES_S3_URI are unset; no pull bundle is published."
 
       # The verified candidate's versioned packages, install.sh and
       # install.ps1 go either straight to a reachable cloud feed or into the
@@ -327,7 +360,7 @@ jobs:
             --repository "$GITHUB_REPOSITORY" --run-id "$CANDIDATE_RUN_ID" --profile "$PROFILE" \
             --output cloud-assets.txt
           publish_args=()
-          if [ -n "${PULL_RELEASES_REPOSITORY:-}" ]; then
+          if [ -n "${PULL_RELEASES_REPOSITORY:-}" ] || [ -n "${PULL_RELEASES_S3_URI:-}" ]; then
             python3 scripts/desktop-feed-publish.py publish --site "$SITE_URL" --profile "$PROFILE" \
               --feed "$RELEASE_FEED" --asset-prefix "$ASSET_PREFIX" --version "$VERSION" \
               --channel "$CHANNEL" --notes candidate/release-notes.md --directory candidate/assets \
@@ -355,7 +388,7 @@ jobs:
       # verifies. A re-run attempt of this run replaces its own. A replay
       # (an earlier attempt's publish reply was lost) has no envelope to keep.
       - name: Keep the published envelope
-        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == '' && hashFiles('feed-envelope.json') != ''
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY == '' && env.PULL_RELEASES_S3_URI == '' && hashFiles('feed-envelope.json') != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: feed-envelope-${{ inputs.profile }}-v${{ inputs.version }}
@@ -370,7 +403,7 @@ jobs:
       # cloud feed's assets, the notes and the operator script, all listed by
       # bare name in SHA256SUMS, which is attested as built by this workflow.
       - name: Prepare the pull bundle
-        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != ''
+        if: env.RELEASE_FEED == 'cloud' && (env.PULL_RELEASES_REPOSITORY != '' || env.PULL_RELEASES_S3_URI != '')
         run: |
           set -euo pipefail
           rm -rf pull
@@ -392,10 +425,19 @@ jobs:
 
       - name: Attest the pull bundle
         id: pull-attest
-        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != ''
+        if: env.RELEASE_FEED == 'cloud' && (env.PULL_RELEASES_REPOSITORY != '' || env.PULL_RELEASES_S3_URI != '')
         uses: actions/attest-build-provenance@96278af6caaf10aea03fd8d33a09a777ca52d62f # v3.2.0
         with:
           subject-path: pull/SHA256SUMS
+
+      # The attestation travels with the bundle as SHA256SUMS.sigstore.json,
+      # so an operator verifies it offline from GitHub (gh attestation verify
+      # --bundle needs no sign-in, only the public Sigstore trust roots).
+      - name: Add the attestation to the pull bundle
+        if: env.RELEASE_FEED == 'cloud' && (env.PULL_RELEASES_REPOSITORY != '' || env.PULL_RELEASES_S3_URI != '')
+        env:
+          BUNDLE_PATH: ${{ steps.pull-attest.outputs.bundle-path }}
+        run: cp "$BUNDLE_PATH" pull/SHA256SUMS.sigstore.json
 
       # A draft first, published once every upload succeeds; a prerelease for
       # a beta. A rerun replaces a leftover draft, and accepts a published
@@ -404,10 +446,8 @@ jobs:
         if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != ''
         env:
           GH_TOKEN: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
-          BUNDLE_PATH: ${{ steps.pull-attest.outputs.bundle-path }}
         run: |
           set -euo pipefail
-          cp "$BUNDLE_PATH" pull/SHA256SUMS.sigstore.json
           tag="v$VERSION"
           gh api "repos/$PULL_RELEASES_REPOSITORY/releases?per_page=100" --paginate --slurp \
             | jq --arg tag "$tag" '[add // [] | .[] | select(.tag_name == $tag)]' > pull-existing.json
@@ -436,6 +476,38 @@ jobs:
             gh release edit "$tag" --repo "$PULL_RELEASES_REPOSITORY" --draft=false --latest=false
           fi
           echo "Published the pull bundle for $tag." >> "$GITHUB_STEP_SUMMARY"
+
+      # The same files under v<version>/ of the profile's prefix. The bucket
+      # is versioned and the role cannot delete, so a published bundle is
+      # never replaced: a rerun accepts one only when its SHA256SUMS is this
+      # one. SHA256SUMS goes last, after its attestation, so an operator who
+      # finds it finds the whole bundle; a rerun completes a partial upload.
+      - name: Upload the pull bundle to the pull bucket
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_S3_URI != ''
+        run: |
+          set -euo pipefail
+          dest="s3://$PULL_S3_BUCKET/$PULL_S3_PREFIX"
+          if aws s3api head-object --bucket "$PULL_S3_BUCKET" --key "${PULL_S3_PREFIX}SHA256SUMS" > /dev/null 2> pull-s3-head.txt; then
+            rm -rf pull-s3-published
+            mkdir pull-s3-published
+            aws s3 cp --only-show-errors "${dest}SHA256SUMS" pull-s3-published/SHA256SUMS
+            if cmp -s pull-s3-published/SHA256SUMS pull/SHA256SUMS; then
+              echo "::notice::The pull bucket already holds v$VERSION with this SHA256SUMS; nothing to upload."
+              exit 0
+            fi
+            echo "::error::The pull bucket already holds a v$VERSION with a different SHA256SUMS."
+            exit 1
+          fi
+          # Distinguish a missing bundle from an access or API failure.
+          grep -qE '\(404\)|Not Found' pull-s3-head.txt || { cat pull-s3-head.txt; exit 1; }
+          for file in pull/*; do
+            name="${file#pull/}"
+            case "$name" in SHA256SUMS|SHA256SUMS.sigstore.json) continue ;; esac
+            aws s3 cp --only-show-errors "$file" "$dest$name"
+          done
+          aws s3 cp --only-show-errors pull/SHA256SUMS.sigstore.json "${dest}SHA256SUMS.sigstore.json"
+          aws s3 cp --only-show-errors pull/SHA256SUMS "${dest}SHA256SUMS"
+          echo "Uploaded the pull bundle for v$VERSION to the pull bucket." >> "$GITHUB_STEP_SUMMARY"
 
       # The changelog is the default profile's: a profile's versions are its own.
       - name: Prepare the released snapshot's changelog
