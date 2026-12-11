@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Messages you send from Skip reach only the agent Skip named.** On macOS, Linux and Windows, when two agents on different Agent Relay workspaces shared a name, a message you sent from a Skip suggestion or a project nudge could reach the agent on the other workspace. Agent Relay now sends to the exact session it checked and checks it again just before sending; if that session was removed, moved or registered twice in the meantime, nothing is sent and Skip says why.
+
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.
 
 - **macOS: idle Antigravity App chats wake again.** An open Antigravity App chat receives a Relay message after it has finished answering without waiting for your next prompt. Agent Relay installs a managed Antigravity sidecar that starts a new turn; its hooks still hand over the message and record delivery. Antigravity App 2.39 or later is required.

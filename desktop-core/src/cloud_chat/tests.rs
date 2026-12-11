@@ -98,6 +98,17 @@ impl CloudAccess for FakeCloud {
     }
 }
 
+/// Every address chat sent to as the person, by the sending core's data
+/// directory (each harness has its own).
+static DISPATCHED: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+
+pub(super) fn dispatched(core: &Core, address: &str) {
+    DISPATCHED
+        .lock()
+        .unwrap()
+        .push((core.config().app_data_dir.clone(), address.into()));
+}
+
 #[derive(Default)]
 struct FakeSessions(Mutex<Vec<DiscoveredSession>>);
 
@@ -185,8 +196,12 @@ impl Harness {
     }
 
     fn register(&self, name: &str, target: &Target, key: &str) {
+        self.register_as(name, &format!("id-{name}"), target, key);
+    }
+
+    fn register_as(&self, name: &str, agent_id: &str, target: &Target, key: &str) {
         let registration: Registration = serde_json::from_value(json!({
-            "name": name, "agentID": format!("id-{name}"), "target": target,
+            "name": name, "agentID": agent_id, "target": target,
             "title": "Work", "baseURL": CAST, "registeredAt": "2026-09-29T10:00:00Z",
             "workspaceKey": key, "machinePrefix": "test-desk",
         }))
@@ -195,6 +210,25 @@ impl Harness {
             .store
             .update(|s| s.registrations.push(registration))
             .unwrap();
+    }
+
+    /// The addresses this harness's chat sent to, in order.
+    fn dispatched(&self) -> Vec<String> {
+        let data = self.data();
+        DISPATCHED
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(dir, _)| *dir == data)
+            .map(|(_, address)| address.clone())
+            .collect()
+    }
+
+    fn registration(&self, target: &Target) -> Registration {
+        self.core
+            .store
+            .read(|s| s.registration_for(target).cloned())
+            .expect("registered")
     }
 
     fn add_session(&self, target: &Target, directory: &str) {
@@ -820,6 +854,93 @@ async fn an_action_is_sent_once_and_only_to_the_account_workspace() {
 }
 
 #[tokio::test]
+async fn an_action_reaches_only_the_checked_agent_when_names_repeat() {
+    let h = Harness::new();
+    let mine = codex(&thread_id());
+    let elsewhere = codex(&thread_id());
+    h.connect_account_workspace();
+    // Workspace B's agent is listed first: a lookup by name would reach it.
+    h.register_as("agent-one", "id-b", &elsewhere, "rk_live_other");
+    h.register_as("agent-one", "id-a", &mine, CLOUD_KEY);
+    h.answer_chat(json!({"message": "Ask it?", "references": [], "actions": [
+        {"id": "a1", "type": "send_message", "agentId": mine.key(), "message": "Status?"},
+        {"id": "a2", "type": "send_message", "agentId": elsewhere.key(), "message": "Status?"},
+    ]}));
+    h.ok("chat.send", json!({"text": "Who is working?"})).await;
+
+    let sent = h.ok("chat.act", json!({"action_id": "a1"})).await;
+    assert_eq!(sent["receipt"]["agent"], "agent-one");
+    assert_eq!(h.dispatched(), ["agent-one@test-desk-id-a"]);
+
+    let refused = h
+        .call("chat.act", json!({"action_id": "a2"}))
+        .await
+        .unwrap_err();
+    assert_eq!(refused.data.kind, ErrorKind::Refused);
+    assert_eq!(h.dispatched(), ["agent-one@test-desk-id-a"]);
+    assert_eq!(h.cloud.calls(IDENTITY).len(), 1);
+}
+
+#[tokio::test]
+async fn an_agent_that_changed_after_the_check_is_never_sent_to() {
+    let h = Harness::new();
+    let target = codex(&thread_id());
+    h.connect_account_workspace();
+    h.register_as("agent-one", "id-a", &target, CLOUD_KEY);
+    let checked = h.registration(&target);
+    let chat = chat(&h.core).unwrap();
+    assert_eq!(chat.recheck(&checked).unwrap(), "agent-one@test-desk-id-a");
+    let refused = |expected: ErrorKind| {
+        assert_eq!(chat.recheck(&checked).unwrap_err().data.kind, expected);
+    };
+
+    // Moved to another workspace.
+    h.core
+        .store
+        .update(|s| s.registrations[0].workspace_key = Some(Secret::new("rk_live_other")))
+        .unwrap();
+    refused(ErrorKind::Refused);
+    // Registered again under the same name, as another agent.
+    h.core.store.update(|s| s.registrations.clear()).unwrap();
+    h.register_as("agent-one", "id-new", &target, CLOUD_KEY);
+    refused(ErrorKind::Refused);
+    // Removed.
+    h.core.store.update(|s| s.registrations.clear()).unwrap();
+    refused(ErrorKind::NotFound);
+    // Registered twice for the one session.
+    h.register_as("agent-one", "id-a", &target, CLOUD_KEY);
+    h.register_as("agent-one", "id-a", &target, CLOUD_KEY);
+    refused(ErrorKind::Refused);
+
+    // The action's own check passes but the one before sending refuses:
+    // nothing is sent and nothing is recorded, so it can be sent once fixed.
+    h.answer_chat(json!({"message": "Ask it?", "references": [], "actions": [
+        {"id": "a1", "type": "send_message", "agentId": target.key(), "message": "Status?"},
+    ]}));
+    h.ok("chat.send", json!({"text": "What is agent-one doing?"}))
+        .await;
+    let error = h
+        .call("chat.act", json!({"action_id": "a1"}))
+        .await
+        .unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::Refused);
+    assert!(h.dispatched().is_empty());
+    assert!(h.cloud.calls(IDENTITY).is_empty());
+    let saved: SavedConversation = load(&h.conversation_path()).unwrap();
+    assert!(saved.receipts.is_empty());
+
+    h.core
+        .store
+        .update(|s| {
+            s.registrations.pop();
+        })
+        .unwrap();
+    let sent = h.ok("chat.act", json!({"action_id": "a1"})).await;
+    assert_eq!(sent["receipt"]["agent"], "agent-one");
+    assert_eq!(h.dispatched(), ["agent-one@test-desk-id-a"]);
+}
+
+#[tokio::test]
 async fn refresh_sends_the_previous_map_and_keeps_the_view() {
     let h = Harness::new();
     let before = h.ok("chat.projects", json!({})).await;
@@ -944,6 +1065,48 @@ async fn a_push_reports_why_it_did_not_send() {
     assert!(h.cloud.calls(IDENTITY).is_empty());
     // Nothing was sent, so nothing is recorded: fixing the cause makes it
     // pushable again.
+    let saved: SavedProjects = load(&h.projects_path()).unwrap();
+    assert!(saved.receipts.is_empty());
+}
+
+#[tokio::test]
+async fn a_push_reaches_only_the_checked_agent_when_names_repeat() {
+    let h = Harness::new();
+    let thread = thread_id();
+    let target = codex(&thread);
+    h.connect_account_workspace();
+    // Workspace B's agent is listed first: a lookup by name would reach it.
+    h.register_as("builder", "id-b", &codex(&thread_id()), "rk_live_other");
+    h.register_as("builder", "id-a", &target, CLOUD_KEY);
+    h.add_session(&target, "/tmp/storefront");
+    h.answer_projects(projects_report(&thread, "ready", Some("Open the PR.")));
+    h.ok("chat.projects.refresh", json!({})).await;
+
+    let key = format!("codex:{thread}@");
+    let pushed = h.ok("chat.push", json!({"push_keys": [key]})).await;
+    assert_eq!(pushed["results"][0]["outcome"], "unconfirmed");
+    assert_eq!(h.dispatched(), ["builder@test-desk-id-a"]);
+}
+
+#[tokio::test]
+async fn a_push_to_an_agent_that_changed_after_the_check_sends_nothing() {
+    let h = Harness::new();
+    let thread = thread_id();
+    let target = codex(&thread);
+    h.connect_account_workspace();
+    // The push's own check passes on the first; the one before sending
+    // refuses a session registered twice.
+    h.register_as("builder", "id-a", &target, CLOUD_KEY);
+    h.register_as("builder", "id-a", &target, CLOUD_KEY);
+    h.add_session(&target, "/tmp/storefront");
+    h.answer_projects(projects_report(&thread, "ready", Some("Open the PR.")));
+    h.ok("chat.projects.refresh", json!({})).await;
+
+    let key = format!("codex:{thread}@");
+    let pushed = h.ok("chat.push", json!({"push_keys": [key]})).await;
+    assert_eq!(pushed["results"][0]["outcome"], "other_workspace");
+    assert!(h.dispatched().is_empty());
+    assert!(h.cloud.calls(IDENTITY).is_empty());
     let saved: SavedProjects = load(&h.projects_path()).unwrap();
     assert!(saved.receipts.is_empty());
 }
