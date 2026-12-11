@@ -29,7 +29,20 @@ automatically repeated. Receipt requests run independently of native controls.
 
 ## Evidence so far
 
-- 70 Desktop Rust tests passed, including actor/protocol framing, native Stop
+- Signed candidate `5018563b` (`2026.12.10-beta.1`, build 601) was installed
+  on the owner's approved Mac. Its checksum, Developer ID signature and
+  notarization validated. Connecting Devin prepared wake-up On by default,
+  and the native app loaded and enabled **Relay-enabled Devin** after reload.
+  Activation then refused bootstrap: the helper read Core's successful
+  `{ "ok": true, "data": ... }` response as the route payload itself. A real
+  Unix-socket regression reproduced that error. The response parser fix still
+  needs a successor signed candidate and the live checks below; this run is
+  not a successful automatic-wake proof.
+- The candidate's CLI help gate found `devin-acp --help` exiting before
+  answering. Help now exits successfully before runtime or account setup;
+  the existing binary command-surface regression passes locally.
+- 71 Desktop Rust tests passed, including the session-socket response envelope,
+  actor/protocol framing, native Stop
   during authorization, explicit-Off retention, private registry updates,
   process/registration fences and person-control refusal before setup I/O.
 - The actual installed native Devin runtime completed two idle turns through
