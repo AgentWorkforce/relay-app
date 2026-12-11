@@ -54,6 +54,11 @@
 #                                 .github/workflows/desktop-promote.yml); its
 #                                 owner is the attestation owner. It must
 #                                 have signed at refs/heads/main.
+#   AGENT_RELAY_PULL_TRUSTED_ROOT optional, for a network without the public
+#                                 Sigstore and GitHub trust roots: a
+#                                 trusted_root.jsonl made with gh attestation
+#                                 trusted-root on a connected machine, passed
+#                                 to gh attestation verify --custom-trusted-root.
 # The token is never taken from the command line, never printed, and is
 # redacted from any error text the feed returns.
 #
@@ -155,6 +160,13 @@ fi
 signer="${AGENT_RELAY_SIGNER_WORKFLOW:-$DEFAULT_SIGNER}"
 [[ "$signer" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/.+$ ]] || fail "AGENT_RELAY_SIGNER_WORKFLOW must be owner/repo/path"
 owner="${signer%%/*}"
+trusted_root="${AGENT_RELAY_PULL_TRUSTED_ROOT:-}"
+trust_args=()
+if [ -n "$trusted_root" ]; then
+  [ -f "$trusted_root" ] && [ -r "$trusted_root" ] && [ -s "$trusted_root" ] \
+    || fail "AGENT_RELAY_PULL_TRUSTED_ROOT must be a readable, non-empty trusted_root.jsonl"
+  trust_args=(--custom-trusted-root "$trusted_root")
+fi
 base="$site$API_PATH"
 
 # The token: standard input with --token-stdin, else the environment. Only
@@ -198,6 +210,7 @@ done
 # source ref is the ref the run was dispatched on. Both must be main.
 gh attestation verify "$dir/SHA256SUMS" --bundle "$dir/SHA256SUMS.sigstore.json" \
   --owner "$owner" --cert-identity "https://github.com/$signer@$TRUSTED_REF" --source-ref "$TRUSTED_REF" \
+  ${trust_args[@]+"${trust_args[@]}"} \
   || refuse "SHA256SUMS is not attested by $signer at $TRUSTED_REF"
 echo "Verified the attestation of SHA256SUMS ($signer at $TRUSTED_REF)."
 

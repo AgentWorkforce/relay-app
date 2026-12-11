@@ -245,6 +245,20 @@ run created env AGENT_RELAY_SIGNER_WORKFLOW=example-org/relay-desktop-fork/.gith
 check "a fork's signer workflow is pinned to its main too" grep -qF \
   -- "--owner example-org --cert-identity https://github.com/example-org/relay-desktop-fork/.github/workflows/desktop-promote.yml@refs/heads/main --source-ref refs/heads/main" "$root/gh.log"
 
+# An air-gapped operator's own trust root reaches gh attestation verify.
+printf '{"mediaType":"application/vnd.dev.sigstore.trustedroot+json;version=0.1"}\n' > "$root/trusted_root.jsonl"
+run created env AGENT_RELAY_PULL_TRUSTED_ROOT="$root/trusted_root.jsonl" \
+  bash "$script" --profile "$PROFILE" --dir "$(dl)" "$VERSION"
+check "a custom trust root exits 0" [ "$status" -eq 0 ]
+check "a custom trust root is passed to the verification" grep -qF \
+  -- "--source-ref refs/heads/main --custom-trusted-root $root/trusted_root.jsonl" "$root/gh.log"
+run created bash "$script" --profile "$PROFILE" --dir "$(dl)" "$VERSION"
+check "no trust root by default" not_grep -- "--custom-trusted-root" "$root/gh.log"
+run created env AGENT_RELAY_PULL_TRUSTED_ROOT="$root/no-such-root.jsonl" \
+  bash "$script" --profile "$PROFILE" --dir "$(dl)" "$VERSION"
+check "a missing trust root exits 1" [ "$status" -eq 1 ]
+check "a missing trust root downloads nothing" [ ! -s "$root/gh.log" ]
+
 # The happy path, with the token on standard input.
 target="$(dl)"
 run created bash "$script" --profile "$PROFILE" --dir "$target" --apply --token-stdin "$VERSION" <<< "$TOKEN"

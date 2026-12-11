@@ -31,6 +31,40 @@ case "$2" in
 esac
 '''
 
+# scripts/desktop-pull-destinations.sh's tools: the pull repository's
+# published release is @ROOT@/github, the bucket is @ROOT@/bucket.
+FAKE_DESTINATION_GH = '''#!/bin/bash
+echo "gh $*" >> @ROOT@/calls.log
+case "$1 $2" in
+  "api repos/"*)
+    if [ -d @ROOT@/github ]; then echo '[[{"tag_name": "v2026.3.1", "draft": false, "id": 1}]]'
+    else echo '[[]]'; fi ;;
+  "release download") mkdir -p "$7"; cp @ROOT@/github/* "$7"/ ;;
+  "attestation verify")
+    case "$(cat "$5")" in attestation-forged*) exit 1 ;; attestation-*) exit 0 ;; *) exit 1 ;; esac ;;
+  *) exit 9 ;;
+esac
+'''
+FAKE_DESTINATION_AWS = '''#!/bin/bash
+echo "aws $*" >> @ROOT@/calls.log
+bucket=@ROOT@/bucket
+if [ "$1 $2" = "s3api list-objects-v2" ]; then
+  (cd "$bucket" && find "$6" -type f 2>/dev/null | sort) | jq -R . | jq -s '{Contents: map({Key: .})}'
+  exit 0
+fi
+if [ "$1 $2" = "s3 cp" ]; then cp "$bucket/${4#s3://releases.example/}" "$5"; exit 0; fi
+if [ "$1 $2" = "s3api put-object" ]; then
+  key="$6" body="$8"
+  [ "$9 ${10}" = "--if-none-match *" ] || exit 8
+  if [ -e "$bucket/$key" ]; then
+    echo 'An error occurred (PreconditionFailed) when calling the PutObject operation: At least one of the pre-conditions you specified did not hold' >&2
+    exit 254
+  fi
+  mkdir -p "$(dirname "$bucket/$key")"; cp "$body" "$bucket/$key"; exit 0
+fi
+exit 9
+'''
+
 
 def steps(text):
     return re.split(r'\n      - name: ', text)
@@ -401,6 +435,7 @@ class CloudWorkflowTests(unittest.TestCase):
         parts = {part.split('\n', 1)[0]: part for part in steps(self.promote_job)}
         gates = {'Check pull repository access': repository, 'Assume the pull bucket role': bucket,
                  'Check pull bucket access': bucket, 'Prepare the pull bundle': either,
+                 'Check the pull destinations': either,
                  'Attest the pull bundle': either, 'Add the attestation to the pull bundle': either,
                  'Publish the pull bundle': repository, 'Upload the pull bundle to the pull bucket': bucket}
         for name, gate in gates.items():
@@ -413,7 +448,8 @@ class CloudWorkflowTests(unittest.TestCase):
         cloud = order.index('Publish prepared assets to the cloud feed')
         for name in ('Check pull repository access', 'Assume the pull bucket role', 'Check pull bucket access'):
             self.assertLess(order.index(name), cloud, name)
-        for name in ('Prepare the pull bundle', 'Attest the pull bundle', 'Add the attestation to the pull bundle',
+        for name in ('Prepare the pull bundle', 'Check the pull destinations', 'Attest the pull bundle',
+                     'Add the attestation to the pull bundle',
                      'Publish the pull bundle', 'Upload the pull bundle to the pull bucket'):
             self.assertGreater(order.index(name), cloud, name)
         self.assertLess(order.index('Add the attestation to the pull bundle'), order.index('Publish the pull bundle'))
@@ -432,64 +468,201 @@ class CloudWorkflowTests(unittest.TestCase):
         self.assertNotIn('aws-secret-access-key', self.promote)
         self.assertNotIn('configure-aws-credentials', self.bridge)
 
-    def run_bucket_upload(self, root, published=None):
-        """Runs the upload step with a fake aws over a local directory that
-        stands in for the bucket; PUBLISHED is an existing SHA256SUMS."""
-        step = block(self.promote_job, '- name: Upload the pull bundle to the pull bucket', 6)
-        bucket = root / 'bucket'
-        prefix = bucket / 'pull' / 'x7k2q' / 'v2026.3.1'
-        prefix.mkdir(parents=True)
-        if published is not None:
-            (prefix / 'SHA256SUMS').write_text(published)
-        work = root / 'work'
-        (work / 'pull').mkdir(parents=True)
-        for name, text in (('pull-bundle.json', '{}'), ('publish-request.json', '{}'),
-                           ('SHA256SUMS.sigstore.json', '{}'), ('SHA256SUMS', 'sums\n')):
-            (work / 'pull' / name).write_text(text)
-        aws = root / 'aws'
-        aws.write_text(textwrap.dedent(f'''\
-            #!/bin/bash
-            echo "$*" >> {root}/aws.log
-            local_path() {{ echo "{bucket}/${{1#s3://releases.example/}}"; }}
-            if [ "$1 $2" = "s3api head-object" ]; then
-              [ -f "{bucket}/$6" ] && exit 0
-              echo 'An error occurred (404) when calling the HeadObject operation: Not Found' >&2; exit 254
-            fi
-            if [ "$1 $2" = "s3 cp" ]; then
-              case "$4" in s3://*) cp "$(local_path "$4")" "$5" ;; *) cp "$4" "$(local_path "$5")" ;; esac
-              exit 0
-            fi
-            exit 9
-            '''))
+    def make_bundle(self, root):
+        """pull/ as the promote job leaves it: the listed files, SHA256SUMS
+        over them, and this run's attestation."""
+        pull = root / 'work' / 'pull'
+        pull.mkdir(parents=True)
+        files = {'pull-bundle.json': '{}\n', 'publish-request.json': '{"version": "2026.3.1"}\n',
+                 'release-notes.md': 'notes\n', 'agent-relay-desktop-update.sh': 'operator\n',
+                 'install.sh': 'install\n'}
+        for name, text in files.items():
+            (pull / name).write_text(text)
+        (pull / 'SHA256SUMS').write_text(''.join(
+            f'{hashlib.sha256(text.encode()).hexdigest()}  {name}\n' for name, text in files.items()))
+        (pull / 'SHA256SUMS.sigstore.json').write_text('attestation-this-run\n')
+        return pull
+
+    def publish_into(self, target, pull, attestation='attestation-earlier-run\n', drop=(), change=None, extra=None):
+        """Copies the bundle into a destination directory as an earlier run
+        left it, with its own attestation."""
+        target.mkdir(parents=True, exist_ok=True)
+        for path in pull.iterdir():
+            if path.name not in drop and path.name != 'SHA256SUMS.sigstore.json':
+                shutil.copy(path, target / path.name)
+        if 'SHA256SUMS.sigstore.json' not in drop:
+            (target / 'SHA256SUMS.sigstore.json').write_text(attestation)
+        for name, text in {**(change or {}), **(extra or {})}.items():
+            (target / name).write_text(text)
+
+    def run_destinations(self, root, command, repository=True, bucket=True):
+        """Runs scripts/desktop-pull-destinations.sh with a fake gh (the pull
+        repository's published v2026.3.1 is root/github, when it exists) and a
+        fake aws (the bucket is root/bucket). An attestation verifies when it
+        starts with "attestation-" and is not "attestation-forged"."""
+        script = Path(__file__).resolve().parent / 'desktop-pull-destinations.sh'
+        prefix = root / 'bucket' / 'pull' / 'x7k2q' / 'v2026.3.1'
+        prefix.mkdir(parents=True, exist_ok=True)
+        (root / 'bin').mkdir(exist_ok=True)
+        gh = root / 'bin' / 'gh'
+        gh.write_text(FAKE_DESTINATION_GH.replace('@ROOT@', str(root)))
+        aws = root / 'bin' / 'aws'
+        aws.write_text(FAKE_DESTINATION_AWS.replace('@ROOT@', str(root)))
+        gh.chmod(0o755)
         aws.chmod(0o755)
-        env = dict(os.environ, PATH=f'{root}{os.pathsep}' + os.environ['PATH'], VERSION='2026.3.1',
-                   PULL_S3_BUCKET='releases.example', PULL_S3_PREFIX='pull/x7k2q/v2026.3.1/',
-                   GITHUB_STEP_SUMMARY=str(root / 'summary'))
-        result = subprocess.run(['bash', '-c', run_block(step)], cwd=work, env=env, capture_output=True, text=True)
-        log = (root / 'aws.log').read_text().splitlines() if (root / 'aws.log').exists() else []
-        return result, log, prefix
+        env = dict(os.environ, PATH=f'{root / "bin"}{os.pathsep}' + os.environ['PATH'], VERSION='2026.3.1',
+                   GITHUB_REPOSITORY='AgentWorkforce/relay-app', GITHUB_OUTPUT=str(root / 'output'),
+                   PULL_RELEASES_REPOSITORY='example-org/desktop-pull' if repository else '',
+                   PULL_S3_BUCKET='releases.example' if bucket else '',
+                   PULL_S3_PREFIX='pull/x7k2q/v2026.3.1/' if bucket else '')
+        result = subprocess.run(['bash', str(script), command], cwd=root / 'work', env=env,
+                                capture_output=True, text=True)
+        calls = (root / 'calls.log').read_text().splitlines() if (root / 'calls.log').exists() else []
+        output = (root / 'output').read_text() if (root / 'output').exists() else ''
+        return result, calls, output, prefix
 
-    def test_pull_bucket_upload_puts_sha256sums_last(self):
-        with tempfile.TemporaryDirectory() as temporary:
-            result, log, prefix = self.run_bucket_upload(Path(temporary))
-            self.assertEqual(result.returncode, 0, result.stderr)
-            uploads = [line.split()[-1].rsplit('/', 1)[1] for line in log if line.startswith('s3 cp')]
-            self.assertEqual(uploads[-2:], ['SHA256SUMS.sigstore.json', 'SHA256SUMS'])
-            self.assertEqual(sorted(path.name for path in prefix.iterdir()),
-                             ['SHA256SUMS', 'SHA256SUMS.sigstore.json', 'publish-request.json', 'pull-bundle.json'])
+    def test_pull_destinations_are_checked_before_attesting_and_gate_both_writes(self):
+        parts = {part.split('\n', 1)[0]: part for part in steps(self.promote_job)}
+        order = list(parts)
+        check = order.index('Check the pull destinations')
+        self.assertLess(order.index('Prepare the pull bundle'), check)
+        for name in ('Attest the pull bundle', 'Publish the pull bundle', 'Upload the pull bundle to the pull bucket'):
+            self.assertGreater(order.index(name), check, name)
+        self.assertIn('id: pull-destinations', parts['Check the pull destinations'])
+        self.assertIn('run: bash scripts/desktop-pull-destinations.sh preflight', parts['Check the pull destinations'])
+        self.assertIn("&& steps.pull-destinations.outputs.github == 'publish'", parts['Publish the pull bundle'])
+        self.assertIn("&& steps.pull-destinations.outputs.s3 == 'upload'",
+                      parts['Upload the pull bundle to the pull bucket'])
+        self.assertIn('bash scripts/desktop-pull-destinations.sh upload-s3',
+                      parts['Upload the pull bundle to the pull bucket'])
+        publish = code(parts['Publish the pull bundle'])
+        self.assertNotIn('nothing to publish', publish)
+        self.assertIn('published $tag after the preflight', publish)
 
-    def test_pull_bucket_upload_accepts_only_the_same_published_sha256sums(self):
+    def test_pull_destinations_preflight_writes_nothing(self):
         with tempfile.TemporaryDirectory() as temporary:
-            result, log, _ = self.run_bucket_upload(Path(temporary), published='sums\n')
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn('already holds v2026.3.1 with this SHA256SUMS', result.stdout)
-            self.assertFalse([line for line in log if line.startswith('s3 cp pull/')], log)
+            root = Path(temporary)
+            self.make_bundle(root)
+            result, calls, output, prefix = self.run_destinations(root, 'preflight')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(output.split(), ['github=publish', 's3=upload'])
+            self.assertFalse([call for call in calls if 'put-object' in call or 'release create' in call], calls)
+            self.assertEqual(list(prefix.iterdir()), [])
+
+    def test_pull_destinations_conflict_in_either_stops_before_both(self):
+        for published_in, conflicting_in in (('github', 'bucket'), (None, 'bucket'), ('bucket', 'github'),
+                                             (None, 'github')):
+            with self.subTest(published_in=published_in, conflicting_in=conflicting_in), \
+                    tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                pull = self.make_bundle(root)
+                places = {'github': root / 'github', 'bucket': root / 'bucket' / 'pull' / 'x7k2q' / 'v2026.3.1'}
+                if published_in:
+                    self.publish_into(places[published_in], pull)
+                self.publish_into(places[conflicting_in], pull, change={'SHA256SUMS': 'other\n'})
+                result, calls, output, _ = self.run_destinations(root, 'preflight')
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn('with a different SHA256SUMS', result.stdout)
+                self.assertEqual(output, '')
+                self.assertFalse([call for call in calls if 'put-object' in call or 'release create' in call], calls)
+
+    def test_pull_destinations_accept_only_a_complete_published_bundle(self):
+        cases = {
+            'a SHA256SUMS alone': (dict(drop=('SHA256SUMS.sigstore.json', 'install.sh', 'publish-request.json')),
+                                   'without its attestation'),
+            'no attestation': (dict(drop=('SHA256SUMS.sigstore.json',)), 'without its attestation'),
+            'a forged attestation': (dict(attestation='attestation-forged\n'), 'does not verify'),
+            'a missing asset': (dict(drop=('install.sh',)), 'missing or not matching'),
+            'a changed asset': (dict(change={'install.sh': 'tampered\n'}), 'missing or not matching'),
+            'an unlisted extra file': (dict(extra={'extra.sh': 'extra\n'}), 'does not list'),
+        }
+        for where in ('github', 'bucket'):
+            for case, (change, message) in cases.items():
+                with self.subTest(where=where, case=case), tempfile.TemporaryDirectory() as temporary:
+                    root = Path(temporary)
+                    pull = self.make_bundle(root)
+                    target = root / 'github' if where == 'github' else root / 'bucket/pull/x7k2q/v2026.3.1'
+                    self.publish_into(target, pull, **change)
+                    result, _, output, _ = self.run_destinations(root, 'preflight')
+                    self.assertEqual(result.returncode, 1, result.stdout)
+                    self.assertIn(message, result.stdout)
+                    self.assertEqual(output, '')
+
+    def test_pull_destinations_skip_a_complete_published_bundle(self):
         with tempfile.TemporaryDirectory() as temporary:
-            result, log, prefix = self.run_bucket_upload(Path(temporary), published='other\n')
-            self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn('already holds a v2026.3.1 with a different SHA256SUMS', result.stdout)
-            self.assertFalse([line for line in log if line.startswith('s3 cp pull/')], log)
-            self.assertEqual((prefix / 'SHA256SUMS').read_text(), 'other\n')
+            root = Path(temporary)
+            pull = self.make_bundle(root)
+            self.publish_into(root / 'github', pull)
+            self.publish_into(root / 'bucket/pull/x7k2q/v2026.3.1', pull)
+            result, _, output, _ = self.run_destinations(root, 'preflight')
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(output.split(), ['github=published', 's3=uploaded'])
+
+    def test_pull_bucket_resumes_only_an_upload_of_this_bundle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pull = self.make_bundle(root)
+            self.publish_into(root / 'bucket/pull/x7k2q/v2026.3.1', pull, drop=('SHA256SUMS', 'install.sh'))
+            result, _, output, _ = self.run_destinations(root, 'preflight', repository=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(output.split(), ['github=', 's3=upload'])
+            result, _, _, prefix = self.run_destinations(root, 'upload-s3', repository=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual((prefix / 'SHA256SUMS').read_text(), (pull / 'SHA256SUMS').read_text())
+            self.assertEqual((prefix / 'install.sh').read_text(), 'install\n')
+            self.assertEqual((prefix / 'SHA256SUMS.sigstore.json').read_text(), 'attestation-earlier-run\n')
+        for change in ({'publish-request.json': '{"version": "other"}\n'}, {'stray.bin': 'x'}):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                pull = self.make_bundle(root)
+                self.publish_into(root / 'bucket/pull/x7k2q/v2026.3.1', pull, drop=('SHA256SUMS',), change=change)
+                result, _, output, _ = self.run_destinations(root, 'preflight', repository=False)
+                self.assertEqual(result.returncode, 1, result.stdout)
+                self.assertIn('partial v2026.3.1', result.stdout)
+                self.assertEqual(output, '')
+
+    def test_pull_bucket_upload_is_create_only_with_sha256sums_last(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pull = self.make_bundle(root)
+            result, calls, _, prefix = self.run_destinations(root, 'upload-s3', repository=False)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            puts = [call for call in calls if call.startswith('aws s3api put-object')]
+            self.assertEqual(len(puts), 7, calls)
+            for put in puts:
+                self.assertTrue(put.endswith(' --if-none-match *'), put)
+            keys = [put.split(' --key ', 1)[1].split()[0].rsplit('/', 1)[1] for put in puts]
+            self.assertEqual(keys[-2:], ['SHA256SUMS.sigstore.json', 'SHA256SUMS'])
+            self.assertEqual(sorted(path.name for path in prefix.iterdir()), sorted(path.name for path in pull.iterdir()))
+            self.assertFalse([call for call in calls if call.startswith('aws s3 cp pull/')], calls)
+
+    def test_pull_bucket_upload_never_replaces_a_different_object(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pull = self.make_bundle(root)
+            prefix = root / 'bucket/pull/x7k2q/v2026.3.1'
+            self.publish_into(prefix, pull, drop=('SHA256SUMS', 'SHA256SUMS.sigstore.json'),
+                              change={'install.sh': 'raced\n'})
+            result, _, _, _ = self.run_destinations(root, 'upload-s3', repository=False)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn('already holds a different install.sh', result.stdout)
+            self.assertEqual((prefix / 'install.sh').read_text(), 'raced\n')
+            self.assertFalse((prefix / 'SHA256SUMS').exists())
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            pull = self.make_bundle(root)
+            prefix = root / 'bucket/pull/x7k2q/v2026.3.1'
+            self.publish_into(prefix, pull, drop=('SHA256SUMS',), attestation='attestation-forged\n')
+            result, _, _, _ = self.run_destinations(root, 'upload-s3', repository=False)
+            self.assertEqual(result.returncode, 1, result.stdout)
+            self.assertIn('not of this SHA256SUMS', result.stdout)
+            self.assertFalse((prefix / 'SHA256SUMS').exists())
+
+    def test_pull_bundle_ships_the_candidates_own_operator(self):
+        prepare = code(block(self.promote_job, '- name: Prepare the pull bundle', 6))
+        self.assertNotIn('cp scripts/agent-relay-desktop-update.sh', prepare)
+        self.assertIn('contents/scripts/agent-relay-desktop-update.sh?ref=$SOURCE_SHA', prepare)
+        self.assertIn('SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}', prepare)
 
     def run_cloud_publish(self, root, pull_repository, pull_s3_uri=''):
         step = block(self.promote_job, '- name: Publish prepared assets to the cloud feed', 6)

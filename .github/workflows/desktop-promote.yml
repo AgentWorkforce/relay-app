@@ -68,6 +68,8 @@ jobs:
       CHANNEL: ${{ inputs.channel }}
     steps:
       # Use the reviewed verifier on main, never executable candidate contents.
+      # The pull bundle ships the candidate's own operator script, read at its
+      # verified source commit and never run here (Prepare the pull bundle).
       - name: Check out trusted promotion tools
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -402,8 +404,14 @@ jobs:
       # channel it is for, which the operator script requires to match), the
       # cloud feed's assets, the notes and the operator script, all listed by
       # bare name in SHA256SUMS, which is attested as built by this workflow.
+      # The operator script is the candidate's own, read at its verified
+      # source commit, not this checkout of main: a bundle carries the
+      # operator of the release it delivers.
       - name: Prepare the pull bundle
         if: env.RELEASE_FEED == 'cloud' && (env.PULL_RELEASES_REPOSITORY != '' || env.PULL_RELEASES_S3_URI != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
         run: |
           set -euo pipefail
           rm -rf pull
@@ -418,10 +426,25 @@ jobs:
           [ "${#names[@]}" -gt 0 ] || { echo "::error::cloud-assets.txt names no assets."; exit 1; }
           cp publish-request.json pull/publish-request.json
           cp candidate/release-notes.md pull/release-notes.md
-          cp scripts/agent-relay-desktop-update.sh pull/agent-relay-desktop-update.sh
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::The candidate's source commit is not a full SHA."; exit 1; }
+          gh api "repos/$GITHUB_REPOSITORY/contents/scripts/agent-relay-desktop-update.sh?ref=$SOURCE_SHA" \
+            -H 'Accept: application/vnd.github.raw+json' > pull/agent-relay-desktop-update.sh
+          [ -s pull/agent-relay-desktop-update.sh ] || { echo "::error::The candidate's source has no operator script."; exit 1; }
           jq -cn --arg profile "$PROFILE" --arg version "$VERSION" --arg channel "$CHANNEL" \
             '{profile: $profile, version: $version, channel: $channel}' > pull/pull-bundle.json
           (cd pull && sha256sum -- pull-bundle.json publish-request.json release-notes.md agent-relay-desktop-update.sh ${names[@]+"${names[@]}"}) > pull/SHA256SUMS
+
+      # Both destinations, before anything is attested or written to either:
+      # one profile and version is one attested bundle wherever it is served.
+      # A destination that already holds a different or incomplete v<version>
+      # stops the run here; one that holds this complete bundle is skipped.
+      - name: Check the pull destinations
+        id: pull-destinations
+        if: env.RELEASE_FEED == 'cloud' && (env.PULL_RELEASES_REPOSITORY != '' || env.PULL_RELEASES_S3_URI != '')
+        # The pull repository's credential; the attestation check needs none.
+        env:
+          GH_TOKEN: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
+        run: bash scripts/desktop-pull-destinations.sh preflight
 
       - name: Attest the pull bundle
         id: pull-attest
@@ -440,10 +463,11 @@ jobs:
         run: cp "$BUNDLE_PATH" pull/SHA256SUMS.sigstore.json
 
       # A draft first, published once every upload succeeds; a prerelease for
-      # a beta. A rerun replaces a leftover draft, and accepts a published
-      # release only when its SHA256SUMS is this one.
+      # a beta. A rerun replaces a leftover draft; a published release that
+      # holds this complete bundle was found by the preflight, which skips
+      # this step, and one published since then stops the run.
       - name: Publish the pull bundle
-        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != ''
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_REPOSITORY != '' && steps.pull-destinations.outputs.github == 'publish'
         env:
           GH_TOKEN: ${{ steps.releases-token.outputs.token || secrets.RELEASES_TOKEN }}
         run: |
@@ -452,13 +476,7 @@ jobs:
           gh api "repos/$PULL_RELEASES_REPOSITORY/releases?per_page=100" --paginate --slurp \
             | jq --arg tag "$tag" '[add // [] | .[] | select(.tag_name == $tag)]' > pull-existing.json
           if [ "$(jq 'map(select(.draft == false)) | length' pull-existing.json)" -gt 0 ]; then
-            rm -rf pull-published
-            gh release download "$tag" --repo "$PULL_RELEASES_REPOSITORY" --pattern SHA256SUMS --dir pull-published
-            if cmp -s pull-published/SHA256SUMS pull/SHA256SUMS; then
-              echo "::notice::The pull repository already holds $tag with this SHA256SUMS; nothing to publish."
-              exit 0
-            fi
-            echo "::error::The pull repository already holds a published $tag with a different SHA256SUMS."
+            echo "::error::The pull repository published $tag after the preflight checked it; rerun to check it again."
             exit 1
           fi
           for id in $(jq -r '.[] | select(.draft == true) | .id' pull-existing.json); do
@@ -477,36 +495,20 @@ jobs:
           fi
           echo "Published the pull bundle for $tag." >> "$GITHUB_STEP_SUMMARY"
 
-      # The same files under v<version>/ of the profile's prefix. The bucket
-      # is versioned and the role cannot delete, so a published bundle is
-      # never replaced: a rerun accepts one only when its SHA256SUMS is this
-      # one. SHA256SUMS goes last, after its attestation, so an operator who
-      # finds it finds the whole bundle; a rerun completes a partial upload.
+      # The same files under v<version>/ of the profile's prefix, each written
+      # create-only (If-None-Match: *), so S3 never replaces a published
+      # object even though the role may PutObject: every file, then the
+      # attestation, then SHA256SUMS last, so an operator who finds
+      # SHA256SUMS finds the whole bundle. A complete bundle already there
+      # was found by the preflight, which skips this step; a resumed upload
+      # accepts an existing object only when it is this bundle's.
       - name: Upload the pull bundle to the pull bucket
-        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_S3_URI != ''
+        if: env.RELEASE_FEED == 'cloud' && env.PULL_RELEASES_S3_URI != '' && steps.pull-destinations.outputs.s3 == 'upload'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          dest="s3://$PULL_S3_BUCKET/$PULL_S3_PREFIX"
-          if aws s3api head-object --bucket "$PULL_S3_BUCKET" --key "${PULL_S3_PREFIX}SHA256SUMS" > /dev/null 2> pull-s3-head.txt; then
-            rm -rf pull-s3-published
-            mkdir pull-s3-published
-            aws s3 cp --only-show-errors "${dest}SHA256SUMS" pull-s3-published/SHA256SUMS
-            if cmp -s pull-s3-published/SHA256SUMS pull/SHA256SUMS; then
-              echo "::notice::The pull bucket already holds v$VERSION with this SHA256SUMS; nothing to upload."
-              exit 0
-            fi
-            echo "::error::The pull bucket already holds a v$VERSION with a different SHA256SUMS."
-            exit 1
-          fi
-          # Distinguish a missing bundle from an access or API failure.
-          grep -qE '\(404\)|Not Found' pull-s3-head.txt || { cat pull-s3-head.txt; exit 1; }
-          for file in pull/*; do
-            name="${file#pull/}"
-            case "$name" in SHA256SUMS|SHA256SUMS.sigstore.json) continue ;; esac
-            aws s3 cp --only-show-errors "$file" "$dest$name"
-          done
-          aws s3 cp --only-show-errors pull/SHA256SUMS.sigstore.json "${dest}SHA256SUMS.sigstore.json"
-          aws s3 cp --only-show-errors pull/SHA256SUMS "${dest}SHA256SUMS"
+          bash scripts/desktop-pull-destinations.sh upload-s3
           echo "Uploaded the pull bundle for v$VERSION to the pull bucket." >> "$GITHUB_STEP_SUMMARY"
 
       # The changelog is the default profile's: a profile's versions are its own.

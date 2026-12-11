@@ -543,7 +543,7 @@ customer operator is the only caller that reaches the feed:
 | `publish-request.json` | The exact body of `POST /releases`, written by `desktop-feed-publish.py --dry-run --request-out` (notes already fitted under the KMS limit, `expected_assets` with each name, sha256 and size); deterministically rewritten on a rerun |
 | every asset in `cloud-assets.txt` | The candidate's cloud packages and install scripts; under the KMS limit `publish-request.json` declares the 16 that fit and leaves out the three macOS headless assets |
 | `release-notes.md` | The candidate's release notes |
-| `agent-relay-desktop-update.sh` | The operator script |
+| `agent-relay-desktop-update.sh` | The operator script, the candidate's own: read at the candidate's verified source commit, not from `main` |
 | `SHA256SUMS` | sha256 of every file above, bare names |
 | `SHA256SUMS.sigstore.json` | The `actions/attest-build-provenance` bundle for `SHA256SUMS`, signed by the promote job's workflow identity |
 
@@ -558,24 +558,52 @@ customer account's own credentials:
 - The bucket policy grants each customer AWS account (its root, so the
   customer chooses which of its principals may read, by their own IAM
   policy) `s3:GetObject` on `pull/<id>/*` and `s3:ListBucket` on the bucket
-  with an `s3:prefix` condition of `pull/<id>/*`, nothing else. The
-  publisher role's own policy allows `s3:PutObject`, `s3:GetObject` and the
-  same listing on `pull/*`. Nobody but the bucket's own account administrators can delete
-  or overwrite a version: the bucket is versioned and the role has no
-  delete.
-- Desktop Promote assumes `PULL_RELEASES_AWS_ROLE_ARN` through GitHub OIDC,
-  trusted only for `repo:AgentWorkforce/relay-app:environment:desktop-<id>`
-  of the profiles it publishes, checks it can list the prefix before
-  preparing anything, and uploads every file, then
-  `SHA256SUMS.sigstore.json`, then `SHA256SUMS` last, so an operator who
-  finds `SHA256SUMS` finds the whole bundle. A rerun accepts an existing
-  `SHA256SUMS` only when it is identical.
+  with an `s3:prefix` condition of `pull/<id>/*`, nothing else.
+- Each profile has its own publisher role (`PULL_RELEASES_AWS_ROLE_ARN`),
+  which may `s3:PutObject` and `s3:GetObject` only on its own `pull/<id>/*`
+  and cannot delete. Its `s3:ListBucket` is bucket-wide, so it can see other
+  profiles' key names (never their contents); the bucket holds only these
+  bundles, and Desktop Promote itself lists only its own `v<version>/`.
+- Nothing published is replaced. Desktop Promote writes every object
+  create-only (`If-None-Match: *`), so S3 refuses to overwrite an object that
+  exists even though the role may `s3:PutObject`. The bucket is versioned and
+  no role can delete, so only the bucket account's administrators can remove
+  or restore a version. A workflow edited to drop the condition could still
+  overwrite with the role, but the operator would then refuse the bundle: any
+  changed file fails `SHA256SUMS`, and a changed `SHA256SUMS` fails its
+  attestation.
+- Desktop Promote assumes the role through GitHub OIDC, trusted only for
+  `repo:AgentWorkforce/relay-app:environment:desktop-<id>`, and checks it can
+  list the prefix before preparing anything. Before it attests the bundle or
+  writes to either destination, it checks both the pull repository and the
+  pull bucket (`scripts/desktop-pull-destinations.sh preflight`). One that
+  holds a different or incomplete `v<version>` stops the run with nothing
+  written anywhere, so the two never serve different bundles for one profile
+  and version. An incomplete bundle means a `SHA256SUMS` without its
+  attestation, an attestation that does not verify, or a listed file missing,
+  changed or unlisted. One that holds this complete bundle is skipped. It
+  uploads every file, then `SHA256SUMS.sigstore.json`, then `SHA256SUMS`
+  last, so an operator who finds `SHA256SUMS` finds the whole bundle. An
+  interrupted upload resumes only when every object it left is this bundle's
+  file, or an attestation of this `SHA256SUMS`.
+- The role's trust names the environment, not the ref, so the
+  `desktop-<id>` environment's deployment branch and tag rules decide which
+  refs can write the profile's prefix. Desktop Promote is dispatched on
+  `main`, so a pull bucket profile's environment should admit only `main`. A
+  profile that is also Windows-signed shares that environment, and
+  [windows-app.md](windows-app.md) admits `hotfix/*` and `desktop-v*` there
+  as well. A run from those refs can then assume the role, but it cannot
+  deliver a release: the operator accepts only an attestation by
+  `desktop-promote.yml` at `refs/heads/main` from a run on `main`. The most
+  it can do is occupy a version first with a bundle the operator refuses,
+  until a bucket administrator removes it.
 - The attestation is verified the same way: `gh attestation verify --bundle`
   needs no GitHub account or token; it reads only the public Sigstore and
   GitHub trust roots over https (`tuf-repo-cdn.sigstore.dev`,
-  `tuf-repo.github.com`). An operator on a network without them passes
-  `--custom-trusted-root` a `trusted_root.jsonl` made with `gh attestation
-  trusted-root` on a connected machine.
+  `tuf-repo.github.com`). An operator on a network without them sets
+  `AGENT_RELAY_PULL_TRUSTED_ROOT` to a `trusted_root.jsonl` made with `gh
+  attestation trusted-root` on a connected machine; the operator script
+  passes it to `gh attestation verify --custom-trusted-root`.
 
 AgentWorkforce/infra `terraform/modules/aws/desktop-pull-releases` makes the
 bucket, its policy and the publisher role.
@@ -632,8 +660,9 @@ resumes it.
 
 **Rerunning Desktop Promote.** Preparing the request is offline and
 deterministic, so a failed attestation, pull-repository or pull-bucket upload
-can rerun without a feed receipt. The pull release and the pull bucket accept
-a rerun only when their `SHA256SUMS` is identical. The operator-side publisher is separately
+can rerun without a feed receipt. The preflight skips a destination that
+already holds this complete bundle and stops on one that holds anything else,
+before either is written. The operator-side publisher is separately
 idempotent: an identical create resumes its draft, while a different release
 already using the version is refused.
 

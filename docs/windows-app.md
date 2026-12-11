@@ -241,6 +241,13 @@ Desktop Release from a branch and sign its binaries. Automatic candidates
 run on `main` (a `workflow_run` runs from the default branch), so the rules
 admit them.
 
+A signed profile that also has a pull bucket shares this environment with
+the bucket's upload role, which trusts the environment, not the ref, so
+`hotfix/*` and `desktop-v*` runs can assume that role too. They still cannot
+deliver a release through it: see "The pull bucket" in
+[enterprise-distribution.md](enterprise-distribution.md). A pull bucket
+profile that is not signed admits only `main`.
+
 A step named "Resolve Windows signing" decides whether the build is signed.
 It signs only a run from `main`, a `hotfix/*` branch or a `desktop-v*` tag
 (a pushed tag, a dispatch from `main`, from a hotfix branch or from such a

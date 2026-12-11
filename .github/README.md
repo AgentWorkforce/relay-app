@@ -499,11 +499,13 @@ the profile's prefix of a private pull bucket, for a customer whose operator
 reads releases with its own AWS account instead of GitHub
 ([Pull model](../docs/enterprise-distribution.md#pull-model)). Desktop
 Promote assumes `PULL_RELEASES_AWS_ROLE_ARN` through GitHub OIDC (the
-`desktop-<id>` environment is the token's subject; no AWS key is stored),
-checks it can list the prefix before preparing the bundle, and uploads the
-same files under `v<version>/`, `SHA256SUMS.sigstore.json` and then
-`SHA256SUMS` last. A rerun after `SHA256SUMS` exists there passes when it is
-the same and fails otherwise. The bucket's region is the repository variable
+`desktop-<id>` environment is the token's subject, so its deployment rules
+decide which refs may upload; no AWS key is stored), checks it can list the
+prefix before preparing the bundle, and uploads the same files under
+`v<version>/` create-only, `SHA256SUMS.sigstore.json` and then `SHA256SUMS`
+last. Before either pull destination is written, both are checked: one that
+already holds this complete bundle is skipped, and one that holds a different
+or incomplete `v<version>` stops the run. The bucket's region is the repository variable
 `PULL_RELEASES_AWS_REGION` (default `us-west-2`). The action exports and masks
 both. A profile may set either pull destination or both; with neither, the
 promote prints a notice and skips the bundle.
