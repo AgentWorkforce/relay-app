@@ -421,6 +421,10 @@ impl CatalogIndex {
             included,
             status: if included {
                 crate::contract::account::UploadShareStatus::Checking
+            } else if crate::history::delivery::is_erased(&self.delivery, &identity)
+                .unwrap_or(false)
+            {
+                crate::contract::account::UploadShareStatus::Deleted
             } else {
                 crate::contract::account::UploadShareStatus::NotShared
             },

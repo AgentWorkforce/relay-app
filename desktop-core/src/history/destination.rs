@@ -6,8 +6,8 @@ use crate::history::delivery::{
         LimitsContext, PreparedBody, Receiver, ReceiverContext, ReceiverFailure, MAX_IN_FLIGHT,
     },
     AcceptanceLevel, ConflictRecovery, DeliveryAcknowledgment, DeliveryFailure, HeldSession,
-    HistoryExportBatch, IsolationTask, PreparedPayload, PublishedLimits, StoredUpload,
-    MAX_PUBLISHED_BATCH_RECORDS, RETIRED_KINDS, SUPPORTED_KINDS,
+    HistoryExportBatch, IsolationTask, PreparedPayload, PublishedLimits, SessionIdentity,
+    StoredUpload, MAX_PUBLISHED_BATCH_RECORDS, RETIRED_KINDS, SUPPORTED_KINDS,
 };
 use crate::history::migration::MigrationStatus;
 mod legacy_schedules;
@@ -365,53 +365,9 @@ fn wire_body(
     )?;
     Ok(body)
 }
-/// The receiver may add receipt fields; only these decide acknowledgment.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Receipt {
-    protocol_version: u32,
-    batch_id: String,
-    accepted_revision_ids: Vec<String>,
-    unsupported_revision_ids: Vec<String>,
-    acceptance_level: String,
-}
-fn receipt(
-    value: &serde_json::Value,
-    batch: &HistoryExportBatch,
-) -> Result<DeliveryAcknowledgment> {
-    let result = Receipt::deserialize(value).map_err(|_| fail(DeliveryFailure::InvalidPayload))?;
-    require(
-        result.protocol_version == 1
-            && result.batch_id == batch.batch_id
-            && result.acceptance_level == "durable",
-        DeliveryFailure::InvalidPayload,
-    )?;
-    let submitted: HashSet<_> = batch
-        .records
-        .iter()
-        .map(|record| record.revision_id.as_str())
-        .collect();
-    let mut seen = HashSet::new();
-    for id in result
-        .accepted_revision_ids
-        .iter()
-        .chain(&result.unsupported_revision_ids)
-    {
-        require(
-            submitted.contains(id.as_str()) && seen.insert(id),
-            DeliveryFailure::InvalidPayload,
-        )?;
-    }
-    Ok(DeliveryAcknowledgment {
-        batch_id: result.batch_id,
-        accepted_revision_ids: result.accepted_revision_ids,
-        unsupported_revision_ids: result.unsupported_revision_ids,
-        suppressed_revision_ids: vec![],
-        rejected_revision_ids: vec![],
-        isolation_frontier: vec![],
-        acceptance_level: AcceptanceLevel::Durable,
-    })
-}
+mod receipt;
+use receipt::receipt;
+mod erased;
 mod tls;
 use tls::verdict;
 mod post;
@@ -825,6 +781,7 @@ struct Isolation<'a> {
     accepted: Vec<String>,
     rejected: Vec<String>,
     frontier: Vec<IsolationTask>,
+    erased: Vec<SessionIdentity>,
 }
 impl Isolation<'_> {
     fn send(&mut self, batch: &HistoryExportBatch) -> Result<DeliveryAcknowledgment> {
@@ -853,6 +810,7 @@ impl Isolation<'_> {
             DeliveryFailure::UnsupportedEvidence,
         )?;
         self.accepted.extend(ack.accepted_revision_ids);
+        self.erased.extend(ack.erased_sessions);
         Ok(())
     }
 
@@ -1024,6 +982,7 @@ fn send_with_budget(
             rejected_revision_ids: vec![],
             isolation_frontier: vec![],
             acceptance_level: AcceptanceLevel::Durable,
+            erased_sessions: vec![],
         });
     }
     let auth = stage.session()?;
@@ -1042,6 +1001,7 @@ fn send_with_budget(
         accepted: accepted_progress.to_vec(),
         rejected: rejected_progress.to_vec(),
         frontier: frontier_progress.to_vec(),
+        erased: vec![],
     };
     let initial_accepted = isolation.accepted.len();
     let initial_rejected = isolation.rejected.len();
@@ -1090,6 +1050,7 @@ fn send_with_budget(
                     rejected_revision_ids: rejected,
                     isolation_frontier: vec![],
                     acceptance_level: ack.acceptance_level,
+                    erased_sessions: ack.erased_sessions,
                 });
             }
             Err(error) if isolatable(&error) => {
@@ -1174,6 +1135,7 @@ fn send_with_budget(
         rejected_revision_ids: rejected,
         isolation_frontier: isolation.frontier,
         acceptance_level: AcceptanceLevel::Durable,
+        erased_sessions: isolation.erased,
     })
 }
 

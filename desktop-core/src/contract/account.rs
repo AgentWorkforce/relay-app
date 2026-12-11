@@ -441,6 +441,9 @@ pub enum UploadShareStatus {
     /// session has been quiet for the whole window, unless it is kept back
     /// first. `upload_hold_until_ms` says when.
     Waiting,
+    /// Deleted in Agent Relay: the receiver reported the session erased, so
+    /// the uploader turned its upload off and sends nothing more of it.
+    Deleted,
     #[serde(other)]
     Unknown,
 }

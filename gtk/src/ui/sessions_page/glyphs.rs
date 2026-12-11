@@ -16,6 +16,7 @@ pub(super) fn state_color(state: SessionUploadState) -> &'static str {
         | SessionUploadState::Unknown => "orange",
         SessionUploadState::Discovering
         | SessionUploadState::Local
+        | SessionUploadState::Deleted
         | SessionUploadState::Checking => "secondary",
     }
 }

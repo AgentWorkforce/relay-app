@@ -119,6 +119,8 @@ pub(super) fn session_rows_selected_cached_within(
     // Under the organization's oops window a shared session waits locally
     // until it has been quiet for the whole window.
     let oops = OopsWindow::read(config);
+    // Agent Relay reported these erased; their upload is off (delivery::erased).
+    let erased = delivery::erased_sessions(&conn)?;
     let mut rows = Vec::new();
     for (session, identity, included, last_activity_ms, is_agent, metadata, avatar) in listed {
         let observation = keys.and_then(|_| {
@@ -133,7 +135,10 @@ pub(super) fn session_rows_selected_cached_within(
         });
         let family = &families[&identity];
         let hold = oops.hold(&conn, family, &identity, included)?;
-        let state = upload_status(included, family, &pending, &states, hold);
+        let state = match upload_status(included, family, &pending, &states, hold) {
+            "not_shared" if erased.contains(&identity) => "deleted",
+            state => state,
+        };
         let models = metadata
             .model
             .map(|model| vec![model])
@@ -150,6 +155,32 @@ pub(super) fn session_rows_selected_cached_within(
     }
     Ok(rows)
 }
+/// A fast first paint from the collector's durable inventory. No transcript
+/// opens, pending-batch parsing, or proof of upload completion is required.
+/// Included rows stay "checking" until the background pass proves their state.
+pub(super) fn catalog_session_rows(directory: &Path, config: &Config, limit: usize) -> Result<Vec<Value>> {
+    let conn = read_db(directory)?;
+    let positions = delivery::upload_positions(&conn, &config.job_id)?;
+    let erased = delivery::erased_sessions(&conn)?;
+    let store = super::super::history::open_read(&directory.join("history.db"))?;
+    let sessions = super::super::history::catalog(
+        &store,
+        ai_hist::SessionScope::All,
+        recency_candidate_limit(limit),
+    )?;
+    rank_catalog(sessions, limit, false, &store).into_iter().map(|ranked| {
+        let session = ranked.session;
+        let identity = SessionIdentity { source: session.source.as_str().into(), session_id: session.session_id.clone() };
+        let included = delivery::is_shareable(&conn, &identity)?
+            && (!positions.scoped() || positions.member(&identity));
+        Ok(json!({"avatar":ranked.profile.and_then(|profile|profile.avatar),"models":session.models, "source":identity.source,"session_id":identity.session_id,
+            "cwd":session.cwd,"git_branch":session.git_branch,
+            "first_activity_ms":session.first_activity_ms,"last_activity_ms":ranked.last_activity_ms,
+            "is_agent":ranked.is_agent,"host":conductor::host(session.cwd.as_deref()),"originator":session.originator.clone(),"title":title(&session),
+            "included":included,"status":if included {"checking"} else if erased.contains(&identity) {"deleted"} else {"not_shared"}}))
+    }).collect()
+}
+
 /// A listed session's upload status, from its whole family's: what is
 /// pending, the page's proven states, and `hold`, where it stands in the
 /// organization's oops window.

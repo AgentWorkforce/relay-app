@@ -36,7 +36,7 @@ struct SessionStatusCell: View {
         case .local: return CloudTheme.secondary.opacity(0.45)
         case .uploading, .preparing, .waiting, .queued: return CloudTheme.primary
         case .paused, .blocked, .stopped, .unknown: return CloudTheme.warning
-        case .discovering, .checking: return CloudTheme.secondary
+        case .discovering, .checking, .deleted: return CloudTheme.secondary
         }
     }
 }

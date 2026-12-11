@@ -232,7 +232,7 @@ impl SessionFilter {
             SessionFilter::All => true,
             SessionFilter::Pending => state.is_pending(),
             SessionFilter::Uploaded => state == SessionUploadState::Uploaded,
-            SessionFilter::Local => state == SessionUploadState::Local,
+            SessionFilter::Local => matches!(state, SessionUploadState::Local | SessionUploadState::Deleted),
         }
     }
 }

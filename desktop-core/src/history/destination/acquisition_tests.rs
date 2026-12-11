@@ -276,6 +276,7 @@ fn acknowledgment(batch: &HistoryExportBatch, accepted: Vec<String>) -> Delivery
         rejected_revision_ids: vec![],
         isolation_frontier: vec![],
         acceptance_level: AcceptanceLevel::Durable,
+        erased_sessions: vec![],
     }
 }
 impl worker::Receiver for Writer<'_> {

@@ -1541,6 +1541,7 @@ mod tests {
                     rejected_revision_ids: vec![],
                     isolation_frontier: vec![],
                     acceptance_level: delivery::AcceptanceLevel::Durable,
+                    erased_sessions: vec![],
                 })
             }
         }
@@ -2523,6 +2524,7 @@ mod tests {
                     rejected_revision_ids: vec![],
                     isolation_frontier: vec![],
                     acceptance_level: delivery::AcceptanceLevel::Durable,
+                    erased_sessions: vec![],
                 })
             }
         }
@@ -2651,6 +2653,7 @@ mod tests {
                     rejected_revision_ids: vec![],
                     isolation_frontier: vec![],
                     acceptance_level: delivery::AcceptanceLevel::Durable,
+                    erased_sessions: vec![],
                 })
             }
         }
@@ -3958,6 +3961,7 @@ mod tests {
                     rejected_revision_ids: vec![],
                     isolation_frontier: vec![],
                     acceptance_level: delivery::AcceptanceLevel::Durable,
+                    erased_sessions: vec![],
                 })
             }
         }

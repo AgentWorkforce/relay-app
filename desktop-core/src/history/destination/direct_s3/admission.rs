@@ -81,6 +81,7 @@ fn queued(batch_id: &str, revision_ids: &[String]) -> DeliveryAcknowledgment {
         rejected_revision_ids: vec![],
         isolation_frontier: vec![],
         acceptance_level: AcceptanceLevel::Queued,
+        erased_sessions: vec![],
     }
 }
 

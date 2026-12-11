@@ -41,6 +41,8 @@ pub enum SessionUploadState {
     Paused,
     Blocked,
     Stopped,
+    /// Deleted in Agent Relay; its upload is off. See `UploadShareStatus::Deleted`.
+    Deleted,
     Unknown,
 }
 
@@ -48,6 +50,7 @@ impl SessionUploadState {
     pub fn of(session: &UploadSession, status: Option<&StatusView>) -> SessionUploadState {
         match session.status {
             UploadShareStatus::Uploaded => return SessionUploadState::Uploaded,
+            UploadShareStatus::Deleted => return SessionUploadState::Deleted,
             UploadShareStatus::Unknown => return SessionUploadState::Unknown,
             _ => {}
         }
@@ -76,6 +79,7 @@ impl SessionUploadState {
             UploadShareStatus::Waiting => SessionUploadState::Waiting,
             UploadShareStatus::Shared => SessionUploadState::Preparing,
             UploadShareStatus::Checking => SessionUploadState::Checking,
+            UploadShareStatus::Deleted => SessionUploadState::Deleted,
             UploadShareStatus::NotShared | UploadShareStatus::Unknown => {
                 SessionUploadState::Unknown
             }
@@ -95,6 +99,7 @@ impl SessionUploadState {
             SessionUploadState::Paused => "Paused",
             SessionUploadState::Blocked => "Waiting to retry",
             SessionUploadState::Stopped => "Upload stopped",
+            SessionUploadState::Deleted => "Deleted in Agent Relay",
             SessionUploadState::Unknown => "Status unavailable",
         }
     }
@@ -121,6 +126,7 @@ impl SessionUploadState {
             SessionUploadState::Paused => "Enabled for upload. Resume uploads to continue.",
             SessionUploadState::Blocked => "Enabled for upload, but the uploader is stopped or retrying a problem. See the upload status in the header.",
             SessionUploadState::Stopped => "Enabled for upload, but a problem stopped uploads. Queued records are preserved; retry uploads from the upload status in the header.",
+            SessionUploadState::Deleted => "Deleted in Agent Relay, so it is not uploading. Its Upload is off and nothing more of it leaves this computer. This does not restore it in Agent Relay.",
             SessionUploadState::Unknown => "Enabled for upload, but delivery status is not available yet.",
         }
     }
@@ -137,6 +143,7 @@ impl SessionUploadState {
             SessionUploadState::Checking => "arrow.triangle.2.circlepath",
             SessionUploadState::Paused => "pause.circle",
             SessionUploadState::Blocked | SessionUploadState::Stopped => "exclamationmark.circle",
+            SessionUploadState::Deleted => "stop.circle",
             SessionUploadState::Unknown => "questionmark.circle",
         }
     }
@@ -155,6 +162,7 @@ impl SessionUploadState {
             | SessionUploadState::Paused
             | SessionUploadState::Blocked
             | SessionUploadState::Stopped
+            | SessionUploadState::Deleted
             | SessionUploadState::Unknown => None,
         }
     }
@@ -165,6 +173,7 @@ impl SessionUploadState {
             self,
             SessionUploadState::Discovering
                 | SessionUploadState::Local
+                | SessionUploadState::Deleted
                 | SessionUploadState::Uploaded
                 | SessionUploadState::Checking
         )
@@ -186,3 +195,7 @@ pub fn upload_label(state: SessionUploadState, session: &UploadSession, now_ms: 
         _ => state.icon_title().to_string(),
     }
 }
+
+#[cfg(test)]
+#[path = "session_state/tests.rs"]
+mod tests;

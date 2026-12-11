@@ -86,6 +86,7 @@ impl LocalSessionQuery {
                     "checking",
                     "paused",
                     "blocked",
+                    "deleted",
                     "unknown",
                 ]
                 .contains(&term.value.to_lowercase().as_str())

@@ -50,6 +50,7 @@ fn sent(conn: &Connection, job: &str) -> HashSet<String> {
                 rejected_revision_ids: vec![],
                 isolation_frontier: vec![],
                 acceptance_level: delivery::AcceptanceLevel::Durable,
+                erased_sessions: vec![],
             },
             &|| now,
         )

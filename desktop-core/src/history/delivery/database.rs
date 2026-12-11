@@ -12,6 +12,7 @@ pub fn open_for_capture(path: &std::path::Path) -> Result<Connection> {
     sidecar::migrate_initialized(path, |conn| {
         schema::init(conn)?;
         policy::init(conn)?;
+        erased::init(conn)?;
         schema::rebuild(conn, || feed::store(conn))
     })
 }
@@ -207,6 +208,7 @@ fn open_upload_state(path: &std::path::Path) -> Result<Connection> {
     let conn = sidecar::open(path, false)?;
     schema::init(&conn)?;
     policy::init(&conn)?;
+    erased::init(&conn)?;
     Ok(conn)
 }
 /// Read upload state without writing, for status and listings.

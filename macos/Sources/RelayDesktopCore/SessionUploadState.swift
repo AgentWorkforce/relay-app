@@ -17,7 +17,7 @@ public struct UploaderGate: Equatable, Sendable {
 /// A session row's upload state. Delivery is separate from permission to
 /// upload: `shared` only proves permission.
 public enum SessionUploadState: String, CaseIterable {
-    case local, discovering, preparing, waiting, queued, uploading, uploaded, checking, paused, blocked, stopped, unknown
+    case local, discovering, preparing, waiting, queued, uploading, uploaded, checking, paused, blocked, stopped, deleted, unknown
 
     public init(session: UploadSession, status: UploaderStatus?) {
         self.init(session: session, gate: UploaderGate(status: status))
@@ -25,6 +25,7 @@ public enum SessionUploadState: String, CaseIterable {
 
     public init(session: UploadSession, gate: UploaderGate) {
         if session.status == .uploaded { self = .uploaded; return }
+        if session.status == .deleted { self = .deleted; return }
         if session.status == .unknown { self = .unknown; return }
         if !session.included { self = .local; return }
         if gate.paused { self = .paused; return }
@@ -42,6 +43,7 @@ public enum SessionUploadState: String, CaseIterable {
         case .waiting: self = .waiting
         case .shared: self = .preparing
         case .checking: self = .checking
+        case .deleted: self = .deleted
         case .notShared, .unknown: self = .unknown
         }
     }
@@ -59,6 +61,7 @@ public enum SessionUploadState: String, CaseIterable {
         case .paused: return "Paused"
         case .blocked: return "Waiting to retry"
         case .stopped: return "Upload stopped"
+        case .deleted: return "Deleted in Agent Relay"
         case .unknown: return "Status unavailable"
         }
     }
@@ -77,6 +80,7 @@ public enum SessionUploadState: String, CaseIterable {
         case .checking: return "arrow.triangle.2.circlepath"
         case .paused: return "pause.circle"
         case .blocked, .stopped: return "exclamationmark.circle"
+        case .deleted: return "stop.circle"
         case .unknown: return "questionmark.circle"
         }
     }
@@ -94,12 +98,13 @@ public enum SessionUploadState: String, CaseIterable {
         case .paused: return "Enabled for upload. Resume uploads to continue."
         case .blocked: return "Enabled for upload, but the uploader is stopped or retrying a problem. See the upload status in the header."
         case .stopped: return "Enabled for upload, but a problem stopped uploads. Queued records are preserved; retry uploads from the upload status in the header."
+        case .deleted: return "Deleted in Agent Relay, so it is not uploading. Its Upload is off and nothing more of it leaves this computer. This does not restore it in Agent Relay."
         case .unknown: return "Enabled for upload, but delivery status is not available yet."
         }
     }
 
     /// Not yet confirmed is not waiting to upload.
-    public var isPending: Bool { self != .local && self != .uploaded && self != .discovering && self != .checking }
+    public var isPending: Bool { self != .local && self != .deleted && self != .uploaded && self != .discovering && self != .checking }
 
     /// How far this session is through preparing → queued → uploading → uploaded.
     public var pipelineProgress: Double? {
@@ -108,7 +113,7 @@ public enum SessionUploadState: String, CaseIterable {
         case .queued: return 0.5
         case .uploading: return 0.75
         case .uploaded: return 1
-        case .local, .discovering, .waiting, .checking, .paused, .blocked, .stopped, .unknown: return nil
+        case .local, .discovering, .waiting, .checking, .paused, .blocked, .stopped, .deleted, .unknown: return nil
         }
     }
 
@@ -138,7 +143,7 @@ public enum SessionUploadFilter: String, CaseIterable, Identifiable {
         case .all: return true
         case .pending: return state.isPending
         case .uploaded: return state == .uploaded
-        case .local: return state == .local
+        case .local: return state == .local || state == .deleted
         }
     }
 }

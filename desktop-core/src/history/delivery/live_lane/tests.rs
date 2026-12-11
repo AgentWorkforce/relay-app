@@ -67,6 +67,7 @@ fn ack(conn: &Connection, c: &ClaimedBatch) {
             rejected_revision_ids: vec![],
             isolation_frontier: vec![],
             acceptance_level: AcceptanceLevel::Durable,
+            erased_sessions: vec![],
         },
         &|| 100,
     )

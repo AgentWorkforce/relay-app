@@ -39,7 +39,7 @@ use serde_json::{json, Value};
 #[cfg(test)]
 use session_rows::{pending_batches, session_rows_selected_within};
 #[cfg(test)]
-use session_rows::{session_rows, session_rows_within};
+use session_rows::{catalog_session_rows, session_rows, session_rows_within};
 use std::{
     collections::{HashMap, HashSet},
     fs,
@@ -460,31 +460,6 @@ const STATUS_CACHE: &str = "session-status.json";
 
 mod ranking;
 use ranking::*;
-
-/// A fast first paint from the collector's durable inventory. No transcript
-/// opens, pending-batch parsing, or proof of upload completion is required.
-/// Included rows stay "checking" until the background pass proves their state.
-fn catalog_session_rows(directory: &Path, config: &Config, limit: usize) -> Result<Vec<Value>> {
-    let conn = read_db(directory)?;
-    let positions = delivery::upload_positions(&conn, &config.job_id)?;
-    let store = super::history::open_read(&directory.join("history.db"))?;
-    let sessions = super::history::catalog(
-        &store,
-        ai_hist::SessionScope::All,
-        recency_candidate_limit(limit),
-    )?;
-    rank_catalog(sessions, limit, false, &store).into_iter().map(|ranked| {
-        let session = ranked.session;
-        let identity = SessionIdentity { source: session.source.as_str().into(), session_id: session.session_id.clone() };
-        let included = delivery::is_shareable(&conn, &identity)?
-            && (!positions.scoped() || positions.member(&identity));
-        Ok(json!({"avatar":ranked.profile.and_then(|profile|profile.avatar),"models":session.models, "source":identity.source,"session_id":identity.session_id,
-            "cwd":session.cwd,"git_branch":session.git_branch,
-            "first_activity_ms":session.first_activity_ms,"last_activity_ms":ranked.last_activity_ms,
-            "is_agent":ranked.is_agent,"host":conductor::host(session.cwd.as_deref()),"originator":session.originator.clone(),"title":title(&session),
-            "included":included,"status":if included {"checking"} else {"not_shared"}}))
-    }).collect()
-}
 
 /// The harness's title from RelayHistory, when present and non-blank.
 fn catalog_title(value: Option<&str>) -> Option<&str> {
@@ -1934,6 +1909,7 @@ mod tests {
                 rejected_revision_ids: vec![],
                 isolation_frontier: vec![],
                 acceptance_level: delivery::AcceptanceLevel::Durable,
+                erased_sessions: vec![],
             };
             delivery::acknowledge(conn, &claim.lease, &ack, &|| now).unwrap();
         }
@@ -3706,6 +3682,31 @@ mod tests {
             .unwrap()["status"]
             .clone()
     }
+    /// A session Agent Relay reported erased on upload (delivery::erased:
+    /// excluded with an explicit deny, and marked) lists as deleted, in the
+    /// fast first paint as in the full listing; one the person merely turned
+    /// off still lists as not shared, and turning it on again clears the mark.
+    #[test]
+    fn a_session_erased_in_agent_relay_lists_as_deleted() {
+        let (dir, config) = fixture(SharingMode::All);
+        let conn = db(dir.path()).unwrap();
+        let identity = |session: &str| parse_key(&format!("claude:{session}")).unwrap();
+        acknowledge_everything(&conn, &config.job_id);
+        delivery::set_session_excluded(&conn, &identity("old"), true).unwrap();
+        delivery::set_session_excluded(&conn, &parse_key("codex:recent").unwrap(), true).unwrap();
+        conn.execute("INSERT INTO delivery_erased_sessions(source,session_id,erased_ms) VALUES('claude','old',1)", []).unwrap();
+        assert_eq!(status_of(dir.path(), &config, "old"), "deleted");
+        assert_eq!(status_of(dir.path(), &config, "recent"), "not_shared");
+        let painted = catalog_session_rows(dir.path(), &config, 500).unwrap();
+        let first =
+            |id: &str| painted.iter().find(|r| r["session_id"] == id).unwrap()["status"].clone();
+        assert_eq!(first("old"), "deleted");
+        assert_eq!(first("recent"), "not_shared");
+        conn.execute("DELETE FROM delivery_exclusions WHERE session_id='old'", [])
+            .unwrap();
+        assert!(!delivery::is_erased(&conn, &identity("old")).unwrap());
+    }
+
     #[test]
     fn a_delivered_session_is_uploaded_while_the_job_has_a_backlog() {
         let (dir, config) = fixture(SharingMode::All);
@@ -3921,6 +3922,7 @@ mod tests {
             rejected_revision_ids: vec![],
             isolation_frontier: vec![],
             acceptance_level: delivery::AcceptanceLevel::Durable,
+            erased_sessions: vec![],
         };
         delivery::acknowledge(conn, &claim.lease, &ack, &|| now).unwrap();
     }

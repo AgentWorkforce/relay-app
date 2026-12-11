@@ -13143,6 +13143,9 @@ public enum UploadShareStatus: String, Codable, CaseIterable, Hashable, Sendable
     /// session has been quiet for the whole window, unless it is kept back
     /// first. `upload_hold_until_ms` says when.
     case waiting
+    /// Deleted in Agent Relay: the receiver reported the session erased, so
+    /// the uploader turned its upload off and sends nothing more of it.
+    case deleted
 
     /// A value this build does not know reads as `unknown`.
     public init(from decoder: Decoder) throws {

@@ -205,6 +205,7 @@ fn a_deferral_cannot_restore_attempts_after_a_sibling_ack_reset_them() {
         rejected_revision_ids: vec![],
         isolation_frontier: vec![],
         acceptance_level: delivery::AcceptanceLevel::Durable,
+        erased_sessions: vec![],
     };
     delivery::acknowledge(&conn, &first.lease, &ack, &|| 1_000).unwrap();
     assert_eq!(row(&conn, &job).0, 0);
