@@ -1,11 +1,11 @@
 # Devin automatic wake-up validation
 
 This review branch is held. It is not a released Desktop build, and a signed
-Desktop end-to-end result has not been recorded. This branch retains Desktop
-main's Core revision `3a6a4d00616d76e760c2969a14c030e545180944`, including
-merged relay #2400. It also needs relay #2414's managed ACP route fix before
-another signed test. Application review and signed end-to-end validation
-remain required.
+Desktop end-to-end result has not been recorded. Both platform manifests pin
+Core `6357f8b4b4da17ea57671a5753ba01775c928b59`, merged relay #2414, which
+routes the managed ACP handshake to Desktop. It includes the current main's
+exclusive Devin claims and Antigravity changes. Application review and signed
+end-to-end validation remain required.
 
 Connecting Devin prepares automatic wake-up by default. Repair, reconnect and
 workspace changes retain an explicit Off preference. Status reads do not write
@@ -44,9 +44,12 @@ automatically repeated. Receipt requests run independently of native controls.
   and the native app launched the signed helper with its managed arguments.
   Bootstrap still failed: the public Core router did not route
   `POST /devin/acp` to Desktop's private handler. Relay #2414 adds that exact
-  route and regressions for forwarding and unavailable handlers. Its reviewed
-  revision must be pinned in both manifests and locks before a new signed
-  candidate repeats the live checks. Neither candidate proves automatic wake.
+  route and regressions for forwarding and unavailable handlers. Its merged
+  revision is now pinned for the next signed candidate. Core platform CI is
+  green; the Linux library lane's pre-existing Codex steering test passed on
+  one same-head rerun (3,708 library tests passed). A new signed candidate
+  must repeat the live checks. Neither installed candidate proves automatic
+  wake.
 - The candidate's CLI help gate found `devin-acp --help` exiting before
   answering. Help now exits successfully before runtime or account setup;
   the existing binary command-surface regression passes locally.
