@@ -219,7 +219,16 @@ final class AppModel {
             await self.refreshSessions()
         }
     }
-    func firstSessionPage() async { sessionQueryChanged(); sessionQueryTask?.cancel(); await refreshSessions() }
+    func firstSessionPage() async {
+        sessionQueryChanged()
+        sessionQueryTask?.cancel()
+        await refreshSessions()
+        // A concurrent read coalesces this request. Wait for its current
+        // replacement, rather than returning with a first page still pending.
+        if isLoadingSessions {
+            await withCheckedContinuation { sessionReadWaiters.append($0) }
+        }
+    }
 
     var showsSessionSearch = false
     var sessionSort = LocalSessionSort() { didSet { if oldValue != sessionSort { sessionQueryChanged() } } }
@@ -1956,6 +1965,7 @@ final class AppModel {
     /// before one is stale and is read again.
     @ObservationIgnored private var selectionRevision = 0
     @ObservationIgnored private var sessionsReadAgain = false
+    @ObservationIgnored private var sessionReadWaiters: [CheckedContinuation<Void, Never>] = []
 
     func refreshSessions() async {
         guard phase == .attached else { return }
@@ -1963,19 +1973,27 @@ final class AppModel {
             sessionsReadAgain = true
             return
         }
+        isLoadingSessions = true
+        defer {
+            isLoadingSessions = false
+            let waiters = sessionReadWaiters
+            sessionReadWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
+        // Keep the coalesced reads in the same loading interval. An untracked
+        // follow-up Task leaves an idle gap that is not actually a drained page.
+        repeat {
+            sessionsReadAgain = false
+            await readSessionsPage()
+        } while sessionsReadAgain && phase == .attached
+    }
+
+    private func readSessionsPage() async {
         if client.offers(CoreMethod.uploaderSessionsQuery), sessionSort.column == .reasoning { sessionSort = LocalSessionSort() }
         let revision = connectionRevision
         let selection = selectionRevision
         let titleRevision = relay.titleWriteRevision
         let queryRevision = sessionQueryRevision
-        isLoadingSessions = true
-        defer {
-            isLoadingSessions = false
-            if sessionsReadAgain {
-                sessionsReadAgain = false
-                Task { await refreshSessions() }
-            }
-        }
         do {
             let response: UploadSessions
             var queriedPage: SessionQueryPage?

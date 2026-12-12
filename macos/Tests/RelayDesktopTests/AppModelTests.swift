@@ -345,6 +345,44 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(core.calls.contains { $0.method == "uploader.sessions.list" })
     }
 
+    func testFirstSessionPageWaitsForAnActiveReadAndItsReplacement() async {
+        let initialRead = DispatchSemaphore(value: 0)
+        let replacementRead = DispatchSemaphore(value: 0)
+        defer { initialRead.signal(); replacementRead.signal() }
+        let requests = Locked(0)
+        core.on("uploader.sessions.query") { _ in
+            requests.value += 1
+            if requests.value == 1 { initialRead.wait() }
+            else if requests.value == 2 { replacementRead.wait() }
+            return ["sessions": [], "local_sessions": [], "revision": 42, "unchanged": false,
+                    "verification_pending": false, "candidates_scanned": 0, "next_cursor": NSNull()]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let initialStarted = await eventually { requests.value == 1 && model.isLoadingSessions }
+        XCTAssertTrue(initialStarted)
+        var firstPageStarted = false
+        var firstPageFinished = false
+        let firstPage = Task {
+            firstPageStarted = true
+            await model.firstSessionPage()
+            firstPageFinished = true
+        }
+        let requested = await eventually { firstPageStarted }
+        XCTAssertTrue(requested)
+        initialRead.signal()
+        let replacementStarted = await eventually { requests.value == 2 }
+        XCTAssertTrue(replacementStarted)
+        XCTAssertTrue(model.isLoadingSessions)
+        XCTAssertFalse(firstPageFinished, "First page must wait for the replacement of the stale in-flight read")
+        replacementRead.signal()
+        await firstPage.value
+        XCTAssertFalse(model.isLoadingSessions, "Returning from First page must leave no coalesced history read")
+        XCTAssertEqual(model.queriedLocalSessions?.count, 0)
+    }
+
     func testCoreQueryFencesResponseFromAnEarlierSearch() async throws {
         let oldReply = DispatchSemaphore(value: 0)
         defer { oldReply.signal() }
