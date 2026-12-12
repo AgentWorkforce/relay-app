@@ -21,73 +21,6 @@ fn string(value: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// Trades the browser sign-in's short-lived handoff token for a renewable
-/// session. The handoff arrives on a loopback redirect, so Cloud keeps the
-/// refresh token out of it; `code_verifier` proves this core opened that
-/// sign-in (it matches the challenge on the login URL). Single use.
-pub async fn exchange_handoff(
-    handoff: &CloudSession,
-    code_verifier: &Secret,
-) -> Result<CloudSession, CloudError> {
-    let site = validated_base_url(&handoff.site_url).ok_or(CloudError::Rejected)?;
-    let answer = post_from_site(
-        &site,
-        format!("{}/auth/desktop/session", api_base(&site)),
-        Some(handoff.access_token.expose().to_string()),
-        json!({ "codeVerifier": code_verifier.expose() }),
-        Duration::from_secs(10),
-    )
-    .await
-    .map_err(|_| CloudError::Unreachable)?;
-    if !answer.ok() {
-        return Err(status_error(&answer));
-    }
-    let body = answer.inner();
-    let (Some(access), Some(refresh)) = (string(body, "accessToken"), string(body, "refreshToken"))
-    else {
-        return Err(CloudError::Status {
-            status: answer.status,
-            message: Some("Agent Relay did not return a renewable session.".into()),
-        });
-    };
-    Ok(CloudSession {
-        access_token: Secret::new(access),
-        access_token_expires_at: string(body, "accessTokenExpiresAt"),
-        refresh_token: Some(Secret::new(refresh)),
-        refresh_token_expires_at: string(body, "refreshTokenExpiresAt"),
-        site_url: site,
-    })
-}
-
-/// A JSON POST to `site` that names the site's public origin in `Origin`, as
-/// the site asks of a native client. A site that does not check it ignores it.
-pub(crate) async fn post_from_site(
-    site: &str,
-    url: String,
-    bearer: Option<String>,
-    body: Value,
-    timeout: Duration,
-) -> Result<cloud_http::Answer, cloud_http::Unreachable> {
-    let origin = url::Url::parse(site)
-        .map_err(|_| cloud_http::Unreachable)?
-        .origin()
-        .ascii_serialization();
-    tokio::task::spawn_blocking(move || {
-        let headers = [("Origin", origin.as_str())];
-        cloud_http::send_blocking_with_headers(
-            "POST",
-            &url,
-            bearer.as_deref(),
-            &headers,
-            Some(&body),
-            timeout,
-        )
-        .map_err(|_| cloud_http::Unreachable)
-    })
-    .await
-    .unwrap_or(Err(cloud_http::Unreachable))
-}
-
 /// Revokes a refresh token so it cannot be used again. Best effort.
 pub async fn revoke(session: &CloudSession) {
     let (Some(refresh), Some(site)) = (
@@ -186,8 +119,10 @@ pub async fn resolve_workspace(
     decode_resolution(site_url, &value, &id)
 }
 
+mod handoff;
 mod recovery;
 pub mod self_tokens;
+pub use handoff::exchange_handoff;
 pub use recovery::resolve_workspace_for_recovery;
 
 /// Reads a resolve answer, bare or in a `data` envelope. A production build
@@ -596,47 +531,5 @@ mod tests {
         assert_eq!(kept.refresh_token.unwrap().expose(), "refresh");
         file.remove();
         assert!(!file.path.exists());
-    }
-
-    /// Serves one JSON answer on loopback and hands back the request head it
-    /// read. The body is read too before answering: closing a socket with
-    /// unread bytes resets the connection, which macOS reports to the client
-    /// before the answer.
-    fn one_answer(body: Value) -> (String, std::thread::JoinHandle<String>) {
-        use crate::history::cloud::tests::{read_http_request, write_http_response};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let site = format!("http://{}", listener.local_addr().unwrap());
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            let (line, headers, _) = read_http_request(&mut stream);
-            write_http_response(&mut stream, "200 OK", &body.to_string());
-            let origin = headers.get("origin").cloned().unwrap_or_default();
-            format!("{}\norigin: {origin}", line.trim_end()).to_lowercase()
-        });
-        (site, server)
-    }
-
-    /// The handoff exchange is a JSON POST to the site, so it names the
-    /// site's origin; the answer is read as before.
-    #[tokio::test]
-    async fn the_handoff_exchange_names_the_site_origin() {
-        let (site, server) = one_answer(
-            json!({"accessToken": "synthetic-access", "refreshToken": "synthetic-refresh"}),
-        );
-        let handoff = CloudSession {
-            access_token: Secret::new("synthetic-handoff"),
-            access_token_expires_at: None,
-            refresh_token: None,
-            refresh_token_expires_at: None,
-            site_url: site.clone(),
-        };
-        let session = exchange_handoff(&handoff, &Secret::new("synthetic-verifier"))
-            .await
-            .unwrap();
-        let request = server.join().unwrap();
-        assert!(request.starts_with("post /cloud/api/v1/auth/desktop/session "));
-        assert!(request.ends_with(&format!("\norigin: {site}")), "{request}");
-        assert_eq!(session.access_token.expose(), "synthetic-access");
-        assert_eq!(session.refresh_token.unwrap().expose(), "synthetic-refresh");
     }
 }

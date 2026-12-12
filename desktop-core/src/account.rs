@@ -811,6 +811,7 @@ impl Account {
         start: Start,
     ) {
         let epoch = self.epoch.load(Ordering::SeqCst);
+        let browser = matches!(start, Start::Browser(_));
         let session = match start {
             Start::Continue => self
                 .default_session(attempt, &site, install.target.workspace_id.as_deref())
@@ -820,12 +821,18 @@ impl Account {
             Start::Reused(session) => Ok(session),
             Start::EnrollmentKey(login) => self.enrollment_key_session(attempt, login, &site).await,
         };
+        // A browser sign-in that could not be finished says why in fixed
+        // words; the connected session stays.
+        let mut reason = None;
         let kept = match session {
             Ok(session) => {
                 self.keep_renewed(attempt, epoch, &site, &install, &session)
                     .await
             }
-            Err(error) => Err(error.message),
+            Err(error) => {
+                reason = browser.then(|| error.message.clone());
+                Err(error.message)
+            }
         };
         {
             let mut current = self.attempt.lock().unwrap();
@@ -836,6 +843,9 @@ impl Account {
             current.task = None;
         }
         self.show_install(Some(&install));
+        if reason.is_some() {
+            self.update(|account| account.error = reason);
+        }
         self.announce(&self.status());
         if let (Some(telemetry), Ok(())) = (&self.telemetry, &kept) {
             telemetry.sign_in_completed();
@@ -1086,26 +1096,6 @@ impl Account {
                 },
             );
         }
-    }
-
-    /// The browser's return, traded for a renewable session. When the trade
-    /// fails the attempt ends with why: the return's handoff session is
-    /// short-lived and Cloud never marks it as this desktop's, so it is
-    /// never kept.
-    async fn browser_session(
-        &self,
-        login: &BrowserLogin,
-        site: &str,
-    ) -> Result<CloudSession, LoginError> {
-        let handoff = tokio::time::timeout(BROWSER_WAIT, login.receive(site))
-            .await
-            .map_err(|_| LoginError {
-                state: "expired",
-                message: "Browser sign-in timed out. Try again.".into(),
-            })?;
-        crate::cloud_api::exchange_handoff(&handoff, login.verifier())
-            .await
-            .map_err(|error| login_failure::exchange_failed(&error))
     }
 
     async fn connect(

@@ -1669,7 +1669,9 @@ final class AppModel {
             requestIdentityStartedAtMs = Int(Date().timeIntervalSince1970 * 1000)
         }
         previousPhase = after
-        if snapshot.account.state.isFailure {
+        // Signed in, the error is why a renewal did not finish; the session
+        // stays.
+        if snapshot.account.state.isFailure || snapshot.account.state == .signedIn {
             if signInError != snapshot.account.error { signInError = snapshot.account.error }
         } else if snapshot.account.state != .signedOut, signInError != nil {
             signInError = nil

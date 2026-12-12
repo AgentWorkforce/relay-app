@@ -2320,7 +2320,32 @@ async fn a_failed_exchange_ends_the_sign_in(
             json!({"sharing": "new", "flow": "browser"}),
         )
         .await;
-    let link = started["verification_url_complete"]
+    fail(&mut harness.cloud.state.lock().unwrap());
+    let handoff = return_from_browser(&harness, &started).await;
+    eventually("sign-in failed", || harness.account_state() == "error").await;
+    let account = client.ok("account.status", json!({})).await;
+    assert_eq!(account["error"], message);
+    let exchange = harness.cloud.requests(EXCHANGE);
+    assert_eq!(exchange.len(), 1);
+    assert_eq!(exchange[0].bearer.as_deref(), Some(handoff.as_str()));
+    shows_no_secret(&harness, &account, &handoff);
+    assert!(harness.store()["cloudSession"].is_null());
+    assert!(harness.probe.calls("cloud").is_empty());
+    assert!(harness
+        .cloud
+        .requests("/cloud/api/v1/auth/whoami")
+        .is_empty());
+    harness.stop().await;
+}
+
+const EXCHANGE: &str = "/cloud/api/v1/auth/desktop/session";
+const REFUSED_EXCHANGE: &str = "Agent Relay refused to finish this sign-in (HTTP 500). Try again.";
+
+/// Comes back from the browser to the loopback receiver named in `report`'s
+/// link with a fresh handoff, as Cloud does once the person approves.
+/// Answers the handoff.
+async fn return_from_browser(harness: &Harness, report: &Value) -> String {
+    let link = report["verification_url_complete"]
         .as_str()
         .unwrap()
         .replace("%3D", "=")
@@ -2333,31 +2358,39 @@ async fn a_failed_exchange_ends_the_sign_in(
         .next()
         .unwrap()
         .to_string();
-    fail(&mut harness.cloud.state.lock().unwrap());
     let (handoff, _) = harness.cloud.issue();
     let answer = reqwest_get(&format!(
         "{redirect}?access_token={handoff}&api_url={}/cloud&access_token_expires_at=2099-01-01T00:00:00Z",
         harness.cloud.site_url
     ))
     .await;
-    assert!(answer.starts_with("HTTP/1.1 200"));
-    eventually("sign-in failed", || harness.account_state() == "error").await;
-    let account = client.ok("account.status", json!({})).await;
-    assert_eq!(account["error"], message);
-    let exchange = harness.cloud.requests("/cloud/api/v1/auth/desktop/session");
-    assert_eq!(exchange.len(), 1);
-    assert_eq!(exchange[0].bearer.as_deref(), Some(handoff.as_str()));
-    let verifier = exchange[0].body["codeVerifier"].as_str().unwrap();
-    let shown = account.to_string();
-    assert!(!shown.contains(&handoff), "{shown}");
-    assert!(!shown.contains(verifier), "{shown}");
-    assert!(harness.store()["cloudSession"].is_null());
-    assert!(harness.probe.calls("cloud").is_empty());
-    assert!(harness
-        .cloud
-        .requests("/cloud/api/v1/auth/whoami")
-        .is_empty());
-    harness.stop().await;
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    handoff
+}
+
+/// Neither the handoff, the verifier nor any session the exchanges
+/// returned shows in `shown` or in the request log's entries for this
+/// Cloud.
+fn shows_no_secret(harness: &Harness, shown: &Value, handoff: &str) {
+    let exchanges = harness.cloud.requests(EXCHANGE);
+    assert!(!exchanges.is_empty());
+    let log: Vec<String> = agent_relay_node::relay::request_log::snapshot()
+        .entries
+        .iter()
+        .filter(|entry| entry.endpoint.starts_with(&harness.cloud.site_url))
+        .map(|entry| serde_json::to_string(entry).unwrap())
+        .collect();
+    // The log is shared by every test in this binary and bounded, so this
+    // checks what it kept; the unit tests check the exchange is logged.
+    let logged = log.join("\n");
+    let shown = shown.to_string();
+    for exchange in &exchanges {
+        let verifier = exchange.body["codeVerifier"].as_str().unwrap();
+        for text in [&shown, &logged] {
+            assert!(!text.contains(handoff), "{text}");
+            assert!(!text.contains(verifier), "{text}");
+        }
+    }
 }
 
 #[tokio::test]
@@ -2385,6 +2418,126 @@ async fn a_browser_sign_in_whose_exchange_returns_no_refresh_token_keeps_nothing
         "Agent Relay did not return a renewable session, so sign-in did not finish. Try again.",
     )
     .await;
+}
+
+/// Saved credentials Cloud refuses outright continue the sign-in in the
+/// browser; when that browser sign-in cannot be finished the attempt ends
+/// with why, and the saved credentials are left as they were.
+#[tokio::test]
+async fn a_browser_retry_of_refused_saved_credentials_whose_exchange_fails_says_why() {
+    let harness = Harness::start_with(|cloud, setup| {
+        keep_live_session(cloud, setup);
+        cloud.expire_access();
+        cloud.state.lock().unwrap().refresh_tokens.clear();
+        cloud.state.lock().unwrap().exchange_fails = true;
+    })
+    .await;
+    let mut client = harness.client().await;
+    client
+        .ok("account.sign_in", json!({"sharing": "selected"}))
+        .await;
+    eventually("browser after saved rejection", || {
+        harness.account_state() == "pending_approval"
+    })
+    .await;
+    let saved = harness.store()["cloudSession"].clone();
+    let report = client.ok("account.status", json!({})).await;
+    let handoff = return_from_browser(&harness, &report).await;
+    eventually("sign-in failed", || harness.account_state() == "error").await;
+    let account = client.ok("account.status", json!({})).await;
+    assert_eq!(account["error"], REFUSED_EXCHANGE);
+    assert!(account["verification_url_complete"].is_null());
+    shows_no_secret(&harness, &account, &handoff);
+    assert_eq!(harness.store()["cloudSession"], saved);
+    assert!(harness.probe.calls("cloud").is_empty());
+    harness.stop().await;
+}
+
+/// Signing in again while this computer stays connected: a browser
+/// sign-in that cannot be finished keeps the connection and says why, and
+/// the next renewal that works clears the reason.
+#[tokio::test]
+async fn a_renewal_whose_exchange_fails_says_why_until_a_retry_works() {
+    let harness = Harness::start_with(|cloud, setup| {
+        setup.probe.state.lock().unwrap().installs = vec![FakeProbe::connected(&cloud.site_url)];
+    })
+    .await;
+    eventually("discovered", || harness.account_state() == "signed_in").await;
+    let kept = harness.store()["cloudSession"].clone();
+    let mut client = harness.client().await;
+    harness.cloud.state.lock().unwrap().exchange_fails = true;
+    let started = client
+        .ok(
+            "account.sign_in",
+            json!({"sharing": "new", "flow": "browser"}),
+        )
+        .await;
+    assert_eq!(started["state"], "pending_approval");
+    let handoff = return_from_browser(&harness, &started).await;
+    eventually("renewal ended with why", || {
+        harness.account.status().error.as_deref() == Some(REFUSED_EXCHANGE)
+    })
+    .await;
+    let account = client.ok("account.status", json!({})).await;
+    assert_eq!(account["state"], "signed_in");
+    assert_eq!(account["error"], REFUSED_EXCHANGE);
+    shows_no_secret(&harness, &account, &handoff);
+    // Still connected as before: nothing kept, nothing reconnected.
+    assert_eq!(harness.store()["cloudSession"], kept);
+    assert!(harness.account.uploader.target().is_some());
+    assert!(harness.probe.calls("cloud").is_empty());
+
+    harness.cloud.state.lock().unwrap().exchange_fails = false;
+    let started = client
+        .ok(
+            "account.sign_in",
+            json!({"sharing": "new", "flow": "browser"}),
+        )
+        .await;
+    assert!(started["error"].is_null());
+    return_from_browser(&harness, &started).await;
+    eventually("renewed", || {
+        harness.store()["cloudSession"]["accessToken"].is_string()
+    })
+    .await;
+    eventually("signed in", || harness.account_state() == "signed_in").await;
+    let account = client.ok("account.status", json!({})).await;
+    assert!(account["error"].is_null(), "{account}");
+    assert!(harness.probe.calls("cloud").is_empty());
+    harness.stop().await;
+}
+
+/// Connecting a workspace with no session asks for a browser sign-in;
+/// when that cannot be finished the call answers `not_signed_in` with why
+/// and the account shows what it did before.
+#[tokio::test]
+async fn connect_workspace_whose_browser_exchange_fails_answers_not_signed_in() {
+    let harness = Harness::start().await;
+    harness.cloud.state.lock().unwrap().exchange_fails = true;
+    let mut client = harness.client().await;
+    let before = client.ok("account.status", json!({})).await;
+    let ((kind, message), handoff) = tokio::join!(
+        client.error(
+            "account.connect_workspace",
+            json!({"workspace_id": WORKSPACE}),
+        ),
+        async {
+            eventually("browser sign-in", || {
+                harness.account_state() == "pending_approval"
+            })
+            .await;
+            let report = serde_json::to_value(harness.account.report()).unwrap();
+            return_from_browser(&harness, &report).await
+        }
+    );
+    assert_eq!(kind, "not_signed_in");
+    assert_eq!(message, REFUSED_EXCHANGE);
+    let account = client.ok("account.status", json!({})).await;
+    assert_eq!(account, before);
+    shows_no_secret(&harness, &account, &handoff);
+    assert!(harness.store()["cloudSession"].is_null());
+    assert!(harness.store()["cloud"].is_null());
+    harness.stop().await;
 }
 
 #[tokio::test]

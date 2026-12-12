@@ -3423,6 +3423,29 @@ final class AppModelTests: XCTestCase {
         model.shutdown()
     }
 
+    /// Signed in, a renewal that could not finish says why while the
+    /// session stays; the next snapshot without an error clears it.
+    func testAFailedRenewalSaysWhyWhileSignedIn() async {
+        let model = model()
+        await model.bootstrapIfNeeded()
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let attached = await eventually { model.phase == .attached }
+        XCTAssertTrue(attached)
+
+        let reason = "Agent Relay refused to finish this sign-in (HTTP 500). Try again."
+        var failed = FakeCore.signedIn
+        failed["error"] = reason
+        core.setStatus(FakeCore.snapshot(revision: 3, account: failed))
+        let shown = await eventually { model.signInError == reason }
+        XCTAssertTrue(shown)
+        XCTAssertEqual(model.phase, .attached)
+
+        core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
+        let cleared = await eventually { model.signInError == nil }
+        XCTAssertTrue(cleared)
+        model.shutdown()
+    }
+
     func testSettingsInvalidationsAreCountedForRowsThatReadTheirOwnStatus() async {
         let model = model()
         await model.bootstrapIfNeeded()
