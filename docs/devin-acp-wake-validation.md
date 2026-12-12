@@ -53,7 +53,7 @@ automatically repeated. Receipt requests run independently of native controls.
 - The candidate's CLI help gate found `devin-acp --help` exiting before
   answering. Help now exits successfully before runtime or account setup;
   the existing binary command-surface regression passes locally.
-- 71 Desktop Rust tests passed, including the session-socket response envelope,
+- An earlier repair iteration passed 71 Desktop Rust tests, including the session-socket response envelope,
   actor/protocol framing, native Stop
   during authorization, explicit-Off retention, private registry updates,
   process/registration fences and person-control refusal before setup I/O.
@@ -89,8 +89,7 @@ when their SIP report is fully enabled. The profile and SIP checks must both
 succeed before a process can cache eligibility.
 
 The strict enforcing qualification evidence for this exact profile is recorded
-below. The older
-`0420cb95` diagnostic on macOS 27.2, build `26B8119`, does not add that platform
+below. The older `0420cb95` diagnostic on macOS 27.2, build `26B8119`, does not add that platform
 to this successor's qualified profiles. Adding a profile requires its own strict
 enforcing qualification on the candidate source. This policy does not waive
 independent review, CI, signed acceptance or release-authority gates.
@@ -117,6 +116,64 @@ cargo test --locked --manifest-path desktop-core/Cargo.toml --lib devin_dispatch
 That test requires real product eligibility and both kernel rejection cases.
 It fails on an Unsupported result. A passing ordinary CI refusal test does not
 replace it.
+
+### Recorded enforcing qualification
+
+Author-run on 2026-12-12, starting at `2026-12-12T17:00:13.317054+00:00` UTC and
+recorded at `2026-12-12T17:02:06.090670+00:00` UTC, from a clean committed checkout:
+
+- Source: `9b59e6eca2ab0ead7e91cd2accc2f227fcb437f9`.
+- Tree: `a42ea3d3c8c5936dff0f888c175033bb8a393592`.
+- The subsequent evidence commit changes only this document; the qualified
+  implementation and tests are unchanged.
+
+The strict command above passed on the exact profile below. Build settings were
+`CARGO_TARGET_DIR=/private/tmp/devin-core-route-target`, `CARGO_BUILD_JOBS=2`,
+`CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0` and
+`CARGO_INCREMENTAL=0`. These select build storage and resources, not launch
+eligibility. No OS security setting was changed.
+
+Read-only host output (`sw_vers`, `uname -m`, `csrutil status`, then the
+three named `sysctl` values):
+
+```text
+ProductName:		macOS
+ProductVersion:		26.5.2
+BuildVersion:		25F84
+arm64
+System Integrity Protection status: enabled.
+security.mac.amfi.launch_constraints_enforced: 1
+security.mac.amfi.launch_constraints_3rd_party_allowed: 1
+security.mac.amfi.launch_constraints_cc_types_enforced: 15
+```
+
+Exact strict substitution results and test result:
+
+```text
+B4 substitution result: unsigned=false; original_requirement="(identifier \"devin-relay-launch-test\") and cdhash H\"53d7ea3653e5a7cc2ac41b73b409d3ba8ad791fa\""; original_cdhash=53d7ea3653e5a7cc2ac41b73b409d3ba8ad791fa; foreign_requirement="(identifier \"devin-relay-launch-test\") and cdhash H\"1b55ade0558389f71ccb706e585c9069e0713bc9\""; foreign_cdhash=1b55ade0558389f71ccb706e585c9069e0713bc9; control_marker=[88]; constrained_marker=Err(Os { code: 2, kind: NotFound, message: "No such file or directory" }); constrained_status=ExitStatus(unix_wait_status(9))
+B4 substitution result: unsigned=true; original_requirement="(identifier \"devin-relay-launch-test\") and cdhash H\"53d7ea3653e5a7cc2ac41b73b409d3ba8ad791fa\""; original_cdhash=53d7ea3653e5a7cc2ac41b73b409d3ba8ad791fa; unsigned script; foreign_cdhash=none; interpreter=/bin/sh; static_interpreter_requirement=Ok("(anchor apple) and cdhash H\"0c05b498be282997b3da28c91068b82717dc479a\""); control_marker=[]; constrained_marker=Err(Os { code: 2, kind: NotFound, message: "No such file or directory" }); constrained_status=ExitStatus(unix_wait_status(9))
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2899 filtered out; finished in 2.35s
+```
+
+The matching AMFI kernel entry available from a bounded, read-only log query
+for this test's fixture paths (local timestamp is Pacific time):
+
+```text
+2026-12-12 09:01:50.636 Df kernel[0:56b823d] (AppleMobileFileIntegrity) AMFI: Launch Constraint Violation (enforcing), error info: c[5]p[1]m[1]e[0], (Constraint not matched) launching proc[vc: 10 pid: 49808]: /private/var/folders/6d/0x5fkt8d01gfmmjdzkxqzwnh0000gn/T/.tmpCTIQbc/verified-image, launch type 0, failure proc [vc: 10 pid: 49808]: /private/var/folders/6d/0x5fkt8d01gfmmjdzkxqzwnh0000gn/T/.tmpCTIQbc/verified-image
+```
+
+The initial fresh run on `0d2b878e` failed because a kernel-rejected child
+lost its task identity before Foundation reported termination. The qualified
+source observes completion of that exact owned task for at most 100 ms after
+capture failure. A still-running tokenless task remains refused. The strict
+SIGKILL and absent-marker assertions are unchanged. The launch suite, including
+all four normally ignored manual qualification/installed-runtime tests, passed
+19 tests with zero failures. The EOF regression polls for real EOF with a
+one-second bound, matching the production collector rather than assuming an
+immediate close while other tests spawn children.
+
+This is launch qualification evidence, not independent review or the signed
+Desktop idle-wake/MCP acceptance below. That acceptance remains pending.
 
 ### Signed acceptance
 
