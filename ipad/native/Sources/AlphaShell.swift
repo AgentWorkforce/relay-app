@@ -79,10 +79,10 @@ struct AlphaShell<Content: View>: View {
 
     private var header: some View {
         HStack {
-            Button(action: toggleDrawer) { Image(systemName: "line.3.horizontal").frame(width: 44, height: 44) }
+            Button(action: toggleDrawer) { Image(systemName: "line.3.horizontal").frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .accessibilityLabel("Toggle navigation menu")
             Spacer()
-            Button(action: newChat) { Image(systemName: "square.and.pencil").frame(width: 44, height: 44) }
+            Button(action: newChat) { Image(systemName: "square.and.pencil").frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .accessibilityLabel("New chat")
         }
         .font(.system(size: 20))
@@ -96,7 +96,7 @@ struct AlphaShell<Content: View>: View {
                 Text("Agent Relay").font(.system(size: 24, weight: .semibold))
                 Spacer()
                 Button { search(); closeCompactDrawer() } label: {
-                    Image(systemName: "magnifyingglass").frame(width: 44, height: 44)
+                    Image(systemName: "magnifyingglass").frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel("Search sessions")
             }.padding(.leading, 12)
             ScrollView {
@@ -112,6 +112,7 @@ struct AlphaShell<Content: View>: View {
                             }
                             .font(.system(size: 17)).padding(12).frame(minHeight: 48)
                             .background(page == destination ? AlphaTheme.field : .clear, in: RoundedRectangle(cornerRadius: 16))
+                            .contentShape(Rectangle())
                         }
                         .accessibilityLabel(destination.rawValue)
                         .accessibilityValue(count > 0 ? "\(count) " + (destination == .inbox ? "pending" : "needs you") : "")
@@ -128,6 +129,7 @@ struct AlphaShell<Content: View>: View {
                             Text(client.rowModel(for: agent).title ?? client.displayName(for: agent))
                                 .font(.system(size: 17)).lineLimit(1)
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12)
+                                .contentShape(Rectangle())
                         }
                     }
                 }
