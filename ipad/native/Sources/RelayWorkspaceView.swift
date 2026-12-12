@@ -87,6 +87,10 @@ struct RelayWorkspaceView: View {
     @StateObject private var webSignIn = CloudWebSignIn()
     @State private var showAccountDeletion = false
     @State private var page: WorkspacePage = .agents
+    @State private var alphaPage: AlphaPage = .orchestrator
+    @State private var alphaRequest = ""
+    @State private var alphaChatID = UUID()
+    @State private var alphaVoicePicker = false
     @State private var selected: RelayAgent?
     @State private var phonePath: [MobileConversationRoute] = []
     @State private var search = ""
@@ -170,6 +174,7 @@ struct RelayWorkspaceView: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showCompose) { compose }
+        .sheet(isPresented: $alphaVoicePicker) { alphaVoiceAgents }
         .sheet(isPresented: $showSpawn) { spawnSheet }
         .sheet(item: $forkSource) { forkSheet($0) }
         .sheet(isPresented: $showScreenHistory) { screenHistoryView }
@@ -209,7 +214,11 @@ struct RelayWorkspaceView: View {
     private var lifecycleWorkspace: some View {
         Group {
             if client.paired {
+                #if RELAY_STAGING
+                alphaWorkspace
+                #else
                 workspace
+                #endif
             } else {
                 signIn
             }
@@ -262,6 +271,8 @@ struct RelayWorkspaceView: View {
             messageDraft = ""
             selected = nil
             phonePath = []
+            alphaPage = .orchestrator
+            alphaRequest = ""
             client.selectConversation(nil)
             // A channel name is only meaningful in the workspace it came from.
             RelayPushState.shared.pendingChannelName = nil
@@ -417,6 +428,7 @@ struct RelayWorkspaceView: View {
         guard client.paired,
               let agent = RelayPushState.shared.takePendingConversation(resolve: client.agent(forConversationID:)) else { return }
         page = .messages
+        alphaPage = .sessions
         selected = agent
         messageDraft = ""
         discardStagedAttachments()
@@ -443,6 +455,87 @@ struct RelayWorkspaceView: View {
         await client.loadHistory(for: selected)
     }
 
+    #if RELAY_STAGING
+    private var alphaWorkspace: some View {
+        AlphaShell(client: client, page: $alphaPage,
+                   inboxCount: 0,
+                   sessionsCount: client.relayAgents.filter { client.rowModel(for: $0).status == .waiting }.count,
+                   recent: client.conversations.filter { !client.hiddenConversationIDs.contains($0.id) },
+                   navigate: alphaNavigate, openConversation: alphaOpenConversation,
+                   newChat: alphaNewChat,
+                   search: { showSummarySearch = true }) {
+            NavigationStack(path: $phonePath) {
+                alphaRoot
+                    .navigationDestination(for: MobileConversationRoute.self) { route in
+                        ObservingContent(object: client) { phoneConversation(route) }
+                    }
+            }
+            .onChange(of: phonePath) { _, path in
+                if path.isEmpty {
+                    selected = nil
+                    discardStagedAttachments()
+                    client.selectConversation(nil)
+                }
+            }
+        }
+    }
+    @ViewBuilder private var alphaRoot: some View {
+        switch alphaPage {
+        case .orchestrator:
+            AlphaOrchestratorView(client: client, openConversation: alphaOpenConversation,
+                                  ask: alphaAsk, add: openSpawn,
+                                  microphone: { alphaVoicePicker = true })
+                .id(alphaChatID)
+        case .inbox:
+            ContentUnavailableView("Inbox", systemImage: "tray", description: Text("Approvals are being connected."))
+                .frame(maxWidth: .infinity, maxHeight: .infinity).background(AlphaTheme.background)
+        case .sessions:
+            phoneWorkspace
+        case .settings:
+            settingsContent
+        }
+    }
+    private func alphaNewChat() {
+        alphaChatID = UUID()
+        alphaRequest = ""
+        alphaNavigate(.orchestrator)
+    }
+    private func alphaNavigate(_ destination: AlphaPage) {
+        alphaPage = destination
+        switchPage(destination == .sessions ? .messages : .agents)
+    }
+    private func alphaOpenConversation(_ agent: RelayAgent) {
+        alphaPage = .sessions
+        page = agent.source == .conversation ? .messages : .agents
+        selectAgent(agent)
+        phonePath = [MobileConversationRoute(agent: agent)]
+    }
+    private func alphaAsk(_ text: String) {
+        alphaRequest = text
+        newRecipient = ""
+        showCompose = true
+    }
+    #endif
+
+    private var alphaVoiceAgents: some View {
+        NavigationStack {
+            List(client.relayAgents.filter { !$0.isHuman && $0.isReachable() }) { agent in
+                Button(client.displayName(for: agent)) {
+                    alphaVoicePicker = false
+                    voiceCalls.call(agent, client: client)
+                }
+            }
+            .overlay {
+                if !client.relayAgents.contains(where: { !$0.isHuman && $0.isReachable() }) {
+                    ContentUnavailableView("No agents online", systemImage: "mic.slash",
+                                           description: Text("Connect an agent on one of your machines to start a voice call."))
+                }
+            }
+            .navigationTitle("Call an agent")
+            .toolbar { Button("Cancel") { alphaVoicePicker = false } }
+        }
+    }
+
     private var workspace: some View {
         GeometryReader { geometry in
             let layout = WorkspaceSidebarLayout(width: geometry.size.width, collapsed: sidebarCollapsed)
@@ -464,7 +557,7 @@ struct RelayWorkspaceView: View {
                     }
                 }
             }
-            .background(Color(.systemBackground))
+            .background(RelaySurface.background)
         }
     }
     private func switchPage(_ item: WorkspacePage) {
@@ -524,6 +617,7 @@ struct RelayWorkspaceView: View {
         page = agent.source == .conversation ? .messages : .agents
         search = ""
         showSummarySearch = false
+        alphaPage = .sessions
         selectAgent(agent)
         phonePath = [MobileConversationRoute(agent: agent)]
     }
@@ -548,7 +642,7 @@ struct RelayWorkspaceView: View {
             Text(client.connected ? "●" : "○").font(.caption).foregroundStyle(client.connected ? .green : .orange)
                 .padding(.bottom, 15).accessibilityLabel(client.connected ? "Connected" : "Disconnected")
         }
-        .frame(width: 60).background(Color(.secondarySystemGroupedBackground))
+        .frame(width: 60).background(RelaySurface.secondary)
     }
     private var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -581,7 +675,7 @@ struct RelayWorkspaceView: View {
                     }.buttonStyle(.plain).accessibilityLabel("Hide keyboard").accessibilityIdentifier("Hide keyboard inline")
                 }
             }.font(.system(size: 13)).padding(9)
-                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+                .background(RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color.primary.opacity(0.08)))
                 .padding(.horizontal, 12).padding(.bottom, 12)
             if page == .agents, SummarySearchFeature.isEnabled {
@@ -638,7 +732,7 @@ struct RelayWorkspaceView: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(15)
             }.buttonStyle(.plain)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(RelaySurface.grouped)
     }
     private func count(for page: WorkspacePage) -> Int {
         switch page {
@@ -711,7 +805,7 @@ struct RelayWorkspaceView: View {
             }
             .font(.system(size: 12)).foregroundStyle(.secondary)
             .padding(.horizontal, 10).frame(height: 34)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+            .background(RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 8))
         }
     }
     private func agentName(_ agent: RelayAgent, font: Font, machineFont: Font) -> some View {
@@ -768,7 +862,7 @@ struct RelayWorkspaceView: View {
                         }.buttonStyle(.plain).accessibilityLabel("Hide keyboard").accessibilityIdentifier("Hide keyboard inline")
                     }
                 }
-                .padding(11).background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                .padding(11).background(RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 10))
                 .padding(.horizontal, 16).padding(.top, 12)
                 if page == .agents, SummarySearchFeature.isEnabled {
                     Button { showSummarySearch = true } label: {
@@ -804,7 +898,7 @@ struct RelayWorkspaceView: View {
                 List {
                         ForEach(filtered) { agent in
                             agentRow(agent, phone: true)
-                            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                            .background(RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 10))
                             .listRowInsets(EdgeInsets(top: 1.5, leading: 12, bottom: 1.5, trailing: 12))
                             .listRowSeparator(.hidden).listRowBackground(Color.clear)
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) { hideAction(agent) }
@@ -826,7 +920,7 @@ struct RelayWorkspaceView: View {
                 .contentMargins(.bottom, 20, for: .scrollContent)
                 .scrollDismissesKeyboard(.interactively)
             }
-            .background(Color(.systemGroupedBackground))
+            .background(RelaySurface.grouped)
             .navigationBarTitleDisplayMode(.inline)
             .modifier(WorkspaceLogoToolbar())
             .toolbar {
@@ -991,7 +1085,7 @@ struct RelayWorkspaceView: View {
                         .frame(width: 38, height: 38)
                 }.buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Refresh")
             }
-            .background(Color(.systemGroupedBackground))
+            .background(RelaySurface.grouped)
             Divider()
             if let selected {
                 agentDetail(selected)
@@ -1271,7 +1365,7 @@ struct RelayWorkspaceView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemGroupedBackground))
+        .background(RelaySurface.secondary)
         .task(id: "\(agent.id):\(agent.sessionID):\(client.canLoadSummaries)") {
             await client.loadSummary(for: agent)
         }
@@ -1566,7 +1660,7 @@ struct RelayWorkspaceView: View {
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 messageComposer(for: agent)
-                    .background(Color(.systemBackground))
+                    .background(RelaySurface.background)
             }
         }
     }
@@ -1594,7 +1688,7 @@ struct RelayWorkspaceView: View {
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
-                .padding(12).background(message.mine ? accent.opacity(0.12) : Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                .padding(12).background(message.mine ? accent.opacity(0.12) : RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 12))
                 if !message.mine { Spacer(minLength: 45) }
             }
             // Part of the row so it scrolls into view and
@@ -1686,7 +1780,7 @@ struct RelayWorkspaceView: View {
                                 }.buttonStyle(.plain).accessibilityLabel("Remove \(attachment.filename)")
                             }
                             .font(.caption).padding(.horizontal, 9).padding(.vertical, 7)
-                            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+                            .background(RelaySurface.secondary, in: Capsule())
                         }
                     }.padding(.horizontal, 14).padding(.vertical, 7)
                 }
@@ -1703,7 +1797,7 @@ struct RelayWorkspaceView: View {
                 TextField("Message \(agent.source == .channel ? agent.address : agent.name)…", text: $messageDraft, axis: .vertical)
                     .accessibilityIdentifier("Message composer")
                     .lineLimit(1...5).font(.system(size: 14)).padding(12)
-                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 10))
+                    .background(RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 10))
                     .focused($messageFocused)
                     .submitLabel(.send)
                     .onSubmit { sendDraft(to: agent) }
@@ -1793,7 +1887,7 @@ struct RelayWorkspaceView: View {
                 if downloadable { Image(systemName: "arrow.down.circle").font(.system(size: 13)) }
             }
             .foregroundStyle(accent).frame(maxWidth: .infinity, alignment: .leading)
-            .padding(9).background(Color(.systemBackground).opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+            .padding(9).background(RelaySurface.background.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
     }
     /// Drops staged files and stops any upload still running for them, so a
     /// conversation, page or account switch starts with an idle composer.
@@ -1943,7 +2037,7 @@ struct RelayWorkspaceView: View {
                 }.buttonStyle(.plain).accessibilityLabel("Hide keyboard").accessibilityIdentifier("Hide keyboard inline")
             }
             Button("Send") { submitCommand() }.disabled(commandDraft.isEmpty)
-        }.padding(12).background(Color(.secondarySystemGroupedBackground))
+        }.padding(12).background(RelaySurface.secondary)
     }
     private func submitCommand() {
         let text = commandDraft
@@ -2063,7 +2157,7 @@ struct RelayWorkspaceView: View {
             }
             .frame(width: 96, height: 78)
             .foregroundStyle(selected ? accent : Color.primary)
-            .background(selected ? accent.opacity(0.13) : Color(.secondarySystemGroupedBackground),
+            .background(selected ? accent.opacity(0.13) : RelaySurface.secondary,
                         in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12)
                 .stroke(selected ? accent : Color.clear, lineWidth: 1.5))
@@ -2337,66 +2431,78 @@ struct RelayWorkspaceView: View {
                 Link("Support", destination: AccountLinks.support)
             }.font(.footnote)
         }.frame(maxWidth: 380).frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(25).background(Color(.secondarySystemGroupedBackground))
+            .padding(25).background(RelaySurface.secondary)
     }
     private var settings: some View {
-        NavigationStack {
-            Form {
-                Section("Connection") {
-                    LabeledContent("Status", value: client.connected ? "Connected" : "Offline")
-                    Button("Reconnect") { Task { await client.checkConnection() } }
-                    Button("Sign out", role: .destructive) { Task { await client.signOut(); showSettings = false } }
-                }
-                Section("Account") {
-                    Link("Privacy policy", destination: AccountLinks.privacy)
-                    Link("Support", destination: AccountLinks.support)
-                    NavigationLink("Open-source licenses") {
-                        ScrollView {
-                            if let url = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt"),
-                               let notices = try? String(contentsOf: url, encoding: .utf8) {
-                                Text(notices).font(.footnote).textSelection(.enabled).padding()
-                            } else {
-                                Text("License information is unavailable.").padding()
-                            }
-                        }.navigationTitle("Open-source licenses")
-                    }
-                    // Cloud's deletion page, in the app (App Review guideline 5.1.1(v)).
-                    Button("Delete account", role: .destructive) { showAccountDeletion = true }
-                        .foregroundStyle(.red)
-                }
-                Section("Session summaries") {
-                    LabeledContent("Cloud access", value: client.canLoadSummaries ? "Enabled" : "Needs approval")
-                    if !client.canLoadSummaries {
-                        if let url = client.verificationURL {
-                            Button("Continue sign-in") { webSignIn.open(url) }
-                            if !client.userCode.isEmpty { Text(client.userCode).font(.caption.monospaced().bold()) }
-                            Text(client.signInStatus).font(.caption).foregroundStyle(.secondary)
+        NavigationStack { settingsContent }
+            .frame(minWidth: sheetMinWidth(420), minHeight: 320)
+    }
+    private var settingsContent: some View {
+        Form {
+            Section("Connection") {
+                #if RELAY_STAGING
+                LabeledContent("Environment", value: "Staging Alpha")
+                #endif
+                LabeledContent("Status", value: client.connected ? "Connected" : "Offline")
+                Button("Reconnect") { Task { await client.checkConnection() } }
+                Button("Sign out", role: .destructive) { Task { await client.signOut(); showSettings = false } }
+            }
+            Section("Account") {
+                Link("Privacy policy", destination: AccountLinks.privacy)
+                Link("Support", destination: AccountLinks.support)
+                NavigationLink("Open-source licenses") {
+                    ScrollView {
+                        if let url = Bundle.main.url(forResource: "ThirdPartyNotices", withExtension: "txt"),
+                           let notices = try? String(contentsOf: url, encoding: .utf8) {
+                            Text(notices).font(.footnote).textSelection(.enabled).padding()
                         } else {
-                            Button(client.busy ? "Starting…" : client.hasSavedCloudCredential ? "Finish Cloud sign-in" : "Enable summaries") {
-                                Task {
-                                    if client.hasSavedCloudCredential { await client.resumePendingSignIn() }
-                                    else { await client.beginSignIn() }
-                                }
-                            }.disabled(client.busy)
+                            Text("License information is unavailable.").padding()
                         }
+                    }.navigationTitle("Open-source licenses")
+                }
+                // Cloud's deletion page, in the app (App Review guideline 5.1.1(v)).
+                Button("Delete account", role: .destructive) { showAccountDeletion = true }
+                    .foregroundStyle(.red)
+            }
+            Section("Session summaries") {
+                LabeledContent("Cloud access", value: client.canLoadSummaries ? "Enabled" : "Needs approval")
+                if !client.canLoadSummaries {
+                    if let url = client.verificationURL {
+                        Button("Continue sign-in") { webSignIn.open(url) }
+                        if !client.userCode.isEmpty { Text(client.userCode).font(.caption.monospaced().bold()) }
+                        Text(client.signInStatus).font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Button(client.busy ? "Starting…" : client.hasSavedCloudCredential ? "Finish Cloud sign-in" : "Enable summaries") {
+                            Task {
+                                if client.hasSavedCloudCredential { await client.resumePendingSignIn() }
+                                else { await client.beginSignIn() }
+                            }
+                        }.disabled(client.busy)
                     }
                 }
-                Section {
-                    Text("Agent Relay Mobile connects directly to Relaycast. An internet connection is required.")
-                        .foregroundStyle(.secondary)
-                }
             }
-            .navigationTitle("Settings")
-            .toolbar { Button("Done") { showSettings = false } }
-            .sheet(isPresented: $showAccountDeletion) {
-                InAppSafariPage(url: AccountLinks.deletion) { showAccountDeletion = false }
-                    .ignoresSafeArea()
+            Section {
+                Text("Agent Relay Mobile connects directly to Relaycast. An internet connection is required.")
+                    .foregroundStyle(.secondary)
             }
-        }.frame(minWidth: sheetMinWidth(420), minHeight: 320)
+        }
+        .navigationTitle("Settings")
+        .toolbar { if showSettings { Button("Done") { showSettings = false } } }
+        .sheet(isPresented: $showAccountDeletion) {
+            InAppSafariPage(url: AccountLinks.deletion) { showAccountDeletion = false }
+                .ignoresSafeArea()
+        }
     }
     private var compose: some View {
         NavigationStack {
             Form {
+                #if RELAY_STAGING
+                if !alphaRequest.isEmpty {
+                    Section("Request") { Text(alphaRequest) }
+                    Text("Choose the agent to handle this request. You can review it before sending.")
+                        .font(.subheadline).foregroundStyle(.secondary)
+                }
+                #endif
                 TextField("Agent name or Relay address", text: $newRecipient)
                     .textInputAutocapitalization(.never).autocorrectionDisabled()
                 Button("Open conversation") {
@@ -2406,10 +2512,15 @@ struct RelayWorkspaceView: View {
                     page = .messages; showCompose = false; newRecipient = ""
                     selectAgent(agent)
                     phonePath = [MobileConversationRoute(agent: agent)]
+                    #if RELAY_STAGING
+                    alphaPage = .sessions
+                    messageDraft = alphaRequest
+                    alphaRequest = ""
+                    #endif
                 }.disabled(newRecipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .navigationTitle("New message")
-            .toolbar { Button("Cancel") { showCompose = false } }
+            .toolbar { Button("Cancel") { showCompose = false; alphaRequest = "" } }
             .keyboardDismissToolbar()
         }.frame(minWidth: sheetMinWidth(420), minHeight: 260)
     }

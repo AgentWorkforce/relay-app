@@ -111,7 +111,7 @@ targets:
         Staging Debug:
           PRODUCT_BUNDLE_IDENTIFIER: com.agentworkforce.relayipad.alpha
           INFOPLIST_KEY_CFBundleDisplayName: Agent Relay Alpha
-          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) RELAY_STAGING
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) DEBUG RELAY_STAGING
           APS_ENVIRONMENT: development
           RELAY_VOICE_CALL_ENABLED: "YES"
           RELAY_SUMMARY_SEARCH_ENABLED: "YES"
@@ -157,6 +157,23 @@ schemes:
       config: Staging Debug
       targets:
         - AgentRelayUnitTests
+    profile:
+      config: Staging Release
+    analyze:
+      config: Staging Debug
+    archive:
+      config: Staging Release
+  AgentRelayiPadStagingAlpha:
+    build:
+      targets:
+        AgentRelayiPad: all
+    run:
+      config: Staging Debug
+    test:
+      config: Staging Debug
+      targets:
+        - AgentRelayUnitTests
+        - AgentRelayUITests
     profile:
       config: Staging Release
     analyze:

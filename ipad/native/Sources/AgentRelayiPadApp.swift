@@ -101,6 +101,12 @@ final class RelayAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
 @main struct AgentRelayiPadApp: App {
     @UIApplicationDelegateAdaptor(RelayAppDelegate.self) private var appDelegate
     var body: some Scene {
-        WindowGroup { RelayWorkspaceView() }
+        WindowGroup {
+            #if RELAY_STAGING
+            RelayWorkspaceView().preferredColorScheme(.dark).tint(AlphaTheme.blue)
+            #else
+            RelayWorkspaceView()
+            #endif
+        }
     }
 }

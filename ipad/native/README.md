@@ -104,3 +104,27 @@ start on the desktop continue to use Claude's native desktop prompt.
 The native bridge currently supports macOS and Linux only. Windows shows the
 setting as unavailable until Claude's native connection is verified with named
 pipes. The plugin connects directly from Claude; tool subprocesses are refused.
+
+## Staging Alpha
+
+Generate the project with `xcodegen generate --spec ipad/native/project.yml` and
+run **AgentRelayiPadStagingAlpha**. It uses Staging Debug for development and
+Staging Release for archives, with the separate `com.agentworkforce.relayipad.alpha`
+identity and **Agent Relay Alpha** label. Production's AgentRelayiPad scheme keeps
+its original identity and appearance. Staging Debug defines both `DEBUG` and
+`RELAY_STAGING`, including the offline simulator fixtures.
+
+The alpha signs in at `https://app.public-staging.agentrelay.com` and calls
+`https://api.public-staging.agentrelay.com/cloud/api/v1`. Relaycast's origin comes
+from the staging workspace credential; staging never falls back to production
+Relaycast. Sign-in links must belong to the app origin. Installations keep their
+credentials and app data separate through their bundle identifiers.
+
+The alpha opens on Orchestrator, with a shared dark palette and a left navigation
+drawer for Inbox, Sessions, Settings and recent conversations. The drawer stays
+visible on wide iPads and slides over compact layouts. Waiting cards use live
+agent status and unread state. Quick prompts and Ask Relay open a recipient
+picker with the request preserved for review in the existing conversation
+composer. They require choosing an agent; there is no automatic cross-agent
+orchestration service in this candidate. The plus button opens agent creation;
+the microphone chooses an online agent for the existing voice-call flow.
