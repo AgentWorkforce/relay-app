@@ -44,9 +44,10 @@ export default defineLayeredAgent({
   secrets: [
     // Jev (sized-review classifier): optional; review.sh falls back to its default depth without it.
     { envVar: "TYPESAFE_KEY_PARAM", param: "typesafe-api-key", exportAs: "TYPESAFE_API_KEY" },
-    // Agent Relay Cloud (review.sh submits every review round as a Cloud flow
-    // run of flows/cloud-review.flow.ts): without it a round is refused
-    // (cloud_auth_missing), never run locally. A flows token with the scopes
+    // Agent Relay Cloud (review.sh --cloud submits the round as a Cloud flow
+    // run of flows/cloud-review.flow.ts; review.sh's default, the manual Relay
+    // route, never reads it): without it a --cloud round is refused
+    // (cloud_auth_missing), never run locally or on the manual route. A flows token with the scopes
     // workflow:invoke:write (submit), workflow:runs:read (status, sync) and
     // workflow:logs:read (logs); it reaches only the flows process.
     { envVar: "FLOWS_CLOUD_TOKEN_PARAM", param: "flows-cloud-token", exportAs: "FLOWS_CLOUD_TOKEN" },

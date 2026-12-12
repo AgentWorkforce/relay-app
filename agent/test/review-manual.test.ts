@@ -120,6 +120,9 @@ test("the default route with no Cloud token: a pinned packet, exit 5, no flows c
   assert.equal(p.mergeBase, fx.sh("git -C origin rev-parse main").trim());
   assert.equal(p.sourceTree, fx.tree());
   assert.equal(p.diffSha256, fx.sh(`sha256sum < "${join(fx.state, "change.patch")}" | cut -c1-64`).trim());
+  // The round standard: the full-index, colourless, rename-free diff of merge base..HEAD.
+  assert.equal(p.diffSha256, fx.sh(`git -C origin diff --full-index --no-color --no-ext-diff --no-renames ${p.mergeBase} ${p.head} | sha256sum | cut -c1-64`).trim());
+  assert.match(readFileSync(join(fx.state, "change.patch"), "utf8"), /^index [0-9a-f]{40}\.\.[0-9a-f]{40} /m, "full blob IDs in the patch");
   assert.deepEqual(p.files, ["app.txt"]);
   assert.equal(p.depth, "standard");
   assert.deepEqual(p.roles, ["adversarial", "context"]);
@@ -206,6 +209,21 @@ test("no readiness without a valid report: each refusal exits 6 (before CI) with
     ["no lead", (r) => { delete r.lead; }, /names no lead or no author/],
     ["bad round ID", (r) => { r.roundId = "run-1"; }, /round ID run-1 is not relay-<uuid>/],
     ["another round", (r) => { r.roundId = "relay-00000000-0000-4000-8000-000000000000"; }, /is not the pending round/],
+    ["author with an @ prefix", (r) => { r.reviewers[0].name = " @Relay-App-2 "; }, /reviewer  @Relay-App-2  is the author or the lead: no self-review/],
+    ["author at a host address", (r) => { r.reviewers[1].name = "relay-app-2@sf-mac-mini-desktop"; }, /reviewer relay-app-2@sf-mac-mini-desktop is the author or the lead/],
+    ["lead at a host address", (r) => { r.reviewers[1].name = "@layered-relay-app@host-1.example.test"; }, /reviewer @layered-relay-app@host-1\.example\.test is the author or the lead/],
+    ["lead's subagent", (r) => { r.reviewers[0].name = "layered-relay-app (opus subagent)"; }, /reviewer layered-relay-app \(opus subagent\) is the author or the lead/],
+    ["author's subagent", (r) => { r.reviewers[0].name = "relay-app-2(sonnet)"; }, /reviewer relay-app-2\(sonnet\) is the author or the lead/],
+    ["verifier is the lead's subagent", (r) => { r.verifier.name = "Layered-Relay-App (grok)"; }, /the verifier Layered-Relay-App \(grok\) is the author, the lead or one of the reviewers/],
+    ["verifier is a reviewer at a host", (r) => { r.verifier.name = "@reviewer-0@sf-mac-mini-desktop"; }, /the verifier @reviewer-0@sf-mac-mini-desktop is the author, the lead or one of the reviewers/],
+    ["wrong lead", (r) => { r.lead = "relay-app-3"; }, /the lead relay-app-3 is not layered-relay-app/],
+    ["lead's subagent as lead", (r) => { r.lead = "layered-relay-app (opus)"; }, /the lead layered-relay-app \(opus\) is not layered-relay-app/],
+    ["blank request message ID", (r) => { r.reviewers[0].requestMessageId = "  \t "; }, /reviewer reviewer-0 has no request and reply message IDs/],
+    ["blank verifier reply ID", (r) => { r.verifier.replyMessageId = " "; }, /verifier verifier-1 has no request and reply message IDs/],
+    ["verifier reuses a reply ID", (r) => { r.verifier.replyMessageId = " rep-0 "; }, /the verifier verifier-1 reuses a reviewer's message ID rep-0/],
+    ["verifier reuses a request ID", (r) => { r.verifier.requestMessageId = "req-1"; }, /the verifier verifier-1 reuses a reviewer's message ID req-1/],
+    ["Claude Sonnet at standard", (r) => { r.reviewers[0].model = "claude-sonnet-5"; }, /reviewer reviewer-0 runs Claude on claude-sonnet-5: a standard round needs Opus \(Sonnet only at small\)/],
+    ["Claude Sonnet verifier at standard", (r) => { Object.assign(r.verifier, { cli: "claude", model: "claude-sonnet-5" }); }, /verifier verifier-1 runs Claude on claude-sonnet-5: a standard round needs Opus/],
   ];
   for (const [name, edit, why] of cases) {
     const r = fx.run("review/x", "--ci-only", "--final", "--manual-report", fx.report(edit));
@@ -245,4 +263,55 @@ test("red CI with a valid report writes no readiness", () => {
   assert.equal(r.status, 1, r.out);
   assert.match(r.err, /CI is not green: the manual round is not recorded; no release readiness written/);
   assert.ok(!existsSync(fx.readiness()));
+});
+
+test("one reviewer may cover two roles; Claude Sonnet is accepted at small", () => {
+  const two = fixture();
+  assert.equal(two.run("review/x", "--depth", "standard").status, 5);
+  const both = two.run("review/x", "--ci-only", "--final", "--manual-report", two.report((r) => {
+    for (const rev of r.reviewers) Object.assign(rev, { name: "rev-a@sf-mac-mini-desktop", cli: "claude", model: "claude-opus-5-5", requestMessageId: "req-a", replyMessageId: "rep-a" });
+  }));
+  assert.equal(both.status, 0, `${both.out}${both.err}`);
+  assert.ok(existsSync(two.readiness()));
+  const small = fixture();
+  assert.equal(small.run("review/x", "--depth", "small").status, 5);
+  const sonnet = small.run("review/x", "--ci-only", "--final", "--manual-report", small.report((r) => {
+    r.reviewers[0].model = "claude-sonnet-5";
+    Object.assign(r.verifier, { cli: "claude", model: "claude-sonnet-5" });
+  }));
+  assert.equal(sonnet.status, 0, `${sonnet.out}${sonnet.err}`);
+  assert.ok(existsSync(small.readiness()));
+});
+
+test("the report is read once: the validated copy is the one recorded, whatever happens to the original", () => {
+  const fx = fixture();
+  assert.equal(fx.run("review/x", "--depth", "small").status, 5);
+  const report = fx.report();
+  const original = readFileSync(report, "utf8");
+  const r = fx.run("review/x", "--ci-only", "--final", "--manual-report", report);
+  assert.equal(r.status, 0, `${r.out}${r.err}`);
+  assert.equal(readFileSync(join(fx.state, "report.json"), "utf8"), original);
+  assert.ok(!existsSync(join(fx.state, "report.pending.json")), "the working copy became report.json");
+});
+
+test("a ref with shell metacharacters is printed shell-quoted in the follow-up commands", () => {
+  const fx = fixture();
+  const ref = "review/q$(id);b";
+  fx.sh(`git -C origin branch 'review/q$(id);b' review/x && git clone -q origin reviews/review-q--id--b && mkdir -p reviews/review-q--id--b/flows/node_modules/.bin`);
+  const quoted = fx.sh(`printf %q '${ref}'`);
+  assert.equal(quoted, "review/q\\$\\(id\\)\\;b");
+  const unquote = (s: string) => fx.sh(`eval "set -- ${s.replace(/[\\"$`]/g, "\\$&")}"; printf %s "$1"`);
+  assert.equal(unquote(quoted), ref, "pasted back, it is the ref");
+  // No pending round yet: the hint names the packet command, quoted.
+  const none = fx.run(ref, "--ci-only", "--final", "--manual-report", join(fx.root, "secrets.env"));
+  assert.equal(none.status, 6, none.err);
+  assert.ok(none.err.includes(`no pending manual round for ${quoted} here`), none.err);
+  assert.ok(none.err.includes(`run review.sh ${quoted} --depth <depth> first`), none.err);
+  assert.ok(!none.err.includes(`review.sh ${ref} `), none.err);
+  const r = fx.run(ref, "--depth", "small");
+  assert.equal(r.status, 5, r.err);
+  assert.ok(r.out.includes(`record the lead-attested report with: review.sh ${quoted} --ci-only --final --manual-report <report.json>`), r.out);
+  assert.ok(!r.out.includes(`review.sh ${ref} `), r.out);
+  assert.equal(JSON.parse(readFileSync(join(fx.root, "reviews/review-q--id--b/.relayflow/manual-review/packet.json"), "utf8")).ref, ref, "the packet keeps the raw ref");
+  assert.deepEqual(fx.calls(), []);
 });

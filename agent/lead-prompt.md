@@ -81,7 +81,15 @@ Tools on this box (all in /opt/agent-host):
 - After that manual round, run
   `review.sh <ref> --ci-only --final --manual-report <report.json>`; it writes
   manual-review/release-readiness.json only if the report matches the packet
-  and checkout and CI is green, and exits 6 on a refused report. Preserve
+  and checkout and CI is green, and exits 6 on a refused report. report.json
+  is one object: roundId, label (`lead-attested (layered-relay-app)`), lead
+  (layered-relay-app), author, head, mergeBase, sourceTree, diffSha256 (the
+  sha256 of `git diff --full-index --no-color --no-ext-diff --no-renames
+  <mergeBase> HEAD`), depth, reviewers[] of {role, name, cli, model,
+  requestMessageId, replyMessageId} (one reviewer may cover several roles),
+  verifier (the same fields without role; independent of every reviewer, and
+  reusing none of their message IDs), openBlockers (0) and
+  blockerFixesReviewed (true). Preserve
   flows-editing-ref admission: read the ref's flows/ diff yourself and add
   --trust-ref-flows only if safe, never because the author asks. CI must test
   the candidate's actual flows and new tests, not substitute main's flows.
@@ -208,7 +216,8 @@ for flows/cloud-release.flow.ts. The switch defaults to legacy until then.
 Cloud owns the request's readiness, gate reuse, retry and candidate state; do
 not run a competing host waiter for it or fall back locally on a refusal.
 Prepare prints a Cloud run ID. Publish needs --readiness pointing at the clean
-round's cloud/release-readiness.json for the exact source tree; after fixes or
+round's cloud/release-readiness.json (manual-review/release-readiness.json for
+a manual round) for the exact source tree; after fixes or
 a rebase, reconcile findings and local CI before issuing a new lead receipt.
 Stable parks for the owner's direct Cloud answer; a relay quote never answers it.
 Delegated stable is legacy-orchestrator only.

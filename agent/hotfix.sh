@@ -6,10 +6,14 @@
 #
 # Creates hotfix/<version>-<slug> from tag released-v<version>, checked out in
 # ~/hotfix/<slug> (its own clone; the repo forbids worktrees), and pushes it.
-# Then: cherry-pick or write the fix there, push, and run one review round,
-# review.sh hotfix/<version>-<slug>; after a fix push or a rebase run
-# review.sh hotfix/<version>-<slug> --ci-only --final (CI and the GitHub gate,
-# no reviewers) before releasing. Then
+# Then: cherry-pick or write the fix there, push, and run one review round:
+# by default the manual Relay round, review.sh hotfix/<version>-<slug> --depth
+# <small|standard|deep> (prints the round's packet, exit 5), recorded after
+# the round with review.sh hotfix/<version>-<slug> --ci-only --final
+# --manual-report <report.json>; or, deliberately, the Cloud round with
+# review.sh hotfix/<version>-<slug> --cloud --final. After a fix push or a
+# rebase run review.sh hotfix/<version>-<slug> --ci-only --final (CI and the
+# GitHub gate, no reviewers) before releasing. Then
 #   release.sh prepare <beta|stable> hotfix/<version>-<slug>
 #   release.sh <beta|stable> --run <candidate run id>
 # Land the same fix on main too, so the next regular release keeps it.

@@ -18,8 +18,9 @@
 # the clone as below and writes .relayflow/manual-review/packet.json: route
 # manual, roundId relay-<uuid> (the same ID again while ref, pins, depth and
 # intent are unchanged), ref, full head and merge-base SHAs, sourceTree
-# (HEAD^{tree}), diffSha256 (sha256 of change.patch, `git diff --binary`
-# merge base..HEAD, kept beside it), files, depth, the roles the depth needs
+# (HEAD^{tree}), diffSha256 (the sha256 of change.patch, kept beside it:
+# `git diff --full-index --no-color --no-ext-diff --no-renames <merge base>
+# HEAD | sha256sum`), files, depth, the roles the depth needs
 # (small: adversarial; standard: + context; deep: + platform-parity and
 # verification; an independent verifier always), editsFlows and the intent.
 # It prints the packet for the lead to send and exits 5, "review pending":
@@ -31,17 +32,24 @@
 # reviewers[] ({role, name, cli, model, requestMessageId, replyMessageId},
 # any other observed evidence kept as given), verifier (the same fields but
 # role), openBlockers and blockerFixesReviewed. It is checked before CI runs
-# and again after: the ID is the packet's, the pins are the packet's and the
-# tested checkout's, every role the depth needs has a reviewer, no reviewer
-# is the author or the lead, the verifier is none of them nor a reviewer,
-# each CLI is claude (Sonnet or Opus), codex or grok with its model recorded
-# and never Fable, both message IDs are there, openBlockers is 0 and
-# blockerFixesReviewed true. A report that fails ends the run "manual report
+# and again after (on the copy taken once, at the start of the run): the ID
+# is the packet's, the pins are the packet's and the tested checkout's, the
+# lead is layered-relay-app, every role the depth needs has a reviewer (one
+# reviewer may cover more than one role), no reviewer is the author or the
+# lead, the verifier is none of them nor a reviewer and reuses no reviewer's
+# request or reply message ID, each CLI is claude (Sonnet or Opus at small,
+# Opus at standard and deep), codex or grok with its model recorded and never
+# Fable, and both message IDs are there (not blank), openBlockers is 0 and
+# blockerFixesReviewed true. Names are compared trimmed and lowercased, with
+# a leading "@" and an "@host" address suffix dropped; a name that is the
+# author's or the lead's followed by a space or "(" (such as
+# "layered-relay-app (opus subagent)") is theirs. A report that fails ends the run "manual report
 # refused: <why>", exit 6, with nothing written. Only when it holds and CI
 # (with --final, the GitHub gate in it) is green does the run write
 # .relayflow/manual-review/release-readiness.json, reviewRunId the
 # relay-<uuid> ID, route "manual", attestation "lead-attested
-# (layered-relay-app)", and a copy of the report beside it.
+# (layered-relay-app)", and the validated copy of the report beside it
+# (report.json).
 #
 # <ref> is a pushed branch or sha on AgentWorkforce/relay-app, prepared in
 # its own clone (~/reviews/<slug>) with flow state in its git-ignored
@@ -817,7 +825,7 @@ manual_roles() {
 # the patch written to $1) and files. Needs $base.
 manual_pins() {
   local patch=$1 head tree digest files
-  git diff --binary --no-ext-diff "$base" HEAD > "$patch" || return 1
+  git diff --full-index --no-color --no-ext-diff --no-renames "$base" HEAD > "$patch" || return 1
   head=$(git rev-parse --verify 'HEAD^{commit}') && tree=$(git rev-parse --verify 'HEAD^{tree}') &&
     digest=$(sha256sum < "$patch" | cut -c1-64) && files=$(git diff --name-only --no-renames "$base" HEAD) || return 1
   jq -n --arg head "$head" --arg mb "$base" --arg tree "$tree" --arg digest "$digest" --arg files "$files" \
@@ -827,9 +835,10 @@ manual_pins() {
 # Write (or keep) the pending round's packet and print it; returns 5, review
 # pending, or 1 when the change cannot be pinned.
 manual_packet() {
-  local dir=$RELAYFLOW_STATE_DIR/manual-review pins roles edits=false id
+  local dir=$RELAYFLOW_STATE_DIR/manual-review pins roles edits=false id qref
+  printf -v qref %q "$ref"
   mkdir -p "$dir" || return 1
-  rm -f -- "$dir/release-readiness.json" "$dir/report.json"
+  rm -f -- "$dir/release-readiness.json" "$dir/report.json" "$dir/report.pending.json"
   pins=$(manual_pins "$dir/change.patch") || { echo "cannot pin $ref against its merge base" >&2; return 1; }
   jq -e '.files | length > 0' <<< "$pins" > /dev/null || { echo "nothing to review: $ref has no changes against main" >&2; return 1; }
   roles=$(manual_roles "$depth") || { echo "bad depth $depth" >&2; return 1; }
@@ -857,55 +866,72 @@ manual_packet() {
     + (if .editsFlows then "\nThis change edits flows/: read it before passing --trust-ref-flows to the CI run" else "" end)' "$dir/packet.json"
   echo "Packet: $dir/packet.json; diff: $dir/change.patch"
   echo
-  echo "review pending: no review has run and no release readiness is written. Send the packet to the named reviewers and the verifier, then record the lead-attested report with: review.sh $ref --ci-only --final --manual-report <report.json>"
+  echo "review pending: no review has run and no release readiness is written. Send the packet to the named reviewers and the verifier, then record the lead-attested report with: review.sh $qref --ci-only --final --manual-report <report.json>"
   return 5
 }
 
 # Why the lead-attested report $manual_report does not record the pending
 # round for this checkout (the first reason), or nothing when it does.
 manual_problem() {
-  local dir=$RELAYFLOW_STATE_DIR/manual-review pins
-  [ -f "$dir/packet.json" ] || { echo "no pending manual round for $ref here ($dir/packet.json); run review.sh $ref --depth <depth> first"; return; }
+  local dir=$RELAYFLOW_STATE_DIR/manual-review pins qref
+  printf -v qref %q "$ref"
+  [ -f "$dir/packet.json" ] || { echo "no pending manual round for $qref here ($dir/packet.json); run review.sh $qref --depth <depth> first"; return; }
   pins=$(manual_pins "$dir/check.patch") || { echo "cannot pin the checkout"; return; }
   rm -f -- "$dir/check.patch"
   jq -e . "$manual_report" > /dev/null 2>&1 || { echo "the report is not JSON"; return; }
   jq -r --slurpfile packet "$dir/packet.json" --argjson pins "$pins" --arg label "$manual_label" '
     def str: type == "string" and length > 0;
-    def key: ascii_downcase | gsub("^\\s+|\\s+$"; "");
-    def worker($who):
+    def trim: gsub("^\\s+|\\s+$"; "");
+    # A name as compared: trimmed, lowercased, no leading "@", no "@host" suffix.
+    def key: trim | ascii_downcase | sub("^@"; "") | sub("@.*$"; "") | trim;
+    # A message ID as compared: trimmed; "" when absent or not a string.
+    def mid: if type == "string" then trim else "" end;
+    # This (normalised) name is one of $names, or one of them followed by " " or "(".
+    def own($names): . as $n | any($names[]; . as $o | $n == $o or ($n | startswith($o + " ")) or ($n | startswith($o + "(")));
+    def worker($who; $depth):
       if type != "object" then "\($who) is not an object"
-      elif (.name | str | not) then "\($who) has no name"
+      elif (.name | str | not) or (.name | key | length) == 0 then "\($who) has no name"
       elif (.cli | str | not) or (.model | str | not) then "\($who) \(.name) has no requested cli and model recorded"
       elif ("\(.cli) \(.model)" | test("fable"; "i")) then "\($who) \(.name) runs on Fable, which is lead-only"
       elif (.cli | IN("claude", "codex", "grok") | not) then "\($who) \(.name) runs on \(.cli), not claude, codex or grok"
       elif .cli == "claude" and (.model | test("sonnet|opus"; "i") | not) then "\($who) \(.name) runs Claude on \(.model), not Sonnet or Opus"
-      elif (.requestMessageId | str | not) or (.replyMessageId | str | not) then "\($who) \(.name) has no request and reply message IDs"
+      elif .cli == "claude" and $depth != "small" and (.model | test("opus"; "i") | not) then "\($who) \(.name) runs Claude on \(.model): a \($depth) round needs Opus (Sonnet only at small)"
+      elif (.requestMessageId | mid | length) == 0 or (.replyMessageId | mid | length) == 0 then "\($who) \(.name) has no request and reply message IDs"
       else empty end;
     $packet[0] as $p |
     if type != "object" then "the report is not a JSON object"
-    else [
+    else
+    . as $r | [$r.lead, $r.author] | map(select(str) | key | select(length > 0)) as $own
+    | [$r.reviewers // [] | if type == "array" then .[] else empty end | objects] as $revs
+    | $r | [
       (if (.roundId | str) and (.roundId | test("^relay-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")) then empty
         else "round ID \(.roundId) is not relay-<uuid>" end),
       (if .roundId == $p.roundId then empty else "round ID \(.roundId) is not the pending round \($p.roundId)" end),
       (if .label == $label then empty else "label \(.label | tojson) is not \($label | tojson)" end),
       (if (.lead | str) and (.author | str) then empty else "the report names no lead or no author" end),
-      (if (.lead | str) and (.author | str) and (.lead | key) == (.author | key) then "the author \(.author) is the lead" else empty end),
+      (if (.lead | str) and (.lead | key) != "layered-relay-app" then "the lead \(.lead) is not layered-relay-app" else empty end),
+      (if (.lead | str) and (.author | str) and (.author | key | own([$r.lead | key])) then "the author \(.author) is the lead" else empty end),
       (. as $r | ("head", "mergeBase", "sourceTree", "diffSha256") as $k
         | if $r[$k] != $p[$k] then "\($k) \($r[$k]) is not the pending round'"'"'s \($p[$k])"
           elif $p[$k] != $pins[$k] then "\($k) \($p[$k]) is not the tested checkout'"'"'s \($pins[$k])"
           else empty end),
       (if .depth == $p.depth then empty else "depth \(.depth) is not the pending round'"'"'s \($p.depth)" end),
       (if (.reviewers | type) == "array" and (.reviewers | length) > 0 then empty else "the report names no reviewers" end),
-      (.reviewers // [] | if type == "array" then .[] else empty end | worker("reviewer")),
+      (.reviewers // [] | if type == "array" then .[] else empty end | worker("reviewer"; $p.depth)),
       (.reviewers // [] | if type == "array" then .[] | select(type == "object" and (.role | IN($p.roles[]) | not)) | "reviewer \(.name) has role \(.role | tojson), not one of \($p.roles | join(", "))" else empty end),
-      (. as $r | $p.roles[] | . as $role | if [$r.reviewers // [] | if type == "array" then .[] else empty end | select(type == "object" and .role == $role)] | length > 0 then empty else "no reviewer reported the \($role) role" end),
-      (. as $r | [$r.lead, $r.author] | map(select(str) | key) as $own
-        | $r.reviewers // [] | if type == "array" then .[] else empty end | select(type == "object" and (.name | str) and (.name | key | IN($own[])))
+      ($p.roles[] | . as $role | if [$revs[] | select(.role == $role)] | length > 0 then empty else "no reviewer reported the \($role) role" end),
+      ($revs[] | select((.name | str) and (.name | key | own($own)))
         | "reviewer \(.name) is the author or the lead: no self-review"),
-      (.verifier | worker("verifier")),
-      (. as $r | if ($r.verifier | type) == "object" and ($r.verifier.name | str)
-          and ($r.verifier.name | key | IN(([$r.lead, $r.author] + [$r.reviewers // [] | if type == "array" then .[] else empty end | objects | .name]) | map(select(str) | key)[]))
-        then "the verifier \($r.verifier.name) is the author, the lead or one of the reviewers" else empty end),
+      (.verifier | worker("verifier"; $p.depth)),
+      (if (.verifier | type) == "object" and (.verifier.name | str) then
+          (.verifier.name | key) as $v
+          | if ($v | own($own)) or ($v | IN($revs[] | .name | select(str) | key)) then
+              "the verifier \(.verifier.name) is the author, the lead or one of the reviewers"
+            else [$revs[] | (.requestMessageId, .replyMessageId) | mid | select(length > 0)] as $ids
+              | [(.verifier.requestMessageId, .verifier.replyMessageId) | mid | select(length > 0 and IN($ids[]))]
+              | if length > 0 then "the verifier \($r.verifier.name) reuses a reviewer'"'"'s message ID \(.[0])" else empty end
+            end
+        else empty end),
       (if .openBlockers == 0 then empty else "openBlockers is \(.openBlockers | tojson), not 0" end),
       (if .blockerFixesReviewed == true then empty else "blockerFixesReviewed is not true" end)
     ] | first // empty end' "$manual_report" 2>&1 | head -1
@@ -917,6 +943,17 @@ manual_check() {
   local why
   why=$(manual_problem)
   [ -z "$why" ] || { echo "manual report refused: $why; no release readiness written" >&2; return 6; }
+}
+
+# --ci-only --manual-report: copy the report once into the round's state
+# (report.pending.json) and from then on read only that copy, so the file
+# checked is the file recorded. Refused with exit 6 like a bad report.
+manual_take_report() {
+  local dir=$RELAYFLOW_STATE_DIR/manual-review
+  if ! mkdir -p "$dir" || ! cp -- "$manual_report" "$dir/report.pending.json"; then
+    echo "manual report refused: cannot copy $manual_report; no release readiness written" >&2; return 6
+  fi
+  manual_report=$dir/report.pending.json
 }
 
 # After --ci-only: with a manual report and green CI, the round's release
@@ -933,7 +970,7 @@ manual_after_ci() {
   fi
   manual_check || return
   id=$(jq -r '.roundId' "$dir/packet.json")
-  if ! cp -- "$manual_report" "$dir/report.json" ||
+  if ! mv -f -- "$manual_report" "$dir/report.json" ||
     ! jq -n --arg tree "$(git rev-parse 'HEAD^{tree}')" --arg run "$id" --arg label "$manual_label" \
       '{sourceTree: $tree, reviewRunId: $run, reviewReported: true, openBlockers: 0,
         blockerFixesReviewed: true, localCiPassed: true, route: "manual", attestation: $label}' > "$dir/release-readiness.json.tmp" ||
@@ -993,8 +1030,8 @@ if [ "$ci_only" = false ] && [ "$cloud" = false ]; then
 fi
 if [ "$ci_only" = true ]; then
   # Readiness is written only by a run that records a valid report below.
-  rm -f -- "$RELAYFLOW_STATE_DIR/manual-review/release-readiness.json"
-  if [ -n "$manual_report" ]; then manual_check || exit 6; fi
+  rm -f -- "$RELAYFLOW_STATE_DIR/manual-review/release-readiness.json" "$RELAYFLOW_STATE_DIR/manual-review/report.pending.json"
+  if [ -n "$manual_report" ]; then { manual_take_report && manual_check; } || exit 6; fi
 fi
 if ! git diff --quiet "$base" HEAD -- flows; then
   if [ "$trust_ref_flows" = true ]; then
