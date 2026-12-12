@@ -9,7 +9,7 @@ mod bridge;
 mod cloud_commands;
 mod collector;
 mod collector_root;
-use collector_root::{root, root_in};
+use collector_root::{private_directory, root, root_in, state_root};
 mod control;
 mod flush;
 mod history;
@@ -278,15 +278,6 @@ fn directory(site: &str, account: &str, workspace: &str) -> Result<PathBuf> {
         Sha256::digest(serde_json::to_vec(&(site, account, workspace))?)
     );
     Ok(root()?.join(key))
-}
-fn private_directory(path: &Path) -> Result<()> {
-    fs::create_dir_all(path)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
-    }
-    Ok(())
 }
 
 // Only explicit authenticated setup may restore a signed-out installation.

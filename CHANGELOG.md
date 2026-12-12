@@ -18,6 +18,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Your messages reach the Antigravity chats you opened.** On macOS, Linux and Windows, a direct message from you to an Antigravity chat you opened yourself, including one sent from the Relay phone app, now reaches that chat through its hooks, as other agents' messages do. Before, Agent Relay refused it for good because Antigravity owns that chat's input. Antigravity chats Agent Relay started through `agy` still take your messages as your own turns.
 
+- **macOS: Agent Relay Dev keeps its own session history collector.** A development build, including Agent Relay Dev and its helper when it runs on its own, now keeps its collectors in `~/.agentworkforce/probe.dev` and its reset, session reader and preview state in `~/.agentworkforce/dev`. It no longer finds the installed app's sign-in, stops its collector or resets its history. The installed app's locations do not change. A Dev collector set up before this update under the installed app's `~/.agentworkforce/probe` is left in place and is not cleaned up automatically.
+
+- **Linux: development builds keep their own session history collector.** A development build of Agent Relay, including its helper when it runs on its own, now keeps its collectors in `~/.agentworkforce/probe.dev` and its reset, session reader and preview state in `~/.agentworkforce/dev`. It no longer finds the installed app's sign-in, stops its collector or resets its history. The installed app's locations do not change. A development collector set up before this update under the installed app's `~/.agentworkforce/probe` is left in place and is not cleaned up automatically.
+
 ## v2026.12.10
 
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.

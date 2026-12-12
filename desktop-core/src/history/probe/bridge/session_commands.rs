@@ -31,7 +31,7 @@ impl SessionCommand {
 pub(super) fn preview(options: SessionPreview) -> anyhow::Result<()> {
     use super::{emit, preview_response, rank_sessions, recency_candidate_limit, Preview};
     use crate::history::delivery;
-    let directory = super::super::home()?.join(".agentworkforce/session-preview");
+    let directory = super::super::state_root()?.join("session-preview");
     super::super::private_directory(&directory)?;
     let db = directory.join("catalog.db");
     let candidate_limit = recency_candidate_limit(options.limit as usize);

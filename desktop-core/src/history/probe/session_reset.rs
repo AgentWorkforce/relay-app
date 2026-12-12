@@ -20,8 +20,10 @@ struct ResetPlan {
     local_only: bool,
 }
 
+/// This build's reset and reader state root: `~/.agentworkforce`, or a
+/// development build's own (`super::state_root`).
 fn root() -> Result<std::path::PathBuf> {
-    Ok(super::home()?.join(".agentworkforce"))
+    super::state_root()
 }
 
 /// Readers and reset share a process-independent lock, including the private caches.
@@ -767,5 +769,73 @@ mod tests {
         let rows = history::catalog(&store, ai_hist::SessionScope::All, 1).unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].session_id, "new");
+    }
+
+    #[test]
+    fn a_development_local_reset_leaves_the_installed_apps_state_untouched() {
+        let Some(home) = crate::history::probe::live::tests::isolated_home("history::probe::session_reset::tests::a_development_local_reset_leaves_the_installed_apps_state_untouched") else { return; };
+        // This child runs alone, so it may pick its build: Agent Relay Dev's
+        // data directory makes it a development build whatever its version.
+        std::env::set_var(
+            crate::history::cloud::APP_DATA_DIR_VARIABLE,
+            home.join("data/com.agentrelay.desktop.dev"),
+        );
+        let installed = home.join(".agentworkforce");
+        let dev = root().unwrap();
+        assert_eq!(dev, installed.join("dev"));
+        let cached = [
+            "session-reset-baseline.json",
+            "session-reader/history.db",
+            "session-reader/images/cached.png",
+            "session-preview/catalog.db",
+            "session-preview/sessions.json",
+        ];
+        for root in [&installed, &dev] {
+            for name in cached {
+                let path = root.join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, format!("{}", root.display())).unwrap();
+            }
+        }
+        let directory = installed.join("probe.dev/install");
+        fs::create_dir_all(&directory).unwrap();
+        let config: Config = serde_json::from_value(serde_json::json!({
+            "version":1,"site_url":"https://agentrelay.com","account_id":"user","org_id":"org",
+            "workspace_id":"workspace","history_url":"https://history.agentrelay.com","delivery_account":crate::history::destination::account_id("org", Some("workspace")),
+            "job_id":"old-job","include_existing":true,"sharing_mode":"all"
+        })).unwrap();
+        save_json(&directory.join("config.json"), &config).unwrap();
+        let plan = ResetPlan {
+            request_id: "dev-local-reset".into(),
+            config,
+            baseline: Vec::new(),
+            local_only: true,
+        };
+        save_json(&directory.join("session-reset-pending.json"), &plan).unwrap();
+        recover_with(&directory, |_| {
+            panic!("local reset must never contact Cloud")
+        })
+        .unwrap();
+        drop(reader_lock().unwrap());
+
+        // The installed app's baseline, reader and preview state is
+        // byte for byte what it was, and none of its locks were taken.
+        for name in cached {
+            assert_eq!(
+                fs::read_to_string(installed.join(name)).unwrap(),
+                installed.display().to_string(),
+                "{name}"
+            );
+        }
+        for lock in ["session-reset-intent.lock", "session-reset.lock"] {
+            assert!(!installed.join(lock).exists(), "{lock}");
+            assert!(dev.join(lock).exists(), "{lock}");
+        }
+        // Dev's own were reset.
+        assert!(!dev.join("session-reader/history.db").exists());
+        assert!(!dev.join("session-reader/images").exists());
+        assert!(!dev.join("session-preview/catalog.db").exists());
+        assert!(!dev.join("session-preview/sessions.json").exists());
+        assert!(baseline().unwrap().is_empty());
     }
 }

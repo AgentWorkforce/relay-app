@@ -128,7 +128,7 @@ Every invocation requires all of the following, with no default source or budget
 | Argument | Required meaning |
 | --- | --- |
 | `--source-dir` | Existing private absolute probe-install directory containing the two databases and existing control/collector/migration locks. |
-| `--reset-root` | Existing private absolute source state root; the source must be its direct `probe/<install>` child. |
+| `--reset-root` | Existing private absolute source state root; the source must be its direct `probe/<install>` child, or for a Dev build's reset root (`~/.agentworkforce/dev`) an install in the `probe.dev` beside it. |
 | `--output-dir` | Missing absolute destination with an existing private parent, outside both source/reset trees. Its `<name>.incomplete` sibling must also be missing. |
 | `--expected-scope-sha256` | SHA-256 of the JSON object containing production-validated config fields `version`, `site_url`, `account_id`, `workspace_id`, `org_id`, `history_url`, `delivery_account`, `job_id`, serialized by the same helper. This is an externally supplied expected scope, not account discovery. |
 | `--max-source-bytes` | Positive ceiling for aggregate primary-file bytes at admission and aggregate logical bytes on the pinned database views. |
