@@ -63,6 +63,8 @@ dependencies = [
  "md-5",
  "nix",
  "notify",
+ "objc2",
+ "objc2-foundation",
  "portable-pty",
  "relaycast 10.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "relayscrubber",

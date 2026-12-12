@@ -48,6 +48,61 @@ impl LiveEvidence for Evidence {
     fn signed(&self, _pid: i32, _expected: &Path, _role: Role) -> bool {
         self.signed.load(Ordering::SeqCst)
     }
+    fn signed_image(
+        &self,
+        pid: i32,
+        expected: &Path,
+        role: Role,
+        requirement: Option<&str>,
+    ) -> bool {
+        requirement.is_none_or(|r| r == "test-image") && self.signed(pid, expected, role)
+    }
+}
+#[test]
+fn child_expected_identity_and_code_requirement_come_from_before_launch() {
+    let evidence = Evidence::new();
+    let info = evidence.info();
+    let owner = ProcessInfo {
+        pid: info.parent,
+        ..info
+    };
+    let before = evidence.file(&evidence.expected).unwrap();
+    assert!(LiveProcess::capture_child(
+        &evidence,
+        info.pid,
+        owner,
+        &evidence.expected,
+        before.clone(),
+        "test-image"
+    )
+    .is_some());
+    assert!(LiveProcess::capture_child(
+        &evidence,
+        info.pid,
+        owner,
+        &evidence.expected,
+        before.clone(),
+        "other-vendor-image"
+    )
+    .is_none());
+    let replacement = evidence.expected.with_file_name("replacement-before-spawn");
+    std::fs::write(&replacement, "fixture executable").unwrap();
+    std::fs::rename(&replacement, &evidence.expected).unwrap();
+    assert!(LiveProcess::capture_child(
+        &evidence,
+        info.pid,
+        owner,
+        &evidence.expected,
+        before,
+        "test-image"
+    )
+    .is_none());
+}
+#[test]
+fn product_child_evidence_requires_the_prelaunch_image_requirement() {
+    let evidence = SystemEvidence::default();
+    let pid = std::process::id() as i32;
+    assert!(!evidence.signed_image(pid, &std::env::current_exe().unwrap(), Role::Child, None));
 }
 #[test]
 fn launch_requires_live_signature_parent_uid_birth_and_exact_installed_image() {

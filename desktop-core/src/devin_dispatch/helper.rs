@@ -20,6 +20,7 @@ use std::{
     time::Duration,
 };
 use tokio::sync::{mpsc, watch, Notify};
+pub(super) mod launch;
 mod poll;
 mod socket;
 #[cfg(unix)]
@@ -85,6 +86,7 @@ struct Ticket {
     digest: String,
     message: String,
     finished: Option<(Delivery, bool)>,
+    foreground_generation: u64,
 }
 #[derive(Clone)]
 struct Client {
@@ -92,7 +94,7 @@ struct Client {
     child: i32,
     child_identity: Option<runtime::LiveProcess>,
     server: Arc<socket::Server>,
-    foreground: watch::Sender<Option<(String, bool)>>,
+    foreground: watch::Sender<Option<(String, bool, u64)>>,
     tickets: Arc<Mutex<BTreeMap<String, Ticket>>>,
     settled: Arc<Notify>,
     receipts: Arc<Mutex<Vec<tokio::task::JoinHandle<()>>>>,
@@ -152,15 +154,21 @@ impl Client {
             .ok()?
             .get(&relay.ticket)
             .filter(|t| {
-                t.session == relay.session
+                t.foreground_generation == relay.foreground_generation
+                    && t.session == relay.session
                     && t.message == relay.message
                     && t.digest == digest(&relay.text)
                     && t.finished.is_none()
             })
             .cloned()
     }
+    fn foreground_current(&self, relay: &Relay) -> bool {
+        !self.stopped.load(Ordering::Acquire)
+            && *self.foreground.borrow()
+                == Some((relay.session.clone(), true, relay.foreground_generation))
+    }
     async fn admit(&self, relay: &Relay, op: &str, field: &str) -> bool {
-        if self.stopped.load(Ordering::Acquire) || !self.verify_child(self.child) {
+        if !self.foreground_current(relay) || !self.verify_child(self.child) {
             return false;
         }
         let Some(ticket) = self.ticket(relay) else {
@@ -173,6 +181,7 @@ impl Client {
         )
         .await
         .is_some_and(|value| value[field] == true)
+            && self.foreground_current(relay)
     }
     async fn ticket_request(&self, ticket: &str, op: &str) -> Option<Value> {
         let session = self.tickets.lock().ok()?.get(ticket)?.session.clone();
@@ -200,7 +209,7 @@ impl Client {
     }
 }
 impl Authority for Client {
-    fn observe(&self, state: Option<(String, bool)>) {
+    fn observe(&self, state: Option<(String, bool, u64)>) {
         let state = if self.stopped.load(Ordering::Acquire) {
             None
         } else {
@@ -364,25 +373,18 @@ pub fn main(args: &[String]) -> i32 {
             eprintln!("Agent Relay could not verify this Devin connection. Repair it in Settings.");
             return 1;
         }
-        // Bootstrap awaited Core. Validate the current installed seal now,
-        // then separately verify the image actually launched below.
-        if !runtime.signed() {
-            eprintln!("A compatible signed Devin Desktop is required.");
+        // The kernel enforces this prelaunch code identity while creating
+        // the process. No substituted image can run before live verification.
+        let Ok(image) = launch::Image::prepare(&runtime) else {
+            eprintln!("Verified Devin launch is unavailable or the installed image could not be verified.");
             return 1;
-        }
-        let child = tokio::process::Command::new(&runtime.executable)
-            .args(["acp", "--process-model", "in-process"])
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::inherit())
-            .kill_on_drop(true)
-            .spawn();
-        let Ok(mut child) = child else {
+        };
+        let Ok(mut child) = image.spawn(&["acp", "--process-model", "in-process"]) else {
             eprintln!("Devin could not start the managed ACP connection.");
             return 1;
         };
         client.child = child.id().unwrap_or(0) as i32;
-        client.child_identity = runtime.child(client.child);
+        client.child_identity = runtime.child(client.child, image.identity(), image.requirement());
         if !client.verify_child(client.child) {
             // Only this owned handle may be stopped, never a looked-up PID.
             let _ = child.kill().await;

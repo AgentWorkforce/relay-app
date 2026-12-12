@@ -19,18 +19,23 @@ impl Runtime {
             && crate::code_signing::static_valid(&self.executable, false, CLI_REQUIREMENT)
             && crate::code_signing::static_valid(&self.native, false, NATIVE_REQUIREMENT)
     }
-    /// Capture the image actually launched, before the native frontend can
-    /// send any frame. A pre-launch path seal cannot establish this proof.
-    pub(super) fn child(&self, pid: i32) -> Option<LiveProcess> {
+    /// The file and exact signing requirement were captured BEFORE launch.
+    /// Never turn a post-launch path lookup into expected-image authority.
+    pub(super) fn child(
+        &self,
+        pid: i32,
+        file: Option<&ExecutableIdentity>,
+        requirement: &str,
+    ) -> Option<LiveProcess> {
         let evidence = SystemEvidence::default();
         let owner = evidence.process(std::process::id() as i32)?;
-        LiveProcess::capture(
+        LiveProcess::capture_child(
             &evidence,
             pid,
-            owner.uid,
-            Some(owner.pid),
+            owner,
             &self.executable,
-            Role::Child,
+            file?.clone(),
+            requirement,
         )
     }
 }
@@ -44,6 +49,15 @@ pub(super) trait LiveEvidence: Send + Sync {
     fn executable(&self, pid: i32) -> Option<PathBuf>;
     fn file(&self, path: &Path) -> Option<ExecutableIdentity>;
     fn signed(&self, pid: i32, expected: &Path, role: Role) -> bool;
+    fn signed_image(
+        &self,
+        pid: i32,
+        expected: &Path,
+        role: Role,
+        requirement: Option<&str>,
+    ) -> bool {
+        requirement.is_none() && self.signed(pid, expected, role)
+    }
 }
 #[derive(Default)]
 pub(super) struct SystemEvidence(SystemProcesses);
@@ -66,6 +80,19 @@ impl LiveEvidence for SystemEvidence {
             Role::Child => crate::code_signing::live_valid(pid, CLI_REQUIREMENT),
         }
     }
+    fn signed_image(
+        &self,
+        pid: i32,
+        expected: &Path,
+        role: Role,
+        requirement: Option<&str>,
+    ) -> bool {
+        match (role, requirement) {
+            (Role::Child, Some(requirement)) => crate::code_signing::live_valid(pid, requirement),
+            (Role::Server, None) => self.signed(pid, expected, role),
+            _ => false,
+        }
+    }
 }
 /// A kernel birth plus the installed file identity, rechecked around each
 /// exchange/write. Neither a path nor a JSON response is process authority.
@@ -75,6 +102,7 @@ pub(super) struct LiveProcess {
     expected: PathBuf,
     file: ExecutableIdentity,
     role: Role,
+    requirement: Option<String>,
 }
 impl LiveProcess {
     pub(super) fn pid(&self) -> i32 {
@@ -100,6 +128,27 @@ impl LiveProcess {
             expected: expected.into(),
             file: e.file(expected)?,
             role,
+            requirement: None,
+        };
+        result.verify_with(e, pid).then_some(result)
+    }
+    pub(super) fn capture_child(
+        e: &dyn LiveEvidence,
+        pid: i32,
+        owner: ProcessInfo,
+        expected: &Path,
+        file: ExecutableIdentity,
+        requirement: &str,
+    ) -> Option<Self> {
+        let process = e.process(pid).filter(|p| {
+            p.pid == pid && pid > 0 && p.uid == owner.uid && p.parent == owner.pid && p.start != 0
+        })?;
+        let result = Self {
+            process,
+            expected: expected.into(),
+            file,
+            role: Role::Child,
+            requirement: Some(requirement.into()),
         };
         result.verify_with(e, pid).then_some(result)
     }
@@ -115,7 +164,7 @@ impl LiveProcess {
         };
         if e.file(&actual).as_ref() != Some(&self.file)
             || e.file(&self.expected).as_ref() != Some(&self.file)
-            || !e.signed(pid, &self.expected, self.role)
+            || !e.signed_image(pid, &self.expected, self.role, self.requirement.as_deref())
         {
             return false;
         }

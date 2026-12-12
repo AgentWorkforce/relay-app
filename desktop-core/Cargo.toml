@@ -108,6 +108,8 @@ nix = { version = "=0.25.1", default-features = false, features = ["signal", "pr
 core-foundation = "0.10"
 security-framework = "3"
 security-framework-sys = "2"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSError", "NSFileHandle", "NSObject", "NSProcessInfo", "NSString", "NSTask", "NSURL"] }
 # Received attachments are quarantined (src/relay/files/store.rs); tar
 # already links it.
 xattr = "1"

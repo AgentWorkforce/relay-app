@@ -28,33 +28,33 @@ fn client() -> Client {
 #[test]
 fn native_stop_suspends_wake_until_the_person_starts_another_turn() {
     let client = client();
-    client.observe(Some(("exact-chat".into(), true)));
+    client.observe(Some(("exact-chat".into(), true, 1)));
     assert_eq!(
         *client.foreground.borrow(),
-        Some(("exact-chat".into(), true))
+        Some(("exact-chat".into(), true, 1))
     );
     client.native_input("session/cancel");
-    client.observe(Some(("exact-chat".into(), true)));
+    client.observe(Some(("exact-chat".into(), true, 1)));
     assert!(client.foreground.borrow().is_none());
     client.native_input("session/request_permission");
-    client.observe(Some(("exact-chat".into(), true)));
+    client.observe(Some(("exact-chat".into(), true, 1)));
     assert!(client.foreground.borrow().is_none());
     client.native_input("session/prompt");
-    client.observe(Some(("exact-chat".into(), true)));
+    client.observe(Some(("exact-chat".into(), true, 1)));
     assert!(
         client.foreground.borrow().is_none(),
         "a rejected prompt cannot resume wake-up"
     );
     client.native_prompt_accepted();
-    client.observe(Some(("exact-chat".into(), false)));
+    client.observe(Some(("exact-chat".into(), false, 1)));
     assert_eq!(
         *client.foreground.borrow(),
-        Some(("exact-chat".into(), false))
+        Some(("exact-chat".into(), false, 1))
     );
-    client.observe(Some(("exact-chat".into(), true)));
+    client.observe(Some(("exact-chat".into(), true, 1)));
     assert_eq!(
         *client.foreground.borrow(),
-        Some(("exact-chat".into(), true))
+        Some(("exact-chat".into(), true, 1))
     );
 }
 #[tokio::test]
@@ -68,6 +68,7 @@ async fn a_saved_ticket_cannot_authorize_another_chat_message_or_body() {
             digest: digest("original"),
             message: "original-message".into(),
             finished: None,
+            foreground_generation: 1,
         },
     );
     assert!(client
@@ -76,6 +77,7 @@ async fn a_saved_ticket_cannot_authorize_another_chat_message_or_body() {
             ticket: TICKET.into(),
             message: "original-message".into(),
             text: "original".into(),
+            foreground_generation: 1,
         })
         .is_some());
     for (sid, message, text) in [
@@ -89,6 +91,7 @@ async fn a_saved_ticket_cannot_authorize_another_chat_message_or_body() {
                 ticket: TICKET.into(),
                 message: message.into(),
                 text: text.into(),
+                foreground_generation: 1,
             })
             .is_none());
         assert!(
@@ -97,7 +100,8 @@ async fn a_saved_ticket_cannot_authorize_another_chat_message_or_body() {
                     session: sid.into(),
                     ticket: TICKET.into(),
                     message: message.into(),
-                    text: text.into()
+                    text: text.into(),
+                    foreground_generation: 1,
                 })
                 .await
         );
@@ -118,6 +122,7 @@ async fn completed_deliveries_release_resources_beyond_the_old_lifetime_cap() {
                 digest: digest("original"),
                 message: format!("message-{index}"),
                 finished: None,
+                foreground_generation: 1,
             },
         );
         // Exercise the same receipt completion/removal path as polling.
@@ -146,6 +151,7 @@ async fn stale_receipt_notification_does_not_drop_an_unfinished_ticket() {
             digest: digest("text"),
             message: "message".into(),
             finished: None,
+            foreground_generation: 1,
         },
     );
     client.settled.notify_one();
@@ -229,4 +235,71 @@ fn managed_arguments_refuse_duplicates_missing_and_nonabsolute_paths() {
     let mut bad = args;
     bad[11] = "relative.sock".into();
     assert!(arguments(&bad).is_none());
+}
+
+#[tokio::test]
+async fn a_poll_response_from_before_same_session_human_idle_aba_is_discarded() {
+    let client = client();
+    client.observe(Some(("exact-chat".into(), true, 1)));
+    let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+    let (reply_tx, reply_rx) = tokio::sync::oneshot::channel();
+    let pending = {
+        let client = client.clone();
+        tokio::spawn(async move {
+            client
+                .current_poll("exact-chat", 1, async {
+                    entered_tx.send(()).unwrap();
+                    reply_rx.await.unwrap()
+                })
+                .await
+        })
+    };
+    entered_rx.await.unwrap();
+    client.native_input("session/cancel");
+    client.native_prompt_accepted();
+    client.observe(Some(("exact-chat".into(), false, 2)));
+    client.observe(Some(("exact-chat".into(), true, 3)));
+    reply_tx
+        .send(Some(
+            json!({"offers":[{"delivery_id":"old","message_id":"old","text":"peer"}]}),
+        ))
+        .unwrap();
+    assert!(pending.await.unwrap().is_none());
+    assert!(client.tickets.lock().unwrap().is_empty());
+    let fresh = Some(json!({"offers":[]}));
+    assert_eq!(
+        client
+            .current_poll("exact-chat", 3, std::future::ready(fresh.clone()))
+            .await,
+        Some(fresh)
+    );
+}
+
+#[test]
+fn a_ticket_cannot_be_relabelled_with_a_new_foreground_generation() {
+    let client = client();
+    client.observe(Some(("exact-chat".into(), true, 3)));
+    client.tickets.lock().unwrap().insert(
+        TICKET.into(),
+        Ticket {
+            session: "exact-chat".into(),
+            delivery: "delivery".into(),
+            digest: digest("original"),
+            message: "message".into(),
+            finished: None,
+            foreground_generation: 1,
+        },
+    );
+    let mut work = Relay {
+        session: "exact-chat".into(),
+        ticket: TICKET.into(),
+        message: "message".into(),
+        text: "original".into(),
+        foreground_generation: 1,
+    };
+    assert!(!client.foreground_current(&work));
+    assert!(client.ticket(&work).is_some());
+    work.foreground_generation = 3;
+    assert!(client.foreground_current(&work));
+    assert!(client.ticket(&work).is_none());
 }

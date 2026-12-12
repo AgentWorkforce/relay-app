@@ -4,13 +4,13 @@
 //! carried in the child's arguments or environment.
 use super::{
     bridge::Bridge,
+    helper::launch::Child,
     session::{Delivery, Effect, Invalid},
 };
 use serde_json::Value;
 use std::{future::Future, io, pin::Pin, time::Duration};
 use tokio::{
     io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
-    process::Child,
     sync::mpsc,
 };
 const MAX_FRAME: usize = 4 * 1024 * 1024;
@@ -22,13 +22,14 @@ pub struct Relay {
     pub ticket: String,
     pub message: String,
     pub text: String,
+    pub foreground_generation: u64,
 }
 /// This interface has no permissive implementation in the product. `submit`
 /// reserves exact work; `begin_write` rechecks policy and records Submitted.
 /// `written` acknowledges the actual write boundary; `defer` positively revokes
 /// a provably unwritten grant. A cancelled/failed call cannot authorize a write.
 pub trait Authority: Send + Sync {
-    fn observe(&self, _state: Option<(String, bool)>) {}
+    fn observe(&self, _state: Option<(String, bool, u64)>) {}
     fn native_input(&self, _method: &str) {}
     fn native_prompt_accepted(&self) {}
     /// Fail closed unless the caller verifies the exact owned live child.
@@ -47,6 +48,37 @@ pub trait Authority: Send + Sync {
         ticket: &'a str,
         outcome: Delivery,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+}
+// One driver owns this checked clock. Readiness may return to the same
+// value; accepted human input and Stop still permanently fence older offers.
+struct ForegroundEpoch {
+    generation: Option<u64>,
+    state: Option<(String, bool)>,
+}
+impl Default for ForegroundEpoch {
+    fn default() -> Self {
+        Self {
+            generation: Some(0),
+            state: None,
+        }
+    }
+}
+impl ForegroundEpoch {
+    fn observe<A: Authority>(&mut self, bridge: &Bridge, authority: &A, forced: bool) {
+        let state = bridge.relay_state();
+        if forced || state != self.state {
+            self.generation = self.generation.and_then(|value| value.checked_add(1));
+            self.state = state;
+        }
+        authority.observe(self.generation.and_then(|generation| {
+            self.state
+                .as_ref()
+                .map(|(sid, idle)| (sid.clone(), *idle, generation))
+        }));
+    }
+    fn can_relay(&self, bridge: &Bridge, relay: &Relay) -> bool {
+        self.generation == Some(relay.foreground_generation) && bridge.can_relay(&relay.session)
+    }
 }
 async fn frame<R: AsyncBufRead + Unpin>(
     reader: &mut R,
@@ -182,13 +214,34 @@ fn native_frame<A: Authority>(
     bridge: &mut Bridge,
     incoming: &Value,
     authority: &A,
+    epoch: &mut ForegroundEpoch,
 ) -> io::Result<Vec<Effect>> {
     let accepted = bridge.accepted_prompts();
     let out = bridge.frontend(incoming).map_err(protocol)?;
     authority.native_input(incoming["method"].as_str().unwrap_or(""));
-    if bridge.accepted_prompts() != accepted {
+    let prompt_accepted = bridge.accepted_prompts() != accepted;
+    if prompt_accepted {
         authority.native_prompt_accepted();
     }
+    epoch.observe(
+        bridge,
+        authority,
+        prompt_accepted
+            || matches!(
+                incoming["method"].as_str(),
+                Some("session/cancel" | "session/close")
+            ),
+    );
+    Ok(out)
+}
+fn child_frame<A: Authority>(
+    bridge: &mut Bridge,
+    incoming: &Value,
+    authority: &A,
+    epoch: &mut ForegroundEpoch,
+) -> io::Result<Vec<Effect>> {
+    let out = bridge.child(incoming).map_err(protocol)?;
+    epoch.observe(bridge, authority, false);
     Ok(out)
 }
 fn cancellation_deadline(bridge: &Bridge, deadline: &mut Option<tokio::time::Instant>) {
@@ -243,6 +296,7 @@ where
     let mut input = BufReader::new(frontend);
     let mut output = BufReader::new(stdout);
     let mut bridge = Bridge::default();
+    let mut epoch = ForegroundEpoch::default();
     let mut controls_open = true;
     // Kept outside select futures: cancellation must never lose a partial line.
     let mut input_line = Vec::new();
@@ -252,18 +306,18 @@ where
     let mut write_attempted = false;
     let result = async {
         'connection: loop {
-            authority.observe(bridge.relay_state());
+            epoch.observe(&bridge, authority, false);
             cancellation_deadline(&bridge, &mut deadline);
             tokio::select! { biased;
                 _ = tokio::time::sleep_until(deadline.unwrap_or_else(|| tokio::time::Instant::now() + CANCEL_BUDGET)), if deadline.is_some() => break,
                 incoming = frame(&mut input, &mut input_line) => {
                     let Some(incoming) = incoming? else { break; };
-                    let out = native_frame(&mut bridge, &incoming, authority)?;
+                    let out = native_frame(&mut bridge, &incoming, authority, &mut epoch)?;
                     if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break; }
                 },
                 incoming = frame(&mut output, &mut output_line) => {
                     let Some(incoming) = incoming? else { break; };
-                    let out = bridge.child(&incoming).map_err(protocol)?;
+                    let out = child_frame(&mut bridge, &incoming, authority, &mut epoch)?;
                     if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break; }
                 },
                 work = relay.recv(), if controls_open => {
@@ -273,13 +327,13 @@ where
                     // Full provider-frame preflight precedes even Core's claim.
                     // Every benign foreground transition returns the ticket to
                     // Core rather than terminally consuming an uninserted mail.
-                    if !bridge.can_relay(&work.session) || !bridge.relay_fits(&work.session, &work.text) {
+                    if !epoch.can_relay(&bridge, &work) || !bridge.relay_fits(&work.session, &work.text) {
                         defer(authority, &work.ticket).await?;
                         in_flight = None;
                         continue;
                     }
                     for phase in 0..2 {
-                        if !bridge.can_relay(&work.session) {
+                        if !epoch.can_relay(&bridge, &work) {
                             defer(authority, &work.ticket).await?;
                             in_flight = None;
                             continue 'connection;
@@ -288,17 +342,17 @@ where
                         let mut admission = Box::pin(tokio::time::timeout(AUTHORITY_BUDGET, admission));
                         let granted = loop {
                             cancellation_deadline(&bridge, &mut deadline);
-                            authority.observe(bridge.relay_state());
+                            epoch.observe(&bridge, authority, false);
                             tokio::select! { biased;
                                 _ = tokio::time::sleep_until(deadline.unwrap_or_else(|| tokio::time::Instant::now() + CANCEL_BUDGET)), if deadline.is_some() => break 'connection,
                                 incoming = frame(&mut input, &mut input_line) => {
                                     let Some(incoming) = incoming? else { break 'connection; };
-                                    let out = native_frame(&mut bridge, &incoming, authority)?;
+                                    let out = native_frame(&mut bridge, &incoming, authority, &mut epoch)?;
                                     if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break 'connection; }
                                 },
                                 incoming = frame(&mut output, &mut output_line) => {
                                     let Some(incoming) = incoming? else { break 'connection; };
-                                    let out = bridge.child(&incoming).map_err(protocol)?;
+                                    let out = child_frame(&mut bridge, &incoming, authority, &mut epoch)?;
                                     if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break 'connection; }
                                 },
                                 granted = &mut admission => break granted.unwrap_or(false),
@@ -306,7 +360,7 @@ where
                         };
                         // Stop, accepted human work and still-pending config
                         // all win while either Core authorization is in flight.
-                        if !granted || !bridge.can_relay(&work.session) {
+                        if !granted || !epoch.can_relay(&bridge, &work) {
                             defer(authority, &work.ticket).await?;
                             in_flight = None;
                             continue 'connection;
@@ -316,6 +370,11 @@ where
                         defer(authority, &work.ticket).await?;
                         in_flight = None;
                         return Err(io::Error::other("Owned ACP child identity changed"));
+                    }
+                    if !epoch.can_relay(&bridge, &work) {
+                        defer(authority, &work.ticket).await?;
+                        in_flight = None;
+                        continue 'connection;
                     }
                     let out = bridge.relay(&work.session, &work.ticket, &work.message, &work.text).map_err(protocol)?;
                     let mut display = Vec::new();
@@ -336,17 +395,17 @@ where
                                 let mut acknowledgement = Box::pin(tokio::time::timeout(AUTHORITY_BUDGET, authority.written(&work.ticket)));
                                 loop {
                                     cancellation_deadline(&bridge, &mut deadline);
-                                    authority.observe(bridge.relay_state());
+                                    epoch.observe(&bridge, authority, false);
                                     tokio::select! { biased;
                                         _ = tokio::time::sleep_until(deadline.unwrap_or_else(|| tokio::time::Instant::now() + CANCEL_BUDGET)), if deadline.is_some() => break 'connection,
                                         incoming = frame(&mut input, &mut input_line) => {
                                             let Some(incoming) = incoming? else { break 'connection; };
-                                            let out = native_frame(&mut bridge, &incoming, authority)?;
+                                            let out = native_frame(&mut bridge, &incoming, authority, &mut epoch)?;
                                             if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break 'connection; }
                                         },
                                         incoming = frame(&mut output, &mut output_line) => {
                                             let Some(incoming) = incoming? else { break 'connection; };
-                                            let out = bridge.child(&incoming).map_err(protocol)?;
+                                            let out = child_frame(&mut bridge, &incoming, authority, &mut epoch)?;
                                             if effects(out, &mut child, &mut stdin, &mut client, authority).await? { break 'connection; }
                                         },
                                         acknowledged = &mut acknowledgement => {

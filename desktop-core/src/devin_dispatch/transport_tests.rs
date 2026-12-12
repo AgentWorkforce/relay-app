@@ -79,6 +79,7 @@ for line in sys.stdin:
 "#;
     #[derive(Default)]
     struct Gate {
+        generation: std::sync::atomic::AtomicU64,
         block: bool,
         begin_block: bool,
         written_block: bool,
@@ -95,6 +96,12 @@ for line in sys.stdin:
         outcomes: Mutex<Vec<(String, Delivery)>>,
     }
     impl Authority for Gate {
+        fn observe(&self, state: Option<(String, bool, u64)>) {
+            if let Some((_, _, generation)) = state {
+                self.generation
+                    .store(generation, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
         fn verify_child(&self, _: i32) -> bool {
             true
         }
@@ -179,7 +186,7 @@ for line in sys.stdin:
         let (cr, mut cw) = tokio::io::split(client);
         let mut cr = BufReader::new(cr);
         let (tx, rx) = mpsc::channel(1);
-        let task = tokio::spawn(async move { run(child, sr, sw, rx, gate.as_ref()).await });
+        let task = tokio::spawn(async move { run(child.into(), sr, sw, rx, gate.as_ref()).await });
         let mut line = Vec::new();
         write(
             &mut cw,
@@ -203,12 +210,13 @@ for line in sys.stdin:
         );
         (cw, cr, tx, task)
     }
-    fn relay(ticket: &str, text: &str) -> Relay {
+    fn relay(gate: &Gate, ticket: &str, text: &str) -> Relay {
         Relay {
             session: "synthetic-test".into(),
             ticket: ticket.into(),
             message: format!("message-{ticket}"),
             text: text.into(),
+            foreground_generation: gate.generation.load(std::sync::atomic::Ordering::SeqCst),
         }
     }
     #[tokio::test]
@@ -217,7 +225,7 @@ for line in sys.stdin:
         let (mut client, mut reader, tx, task) = setup(gate.clone()).await;
         let mut line = Vec::new();
         for ticket in ["one", "two"] {
-            tx.send(relay(ticket, "peer text")).await.unwrap();
+            tx.send(relay(&gate, ticket, "peer text")).await.unwrap();
             let mut saw_running = false;
             loop {
                 let event = read(&mut reader, &mut line).await;
@@ -252,7 +260,7 @@ for line in sys.stdin:
         });
         let (mut client, mut reader, tx, task) = setup(gate.clone()).await;
         let mut line = Vec::new();
-        tx.send(relay("stop", "peer text")).await.unwrap();
+        tx.send(relay(&gate, "stop", "peer text")).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), gate.started.notified())
             .await
             .unwrap();
@@ -279,12 +287,131 @@ for line in sys.stdin:
             .unwrap()
             .unwrap();
     }
+    async fn complete_human_turn_after_stop(
+        client: &mut tokio::io::WriteHalf<DuplexStream>,
+        reader: &mut BufReader<ReadHalf<DuplexStream>>,
+    ) {
+        write(client, &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"synthetic-test"}})).await.unwrap();
+        write(client, &request(3, "session/prompt", json!({"sessionId":"synthetic-test","prompt":[{"type":"text","text":"quick human turn"}]}))).await.unwrap();
+        let (mut running, mut idle, mut replied) = (false, false, false);
+        let mut inserted = None;
+        let mut line = Vec::new();
+        while !idle || !replied {
+            let event = read(reader, &mut line).await;
+            let update = &event["params"]["update"];
+            if update["sessionUpdate"] == "user_message"
+                && update["content"][0]["text"] == "quick human turn"
+            {
+                inserted = Some(update["messageId"].clone());
+            }
+            running |= update["state"] == "running";
+            if running && update["state"] == "idle" {
+                // ACP v2 acknowledges insertion with messageId; completion is
+                // the correlated child result mapped to an idle state update.
+                assert_eq!(event["params"]["sessionId"], "synthetic-test");
+                assert_eq!(update["stopReason"], "end_turn");
+                assert!(update["error"].is_null());
+                idle = true;
+            }
+            if event["id"] == 3 {
+                let inserted = inserted.as_ref().expect("human prompt must be echoed");
+                assert!(inserted.as_str().is_some_and(|id| !id.is_empty()));
+                assert_eq!(&event["result"]["messageId"], inserted);
+                assert!(event["error"].is_null());
+                replied = true;
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn queued_work_cannot_cross_a_completed_same_session_stop_and_human_turn() {
+        let gate = Arc::new(Gate::default());
+        let (mut client, mut reader, tx, task) = setup(gate.clone()).await;
+        let stale = relay(&gate, "stale-queued", "peer");
+        let generation = stale.foreground_generation;
+        complete_human_turn_after_stop(&mut client, &mut reader).await;
+        assert!(gate.generation.load(std::sync::atomic::Ordering::SeqCst) > generation);
+        tx.send(stale).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(5), gate.settled.notified())
+            .await
+            .unwrap();
+        assert_eq!(*gate.deferred.lock().unwrap(), vec!["stale-queued"]);
+        assert_eq!(gate.submitted.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(gate.outcomes.lock().unwrap().is_empty());
+        tx.send(relay(&gate, "fresh", "peer")).await.unwrap();
+        let mut line = Vec::new();
+        loop {
+            if read(&mut reader, &mut line).await["params"]["update"]["state"] == "idle" {
+                break;
+            }
+        }
+        assert_eq!(
+            *gate.outcomes.lock().unwrap(),
+            vec![("fresh".into(), Delivery::Inserted)]
+        );
+        client.shutdown().await.unwrap();
+        drop(reader);
+        let _ = tokio::time::timeout(Duration::from_secs(5), task)
+            .await
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_completed_human_idle_aba_during_either_admission_phase_defers_the_old_grant() {
+        for final_phase in [false, true] {
+            let gate = Arc::new(Gate {
+                block: !final_phase,
+                begin_block: final_phase,
+                ..Default::default()
+            });
+            let (mut client, mut reader, tx, task) = setup(gate.clone()).await;
+            let stale = relay(&gate, "stale-admission", "peer");
+            let generation = stale.foreground_generation;
+            tx.send(stale).await.unwrap();
+            tokio::time::timeout(
+                Duration::from_secs(5),
+                (if final_phase {
+                    &gate.begin_started
+                } else {
+                    &gate.started
+                })
+                .notified(),
+            )
+            .await
+            .unwrap();
+            complete_human_turn_after_stop(&mut client, &mut reader).await;
+            assert!(gate.generation.load(std::sync::atomic::Ordering::SeqCst) > generation);
+            (if final_phase {
+                &gate.begin_release
+            } else {
+                &gate.release
+            })
+            .notify_one();
+            tokio::time::timeout(Duration::from_secs(5), gate.settled.notified())
+                .await
+                .unwrap();
+            assert_eq!(*gate.deferred.lock().unwrap(), vec!["stale-admission"]);
+            assert!(gate.outcomes.lock().unwrap().is_empty());
+            assert_eq!(
+                gate.begun.load(std::sync::atomic::Ordering::SeqCst),
+                usize::from(final_phase)
+            );
+            client.shutdown().await.unwrap();
+            drop(reader);
+            let _ = tokio::time::timeout(Duration::from_secs(5), task)
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    }
+
     #[tokio::test]
     async fn native_close_stops_only_the_owned_child_before_its_reply() {
         let gate = Arc::new(Gate::default());
         let (mut client, mut reader, tx, task) = setup(gate.clone()).await;
         let mut line = Vec::new();
-        tx.send(relay("close", "wait")).await.unwrap();
+        tx.send(relay(&gate, "close", "wait")).await.unwrap();
         loop {
             if read(&mut reader, &mut line).await["params"]["update"]["state"] == "running" {
                 break;
@@ -328,7 +455,7 @@ for line in sys.stdin:
             read(&mut reader, &mut line).await["params"]["update"]["state"],
             "idle"
         );
-        tx.send(relay("queued", "peer")).await.unwrap();
+        tx.send(relay(&gate, "queued", "peer")).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), gate.settled.notified())
             .await
             .unwrap();
@@ -353,7 +480,7 @@ for line in sys.stdin:
             });
             let (mut client, mut reader, tx, task) = setup(gate.clone()).await;
             let mut line = Vec::new();
-            tx.send(relay("human", "peer")).await.unwrap();
+            tx.send(relay(&gate, "human", "peer")).await.unwrap();
             tokio::time::timeout(
                 Duration::from_secs(5),
                 (if final_phase {
@@ -413,7 +540,7 @@ for line in sys.stdin:
                 ..Default::default()
             });
             let (mut client, reader, tx, task) = setup(gate.clone()).await;
-            tx.send(relay("config", "peer")).await.unwrap();
+            tx.send(relay(&gate, "config", "peer")).await.unwrap();
             tokio::time::timeout(
                 Duration::from_secs(5),
                 (if final_phase {
@@ -468,7 +595,7 @@ for line in sys.stdin:
         });
         let (mut client, mut reader, tx, task) = setup(gate.clone()).await;
         let mut line = Vec::new();
-        tx.send(relay("final-stop", "peer")).await.unwrap();
+        tx.send(relay(&gate, "final-stop", "peer")).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), gate.begin_started.notified())
             .await
             .unwrap();
@@ -496,7 +623,9 @@ for line in sys.stdin:
         let gate = Arc::new(Gate::default());
         let (mut client, mut reader, tx, task) = setup(gate.clone()).await;
         let mut line = Vec::new();
-        tx.send(relay("disconnect", "permission")).await.unwrap();
+        tx.send(relay(&gate, "disconnect", "permission"))
+            .await
+            .unwrap();
         loop {
             if read(&mut reader, &mut line).await["params"]["update"]["state"] == "requires_action"
             {
@@ -519,7 +648,7 @@ for line in sys.stdin:
         let gate = Arc::new(Gate::default());
         let (mut client, mut reader, tx, task) = setup(gate.clone()).await;
         let mut line = Vec::new();
-        tx.send(relay("stubborn", "stubborn")).await.unwrap();
+        tx.send(relay(&gate, "stubborn", "stubborn")).await.unwrap();
         loop {
             if read(&mut reader, &mut line).await["params"]["update"]["state"] == "running" {
                 break;
@@ -555,7 +684,7 @@ for line in sys.stdin:
         });
         let (mut client, mut reader, tx, task) = setup(gate.clone()).await;
         let mut line = Vec::new();
-        tx.send(relay("write-stop", "wait")).await.unwrap();
+        tx.send(relay(&gate, "write-stop", "wait")).await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), gate.written_started.notified())
             .await
             .unwrap();
@@ -592,7 +721,7 @@ for line in sys.stdin:
         });
         let (mut client, mut reader, tx, task) = setup(gate.clone()).await;
         let mut line = Vec::new();
-        tx.send(relay("write-permission", "permission"))
+        tx.send(relay(&gate, "write-permission", "permission"))
             .await
             .unwrap();
         tokio::time::timeout(Duration::from_secs(5), gate.written_started.notified())
@@ -622,5 +751,63 @@ for line in sys.stdin:
             vec![("write-permission".into(), Delivery::InDoubt)]
         );
         assert!(gate.deferred.lock().unwrap().is_empty());
+    }
+    #[test]
+    fn foreground_generation_exhaustion_is_sticky_across_later_accepted_manual_turns() {
+        let gate = Gate::default();
+        let mut bridge = Bridge::default();
+        let mut epoch = ForegroundEpoch::default();
+        let init = native_frame(
+            &mut bridge,
+            &request(1, "initialize", json!({"protocolVersion":2})),
+            &gate,
+            &mut epoch,
+        )
+        .unwrap();
+        let Effect::Child(init) = &init[0] else {
+            panic!("initialize must reach owned child")
+        };
+        child_frame(&mut bridge, &json!({"jsonrpc":"2.0","id":init["id"],"result":{"protocolVersion":1,"agentInfo":{"name":"fixture"}}}), &gate, &mut epoch).unwrap();
+        let open = native_frame(
+            &mut bridge,
+            &request(2, "session/new", json!({"cwd":"/tmp","mcpServers":[]})),
+            &gate,
+            &mut epoch,
+        )
+        .unwrap();
+        let Effect::Child(open) = &open[0] else {
+            panic!("new session must reach owned child")
+        };
+        child_frame(
+            &mut bridge,
+            &json!({"jsonrpc":"2.0","id":open["id"],"result":{"sessionId":"synthetic-test"}}),
+            &gate,
+            &mut epoch,
+        )
+        .unwrap();
+        epoch.generation = Some(u64::MAX - 1);
+        native_frame(&mut bridge, &json!({"jsonrpc":"2.0","method":"session/cancel","params":{"sessionId":"synthetic-test"}}), &gate, &mut epoch).unwrap();
+        assert_eq!(epoch.generation, Some(u64::MAX));
+        for id in [3, 4] {
+            let human = native_frame(&mut bridge, &request(id, "session/prompt", json!({"sessionId":"synthetic-test","prompt":[{"type":"text","text":"manual"}]})), &gate, &mut epoch).unwrap();
+            assert_eq!(epoch.generation, None);
+            let prompt = human
+                .iter()
+                .find_map(|effect| match effect {
+                    Effect::Child(value) if value["method"] == "session/prompt" => Some(value),
+                    _ => None,
+                })
+                .unwrap();
+            child_frame(
+                &mut bridge,
+                &json!({"jsonrpc":"2.0","id":prompt["id"],"result":{"stopReason":"end_turn"}}),
+                &gate,
+                &mut epoch,
+            )
+            .unwrap();
+            assert!(bridge.can_relay("synthetic-test"));
+            assert_eq!(epoch.generation, None);
+            assert!(!epoch.can_relay(&bridge, &relay(&gate, "exhausted", "peer")));
+        }
     }
 }

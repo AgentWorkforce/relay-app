@@ -18,7 +18,7 @@ impl Backoff {
             .min(Duration::from_secs(30));
         self.0
     }
-    async fn wait(&mut self, state: &mut watch::Receiver<Option<(String, bool)>>) -> bool {
+    async fn wait(&mut self, state: &mut watch::Receiver<Option<(String, bool, u64)>>) -> bool {
         let delay = self.next();
         tokio::select! {
             _ = tokio::time::sleep(delay) => true,
@@ -28,7 +28,7 @@ impl Backoff {
     async fn after_receipt(
         &mut self,
         outcome: Option<(Delivery, bool)>,
-        foreground: &mut watch::Receiver<Option<(String, bool)>>,
+        foreground: &mut watch::Receiver<Option<(String, bool, u64)>>,
     ) -> bool {
         match outcome {
             Some((Delivery::NotSubmitted, _)) => {
@@ -57,7 +57,7 @@ enum Prepared {
 }
 
 impl Client {
-    fn prepare_offer(&self, sid: &str, offer: &Value) -> Prepared {
+    fn prepare_offer(&self, sid: &str, foreground_generation: u64, offer: &Value) -> Prepared {
         let (Some(delivery), Some(message), Some(text)) = (
             offer["delivery_id"].as_str(),
             offer["message_id"].as_str(),
@@ -89,6 +89,7 @@ impl Client {
                 digest: digest(text),
                 message: message.into(),
                 finished: None,
+                foreground_generation,
             },
         );
         Prepared::Ready(Relay {
@@ -96,24 +97,40 @@ impl Client {
             ticket,
             message: message.into(),
             text: text.into(),
+            foreground_generation,
         })
+    }
+    pub(super) async fn current_poll(
+        &self,
+        sid: &str,
+        generation: u64,
+        response: impl std::future::Future<Output = Option<Value>>,
+    ) -> Option<Option<Value>> {
+        let response = response.await;
+        (*self.foreground.borrow() == Some((sid.into(), true, generation))).then_some(response)
     }
     pub(super) async fn poll(self, tx: mpsc::Sender<Relay>) {
         let mut foreground = self.foreground.subscribe();
         let mut retry = Backoff::default();
         loop {
             let state = foreground.borrow_and_update().clone();
-            let Some((sid, true)) = state else {
+            let Some((sid, true, generation)) = state else {
                 if foreground.changed().await.is_err() {
                     return;
                 }
                 continue;
             };
             let started = std::time::Instant::now();
-            let response = self.request("poll", Some(&sid), json!({})).await;
-            if *foreground.borrow() != Some((sid.clone(), true)) {
+            let Some(response) = self
+                .current_poll(
+                    &sid,
+                    generation,
+                    self.request("poll", Some(&sid), json!({})),
+                )
+                .await
+            else {
                 continue;
-            }
+            };
             let offer = response
                 .as_ref()
                 .and_then(|v| v["offers"].as_array())
@@ -129,7 +146,7 @@ impl Client {
                 }
                 continue;
             };
-            let work = match self.prepare_offer(&sid, offer) {
+            let work = match self.prepare_offer(&sid, generation, offer) {
                 Prepared::Ready(work) => work,
                 Prepared::Retry => {
                     if !retry.wait(&mut foreground).await {
