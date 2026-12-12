@@ -65,6 +65,8 @@ final class OwnerApprovalUITests: XCTestCase {
         // Undo cancels the queued capability, without sending a decision.
         app.buttons["Undo"].tap()
         report(app, contains: "confirms=0")
+        XCTAssertTrue(app.navigationBars["Inbox"].exists, "Undo must keep the current destination while the shared Inbox updates")
+        XCTAssertFalse(app.staticTexts["What should your agents do?"].exists)
         XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].exists)
         app.buttons["Queue approval"].firstMatch.tap()
         confirm(app)

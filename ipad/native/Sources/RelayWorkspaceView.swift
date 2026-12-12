@@ -458,7 +458,11 @@ struct RelayWorkspaceView: View {
 
     #if RELAY_STAGING
     private var alphaWorkspace: some View {
-        AlphaInboxHost(client: client) { inbox in
+        // Register root selection here, before the Inbox's escaping content
+        // closure, so its async updates cannot replay an earlier destination.
+        let destination = alphaPage
+        let chatID = alphaChatID
+        return AlphaInboxHost(client: client) { inbox in
             AlphaShell(client: client, page: $alphaPage,
                        inboxCount: inbox.items.count,
                        sessionsCount: client.relayAgents.filter { client.rowModel(for: $0).status == .waiting }.count,
@@ -467,7 +471,7 @@ struct RelayWorkspaceView: View {
                        newChat: alphaNewChat,
                        search: { showSummarySearch = true }) {
                 NavigationStack(path: $phonePath) {
-                    alphaRoot(inbox: inbox)
+                    alphaRoot(destination: destination, chatID: chatID, inbox: inbox)
                         .navigationDestination(for: MobileConversationRoute.self) { route in
                             ObservingContent(object: client) { phoneConversation(route) }
                         }
@@ -482,13 +486,13 @@ struct RelayWorkspaceView: View {
             }
         }.id(client.approvalScope)
     }
-    @ViewBuilder private func alphaRoot(inbox: OwnerApprovalInbox) -> some View {
-        switch alphaPage {
+    @ViewBuilder private func alphaRoot(destination: AlphaPage, chatID: UUID, inbox: OwnerApprovalInbox) -> some View {
+        switch destination {
         case .orchestrator:
             AlphaOrchestratorView(client: client, openConversation: alphaOpenConversation,
                                   ask: alphaAsk, add: openSpawn,
                                   microphone: { alphaVoicePicker = true })
-                .id(alphaChatID)
+                .id(chatID)
         case .inbox:
             OwnerApprovalInboxView(inbox: inbox, agentArtwork: { id in
                 guard let agent = client.relayAgents.first(where: { $0.id == id }) else { return nil }
