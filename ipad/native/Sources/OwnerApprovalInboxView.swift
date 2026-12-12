@@ -153,6 +153,7 @@ private struct OwnerApprovalRow: View {
     @State private var answer = ""
     @State private var offset: CGFloat = 0
     @State private var horizontalDrag = false
+    @State private var suppressDetailsUntil = Date.distantPast
     private var blocked: Bool { inbox.busy || inbox.needsRefresh || !inbox.supportsDecisions || inbox.review != nil }
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { timeline in
@@ -180,9 +181,13 @@ private struct OwnerApprovalRow: View {
                                     guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
                                     horizontalDrag = true
                                 }
+                                // A simultaneous drag must not also release the
+                                // detail button beneath the person's finger.
+                                suppressDetailsUntil = .now.addingTimeInterval(0.6)
                                 offset = value.translation.width
                             }
                             .onEnded { _ in
+                                if horizontalDrag { suppressDetailsUntil = .now.addingTimeInterval(0.6) }
                                 defer { horizontalDrag = false; withAnimation(.spring(response: 0.3)) { offset = 0 } }
                                 guard horizontalDrag, abs(offset) > geometry.size.width * 0.4 else { return }
                                 queue(offset > 0 ? .approve : .deny)
@@ -212,7 +217,10 @@ private struct OwnerApprovalRow: View {
     private var swipeColor: Color { offset > 0 ? .green : .red }
     private func card(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Button { showingDetails = true } label: {
+            Button {
+                guard Date.now >= suppressDetailsUntil else { return }
+                showingDetails = true
+            } label: {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 8) {
                         OwnerApprovalAgentIcon(artwork: artwork)

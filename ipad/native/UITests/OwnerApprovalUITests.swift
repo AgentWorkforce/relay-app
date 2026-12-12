@@ -66,6 +66,7 @@ final class OwnerApprovalUITests: XCTestCase {
         app.buttons["Undo"].tap()
         report(app, contains: "confirms=0")
         XCTAssertTrue(app.navigationBars["Inbox"].exists, "Undo must keep the current destination while the shared Inbox updates")
+        XCTAssertFalse(app.navigationBars["Request details"].exists, "A swipe must not also open the detail button beneath it")
         XCTAssertFalse(app.staticTexts["What should your agents do?"].exists)
         XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].exists)
         app.buttons["Queue approval"].firstMatch.tap()
