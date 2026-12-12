@@ -104,16 +104,19 @@ struct AlphaShell<Content: View>: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 3) {
                     ForEach(AlphaPage.allCases) { destination in
+                        let count = destination == .inbox ? inboxCount : destination == .sessions ? sessionsCount : 0
                         Button { navigate(destination); closeCompactDrawer() } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: destination.symbol).frame(width: 24)
                                 Text(destination.rawValue)
                                 Spacer()
-                                badge(destination == .inbox ? inboxCount : destination == .sessions ? sessionsCount : 0)
+                                badge(count)
                             }
                             .font(.system(size: 17)).padding(12).frame(minHeight: 48)
                             .background(page == destination ? AlphaTheme.field : .clear, in: RoundedRectangle(cornerRadius: 16))
                         }
+                        .accessibilityLabel(destination.rawValue)
+                        .accessibilityValue(count > 0 ? "\(count) " + (destination == .inbox ? "pending" : "needs you") : "")
                         .accessibilityAddTraits(page == destination ? .isSelected : [])
                     }
                     Text("Recent chats").font(.caption.weight(.medium)).foregroundStyle(AlphaTheme.muted)

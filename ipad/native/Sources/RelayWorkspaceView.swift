@@ -458,29 +458,31 @@ struct RelayWorkspaceView: View {
 
     #if RELAY_STAGING
     private var alphaWorkspace: some View {
-        AlphaShell(client: client, page: $alphaPage,
-                   inboxCount: 0,
-                   sessionsCount: client.relayAgents.filter { client.rowModel(for: $0).status == .waiting }.count,
-                   recent: client.conversations.filter { !client.hiddenConversationIDs.contains($0.id) },
-                   navigate: alphaNavigate, openConversation: alphaOpenConversation,
-                   newChat: alphaNewChat,
-                   search: { showSummarySearch = true }) {
-            NavigationStack(path: $phonePath) {
-                alphaRoot
-                    .navigationDestination(for: MobileConversationRoute.self) { route in
-                        ObservingContent(object: client) { phoneConversation(route) }
+        AlphaInboxHost(client: client) { inbox in
+            AlphaShell(client: client, page: $alphaPage,
+                       inboxCount: inbox.items.count,
+                       sessionsCount: client.relayAgents.filter { client.rowModel(for: $0).status == .waiting }.count,
+                       recent: client.conversations.filter { !client.hiddenConversationIDs.contains($0.id) },
+                       navigate: alphaNavigate, openConversation: alphaOpenConversation,
+                       newChat: alphaNewChat,
+                       search: { showSummarySearch = true }) {
+                NavigationStack(path: $phonePath) {
+                    alphaRoot(inbox: inbox)
+                        .navigationDestination(for: MobileConversationRoute.self) { route in
+                            ObservingContent(object: client) { phoneConversation(route) }
+                        }
+                }
+                .onChange(of: phonePath) { _, path in
+                    if path.isEmpty {
+                        selected = nil
+                        discardStagedAttachments()
+                        client.selectConversation(nil)
                     }
-            }
-            .onChange(of: phonePath) { _, path in
-                if path.isEmpty {
-                    selected = nil
-                    discardStagedAttachments()
-                    client.selectConversation(nil)
                 }
             }
-        }
+        }.id(client.approvalScope)
     }
-    @ViewBuilder private var alphaRoot: some View {
+    @ViewBuilder private func alphaRoot(inbox: OwnerApprovalInbox) -> some View {
         switch alphaPage {
         case .orchestrator:
             AlphaOrchestratorView(client: client, openConversation: alphaOpenConversation,
@@ -488,8 +490,11 @@ struct RelayWorkspaceView: View {
                                   microphone: { alphaVoicePicker = true })
                 .id(alphaChatID)
         case .inbox:
-            ContentUnavailableView("Inbox", systemImage: "tray", description: Text("Approvals are being connected."))
-                .frame(maxWidth: .infinity, maxHeight: .infinity).background(AlphaTheme.background)
+            OwnerApprovalInboxView(inbox: inbox, agentArtwork: { id in
+                guard let agent = client.relayAgents.first(where: { $0.id == id }) else { return nil }
+                let name = artworkName(for: client.displayCLI(for: agent))
+                return name.isEmpty ? nil : name
+            })
         case .sessions:
             List(client.conversations) { agent in
                 Button { alphaOpenConversation(agent) } label: {
