@@ -19,6 +19,10 @@ on:
 
   workflow_call:
     inputs:
+      alpha-x64-visibility-waiver:
+        description: Owner-authorized waiver of two x64 visibility tests for alpha 2026.12.2-beta.1 only
+        type: boolean
+        default: false
       full-matrix:
         description: Validate both supported architectures on every platform
         type: boolean
@@ -754,13 +758,29 @@ jobs:
 
       - name: Test newly started threads in the native app
         env:
+          # Owner-authorized exception for this alpha candidate only. Later
+          # versions, other profiles, and arm64 retain the complete suite.
+          ALPHA_X64_VISIBILITY_WAIVER: ${{ inputs.alpha-x64-visibility-waiver && github.event_name == 'workflow_dispatch' && github.workflow == 'Desktop Release' && github.ref == 'refs/heads/alpha' && inputs.probe-version == '2026.12.2-beta.1' && matrix.arch == 'x64' }}
           RELAY_NATIVE_VISIBILITY_HOST: ${{ github.workspace }}/target/debug/examples/native_visibility_host
           RELAY_NATIVE_VISIBILITY_PROBE: ${{ github.workspace }}/probe-build/agent-relay-probe
           RELAY_NATIVE_VISIBILITY_ARTIFACTS: ${{ runner.temp }}/native-visibility
         run: |
           cargo build --manifest-path desktop-core/Cargo.toml --locked --example native_visibility_host
           cargo test --manifest-path desktop-core/Cargo.toml --locked --example native_visibility_host
-          swift test --package-path macos --filter NativeVisibilityTests
+          visibility_args=(--filter NativeVisibilityTests)
+          if [ "$ALPHA_X64_VISIBILITY_WAIVER" = true ]; then
+            echo '::warning::Owner waived two macOS x64 native visibility tests for alpha 2026.12.2-beta.1; these tests are not passing evidence.'
+            cat >> "$GITHUB_STEP_SUMMARY" <<'WAIVER'
+          ### Alpha 2026.12.2-beta.1: owner-authorized macOS x64 test waiver
+          The following tests are **waived, not passed**, for this alpha candidate only:
+          - `NativeVisibilityTests/testDefaultSessionsListsNewSessionAndAcknowledgesItsHistoryAfterIdle`
+          - `NativeVisibilityTests/testProductionBackfillAndAfterIdleStillRenderBothProviders`
+
+          Their visibility deadlines and session Details behavior remain unverified on x64. All other tests remain required.
+          WAIVER
+            visibility_args+=(--skip 'NativeVisibilityTests/(testDefaultSessionsListsNewSessionAndAcknowledgesItsHistoryAfterIdle|testProductionBackfillAndAfterIdleStillRenderBothProviders)$')
+          fi
+          swift test --package-path macos "${visibility_args[@]}"
 
       - name: Upload native visibility evidence
         if: always()

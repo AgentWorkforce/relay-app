@@ -552,6 +552,7 @@ jobs:
     secrets:
       POSTHOG_API_KEY: ${{ secrets.POSTHOG_API_KEY }}
     with:
+      alpha-x64-visibility-waiver: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/alpha' && inputs.profile == 's7g4alpha' && inputs.channel == 'beta' && needs.version.outputs.version == '2026.12.2-beta.1' }}
       full-matrix: true
       force-all: true
       skip-packages: true

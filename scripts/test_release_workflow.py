@@ -91,6 +91,60 @@ class ReleaseWorkflowTests(unittest.TestCase):
         cls.publish = block(cls.workflow, 'publish:', 2)
         cls.publish_gate = Gate(condition(cls.publish, 4))
 
+    def test_alpha_visibility_waiver_is_scoped_and_runs_remaining_tests(self):
+        ci = WORKFLOW.with_name('desktop-ci.yml').read_text()
+        caller = yaml.safe_load(self.workflow)['jobs']['pre-release']['with']
+        release_gate = Gate(caller['alpha-x64-visibility-waiver'].removeprefix('${{').removesuffix('}}').strip())
+        step = block(ci, '- name: Test newly started threads in the native app', 6)
+        native = yaml.safe_load(step)
+        expression = native[0]['env']['ALPHA_X64_VISIBILITY_WAIVER'].removeprefix('${{').removesuffix('}}').strip()
+        native_gate = Gate(expression.replace('matrix.arch', 'env.ARCH'))
+        allowed = {
+            'github.event_name': 'workflow_dispatch', 'github.workflow': 'Desktop Release',
+            'github.ref': 'refs/heads/alpha', 'inputs.profile': 's7g4alpha',
+            'inputs.channel': 'beta', 'needs.version.outputs.version': '2026.12.2-beta.1',
+            'inputs.probe-version': '2026.12.2-beta.1', 'env.ARCH': 'x64',
+        }
+        def waived(context):
+            return native_gate(dict(context, **{'inputs.alpha-x64-visibility-waiver': release_gate(context)}))
+        self.assertTrue(waived(allowed))
+        for field, value in (
+            ('github.event_name', 'push'), ('github.workflow', 'Desktop CI'),
+            ('github.ref', 'refs/heads/beta'), ('github.ref', 'refs/heads/main'),
+            ('inputs.profile', ''), ('inputs.profile', 'other-alpha'),
+            ('inputs.channel', 'stable'), ('needs.version.outputs.version', '2026.12.2-beta.2'),
+            ('inputs.probe-version', '2026.12.2-beta.2'), ('env.ARCH', 'arm64'),
+        ):
+            with self.subTest(field=field, value=value):
+                self.assertFalse(waived(dict(allowed, **{field: value})))
+        script = native[0]['run']
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'cargo').write_text('#!/bin/sh\nexit 0\n')
+            (root / 'swift').write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$ARGS"\nexit "${SWIFT_EXIT:-0}"\n')
+            for command in ('cargo', 'swift'):
+                (root / command).chmod(0o755)
+            for enabled in ('true', 'false'):
+                env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}",
+                           ALPHA_X64_VISIBILITY_WAIVER=enabled, ARGS=str(root / 'args'),
+                           GITHUB_STEP_SUMMARY=str(root / 'summary'))
+                result = subprocess.run(['bash', '-e', '-c', script], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                args = (root / 'args').read_text().splitlines()
+                self.assertEqual(args[:5], ['test', '--package-path', 'macos', '--filter', 'NativeVisibilityTests'])
+                self.assertEqual('--skip' in args, enabled == 'true')
+                if enabled == 'true':
+                    pattern = args[args.index('--skip') + 1]
+                    tests = (WORKFLOW.parents[2] / 'macos/Tests/RelayDesktopTests/NativeVisibilityTests.swift').read_text()
+                    names = re.findall(r'func (test\w+)\(', tests)
+                    skipped = [name for name in names if re.search(pattern, f'RelayDesktopTests.NativeVisibilityTests/{name}')]
+                    self.assertEqual(skipped, ['testProductionBackfillAndAfterIdleStillRenderBothProviders',
+                                               'testDefaultSessionsListsNewSessionAndAcknowledgesItsHistoryAfterIdle'])
+                    self.assertIn('waived, not passed', (root / 'summary').read_text())
+                env['SWIFT_EXIT'] = '7'
+                result = subprocess.run(['bash', '-e', '-c', script], env=env, capture_output=True, text=True)
+                self.assertEqual(result.returncode, 7, 'Failures in remaining tests must still block release')
+
     def test_cloud_selected_gate_waits_through_a_rerun_and_never_falls_back_on_bad_evidence(self):
         job = block(self.workflow, 'ci-status:', 2)
         step = block(job, '- name: Look for a passing Desktop CI run of this commit on main', 6)
