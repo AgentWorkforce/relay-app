@@ -6,6 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::io::AsyncReadExt;
+mod diagnostics;
 
 async fn finish(child: &mut Child) -> std::process::ExitStatus {
     tokio::time::timeout(Duration::from_secs(10), child.wait())
@@ -31,6 +32,7 @@ const REQUIREMENT: &str = "identifier \"devin-relay-launch-test\"";
 fn command_status(program: &Path, args: &[&str]) -> std::process::ExitStatus {
     let mut child = std::process::Command::new(program)
         .args(args)
+        .stdin(std::process::Stdio::null())
         .spawn()
         .unwrap();
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -94,27 +96,58 @@ async fn kernel_constraint_accepts_the_prevalidated_image() {
 #[tokio::test]
 async fn prelaunch_replacement_never_executes_foreign_or_unsigned_substituted_content() {
     use std::os::unix::fs::PermissionsExt;
+    diagnostics::host_context();
     for unsigned in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         let executable = fixture(directory.path(), "verified-image", b'O');
         let replacement = directory.path().join("replacement");
         let marker = directory.path().join("substitute-must-never-execute");
         let image = image::Image::capture(&executable, REQUIREMENT).unwrap();
+        let original_requirement = image.requirement();
+        let original_hash = diagnostics::code_hash(original_requirement);
+        eprintln!("B4 unsigned={unsigned} original_requirement={original_requirement:?} original_cdhash={original_hash}");
         let original = directory.path().join("original-does-execute");
         let mut accepted = image.spawn(&[original.to_str().unwrap()]).unwrap();
-        assert!(finish(&mut accepted).await.success());
-        assert!(original.exists());
-        if unsigned {
+        let original_status = finish(&mut accepted).await;
+        let original_bytes = std::fs::read(&original);
+        eprintln!("B4 unsigned={unsigned} original_status={original_status:?} original_marker={original_bytes:?}");
+        assert!(
+            original_status.success(),
+            "unsigned={unsigned}; original_marker={original_bytes:?}"
+        );
+        assert_eq!(original_bytes.unwrap(), [b'O']);
+        let foreign_evidence = if unsigned {
             std::fs::write(&replacement, "#!/bin/sh\n/usr/bin/touch \"$1\"\n").unwrap();
             std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let interpreter = image::Image::capture(Path::new("/bin/sh"), "anchor apple")
+                .map(|image| image.requirement().to_owned());
+            format!("unsigned script; foreign_cdhash=none; interpreter=/bin/sh; static_interpreter_requirement={interpreter:?}")
         } else {
             fixture(directory.path(), "replacement", b'X');
-        }
+            let foreign = image::Image::capture(&replacement, REQUIREMENT).unwrap();
+            let foreign_hash = diagnostics::code_hash(foreign.requirement());
+            eprintln!(
+                "B4 unsigned={unsigned} foreign_requirement={:?} foreign_cdhash={foreign_hash}",
+                foreign.requirement()
+            );
+            assert_ne!(original_hash, foreign_hash, "signed fixture CodeDirectory hashes must differ; original={original_requirement:?}; foreign={:?}", foreign.requirement());
+            format!(
+                "foreign_requirement={:?}; foreign_cdhash={foreign_hash}",
+                foreign.requirement()
+            )
+        };
         let control = directory
             .path()
             .join("unconstrained-substitute-does-execute");
-        assert!(command_status(&replacement, &[control.to_str().unwrap()]).success());
-        assert!(control.exists());
+        let control_status = command_status(&replacement, &[control.to_str().unwrap()]);
+        let control_bytes = std::fs::read(&control);
+        eprintln!("B4 unsigned={unsigned} {foreign_evidence}; control_status={control_status:?}; control_marker={control_bytes:?}");
+        assert!(
+            control_status.success(),
+            "unsigned={unsigned}; control_marker={control_bytes:?}"
+        );
+        let control_bytes = control_bytes.unwrap();
+        assert_eq!(control_bytes, if unsigned { vec![] } else { vec![b'X'] });
         // This is the actual prelaunch replacement boundary: capture has
         // completed; spawn intentionally resolves the now-replaced path.
         // The kernel must deny its code hash BEFORE ANY userspace executes.
@@ -123,8 +156,13 @@ async fn prelaunch_replacement_never_executes_foreign_or_unsigned_substituted_co
             .spawn(&[marker.to_str().unwrap()])
             .expect("observe the kernel-refused owned process");
         let status = finish(&mut refused).await;
-        assert_eq!(status.signal(), Some(libc::SIGKILL), "{status:?}");
-        assert!(!marker.exists(), "unsigned={unsigned}");
+        // Read BEFORE asserting the signal: exit0 alone cannot tell whether
+        // original O79, native replacement X88, or the script actually ran.
+        let constrained_bytes = std::fs::read(&marker);
+        let evidence = format!("unsigned={unsigned}; original_requirement={original_requirement:?}; original_cdhash={original_hash}; {foreign_evidence}; control_marker={control_bytes:?}; constrained_marker={constrained_bytes:?}; constrained_status={status:?}");
+        eprintln!("B4 substitution result: {evidence}");
+        assert_eq!(status.signal(), Some(libc::SIGKILL), "{evidence}");
+        assert!(!marker.exists(), "{evidence}");
     }
 }
 #[tokio::test]
