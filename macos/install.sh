@@ -682,7 +682,10 @@ read_current_product() {
 
 loaded() { launchctl print "$DOMAIN/$LABEL" < /dev/null >/dev/null 2>&1; }
 job_pid() { # -> the loaded job's pid, or nothing
-  launchctl print "$DOMAIN/$LABEL" < /dev/null 2>/dev/null | awk '$1 == "pid" && $2 == "=" {print $3; exit}'
+  # awk reads to the end rather than exiting at the match: an early exit closes
+  # the pipe while launchctl is still writing, launchctl dies of SIGPIPE (141)
+  # and pipefail fails the function (and `pid="$(job_pid)"` aborts --status).
+  launchctl print "$DOMAIN/$LABEL" < /dev/null 2>/dev/null | awk '!found && $1 == "pid" && $2 == "=" {print $3; found = 1}'
 }
 
 # The core starts each session collector as a process of its own (setsid),
