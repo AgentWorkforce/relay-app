@@ -51,14 +51,29 @@ struct SessionTableCheckboxStyle: ToggleStyle {
 
 struct SessionTableSwitchStyle: ToggleStyle {
     @Environment(\.isEnabled) private var isEnabled
+    /// Messages are not available for the row: dimmed further than a
+    /// switch that is only disabled.
+    var unavailable = false
     func makeBody(configuration: Configuration) -> some View {
-        Button { configuration.isOn.toggle() } label: {
+        // Dim each fill rather than the whole switch, and drop the knob's
+        // shadow when dimmed: a translucent group or a shadow per row is
+        // composited offscreen, which made a page of unavailable rows take
+        // seconds to draw.
+        let alpha = (isEnabled ? 1 : 0.4) * (unavailable ? 0.4 : 1)
+        let shadow = alpha < 1 ? 0 : 1.0
+        return Button { configuration.isOn.toggle() } label: {
             ZStack(alignment: configuration.isOn ? .trailing : .leading) {
-                Capsule().fill(configuration.isOn ? CloudTheme.primary : CloudTheme.foreground.opacity(0.16))
-                Circle().fill(.white).shadow(color: .black.opacity(0.2), radius: 1, y: 0.5).zoomPadding(2)
+                Capsule().fill((configuration.isOn ? CloudTheme.primary : CloudTheme.foreground.opacity(0.16)).opacity(alpha))
+                Circle().fill(.white.opacity(alpha)).shadow(color: .black.opacity(0.2 * shadow), radius: shadow, y: 0.5 * shadow).zoomPadding(2)
             }.zoomFrame(width: 30, height: 18)
-        }.buttonStyle(.plain).opacity(isEnabled ? 1 : 0.4)
+        }.buttonStyle(Undimmed())
             .accessibilityRepresentation { Toggle(isOn: configuration.$isOn) { configuration.label }.toggleStyle(.switch) }
+    }
+
+    /// `.plain` dims a disabled label as one translucent group; the switch
+    /// dims its own fills instead.
+    private struct Undimmed: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View { configuration.label.contentShape(Capsule()) }
     }
 }
 

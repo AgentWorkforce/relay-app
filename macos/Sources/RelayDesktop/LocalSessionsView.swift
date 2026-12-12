@@ -296,8 +296,8 @@ struct LocalSessionsView: View {
                     .labelsHidden().toggleStyle(SessionTableSwitchStyle()).disabled(!relay.canToggle(session, presence: presence) || model.hiddenSessionIDs.contains(row.id))
                     .help(relay.switchHelp(session, presence: presence))
             } else {
-                Toggle("Messages for \(row.title)", isOn: .constant(false)).labelsHidden().toggleStyle(SessionTableSwitchStyle())
-                    .disabled(true).opacity(0.4).help("Messages are not available for this session.")
+                Toggle("Messages for \(row.title)", isOn: .constant(false)).labelsHidden().toggleStyle(SessionTableSwitchStyle(unavailable: true))
+                    .disabled(true).help("Messages are not available for this session.")
             }
         case .upload:
             if let upload = row.upload {

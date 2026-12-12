@@ -3082,6 +3082,10 @@ final class AppModelTests: XCTestCase {
         // query pages; Next calls this explicit model action.
         window.contentView?.layoutSubtreeIfNeeded()
         try await Task.sleep(for: .milliseconds(300))
+        // The search schedules its own first-page read; on a slow runner it
+        // can outlast the sleep, and Next stays disabled until it finishes.
+        let searched = await eventually { !model.isLoadingSessions && model.canLoadMoreSessions }
+        XCTAssertTrue(searched, "The filtered first page must finish before Next")
         XCTAssertEqual(model.sessions.count, 500)
         XCTAssertEqual(model.sessionLimit, 500)
         XCTAssertFalse(core.allParams("uploader.sessions.list").contains { ($0["limit"] as? Int ?? 500) > 500 })
