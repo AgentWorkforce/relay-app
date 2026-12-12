@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS: `install.sh --status` no longer fails at random.** It now reads the whole launchd report for the core before picking out the pid, so a long report no longer makes the status check stop with an error.
+
 ## v2026.12.10
 
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.

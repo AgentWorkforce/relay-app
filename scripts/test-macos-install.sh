@@ -215,6 +215,8 @@ job_print() { # loaded-job-file service-target
   [ ! -s "\$1" ] || printf '\tpath = %s\n' "\$(head -n 1 "\$1")"
   printf '\ttype = LaunchAgent\n\tstate = running\n\tstdout path = /dev/null\n'
   [ ! -f "\$state/core-pid" ] || printf '\tpid = %s\n' "\$(cat "\$state/core-pid")"
+  # print-noise: a lot more output after the pid line, more than a pipe holds
+  [ ! -f "\$state/print-noise" ] || { head -c 204800 /dev/zero | tr '\\0' x; echo; }
   printf '}\n'
 }
 start() {
@@ -993,6 +995,16 @@ no_secret "--status"
 [ -e "$ambient_key" ] || fail "--status used an ambient enrollment-key setting"
 rm -f "$ambient_key"
 pass "--status reports the version and ignores an ambient enrollment-key setting"
+
+# launchctl print writes far more after the pid line than a pipe holds: reading
+# it to the end keeps launchctl from dying of SIGPIPE under pipefail.
+echo 4242 > "$root/state/core-pid"
+: > "$root/state/print-noise"
+bash "$INSTALL" --status > "$root/state/out" 2>&1 \
+  || { rm -f "$root/state/core-pid" "$root/state/print-noise"; cat "$root/state/out"; fail "--status failed when launchctl print wrote more after the pid line"; }
+rm -f "$root/state/core-pid" "$root/state/print-noise"
+grep -q "is loaded in gui/$uid, pid 4242" "$root/state/out" || fail "--status lost the pid when launchctl print wrote more after it"
+pass "--status reports the pid when launchctl print writes more than a pipe holds after it"
 
 # --- another product's copy at the same version ---------------------------------
 
