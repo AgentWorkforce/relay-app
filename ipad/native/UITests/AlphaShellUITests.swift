@@ -35,6 +35,30 @@ final class AlphaShellUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Reconnect"].waitForExistence(timeout: 5))
     }
 
+    func testSessionsFiltersAndChatNavigation() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset"]
+        app.launch()
+        guard app.staticTexts["What should your agents do?"].waitForExistence(timeout: 15) else {
+            throw XCTSkip("Requires the Staging Alpha scheme")
+        }
+        openDrawer(app)
+        app.buttons["Sessions"].firstMatch.tap()
+        let filters = app.buttons["Session filters"]
+        XCTAssertTrue(filters.waitForExistence(timeout: 10))
+        filters.tap()
+        XCTAssertTrue(app.staticTexts["Group by"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Initiative"].exists)
+        XCTAssertTrue(app.buttons["All machines"].exists)
+        app.buttons["Date"].tap()
+        XCTAssertTrue(app.textFields["Search"].waitForExistence(timeout: 5))
+        attach(app, name: "Sessions")
+        let reviewer = app.staticTexts["reviewer"].firstMatch
+        XCTAssertTrue(reviewer.waitForExistence(timeout: 10))
+        reviewer.tap()
+        XCTAssertTrue(app.textFields["Message composer"].waitForExistence(timeout: 10))
+    }
+
     private func attach(_ app: XCUIApplication, name: String) {
         let attachment = XCTAttachment(screenshot: app.screenshot())
         attachment.name = name

@@ -134,3 +134,10 @@ the microphone chooses an online agent for the existing voice-call flow.
 The staging shell can embed `OwnerApprovalInboxView(service: client.ownerApprovalService)` and key it with `client.approvalScope`. An optional `agentArtwork` closure maps the exact requester agent ID to an existing CLI asset name; unknown agents use a terminal icon. The view supplies its own Inbox title and refresh control and uses the shell’s navigation stack.
 
 Approval swipes and buttons queue a decision. The Undo toast discards that queued card; Review shows the server-issued action targets, conditions, deadline and chosen decision, followed by a separate confirmation button. Nothing submits automatically after a delay. Questions use the same review flow. Done shows settled server responses observed during this visit, with server timestamps when available; it is not a complete account history. Updated shows the last successful server read or settlement. See [the owner Inbox contract](OWNER-INBOX.md) for backend requirements and validation limits.
+
+
+Sessions uses the versioned workspace `session-intel/work-groups` feed, with
+Initiative and Date grouping, search, machine selection and Needs you, Working
+and Unread filters. Unavailable or denied group feeds keep the Date roster
+usable and display the reason. Historical group members open a read-only record;
+current members open their existing authenticated conversation.

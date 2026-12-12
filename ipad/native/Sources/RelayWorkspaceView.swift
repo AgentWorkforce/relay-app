@@ -496,14 +496,9 @@ struct RelayWorkspaceView: View {
                 return name.isEmpty ? nil : name
             })
         case .sessions:
-            List(client.conversations) { agent in
-                Button { alphaOpenConversation(agent) } label: {
-                    AgentRowLabel(model: client.rowModel(for: agent), accent: AlphaTheme.blue, showsChevron: true) {
-                        avatar(agent, size: 40)
-                    }
-                }.buttonStyle(.plain).listRowBackground(AlphaTheme.field)
+            AlphaSessionsView(model: client) { selection in
+                if let agent = selection.agent { alphaOpenConversation(agent) }
             }
-            .scrollContentBackground(.hidden).background(AlphaTheme.background)
         case .settings:
             settingsContent
         }
