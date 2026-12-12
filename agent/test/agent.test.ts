@@ -421,8 +421,9 @@ test("review.sh --ci-only runs the CI flow alone, without keys, after stopping l
   assert.ok(review.includes("--ci-only) ci_only=true; shift ;;"), "--ci-only is parsed");
   assert.ok(review.includes("--depth does not apply with --ci-only"), "--depth is refused with it");
   assert.ok(review.includes("--lead and --lenses do not apply with --ci-only"), "--lead and --lenses are refused with it");
-  // It needs no Cloud token: only a review round checks for one.
-  assert.ok(review.includes('\nparse_args "$@"\n[ "$ci_only" = true ] || cloud_credentials\n'));
+  // It needs no Cloud token: only a --cloud round reads one (the manual route never does).
+  assert.ok(review.includes('\nparse_args "$@"\n# Only the Cloud route reads the Cloud token; the manual route never does.\n[ "$cloud" = false ] || cloud_credentials\n'));
+  assert.equal(review.split("cloud_credentials\n").length - 1, 1, "one top-level call of cloud_credentials, the --cloud guard");
   // The last ci.flow.ts line is the --ci-only branch's; cloud_round's background CI is stripped the same way.
   const ciLines = review.split("\n").filter((l) => l.includes("flows/ci.flow.ts --input"));
   assert.equal(ciLines.length, 2);

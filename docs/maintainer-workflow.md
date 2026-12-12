@@ -86,7 +86,9 @@ reviews of the same change are not the process.
      or refused rounds must not leave a report headed green or a readiness
      attestation. After manual review, run
      `review.sh <ref> --ci-only --final --manual-report <report.json>`; this
-     is CI, not another review. It refuses (exit 6) a report that does not
+     is CI, not another review. The report's `diffSha256` is the sha256 of
+     `git diff --full-index --no-color --no-ext-diff --no-renames
+     <mergeBase> HEAD`, as in the packet. It refuses (exit 6) a report that does not
      match the packet and the tested checkout, and writes
      `manual-review/release-readiness.json` only when the report holds and
      CI and the gate are green.
