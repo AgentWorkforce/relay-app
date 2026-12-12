@@ -246,6 +246,8 @@ public struct LocalSessionQuery {
             case "upload":
                 if value == "none" { match = row.upload == nil }
                 else if value == "in-progress" { match = state.isPending }
+                // "Not uploading" includes a session deleted in Agent Relay.
+                else if value == "local" { match = state == .local || state == .deleted }
                 else { match = state.rawValue == value }
             case "updated", "after", "before":
                 if let date = row.updatedAt, let bounds = term.dates {

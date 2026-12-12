@@ -257,4 +257,12 @@ final class LocalSessionQueryTests: XCTestCase {
         XCTAssertFalse(LocalSessionQuery("is:active upload:uploaded project:cloud").matches(row(), uploadState: .paused))
         XCTAssertFalse(LocalSessionQuery("is:active harness:claude").matches(row()))
     }
+
+    /// "Not uploading" (upload:local) includes a session deleted in Agent Relay.
+    func testNotUploadingIncludesASessionDeletedInAgentRelay() {
+        XCTAssertTrue(LocalSessionQuery("upload:local").matches(row(), uploadState: .deleted))
+        XCTAssertTrue(LocalSessionQuery("upload:local").matches(row(), uploadState: .local))
+        XCTAssertFalse(LocalSessionQuery("upload:local").matches(row(), uploadState: .uploaded))
+        XCTAssertFalse(LocalSessionQuery("upload:deleted").matches(row(), uploadState: .local))
+    }
 }

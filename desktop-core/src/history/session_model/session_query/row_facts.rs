@@ -1,5 +1,5 @@
 //! One session row as a session search sees it.
-use super::super::{session_is_active, LocalSessionRow, SessionUploadState};
+use super::super::{session_is_active, LocalSessionRow, SessionFilter, SessionUploadState};
 use super::{AgentFilter, SessionSearchTerm};
 
 /// What a query's terms are matched against for one session row.
@@ -72,6 +72,8 @@ impl<'a> RowFacts<'a> {
             Some("upload") => match value.as_str() {
                 "none" => row.upload.is_none(),
                 "in-progress" => self.state.is_pending(),
+                // "Not uploading" includes a session deleted in Agent Relay.
+                "local" => SessionFilter::Local.matches(self.state),
                 _ => format!("{:?}", self.state).to_lowercase() == value,
             },
             Some("updated" | "after" | "before") => row

@@ -6,22 +6,24 @@
 //! in the same transaction: its waiting records are dropped, and every later
 //! claim narrows its records out, so nothing more of it leaves the computer.
 //!
-//! Turning the session's upload on again removes the deny, and the trigger
-//! below removes this mark with it. If Agent Relay still holds the session
-//! erased, the next receipt names it again.
+//! Only the person's explicit decision lifts the mark: turning the session's
+//! upload on again (set_session_excluded, or including it in a job in its
+//! own right) removes the deny and the mark together. An implicit change,
+//! such as a selected parent delegating its subagents, never lifts either.
+//! If Agent Relay still holds the session erased, the next receipt names it
+//! again.
 use super::*;
 
-/// Create the table and the trigger that lifts a mark with its exclusion.
-/// Safe beside a collector of another build: it only adds objects that
-/// build ignores.
+/// Create the table. Safe beside a collector of another build: it only adds
+/// a table that build ignores. An earlier draft lifted the mark with any
+/// exclusion removal through a trigger; drop it wherever it was created.
 pub(super) fn init(conn: &Connection) -> Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS delivery_erased_sessions (
             source TEXT NOT NULL, session_id TEXT NOT NULL, erased_ms INTEGER NOT NULL,
             PRIMARY KEY(source,session_id)
         );
-        CREATE TRIGGER IF NOT EXISTS delivery_erased_sessions_lift AFTER DELETE ON delivery_exclusions
-        BEGIN DELETE FROM delivery_erased_sessions WHERE source=OLD.source AND session_id=OLD.session_id; END;",
+        DROP TRIGGER IF EXISTS delivery_erased_sessions_lift;",
     )?;
     Ok(())
 }
@@ -65,6 +67,93 @@ pub(super) fn commit(
         )?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// Settle's lease check. A sent batch that cannot settle (its lease fenced,
+/// as any exclusion fences every active job) still carries a receipt whose
+/// erasures hold: record them in this transaction, so the retry does not
+/// send those sessions again, and return the lease error itself.
+pub(super) fn owned<'c>(
+    tx: Transaction<'c>,
+    lease: &DeliveryLease,
+    ack: &DeliveryAcknowledgment,
+    now_ms: i64,
+) -> Result<Transaction<'c>> {
+    let Err(error) = check_lease(&tx, lease, now_ms, LeaseCheck::Owned) else {
+        return Ok(tx);
+    };
+    record(tx, lease, ack, now_ms);
+    Err(error)
+}
+
+/// The worker lost the lease of a batch it sent: record its receipt's
+/// erasures as [`owned`] does; the send itself is retried as transient.
+pub(super) fn unsettled(
+    conn: &Connection,
+    lease: &DeliveryLease,
+    ack: &DeliveryAcknowledgment,
+    now_ms: i64,
+) -> DeliveryFailure {
+    match write_transaction(conn) {
+        Ok(tx) => record(tx, lease, ack, now_ms),
+        Err(error) => eprintln!("delivery erasure not recorded for an unsettled batch: {error:#}"),
+    }
+    DeliveryFailure::Transient
+}
+
+/// Mark the receipt's erasures for a batch that cannot settle. It only turns
+/// sessions off and acknowledges no record; the batch must still be held
+/// with its payload, so only sessions it carried are touched. A failure is
+/// logged: the lease verdict stays what the caller reports.
+fn record(tx: Transaction<'_>, lease: &DeliveryLease, ack: &DeliveryAcknowledgment, now_ms: i64) {
+    let recorded = (move || -> Result<()> {
+        if ack.erased_sessions.is_empty() || ack.batch_id != lease.batch_id {
+            return Ok(());
+        }
+        let payload: Option<String> = tx
+            .query_row(
+                "SELECT payload FROM delivery_batches WHERE id=? AND job_id=? AND payload IS NOT NULL",
+                params![lease.batch_id, lease.job_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(payload) = payload else {
+            return Ok(());
+        };
+        commit(tx, &serde_json::from_str(&payload)?, &ack.erased_sessions, now_ms)
+    })();
+    if let Err(error) = recorded {
+        eprintln!("delivery erasure not recorded for an unsettled batch: {error:#}");
+    }
+}
+
+/// A selected session's subagent joins the job as part of it, its exclusion
+/// lifted as an inclusion lifts one (sessions::Delegation::apply). One Agent
+/// Relay erased stays out: only the person's own decision about it may lift
+/// that, never its parent's selection. Returns whether it joined.
+pub(super) fn delegate(tx: &Connection, job_id: &str, identity: &SessionIdentity, head: u64) -> Result<bool> {
+    if is_erased(tx, identity)? {
+        return Ok(false);
+    }
+    set_session_excluded_in_transaction(tx, identity, false, Some(job_id))?;
+    sessions::set_job_session_in_transaction(tx, job_id, identity, true, head)?;
+    tx.execute(
+        "UPDATE delivery_session_members SET delegated=1 WHERE job_id=? AND source=? AND session_id=?",
+        params![job_id, identity.source, identity.session_id],
+    )?;
+    Ok(true)
+}
+
+/// The person turned `identity`'s upload on again: forget the mark. Call it
+/// only from an explicit decision about this very session.
+pub(super) fn lift(conn: &Connection, identity: &SessionIdentity) -> Result<()> {
+    if schema::table_exists(conn, "delivery_erased_sessions")? {
+        conn.execute(
+            "DELETE FROM delivery_erased_sessions WHERE source=? AND session_id=?",
+            params![identity.source, identity.session_id],
+        )?;
+    }
     Ok(())
 }
 

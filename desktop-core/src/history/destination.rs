@@ -366,6 +366,8 @@ fn wire_body(
     Ok(body)
 }
 mod receipt;
+mod isolation;
+use isolation::{transport, Isolation};
 use receipt::receipt;
 mod erased;
 mod tls;
@@ -770,116 +772,6 @@ fn lift_conflict(
     .into()
 }
 
-struct Isolation<'a> {
-    stage: Stage<'a>,
-    /// The parent's grants; each child presents those of its own sessions.
-    acquisition: &'a [AcquisitionEntry],
-    url: &'a str,
-    content_type: &'a str,
-    budget: &'a CallBudget<'a>,
-    requests: usize,
-    accepted: Vec<String>,
-    rejected: Vec<String>,
-    frontier: Vec<IsolationTask>,
-    erased: Vec<SessionIdentity>,
-}
-impl Isolation<'_> {
-    fn send(&mut self, batch: &HistoryExportBatch) -> Result<DeliveryAcknowledgment> {
-        if self.requests >= MAX_ISOLATION_REQUESTS {
-            return Err(fail(DeliveryFailure::Transient));
-        }
-        self.requests += 1;
-        let body = wire_body(batch.clone(), self.acquisition, MAX_PUBLISHED_BATCH_RECORDS)?;
-        send_request(
-            self.stage,
-            self.url,
-            self.content_type,
-            &body,
-            batch,
-            self.budget,
-        )
-    }
-
-    fn accept(&mut self, ack: DeliveryAcknowledgment, batch: &HistoryExportBatch) -> Result<()> {
-        require(complete_receipt(&ack, batch), DeliveryFailure::Transient)?;
-        require(
-            ack.unsupported_revision_ids.is_empty()
-                && ack.suppressed_revision_ids.is_empty()
-                && ack.rejected_revision_ids.is_empty()
-                && ack.isolation_frontier.is_empty(),
-            DeliveryFailure::UnsupportedEvidence,
-        )?;
-        self.accepted.extend(ack.accepted_revision_ids);
-        self.erased.extend(ack.erased_sessions);
-        Ok(())
-    }
-
-    fn batch_for_task(
-        parent: &HistoryExportBatch,
-        task: &IsolationTask,
-    ) -> Result<HistoryExportBatch> {
-        let records = task
-            .revision_ids
-            .iter()
-            .map(|revision| {
-                parent
-                    .records
-                    .iter()
-                    .find(|record| &record.revision_id == revision)
-                    .cloned()
-                    .ok_or_else(|| fail(DeliveryFailure::InvalidPayload))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        require(!records.is_empty(), DeliveryFailure::InvalidPayload)?;
-        Ok(child_batch(parent, &records))
-    }
-
-    /// Drain a durable depth-first search. A rejected node splits locally into
-    /// two unknown children; every unfinished node stays in `frontier`, so a
-    /// request cap or deadline resumes at a different subtree next time.
-    fn drain(&mut self, parent: &HistoryExportBatch) -> Result<()> {
-        while let Some(task) = self.frontier.pop() {
-            let batch = Self::batch_for_task(parent, &task)?;
-            if task.rejected {
-                if batch.records.len() == 1 {
-                    self.rejected.push(batch.records[0].revision_id.clone());
-                    continue;
-                }
-                let middle = batch.records.len() / 2;
-                for records in [&batch.records[middle..], &batch.records[..middle]] {
-                    self.frontier.push(IsolationTask {
-                        revision_ids: records
-                            .iter()
-                            .map(|record| record.revision_id.clone())
-                            .collect(),
-                        rejected: false,
-                    });
-                }
-                continue;
-            }
-            match self.send(&batch) {
-                Ok(ack) => {
-                    if let Err(error) = self.accept(ack, &batch) {
-                        self.frontier.insert(0, task);
-                        return Err(error);
-                    }
-                }
-                Err(error) if isolatable(&error) => self.frontier.push(IsolationTask {
-                    revision_ids: task.revision_ids,
-                    rejected: true,
-                }),
-                Err(error) => {
-                    // Put the interrupted node at the bottom. If siblings are
-                    // available, the durable retry tries one of them first.
-                    self.frontier.insert(0, task);
-                    return Err(lift_conflict(error, parent, &batch));
-                }
-            }
-        }
-        Ok(())
-    }
-}
-
 fn send_with_budget(
     stage: Stage<'_>,
     prepared: &PreparedPayload,
@@ -991,12 +883,8 @@ fn send_with_budget(
         "{}/v1/delivery/batches",
         cloud::normalized_stage(&auth.base_url)?
     );
+    let transport = transport(stage, &url, &prepared.content_type, &request.acquisition, budget);
     let mut isolation = Isolation {
-        stage,
-        acquisition: &request.acquisition,
-        url: &url,
-        content_type: &prepared.content_type,
-        budget,
         requests: 0,
         accepted: accepted_progress.to_vec(),
         rejected: rejected_progress.to_vec(),
@@ -1065,7 +953,7 @@ fn send_with_budget(
             }
             Err(error) => return Err(lift_conflict(error, &request.batch, &pending)),
         }
-        isolation.drain(&request.batch)
+        isolation.drain(&request.batch, &transport)
     } else {
         if !unknown.is_empty() {
             isolation.frontier.insert(
@@ -1079,13 +967,14 @@ fn send_with_budget(
                 },
             );
         }
-        isolation.drain(&request.batch)
+        isolation.drain(&request.batch, &transport)
     };
     let progressed = isolation.accepted.len() > initial_accepted
         || isolation.rejected.len() > initial_rejected
         || isolation.frontier != initial_frontier;
     let incomplete = match outcome {
-        Ok(()) => false,
+        // A drain halted by an erasure leaves the rest for the narrowed retry.
+        Ok(()) => !isolation.frontier.is_empty(),
         Err(error) => {
             let failure = verdict(&error).failure;
             // A partial acknowledgment has no retry-after field. Never turn

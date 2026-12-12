@@ -38,3 +38,18 @@ fn a_session_deleted_in_agent_relay_is_not_uploading() {
     assert!(!SessionFilter::Pending.matches(deleted));
     assert!(!SessionFilter::Uploaded.matches(deleted));
 }
+
+/// Review finding: the search "Not uploading" sends `upload:local`, which
+/// matched only the exact Local state and so hid deleted sessions.
+#[test]
+fn the_not_uploading_search_includes_a_session_deleted_in_agent_relay() {
+    let upload = serde_json::from_value(json!({"source":"codex", "session_id":"one", "title":"Gone", "included":false, "is_agent":false, "status":"deleted"})).unwrap();
+    let local = serde_json::from_value(json!({"target":{"kind":"codex", "id":"one"}, "title":"Gone", "live":false, "suggested_name":"session"})).unwrap();
+    let row = crate::history::session_model::merge_local_sessions(&[upload], &[local]).remove(0);
+    let query = crate::history::session_model::LocalSessionQuery::new("upload:local");
+    assert!(query.matches(&row, Some(SessionUploadState::Deleted)));
+    assert!(query.matches(&row, Some(SessionUploadState::Local)));
+    assert!(!query.matches(&row, Some(SessionUploadState::Uploaded)));
+    let deleted = crate::history::session_model::LocalSessionQuery::new("upload:deleted");
+    assert!(!deleted.matches(&row, Some(SessionUploadState::Local)));
+}

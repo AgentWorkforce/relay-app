@@ -708,7 +708,8 @@ impl<'a> Worker<'a> {
             // Lease loss still fences acknowledgments. If a stop arrives after
             // the outcome decision above, a completed owned send can commit;
             // do not turn that late stop into a synthetic receiver failure.
-            Ok(_) if lost => Err(DeliveryFailure::Transient.into()),
+            // Its receipt's erasures still hold: recorded before the retry.
+            Ok(ack) if lost => Err(super::erased::unsettled(&self.conn, &claim.lease, &ack, (self.clock)()).into()),
             Ok(ack) => settle(&self.conn, &claim.lease, &ack, self.clock)
                 .map(|outcome| settled = Some(outcome))
                 .map_err(|error| ReceiverFailure::from(settle_failure(&error))),

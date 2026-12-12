@@ -69,9 +69,7 @@ pub fn inclusion(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Default::default(),
             Err(error) => return Err(error.into()),
         };
-    let mut deleted: std::collections::HashSet<_> = tombstones.into_values().flatten().collect();
-    // Sessions Agent Relay reported erased on upload count as deleted too.
-    deleted.extend(delivery::erased_sessions(&conn)?);
+    let deleted: std::collections::HashSet<_> = tombstones.into_values().flatten().collect();
     let read = sessions
         .iter()
         .map(|identity| {

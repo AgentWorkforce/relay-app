@@ -664,4 +664,24 @@ pub(crate) mod tests {
         std::fs::write(&journal, b"not json").unwrap();
         assert!(crate::history::delivery_status::inclusion(directory.path(), &sessions).is_err());
     }
+
+    /// A session the upload receipt reported erased is turned off, but only
+    /// the confirmed Cloud-deletion journal authorizes integration cleanup
+    /// (relay_uploads unregisters on `deleted_from_cloud`).
+    #[test]
+    fn a_receipt_erasure_is_off_but_never_a_confirmed_cloud_deletion() {
+        let directory = install(&["codex:a"]);
+        let conn = delivery::open_db(&directory.path().join("history.db")).unwrap();
+        let erased = delivery::SessionIdentity {
+            source: "codex".into(),
+            session_id: "a".into(),
+        };
+        delivery::set_session_excluded(&conn, &erased, true).unwrap();
+        conn.execute("INSERT INTO delivery_erased_sessions(source,session_id,erased_ms) VALUES('codex','a',1)", []).unwrap();
+        assert!(delivery::is_erased(&conn, &erased).unwrap());
+        let (_, read) =
+            crate::history::delivery_status::inclusion(directory.path(), &[erased]).unwrap();
+        assert!(!read[0].included);
+        assert!(!read[0].deleted_from_cloud);
+    }
 }

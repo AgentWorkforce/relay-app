@@ -219,12 +219,8 @@ impl Delegation {
                 Some(true) => {}
                 Some(false) if self.subagents.contains(identity) => mark(identity)?,
                 Some(false) => {}
-                None => {
-                    set_session_excluded_in_transaction(tx, identity, false, Some(job_id))?;
-                    set_job_session_in_transaction(tx, job_id, identity, true, head)?;
-                    mark(identity)?;
-                    changed = true;
-                }
+                // Never one Agent Relay erased (erased::delegate).
+                None => changed |= erased::delegate(tx, job_id, identity, head)?,
             }
         }
         for (identity, delegated) in &members {
@@ -350,6 +346,8 @@ pub fn include_job_session(
         set_job_session_in_transaction(&tx, job_id, session, false, head)?;
         set_session_excluded_in_transaction(&tx, session, false, Some(job_id))?;
     }
+    // Including this very session is the person's decision about it.
+    erased::lift(&tx, session)?;
     let mut changed = set_job_session_in_transaction(&tx, job_id, session, true, head)?;
     changed |= select_in_own_right(&tx, job_id, session)?;
     changed |= delegation.apply(&tx, job_id, head)?;
@@ -357,7 +355,7 @@ pub fn include_job_session(
     Ok(changed)
 }
 
-fn set_job_session_in_transaction(
+pub(super) fn set_job_session_in_transaction(
     conn: &Connection,
     job_id: &str,
     session: &SessionIdentity,

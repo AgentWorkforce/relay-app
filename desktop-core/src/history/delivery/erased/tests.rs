@@ -161,10 +161,11 @@ fn a_receipt_cannot_turn_off_a_session_its_batch_did_not_carry() {
     assert!(!is_explicitly_excluded(&conn, &id("elsewhere")).unwrap());
 }
 
-/// The mark is recorded once, keeps its first time, and lifts with the
-/// session's exclusion: turning upload on again clears it.
+/// The mark is recorded once and keeps its first time. Removing the
+/// exclusion by any other path leaves it (review blocker); only the person
+/// turning the session's upload on again lifts it, with the deny.
 #[test]
-fn the_mark_is_kept_once_and_lifts_with_the_exclusion() {
+fn the_mark_is_kept_once_and_only_the_persons_decision_lifts_it() {
     let (_directory, conn, job_id) = job();
     prepare_batch(&conn, &job_id, 0).unwrap();
     let first = claim(&conn, &job_id, &|| 1_000).unwrap();
@@ -183,7 +184,73 @@ fn the_mark_is_kept_once_and_lifts_with_the_exclusion() {
         [ERASED],
     )
     .unwrap();
+    assert!(is_erased(&conn, &id(ERASED)).unwrap(), "no trigger lifts it");
+    set_session_excluded(&conn, &id(ERASED), true).unwrap();
+    // Re-inclusion needs the affected job cancelled first, as in the app.
+    cancel_job(&conn, &job_id).unwrap();
+    set_session_excluded(&conn, &id(ERASED), false).unwrap();
     assert!(erased_sessions(&conn).unwrap().is_empty());
+    assert!(!is_explicitly_excluded(&conn, &id(ERASED)).unwrap());
+}
+
+/// Review blocker: a fresh selection brings a parent's subagents in through
+/// delegation, which lifts a subagent's exclusion. An erased subagent stays
+/// off and marked; a subagent that is not erased still comes in with it.
+#[test]
+fn a_parents_selection_never_lifts_its_erased_subagent() {
+    let directory = tempfile::tempdir().unwrap();
+    let conn = open_db(&directory.path().join("history.db")).unwrap();
+    test_evidence(&conn)
+        .execute_batch(
+            "INSERT INTO sessions(source,session_id,first_prompt,last_activity_ms) VALUES
+               ('claude','parent','Work',10),('claude','gone-child','Delegated',20),('claude','kept-child','Delegated',30);
+             INSERT INTO session_relationships(source,parent_session_id,relationship_uid,child_session_id,relationship,identity_status,evidence_kind,created_ms,updated_ms) VALUES
+               ('claude','parent','edge-1','gone-child','delegated','observed','test',1,1),
+               ('claude','parent','edge-2','kept-child','delegated','observed','test',1,1);",
+        )
+        .unwrap();
+    // Both subagents were withheld; Agent Relay erased one of them.
+    set_session_excluded(&conn, &id("kept-child"), true).unwrap();
+    set_session_excluded(&conn, &id("gone-child"), true).unwrap();
+    conn.execute("INSERT INTO delivery_erased_sessions(source,session_id,erased_ms) VALUES('claude','gone-child',1)", []).unwrap();
+    let config = DeliveryJobConfig {
+        destination_id: "fixture".into(),
+        instance_id: "delegation".into(),
+        account_id: "fixture-account".into(),
+        mapping_version: "1".into(),
+        selection: ExportSelection {
+            all_sources: true,
+            kinds: vec!["session_event".into()],
+            ..ExportSelection::default()
+        },
+        limits: DeliveryLimits::default(),
+    };
+    let job_id = create_session_job(&conn, &config, 0).unwrap().job_id;
+    set_job_session(&conn, &job_id, &id("parent"), true).unwrap();
+    let members = job_sessions(&conn, &job_id).unwrap();
+    assert!(members.contains(&id("kept-child")), "delegation still works");
+    assert!(!is_explicitly_excluded(&conn, &id("kept-child")).unwrap());
+    assert!(!members.contains(&id("gone-child")));
+    assert!(is_explicitly_excluded(&conn, &id("gone-child")).unwrap());
+    assert!(is_erased(&conn, &id("gone-child")).unwrap());
+}
+
+/// Review finding (concurrent drains): one receipt's erasure fences every
+/// active job, so a sibling already sent cannot settle. Its receipt's own
+/// erasure is still recorded, so the retry never sends that session again.
+#[test]
+fn a_fenced_batch_still_records_its_receipts_erasure() {
+    let (_directory, conn, job_id) = job();
+    let clock = || 1_000;
+    prepare_batch(&conn, &job_id, 0).unwrap();
+    let first = claim(&conn, &job_id, &clock).unwrap();
+    // Any exclusion (here another session's) fences the lease.
+    set_session_excluded(&conn, &id("elsewhere"), true).unwrap();
+    let fenced = settle(&conn, &first.lease, &acknowledged(&first, vec![id(ERASED)]), &clock);
+    assert!(fenced.unwrap_err().is::<retry::LeaseFenced>());
+    assert!(is_erased(&conn, &id(ERASED)).unwrap());
+    assert_eq!(explicit_deny(&conn, &id(ERASED)), Some(true));
+    assert!(!is_erased(&conn, &id(LIVE)).unwrap());
 }
 
 /// A store this build never opened (no table) reads as none, so a

@@ -37,6 +37,10 @@ pub fn set_session_excluded(
 ) -> Result<()> {
     let tx = write_transaction(conn)?;
     set_session_excluded_in_transaction(&tx, session, value, None)?;
+    if !value {
+        // The person's own decision: a session Agent Relay erased may upload again.
+        erased::lift(&tx, session)?;
+    }
     if value {
         // A person can turn off a session already withheld by the mode.
         // Persist that stronger choice even when effective consent is unchanged.

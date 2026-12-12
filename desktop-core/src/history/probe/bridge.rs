@@ -3702,8 +3702,8 @@ mod tests {
             |id: &str| painted.iter().find(|r| r["session_id"] == id).unwrap()["status"].clone();
         assert_eq!(first("old"), "deleted");
         assert_eq!(first("recent"), "not_shared");
-        conn.execute("DELETE FROM delivery_exclusions WHERE session_id='old'", [])
-            .unwrap();
+        delivery::cancel_job(&conn, &config.job_id).unwrap();
+        delivery::set_session_excluded(&conn, &identity("old"), false).unwrap();
         assert!(!delivery::is_erased(&conn, &identity("old")).unwrap());
     }
 

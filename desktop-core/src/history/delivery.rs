@@ -1805,7 +1805,8 @@ pub(crate) fn settle(
 ) -> Result<Settled> {
     let tx = write_transaction(conn)?;
     let now_ms = clock();
-    check_lease(&tx, lease, now_ms, LeaseCheck::Owned)?;
+    // A fenced batch still records its receipt's erasures (erased::owned).
+    let tx = erased::owned(tx, lease, ack, now_ms)?;
     ensure!(
         ack.batch_id == lease.batch_id,
         "acknowledgment batch mismatch"
