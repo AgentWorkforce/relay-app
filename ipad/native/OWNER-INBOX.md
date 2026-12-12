@@ -19,7 +19,7 @@ The current structured question submission contract is unresolved: the v1 server
 
 Existing `PUT /v1/mobile/push-device` registration sends `device_token` and the build’s APNs `environment` using the signed-in messaging identity. Registration alone does not establish approval push production, delivery or owner routing. This change adds no lock-screen actions or guessed push category.
 
-The generic approval alert must use fixed copy: title “Needs your input”; body “An agent is waiting for you in Agent Relay.” It must carry no action JSON, note, sender, secret or approval authority. A notification is only a hint to refresh the canonical owner Inbox. Receiver schema, authenticated producer wiring, workspace/account routing and physical-device delivery must be verified before enabling it.
+The generic approval alert must use fixed copy: title “Needs your input”; body “An agent is waiting for you in Agent Relay.” It must carry no action JSON, note, sender, secret or approval authority. A notification is only a hint to refresh the canonical owner Inbox. The alpha shell refreshes that Inbox on generic APNs arrival/tap and when it returns to the foreground; it does not infer approval authority or a destination from an unknown payload. Receiver schema, authenticated producer wiring, workspace/account routing and physical-device delivery must be verified before enabling it.
 
 Cloud’s human-caller gate must accept the native device’s real sign-in evidence. A normal CLI bearer, OAuth credential or messaging-agent token is not a substitute. A missing capability, 401 or 403 leaves decisions unavailable. The existing mobile device grant has not yet been proven eligible against staging’s human-caller gate.
 
