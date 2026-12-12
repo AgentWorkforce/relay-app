@@ -1,12 +1,11 @@
 # Devin automatic wake-up validation
 
 This repair branch is held. It is not a released Desktop build, and a signed
-Desktop end-to-end result has not been recorded. Its reviewed base includes
-merged Core #2414 at `6357f8b4b4da17ea57671a5753ba01775c928b59`. The repair
-also needs Core #2419's current-policy and unwritten-deferral primitives;
-its review head is used only for local compilation until the reviewed merged
-revision is pinned in both manifests and locks. Independent blocker-fix review,
-platform CI and signed end-to-end validation remain required.
+Desktop end-to-end result has not been recorded. Both manifests and lockfiles
+now pin merged Core #2419 at `463083cb95a31f795bd442e1b852775bd21e271c`, which
+also contains managed Devin routing (#2414), Copilot SDK proof (#2417), and
+Antigravity owner DMs (#2418). Independent blocker-fix review, platform CI and
+signed end-to-end validation remain required.
 
 Connecting Devin prepares automatic wake-up by default. Repair, reconnect and
 workspace changes retain an explicit Off preference. Status reads do not write
@@ -77,6 +76,21 @@ check, not an independent attestation that AMFI enforces the constraint. It
 assumes a trusted operating system; hostile administrators, root and modified
 kernels are outside the threat model. It changes no security settings. Explicit
 Off remains available without this check, and status reads do not change setup.
+
+The successor also proposes a separate runtime qualification profile. Only
+native `aarch64` on macOS 26.5.2, build `25F84`, is admitted. Numeric version
+comes from the public Foundation API; the fixed, verified Apple
+`/usr/bin/sw_vers -buildVersion` supplies the exact build through the same
+bounded private-pipe mechanism. Unknown versions, builds, process architectures,
+errors, macOS 15 and Intel/Rosetta processes refuse before managed launch, even
+when their SIP report is fully enabled. The profile and SIP checks must both
+succeed before a process can cache eligibility.
+
+This exact profile has enforcing test evidence on the owner's Mac. The older
+`0420cb95` diagnostic on macOS 27.2, build `26B8119`, does not add that platform
+to this successor's qualified profiles. Adding a profile requires its own strict
+enforcing qualification on the candidate source. This runtime proposal alone
+does not clear the product decision, review or release-authority gates.
 
 Gate `48943822267` on `0420cb95` showed SIP disabled on both macOS 15.8.3
 architectures. Its public Swift serialization matched the pinned constraint,

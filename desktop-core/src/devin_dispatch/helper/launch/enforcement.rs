@@ -2,7 +2,8 @@
 //! assumption as Security.framework. This is NOT an AMFI attestation or a
 //! signal-based calibration: another same-UID process can signal a probe.
 //! Full SIP changes require a boot/security-policy transition; cache only a
-//! successful result for this process lifetime. Unknown results never admit.
+//! successful exact qualification profile AND full SIP for this process
+//! lifetime. Unknown versions/builds/process architectures never admit.
 use crate::executable_identity::ExecutableIdentity;
 use rustix::fs::{fcntl_getfl, fcntl_setfl, OFlags};
 use std::{
@@ -14,8 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const TOOL: &str = "/usr/bin/csrutil";
-const REQUIREMENT: &str = "anchor apple and identifier \"com.apple.csrutil\"";
+mod qualification;
 const ENABLED: &[u8] = b"System Integrity Protection status: enabled.\n";
 const LIMIT: usize = 1024;
 static VERIFIED: OnceLock<()> = OnceLock::new();
@@ -31,9 +31,12 @@ pub(in crate::devin_dispatch) fn check() -> io::Result<()> {
     if VERIFIED.get().is_some() {
         return Ok(());
     }
-    let tool = Tool::validate()?;
-    validate_run(run())?;
+    qualification::check()?;
+    let tool = Tool::validate(ToolKind::Csrutil)?;
+    validate_run(run(ToolKind::Csrutil))?;
     tool.recheck()?;
+    // Both profile and full SIP are proven before any positive cache entry.
+    // Neither result is persisted or inferred from a caller/environment.
     let _ = VERIFIED.set(());
     Ok(())
 }
@@ -55,53 +58,85 @@ fn unavailable(reason: &str) -> io::Error {
     )
 }
 
+#[derive(Clone, Copy)]
+enum ToolKind {
+    Csrutil,
+    SwVers,
+}
+impl ToolKind {
+    fn path(self) -> &'static str {
+        match self {
+            Self::Csrutil => "/usr/bin/csrutil",
+            Self::SwVers => "/usr/bin/sw_vers",
+        }
+    }
+    fn requirement(self) -> &'static str {
+        match self {
+            Self::Csrutil => "anchor apple and identifier \"com.apple.csrutil\"",
+            Self::SwVers => "anchor apple and identifier \"com.apple.sw_vers\"",
+        }
+    }
+    fn argument(self) -> &'static str {
+        match self {
+            Self::Csrutil => "status",
+            Self::SwVers => "-buildVersion",
+        }
+    }
+}
 struct Tool {
+    kind: ToolKind,
     file: File,
     identity: ExecutableIdentity,
 }
 impl Tool {
-    fn validate() -> io::Result<Self> {
-        check_paths()?;
+    fn validate(kind: ToolKind) -> io::Result<Self> {
+        check_paths(kind)?;
+        let path = std::path::Path::new(kind.path());
         let file = OpenOptions::new()
             .read(true)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-            .open(TOOL)
+            .open(path)
             .map_err(|_| unavailable("system security tool unavailable"))?;
-        let identity = ExecutableIdentity::of(std::path::Path::new(TOOL))
+        let identity = ExecutableIdentity::of(path)
             .ok_or_else(|| unavailable("system security tool identity unavailable"))?;
-        let tool = Self { file, identity };
+        let tool = Self {
+            kind,
+            file,
+            identity,
+        };
         tool.recheck()?;
-        if !crate::code_signing::static_valid(std::path::Path::new(TOOL), false, REQUIREMENT) {
+        if !crate::code_signing::static_valid(path, false, kind.requirement()) {
             return Err(unavailable("system security tool could not be verified"));
         }
         tool.recheck()?;
         Ok(tool)
     }
     fn recheck(&self) -> io::Result<()> {
-        check_paths()?;
+        check_paths(self.kind)?;
         let held = self
             .file
             .metadata()
             .map_err(|_| unavailable("system security tool unreadable"))?;
-        let path = std::fs::symlink_metadata(TOOL)
+        let path = std::fs::symlink_metadata(self.kind.path())
             .map_err(|_| unavailable("system security tool unreadable"))?;
         if (held.dev(), held.ino(), held.len(), held.modified().ok())
             != (path.dev(), path.ino(), path.len(), path.modified().ok())
-            || ExecutableIdentity::of(std::path::Path::new(TOOL)).as_ref() != Some(&self.identity)
+            || ExecutableIdentity::of(std::path::Path::new(self.kind.path())).as_ref()
+                != Some(&self.identity)
         {
             return Err(unavailable("system security tool changed"));
         }
         Ok(())
     }
 }
-fn check_paths() -> io::Result<()> {
+fn check_paths(kind: ToolKind) -> io::Result<()> {
     // Fixed root/platform paths, never user input, PATH resolution, or a
     // user-writable copied utility. Root mutation of the OS is out of scope.
     for (path, file) in [
         ("/", false),
         ("/usr", false),
         ("/usr/bin", false),
-        (TOOL, true),
+        (kind.path(), true),
     ] {
         let meta = std::fs::symlink_metadata(path)
             .map_err(|_| unavailable("system security tool unavailable"))?;
@@ -129,13 +164,13 @@ fn validate_run(result: io::Result<Output>) -> io::Result<()> {
         result.map_err(|_| unavailable("system security configuration could not be read"))?;
     validate_output(&output)
 }
-fn run() -> io::Result<Output> {
+fn run(kind: ToolKind) -> io::Result<Output> {
     let (stdout, out_writer) = io::pipe()?;
     let (stderr, err_writer) = io::pipe()?;
     let stdout = Capture::new(stdout)?;
     let stderr = Capture::new(stderr)?;
-    let child = Command::new(TOOL)
-        .arg("status")
+    let child = Command::new(kind.path())
+        .arg(kind.argument())
         .env_clear()
         .env("LC_ALL", "C")
         .current_dir("/")
