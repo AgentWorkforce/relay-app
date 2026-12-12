@@ -10,6 +10,7 @@ use std::{
     os::{fd::AsRawFd, unix::process::ExitStatusExt},
     path::Path,
     process::ExitStatus,
+    time::{Duration, Instant},
 };
 
 pub(super) fn available() -> io::Result<()> {
@@ -160,8 +161,14 @@ pub(super) fn spawn(path: &Path, arguments: &[&str], hash: &[u8]) -> io::Result<
     let mut process = Process { task, token: None };
     match Token::capture(process.task.processIdentifier()) {
         Ok(token) => process.token = Some(token),
-        Err(error) if process.task.isRunning() => return Err(error),
-        Err(_) => {} // An already completed constrained child needs no signal.
+        Err(error) => {
+            // A kernel-rejected image can lose its task identity before
+            // Foundation observes termination. Wait only for that owned
+            // NSTask's completion; never return a running tokenless child.
+            if !completed_within(|| process.task.isRunning(), Duration::from_millis(100)) {
+                return Err(error);
+            }
+        }
     }
     drop((input_handle, output_handle, input, output));
     let stdin = tokio::process::ChildStdin::from_std(std::process::ChildStdin::from(writer))?;
@@ -172,4 +179,31 @@ pub(super) fn spawn(path: &Path, arguments: &[&str], hash: &[u8]) -> io::Result<
         stderr: None,
         handle: Handle::Native(process),
     })
+}
+
+fn completed_within(mut running: impl FnMut() -> bool, budget: Duration) -> bool {
+    let deadline = Instant::now() + budget;
+    while running() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delayed_completion_is_observed_but_a_running_tokenless_child_is_refused() {
+        let mut observations = [true, true, false].into_iter();
+        assert!(completed_within(
+            || observations.next().unwrap_or(true),
+            Duration::from_millis(100)
+        ));
+        assert!(!completed_within(|| true, Duration::ZERO));
+        assert!(completed_within(|| false, Duration::ZERO));
+    }
 }

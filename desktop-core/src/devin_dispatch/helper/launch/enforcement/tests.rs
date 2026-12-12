@@ -124,7 +124,13 @@ fn an_empty_open_pipe_is_not_eof() {
     capture.drain().unwrap();
     assert!(!capture.eof);
     drop(writer);
-    capture.drain().unwrap();
+    // Another concurrently spawning child can briefly inherit the writer
+    // before exec closes it. Production collect also polls for real EOF.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while !capture.eof && Instant::now() < deadline {
+        capture.drain().unwrap();
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert!(capture.eof);
 }
 #[test]

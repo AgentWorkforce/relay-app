@@ -45,7 +45,7 @@ automatically repeated. Receipt requests run independently of native controls.
   Bootstrap still failed: the public Core router did not route
   `POST /devin/acp` to Desktop's private handler. Relay #2414 adds that exact
   route and regressions for forwarding and unavailable handlers. Its merged
-  revision is included below the pending #2419 review pin. Core platform CI is
+  revision is included in the merged #2419 pin. Core platform CI is
   green; the Linux library lane's pre-existing Codex steering test passed on
   one same-head rerun (3,708 library tests passed). A new signed candidate
   must repeat the live checks. Neither installed candidate proves automatic
@@ -66,7 +66,7 @@ automatically repeated. Receipt requests run independently of native controls.
 
 ## Required before a release claim
 
-### Launch eligibility proposal (held for T1575)
+### Launch eligibility policy
 
 This branch refuses managed Devin activation unless the fixed, verified Apple
 `/usr/bin/csrutil status` utility reports System Integrity Protection as fully
@@ -77,7 +77,9 @@ assumes a trusted operating system; hostile administrators, root and modified
 kernels are outside the threat model. It changes no security settings. Explicit
 Off remains available without this check, and status reads do not change setup.
 
-The successor also proposes a separate runtime qualification profile. Only
+The owner decision of 2026-12-12 is to fail closed and ship only the exact
+proven OS build and architecture. Stable does not wait for macOS 15
+qualification. The separate runtime qualification profile enforces that scope. Only
 native `aarch64` on macOS 26.5.2, build `25F84`, is admitted. Numeric version
 comes from the public Foundation API; the fixed, verified Apple
 `/usr/bin/sw_vers -buildVersion` supplies the exact build through the same
@@ -86,11 +88,12 @@ errors, macOS 15 and Intel/Rosetta processes refuse before managed launch, even
 when their SIP report is fully enabled. The profile and SIP checks must both
 succeed before a process can cache eligibility.
 
-This exact profile has enforcing test evidence on the owner's Mac. The older
+The strict enforcing qualification evidence for this exact profile is recorded
+below. The older
 `0420cb95` diagnostic on macOS 27.2, build `26B8119`, does not add that platform
 to this successor's qualified profiles. Adding a profile requires its own strict
-enforcing qualification on the candidate source. This runtime proposal alone
-does not clear the product decision, review or release-authority gates.
+enforcing qualification on the candidate source. This policy does not waive
+independent review, CI, signed acceptance or release-authority gates.
 
 Gate `48943822267` on `0420cb95` showed SIP disabled on both macOS 15.8.3
 architectures. Its public Swift serialization matched the pinned constraint,
@@ -100,9 +103,10 @@ enforcing-host substitution regression, including SIGKILL and absent-marker
 assertions. A plain probe SIGKILL cannot establish enforcement because another
 same-UID process could send that signal.
 
-The product availability decision remains held on T1575. Actual enforcing-host
-qualification on both macOS 15 architectures is still required. Passing on the
-owner's macOS 26.5 Apple Silicon Mac establishes only that host's result.
+Unproven profiles, including both macOS 15 architectures, refuse managed
+launch. They need their own strict recorded qualification before admission.
+Passing on the owner's macOS 26.5.2 Apple Silicon Mac qualifies only the
+recorded build and architecture under the trusted-OS assumptions above.
 
 On each enforcing qualification host, run the strict test explicitly:
 
