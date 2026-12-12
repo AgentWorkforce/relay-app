@@ -35,66 +35,10 @@ gtk = ["dep:gtk4", "dep:ksni"]
 [workspace]
 
 [dependencies]
-# Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay
-# main 74aec4b: #2386 (fresh Codex chats use Relay MCP for their first join;
-# renamed chats link with their original registered address), over
-# e67c832: #2384 (Codex's first MCP join reaches the trusted hook), over
-# main e9169c3: #2382 (Codex chats can send messages with an apostrophe; a
-# refused session socket is reported as refused), #2375 (spawn agy, the
-# Antigravity CLI), #2376/#2377 (Antigravity chats in Relay Connect rooms;
-# unreadable hook records stop discovery), #2371 (Relay Connect guest core
-# isolated from Desktop), #2374 (Windows Claude Code identity),
-# #2366/#2370/#2378 (owner input to existing managed Claude conversations),
-# over 5a49443: #2369 (an idle Antigravity desktop chat stays
-# wakeable for relayed messages) and #2364 (Antigravity CLI, agy, chats join
-# the relay), over 0a38478: #2357 (keep authenticated owner input on native
-# routes) and #2355 (person messaging calls can be pinned to one account), over
-# 99b010fd: #2360 (a build no longer lists a chat another build holds among its
-# blocked sessions), over df5a649a: #2361 (open Antigravity chats
-# stay live between turns), over 9478fdc7: #2358 and 32549596: #2354 (only
-# one build on a computer auto-activates each chat, through the shared
-# claims folder `auto_activation_claims_dir` names). Earlier, relay
-# main 7d9ed98b: #2339 (Cloud-attested native Skip voice turns select Fast),
-# over 93e2c8ab: #2329 (a device sign-in names its Claude Code on the web
-# session), over 80b5281d: #2337 (Antigravity 2.36 receipt envelopes), #2332
-# (socket replies bound to their parent's sender), #2333 (shorter Copilot
-# guidance), #2320 (muse.ai hook inbox, Linux), #2326/#2338 (spawn
-# subscription usage), #2335 (OP sender v3, unwired), #2325/#2327/#2328
-# (receipt-core native settlement) and #2321 (Linux Codex reply hints), over
-# relay main 0f782ce9: #2324 routes managed Copilot and Cursor Dev hooks to Dev,
-# over 87e0e86c: #2322 restores guidance for Claude desktop Code chats,
-# over the 4632ee2d review pin: #2319 restores Copilot 1.5 discovery on macOS.
-# The previous Desktop main pin was 62302f2c. The updates since then include
-# e08ca527b: #2306 routes approvable permissions to the spawner.
-# #2317 and #2312 match Codex's PowerShell wrapper without losing its
-# arguments. #2318 and #2313 tighten Codex chat attribution, and #2302
-# upgrades bundled SQLite (rusqlite 0.41). This includes #2309 (history preserves
-# unread state) and #2308 (the original empty-lock witness), over
-# b7a15c4d: #2290 (ordered Codex direct message delivery), over
-# dec7f8bc: #2273 (Windows Claude discovery and trusted Codex hook
-# delivery, including idle-turn and restart-safe claim recovery), over
-# caac5fb: #2276 (chats open in the ChatGPT desktop app are seen running
-# through that app's own stdio app-server, which drains their queued
-# messages, so they can receive; queued with the app's bundled codex) and
-# c73ad80: #2278 (the peer note names a delegate approval line as relayed
-# approval), over c818fd3: #2274 (a Codex chat under an app-server nothing can ask, such
-# as the ChatGPT desktop app's private stdio one, is named only when it alone
-# has a pending tool call, in the rollouts that app-server holds open, that
-# asked for the running command), on top of ecb29c8: #2270 (spawn nodes
-# advertise relay:spawn-approval-profile:v1, so Cloud and relay-control can
-# refuse an explicit approval profile where a node would ignore it; it grants
-# no approval authority) and f147b2f: #2266 (Windows test only).
-# #2274 assumes transcript integrity: the rollouts under ~/.codex/sessions
-# are written only by Codex. Codex's workspace-write and read-only sandboxes
-# deny chats writes there; full-access same-user code is out of scope.
-# Below that: 70980e4: #2269 (attribute commands to the chat that started
-# them when Codex chats share an app-server), on top of 231781a: #2265 (an address is looked for only in conversations that
-# list its agent) on top of ecc9700: #2253 (kept messages are re-checked
-# against Relaycast after a restart), over 4cfe098: #2258 (Codex installed
-# through mise is found) and b8c5243: #2251 (stricter session caller
-# attribution and verified-note integrity).
-# Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "3a6a4d00616d76e760c2969a14c030e545180944", default-features = false }
+# Relay public Core: managed Devin routing (#2414) and the reviewed
+# admission/provenance repair (#2419). Keep both platform pins and locks
+# together; this review pin must move to merged main before landing.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "edb266317c2c061d1c56b36e018eca833fb89a8e", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:

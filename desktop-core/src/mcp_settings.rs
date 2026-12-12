@@ -155,6 +155,13 @@ pub struct Installer {
 }
 
 impl Installer {
+    pub(crate) fn devin_registry(&self) -> PathBuf { self.home.join(".windsurf/acp/registry.json") }
+    pub(crate) fn prepare_devin_helper(&self) -> bool { self.helper.ensure() && self.helper.copilot_usable() }
+    pub(crate) fn devin_connection_ready(&self, binding: &Binding) -> bool {
+        self.selection().ok().flatten().is_some_and(|ids| ids.iter().any(|id| id == "devin"))
+            && self.hosted("devin", Some(binding)).is_some()
+            && !self.native_login_required("devin", Some(binding))
+    }
     pub fn copilot_helper(&self) -> PathBuf {
         self.helper.copilot_executable()
     }

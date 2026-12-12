@@ -1,8 +1,8 @@
 use super::*;
 use crate::account::Account;
 use crate::contract::tool_integrations::ToolsReport;
-use agent_relay_node::relay::contract::answer;
 use crate::mcp_settings::{Binding, Installer};
+use agent_relay_node::relay::contract::answer;
 
 fn requested_providers(
     installer: &Installer,
@@ -99,6 +99,7 @@ pub(super) async fn run(
     let force_external = action == "check";
     let retry_removals = matches!(action, "uninstall" | "select");
     let changed_selection = matches!(action, "select" | "enable" | "uninstall" | "disable");
+    let refresh_wake = action != "status";
     let action = action.to_string();
     let final_installer = installer.clone();
     let final_binding = binding.clone();
@@ -115,6 +116,16 @@ pub(super) async fn run(
             .refresh_provider_credentials(Vec::new(), retry_removals)
             .await;
     }
+    let wake_warnings = if refresh_wake && result.is_ok() {
+        let account = account.clone();
+        let binding = binding_for_external.clone();
+        wake_setup_warnings(
+            tokio::task::spawn_blocking(move || account.refresh_devin_setup(binding.as_ref()))
+                .await,
+        )
+    } else {
+        Vec::new()
+    };
     let refreshed_installer = final_installer.clone();
     let mut report = if changed_selection && result.is_ok() {
         tokio::task::spawn_blocking(move || {
@@ -122,15 +133,44 @@ pub(super) async fn run(
         })
         .await
         .map_err(|_| RpcError::invalid_params("Provider integration check could not complete."))?
-    } else { result? };
+    } else {
+        result?
+    };
     // A short account-scoped cache keeps ordinary provider polling cheap.
     // Check connection explicitly bypasses it after external setup.
-    account.verify_external_connections(&mut report, binding_for_external.as_ref(), force_external).await;
-    account.verify_native_connections(&mut report, binding_for_external.as_ref(), force_external).await;
-    crate::mcp_settings::derive_host_connections(&mut report.tools, report.account_health.as_deref());
+    account
+        .verify_external_connections(&mut report, binding_for_external.as_ref(), force_external)
+        .await;
+    account
+        .verify_native_connections(&mut report, binding_for_external.as_ref(), force_external)
+        .await;
+    crate::mcp_settings::derive_host_connections(
+        &mut report.tools,
+        report.account_health.as_deref(),
+    );
     show_preparing_status(account, &final_installer, preparation, &mut report);
+    append_wake_warnings(&mut report, wake_warnings);
     report.workspace_error = workspace_error;
     Ok(report)
+}
+
+fn wake_setup_warnings(result: Result<Vec<String>, tokio::task::JoinError>) -> Vec<String> {
+    result.unwrap_or_else(|_| vec![
+        "Devin automatic wake-up setup could not complete. Repair the Devin connection in Settings.".into()
+    ])
+}
+
+fn append_wake_warnings(report: &mut ToolsReport, warnings: Vec<String>) {
+    if let Some(devin) = report.tools.iter_mut().find(|tool| tool.id == "devin") {
+        for warning in warnings {
+            if !devin.detail.contains(&warning) {
+                if !devin.detail.is_empty() {
+                    devin.detail.push(' ');
+                }
+                devin.detail.push_str(&warning);
+            }
+        }
+    }
 }
 
 pub(super) async fn call(
@@ -170,6 +210,37 @@ pub(super) async fn call(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn wake_setup_failure_is_a_report_warning_after_the_install_succeeds() {
+        let failure = tokio::task::spawn_blocking(|| -> Vec<String> {
+            panic!("post-install wake setup failed")
+        })
+        .await;
+        let warnings = wake_setup_warnings(failure);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("Repair the Devin connection"));
+        let mut report = ToolsReport { tools: vec![serde_json::from_value(serde_json::json!({
+            "id":"devin", "name":"Devin", "detected":true, "supported":true,
+            "selected":true, "state":"ready", "status_label":"Connected", "detail":"Installed successfully.",
+            "can_install":false, "can_repair":true, "can_uninstall":true
+        })).unwrap()], ..Default::default() };
+        append_wake_warnings(&mut report, warnings);
+        append_wake_warnings(
+            &mut report,
+            wake_setup_warnings(Ok(vec!["Wake registry needs repair.".into()])),
+        );
+        assert_eq!(report.tools[0].state, "ready");
+        assert!(report.tools[0]
+            .detail
+            .starts_with("Installed successfully."));
+        assert!(report.tools[0]
+            .detail
+            .contains("Repair the Devin connection"));
+        assert!(report.tools[0]
+            .detail
+            .contains("Wake registry needs repair."));
+    }
 
     #[test]
     fn enabling_a_host_requests_its_detected_provider_grants() {
