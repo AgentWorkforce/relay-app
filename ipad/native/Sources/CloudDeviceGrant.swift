@@ -1,5 +1,7 @@
 import Foundation
 import UIKit
+import CryptoKit
+import Security
 
 /// How sign-in answers one RFC 8628 device-token error from Cloud.
 enum CloudDeviceGrantPoll: Equatable {
@@ -44,5 +46,37 @@ enum CloudDeviceGrantPoll: Equatable {
         guard identifier != .invalid else { return }
         UIApplication.shared.endBackgroundTask(identifier)
         identifier = .invalid
+    }
+}
+
+/// RFC 7636 proof belongs to one device grant, including across app suspension.
+struct CloudNativeDeviceGrant {
+    let verifier: String
+
+    static func create() throws -> Self {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            throw RelayAPIError(message: "Could not create a private sign-in proof. Try again.")
+        }
+        return Self(verifier: base64url(Data(bytes)))
+    }
+    private static func base64url(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
+    }
+    var startBody: [String: Any] {
+        ["client_name": "Agent Relay for iOS (Owner Inbox)", "client_kind": "ios_native",
+         "code_challenge_method": "S256", "code_challenge": Self.base64url(Data(SHA256.hash(data: Data(verifier.utf8))))]
+    }
+    func tokenBody(deviceCode: String) -> [String: Any] {
+        ["grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": deviceCode,
+         "code_verifier": verifier]
+    }
+    static func workspace(from tokens: [String: Any]) throws -> String {
+        guard tokens["client_kind"] as? String == "ios_native",
+              let id = tokens["workspace_id"] as? String, let uuid = UUID(uuidString: id) else {
+            throw RelayAPIError(message: "Sign in again and approve Owner Inbox access for your workspace.")
+        }
+        return uuid.uuidString.lowercased()
     }
 }
