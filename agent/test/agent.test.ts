@@ -24,6 +24,12 @@ test("the compute template pins the AMI the host runs, marked on AgentHost and n
   assert.deepEqual((ours.Resources.AgentHost as { Metadata?: unknown }).Metadata, { LayeredAgentAmiPin: "ami-08cf17e3856f70154" });
 });
 
+test("the host is a t3.xlarge on unlimited credits: 16 GiB for review-round builds, never throttled mid-round", () => {
+  const props = hostTemplate(agent, userDataBase64(agent, read)).Resources.AgentHost.Properties as { InstanceType: string; CreditSpecification?: unknown };
+  assert.equal(props.InstanceType, "t3.xlarge");
+  assert.deepEqual(props.CreditSpecification, { CPUCredits: "unlimited" });
+});
+
 test("user data: under EC2's limit, every kit and lane file, no secret values", () => {
   const encoded = userDataBase64(agent, read);
   assert.ok(encoded.length < EC2_USER_DATA_ENCODED_LIMIT, `user data is ${encoded.length} bytes encoded`);

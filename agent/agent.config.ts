@@ -20,7 +20,13 @@ export default defineLayeredAgent({
   accountId: process.env.LAYERED_AGENT_ACCOUNT_ID,
   // x64: Relayflows ships runtimes only for x64 Linux and Apple silicon.
   arch: "x64",
-  instanceType: "m7i.2xlarge",
+  // 4 vCPU / 16 GiB burstable. Measured over 14 days on m7i.2xlarge: CPU avg
+  // 12%, p95 36%, max 100%; review-round builds peak at 6.6 GB. 16 GiB keeps
+  // the cargo/GTK link steps clear of the OOM killer that ruled out t3.large
+  // (7a9322a). Unlimited credits: a build that outruns the credit balance
+  // bills surplus CPU instead of being throttled to the 40% baseline mid-round.
+  instanceType: "t3.xlarge",
+  cpuCredits: "unlimited",
   // Pinned (Canonical 24.04, serial 20261023), so Canonical's moving
   // "current" pointer does not make every deploy full.
   // A new image is a deliberate change of this id: a full deploy, dispatched
