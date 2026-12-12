@@ -82,8 +82,6 @@ struct AlphaShell<Content: View>: View {
             Button(action: toggleDrawer) { Image(systemName: "line.3.horizontal").frame(width: 44, height: 44) }
                 .accessibilityLabel("Toggle navigation menu")
             Spacer()
-            if page != .orchestrator { Text(page.rawValue).font(.headline) }
-            Spacer()
             Button(action: newChat) { Image(systemName: "square.and.pencil").frame(width: 44, height: 44) }
                 .accessibilityLabel("New chat")
         }
