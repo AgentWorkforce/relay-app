@@ -215,8 +215,9 @@ job_print() { # loaded-job-file service-target
   [ ! -s "\$1" ] || printf '\tpath = %s\n' "\$(head -n 1 "\$1")"
   printf '\ttype = LaunchAgent\n\tstate = running\n\tstdout path = /dev/null\n'
   [ ! -f "\$state/core-pid" ] || printf '\tpid = %s\n' "\$(cat "\$state/core-pid")"
-  # print-noise: a lot more output after the pid line, more than a pipe holds
-  [ ! -f "\$state/print-noise" ] || { head -c 204800 /dev/zero | tr '\\0' x; echo; }
+  # print-noise: 4 MiB after the pid line, far beyond any pipe buffer, so a reader
+  # that stops early always leaves launchctl writing
+  [ ! -f "\$state/print-noise" ] || { head -c 4194304 /dev/zero | tr '\\0' x; echo; }
   printf '}\n'
 }
 start() {
