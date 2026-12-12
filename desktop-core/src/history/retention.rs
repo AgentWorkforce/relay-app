@@ -128,16 +128,11 @@ pub fn maintain(directory: &Path, cancelled: &AtomicBool) {
 }
 
 /// The app's data directory, where its retention choice is saved: the one
-/// the relay core started this collector with, else the default.
+/// the relay core started this collector with, else its build's default
+/// (`build_scope::app_data_dir`).
 pub(crate) fn app_data_dir() -> PathBuf {
-    let env = |key: &str| std::env::var(key).ok();
-    std::env::var_os(crate::history::cloud::APP_DATA_DIR_VARIABLE)
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .unwrap_or_else(|| {
-            let home = agent_relay_node::platform::home_dir().unwrap_or_default();
-            agent_relay_node::relay::app_store::default_data_dir(&env, &home)
-        })
+    let home = agent_relay_node::platform::home_dir().unwrap_or_default();
+    crate::history::build_scope::app_data_dir(&home)
 }
 
 fn run(directory: &Path, app_data: &Path, cancelled: &AtomicBool, now: Instant) -> Result<Run> {

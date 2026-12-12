@@ -173,7 +173,16 @@ pub(crate) fn history_access_root(env: &[(String, std::ffi::OsString)]) -> Optio
         Some((_, value)) => (!value.is_empty()).then(|| PathBuf::from(value)),
         None => agent_relay_node::platform::home_dir(),
     };
-    home.map(|home| home.join(".agentworkforce"))
+    // The collectors' own scope: the data directory the core passes them.
+    let data = env
+        .iter()
+        .rev()
+        .find(|(name, _)| name == crate::history::cloud::APP_DATA_DIR_VARIABLE)
+        .and_then(|(_, value)| {
+            crate::history::build_scope::child_app_data_dir(Some(value.clone()))
+        });
+    let scope = crate::history::build_scope::Scope::of(data.as_deref());
+    home.map(|home| scope.state_root(&home))
 }
 
 #[cfg(test)]

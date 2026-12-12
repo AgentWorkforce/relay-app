@@ -43,7 +43,7 @@ pub fn naming_checkpoint(options: NamingCheckpoint) -> Result<()> {
     )
     .map_err(|e| anyhow::anyhow!(e.message))?;
     let source = Source::parse(&options.source).context("Unsupported session source.")?;
-    let directory = super::home()?.join(".agentworkforce/session-reader");
+    let directory = super::state_root()?.join("session-reader");
     super::private_directory(&directory)?;
     let db = directory.join("history.db");
     let store = super::history::open(&db)?;
@@ -145,7 +145,7 @@ pub fn read(options: ReadSession) -> Result<()> {
         !options.session_id.is_empty() && options.session_id.len() <= 512,
         "Invalid session identity."
     );
-    let directory = super::home()?.join(".agentworkforce/session-reader");
+    let directory = super::state_root()?.join("session-reader");
     super::private_directory(&directory)?;
     let db = directory.join("history.db");
     let store = super::history::open(&db)?;
@@ -543,7 +543,9 @@ mod tests {
         ) else {
             return;
         };
-        let root = home.join(".agentworkforce");
+        // This build's reset state root (a development build has its own).
+        let root = super::super::state_root().unwrap();
+        assert!(root.starts_with(home.join(".agentworkforce")));
         std::fs::create_dir_all(&root).unwrap();
         std::fs::write(
             root.join("session-reset-baseline.json"),

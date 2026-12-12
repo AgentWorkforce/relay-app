@@ -1,9 +1,11 @@
 use super::*;
 use crate::history::probe::live::tests::{append, isolated_home, transcript_line};
 
-fn baseline(home: &Path, ids: &[&str]) {
+fn baseline(_home: &Path, ids: &[&str]) {
     crate::history::probe::save_json(
-        &home.join(".agentworkforce/session-reset-baseline.json"),
+        &crate::history::probe::state_root()
+            .unwrap()
+            .join("session-reset-baseline.json"),
         &ids.iter()
             .map(|id| crate::history::delivery::SessionIdentity {
                 source: "claude".into(),
@@ -140,7 +142,9 @@ fn enumeration_only_cold_step_never_reads_reset_baseline() {
     settings.refresh(&mut store).unwrap();
     baseline(&home, &[]);
     std::fs::write(
-        home.join(".agentworkforce/session-reset-baseline.json"),
+        crate::history::probe::state_root()
+            .unwrap()
+            .join("session-reset-baseline.json"),
         "invalid baseline must not be parsed",
     )
     .unwrap();

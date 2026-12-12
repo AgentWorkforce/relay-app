@@ -203,6 +203,11 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_layout(false)
+    }
+    /// `development`: a Dev build's layout, the reset root
+    /// `state/dev` and its collectors in `state/probe.dev`.
+    fn with_layout(development: bool) -> Self {
         let target = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
@@ -213,9 +218,15 @@ impl Fixture {
             .permissions(fs::Permissions::from_mode(0o700))
             .tempdir_in(target)
             .unwrap();
-        let reset = root.path().join("state");
-        create_private_dir(&reset).unwrap();
-        let probes = reset.join("probe");
+        let state = root.path().join("state");
+        create_private_dir(&state).unwrap();
+        let (reset, probes) = if development {
+            let reset = state.join("dev");
+            create_private_dir(&reset).unwrap();
+            (reset, state.join("probe.dev"))
+        } else {
+            (state.clone(), state.join("probe"))
+        };
         create_private_dir(&probes).unwrap();
         let source = probes.join("synthetic-install");
         create_private_dir(&source).unwrap();
@@ -772,6 +783,16 @@ fn missing_existing_paths_and_wrong_scope_are_nonmutating() {
     assert!(Input::admit(&fixture.args()).is_err());
     assert!(!missing.exists());
     assert!(!fixture.args().output_dir.exists());
+}
+
+#[test]
+fn a_development_builds_collectors_are_admitted_beside_its_reset_root() {
+    let fixture = Fixture::with_layout(true);
+    assert!(Input::admit(&fixture.args()).is_ok());
+    // The installed app's reset root never admits a Dev collector.
+    let mut installed = fixture.args();
+    installed.reset_root = fixture.reset.parent().unwrap().to_path_buf();
+    assert!(matches!(Input::admit(&installed), Err(Refusal::UnsafePath)));
 }
 
 #[test]

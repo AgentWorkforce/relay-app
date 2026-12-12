@@ -52,7 +52,7 @@ impl CatalogIndex {
         let watermark = store.head_revision().map_err(|_| failed())?;
         let retention_generation = store.retention_generation().map_err(|_| failed())?;
         let index = Index::new()?;
-        let baseline = home.join(".agentworkforce/session-reset-baseline.json");
+        let baseline = crate::history::build_scope::reset_baseline_of_install_db(path, home);
         let ignored = if baseline.exists() {
             serde_json::from_slice(&std::fs::read(baseline).map_err(|_| failed())?)
                 .map_err(|_| failed())?
@@ -183,9 +183,8 @@ impl CatalogIndex {
             config["job_id"].as_str().ok_or_else(failed)?,
         )
         .map_err(|_| failed())?;
-        let baseline = self
-            .home
-            .join(".agentworkforce/session-reset-baseline.json");
+        let baseline =
+            crate::history::build_scope::reset_baseline_of_install_db(&self.path, &self.home);
         let old_ignored = self.ignored.clone();
         self.ignored = if baseline.exists() {
             serde_json::from_slice(&std::fs::read(baseline).map_err(|_| failed())?)
@@ -468,7 +467,7 @@ fn settings_signature(path: &Path, home: &Path, relay_home: &Path) -> String {
         directory.join("deleted-uploads.json"),
         directory.join("sharing-change.json"),
         relay_home.join(agent_relay_node::relay::claude_dirs::FILE),
-        home.join(".agentworkforce/session-reset-baseline.json"),
+        crate::history::build_scope::reset_baseline_of_install_db(path, home),
     ]
     .iter()
     .map(|path| {
