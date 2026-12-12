@@ -55,11 +55,8 @@ fn stop_command_interrupts_active_capture_and_preserves_committed_history() {
         Sha256::digest(serde_json::to_vec(&(site, "account", "workspace")).unwrap())
     );
     // The probe under test is this build, so it uses this build's root.
-    let root = agent_relay_desktop_core::history::sources::collector_root(
-        home.path(),
-        None,
-        agent_relay_node::VERSION,
-    );
+    let root =
+        agent_relay_desktop_core::history::build_scope::Scope::of(None).collector_root(home.path());
     let directory = root.join(key);
     fs::create_dir_all(&directory).unwrap();
     let db = directory.join("history.db");

@@ -758,11 +758,9 @@ pub const APP_DATA_DIR_VARIABLE: &str = "AGENT_RELAY_APP_DATA_DIR";
 /// Read only: the core owns refreshing it, and refreshes it whenever an
 /// upload waits on sign-in.
 fn desktop_bearer(api_url: &str, home: &std::path::Path) -> Option<String> {
-    let env = |key: &str| std::env::var(key).ok();
-    let data = std::env::var_os(APP_DATA_DIR_VARIABLE)
-        .map(PathBuf::from)
-        .filter(|dir| dir.is_absolute())
-        .unwrap_or_else(|| agent_relay_node::relay::app_store::default_data_dir(&env, home));
+    // A helper run on its own reads its own build's store, never the
+    // installed app's from a development build.
+    let data = crate::history::build_scope::app_data_dir(home);
     let path = data.join(agent_relay_node::relay::app_store::STORE_FILE);
     let store: serde_json::Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
     let session = &store["cloudSession"];
@@ -2009,7 +2007,9 @@ pub(crate) mod tests {
         let _home = EnvVarGuard::set("HOME", home.path());
         let _profile = EnvVarGuard::set("USERPROFILE", home.path());
         let env = |key: &str| std::env::var(key).ok();
-        let path = agent_relay_node::relay::app_store::default_data_dir(&env, home.path())
+        // This build's own default (a development build's is Agent Relay Dev's).
+        let path = crate::history::build_scope::Scope::of(None)
+            .default_app_data_dir(&env, home.path())
             .join(agent_relay_node::relay::app_store::STORE_FILE);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let write = |site: &str, expires_at: &str| {

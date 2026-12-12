@@ -14,6 +14,7 @@ pub(crate) static TEST_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(()
 
 pub mod acquisition;
 pub mod auto_connect;
+pub mod build_scope;
 pub mod claude_web;
 pub mod cloud;
 pub mod delivery;

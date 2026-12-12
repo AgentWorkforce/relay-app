@@ -690,7 +690,9 @@ mod tests {
             &transcript_line("fresh", "fresh-message"),
         );
         super::super::save_json(
-            &home.join(".agentworkforce/session-reset-baseline.json"),
+            &super::super::state_root()
+                .unwrap()
+                .join("session-reset-baseline.json"),
             &vec![crate::history::delivery::SessionIdentity {
                 source: "claude".into(),
                 session_id: "old".into(),

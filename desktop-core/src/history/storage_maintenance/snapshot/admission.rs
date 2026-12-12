@@ -204,7 +204,14 @@ impl Input {
         validate_output(args)?;
         private_directory(&args.reset_root)?;
         private_directory(&args.source_dir)?;
-        if args.source_dir.parent() != Some(args.reset_root.join("probe").as_path()) {
+        // The installed app's `probe`, or beside a development reset root
+        // (`~/.agentworkforce/dev`) its build's `probe.dev`.
+        let roots = crate::history::build_scope::collector_roots_of_state(&args.reset_root);
+        if !args
+            .source_dir
+            .parent()
+            .is_some_and(|parent| roots.iter().any(|root| root == parent))
+        {
             return Err(Refusal::UnsafePath);
         }
         let mut paths = vec![
