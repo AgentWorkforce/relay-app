@@ -8,7 +8,11 @@ final class OwnerApprovalUITests: XCTestCase {
         app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestOwnerApprovals"] + extra
         app.launch()
         let entry = app.buttons["Inbox"].firstMatch
-        if entry.waitForExistence(timeout: 5) { entry.tap() }
+        if !entry.waitForExistence(timeout: 3) {
+            app.buttons["Toggle navigation menu"].tap()
+        }
+        XCTAssertTrue(entry.waitForExistence(timeout: 5))
+        entry.tap()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].waitForExistence(timeout: 10))
         return app

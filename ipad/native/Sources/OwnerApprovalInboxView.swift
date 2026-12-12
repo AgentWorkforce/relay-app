@@ -12,6 +12,10 @@ struct OwnerApprovalInboxView: View {
         _inbox = StateObject(wrappedValue: OwnerApprovalInbox(service: service))
         self.agentArtwork = agentArtwork
     }
+    init(inbox: OwnerApprovalInbox, agentArtwork: @escaping (String) -> String? = { _ in nil }) {
+        _inbox = StateObject(wrappedValue: inbox)
+        self.agentArtwork = agentArtwork
+    }
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
@@ -38,7 +42,7 @@ struct OwnerApprovalInboxView: View {
                         Text(inbox.needsRefresh ? "Pull to refresh and try again." : "When an agent asks a question or wants approval, it shows up here.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
-                        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 24))
+                        .background(RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 24))
                 }
                 ForEach(inbox.items.filter { $0.id != inbox.review?.card.request.id }) { item in
                     OwnerApprovalRow(item: item, inbox: inbox, artwork: agentArtwork(item.requester.agent_id))
@@ -77,7 +81,7 @@ struct OwnerApprovalInboxView: View {
                 #endif
             }.padding(16).padding(.bottom, 16)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(RelaySurface.grouped)
         .navigationTitle("Inbox")
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
@@ -113,7 +117,7 @@ struct OwnerApprovalInboxView: View {
             if phase != .active { reviewing = false; inbox.reset() }
             else { Task { await inbox.load() } }
         }
-        .onDisappear { reviewing = false; inbox.reset() }
+        .onDisappear { reviewing = false; inbox.discard() }
     }
     private func doneTime(_ date: Date?) -> String {
         guard let date else { return "Time unavailable" }
@@ -161,7 +165,7 @@ private struct OwnerApprovalRow: View {
                         }
                     }
                     card(now: timeline.date)
-                        .background(Color(.secondarySystemGroupedBackground))
+                        .background(RelaySurface.secondary)
                         .offset(x: offset)
                         .opacity(1 - min(abs(offset) / max(geometry.size.width, 1), 0.6))
                         .simultaneousGesture(DragGesture(minimumDistance: 16)
@@ -228,7 +232,7 @@ private struct OwnerApprovalRow: View {
                     Button { queue(.approve) } label: {
                         HStack { Text("Approve"); Image(systemName: "chevron.right") }.frame(maxWidth: .infinity, minHeight: 46)
                     }
-                    .foregroundStyle(Color(.systemBackground)).background(Color.primary, in: Capsule())
+                    .foregroundStyle(RelaySurface.background).background(Color.primary, in: Capsule())
                     .disabled(blocked || !item.permits(.approve, answer: nil, now: now)).accessibilityLabel("Queue approval")
                 }.buttonStyle(.plain)
             } else if item.kind == "question" {
@@ -261,7 +265,7 @@ private struct OwnerApprovalRow: View {
                                     Text(index < 26 ? String(UnicodeScalar(65 + index)!) : "\(index + 1)").font(.headline)
                                     Text(verbatim: OwnerApprovalText.visible(option.display))
                                 }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+                                    .background(RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 16))
                             }
                         }
                     } else {
