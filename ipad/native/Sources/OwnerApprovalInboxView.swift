@@ -15,7 +15,7 @@ struct OwnerApprovalInboxView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                if !hintDismissed {
+                if !hintDismissed, inbox.supportsDecisions, inbox.items.contains(where: { $0.kind == "approval" }) {
                     HStack(spacing: 12) {
                         Text("Swipe right to approve, left to deny")
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -23,7 +23,7 @@ struct OwnerApprovalInboxView: View {
                         Button("Got it") { hintDismissed = true }
                             .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
                     }
-                    Text("Swipes queue a decision. Review the server card before confirming.")
+                    Text("Swipes queue a decision. Review the request before confirming.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 if inbox.busy { ProgressView("Updating inbox…").frame(maxWidth: .infinity) }
@@ -65,7 +65,7 @@ struct OwnerApprovalInboxView: View {
                     }.padding(.vertical, 6).accessibilityElement(children: .combine)
                 }
                 if let updated = inbox.updatedAt {
-                    Text("Updated \(updated.formatted(date: .omitted, time: .shortened))")
+                    Text("Updated \(clockTime(updated))")
                         .font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(.top, 12)
                         .accessibilityIdentifier("Inbox updated time")
                 }
@@ -118,7 +118,12 @@ struct OwnerApprovalInboxView: View {
     private func doneTime(_ date: Date?) -> String {
         guard let date else { return "Time unavailable" }
         if Calendar.current.isDateInYesterday(date) { return "Yesterday" }
-        return date.formatted(date: Calendar.current.isDateInToday(date) ? .omitted : .abbreviated, time: .shortened)
+        return Calendar.current.isDateInToday(date) ? clockTime(date) : date.formatted(date: .abbreviated, time: .shortened)
+    }
+    private func clockTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
     }
 }
 
@@ -253,6 +258,10 @@ private struct OwnerApprovalRow: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     Text(verbatim: item.title).font(.title2.weight(.semibold))
+                    if !inbox.supportsDecisions {
+                        Text("Answering is not available on this server yet.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
                     if let choices = item.choices, choices != .null {
                         Text("This server does not support submitting structured choices yet.").font(.subheadline).foregroundStyle(.secondary)
                         if case .array(let options) = choices {
