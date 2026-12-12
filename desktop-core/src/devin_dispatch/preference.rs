@@ -26,9 +26,15 @@ fn status(core: &Core, account: &Account) -> DevinWakeState {
             .get()
             .is_some_and(|i| i.devin_connection_ready(b))
     });
-    // Availability is presence only. Setup/activation checks signatures; a
-    // settings read never traverses the entire application seal.
-    let available = runtime::locate(&core.config().home).is_some();
+    // A settings read checks launch eligibility without changing setup or
+    // traversing the installed Devin application's entire signature seal.
+    let installed = runtime::locate(&core.config().home).is_some();
+    let eligibility = installed.then(super::helper::launch::available);
+    let available = eligibility.as_ref().is_some_and(|result| result.is_ok());
+    let unavailable_detail = eligibility
+        .and_then(Result::err)
+        .map(|error| error.to_string())
+        .unwrap_or_else(|| "Automatic wake-up requires a compatible signed Devin Desktop on macOS. It is unavailable on this platform or installation.".into());
     let saved = setup::load(&settings::state_path(core)).ok().flatten();
     let explicit_off = saved.as_ref().is_some_and(|c| c.preference == Some(false));
     let choice = saved.filter(|c| pin.as_ref().is_some_and(|b| c.scope == settings::scope(b)));
@@ -48,7 +54,7 @@ fn status(core: &Core, account: &Account) -> DevinWakeState {
     } else if explicit_off {
         "Automatic wake-up is off. Human prompts, native Stop and permission controls remain available. Repair and reconnect preserve this choice."
     } else if !available {
-        "Automatic wake-up requires a compatible signed Devin Desktop on macOS. It is unavailable on this platform or installation."
+        &unavailable_detail
     } else if !connected {
         "Connect Devin to enable automatic wake-up by default. An explicit Off choice is kept when you reconnect."
     } else if !configured {
@@ -103,6 +109,9 @@ pub async fn call(
                 let account = blocking_account.as_ref().as_ref();
                 let pin = binding(core);
                 let warning = if params.enabled {
+                    super::helper::launch::available().map_err(|error| {
+                        RpcError::new(ErrorKind::Refused, error.to_string())
+                    })?;
                     let installer = account.mcp_config.get().ok_or_else(|| {
                         RpcError::new(ErrorKind::Refused, "Devin setup is unavailable.")
                     })?;

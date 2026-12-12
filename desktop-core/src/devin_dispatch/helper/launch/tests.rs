@@ -88,15 +88,38 @@ async fn kernel_constraint_accepts_the_prevalidated_image() {
     let executable = fixture(directory.path(), "verified-image", b'O');
     let marker = directory.path().join("executed-original");
     let image = image::Image::capture(&executable, REQUIREMENT).unwrap();
-    let mut child = image.spawn(&[marker.to_str().unwrap()]).unwrap();
-    let status = finish(&mut child).await;
-    assert!(status.success(), "{status:?}");
-    assert!(marker.exists());
+    match image.spawn(&[marker.to_str().unwrap()]) {
+        Ok(mut child) => {
+            let status = finish(&mut child).await;
+            assert!(status.success(), "{status:?}");
+            assert_eq!(std::fs::read(&marker).unwrap(), [b'O']);
+        }
+        Err(error) => {
+            assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "{error}");
+            assert!(
+                !marker.exists(),
+                "unavailable host must refuse before target execution"
+            );
+            eprintln!("B4 actual product launch refused before target: {error}");
+        }
+    }
 }
 #[tokio::test]
 async fn prelaunch_replacement_never_executes_foreign_or_unsigned_substituted_content() {
+    replacement_cases(false).await;
+}
+#[tokio::test]
+#[ignore = "required manual enforcing-host qualification: guard must admit and both substitutions must receive kernel SIGKILL"]
+async fn enforcing_host_requires_guard_and_rejects_both_substitutions() {
+    replacement_cases(true).await;
+}
+async fn replacement_cases(require_enforcing: bool) {
     use std::os::unix::fs::PermissionsExt;
     diagnostics::host_context();
+    if require_enforcing {
+        super::available()
+            .expect("enforcing-host qualification requires successful real product eligibility");
+    }
     for unsigned in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         let executable = fixture(directory.path(), "verified-image", b'O');
@@ -107,15 +130,32 @@ async fn prelaunch_replacement_never_executes_foreign_or_unsigned_substituted_co
         let original_hash = diagnostics::code_hash(original_requirement);
         eprintln!("B4 unsigned={unsigned} original_requirement={original_requirement:?} original_cdhash={original_hash}");
         let original = directory.path().join("original-does-execute");
-        let mut accepted = image.spawn(&[original.to_str().unwrap()]).unwrap();
-        let original_status = finish(&mut accepted).await;
-        let original_bytes = std::fs::read(&original);
-        eprintln!("B4 unsigned={unsigned} original_status={original_status:?} original_marker={original_bytes:?}");
-        assert!(
-            original_status.success(),
-            "unsigned={unsigned}; original_marker={original_bytes:?}"
-        );
-        assert_eq!(original_bytes.unwrap(), [b'O']);
+        match image.spawn(&[original.to_str().unwrap()]) {
+            Ok(mut accepted) => {
+                let status = finish(&mut accepted).await;
+                let bytes = std::fs::read(&original);
+                eprintln!(
+                    "B4 unsigned={unsigned} original_status={status:?} original_marker={bytes:?}"
+                );
+                assert!(
+                    status.success(),
+                    "unsigned={unsigned}; original_marker={bytes:?}"
+                );
+                assert_eq!(bytes.unwrap(), [b'O']);
+            }
+            Err(error) => {
+                assert!(
+                    !require_enforcing,
+                    "enforcing-host original launch must succeed: {error}"
+                );
+                assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "{error}");
+                assert!(
+                    !original.exists(),
+                    "unavailable host must not execute the original target"
+                );
+                eprintln!("B4 unsigned={unsigned} original product launch refused: {error}");
+            }
+        }
         let foreign_evidence = if unsigned {
             std::fs::write(&replacement, "#!/bin/sh\n/usr/bin/touch \"$1\"\n").unwrap();
             std::fs::set_permissions(&replacement, std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -152,39 +192,55 @@ async fn prelaunch_replacement_never_executes_foreign_or_unsigned_substituted_co
         // completed; spawn intentionally resolves the now-replaced path.
         // The kernel must deny its code hash BEFORE ANY userspace executes.
         std::fs::rename(&replacement, &executable).unwrap();
-        let mut refused = image
-            .spawn(&[marker.to_str().unwrap()])
-            .expect("observe the kernel-refused owned process");
-        let status = finish(&mut refused).await;
-        // Read BEFORE asserting the signal: exit0 alone cannot tell whether
-        // original O79, native replacement X88, or the script actually ran.
-        let constrained_bytes = std::fs::read(&marker);
-        let evidence = format!("unsigned={unsigned}; original_requirement={original_requirement:?}; original_cdhash={original_hash}; {foreign_evidence}; control_marker={control_bytes:?}; constrained_marker={constrained_bytes:?}; constrained_status={status:?}");
-        eprintln!("B4 substitution result: {evidence}");
-        assert_eq!(status.signal(), Some(libc::SIGKILL), "{evidence}");
-        assert!(!marker.exists(), "{evidence}");
+        let outcome = match image.spawn(&[marker.to_str().unwrap()]) {
+            Ok(mut refused) => {
+                let status = finish(&mut refused).await;
+                let bytes = std::fs::read(&marker);
+                let evidence = format!("unsigned={unsigned}; original_requirement={original_requirement:?}; original_cdhash={original_hash}; {foreign_evidence}; control_marker={control_bytes:?}; constrained_marker={bytes:?}; constrained_status={status:?}");
+                eprintln!("B4 substitution result: {evidence}");
+                assert_eq!(status.signal(), Some(libc::SIGKILL), "{evidence}");
+                evidence
+            }
+            Err(error) => {
+                let bytes = std::fs::read(&marker);
+                let evidence = format!("unsigned={unsigned}; original_requirement={original_requirement:?}; {foreign_evidence}; control_marker={control_bytes:?}; constrained_marker={bytes:?}; product_refusal={error}");
+                eprintln!("B4 substitution result: {evidence}");
+                assert!(!require_enforcing, "enforcing-host substitution must be refused by the kernel, not by Unsupported: {evidence}");
+                assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "{evidence}");
+                evidence
+            }
+        };
+        assert!(!marker.exists(), "{outcome}");
     }
 }
 #[tokio::test]
 async fn captured_task_token_force_kills_and_wait_reaps_only_the_owned_child() {
     let image = image::Image::capture(Path::new("/bin/sleep"), "anchor apple").unwrap();
-    let mut child = image.spawn(&["30"]).unwrap();
-    let pid = child.id().unwrap() as i32;
-    let birth = SystemProcesses::default().process(pid).unwrap();
-    child.start_kill().unwrap();
-    assert!(!finish(&mut child).await.success());
-    assert!(child.id().is_none());
-    reaped(pid, birth).await;
-    child.start_kill().unwrap();
+    match image.spawn(&["30"]) {
+        Ok(mut child) => {
+            let pid = child.id().unwrap() as i32;
+            let birth = SystemProcesses::default().process(pid).unwrap();
+            child.start_kill().unwrap();
+            assert!(!finish(&mut child).await.success());
+            assert!(child.id().is_none());
+            reaped(pid, birth).await;
+            child.start_kill().unwrap();
+        }
+        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "{error}"),
+    }
 }
 #[tokio::test]
 async fn dropping_the_owned_task_kills_it_without_a_blocking_wait_thread() {
     let image = image::Image::capture(Path::new("/bin/sleep"), "anchor apple").unwrap();
-    let child = image.spawn(&["30"]).unwrap();
-    let pid = child.id().unwrap() as i32;
-    let birth = SystemProcesses::default().process(pid).unwrap();
-    drop(child);
-    reaped(pid, birth).await;
+    match image.spawn(&["30"]) {
+        Ok(child) => {
+            let pid = child.id().unwrap() as i32;
+            let birth = SystemProcesses::default().process(pid).unwrap();
+            drop(child);
+            reaped(pid, birth).await;
+        }
+        Err(error) => assert_eq!(error.kind(), std::io::ErrorKind::Unsupported, "{error}"),
+    }
 }
 #[test]
 fn unknown_hash_lengths_and_damaged_serializations_have_no_launch_fallback() {

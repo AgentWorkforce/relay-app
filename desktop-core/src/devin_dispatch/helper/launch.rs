@@ -1,11 +1,14 @@
 //! Launch only the code identity validated before process creation. macOS
-//! cannot execute an open file descriptor; its public Foundation launch
-//! constraint makes the kernel reject a different image before userspace.
+//! cannot execute an open file descriptor. Use its public Foundation launch
+//! constraint only after the security-configuration eligibility check;
+//! configuration eligibility is not a separate AMFI attestation.
 use std::io;
 #[cfg(target_os = "macos")]
 use std::process::ExitStatus;
 #[cfg(target_os = "macos")]
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
+#[cfg(target_os = "macos")]
+pub(in crate::devin_dispatch) mod enforcement;
 #[cfg(target_os = "macos")]
 mod image;
 #[cfg(target_os = "macos")]
@@ -14,6 +17,19 @@ mod native;
 mod token;
 #[cfg(target_os = "macos")]
 pub(super) use image::Image;
+
+pub(in crate::devin_dispatch) fn available() -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        native::available()?;
+        enforcement::check()
+    }
+    #[cfg(not(target_os = "macos"))]
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "Verified Devin launch is unavailable on this platform",
+    ))
+}
 
 #[cfg(not(target_os = "macos"))]
 pub(in crate::devin_dispatch) type Child = tokio::process::Child;

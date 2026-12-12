@@ -67,6 +67,41 @@ automatically repeated. Receipt requests run independently of native controls.
 
 ## Required before a release claim
 
+### Launch eligibility proposal (held for T1575)
+
+This branch refuses managed Devin activation unless the fixed, verified Apple
+`/usr/bin/csrutil status` utility reports System Integrity Protection as fully
+enabled. Disabled, custom, unrecognized, failed or timed-out reports refuse
+before the Devin executable can start. This is a configuration eligibility
+check, not an independent attestation that AMFI enforces the constraint. It
+assumes a trusted operating system; hostile administrators, root and modified
+kernels are outside the threat model. It changes no security settings. Explicit
+Off remains available without this check, and status reads do not change setup.
+
+Gate `48943822267` on `0420cb95` showed SIP disabled on both macOS 15.8.3
+architectures. Its public Swift serialization matched the pinned constraint,
+but its signed foreign fixture ran. Those runners can validate refusal on an
+ineligible host; they cannot qualify successful kernel enforcement. Preserve the
+enforcing-host substitution regression, including SIGKILL and absent-marker
+assertions. A plain probe SIGKILL cannot establish enforcement because another
+same-UID process could send that signal.
+
+The product availability decision remains held on T1575. Actual enforcing-host
+qualification on both macOS 15 architectures is still required. Passing on the
+owner's macOS 26.5 Apple Silicon Mac establishes only that host's result.
+
+On each enforcing qualification host, run the strict test explicitly:
+
+```sh
+cargo test --locked --manifest-path desktop-core/Cargo.toml --lib devin_dispatch::helper::launch::tests::enforcing_host_requires_guard_and_rejects_both_substitutions -- --ignored --exact --nocapture
+```
+
+That test requires real product eligibility and both kernel rejection cases.
+It fails on an Unsupported result. A passing ordinary CI refusal test does not
+replace it.
+
+### Signed acceptance
+
 Run the repository's review and CI gates, including macOS and GTK coverage, on
 the final pinned head. In the signed Desktop candidate, connect Devin without
 an extra wake opt-in, enable the managed entry in Devin, and register a new

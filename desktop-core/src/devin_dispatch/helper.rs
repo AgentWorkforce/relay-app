@@ -375,9 +375,12 @@ pub fn main(args: &[String]) -> i32 {
         }
         // The kernel enforces this prelaunch code identity while creating
         // the process. No substituted image can run before live verification.
-        let Ok(image) = launch::Image::prepare(&runtime) else {
-            eprintln!("Verified Devin launch is unavailable or the installed image could not be verified.");
-            return 1;
+        let image = match launch::Image::prepare(&runtime) {
+            Ok(image) => image,
+            Err(error) => {
+                eprintln!("Devin automatic wake-up could not start: {error}");
+                return 1;
+            }
         };
         let Ok(mut child) = image.spawn(&["acp", "--process-model", "in-process"]) else {
             eprintln!("Devin could not start the managed ACP connection.");

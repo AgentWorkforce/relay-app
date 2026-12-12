@@ -53,6 +53,17 @@ fn unavailable() -> io::Error {
     io::Error::other("Automatic wake-up requires a compatible signed Devin Desktop on macOS.")
 }
 
+fn check_launch_choice(
+    preference: Option<bool>,
+    previous: Option<&setup::Choice>,
+    check: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    if preference.or_else(|| previous.and_then(|old| old.preference)) == Some(false) {
+        return Ok(());
+    }
+    check()
+}
+
 /// `preference == None` is repair/reconnect, never a reset of the person's Off.
 /// Status reads must not call this method.
 pub fn refresh(
@@ -86,6 +97,9 @@ pub fn refresh(
             return previous.cloned().ok_or_else(unavailable);
         }
         let binding = binding.ok_or_else(unavailable)?;
+        // An explicit Off remains repairable without launch eligibility.
+        // Check before helper/registry writes, including the reuse shortcut.
+        check_launch_choice(preference, previous, super::helper::launch::available)?;
         if !installer.prepare_devin_helper() {
             return Err(unavailable());
         }
@@ -174,3 +188,6 @@ pub fn refresh_account(account: &Account, core: &Core, binding: Option<&Binding>
     };
     refresh(core, installer, binding, None).err().map(|_| "Devin automatic wake-up could not be prepared. Repair the Devin connection in Settings.".into()).into_iter().collect()
 }
+
+#[cfg(test)]
+mod eligibility_tests;

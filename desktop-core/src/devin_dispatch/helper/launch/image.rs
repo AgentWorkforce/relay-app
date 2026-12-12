@@ -1,4 +1,4 @@
-use super::{native, Child};
+use super::{enforcement, native, Child};
 use crate::{devin_dispatch::runtime, executable_identity::ExecutableIdentity};
 use core_foundation::{
     base::{CFType, TCFType},
@@ -26,6 +26,7 @@ impl Image {
     pub(in crate::devin_dispatch::helper) fn prepare(
         runtime: &runtime::Runtime,
     ) -> io::Result<Self> {
+        super::available()?;
         if !runtime.signed() {
             return Err(refused());
         }
@@ -79,7 +80,7 @@ impl Image {
         &self.requirement
     }
     pub(in crate::devin_dispatch::helper) fn spawn(&self, arguments: &[&str]) -> io::Result<Child> {
-        native::spawn(&self.path, arguments, &self.hash)
+        enforcement::admit(|| native::spawn(&self.path, arguments, &self.hash))
     }
 }
 fn unchanged(file: &File, path: &Path, held: &Metadata) -> bool {
