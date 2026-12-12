@@ -9,6 +9,7 @@ final class RepairCloudURLProtocol: URLProtocol {
     static let workspaceID = "0f1e2d3c-4b5a-4968-8778-695a4b3c2d1e"
     static let relaycast = "https://relaycast.example"
     static var resolutionRelaycastURL: String? = relaycast
+    static var currentWorkspaceID = workspaceID
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -18,7 +19,7 @@ final class RepairCloudURLProtocol: URLProtocol {
         let body: [String: Any]?
         switch path {
         case "/cloud/api/v1/auth/whoami":
-            body = ["user": ["name": "Fixture Person"], "currentWorkspace": ["id": Self.workspaceID]]
+            body = ["user": ["name": "Fixture Person"], "currentWorkspace": ["id": Self.currentWorkspaceID]]
         case "/cloud/api/v1/workspaces/\(Self.workspaceID)/resolve":
             var resolution: [String: Any] = ["relaycastApiKey": "rk_live_fixturefixturefixture01",
                                              "name": "Fixture Workspace"]
@@ -52,7 +53,8 @@ final class MessagingIdentityRepairTests: XCTestCase {
     private static let secureKeys = ["cloudRefreshToken", "cloudAccessToken", "cloudAccessExpiresAt", "agentToken",
                                      "messagingAgentID",
                                      "workspaceKey", "relaycastURL", "cloudPendingDeviceCode", "cloudPendingExpiresAt",
-                                     "cloudPendingUserCode", "cloudPendingURL"]
+                                     "cloudPendingUserCode", "cloudPendingURL", "cloudPendingVerifier", "cloudPendingInterval",
+                                     "cloudClientKind", "cloudGrantWorkspaceID"]
     private static let defaultsKeys = ["relay.messagingIdentitySource", "relay.workspaceID", "relay.mobileName",
                                        "relay.accountName", "relay.workspaceName", "relay.mobileIdentity"]
     private var savedSecure: [String: String?] = [:]
@@ -90,6 +92,7 @@ final class MessagingIdentityRepairTests: XCTestCase {
 
     override func setUp() async throws {
         RepairCloudURLProtocol.resolutionRelaycastURL = RepairCloudURLProtocol.relaycast
+        RepairCloudURLProtocol.currentWorkspaceID = RepairCloudURLProtocol.workspaceID
         for key in Self.secureKeys { savedSecure.updateValue(readSecure(key), forKey: key) }
         for key in Self.defaultsKeys { savedDefaults.updateValue(UserDefaults.standard.object(forKey: key), forKey: key) }
         // A previously launched UI fixture must not make resumePendingSignIn
@@ -102,6 +105,7 @@ final class MessagingIdentityRepairTests: XCTestCase {
     override func tearDown() async throws {
         URLProtocol.unregisterClass(RepairCloudURLProtocol.self)
         RepairCloudURLProtocol.resolutionRelaycastURL = RepairCloudURLProtocol.relaycast
+        RepairCloudURLProtocol.currentWorkspaceID = RepairCloudURLProtocol.workspaceID
         for (key, value) in savedSecure { writeSecure(value, for: key) }
         for (key, value) in savedDefaults {
             if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
@@ -185,4 +189,18 @@ final class MessagingIdentityRepairTests: XCTestCase {
         writeSecure(RepairCloudURLProtocol.relaycast, for: "relaycastURL")
         XCTAssertTrue(RelayClient().paired)
     }
+    func testSavedNativeGrantKeepsApprovedWorkspaceWhenWhoamiSelectsAnother() async throws {
+        RepairCloudURLProtocol.currentWorkspaceID = "00000000-0000-4000-8000-000000000001"
+        writeSecure("refresh-fixture", for: "cloudRefreshToken")
+        writeSecure("access-fixture", for: "cloudAccessToken")
+        writeSecure(ISO8601DateFormatter().string(from: Date().addingTimeInterval(3600)), for: "cloudAccessExpiresAt")
+        writeSecure("ios_native", for: "cloudClientKind")
+        writeSecure(RepairCloudURLProtocol.workspaceID, for: "cloudGrantWorkspaceID")
+        let client = RelayClient()
+        await client.resumePendingSignIn()
+        XCTAssertTrue(client.paired)
+        XCTAssertEqual(client.signInFailures, 0)
+        XCTAssertEqual(client.cloudWorkspaceID, RepairCloudURLProtocol.workspaceID)
+    }
+
 }

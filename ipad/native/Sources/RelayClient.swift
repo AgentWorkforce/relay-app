@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 import Security
@@ -459,6 +460,7 @@ private enum SecureStore {
     @Published var cloudWorkspaceID = UserDefaults.standard.string(forKey: "relay.workspaceID") {
         didSet {
             if cloudWorkspaceID != oldValue {
+                invalidateOwnerApprovalCards()
                 resetPeople()
                 resetRowSummaries()
                 resetSessionEvents()
@@ -872,7 +874,17 @@ private enum SecureStore {
     }
     /// Owner UI traffic uses only Cloud's verified-human routes. No Relaycast/MCP credential fallback.
     private var ownerApprovalConfirmationScope: String?
-    var approvalScope: String { "\(cloudWorkspaceID ?? "signed-out")|\(sessionGeneration)" }
+    private var ownerApprovalCredentialGeneration = 0
+    private let ownerApprovalScopeSubject = PassthroughSubject<String, Never>()
+    var approvalScope: String { "\(cloudWorkspaceID ?? "signed-out")|\(sessionGeneration)|\(ownerApprovalCredentialGeneration)" }
+    var approvalScopeUpdates: AnyPublisher<String, Never> {
+        ownerApprovalScopeSubject.eraseToAnyPublisher()
+    }
+    private func invalidateOwnerApprovalCards() {
+        ownerApprovalConfirmationScope = nil
+        ownerApprovalCredentialGeneration += 1
+        ownerApprovalScopeSubject.send(approvalScope)
+    }
     var ownerApprovalService: any OwnerApprovalServing {
         #if DEBUG
         if OwnerApprovalFixture.enabled { return OwnerApprovalFixture.shared }
@@ -880,7 +892,9 @@ private enum SecureStore {
         return self
     }
     private func ownerApprovalPath(_ requestID: String? = nil) throws -> String {
-        guard paired, !signingOut, let workspaceID = cloudWorkspaceID, UUID(uuidString: workspaceID) != nil else {
+        guard paired, !signingOut, let workspaceID = cloudWorkspaceID, UUID(uuidString: workspaceID) != nil,
+              SecureStore.read("cloudClientKind") == "ios_native",
+              SecureStore.read("cloudGrantWorkspaceID") == workspaceID.lowercased() else {
             throw OwnerApprovalFailure.http(401)
         }
         let base = "/workspaces/\(workspaceID)/delegates/inbox"
@@ -920,21 +934,17 @@ private enum SecureStore {
         return response
     }
     func getApprovalRequest(_ id: String) async throws -> OwnerApprovalRequest {
-        if ownerApprovalConfirmationScope != approvalScope, id.hasPrefix("apq_") {
-            let path = try ownerApprovalPath(id).replacingOccurrences(of: "/inbox/requests/", with: "/approval-requests/")
-            // The deployed legacy GET has no kind, digest or confirmation capability.
-            return try await ownerApprovalCall(OwnerApprovalRequest.self, path: path)
-        }
         return try await ownerApprovalCall(OwnerApprovalRequest.self, path: ownerApprovalPath(id))
     }
-    func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?) async throws -> OwnerApprovalConfirmation {
+    func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceID: String?) async throws -> OwnerApprovalConfirmation {
         guard ownerApprovalConfirmationScope == approvalScope else { throw OwnerApprovalFailure.unavailable }
-        guard item.permits(decision, answer: answer, now: .now) else { throw OwnerApprovalFailure.invalidResponse }
+        guard item.permits(decision, answer: answer, choiceID: choiceID, now: .now) else { throw OwnerApprovalFailure.invalidResponse }
         return try await ownerApprovalCall(OwnerApprovalConfirmation.self,
             path: ownerApprovalPath(item.id) + "/confirmations", method: "POST",
-            body: OwnerApprovalWire.prepare(item, decision: decision, answer: answer))
+            body: OwnerApprovalWire.prepare(item, decision: decision, answer: answer, choiceID: choiceID))
     }
     func confirmApproval(_ card: OwnerApprovalConfirmation) async throws -> OwnerApprovalRequest {
+        guard ownerApprovalConfirmationScope == approvalScope else { throw OwnerApprovalFailure.unavailable }
         guard OwnerApprovalRequest.matches(card.confirmation_id, "^icf_[a-f0-9]{32}$"),
               OwnerApprovalRequest.matches(card.confirmation_token, "^[a-f0-9]{64}$"),
               OwnerApprovalRequest.matches(card.action_digest, "^[a-f0-9]{64}$"), card.expires_at > .now else {
@@ -991,13 +1001,15 @@ private enum SecureStore {
             guard !access.isEmpty, !nextRefresh.isEmpty else {
                 throw RelayAPIError(message: "Cloud did not renew the summary credential")
             }
+            invalidateOwnerApprovalCards()
             SecureStore.write(nextRefresh, for: "cloudRefreshToken")
             SecureStore.write(access, for: "cloudAccessToken")
             SecureStore.write(string(result["accessTokenExpiresAt"]), for: "cloudAccessExpiresAt")
             return access
         } catch let failure as RelayAPIError where failure.status == 403 || failure.status == 401 {
             try requireCurrentRefresh(request)
-            for key in ["cloudAccessToken", "cloudRefreshToken", "cloudAccessExpiresAt"] { SecureStore.remove(key) }
+            invalidateOwnerApprovalCards()
+            for key in ["cloudAccessToken", "cloudRefreshToken", "cloudAccessExpiresAt", "cloudClientKind", "cloudGrantWorkspaceID"] { SecureStore.remove(key) }
             summaryCredentialReady = false
             throw RelayAPIError(message: "Sign in again to view session summaries")
         }
@@ -1142,14 +1154,14 @@ private enum SecureStore {
         await refresh()
     }
     private func clearPendingCloudGrant() {
-        for key in ["cloudPendingDeviceCode", "cloudPendingExpiresAt", "cloudPendingUserCode", "cloudPendingURL"] {
+        for key in ["cloudPendingDeviceCode", "cloudPendingExpiresAt", "cloudPendingUserCode", "cloudPendingURL", "cloudPendingVerifier", "cloudPendingInterval"] {
             SecureStore.remove(key)
         }
         verificationURL = nil
         userCode = ""
         signInStatus = ""
     }
-    private func pollCloudGrant(code: String, deadline: Date, initialInterval: Int) async throws {
+    private func pollCloudGrant(code: String, verifier: String, deadline: Date, initialInterval: Int) async throws {
         var interval = initialInterval
         while Date() < deadline {
             try await Task.sleep(for: .seconds(interval))
@@ -1157,14 +1169,15 @@ private enum SecureStore {
             let background = BackgroundRequest(name: "Cloud sign-in")
             defer { background.end() }
             do {
-                token = try await cloudCall("/auth/device/token", body: [
-                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
-                    "device_code": code
-                ])
+                token = try await cloudCall("/auth/device/token",
+                                            body: CloudNativeDeviceGrant(verifier: verifier).tokenBody(deviceCode: code))
             } catch let failure as RelayAPIError {
                 switch CloudDeviceGrantPoll.classify(message: failure.message, status: failure.status) {
                 case .keepPolling: continue
-                case .slowDown: interval = min(interval + 5, 60); continue
+                case .slowDown:
+                    interval = min(interval + 5, 60)
+                    SecureStore.write(String(interval), for: "cloudPendingInterval")
+                    continue
                 case .startOver(let message):
                     clearPendingCloudGrant()
                     throw RelayAPIError(message: message, status: failure.status, code: failure.code)
@@ -1192,13 +1205,15 @@ private enum SecureStore {
         do {
             if let code = SecureStore.read("cloudPendingDeviceCode"),
                let rawDeadline = SecureStore.read("cloudPendingExpiresAt"),
+               let verifier = SecureStore.read("cloudPendingVerifier"),
                let timestamp = Double(rawDeadline) {
                 let deadline = Date(timeIntervalSince1970: timestamp)
                 if deadline > Date() {
                     userCode = SecureStore.read("cloudPendingUserCode") ?? ""
                     verificationURL = SecureStore.read("cloudPendingURL").flatMap(URL.init(string:))
                     signInStatus = "Checking device approval…"
-                    try await pollCloudGrant(code: code, deadline: deadline, initialInterval: 5)
+                    try await pollCloudGrant(code: code, verifier: verifier, deadline: deadline,
+                                             initialInterval: Int(SecureStore.read("cloudPendingInterval") ?? "5") ?? 5)
                     return
                 }
                 clearPendingCloudGrant()
@@ -1221,17 +1236,18 @@ private enum SecureStore {
         signInStatus = "Starting sign-in…"
         defer { busy = false }
         do {
-            let grant = try await cloudCall("/auth/device/start", body: ["client_name": "Agent Relay Mobile"])
+            clearPendingCloudGrant()
+            let proof = try CloudNativeDeviceGrant.create()
+            let grant = try await cloudCall("/auth/device/start", body: proof.startBody)
             let code = string(grant["device_code"])
             guard !code.isEmpty else { throw RelayAPIError(message: "Sign-in could not start") }
             userCode = string(grant["user_code"])
-            let link = string(grant["verification_uri_complete"]).isEmpty
-                ? string(grant["verification_uri"]) : string(grant["verification_uri_complete"])
+            let link = string(grant["verification_uri_complete"])
             guard let url = URL(string: link), RelaySite.current.acceptsSignIn(url) else {
                 throw RelayAPIError(message: "Cloud returned an invalid sign-in link")
             }
             verificationURL = url
-            signInStatus = "Tap Continue sign-in and approve this device. The app finishes on its own."
+            signInStatus = "Tap Continue sign-in, then Approve Owner Inbox access in the browser."
             let seconds = min(max(grant["expires_in"] as? Int ?? 600, 30), 900)
             let interval = min(max(grant["interval"] as? Int ?? 5, 1), 60)
             let deadline = Date().addingTimeInterval(TimeInterval(seconds))
@@ -1239,7 +1255,9 @@ private enum SecureStore {
             SecureStore.write(String(deadline.timeIntervalSince1970), for: "cloudPendingExpiresAt")
             SecureStore.write(userCode, for: "cloudPendingUserCode")
             SecureStore.write(url.absoluteString, for: "cloudPendingURL")
-            try await pollCloudGrant(code: code, deadline: deadline, initialInterval: interval)
+            SecureStore.write(proof.verifier, for: "cloudPendingVerifier")
+            SecureStore.write(String(interval), for: "cloudPendingInterval")
+            try await pollCloudGrant(code: code, verifier: proof.verifier, deadline: deadline, initialInterval: interval)
         } catch {
             reportFailure(error)
             signInFailures += 1
@@ -1254,17 +1272,31 @@ private enum SecureStore {
         }
         guard let refresh = SecureStore.read("cloudRefreshToken") else { return }
         try await finishSignIn(["access_token": access, "refresh_token": refresh,
-                                "access_token_expires_at": SecureStore.read("cloudAccessExpiresAt") ?? ""])
+                                "access_token_expires_at": SecureStore.read("cloudAccessExpiresAt") ?? "",
+                                "client_kind": SecureStore.read("cloudClientKind") ?? "",
+                                "workspace_id": SecureStore.read("cloudGrantWorkspaceID") ?? ""], allowingSavedLegacy: true)
     }
-    private func finishSignIn(_ tokens: JSONObject) async throws {
+    private func finishSignIn(_ tokens: JSONObject, allowingSavedLegacy: Bool = false) async throws {
         let cloudToken = string(tokens["access_token"])
         let refreshToken = string(tokens["refresh_token"])
         guard !cloudToken.isEmpty, !refreshToken.isEmpty else {
             throw RelayAPIError(message: "Cloud did not grant persistent access. Start sign-in again.")
         }
+        // Existing saved messaging sessions may reconnect, but never gain Inbox authority.
+        // Every newly redeemed grant must carry the ios_native proof and workspace.
+        let legacySaved = allowingSavedLegacy && string(tokens["client_kind"]).isEmpty
+        let grantWorkspace = legacySaved ? nil : try CloudNativeDeviceGrant.workspace(from: tokens)
         invalidateCloudRefresh()
+        invalidateOwnerApprovalCards()
         // The device code is single-use. Keep the Cloud credential before any
         // workspace lookup or Relaycast registration that might need a retry.
+        if let grantWorkspace {
+            SecureStore.write("ios_native", for: "cloudClientKind")
+            SecureStore.write(grantWorkspace, for: "cloudGrantWorkspaceID")
+        } else {
+            SecureStore.remove("cloudClientKind")
+            SecureStore.remove("cloudGrantWorkspaceID")
+        }
         SecureStore.write(refreshToken, for: "cloudRefreshToken")
         SecureStore.write(cloudToken, for: "cloudAccessToken")
         SecureStore.write(string(tokens["access_token_expires_at"]), for: "cloudAccessExpiresAt")
@@ -1272,7 +1304,8 @@ private enum SecureStore {
             throw RelayAPIError(message: "Could not save Cloud access on this device")
         }
         let identity = try await cloudCall("/auth/whoami", token: cloudToken)
-        let id = string(object(identity["currentWorkspace"])["id"])
+        // whoami's current workspace can differ from the explicitly approved grant.
+        let id = grantWorkspace ?? string(object(identity["currentWorkspace"])["id"])
         guard let uuid = UUID(uuidString: id) else { throw RelayAPIError(message: "No Agent Relay workspace is selected") }
         let resolution = try await cloudCall("/workspaces/\(uuid.uuidString.lowercased())/resolve", token: cloudToken)
         // Cloud owns this person's messaging identity. The desktop and web
@@ -1307,8 +1340,8 @@ private enum SecureStore {
                let pushToken = RelayPushState.shared.token,
                let oldURL = URL(string: oldBase.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                     + "/v1/mobile/push-device") {
-                _ = try? await call(oldURL, token: oldToken, method: "DELETE",
-                                    body: ["device_token": pushToken, "environment": pushEnvironment])
+                let request = MobilePushDeviceRequest(token: pushToken, environment: pushEnvironment, registering: false)
+                _ = try? await call(oldURL, token: oldToken, method: request.method, body: request.body)
             }
             SecureStore.write(key, for: "workspaceKey")
             SecureStore.write(messagingIdentity.baseURL, for: "relaycastURL")
@@ -1390,6 +1423,7 @@ private enum SecureStore {
     func signOut() async {
         guard !signingOut else { return }
         signingOut = true
+        invalidateOwnerApprovalCards()
         invalidateCloudRefresh()
         workspaceKeyRecovery.reset()
         resetPeople()
@@ -1401,15 +1435,16 @@ private enum SecureStore {
         conversationMetadataWorkerID = nil
         threadMisses.reset()
         if let token = RelayPushState.shared.token {
-            _ = try? await api("/mobile/push-device", agent: true, method: "DELETE",
-                               body: ["device_token": token, "environment": pushEnvironment])
+            let request = MobilePushDeviceRequest(token: token, environment: pushEnvironment, registering: false)
+            _ = try? await api("/mobile/push-device", agent: true, method: request.method, body: request.body)
         }
         registeredPushToken = nil
         await closeTerminal()
         UserDefaults.standard.removeObject(forKey: hiddenConversationsKey)
         storeMessagingAgentID(nil)
         for key in ["workspaceKey", "agentToken", "relaycastURL", "cloudAccessToken", "cloudRefreshToken", "cloudAccessExpiresAt",
-                    "cloudPendingDeviceCode", "cloudPendingExpiresAt", "cloudPendingUserCode", "cloudPendingURL"] {
+                    "cloudPendingDeviceCode", "cloudPendingExpiresAt", "cloudPendingUserCode", "cloudPendingURL",
+                    "cloudPendingVerifier", "cloudPendingInterval", "cloudClientKind", "cloudGrantWorkspaceID"] {
             SecureStore.remove(key)
         }
         UserDefaults.standard.removeObject(forKey: "relay.accountName")
@@ -1475,8 +1510,8 @@ private enum SecureStore {
     func registerPushToken(_ token: String) async {
         guard paired, !signingOut, !token.isEmpty, registeredPushToken != token else { return }
         do {
-            _ = try await api("/mobile/push-device", agent: true, method: "PUT",
-                              body: ["device_token": token, "environment": pushEnvironment])
+            let request = MobilePushDeviceRequest(token: token, environment: pushEnvironment, registering: true)
+            _ = try await api("/mobile/push-device", agent: true, method: request.method, body: request.body)
             registeredPushToken = token
         } catch {
             NSLog("Agent Relay push token upload failed: %@", error.localizedDescription)
@@ -2417,6 +2452,7 @@ private enum SecureStore {
     /// even when the workspace id stays the same.
     func advanceSessionGeneration() {
         sessionGeneration += 1
+        invalidateOwnerApprovalCards()
         attachmentImages.clear()
         resetSessionEvents()
     }

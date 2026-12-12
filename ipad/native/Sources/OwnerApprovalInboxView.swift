@@ -274,17 +274,20 @@ private struct OwnerApprovalRow: View {
                         Text("Answering is not available on this server yet.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
-                    if let choices = item.choices, choices != .null {
-                        Text("This server does not support submitting structured choices yet.").font(.subheadline).foregroundStyle(.secondary)
-                        if case .array(let options) = choices {
-                            ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                                HStack(alignment: .top) {
-                                    Text(index < 26 ? String(UnicodeScalar(65 + index)!) : "\(index + 1)").font(.headline)
-                                    Text(verbatim: OwnerApprovalText.visible(option.display))
-                                }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 16))
+                    if let options = item.structuredChoices {
+                        ForEach(options) { option in
+                            Button {
+                                answering = false
+                                Task { await inbox.queue(item, decision: .answer, choiceID: option.id) }
+                            } label: {
+                                Text(verbatim: OwnerApprovalText.visible(option.label))
+                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             }
+                            .buttonStyle(.bordered).accessibilityIdentifier("Owner choice " + option.id)
+                            .disabled(blocked || !item.permits(.answer, answer: nil, choiceID: option.id, now: .now))
                         }
+                    } else if item.choices != nil && item.choices != .null {
+                        Text("These answer options are unavailable. Refresh and try again.")
                     } else {
                         TextField("Your answer", text: $answer, axis: .vertical).lineLimit(3...8)
                             .textFieldStyle(.roundedBorder).accessibilityIdentifier("Owner question answer")
@@ -380,7 +383,7 @@ private struct OwnerApprovalReviewView: View {
                     VStack(alignment: .leading, spacing: 20) {
                         Text("Nothing is decided until you confirm.").font(.subheadline).foregroundStyle(.secondary)
                         OwnerApprovalCardContent(item: review.card.request)
-                        if let answer = review.answer {
+                        if let answer = review.answerLabel {
                             Text("Your answer").font(.headline)
                             Text(verbatim: OwnerApprovalText.visible(answer)).textSelection(.enabled)
                         }
@@ -392,7 +395,7 @@ private struct OwnerApprovalReviewView: View {
                         Button(label) { Task { await inbox.confirm() } }
                             .buttonStyle(.borderedProminent).tint(review.card.decision == .deny ? .red : .accentColor)
                             .disabled(inbox.busy || !review.card.validates(for: review.card.request, decision: review.card.decision,
-                                                                        answer: review.answer, now: timeline.date))
+                                                                        answer: review.answer, choiceID: review.choiceID, now: timeline.date))
                             .accessibilityIdentifier("Confirm owner decision")
                     }.padding(20)
                 }

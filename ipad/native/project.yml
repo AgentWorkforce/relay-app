@@ -39,7 +39,7 @@ targets:
       properties:
         CFBundleDisplayName: Agent Relay
         CFBundleShortVersionString: "1.1"
-        CFBundleVersion: "63"
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Agent Relay uses the camera to share video during calls with your agents.
         NSMicrophoneUsageDescription: Agent Relay uses the microphone during voice calls with your agents. With GPT-Live voice, call audio is sent to OpenAI.
@@ -109,6 +109,7 @@ targets:
           RELAY_VOICE_CALL_ENABLED: "YES"
           RELAY_SUMMARY_SEARCH_ENABLED: "NO"
         Staging Debug:
+          CURRENT_PROJECT_VERSION: "65"
           PRODUCT_BUNDLE_IDENTIFIER: com.agentworkforce.relayipad.alpha
           INFOPLIST_KEY_CFBundleDisplayName: Agent Relay Alpha
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) DEBUG RELAY_STAGING
@@ -116,6 +117,7 @@ targets:
           RELAY_VOICE_CALL_ENABLED: "YES"
           RELAY_SUMMARY_SEARCH_ENABLED: "YES"
         Staging Release:
+          CURRENT_PROJECT_VERSION: "65"
           PRODUCT_BUNDLE_IDENTIFIER: com.agentworkforce.relayipad.alpha
           INFOPLIST_KEY_CFBundleDisplayName: Agent Relay Alpha
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) RELAY_STAGING

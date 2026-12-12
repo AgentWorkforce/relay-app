@@ -122,4 +122,24 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Decision confirmed: answered."].waitForExistence(timeout: 10))
         report(app, contains: "confirms=1")
     }
+    func testStructuredChoiceQueuesLabelThenConfirms() throws {
+        let app = try open(["-RelayUITestOwnerChoice"])
+        let answer = app.buttons["Answer"]
+        if !answer.isHittable { app.swipeUp() }
+        answer.tap()
+        let choice = app.buttons["Owner choice friday"]
+        XCTAssertTrue(choice.waitForExistence(timeout: 10))
+        choice.tap()
+        XCTAssertTrue(app.staticTexts["Answer queued"].waitForExistence(timeout: 10))
+        report(app, contains: "confirms=0")
+        app.buttons["Review"].tap()
+        XCTAssertTrue(app.staticTexts["Friday"].waitForExistence(timeout: 10))
+        let button = app.buttons["Confirm owner decision"]
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        if !button.isHittable { app.swipeUp() }
+        button.tap()
+        XCTAssertTrue(app.staticTexts["Decision confirmed: answered."].waitForExistence(timeout: 10))
+        report(app, contains: "confirms=1")
+    }
+
 }

@@ -1,30 +1,89 @@
 # Owner Inbox integration
 
-The Inbox reads from the signed-in app’s configured backend and workspace, using its existing Cloud access credential. It never uses an agent token or workspace key for owner decisions. The staging shell owns the backend origin and account environment.
+The Inbox uses the configured backend and the workspace explicitly approved in
+an `ios_native` device grant. Its bearer is separate from the messaging identity;
+agent tokens and workspace keys never authorize owner decisions.
 
-The supported secure contract is:
+## Native authorization
 
-1. `GET /workspaces/{workspace}/delegates/inbox?inbox_version=1&limit=100` returns `items`, `truncated`, and `capabilities.owner_confirmation_v1` with version 1, `human_client_only: true`, and a maximum age from 1 to 300 seconds.
-2. `GET /workspaces/{workspace}/delegates/inbox/requests/{request_id}` reads current state.
-3. `POST /workspaces/{workspace}/delegates/inbox/requests/{request_id}/confirmations` prepares the chosen `decision`, exact `action_digest`, and `answer` for a free-text question. A swipe only prepares this card.
-4. After Review and a fresh explicit tap, `POST .../confirmations/{confirmation_id}` sends only `confirmation_token` and `action_digest`. The single-use token remains in memory. Confirmation never refreshes credentials or automatically retries the POST. Failed or lost responses trigger a current-state read instead.
+Start `POST /auth/device/start` with `client_kind: "ios_native"`, a fresh RFC 7636
+S256 `code_challenge`, and `code_challenge_method: "S256"`. The API base already
+contains `/cloud/api/v1`. Open `verification_uri_complete` in the account browser
+session. The person must tap **Approve Owner Inbox access** on that page.
+Poll `/auth/device/token` at the returned interval with `device_code`, the
+original `code_verifier`, and the device-code `grant_type`. Pending and slow-down
+responses keep polling; expired, denied and consumed grants require a new start.
+The pending verifier and interval survive suspension in the same private store
+as the device code and are removed when the grant finishes or is cleared.
 
-The base URL already contains the install’s API prefix. Legacy deployments may return readable Inbox cards without the v1 capability or digest. They remain visible with decisions disabled. Legacy approval detail GET uses `/delegates/approval-requests/{request_id}`. The legacy decision POST with `{decision}` and question POST `/delegates/inbox/questions/{request_id}` cannot provide the required single-use, client-bound server card, so they are deliberately not settlement fallbacks.
+A successful redemption must include `client_kind: "ios_native"` and a valid
+`workspace_id`. Persist that workspace with the credentials; a different
+`whoami.currentWorkspace` must not replace it. Refresh keeps the original grant
+workspace. Every successful credential rotation immediately discards prepared
+cards, including late preparation responses. Reload and prepare a fresh card.
+Older saved messaging sessions may reconnect, but carry no owner authority.
+Moving to another workspace requires a new authorization.
 
-The displayed review preserves every action target and condition, including a complete head SHA. Agent content is literal text with control and bidirectional characters exposed. No agent-provided URL is opened from a card. Reusable legacy approvals cannot be approved. Backgrounding, dismissal, account/workspace/session changes and Undo discard local capabilities. No confirmation capability enters notifications, logs, storage, analytics, links or agent messages.
+The public [device grant contract](https://github.com/AgentWorkforce/relay-control/blob/bcb03e421e8a24c937f5474e9b440d3e83b08795/docs/ios-owner-inbox-device-auth.md)
+defines the server consent and session checks. The implementation does not grant
+itself authority based on a client name or an Apple bundle identifier.
 
-The current structured question submission contract is unresolved: the v1 server projects `choices: null`. If a future server supplies choices, this client displays A/B/C labels as read-only and explains the missing submission support. It does not guess option identifiers or encode a choice as an approval.
+## Requests, review and confirmation
 
-## Push and native sign-in prerequisites
+1. `GET /workspaces/{workspace}/delegates/inbox?inbox_version=1&limit=100` returns
+   `items`, `truncated`, and `capabilities.owner_confirmation_v1`: version 1,
+   `human_client_only: true`, and maximum age from 1 to 300 seconds.
+2. `GET /workspaces/{workspace}/delegates/inbox/requests/{request_id}` reads
+   current state through the same workspace-scoped bearer.
+3. `POST .../requests/{request_id}/confirmations` prepares the exact `decision`
+   and item `action_digest`. Free-text questions add `answer`. Structured
+   questions add `choice_id` and omit `answer`. A swipe only prepares a card.
+4. Review the server card, then explicitly tap Confirm. `POST
+   .../confirmations/{confirmation_id}` sends only `confirmation_token` and the
+   card's `action_digest`. Confirmation never refreshes credentials or retries
+   its POST. Conflicts and lost responses trigger a canonical current-state read.
 
-Existing `PUT /v1/mobile/push-device` registration sends `device_token` and the build’s APNs `environment` using the signed-in messaging identity. Registration alone does not establish approval push production, delivery or owner routing. This change adds no lock-screen actions or guessed push category.
+Structured questions contain two to ten ordered `{id, label}` choices with
+unique IDs. The UI shows their labels in wire order. The returned card must echo
+the selected `choice_id`, preserve the original request and item digest, and
+supply the SHA-256 of compact UTF-8 JSON
+`["owner-inbox-v1-choice", item_digest, choice_id]` as its card digest. Both are
+validated before review and again before confirmation. Unknown or malformed
+choice shapes remain read-only. The final response must carry the selected ID.
 
-The generic approval alert must use fixed copy: title “Needs your input”; body “An agent is waiting for you in Agent Relay.” It must carry no action JSON, note, sender, secret or approval authority. A notification is only a hint to refresh the canonical owner Inbox. The alpha shell refreshes that Inbox on generic APNs arrival/tap and when it returns to the foreground; it does not infer approval authority or a destination from an unknown payload. Receiver schema, authenticated producer wiring, workspace/account routing and physical-device delivery must be verified before enabling it.
+Missing capabilities or digests disable decisions. There is no legacy detail or
+settlement fallback. Displayed review preserves targets and every condition,
+including full head SHAs. Agent content is literal text with control and
+bidirectional characters exposed. Agent-provided card URLs are not opened.
+Reusable legacy approvals cannot be approved. Backgrounding, dismissal, Undo,
+account/workspace changes and credential refresh discard capabilities. Tokens
+remain in memory and never enter notifications, logs, storage or agent messages.
 
-Cloud’s human-caller gate must accept the native device’s real sign-in evidence. A normal CLI bearer, OAuth credential or messaging-agent token is not a substitute. A missing capability, 401 or 403 leaves decisions unavailable. The existing mobile device grant has not yet been proven eligible against staging’s human-caller gate.
+## Push
+
+Both `PUT` and `DELETE /v1/mobile/push-device` send the same tuple:
+`device_token`, `environment`, and `apns_topic`. Alpha's topic is
+`com.agentworkforce.relayipad.alpha`; Debug uses `sandbox`, Release uses
+`production`. Account-switch cleanup includes the topic when deleting the old
+identity's registration. Registration uses the messaging identity and does not
+establish owner authority.
+
+Generic approval alerts use fixed copy: title “Needs your input”; body “An agent
+is waiting for you in Agent Relay.” Push arrival/tap only refreshes canonical
+Inbox data. No payload grants approval authority or selects a guessed route.
+Physical-device delivery and producer routing still require a live canary.
 
 ## Validation
 
-`OwnerApprovalTests` exercises canonical decoding and wire bodies, queued-versus-confirmed behavior, Undo during preparation, single use, conflict and lost-response reconciliation, sign-in refusal, expiry, scope changes, unsupported choices, legacy read-only cards, literal content, Done timestamps and reset.
+`CloudDeviceGrantTests` covers the native start/exchange bodies, RFC PKCE vector,
+fresh entropy, and redeemed workspace. `MessagingIdentityRepairTests` proves the
+real saved-native sign-in keeps the approved workspace when `whoami` differs.
+`MobilePushDeviceTests` checks registration and deletion topics in both APNs
+environments and the build's real bundle identity.
 
-`OwnerApprovalUITests` uses the Debug-only `-RelayUITestOwnerApprovals` fixture with `-RelayUITestConversations -RelayUITestReset`. The staging shell must expose Inbox for this fixture. It verifies swipe directions, Undo, final confirmation, free-text answers, conflicts and response loss. These synthetic cards prove no staging sign-in, real decision, APNs delivery or release readiness.
+`OwnerApprovalTests` covers prepare/confirm, choice ID/digest verification,
+reviewed labels, malformed choices, single use, scope changes, refresh during
+preparation, expiry, Undo, conflicts, response loss and literal content.
+`OwnerApprovalUITests` uses Debug-only synthetic cards for approval, denial,
+free-text and structured answers, Undo, conflicts and response loss. These
+fixtures establish no live staging consent, real decision or APNs delivery.

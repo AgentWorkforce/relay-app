@@ -37,6 +37,9 @@ import Foundation
             "choices": NSNull(),
             "approve_url": "https://agentrelay.com/cloud/api/v1/workspaces/00000000-0000-4000-8000-000000000001/delegates/inbox/requests/huq_fixturequestion"
         ]) { _, new in new }
+        if ProcessInfo.processInfo.arguments.contains("-RelayUITestOwnerChoice") {
+            question["choices"] = [["id": "thursday", "label": "Thursday"], ["id": "friday", "label": "Friday"]]
+        }
         requests = [approval, question]
     }
     func loadApprovalInbox() async throws -> OwnerApprovalEnvelope {
@@ -50,16 +53,16 @@ import Foundation
         guard let row = requests.first(where: { $0["request_id"] as? String == id }) else { throw OwnerApprovalFailure.http(404) }
         return try OwnerApprovalCodec.decode(OwnerApprovalRequest.self, from: row)
     }
-    func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?) async throws -> OwnerApprovalConfirmation {
+    func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceID: String?) async throws -> OwnerApprovalConfirmation {
         let request = try await getApprovalRequest(item.id)
-        guard request.action_digest == item.action_digest, request.permits(decision, answer: answer, now: .now) else {
+        guard request.action_digest == item.action_digest, request.permits(decision, answer: answer, choiceID: choiceID, now: .now) else {
             throw OwnerApprovalFailure.http(409)
         }
         preparations += 1
         let card = OwnerApprovalConfirmation(
             confirmation_id: "icf_" + String(format: "%032lx", preparations),
             confirmation_token: String(repeating: "a", count: 64), expires_at: .now.addingTimeInterval(299),
-            decision: decision, action_digest: request.action_digest, request: request)
+            decision: decision, action_digest: OwnerApprovalWire.confirmationDigest(itemDigest: request.action_digest, choiceID: choiceID), request: request, choice_id: choiceID)
         cards[card.confirmation_id] = card
         return card
     }
@@ -72,6 +75,7 @@ import Foundation
               issued.action_digest == card.action_digest, issued.expires_at > .now,
               let index = requests.firstIndex(where: { $0["request_id"] as? String == issued.request.id }),
               requests[index]["status"] as? String == "pending" else { throw OwnerApprovalFailure.http(409) }
+        if let choiceID = issued.choice_id { requests[index]["choice_id"] = choiceID }
         requests[index]["status"] = issued.decision == .approve ? "approved" : issued.decision == .deny ? "denied" : "answered"
         requests[index][issued.decision == .answer ? "answered_at" : "decided_at"] = ISO8601DateFormatter().string(from: .now)
         cards = cards.filter { $0.value.request.id != issued.request.id }

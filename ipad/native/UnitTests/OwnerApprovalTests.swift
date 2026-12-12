@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 #if canImport(AgentRelayiPad)
 @testable import AgentRelayiPad
 #else
@@ -38,6 +39,8 @@ import XCTest
     }
     private final class Service: OwnerApprovalServing {
         var approvalScope = "owner-one|workspace-one|session-one"
+        let scopeUpdates = PassthroughSubject<String, Never>()
+        var approvalScopeUpdates: AnyPublisher<String, Never> { scopeUpdates.eraseToAnyPublisher() }
         var item: OwnerApprovalRequest
         var capable = true
         var preparations = 0
@@ -57,20 +60,25 @@ import XCTest
             if let getFailure { throw getFailure }
             return item
         }
-        func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?) async throws -> OwnerApprovalConfirmation {
+        func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceID: String?) async throws -> OwnerApprovalConfirmation {
             preparations += 1
             lastAnswer = answer
             if pausePrepare { await withCheckedContinuation { prepareContinuation = $0 } }
             if let prepareFailure { throw prepareFailure }
             return .init(confirmation_id: "icf_" + String(repeating: "d", count: 32),
                          confirmation_token: String(repeating: "e", count: 64), expires_at: .now.addingTimeInterval(299),
-                         decision: decision, action_digest: item.action_digest, request: item)
+                         decision: decision, action_digest: OwnerApprovalWire.confirmationDigest(itemDigest: item.action_digest, choiceID: choiceID), request: item, choice_id: choiceID)
         }
         func confirmApproval(_ card: OwnerApprovalConfirmation) async throws -> OwnerApprovalRequest {
             confirmations += 1
             let status = card.decision == .approve ? "approved" : card.decision == .deny ? "denied" : "answered"
             if terminalOnFailure || confirmFailure == nil {
-                item = try OwnerApprovalTests.item(question: card.decision == .answer, overrides: ["status": status])
+                var payload = OwnerApprovalTests.payload(question: card.decision == .answer, overrides: ["status": status])
+                if let choiceID = card.choice_id {
+                    payload["choices"] = OwnerApprovalTests.choices
+                    payload["choice_id"] = choiceID
+                }
+                item = try OwnerApprovalCodec.decode(OwnerApprovalRequest.self, from: payload)
             }
             if let confirmFailure { throw confirmFailure }
             return item
@@ -322,4 +330,96 @@ import XCTest
         XCTAssertFalse(displayed.contains("\u{202E}"))
 
     }
+    private static let choices = [["id": "main", "label": "Use main"], ["id": "next", "label": "Use next"]]
+    func testStructuredChoicesPreserveOrderAndPrepareOnlyChoiceID() throws {
+        let item = try Self.item(question: true, overrides: ["choices": Self.choices])
+        XCTAssertEqual(item.structuredChoices?.map(\.id), ["main", "next"])
+        XCTAssertTrue(item.permits(.answer, answer: nil, choiceID: "next", now: .now))
+        XCTAssertFalse(item.permits(.answer, answer: "Use next", now: .now))
+        XCTAssertFalse(item.permits(.answer, answer: "Use next", choiceID: "next", now: .now))
+        XCTAssertFalse(item.permits(.answer, answer: nil, choiceID: "missing", now: .now))
+        let wire = OwnerApprovalWire.prepare(item, decision: .answer, answer: nil, choiceID: "next")
+        XCTAssertEqual(Set(wire.keys), ["decision", "action_digest", "choice_id"])
+        XCTAssertEqual(wire["decision"] as? String, "answer")
+        XCTAssertEqual(wire["choice_id"] as? String, "next")
+        XCTAssertEqual(wire["action_digest"] as? String, Self.digest)
+    }
+    func testChoiceCardVerifiesDerivedDigestSelectedIDAndOriginalRequest() throws {
+        let item = try Self.item(question: true, overrides: ["choices": Self.choices])
+        let digest = OwnerApprovalWire.confirmationDigest(itemDigest: item.action_digest, choiceID: "next")
+        XCTAssertEqual(digest, "92d0d239403e5227adca6373f3e43cfc5515fc32df504b5b045e32a2aeddd5bd")
+        func card(_ id: String?, _ action: String, _ request: OwnerApprovalRequest) -> OwnerApprovalConfirmation {
+            .init(confirmation_id: "icf_" + String(repeating: "d", count: 32), confirmation_token: String(repeating: "e", count: 64),
+                  expires_at: .now.addingTimeInterval(290), decision: .answer, action_digest: action, request: request, choice_id: id)
+        }
+        let valid = card("next", digest, item)
+        XCTAssertTrue(valid.validates(for: item, decision: .answer, answer: nil, choiceID: "next", now: .now))
+        XCTAssertFalse(card("main", digest, item).validates(for: item, decision: .answer, answer: nil, choiceID: "next", now: .now))
+        XCTAssertFalse(card(nil, digest, item).validates(for: item, decision: .answer, answer: nil, choiceID: "next", now: .now))
+        XCTAssertFalse(card("next", item.action_digest, item).validates(for: item, decision: .answer, answer: nil, choiceID: "next", now: .now))
+        let changed = try Self.item(question: true, overrides: ["choices": Self.choices.reversed().map { $0 }])
+        XCTAssertFalse(card("next", digest, changed).validates(for: item, decision: .answer, answer: nil, choiceID: "next", now: .now))
+        let wire = OwnerApprovalWire.confirm(valid)
+        XCTAssertEqual(Set(wire.keys), ["confirmation_token", "action_digest"])
+        XCTAssertEqual(wire["action_digest"] as? String, digest)
+    }
+    func testChoiceQueueRequiresReviewBeforeConfirmAndDisplaysLabel() async throws {
+        let service = Service(item: try Self.item(question: true, overrides: ["choices": Self.choices]))
+        let inbox = OwnerApprovalInbox(service: service)
+        await inbox.load()
+        await inbox.queue(service.item, decision: .answer, choiceID: "next")
+        XCTAssertEqual(service.preparations, 1)
+        XCTAssertEqual(service.confirmations, 0)
+        XCTAssertEqual(inbox.review?.choiceID, "next")
+        XCTAssertEqual(inbox.review?.answerLabel, "Use next")
+        XCTAssertNil(inbox.review?.answer)
+        await inbox.confirm()
+        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertEqual(inbox.done.first?.choice_id, "next")
+    }
+    func testMalformedOrDuplicateChoiceIDsStayReadOnly() throws {
+        for choices in [
+            [["id": "same", "label": "A"], ["id": "same", "label": "B"]],
+            [["id": "../bad", "label": "A"], ["id": "next", "label": "B"]],
+            [["id": "main", "label": ""], ["id": "next", "label": "B"]]
+        ] {
+            let item = try Self.item(question: true, overrides: ["choices": choices])
+            XCTAssertNil(item.structuredChoices)
+            XCTAssertFalse(item.permits(.answer, answer: nil, choiceID: "next", now: .now))
+        }
+    }
+    func testTokenRotationImmediatelyDiscardsPreparedCardAndAllowsFreshLoad() async throws {
+        let service = Service(item: try Self.item())
+        let inbox = OwnerApprovalInbox(service: service)
+        await inbox.load()
+        await inbox.queue(service.item, decision: .approve)
+        XCTAssertNotNil(inbox.review)
+        service.approvalScope += "|rotated-token"
+        service.scopeUpdates.send(service.approvalScope)
+        XCTAssertNil(inbox.review)
+        XCTAssertTrue(inbox.needsRefresh)
+        await inbox.confirm()
+        XCTAssertEqual(service.confirmations, 0)
+        await inbox.load()
+        await inbox.queue(service.item, decision: .approve)
+        XCTAssertNotNil(inbox.review)
+        await inbox.confirm()
+        XCTAssertEqual(service.confirmations, 1)
+    }
+    func testTokenRotationDuringPrepareDiscardsLateResponse() async throws {
+        let service = Service(item: try Self.item())
+        service.pausePrepare = true
+        let inbox = OwnerApprovalInbox(service: service)
+        await inbox.load()
+        let task = Task { await inbox.queue(service.item, decision: .approve) }
+        for _ in 0..<100 where service.prepareContinuation == nil { await Task.yield() }
+        service.approvalScope += "|rotated-token"
+        service.scopeUpdates.send(service.approvalScope)
+        service.prepareContinuation?.resume()
+        await task.value
+        XCTAssertNil(inbox.review)
+        XCTAssertEqual(service.confirmations, 0)
+        XCTAssertTrue(inbox.needsRefresh)
+    }
+
 }
