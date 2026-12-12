@@ -143,3 +143,6 @@ Initiative and Date grouping, search, machine selection and Needs you, Working
 and Unread filters. Unavailable or denied group feeds keep the Date roster
 usable and display the reason. Historical group members open a read-only record;
 current members open their existing authenticated conversation.
+
+See [Staging Alpha verification](ALPHA-VERIFICATION.md) for the checked code
+snapshot, simulator results and remaining live staging canary gates.
