@@ -414,7 +414,7 @@ private enum SecureStore {
     }
 }
 
-@MainActor final class RelayClient: ObservableObject {
+@MainActor final class RelayClient: ObservableObject, OwnerApprovalServing {
     @Published var paired = RelayClient.startsPaired
     @Published var connected = false
     @Published var busy = false
@@ -858,6 +858,80 @@ private enum SecureStore {
     private func cloudCall(_ path: String, token: String? = nil, method: String? = nil, body: JSONObject? = nil) async throws -> JSONObject {
         guard let url = URL(string: cloud + path) else { throw RelayAPIError(message: "Invalid Cloud URL") }
         return try await call(url, token: token, method: method ?? (body == nil ? "GET" : "POST"), body: body)
+    }
+    /// Owner UI traffic uses only Cloud's verified-human routes. No Relaycast/MCP credential fallback.
+    private var ownerApprovalConfirmationScope: String?
+    var approvalScope: String { "\(cloudWorkspaceID ?? "signed-out")|\(sessionGeneration)" }
+    var ownerApprovalService: any OwnerApprovalServing {
+        #if DEBUG
+        if OwnerApprovalFixture.enabled { return OwnerApprovalFixture.shared }
+        #endif
+        return self
+    }
+    private func ownerApprovalPath(_ requestID: String? = nil) throws -> String {
+        guard paired, !signingOut, let workspaceID = cloudWorkspaceID, UUID(uuidString: workspaceID) != nil else {
+            throw OwnerApprovalFailure.http(401)
+        }
+        let base = "/workspaces/\(workspaceID)/delegates/inbox"
+        guard let requestID else { return base }
+        guard OwnerApprovalRequest.matches(requestID, "^(apq|huq)_[A-Za-z0-9]{8,64}$") else {
+            throw OwnerApprovalFailure.invalidResponse
+        }
+        return base + "/requests/" + requestID
+    }
+    private func ownerApprovalCall<T: Decodable>(_ type: T.Type, path: String, method: String = "GET",
+                                                body: JSONObject? = nil, confirming: Bool = false) async throws -> T {
+        let scope = approvalScope
+        do {
+            let response: JSONObject
+            if confirming {
+                // Keep the current credential binding. No refresh/retry around a single-use decision POST.
+                guard let access = SecureStore.read("cloudAccessToken"), !access.isEmpty else {
+                    throw OwnerApprovalFailure.http(401)
+                }
+                response = try await cloudCall(path, token: access, method: method, body: body)
+            } else {
+                response = try await authorizedCloudCall(path, method: method, body: body)
+            }
+            guard !Task.isCancelled, scope == approvalScope, !signingOut else { throw CancellationError() }
+            do { return try OwnerApprovalCodec.decode(type, from: response) }
+            catch { throw OwnerApprovalFailure.invalidResponse }
+        } catch let failure as RelayAPIError {
+            // Never surface server content or a capability in notices or diagnostics.
+            throw OwnerApprovalFailure.http(failure.status ?? 503)
+        }
+    }
+    func loadApprovalInbox() async throws -> OwnerApprovalEnvelope {
+        ownerApprovalConfirmationScope = nil
+        let response = try await ownerApprovalCall(OwnerApprovalEnvelope.self,
+                                                   path: ownerApprovalPath() + "?inbox_version=1&limit=100")
+        if response.supportsConfirmation { ownerApprovalConfirmationScope = approvalScope }
+        return response
+    }
+    func getApprovalRequest(_ id: String) async throws -> OwnerApprovalRequest {
+        if ownerApprovalConfirmationScope != approvalScope, id.hasPrefix("apq_") {
+            let path = try ownerApprovalPath(id).replacingOccurrences(of: "/inbox/requests/", with: "/approval-requests/")
+            // The deployed legacy GET has no kind, digest or confirmation capability.
+            return try await ownerApprovalCall(OwnerApprovalRequest.self, path: path)
+        }
+        return try await ownerApprovalCall(OwnerApprovalRequest.self, path: ownerApprovalPath(id))
+    }
+    func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?) async throws -> OwnerApprovalConfirmation {
+        guard ownerApprovalConfirmationScope == approvalScope else { throw OwnerApprovalFailure.unavailable }
+        guard item.permits(decision, answer: answer, now: .now) else { throw OwnerApprovalFailure.invalidResponse }
+        return try await ownerApprovalCall(OwnerApprovalConfirmation.self,
+            path: ownerApprovalPath(item.id) + "/confirmations", method: "POST",
+            body: OwnerApprovalWire.prepare(item, decision: decision, answer: answer))
+    }
+    func confirmApproval(_ card: OwnerApprovalConfirmation) async throws -> OwnerApprovalRequest {
+        guard OwnerApprovalRequest.matches(card.confirmation_id, "^icf_[a-f0-9]{32}$"),
+              OwnerApprovalRequest.matches(card.confirmation_token, "^[a-f0-9]{64}$"),
+              OwnerApprovalRequest.matches(card.action_digest, "^[a-f0-9]{64}$"), card.expires_at > .now else {
+            throw OwnerApprovalFailure.invalidResponse
+        }
+        return try await ownerApprovalCall(OwnerApprovalRequest.self,
+            path: ownerApprovalPath(card.request.id) + "/confirmations/" + card.confirmation_id,
+            method: "POST", body: OwnerApprovalWire.confirm(card), confirming: true)
     }
     private func cloudTokenNeedsRefresh() -> Bool {
         guard let value = SecureStore.read("cloudAccessExpiresAt") else { return true }

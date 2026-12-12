@@ -92,3 +92,9 @@ start on the desktop continue to use Claude's native desktop prompt.
 The native bridge currently supports macOS and Linux only. Windows shows the
 setting as unavailable until Claude's native connection is verified with named
 pipes. The plugin connects directly from Claude; tool subprocesses are refused.
+
+## Staging owner Inbox
+
+The staging shell can embed `OwnerApprovalInboxView(service: client.ownerApprovalService)` and key it with `client.approvalScope`. An optional `agentArtwork` closure maps the exact requester agent ID to an existing CLI asset name; unknown agents use a terminal icon. The view supplies its own Inbox title and refresh control and uses the shell’s navigation stack.
+
+Approval swipes and buttons queue a decision. The Undo toast discards that queued card; Review shows the server-issued action targets, conditions, deadline and chosen decision, followed by a separate confirmation button. Nothing submits automatically after a delay. Questions use the same review flow. Done shows settled server responses observed during this visit, with server timestamps when available; it is not a complete account history. Updated shows the last successful server read or settlement. See [the owner Inbox contract](OWNER-INBOX.md) for backend requirements and validation limits.
