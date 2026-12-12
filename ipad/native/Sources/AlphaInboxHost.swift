@@ -23,7 +23,7 @@ struct AlphaInboxHost<Content: View>: View {
                 if phase != .active { inbox.reset() }
                 else { Task { await refresh() } }
             }
-            .onReceive(NotificationCenter.default.publisher(for: RelayPushState.messageArrived)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for: RelayPushState.notificationArrived)) { _ in
                 Task { await refresh() }
             }
             .onDisappear { inbox.reset() }

@@ -20,6 +20,8 @@ import UserNotifications
     static let tokenDidChange = Notification.Name("relay.pushTokenDidChange")
     static let openConversation = Notification.Name("relay.openConversation")
     static let messageArrived = Notification.Name("relay.messageArrived")
+    /// Pushes carry no approval authority; the alpha re-reads its owner Inbox.
+    static let notificationArrived = Notification.Name("relay.notificationArrived")
     static let openChannel = Notification.Name("relay.openChannel")
     static let channelMessageArrived = Notification.Name("relay.channelMessageArrived")
 }
@@ -51,6 +53,7 @@ final class RelayAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let userInfo = response.notification.request.content.userInfo
+        notifyOwnerInboxChange()
         if let conversationID = userInfo["conversation_id"] as? String {
             Task { @MainActor in
                 RelayPushState.shared.pendingConversationID = conversationID
@@ -72,7 +75,14 @@ final class RelayAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         completionHandler(userInfo["conversation_id"] == nil && userInfo["channel_name"] == nil ? .noData : .newData)
     }
 
+    private func notifyOwnerInboxChange() {
+        Task { @MainActor in
+            NotificationCenter.default.post(name: RelayPushState.notificationArrived, object: nil)
+        }
+    }
+
     private func notifyMessageArrival(_ userInfo: [AnyHashable: Any]) {
+        notifyOwnerInboxChange()
         if let channel = userInfo["channel_name"] as? String, userInfo["conversation_id"] == nil {
             Task { @MainActor in
                 NotificationCenter.default.post(name: RelayPushState.channelMessageArrived, object: channel)
