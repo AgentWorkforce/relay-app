@@ -106,8 +106,10 @@ impl Drop for Process {
         if let Some(token) = &self.token {
             let _ = token.kill();
         } else {
-            // Capture failed before a usable token existed. Only Foundation's
-            // owned task API may be used; never signal a looked-up PID.
+            // Capture failed before a usable token existed. Foundation may
+            // SIGTERM this owned newly spawned task AND its subtasks here;
+            // this fallback is broader than the exact-child token kill above.
+            // Use the owned task API, never a looked-up PID.
             self.task.terminate();
         }
         // Foundation owns exit observation/reaping; no reader or wait thread
