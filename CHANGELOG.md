@@ -18,7 +18,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Your messages reach the Antigravity chats you opened.** On macOS, Linux and Windows, a direct message from you to an Antigravity chat you opened yourself, including one sent from the Relay phone app, now reaches that chat through its hooks, as other agents' messages do. Before, Agent Relay refused it for good because Antigravity owns that chat's input. Antigravity chats Agent Relay started through `agy` still take your messages as your own turns.
 
-- **macOS: `install.sh --status` no longer fails at random.** It now reads the whole launchd report for the core before picking out the pid, so a long report no longer makes the status check stop with an error.
+- **macOS: `install.sh --status` no longer fails when launchd reports a lot about the core.** It now reads the whole launchd report for the core before picking out the pid, so a long report no longer makes the status check stop with an error.
 
 ## v2026.12.10
 
