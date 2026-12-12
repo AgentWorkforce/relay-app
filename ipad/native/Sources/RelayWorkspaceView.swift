@@ -88,7 +88,7 @@ struct RelayWorkspaceView: View {
     @State private var showAccountDeletion = false
     @State private var page: WorkspacePage = .agents
     @State private var alphaPage: AlphaPage = .orchestrator
-    @State private var alphaRequest = ""
+    @State private var alphaComposeRequest: AlphaComposeRequest?
     @State private var alphaChatID = UUID()
     @State private var alphaVoicePicker = false
     @State private var selected: RelayAgent?
@@ -173,7 +173,8 @@ struct RelayWorkspaceView: View {
             }
             .presentationDetents([.medium, .large])
         }
-        .sheet(isPresented: $showCompose) { compose }
+        .sheet(isPresented: $showCompose) { compose() }
+        .sheet(item: $alphaComposeRequest) { request in compose(request: request.text) }
         .sheet(isPresented: $alphaVoicePicker) { alphaVoiceAgents }
         .sheet(isPresented: $showSpawn) { spawnSheet }
         .sheet(item: $forkSource) { forkSheet($0) }
@@ -272,7 +273,7 @@ struct RelayWorkspaceView: View {
             selected = nil
             phonePath = []
             alphaPage = .orchestrator
-            alphaRequest = ""
+            alphaComposeRequest = nil
             client.selectConversation(nil)
             // A channel name is only meaningful in the workspace it came from.
             RelayPushState.shared.pendingChannelName = nil
@@ -490,14 +491,21 @@ struct RelayWorkspaceView: View {
             ContentUnavailableView("Inbox", systemImage: "tray", description: Text("Approvals are being connected."))
                 .frame(maxWidth: .infinity, maxHeight: .infinity).background(AlphaTheme.background)
         case .sessions:
-            phoneWorkspace
+            List(client.conversations) { agent in
+                Button { alphaOpenConversation(agent) } label: {
+                    AgentRowLabel(model: client.rowModel(for: agent), accent: AlphaTheme.blue, showsChevron: true) {
+                        avatar(agent, size: 40)
+                    }
+                }.buttonStyle(.plain).listRowBackground(AlphaTheme.field)
+            }
+            .scrollContentBackground(.hidden).background(AlphaTheme.background)
         case .settings:
             settingsContent
         }
     }
     private func alphaNewChat() {
         alphaChatID = UUID()
-        alphaRequest = ""
+        alphaComposeRequest = nil
         alphaNavigate(.orchestrator)
     }
     private func alphaNavigate(_ destination: AlphaPage) {
@@ -511,9 +519,8 @@ struct RelayWorkspaceView: View {
         phonePath = [MobileConversationRoute(agent: agent)]
     }
     private func alphaAsk(_ text: String) {
-        alphaRequest = text
         newRecipient = ""
-        showCompose = true
+        alphaComposeRequest = AlphaComposeRequest(text: text)
     }
     #endif
 
@@ -2493,12 +2500,12 @@ struct RelayWorkspaceView: View {
                 .ignoresSafeArea()
         }
     }
-    private var compose: some View {
+    private func compose(request: String = "") -> some View {
         NavigationStack {
             Form {
                 #if RELAY_STAGING
-                if !alphaRequest.isEmpty {
-                    Section("Request") { Text(alphaRequest) }
+                if !request.isEmpty {
+                    Section("Request") { Text(request) }
                     Text("Choose the agent to handle this request. You can review it before sending.")
                         .font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -2514,13 +2521,13 @@ struct RelayWorkspaceView: View {
                     phonePath = [MobileConversationRoute(agent: agent)]
                     #if RELAY_STAGING
                     alphaPage = .sessions
-                    messageDraft = alphaRequest
-                    alphaRequest = ""
+                    messageDraft = request
+                    alphaComposeRequest = nil
                     #endif
                 }.disabled(newRecipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .navigationTitle("New message")
-            .toolbar { Button("Cancel") { showCompose = false; alphaRequest = "" } }
+            .toolbar { Button("Cancel") { showCompose = false; alphaComposeRequest = nil } }
             .keyboardDismissToolbar()
         }.frame(minWidth: sheetMinWidth(420), minHeight: 260)
     }
