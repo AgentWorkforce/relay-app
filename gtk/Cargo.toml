@@ -93,8 +93,11 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # against Relaycast after a restart), over 4cfe098: #2258 (Codex installed
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
+# 540954b (#2418) sends the owner's fresh DM to a person-opened Antigravity
+# chat through its hook inbox instead of refusing it (delivery/session_text/
+# source_tests.rs: person_started_antigravity_takes_the_owner_dm_on_its_hook_inbox).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "79a5eef4aec26150fced9545cc52dd912d568933", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "540954bf0c45fe51f082f8bbac78fecfb48d06c4", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
