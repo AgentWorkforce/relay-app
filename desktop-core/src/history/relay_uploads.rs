@@ -1060,6 +1060,114 @@ mod tests {
         );
     }
 
+    /// Review finding: a session the upload receipt reported erased is off,
+    /// but only the person's confirmed Cloud deletion (the deleted-uploads
+    /// journal) authorizes removing its registration and integrations. With
+    /// the erased mark and no journal, sync removes nothing.
+    #[tokio::test]
+    async fn an_erased_receipt_alone_never_removes_a_registration() {
+        use crate::history::delivery;
+        use crate::history::uploader::{Install, ProcessRunner};
+        use agent_relay_node::relay::daemon::Config;
+        use agent_relay_node::relay::paths::CorePaths;
+        use agent_relay_node::relay::store::{CloudWorkspace, Registration};
+        use agent_relay_node::relay::workspace::Secret;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::Duration;
+        let id = "019a0000-0000-7000-8000-000000000002";
+        let key = format!("codex:{id}");
+        let directory = crate::history::delivery_status::status_tests::install(&[&key]);
+        let config_path = directory.path().join("config.json");
+        let mut upload_config: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
+        upload_config["sharing_mode"] = "selected".into();
+        std::fs::write(&config_path, serde_json::to_vec(&upload_config).unwrap()).unwrap();
+        let conn = delivery::open_db(&directory.path().join("history.db")).unwrap();
+        let identity = delivery::SessionIdentity {
+            source: "codex".into(),
+            session_id: id.into(),
+        };
+        let job = upload_config["job_id"].as_str().unwrap();
+        delivery::adopt_session_job(&conn, job, std::slice::from_ref(&identity)).unwrap();
+        // What settling a receipt that names it erased leaves: off with an
+        // explicit deny, and marked. No deletion journal is written.
+        delivery::set_session_excluded(&conn, &identity, true).unwrap();
+        delivery::set_job_session(&conn, job, &identity, false).unwrap();
+        conn.execute(
+            "INSERT INTO delivery_erased_sessions(source,session_id,erased_ms) VALUES('codex',?,1)",
+            [id],
+        )
+        .unwrap();
+        assert!(delivery::is_erased(&conn, &identity).unwrap());
+        assert!(!directory.path().join("deleted-uploads.json").exists());
+        // Any request to the workspace (an unregister, an integration
+        // cleanup) is counted and answered.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let counted = requests.clone();
+        let server = tokio::spawn(async move {
+            use tokio::io::AsyncWriteExt;
+            while let Ok((mut stream, _)) = listener.accept().await {
+                counted.fetch_add(1, Ordering::SeqCst);
+                let _ = stream
+                    .write_all(b"HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+        let root = tempfile::tempdir().unwrap();
+        let config = Config {
+            paths: CorePaths::for_socket(root.path().join("core.sock")).unwrap(),
+            home: root.path().into(),
+            app_data_dir: root.path().join("app-data"),
+            env: BTreeMap::new(),
+            version: "test".into(),
+            host_name: "Test Desk".into(),
+            rediscover_every: Duration::from_secs(3600),
+            push_timing: Default::default(),
+            delivery_timing: Default::default(),
+        };
+        let (core, _) = Core::new(config);
+        let registration: Registration = serde_json::from_value(serde_json::json!({
+            "name":"manual", "agentID":"manual-id", "target":{"kind":"codex","id":id},
+            "title":"Manual session", "baseURL":base, "registeredAt":"2026-11-02T00:00:00Z",
+            "workspaceKey":"rk_live_test"
+        }))
+        .unwrap();
+        core.store
+            .update(|store| {
+                store.cloud = Some(CloudWorkspace {
+                    key: Secret::new("rk_live_test"),
+                    base_url: base,
+                    account_workspace_id: Some("workspace".into()),
+                    ..Default::default()
+                });
+                assert!(store.add(registration, Secret::new("at_live_test")));
+            })
+            .unwrap();
+        let uploader = Uploader::new(Arc::new(ProcessRunner::new(
+            root.path().join("must-not-include"),
+        )));
+        uploader.attach(Install::from_json(&serde_json::json!({
+            "site_url":"https://agentrelay.com", "workspace_id":"workspace",
+            "directory":directory.path().to_str().unwrap()
+        })));
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            RelayUploads::default().sync(&core, &uploader),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            core.store.read(|store| store.registrations.len()),
+            1,
+            "the registration stays"
+        );
+        assert_eq!(requests.load(Ordering::SeqCst), 0, "no cleanup request was sent");
+        assert!(delivery::is_explicitly_excluded(&conn, &identity).unwrap());
+        server.abort();
+    }
+
     #[test]
     fn sharing_everything_needs_nothing() {
         let sessions = read(&[("codex:a", true, false)]);

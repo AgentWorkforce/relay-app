@@ -12,6 +12,11 @@
 //! such as a selected parent delegating its subagents, never lifts either.
 //! If Agent Relay still holds the session erased, the next receipt names it
 //! again.
+//!
+//! The deny is the store's one session exclusion, so it holds for every
+//! destination and account this computer uploads to, as a person's Upload
+//! Off does: a session deleted in Agent Relay is not sent anywhere else
+//! either, until the person turns it on again.
 use super::*;
 
 /// Create the table. Safe beside a collector of another build: it only adds

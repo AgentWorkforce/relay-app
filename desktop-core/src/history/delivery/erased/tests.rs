@@ -186,7 +186,11 @@ fn the_mark_is_kept_once_and_only_the_persons_decision_lifts_it() {
     .unwrap();
     assert!(is_erased(&conn, &id(ERASED)).unwrap(), "no trigger lifts it");
     set_session_excluded(&conn, &id(ERASED), true).unwrap();
-    // Re-inclusion needs the affected job cancelled first, as in the app.
+    // Re-inclusion needs the affected job cancelled first, as in the app: the
+    // guard refuses it otherwise, and the refusal keeps the mark.
+    let refused = set_session_excluded(&conn, &id(ERASED), false).unwrap_err();
+    assert!(refused.to_string().contains("DELIVERY_GENERATION_REQUIRED"));
+    assert!(is_erased(&conn, &id(ERASED)).unwrap());
     cancel_job(&conn, &job_id).unwrap();
     set_session_excluded(&conn, &id(ERASED), false).unwrap();
     assert!(erased_sessions(&conn).unwrap().is_empty());

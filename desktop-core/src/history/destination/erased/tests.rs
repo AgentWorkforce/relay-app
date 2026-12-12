@@ -42,6 +42,15 @@ fn a_receipt_without_the_field_names_none() {
 }
 
 #[test]
+/// Review finding: serde reads `["claude","gone"]` as an entry too. Only
+/// objects count, so an array-shaped entry never turns a session off.
+#[test]
+fn an_array_shaped_entry_never_counts() {
+    let value = json!([["claude", "gone"], ["codex", "kept"]]);
+    assert!(erased_sessions(Some(&value), &batch()).is_empty());
+}
+
+#[test]
 fn only_well_formed_entries_the_batch_carried_count_once_each() {
     let value = json!([
         {"source": "claude", "sessionId": "gone"},
@@ -51,6 +60,8 @@ fn only_well_formed_entries_the_batch_carried_count_once_each() {
         {"source": "claude", "session_id": "kept"},
         {"source": 7, "sessionId": "kept"},
         "claude:kept",
+        ["claude", "gone"],
+        ["codex", "kept"],
         {"source": "codex", "sessionId": "kept", "extra": true},
     ]);
     assert_eq!(

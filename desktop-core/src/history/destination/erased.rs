@@ -13,9 +13,11 @@ struct Entry {
 }
 
 /// The well-formed entries naming a session `batch` carried, once each, in
-/// receipt order. The field is optional and advisory: a receiver without it,
-/// or an entry that is malformed or names a session the batch did not carry,
-/// is ignored and never fails the acknowledgment.
+/// receipt order. Each entry must be an object `{source, sessionId}`; serde
+/// would also read a `[source, sessionId]` array as one, and the receiver
+/// never sends that. The field is optional and advisory: a receiver without
+/// it, or an entry that is malformed or names a session the batch did not
+/// carry, is ignored and never fails the acknowledgment.
 pub(super) fn erased_sessions(
     value: Option<&serde_json::Value>,
     batch: &HistoryExportBatch,
@@ -31,6 +33,7 @@ pub(super) fn erased_sessions(
     let mut seen = HashSet::new();
     entries
         .iter()
+        .filter(|entry| entry.is_object())
         .filter_map(|entry| Entry::deserialize(entry).ok())
         .filter(|entry| carried.contains(&(entry.source.as_str(), entry.session_id.as_str())))
         .map(|entry| SessionIdentity {
