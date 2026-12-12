@@ -127,6 +127,10 @@ targets:
     platform: iOS
     sources:
       - path: UnitTests
+      - path: ../../shared/work-groups/page-one.json
+        buildPhase: resources
+      - path: ../../shared/work-groups/page-two.json
+        buildPhase: resources
     dependencies:
       - target: AgentRelayiPad
     settings:
