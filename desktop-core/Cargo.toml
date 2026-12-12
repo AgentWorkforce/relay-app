@@ -28,10 +28,10 @@ test-site = []
 service-callers-dev-attest = []
 
 [dependencies]
-# Relay public Core: managed Devin routing (#2414) and the reviewed
-# admission/provenance repair (#2419). Keep both platform pins and locks
-# together; this review pin must move to merged main before landing.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "edb266317c2c061d1c56b36e018eca833fb89a8e", default-features = false }
+# Merged Relay Core: managed Devin routing (#2414), Copilot SDK proof
+# (#2417), Antigravity owner DMs (#2418), and Devin admission/provenance
+# repair (#2419). Keep both platform pins and lockfiles together.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "463083cb95a31f795bd442e1b852775bd21e271c", default-features = false }
 # RelayHistory's reviewed SQLite 0.41 migration. Both crates use the same
 # revision so the provider helpers and Desktop share one ai-hist and SQLite.
 ai-hist = { git = "https://github.com/AgentWorkforce/relayhistory", rev = "d37ff6a83bae447004e1c8d61844dc9f0f35829b", features = ["opencode-backup", "git-hooks", "fs-events"] }

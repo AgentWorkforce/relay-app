@@ -35,10 +35,10 @@ gtk = ["dep:gtk4", "dep:ksni"]
 [workspace]
 
 [dependencies]
-# Relay public Core: managed Devin routing (#2414) and the reviewed
-# admission/provenance repair (#2419). Keep both platform pins and locks
-# together; this review pin must move to merged main before landing.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "edb266317c2c061d1c56b36e018eca833fb89a8e", default-features = false }
+# Merged Relay Core: managed Devin routing (#2414), Copilot SDK proof
+# (#2417), Antigravity owner DMs (#2418), and Devin admission/provenance
+# repair (#2419). Keep both platform pins and lockfiles together.
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "463083cb95a31f795bd442e1b852775bd21e271c", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
