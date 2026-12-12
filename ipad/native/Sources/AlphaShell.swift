@@ -12,6 +12,11 @@ enum AlphaTheme {
     static let orange = Color(red: 206/255, green: 145/255, blue: 120/255)
 }
 
+struct AlphaComposeRequest: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
 enum AlphaPage: String, CaseIterable, Identifiable {
     case orchestrator = "Orchestrator", inbox = "Inbox", sessions = "Sessions", settings = "Settings"
     var id: Self { self }
