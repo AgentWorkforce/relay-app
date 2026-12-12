@@ -471,7 +471,9 @@ Sign-in (`relay::account`):
    callers; `flow: "browser"` there opts into the normal desktop continuation.
    Cloud returns a short-lived handoff token traded at `/auth/desktop/session`
    with the verifier for a renewable session. A return for another attempt or
-   site is turned away.
+   site is turned away. A trade that fails (Cloud unreachable, a refusal, or
+   an answer with no refresh token) ends the attempt in `error` with fixed
+   words saying which and to try again; the handoff session is never kept.
 2. **Who and where.** `whoami`; the workspace is `workspace`, else Cloud's
    current one.
 3. **Kept.** The session is kept in the agent store's

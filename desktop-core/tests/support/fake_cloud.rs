@@ -61,6 +61,10 @@ pub struct State {
     pub mcp_native_identity: bool,
     /// The browser handoff exchange answers 500.
     pub exchange_fails: bool,
+    /// The browser handoff exchange answers 200 with no `refreshToken`.
+    pub exchange_without_refresh: bool,
+    /// The browser handoff exchange hangs up without an answer.
+    pub exchange_hangs_up: bool,
     /// The refresh answers this status, keeping the refresh token, while set.
     pub refresh_status: Option<u16>,
     /// `whoami` refuses every token while set, as for a suspended person.
@@ -148,6 +152,8 @@ impl Default for State {
             provider_grant_status: 200,
             mcp_native_identity: true,
             exchange_fails: false,
+            exchange_without_refresh: false,
+            exchange_hangs_up: false,
             refresh_status: None,
             whoami_refused: false,
             members_refused: false,
@@ -390,6 +396,8 @@ async fn serve(stream: TcpStream, state: Arc<Mutex<State>>, site: String) {
         let state = state.lock().unwrap();
         let cut_short = if path == "/cloud/api/v1/auth/enrollment/token" {
             state.enrollment_cut_short
+        } else if path == "/cloud/api/v1/auth/desktop/session" && state.exchange_hangs_up {
+            CutShort::HangUp
         } else {
             CutShort::No
         };
@@ -508,6 +516,13 @@ fn route(
                 return (401, json!({"error": "denied"}));
             }
             let (access, refresh) = mint(state);
+            if state.exchange_without_refresh {
+                return (
+                    200,
+                    json!({"accessToken": access,
+                           "accessTokenExpiresAt": "2099-01-01T00:00:00Z"}),
+                );
+            }
             (
                 200,
                 json!({"accessToken": access, "refreshToken": refresh,

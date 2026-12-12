@@ -2304,8 +2304,14 @@ async fn an_install_for_another_site_is_not_this_app_s_connection() {
     harness.stop().await;
 }
 
-#[tokio::test]
-async fn a_browser_sign_in_whose_exchange_fails_keeps_the_handoff_session() {
+/// A browser sign-in whose return Cloud does not trade for a renewable
+/// session ends with why, and keeps nothing: the return's handoff session
+/// is never this computer's session. Neither the handoff nor the verifier
+/// is shown.
+async fn a_failed_exchange_ends_the_sign_in(
+    fail: impl FnOnce(&mut support::fake_cloud::State),
+    message: &str,
+) {
     let harness = Harness::start().await;
     let mut client = harness.client().await;
     let started = client
@@ -2327,7 +2333,7 @@ async fn a_browser_sign_in_whose_exchange_fails_keeps_the_handoff_session() {
         .next()
         .unwrap()
         .to_string();
-    harness.cloud.state.lock().unwrap().exchange_fails = true;
+    fail(&mut harness.cloud.state.lock().unwrap());
     let (handoff, _) = harness.cloud.issue();
     let answer = reqwest_get(&format!(
         "{redirect}?access_token={handoff}&api_url={}/cloud&access_token_expires_at=2099-01-01T00:00:00Z",
@@ -2335,20 +2341,50 @@ async fn a_browser_sign_in_whose_exchange_fails_keeps_the_handoff_session() {
     ))
     .await;
     assert!(answer.starts_with("HTTP/1.1 200"));
-    eventually("signed in", || harness.account_state() == "signed_in").await;
-    let store = harness.store();
-    assert_eq!(store["cloudSession"]["accessToken"], handoff_of(&harness));
-    assert!(store["cloudSession"]["refreshToken"].is_null());
-    assert_eq!(
-        harness.probe.calls("cloud")[0].1.as_deref(),
-        Some(handoff_of(&harness).as_str())
-    );
+    eventually("sign-in failed", || harness.account_state() == "error").await;
+    let account = client.ok("account.status", json!({})).await;
+    assert_eq!(account["error"], message);
+    let exchange = harness.cloud.requests("/cloud/api/v1/auth/desktop/session");
+    assert_eq!(exchange.len(), 1);
+    assert_eq!(exchange[0].bearer.as_deref(), Some(handoff.as_str()));
+    let verifier = exchange[0].body["codeVerifier"].as_str().unwrap();
+    let shown = account.to_string();
+    assert!(!shown.contains(&handoff), "{shown}");
+    assert!(!shown.contains(verifier), "{shown}");
+    assert!(harness.store()["cloudSession"].is_null());
+    assert!(harness.probe.calls("cloud").is_empty());
+    assert!(harness
+        .cloud
+        .requests("/cloud/api/v1/auth/whoami")
+        .is_empty());
     harness.stop().await;
 }
 
-/// The last access token the fake Cloud issued.
-fn handoff_of(harness: &Harness) -> String {
-    format!("access-{}", harness.cloud.state.lock().unwrap().minted)
+#[tokio::test]
+async fn a_browser_sign_in_whose_exchange_is_refused_keeps_nothing() {
+    a_failed_exchange_ends_the_sign_in(
+        |state| state.exchange_fails = true,
+        "Agent Relay refused to finish this sign-in (HTTP 500). Try again.",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_browser_sign_in_whose_exchange_is_unreachable_keeps_nothing() {
+    a_failed_exchange_ends_the_sign_in(
+        |state| state.exchange_hangs_up = true,
+        "Agent Relay could not be reached to finish signing in. Check your connection and try again.",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_browser_sign_in_whose_exchange_returns_no_refresh_token_keeps_nothing() {
+    a_failed_exchange_ends_the_sign_in(
+        |state| state.exchange_without_refresh = true,
+        "Agent Relay did not return a renewable session, so sign-in did not finish. Try again.",
+    )
+    .await;
 }
 
 #[tokio::test]

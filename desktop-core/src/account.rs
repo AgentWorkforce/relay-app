@@ -1089,8 +1089,9 @@ impl Account {
     }
 
     /// The browser's return, traded for a renewable session. When the trade
-    /// fails, the handoff session is kept so sign-in still completes; it
-    /// lasts until its access token expires.
+    /// fails the attempt ends with why: the return's handoff session is
+    /// short-lived and Cloud never marks it as this desktop's, so it is
+    /// never kept.
     async fn browser_session(
         &self,
         login: &BrowserLogin,
@@ -1102,9 +1103,9 @@ impl Account {
                 state: "expired",
                 message: "Browser sign-in timed out. Try again.".into(),
             })?;
-        Ok(crate::cloud_api::exchange_handoff(&handoff, login.verifier())
+        crate::cloud_api::exchange_handoff(&handoff, login.verifier())
             .await
-            .unwrap_or(handoff))
+            .map_err(|error| login_failure::exchange_failed(&error))
     }
 
     async fn connect(
@@ -1858,6 +1859,7 @@ pub fn client_profile(
 
 #[cfg(test)]
 mod tests {
+    mod browser_exchange;
     mod command_line_copy;
     use super::*;
 
