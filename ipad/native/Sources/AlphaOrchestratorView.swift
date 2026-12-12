@@ -63,19 +63,20 @@ struct AlphaOrchestratorView: View {
         Button { ask(prompt) } label: {
             Label(title, systemImage: symbol).font(.system(size: 17)).foregroundStyle(AlphaTheme.muted)
                 .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).padding(.horizontal, 12)
+                .contentShape(Rectangle())
         }.buttonStyle(.plain)
     }
     private var composer: some View {
         HStack(spacing: 8) {
-            Button(action: add) { Image(systemName: "plus").frame(width: 44, height: 44) }
+            Button(action: add) { Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle()) }
                 .accessibilityLabel("Start an agent")
             TextField("Ask Relay", text: $draft, axis: .vertical).lineLimit(1...5)
                 .submitLabel(.send).onSubmit(send)
             if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button(action: microphone) { Image(systemName: "mic").frame(width: 44, height: 44) }
+                Button(action: microphone) { Image(systemName: "mic").frame(width: 44, height: 44).contentShape(Rectangle()) }
                     .accessibilityLabel("Choose an agent for a voice call")
             } else {
-                Button(action: send) { Image(systemName: "arrow.up.circle.fill").frame(width: 44, height: 44) }
+                Button(action: send) { Image(systemName: "arrow.up.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle()) }
                     .accessibilityLabel("Continue with request")
             }
         }
