@@ -85,7 +85,7 @@ struct AlphaSessionsView: View {
                 bottomBar(machines: machines, selectedMachine: selectedMachine)
             }
         }
-        .background(Color(.systemBackground))
+        .background(RelaySurface.background)
         .navigationTitle("Sessions")
         .task(id: scope) {
             let requestedScope = scope
@@ -211,7 +211,7 @@ struct AlphaSessionsView: View {
                 .buttonStyle(.plain)
                 .background {
                     if section.id == .waiting {
-                        RoundedRectangle(cornerRadius: 16).fill(Color(.secondarySystemGroupedBackground))
+                        RoundedRectangle(cornerRadius: 16).fill(RelaySurface.secondary)
                     }
                 }
                 .padding(.horizontal, section.id == .waiting ? 16 : 0)
@@ -238,7 +238,7 @@ struct AlphaSessionsView: View {
     private func initiativeBadges(_ section: AlphaSessionsList.Section) -> some View {
         HStack(spacing: 10) {
             if section.needsYou > 0 {
-                statusBadge("\(section.needsYou) needs you", color: .red)
+                statusBadge("\(section.needsYou) needs you", color: AlphaTheme.orange)
             }
             if section.working > 0 {
                 statusBadge("\(section.working) working", color: .green)
@@ -274,7 +274,7 @@ struct AlphaSessionsView: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 14)
             .frame(minHeight: 48)
-            .background(Color(.secondarySystemGroupedBackground), in: Capsule())
+            .background(RelaySurface.secondary, in: Capsule())
 
             Button {
                 searchFocused = false
@@ -282,10 +282,10 @@ struct AlphaSessionsView: View {
             } label: {
                 Image(systemName: "gearshape.fill")
                     .font(.system(size: 21, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(AlphaTheme.background)
                     .frame(width: 52, height: 52)
-                    .background(.blue, in: Circle())
-                    .shadow(color: .blue.opacity(0.27), radius: 6, x: 0, y: 3)
+                    .background(AlphaTheme.blue, in: Circle())
+                    .shadow(color: AlphaTheme.blue.opacity(0.27), radius: 6, x: 0, y: 3)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Session filters")
@@ -342,7 +342,7 @@ struct AlphaSessionsView: View {
                 Image(systemName: icon).frame(width: 20).accessibilityHidden(true)
                 Text(title)
                 Spacer(minLength: 12)
-                if selected { Image(systemName: "checkmark").foregroundStyle(.blue).accessibilityHidden(true) }
+                if selected { Image(systemName: "checkmark").foregroundStyle(AlphaTheme.blue).accessibilityHidden(true) }
             }
             .frame(minHeight: 44)
             .contentShape(Rectangle())
@@ -373,7 +373,7 @@ private struct AlphaSessionRow: View {
                     .accessibilityLabel(updatedAt.formatted(.relative(presentation: .numeric)))
             }
             if row.unread {
-                Circle().fill(.blue).frame(width: 8, height: 8).accessibilityLabel("Unread messages")
+                Circle().fill(AlphaTheme.blue).frame(width: 8, height: 8).accessibilityLabel("Unread messages")
             }
         }
         .accessibilityElement(children: .combine)
@@ -394,7 +394,7 @@ private struct AlphaSessionRow: View {
         .foregroundStyle(.primary)
         .frame(width: 25, height: 25)
         .frame(width: 40, height: 40)
-        .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+        .background(RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 12))
         .accessibilityHidden(true)
     }
 
@@ -402,7 +402,7 @@ private struct AlphaSessionRow: View {
     private var stateMark: some View {
         switch row.state {
         case .needsYou:
-            Circle().fill(.red).frame(width: 8, height: 8).accessibilityLabel("Needs you")
+            Circle().fill(AlphaTheme.orange).frame(width: 8, height: 8).accessibilityLabel("Needs you")
         case .working:
             AlphaWorkingMark().accessibilityLabel("Working")
         case .completed:
