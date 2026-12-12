@@ -2,6 +2,7 @@
 
 use super::Account;
 use agent_relay_node::relay::cloud_login::LoginError;
+use agent_relay_node::relay::cloud_session::CloudError;
 use agent_relay_node::relay::state::{AccountAction, SignInState};
 use crate::telemetry::{TelemetryFailure, TelemetryOperation, TelemetryOutcome};
 
@@ -19,6 +20,34 @@ pub(super) fn device_ended(error: LoginError) -> LoginError {
         }
     } else {
         error
+    }
+}
+
+/// A browser sign-in whose return Cloud would not trade for a renewable
+/// session (`crate::cloud_api::exchange_handoff`). The attempt ends here
+/// rather than keep the return's short-lived handoff session, which Cloud
+/// never marks as this desktop's. The words are fixed: neither Cloud's text
+/// nor any token or the verifier reaches them.
+pub(super) fn exchange_failed(error: &CloudError) -> LoginError {
+    let message = match error {
+        CloudError::Unreachable => {
+            "Agent Relay could not be reached to finish signing in. Check your connection and try again."
+                .to_string()
+        }
+        CloudError::Status { status, .. } if (200..300).contains(status) => {
+            "Agent Relay did not return a renewable session, so sign-in did not finish. Try again."
+                .to_string()
+        }
+        CloudError::Status { status, .. } => {
+            format!("Agent Relay refused to finish this sign-in (HTTP {status}). Try again.")
+        }
+        CloudError::Rejected | CloudError::SignedOut | CloudError::GateOnly { .. } => {
+            "Agent Relay refused to finish this sign-in. Try again.".to_string()
+        }
+    };
+    LoginError {
+        state: "error",
+        message,
     }
 }
 
@@ -72,6 +101,48 @@ mod tests {
         let error = ended("expired");
         assert_eq!(error.state, "expired");
         assert_eq!(error.message, SIGN_IN_EXPIRED);
+    }
+
+    #[test]
+    fn a_failed_exchange_says_why_in_fixed_words() {
+        let cases = [
+            (
+                CloudError::Unreachable,
+                "Agent Relay could not be reached to finish signing in. Check your connection and try again.",
+            ),
+            (
+                CloudError::Status {
+                    status: 200,
+                    message: Some("Agent Relay did not return a renewable session.".into()),
+                },
+                "Agent Relay did not return a renewable session, so sign-in did not finish. Try again.",
+            ),
+            (
+                CloudError::Status {
+                    status: 500,
+                    message: None,
+                },
+                "Agent Relay refused to finish this sign-in (HTTP 500). Try again.",
+            ),
+            (
+                // Cloud's own text is not repeated.
+                CloudError::Status {
+                    status: 400,
+                    message: Some("bad verifier synthetic-verifier".into()),
+                },
+                "Agent Relay refused to finish this sign-in (HTTP 400). Try again.",
+            ),
+            (
+                CloudError::Rejected,
+                "Agent Relay refused to finish this sign-in. Try again.",
+            ),
+        ];
+        for (error, message) in cases {
+            let ended = exchange_failed(&error);
+            assert_eq!(ended.state, "error");
+            assert_eq!(ended.message, message);
+            assert!(!ended.message.contains("synthetic"));
+        }
     }
 
     #[test]
