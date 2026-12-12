@@ -92,6 +92,9 @@ final class MessagingIdentityRepairTests: XCTestCase {
         RepairCloudURLProtocol.resolutionRelaycastURL = RepairCloudURLProtocol.relaycast
         for key in Self.secureKeys { savedSecure.updateValue(readSecure(key), forKey: key) }
         for key in Self.defaultsKeys { savedDefaults.updateValue(UserDefaults.standard.object(forKey: key), forKey: key) }
+        // A previously launched UI fixture must not make resumePendingSignIn
+        // think this test's new credential is already fully paired.
+        for key in Self.defaultsKeys { UserDefaults.standard.removeObject(forKey: key) }
         for key in Self.secureKeys { writeSecure(nil, for: key) }
         URLProtocol.registerClass(RepairCloudURLProtocol.self)
     }
