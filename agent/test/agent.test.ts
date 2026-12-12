@@ -523,3 +523,22 @@ rm -rf .relayflow flows/node_modules
 printf '%s|%s|%s|%s;' "$(git ls-files -v | grep -c '^[a-z]' || true)" "$(grep -c "flows/ overlay" .git/info/exclude || true)" "$(git status --porcelain)" "$(git diff --name-only HEAD origin/main -- flows)"`, "bash", script]).toString();
   assert.equal(out, "|||2;|||2;0|0||;");
 });
+
+test("Relay sessions: dev uses staging and prod retains the kit default", () => {
+  const configUrl = new URL("../agent.config.ts", import.meta.url).href;
+  const evaluate = `const { default: a } = await import(${JSON.stringify(configUrl)}); console.log(JSON.stringify({ relaySessions: a.input.relaySessions, envFile: a.envFile }));`;
+  for (const stage of ["dev", "prod"]) {
+    const rendered = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "--eval", evaluate], {
+      env: { ...process.env, LAYERED_AGENT_STAGE: stage },
+      encoding: "utf8",
+    })) as { relaySessions: { tokenParam: string; url?: string }; envFile: string };
+    assert.equal(rendered.relaySessions.tokenParam, `/relaycast-agent-host/${stage}/relay-sessions-token-relay-app`);
+    if (stage === "dev") {
+      assert.equal(rendered.relaySessions.url, "https://api.public-staging.agentrelay.com/cloud/api/v1/mcp/shared-sessions");
+      assert.match(rendered.envFile, /^RELAY_SESSIONS_MCP_URL=https:\/\/api\.public-staging\.agentrelay\.com\/cloud\/api\/v1\/mcp\/shared-sessions$/m);
+    } else {
+      assert.equal(rendered.relaySessions.url, undefined, "production uses the kit's default endpoint");
+      assert.doesNotMatch(rendered.envFile, /^RELAY_SESSIONS_MCP_URL=/m);
+    }
+  }
+});

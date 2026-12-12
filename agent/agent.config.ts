@@ -57,11 +57,12 @@ export default defineLayeredAgent({
   // The Agent Relay sessions MCP (module 0.1.9): the lead can search and read
   // the team's shared sessions as agent-relay-sessions. The host role grants
   // ssm:GetParameter on exactly this parameter.
-  // The host's CLI login is on staging Relay since the Dec 9 move, so the MCP
-  // must use the staging endpoint; the script's default is production and 401s.
+  // The dev lane's CLI login is on staging Relay since the Dec 9 move, so its
+  // MCP must use the staging endpoint (the script's default is production and
+  // 401s). Production keeps the kit default, as infra-ops does (infra#767).
   relaySessions: {
     tokenParam: `/relaycast-agent-host/${stage}/relay-sessions-token-relay-app`,
-    url: "https://api.public-staging.agentrelay.com/cloud/api/v1/mcp/shared-sessions",
+    ...(stage === "dev" ? { url: "https://api.public-staging.agentrelay.com/cloud/api/v1/mcp/shared-sessions" } : {}),
   },
   repos: ["AgentWorkforce/relay-app"],
   env: { LEDGER_COUNTERPARTS: "macos=app-ui gtk=app-ui" },
