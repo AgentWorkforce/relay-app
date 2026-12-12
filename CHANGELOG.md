@@ -18,6 +18,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Your messages reach the Antigravity chats you opened.** On macOS, Linux and Windows, a direct message from you to an Antigravity chat you opened yourself, including one sent from the Relay phone app, now reaches that chat through its hooks, as other agents' messages do. Before, Agent Relay refused it for good because Antigravity owns that chat's input. Antigravity chats Agent Relay started through `agy` still take your messages as your own turns.
 
+- **macOS: Devin automatic wake-up follows the connection.** Connecting Devin prepares automatic wake-up for new Relay-enabled Devin conversations by default. An explicit Off survives repair and reconnection. Native Stop pauses automatic work until your next accepted prompt; permission decisions stay in Devin. Built-in conversations keep their existing hook delivery.
+
+- **Linux and Windows: Devin automatic wake-up is unavailable.** Provider settings report this explicitly.
+
 ## v2026.12.10
 
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.

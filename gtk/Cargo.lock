@@ -63,11 +63,14 @@ dependencies = [
  "md-5",
  "nix",
  "notify",
+ "objc2",
+ "objc2-foundation",
  "portable-pty",
  "relaycast 10.0.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "relayscrubber",
  "ring",
  "rusqlite",
+ "rustix 1.1.5",
  "rustls",
  "rustls-native-certs",
  "ryu-js",
@@ -98,7 +101,7 @@ dependencies = [
 [[package]]
 name = "agent-relay-node"
 version = "0.1.0"
-source = "git+https://github.com/AgentWorkforce/relay?rev=540954bf0c45fe51f082f8bbac78fecfb48d06c4#540954bf0c45fe51f082f8bbac78fecfb48d06c4"
+source = "git+https://github.com/AgentWorkforce/relay?rev=edb266317c2c061d1c56b36e018eca833fb89a8e#edb266317c2c061d1c56b36e018eca833fb89a8e"
 dependencies = [
  "anyhow",
  "atomicwrites",

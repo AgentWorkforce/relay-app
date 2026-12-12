@@ -27,7 +27,7 @@ rust_roots = ["src"]
 [baseline]
 
 [baseline.file_loc]
-"src/account.rs" = 1598
+"src/account.rs" = 1591
 "src/cloud_chat.rs" = 1295
 "src/contractor_access.rs" = 916
 "src/history/cloud.rs" = 802
@@ -84,6 +84,12 @@ rust_roots = ["src"]
 "src/login_item.rs::split_command" = 25
 
 [baseline.unsafe]
+# Narrow macOS launch adapters: each safe API contains one documented FFI
+# boundary. Included in the B2/B4 review; no general unsafe allowance.
+"src/devin_dispatch/helper/launch/image.rs::validated_hash" = 1
+"src/devin_dispatch/helper/launch/native.rs::spawn" = 1
+"src/devin_dispatch/helper/launch/token.rs::Token::kill" = 1
+"src/devin_dispatch/helper/launch/token.rs::read" = 1
 # Linux process ticks need the OS clock frequency; sysconf takes no pointers.
 "src/session_locations/providers.rs::process_start_ms" = 1
 # The Keychain fallback starts /usr/bin/security in a session of its own
