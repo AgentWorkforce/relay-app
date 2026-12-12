@@ -140,6 +140,10 @@ targets:
       - path: ../../shared/task-tree
         type: folder
         buildPhase: resources
+      - path: ../../shared/work-groups/page-one.json
+        buildPhase: resources
+      - path: ../../shared/work-groups/page-two.json
+        buildPhase: resources
     dependencies:
       - target: AgentRelayiPad
     settings:
