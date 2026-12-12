@@ -1,0 +1,114 @@
+import XCTest
+
+/// Synthetic v1 server cards. No owner account, APNs registration or real decision.
+final class OwnerApprovalUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false }
+    private func open(_ extra: [String] = []) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestOwnerApprovals"] + extra
+        app.launch()
+        let entry = app.buttons["Inbox"].firstMatch
+        if entry.waitForExistence(timeout: 5) { entry.tap() }
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].waitForExistence(timeout: 10))
+        return app
+    }
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+    private func report(_ app: XCUIApplication, contains text: String) {
+        let value = element(app, "Owner approval fixture report")
+        let expected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", text), object: value)
+        XCTAssertEqual(XCTWaiter.wait(for: [expected], timeout: 10), .completed, app.debugDescription)
+    }
+    private func attach(_ app: XCUIApplication, _ name: String) {
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = name
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        let tree = XCTAttachment(string: app.debugDescription)
+        tree.name = name + "-accessibility"
+        tree.lifetime = .keepAlways
+        add(tree)
+    }
+    private func swipe(_ app: XCUIApplication, approve: Bool) {
+        let row = element(app, "Owner request apq_fixtureapproval")
+        XCTAssertTrue(row.waitForExistence(timeout: 10))
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: approve ? 0.05 : 0.95, dy: 0.5))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: approve ? 0.95 : 0.05, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+    }
+    private func confirm(_ app: XCUIApplication) {
+        let review = app.buttons["Review"]
+        XCTAssertTrue(review.waitForExistence(timeout: 10))
+        review.tap()
+        let button = app.buttons["Confirm owner decision"]
+        XCTAssertTrue(button.waitForExistence(timeout: 10))
+        if !button.isHittable { app.swipeUp() }
+        button.tap()
+    }
+    func testRightSwipeOnlyQueuesThenExplicitTapApproves() {
+        let app = open()
+        attach(app, "pending-owner-inbox")
+        swipe(app, approve: true)
+        XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Confirm owner decision"].exists)
+        attach(app, "queued-approval-toast")
+        // Undo cancels the queued capability, without sending a decision.
+        app.buttons["Undo"].tap()
+        report(app, contains: "confirms=0")
+        XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].exists)
+        app.buttons["Queue approval"].firstMatch.tap()
+        confirm(app)
+        XCTAssertTrue(app.staticTexts["Decision confirmed: approved."].waitForExistence(timeout: 10))
+        report(app, contains: "confirms=1")
+        attach(app, "confirmed-approval")
+    }
+    func testLeftSwipeQueuesDenialUntilExplicitConfirmation() {
+        let app = open()
+        swipe(app, approve: false)
+        XCTAssertTrue(app.staticTexts["Denial queued"].waitForExistence(timeout: 10))
+        attach(app, "queued-denial-toast")
+        confirm(app)
+        XCTAssertTrue(app.staticTexts["Decision confirmed: denied."].waitForExistence(timeout: 10))
+        report(app, contains: "confirms=1")
+    }
+    func testConflictRefetchesPendingRequestAndNeedsNewCard() {
+        let app = open(["-RelayUITestOwnerApprovalConflict"])
+        app.buttons["Queue approval"].firstMatch.tap()
+        confirm(app)
+        XCTAssertTrue(app.staticTexts["This card changed or expired. Refresh and review it again."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].exists)
+        report(app, contains: "confirms=1")
+        app.buttons["Queue approval"].firstMatch.tap()
+        confirm(app)
+        XCTAssertTrue(app.staticTexts["Decision confirmed: approved."].waitForExistence(timeout: 10))
+        report(app, contains: "prepares=2 confirms=2")
+    }
+    func testLostCommitResponseReadsStateAndNeverReposts() {
+        let app = open(["-RelayUITestOwnerApprovalResponseLost"])
+        app.buttons["Queue approval"].firstMatch.tap()
+        confirm(app)
+        XCTAssertTrue(app.staticTexts["Request is now approved."].waitForExistence(timeout: 10))
+        report(app, contains: "confirms=1")
+        attach(app, "response-loss-reconciled")
+    }
+    func testFreeAnswerRequiresReviewAndConfirmation() {
+        let app = open()
+        let answer = app.buttons["Answer"]
+        if !answer.isHittable { app.swipeUp() }
+        answer.tap()
+        let field = element(app, "Owner question answer")
+        if !field.isHittable { app.swipeUp() }
+        XCTAssertTrue(field.waitForExistence(timeout: 10))
+        field.tap()
+        app.typeText("Thursday")
+        if app.buttons["Hide keyboard"].exists { app.buttons["Hide keyboard"].tap() }
+        app.buttons["Queue answer"].tap()
+        XCTAssertTrue(app.staticTexts["Answer queued"].waitForExistence(timeout: 10))
+        attach(app, "queued-answer-toast")
+        confirm(app)
+        XCTAssertTrue(app.staticTexts["Decision confirmed: answered."].waitForExistence(timeout: 10))
+        report(app, contains: "confirms=1")
+    }
+}
