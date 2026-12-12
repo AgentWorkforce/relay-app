@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS: `install.sh --status` no longer fails at random.** It now reads the whole launchd report for the core before picking out the pid, so a long report no longer makes the status check stop with an error.
+- **macOS: `install.sh --status` no longer fails when launchd reports a lot about the core.** It now reads the whole launchd report for the core before picking out the pid, so a long report no longer makes the status check stop with an error.
 
 ## v2026.12.10
 
