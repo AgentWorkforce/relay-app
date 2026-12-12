@@ -112,7 +112,9 @@ run **AgentRelayiPadStagingAlpha**. It uses Staging Debug for development and
 Staging Release for archives, with the separate `com.agentworkforce.relayipad.alpha`
 identity and **Agent Relay Alpha** label. Production's AgentRelayiPad scheme keeps
 its original identity and appearance. Staging Debug defines both `DEBUG` and
-`RELAY_STAGING`, including the offline simulator fixtures.
+`RELAY_STAGING`, including the offline simulator fixtures. The Alpha scheme's
+test action selects its drawer/Sessions and owner Inbox UI cases; production
+keeps its existing UI cases, and Alpha-only cases skip there.
 
 The alpha signs in at `https://app.public-staging.agentrelay.com` and calls
 `https://api.public-staging.agentrelay.com/cloud/api/v1`. Relaycast's origin comes

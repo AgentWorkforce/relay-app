@@ -3,10 +3,14 @@ import XCTest
 /// Synthetic v1 server cards. No owner account, APNs registration or real decision.
 final class OwnerApprovalUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
-    private func open(_ extra: [String] = []) -> XCUIApplication {
+    private func open(_ extra: [String] = []) throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestOwnerApprovals"] + extra
         app.launch()
+        guard app.buttons["Toggle navigation menu"].waitForExistence(timeout: 5)
+                || app.navigationBars["Inbox"].exists else {
+            throw XCTSkip("Requires the Staging Alpha shell")
+        }
         let entry = app.buttons["Inbox"].firstMatch
         if !entry.waitForExistence(timeout: 3) {
             app.buttons["Toggle navigation menu"].tap()
@@ -51,8 +55,8 @@ final class OwnerApprovalUITests: XCTestCase {
         if !button.isHittable { app.swipeUp() }
         button.tap()
     }
-    func testRightSwipeOnlyQueuesThenExplicitTapApproves() {
-        let app = open()
+    func testRightSwipeOnlyQueuesThenExplicitTapApproves() throws {
+        let app = try open()
         attach(app, "pending-owner-inbox")
         swipe(app, approve: true)
         XCTAssertTrue(app.buttons["Undo"].waitForExistence(timeout: 10))
@@ -68,8 +72,8 @@ final class OwnerApprovalUITests: XCTestCase {
         report(app, contains: "confirms=1")
         attach(app, "confirmed-approval")
     }
-    func testLeftSwipeQueuesDenialUntilExplicitConfirmation() {
-        let app = open()
+    func testLeftSwipeQueuesDenialUntilExplicitConfirmation() throws {
+        let app = try open()
         swipe(app, approve: false)
         XCTAssertTrue(app.staticTexts["Denial queued"].waitForExistence(timeout: 10))
         attach(app, "queued-denial-toast")
@@ -77,8 +81,8 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Decision confirmed: denied."].waitForExistence(timeout: 10))
         report(app, contains: "confirms=1")
     }
-    func testConflictRefetchesPendingRequestAndNeedsNewCard() {
-        let app = open(["-RelayUITestOwnerApprovalConflict"])
+    func testConflictRefetchesPendingRequestAndNeedsNewCard() throws {
+        let app = try open(["-RelayUITestOwnerApprovalConflict"])
         app.buttons["Queue approval"].firstMatch.tap()
         confirm(app)
         XCTAssertTrue(app.staticTexts["This card changed or expired. Refresh and review it again."].waitForExistence(timeout: 10))
@@ -89,16 +93,16 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Decision confirmed: approved."].waitForExistence(timeout: 10))
         report(app, contains: "prepares=2 confirms=2")
     }
-    func testLostCommitResponseReadsStateAndNeverReposts() {
-        let app = open(["-RelayUITestOwnerApprovalResponseLost"])
+    func testLostCommitResponseReadsStateAndNeverReposts() throws {
+        let app = try open(["-RelayUITestOwnerApprovalResponseLost"])
         app.buttons["Queue approval"].firstMatch.tap()
         confirm(app)
         XCTAssertTrue(app.staticTexts["Request is now approved."].waitForExistence(timeout: 10))
         report(app, contains: "confirms=1")
         attach(app, "response-loss-reconciled")
     }
-    func testFreeAnswerRequiresReviewAndConfirmation() {
-        let app = open()
+    func testFreeAnswerRequiresReviewAndConfirmation() throws {
+        let app = try open()
         let answer = app.buttons["Answer"]
         if !answer.isHittable { app.swipeUp() }
         answer.tap()

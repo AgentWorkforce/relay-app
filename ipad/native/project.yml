@@ -177,7 +177,10 @@ schemes:
       config: Staging Debug
       targets:
         - AgentRelayUnitTests
-        - AgentRelayUITests
+        - name: AgentRelayUITests
+          selectedTests:
+            - AlphaShellUITests
+            - OwnerApprovalUITests
     profile:
       config: Staging Release
     analyze:
