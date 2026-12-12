@@ -1,6 +1,8 @@
 //! How a sign-in attempt that ended without signing in is reported.
 
 use super::Account;
+use crate::browser_login::BrowserLogin;
+use agent_relay_node::relay::store::CloudSession;
 use agent_relay_node::relay::cloud_login::LoginError;
 use agent_relay_node::relay::cloud_session::CloudError;
 use agent_relay_node::relay::state::{AccountAction, SignInState};
@@ -38,6 +40,10 @@ pub(super) fn exchange_failed(error: &CloudError) -> LoginError {
             "Agent Relay did not return a renewable session, so sign-in did not finish. Try again."
                 .to_string()
         }
+        CloudError::Status {
+            status: 404 | 405, ..
+        } => "This Agent Relay site cannot finish browser sign-in. Ask its administrator to update it."
+            .to_string(),
         CloudError::Status { status, .. } => {
             format!("Agent Relay refused to finish this sign-in (HTTP {status}). Try again.")
         }
@@ -52,6 +58,27 @@ pub(super) fn exchange_failed(error: &CloudError) -> LoginError {
 }
 
 impl Account {
+    /// The browser's return, traded for a renewable session. When the trade
+    /// fails the attempt ends with why: the return's handoff session is
+    /// short-lived and Cloud never marks it as this desktop's, so it is
+    /// never kept.
+    pub(super) async fn browser_session(
+        &self,
+        login: &BrowserLogin,
+        site: &str,
+    ) -> Result<CloudSession, LoginError> {
+        let handoff = tokio::time::timeout(super::BROWSER_WAIT, login.receive(site))
+            .await
+            .map_err(|_| LoginError {
+                state: "expired",
+                message: "Browser sign-in timed out. Try again.".into(),
+            })?;
+        crate::cloud_api::exchange_handoff(&handoff, login.verifier())
+            .await
+            .map_err(|error| exchange_failed(&error))
+    }
+
+
     /// Ends `attempt` with `error`: its state, message and, when the person
     /// can fix it, the action that does.
     pub(super) fn fail(&self, attempt: u64, error: &LoginError) {
@@ -137,6 +164,18 @@ mod tests {
                 "Agent Relay refused to finish this sign-in. Try again.",
             ),
         ];
+        // A site without the exchange cannot finish it however often it is
+        // tried, so these ask for the site to be updated instead.
+        let outdated = [404, 405].map(|status| {
+            (
+                CloudError::Status {
+                    status,
+                    message: Some("Not Found synthetic-verifier".into()),
+                },
+                "This Agent Relay site cannot finish browser sign-in. Ask its administrator to update it.",
+            )
+        });
+        let cases = cases.into_iter().chain(outdated);
         for (error, message) in cases {
             let ended = exchange_failed(&error);
             assert_eq!(ended.state, "error");

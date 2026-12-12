@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **Browser sign-in reports a sign-in it could not finish.** On macOS, Linux and Windows, when Agent Relay cannot be reached or refuses to finish a browser sign-in after you approve it, the sign-in screen now says so and asks you to try again. Before, the app appeared signed in on a short-lived session that later failed with permission errors.
+- **Browser sign-in reports a sign-in it could not finish.** On macOS, Linux and Windows, when Agent Relay cannot be reached or refuses to finish a browser sign-in after you approve it, Agent Relay now says so and asks you to try again. Before, the app appeared signed in on a short-lived session that later failed with permission errors.
 
 - **macOS: VS Code Copilot chats can join Relay again.** Agent Relay recognizes VS Code's newer bundled Copilot runtime path while verifying the running chat.
 

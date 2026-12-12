@@ -435,12 +435,11 @@ impl App {
             let first = !std::mem::replace(&mut state.launch_recorded, true);
             let retire_account_view = state.note_account_identity_change(&previous_account, before);
             let account = state.account();
+            // Signed in, the error is why a renewal did not finish; the session stays.
             match account.state {
-                SignInState::Denied | SignInState::Expired | SignInState::Error => {
-                    state.sign_in_error = account.error.clone();
-                }
                 SignInState::SignedOut => {}
-                _ => state.sign_in_error = None,
+                SignInState::PendingApproval | SignInState::Preparing => state.sign_in_error = None,
+                _ => state.sign_in_error = account.error.clone(),
             }
             if account.state != SignInState::PendingApproval && !state.connecting_workspace() {
                 state.sign_in_link = None;

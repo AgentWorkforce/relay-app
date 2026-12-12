@@ -474,6 +474,10 @@ Sign-in (`relay::account`):
    site is turned away. A trade that fails (Cloud unreachable, a refusal, or
    an answer with no refresh token) ends the attempt in `error` with fixed
    words saying which and to try again; the handoff session is never kept.
+   A renewal while signed in keeps the current session and shows the reason
+   as the account's `error` until a later sign-in finishes, and
+   `browser_bearer` (as `connect_workspace` uses it) answers `not_signed_in`
+   with the same words.
 2. **Who and where.** `whoami`; the workspace is `workspace`, else Cloud's
    current one.
 3. **Kept.** The session is kept in the agent store's

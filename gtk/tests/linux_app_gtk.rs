@@ -3210,6 +3210,32 @@ fn sign_in_again_notice_shows_while_cloud_calls_need_a_new_sign_in(
     case.pump(|case| sign_in_again_notice(case).is_some_and(|notice| !notice.is_visible()));
 }
 
+/// A renewal whose browser sign-in could not be finished leaves the app
+/// signed in and says why under Account health, as on macOS; the next
+/// snapshot without the reason clears it.
+fn a_failed_renewal_says_why_while_signed_in(runtime: &tokio::runtime::Runtime) {
+    const REASON: &str =
+        "Agent Relay refused to finish this sign-in (HTTP 500). Try again.";
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.app.go(Page::Settings(Pane::Account));
+    let mut failed = workspace_snapshot();
+    failed["account"]["auth_health"] = json!("sign_in_required");
+    failed["account"]["error"] = json!(REASON);
+    case.set_state(failed);
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.sign_in_error.as_deref() == Some(REASON))
+    });
+    assert_eq!(case.app.view(), Some(View::Connected));
+    case.app.render_settings();
+    assert!(case.settings_labels().contains(&REASON.to_string()));
+    case.set_state(workspace_snapshot());
+    case.pump(|case| case.app.with_state(|state| state.sign_in_error.is_none()));
+    case.app.render_settings();
+    assert!(!case.settings_labels().contains(&REASON.to_string()));
+}
+
 fn quota_notice_opens_billing_and_suppresses_repeats(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
@@ -6208,6 +6234,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "sign_in_again_notice_shows_while_cloud_calls_need_a_new_sign_in",
         sign_in_again_notice_shows_while_cloud_calls_need_a_new_sign_in,
+    ),
+    (
+        "a_failed_renewal_says_why_while_signed_in",
+        a_failed_renewal_says_why_while_signed_in,
     ),
     (
         "capacity_notice_names_the_plan_and_opens_billing",

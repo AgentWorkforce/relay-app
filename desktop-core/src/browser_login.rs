@@ -250,9 +250,11 @@ async fn respond(stream: &mut TcpStream, success: bool) {
     let (status, body) = if success {
         (
             "200 OK",
+            // The return is only the approval: the core still has to trade it
+            // for a session, so the page does not say the computer is in.
             page(
-                "This computer is connected",
-                "You're signed in to Agent Relay. This tab closes on its own.",
+                "Sign-in approved",
+                "Return to Agent Relay to finish. This tab closes on its own.",
                 CLOSE_TAB,
             ),
         )
@@ -334,10 +336,14 @@ mod tests {
             assert!(!body.contains("{{"));
             assert_eq!(body.contains("window.close()"), success);
             assert!(body.contains(if success {
-                "<h1>This computer is connected</h1>"
+                "<h1>Sign-in approved</h1>"
             } else {
                 "<h1>Sign-in failed</h1>"
             }));
+            if success {
+                assert!(body.contains("Return to Agent Relay to finish."));
+                assert!(!body.contains("connected") && !body.contains("signed in"));
+            }
         }
     }
 
