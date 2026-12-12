@@ -18,6 +18,7 @@
 //! Cloud, and there is no fallback: with neither provider usable, Skip is
 //! unavailable.
 
+use crate::contract::cloud_transcript::{CloudAnswer, CloudSessionContext, Fact};
 use crate::contract::skip_panel::SkipPanelState;
 use agent_relay_node::platform::exe;
 use agent_relay_node::platform::process::{own_group_tokio, Group};
@@ -423,6 +424,36 @@ pub fn prompt(turns: &[(String, String)]) -> String {
     prompt
 }
 
+/// What Skip is told of a Cloud session whose details it is not given.
+pub const CLOUD_WITHHELD: &str = "Its transcript, id, title, owner, project, repository, branch and machine are not included. Don't guess them, and don't call the session empty, missing or hidden.";
+
+/// `turns` with what Skip may know of a Cloud session before the page:
+/// how Cloud answered and which facts about it are known, and nothing of
+/// the session itself. An error stays a refusal or unavailability.
+pub fn with_cloud(
+    turns: &[(String, String)],
+    cloud: &CloudSessionContext,
+) -> Vec<(String, String)> {
+    let answer = match cloud.answer {
+        CloudAnswer::Events => "withheld (Agent Relay Cloud returned events)",
+        CloudAnswer::Empty => "none returned (Agent Relay Cloud returned no events)",
+        CloudAnswer::Refused => "refused (Agent Relay Cloud refused this desktop)",
+        CloudAnswer::Unavailable => "unavailable (Agent Relay Cloud gave no usable answer)",
+    };
+    let fact = |known: bool| if known { "known" } else { "unknown" };
+    let note = format!(
+        "Cloud session context: {answer}. Upload generation: {}. Publication: {}. {CLOUD_WITHHELD}",
+        fact(cloud.generation != Fact::Unknown),
+        fact(cloud.visibility != Fact::Unknown),
+    );
+    let mut turns = turns.to_vec();
+    match turns.first_mut() {
+        Some((role, content)) if role == "user" => *content = format!("{note}\n\n{content}"),
+        _ => turns.insert(0, ("user".into(), note)),
+    }
+    turns
+}
+
 /// A provider's error, without the JSON it may be wrapped in, cut short.
 fn plain(message: &str) -> String {
     let inner = serde_json::from_str::<Value>(message.trim())
@@ -451,6 +482,8 @@ pub(crate) use stream::Reader;
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod fake_cloud_tests;
 #[cfg(test)]
 mod regression_tests;
 #[cfg(all(test, windows))]

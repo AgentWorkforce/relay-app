@@ -3,7 +3,10 @@
 //! transcript entries the apps already draw.
 
 use super::*;
-use crate::contract::cloud_transcript::{CloudTranscriptPage, CloudTranscriptParams};
+use crate::contract::cloud_transcript::{
+    CloudAnswer, CloudSessionContext, CloudTranscriptPage, CloudTranscriptParams,
+};
+use agent_relay_node::relay::cloud_session::CloudAccess;
 use agent_relay_node::relay::contract::transcript::LocalTranscriptEntry;
 
 /// The page size when none is asked for, and the most Cloud gives.
@@ -20,6 +23,17 @@ pub(super) async fn read(
             session_id: request.session_id.clone(),
         },
     )?;
+    let response = core
+        .plugins
+        .cloud
+        .request("GET", events_query(&path, &request), None)
+        .await
+        .map_err(overview_error)?;
+    page(&response)
+}
+
+/// The events route under `path` for `request`'s page.
+fn events_query(path: &str, request: &CloudTranscriptParams) -> String {
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let mut query = format!("{path}/events?order=desc&limit={limit}");
     if let Some(cursor) = request
@@ -30,13 +44,87 @@ pub(super) async fn read(
         query.push_str("&cursor=");
         query.push_str(&segment(cursor));
     }
-    let response = core
-        .plugins
-        .cloud
-        .request("GET", query, None)
-        .await
-        .map_err(overview_error)?;
-    page(&response)
+    query
+}
+
+/// What the local Skip assistant may be told of `session_id`, asked of
+/// Cloud in the signed-in session's workspace. Nothing of the session
+/// itself comes back: Cloud names no generation or publication, so its
+/// transcript and details are withheld (see [`CloudSessionContext`]).
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "Skip's ask path takes this with T1396's retrieval"
+    )
+)]
+pub(crate) async fn assistant_context(
+    cloud: &dyn CloudAccess,
+    session_id: &str,
+) -> CloudSessionContext {
+    let Some(account) = cloud.account() else {
+        return CloudSessionContext::unknown(CloudAnswer::Unavailable);
+    };
+    let Ok(path) = session_path_for(&account.workspace_id, session_id) else {
+        return CloudSessionContext::unknown(CloudAnswer::Unavailable);
+    };
+    let request = CloudTranscriptParams {
+        session_id: session_id.to_string(),
+        cursor: None,
+        limit: None,
+    };
+    let response = cloud
+        .request("GET", events_query(&path, &request), None)
+        .await;
+    CloudSessionContext::unknown(answer_of(session_id.trim(), response))
+}
+
+/// What Cloud's answer for `session_id` was, without its contents. An
+/// error is a refusal or unavailability, never a session that is absent or
+/// hidden.
+fn answer_of(session_id: &str, response: Result<Value, CloudError>) -> CloudAnswer {
+    let body = match response {
+        Ok(body) => body,
+        Err(error) => return answer_of_error(&error),
+    };
+    if !matches!(body["isError"], Value::Null | Value::Bool(false))
+        || !body["error"].is_null()
+        || body["sessionId"].as_str() != Some(session_id)
+    {
+        return CloudAnswer::Unavailable;
+    }
+    let Some(events) = body["events"].as_array() else {
+        return CloudAnswer::Unavailable;
+    };
+    let foreign = events.iter().any(|event| {
+        let named = &event["sessionId"];
+        !named.is_null() && named.as_str() != Some(session_id)
+    });
+    match (foreign, events.is_empty()) {
+        (true, _) => CloudAnswer::Unavailable,
+        (false, true) => CloudAnswer::Empty,
+        (false, false) => CloudAnswer::Events,
+    }
+}
+
+/// A Cloud error as a refusal (the workspace or sign-in was refused) or
+/// as unavailability (attestation, Cloud's own failure, unreachable).
+fn answer_of_error(error: &CloudError) -> CloudAnswer {
+    match error {
+        CloudError::Status { message, .. }
+            if message
+                .as_deref()
+                .is_some_and(|message| message.contains("attestation_unavailable")) =>
+        {
+            CloudAnswer::Unavailable
+        }
+        CloudError::Status {
+            status: 401 | 403, ..
+        }
+        | CloudError::Rejected
+        | CloudError::GateOnly { .. } => CloudAnswer::Refused,
+        _ => CloudAnswer::Unavailable,
+    }
 }
 
 /// Cloud's events page as transcript entries.
@@ -131,6 +219,9 @@ fn recorded_call(content: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
         && arguments.starts_with("{\"")
 }
+
+#[cfg(test)]
+mod fake_cloud_tests;
 
 #[cfg(test)]
 mod tests {

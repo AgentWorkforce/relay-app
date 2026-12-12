@@ -27,3 +27,65 @@ pub struct CloudTranscriptPage {
     /// Where the next, older page starts; absent at the session's start.
     pub next_cursor: Option<String>,
 }
+
+/// A fact about an uploaded session that only an authoritative Cloud field
+/// may state. Nothing else (a timestamp, an event id, a cursor, a summary's
+/// time, the transcript's status) stands in for it: without that field it
+/// is `Unknown`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fact<T> {
+    Known(T),
+    Unknown,
+}
+
+/// Which upload of a session a page is from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Generation {
+    Current,
+    Stale,
+}
+
+/// Whether the session's owner published it to the workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visibility {
+    Published,
+    Hidden,
+}
+
+/// What Cloud answered when asked for a session's events, without any of
+/// them: never its transcript, id, title, owner, project, repository,
+/// branch or machine.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CloudAnswer {
+    /// Events for the session asked about.
+    Events,
+    /// No events.
+    Empty,
+    /// Cloud refused this desktop's workspace or sign-in.
+    Refused,
+    /// No trustworthy answer: an error, attestation unavailable, Cloud
+    /// unreachable, or a page that is not the session's.
+    Unavailable,
+}
+
+/// What the local Skip assistant may be told of one Cloud session. Built by
+/// the core, never sent on the wire. Cloud sends no generation or
+/// publication field today, so both are `Unknown` and the session's
+/// transcript and details are withheld whatever Cloud answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CloudSessionContext {
+    pub answer: CloudAnswer,
+    pub generation: Fact<Generation>,
+    pub visibility: Fact<Visibility>,
+}
+
+impl CloudSessionContext {
+    /// `answer` with neither fact known.
+    pub fn unknown(answer: CloudAnswer) -> CloudSessionContext {
+        CloudSessionContext {
+            answer,
+            generation: Fact::Unknown,
+            visibility: Fact::Unknown,
+        }
+    }
+}
