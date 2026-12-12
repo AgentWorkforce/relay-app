@@ -57,7 +57,16 @@ export default defineLayeredAgent({
   // The Agent Relay sessions MCP (module 0.1.9): the lead can search and read
   // the team's shared sessions as agent-relay-sessions. The host role grants
   // ssm:GetParameter on exactly this parameter.
-  relaySessions: { tokenParam: `/relaycast-agent-host/${stage}/relay-sessions-token-relay-app` },
+  // dev runs on the staging Relay deployment (kit 0.1.57 profile): the MCP
+  // endpoint is RELAY_SESSIONS_MCP_URL_STAGING and RELAY_PROFILE=staging, which
+  // needs the host's existing staging CLI login. Pinning it also lets a hot
+  // update rewrite the env file, which kit 0.1.57 refuses while the installed
+  // env names a non-default endpoint and the caller sets neither url nor profile.
+  // prod keeps the kit's production default.
+  relaySessions: {
+    tokenParam: `/relaycast-agent-host/${stage}/relay-sessions-token-relay-app`,
+    ...(stage === "dev" ? { profile: "staging" as const } : {}),
+  },
   repos: ["AgentWorkforce/relay-app"],
   env: { LEDGER_COUNTERPARTS: "macos=app-ui gtk=app-ui" },
   relayDescription: "relay-app layered agent: ledger, sized review flows, releases (EC2, Fable 5.1)",

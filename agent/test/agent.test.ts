@@ -259,6 +259,7 @@ test("the sessions MCP token: read by parameter name only, never exported, never
   // The host role layered-agent creates for this stack grants the read.
   assert.match(agent.envFile, /^RELAY_SESSIONS_PARAM=\/relaycast-agent-host\/dev\/relay-sessions-token-relay-app$/m);
   assert.deepEqual(agent.secrets.find((s) => s.envVar === "RELAY_SESSIONS_PARAM"), { envVar: "RELAY_SESSIONS_PARAM", param: "/relaycast-agent-host/dev/relay-sessions-token-relay-app" });
+  assert.deepEqual(agent.input.relaySessions, { tokenParam: "/relaycast-agent-host/dev/relay-sessions-token-relay-app", profile: "staging" });
   assert.ok(agent.files.some((f) => f.name === "relay-sessions.sh" && f.source === "kit"));
   const script = gunzipSync(Buffer.from(userDataBase64(agent, read), "base64")).toString("utf8");
   assert.doesNotMatch(script, /cld_|Bearer [A-Za-z0-9]/);
@@ -522,4 +523,30 @@ check [ -z "$(git status --porcelain)" ]
 rm -rf .relayflow flows/node_modules
 printf '%s|%s|%s|%s;' "$(git ls-files -v | grep -c '^[a-z]' || true)" "$(grep -c "flows/ overlay" .git/info/exclude || true)" "$(git status --porcelain)" "$(git diff --name-only HEAD origin/main -- flows)"`, "bash", script]).toString();
   assert.equal(out, "|||2;|||2;0|0||;");
+});
+
+test("kit 0.1.57: the layered-agent version this lane deploys with", () => {
+  assert.equal(JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).dependencies["@agentworkforce/layered-agent"], "0.1.57");
+});
+
+test("Relay profile: dev uses the staging sessions MCP and Core; prod keeps the kit defaults", () => {
+  const configUrl = new URL("../agent.config.ts", import.meta.url).href;
+  const evaluate = `const { default: a } = await import(${JSON.stringify(configUrl)}); console.log(JSON.stringify({ relaySessions: a.input.relaySessions, envFile: a.envFile }));`;
+  for (const stage of ["dev", "prod"]) {
+    const rendered = JSON.parse(execFileSync(process.execPath, ["--input-type=module", "--eval", evaluate], {
+      env: { ...process.env, LAYERED_AGENT_STAGE: stage }, encoding: "utf8",
+    })) as { relaySessions: { tokenParam: string; profile?: string; url?: string }; envFile: string };
+    assert.equal(rendered.relaySessions.tokenParam, `/relaycast-agent-host/${stage}/relay-sessions-token-relay-app`);
+    // url and profile together are refused by the kit; the profile supplies the endpoint.
+    assert.equal(rendered.relaySessions.url, undefined);
+    if (stage === "dev") {
+      assert.equal(rendered.relaySessions.profile, "staging");
+      assert.match(rendered.envFile, /^RELAY_SESSIONS_MCP_URL=https:\/\/api\.public-staging\.agentrelay\.com\/cloud\/api\/v1\/mcp\/shared-sessions$/m);
+      assert.match(rendered.envFile, /^RELAY_PROFILE=staging$/m);
+    } else {
+      assert.equal(rendered.relaySessions.profile, undefined);
+      assert.doesNotMatch(rendered.envFile, /^RELAY_SESSIONS_MCP_URL=/m);
+      assert.doesNotMatch(rendered.envFile, /^RELAY_PROFILE=/m);
+    }
+  }
 });
