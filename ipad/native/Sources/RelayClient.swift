@@ -97,6 +97,8 @@ struct RelayAgent: Identifiable, Hashable, Sendable {
     /// A person's display name; empty for agents.
     var displayName = ""
     var lastSeen: Date?
+    var registrationID = ""
+    var lastMessageAt: Date?
     /// The turn the agent's desktop publishes (`metadata.activity.turn`).
     var activityTurn: AgentTurn?
     /// When the turn or the doing line last changed (`metadata.activity.updated_ms`).
@@ -141,6 +143,7 @@ struct RelayAgent: Identifiable, Hashable, Sendable {
 
     init(relay data: JSONObject) {
         name = string(data["name"])
+        registrationID = string(data["id"])
         address = string(data["address"]).isEmpty ? name : string(data["address"])
         id = "relay:\(address)"
         source = .relay
@@ -225,6 +228,9 @@ struct RelayAgent: Identifiable, Hashable, Sendable {
         // `data["cli"]` is copied from a roster entry and may be a guess.
         statedCLI = isHuman ? "" : harnessStated(in: [string(peer?["cli"])])
         subtitle = string(object(data["last_message"])["text"])
+        let lastMessageTime = string(object(data["last_message"])["created_at"])
+        lastMessageAt = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(lastMessageTime))
+            ?? (try? Date.ISO8601FormatStyle().parse(lastMessageTime))
         status = string(data["status"])
         attachable = false
     }
@@ -917,17 +923,52 @@ private enum SecureStore {
             throw RelayAPIError(message: "Sign in again to view session summaries")
         }
     }
-    private func authorizedCloudCall(_ path: String, method: String = "GET", body: JSONObject? = nil) async throws -> JSONObject {
+    private func authorizedCloudCall(_ path: String, method: String = "GET", body: JSONObject? = nil,
+                                     checkScope: () throws -> Void = {}) async throws -> JSONObject {
+        try checkScope()
         let access: String
         if cloudTokenNeedsRefresh() || SecureStore.read("cloudAccessToken") == nil {
             access = try await refreshCloudToken()
         } else {
             access = SecureStore.read("cloudAccessToken") ?? ""
         }
+        try checkScope()
         do { return try await cloudCall(path, token: access, method: method, body: body) }
         catch let failure as RelayAPIError where failure.status == 401 {
+            try checkScope()
             let renewed = try await refreshCloudToken()
+            try checkScope()
             return try await cloudCall(path, token: renewed, method: method, body: body)
+        }
+    }
+    /// Read as the current Cloud account, through the same origin and token
+    /// refresh as sign-in. The view never receives a token or a partial page.
+    func loadSessionWorkGroups() async throws -> SessionWorkGroupsReader.Result {
+        guard let workspaceID = cloudWorkspaceID, let workspaceUUID = UUID(uuidString: workspaceID),
+              hasSavedCloudCredential else { return .unavailable }
+        let generation = sessionGeneration
+        let checkScope = {
+            try Task.checkCancellation()
+            try self.checkSession(generation)
+            guard self.cloudWorkspaceID == workspaceID else { throw CancellationError() }
+        }
+        let scope = workspaceUUID.uuidString.lowercased()
+        return try await SessionWorkGroupsReader.read(workspaceID: scope) { cursor in
+            let response: JSONObject
+            do {
+                response = try await self.authorizedCloudCall(
+                    SessionWorkGroupsReader.path(workspaceID: scope, cursor: cursor), checkScope: checkScope)
+            } catch let failure as RelayAPIError {
+                try checkScope()
+                switch failure.status {
+                case 409: throw SessionWorkGroupsReader.PageError.staleCursor
+                case 404, 405, 501: throw SessionWorkGroupsReader.PageError.unavailable
+                case 401, 403: throw SessionWorkGroupsReader.PageError.denied
+                default: throw failure
+                }
+            }
+            try checkScope()
+            return try SessionWorkGroupsPage.decode(JSONSerialization.data(withJSONObject: response))
         }
     }
     /// Asks the Cloud voice broker to start a GPT-Live session for a call. The
