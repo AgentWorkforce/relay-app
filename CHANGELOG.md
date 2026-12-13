@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS: returning to the first Sessions page waits for its refresh.** When an older history read is still running, Agent Relay keeps the page loading until the replacement read finishes.
+- **macOS: Sessions keeps showing progress until your updated search finishes.**
 
 - **macOS: VS Code Copilot chats can join Relay again.** Agent Relay recognizes VS Code's newer bundled Copilot runtime path while verifying the running chat.
 

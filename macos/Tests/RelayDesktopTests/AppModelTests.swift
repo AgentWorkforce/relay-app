@@ -383,6 +383,60 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(model.queriedLocalSessions?.count, 0)
     }
 
+    func testCancelledRefreshCallerStillLetsFirstPageLoad() async {
+        let heldRead = DispatchSemaphore(value: 0)
+        defer { heldRead.signal() }
+        let freshReads = Locked(0)
+        core.on("uploader.sessions.query") { params in
+            let query = params["query"] as? String ?? ""
+            if query == "fresh" {
+                freshReads.value += 1
+                if freshReads.value == 1 { heldRead.wait() }
+            }
+            return ["sessions": [["source": "codex", "session_id": query.isEmpty ? "initial" : query,
+                                  "title": query, "is_agent": false, "included": false, "status": "not_shared"]],
+                    "local_sessions": [], "revision": 42, "unchanged": false,
+                    "verification_pending": false, "candidates_scanned": 1, "next_cursor": NSNull()]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        await model.connectionRefresh?.value
+        await model.firstSessionPage()
+        let settled = await eventually {
+            !model.isLoadingSessions && !model.relay.isRefreshing && model.relay.sessions.count == 1
+        }
+        guard settled else {
+            XCTFail("Initial session reads did not settle")
+            return
+        }
+
+        model.sessionSearch = "fresh"
+        // Start the refresh before the search debounce can take ownership.
+        let caller = Task { await model.refreshSessions() }
+        let held = await eventually { freshReads.value == 1 && model.isLoadingSessions }
+        guard held else {
+            XCTFail("The first search read did not start")
+            return
+        }
+        var firstPageStarted = false
+        let firstPage = Task {
+            firstPageStarted = true
+            await model.firstSessionPage()
+        }
+        let requested = await eventually { firstPageStarted }
+        XCTAssertTrue(requested)
+        caller.cancel()
+        heldRead.signal()
+        await caller.value
+        await firstPage.value
+
+        XCTAssertEqual(model.sessions.map(\.sessionId), ["fresh"])
+        XCTAssertNil(model.sessionsError)
+        XCTAssertFalse(model.isLoadingSessions)
+    }
+
     func testCoreQueryFencesResponseFromAnEarlierSearch() async throws {
         let oldReply = DispatchSemaphore(value: 0)
         defer { oldReply.signal() }
