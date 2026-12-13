@@ -10,7 +10,7 @@ use agent_relay_node::relay::cloud_session::{
 use agent_relay_node::relay::daemon::Core;
 use agent_relay_node::relay::hosted_mcp;
 use agent_relay_node::relay::state::{Verification, WorkspaceStatus};
-use agent_relay_node::relay::store::{CloudSession, DesktopIdentityClear};
+use agent_relay_node::relay::store::{CloudSession, DesktopIdentityClear, Target};
 use agent_relay_node::relay::workspace::Workspace;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -140,6 +140,16 @@ impl Identities {
         self.forget_cleared_links();
         self.retry_desktop_identity_clears().await;
         self.sync_current_desktop_identities().await;
+    }
+
+    pub(crate) async fn sync_codex_join(&self, target: &Target) -> bool {
+        self.sync_desktop_identities().await;
+        let Some(account) = self.plugins.cloud.account() else {
+            return false;
+        };
+        let generation = self.plugins.cloud.identity_sync_generation();
+        self.sync_payload(&account, generation, Some(target))
+            .is_some_and(|payload| self.state.codex_registration_accepted(&account, generation, &payload))
     }
 
     async fn sync_before(&self, deadline: Instant) -> Option<()> {
@@ -943,6 +953,39 @@ mod tests {
         assert_eq!(identities[0]["web_session_id"], "cse_01AbCdEfGhIjKlMn");
         assert_eq!(identities[1]["name"], "cli");
         assert!(identities[1].get("web_session_id").is_none());
+    }
+
+    #[tokio::test]
+    async fn a_codex_join_requires_this_profiles_accepted_registration() {
+        let (_temp, core, cloud) = core();
+        let chat = registration("skip", "agent-1", KEY);
+        let target = chat.target.clone();
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat, Secret::new("fixture")));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1},
+            "synced": 0,
+            "skipped": [{"agent_id": "agent-1", "reason": "unverified"}],
+        }));
+        assert!(!core.sync_codex_join(&target).await);
+
+        // A renewed account generation gets a new snapshot.
+        cloud.identity_sync_generation.fetch_add(1, Ordering::SeqCst);
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1},
+            "synced": 1,
+        }));
+        assert!(core.sync_codex_join(&target).await);
+        assert!(!core.sync_codex_join(&Target::new(SessionKind::Codex, "another-chat")).await);
+
+        // Acceptance at one origin cannot cover another profile's endpoint.
+        *cloud.site.lock().unwrap() = Some("https://staging.agentrelay.com".into());
+        *cloud.failure.lock().unwrap() = Some(CloudError::Unreachable);
+        assert!(!core.sync_codex_join(&target).await);
     }
 
     #[tokio::test]

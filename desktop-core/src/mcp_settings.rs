@@ -226,7 +226,7 @@ impl Installer {
             self.helper.set_profile_sockets(
                 &config.paths.socket,
                 &session,
-                crate::claude_attestation::server_for(config),
+                agent_relay_node::relay::hosted_mcp::server_for(config),
             );
             if let Some(executable) = own_copy {
                 self.helper.set_own_copy(executable, &config.app_data_dir);

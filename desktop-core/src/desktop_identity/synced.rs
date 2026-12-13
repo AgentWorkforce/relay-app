@@ -46,6 +46,38 @@ impl DesktopIdentitySync {
             })
     }
 
+    pub(super) fn codex_registration_accepted(
+        &self,
+        account: &CloudAccount,
+        generation: u64,
+        current: &Payload,
+    ) -> bool {
+        let Some(identity) = current.body["identities"].as_array().and_then(|rows| {
+            rows.iter()
+                .find(|row| row["native_session"]["kind"] == "codex")
+        }) else {
+            return false;
+        };
+        let Some(agent_id) = identity["agent_id"].as_str() else {
+            return false;
+        };
+        self.synced
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|snapshot| {
+                snapshot.account == *account
+                    && snapshot.generation == generation
+                    && snapshot.at.elapsed() < REFRESH
+                    && snapshot.payload.relay_workspace == current.relay_workspace
+                    && snapshot.payload.body["source_id"] == current.body["source_id"]
+                    && snapshot.payload.body["identities"]
+                        .as_array()
+                        .is_some_and(|rows| rows.contains(identity))
+                    && snapshot.accepted_agents.contains(agent_id)
+            })
+    }
+
     pub(super) fn claude_sender_synced(
         &self,
         account: &CloudAccount,
@@ -93,7 +125,18 @@ impl DesktopIdentitySync {
                             .payload
                             .claude_senders
                             .iter()
-                            .all(|sender| snapshot.accepted_agents.contains(sender.agent_id())))
+                            .all(|sender| snapshot.accepted_agents.contains(sender.agent_id()))
+                            && snapshot.payload.body["identities"]
+                                .as_array()
+                                .is_some_and(|rows| {
+                                    rows.iter()
+                                        .filter(|row| row["native_session"]["kind"] == "codex")
+                                        .all(|row| {
+                                            row["agent_id"].as_str().is_some_and(|id| {
+                                                snapshot.accepted_agents.contains(id)
+                                            })
+                                        })
+                                }))
             })
     }
 

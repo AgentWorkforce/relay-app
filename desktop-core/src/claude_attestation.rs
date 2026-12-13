@@ -109,10 +109,6 @@ const CLOUD_SESSIONS_SERVER: &str = "agent-relay-sessions";
 /// Set in a Claude Code on the web (remote) session; either one is enough.
 const REMOTE_ENV: &str = "CLAUDE_CODE_REMOTE";
 const REMOTE_SESSION_ENV: &str = "CLAUDE_CODE_REMOTE_SESSION_ID";
-/// Longest profile id kept readable in a server name. Claude tool names are
-/// at most 64 characters, and `mcp__agent-relay-<id>__list_relay_spawn_targets`
-/// stays within that.
-const PROFILE_ID_MAX: usize = 20;
 /// The session-socket route the hook asks.
 pub const ROUTE: &str = "/claude/attestation";
 /// Longest `tool_use_id` signed.
@@ -308,43 +304,6 @@ impl<'a> Claims<'a> {
     }
 }
 
-/// The hosted MCP server name this core's build writes into Claude Code and
-/// Codex: [`SERVER`] for the core on the default socket and for the
-/// development build, whose clients are private. A site profile build's core
-/// runs on `core.<bundle id>.sock` beside Agent Relay's, so its entry is
-/// `agent-relay-<profile id>`: the bundle id from that socket name, without
-/// Agent Relay's own `com.agentrelay.desktop.` prefix, in letters, digits and
-/// `-`. An id too long for Claude's tool names is a digest of it instead.
-pub fn server_for(config: &agent_relay_node::relay::daemon::Config) -> String {
-    use agent_relay_node::relay::{local::is_development, paths};
-    if is_development(config) || config.paths.socket == paths::default_socket(&config.home) {
-        return SERVER.into();
-    }
-    let name = config
-        .paths
-        .socket
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let name = name.strip_prefix("core.").unwrap_or(&name);
-    let name = name.strip_suffix(".sock").unwrap_or(name);
-    let bundle = name.strip_prefix("com.agentrelay.desktop.").unwrap_or(name);
-    let id: String = bundle
-        .chars()
-        .map(|c| match c {
-            'a'..='z' | '0'..='9' | '-' => c,
-            'A'..='Z' => c.to_ascii_lowercase(),
-            _ => '-',
-        })
-        .collect();
-    let id = if id.is_empty() || id.len() > PROFILE_ID_MAX {
-        format!("{:x}", Sha256::digest(bundle.as_bytes()))[..12].to_string()
-    } else {
-        id
-    };
-    format!("{SERVER}-{id}")
-}
-
 /// The PreToolUse matcher for `server`: [`MATCHER`] for Agent Relay's own;
 /// for a profile build's, its user-scope server and the cloud Agent Relay
 /// connectors and web-plugin servers, so its chats are redirected to it too.
@@ -446,7 +405,7 @@ pub fn remote_session(env: impl Fn(&str) -> Option<String>) -> bool {
     remote || env(REMOTE_SESSION_ENV).is_some_and(|id| !id.trim().is_empty())
 }
 
-/// A profile build's server name as [`server_for`] writes it.
+/// A profile build's hosted MCP server name.
 fn profile_server(server: &str) -> bool {
     server
         .strip_prefix(SERVER)

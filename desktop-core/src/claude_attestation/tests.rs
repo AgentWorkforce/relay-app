@@ -295,6 +295,7 @@ fn core_on(socket: &str, app_data: &str) -> agent_relay_node::relay::daemon::Con
 #[cfg(unix)]
 #[test]
 fn a_profile_build_names_its_own_server_and_only_its_tools() {
+    use agent_relay_node::relay::hosted_mcp::server_for;
     let production = core_on("/home/me/.agentworkforce/desktop/core.sock", "/a/desktop");
     assert_eq!(server_for(&production), SERVER);
     assert_eq!(server_for(&core_on("/s/core.dev.sock", "/a/x.dev")), SERVER);

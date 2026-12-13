@@ -457,9 +457,10 @@ impl AccountPlugin for Plugin {
     ) -> Option<BoxFuture<'a, Result<Value, OutboundError>>> {
         if request.path == "/codex/stop-hook" && request.method == "POST" {
             if let Ok(fields) = serde_json::from_slice::<Value>(&request.body) {
-                if fields["hook_event_name"] == "PreToolUse"
-                    && matches!(fields["tool_name"].as_str(), Some("mcp__agent_relay__join_relay" | "mcp__agent-relay__join_relay"))
-                {
+                // A stale shared Codex matcher can still reach multiple
+                // sockets. Admit a join only at the profile serving its MCP entry.
+                let server = agent_relay_node::relay::hosted_mcp::server_for(&outbound.core.config);
+                if crate::codex_join::matches(&server, &fields) {
                     return Some(Box::pin(crate::codex_join::route(outbound, pid, uid, fields)));
                 }
             }

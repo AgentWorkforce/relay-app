@@ -25,14 +25,8 @@ pub(super) fn install(
             document
                 .get("mcp_servers")
                 .and_then(Item::as_table_like)
-                .is_some_and(|servers| {
-                    servers.iter().any(|(_, server)| {
-                        server.get("url").and_then(Item::as_str) == Some(endpoint.as_str())
-                            && server.get("enabled").and_then(Item::as_bool) != Some(false)
-                            && server.get("http_headers_helper").and_then(Item::as_str)
-                                == Some(helper)
-                    })
-                })
+                .and_then(|servers| servers.get(name))
+                .is_some_and(|server| verification::codex(server, Some(&endpoint), Some(helper)))
         })
 }
 
