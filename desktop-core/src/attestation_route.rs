@@ -85,6 +85,7 @@ fn handoff_refused(error: &CloudError) -> Option<OutboundError> {
         CloudError::SignedOut => "Agent Relay is signed out, so the hosted service cannot take this chat's proof. Sign in to Agent Relay, then retry.",
         CloudError::Rejected | CloudError::Status { status: 401, .. } => "The hosted service no longer accepts Agent Relay's sign-in. Sign in to Agent Relay again, then retry.",
         CloudError::GateOnly { .. } => "This workspace is gate-only, so hosted Agent Relay tools are not available to this chat.",
+        CloudError::AccessBlocked(_) => "Cloudflare Access refused this Desktop connection. Check this profile's access configuration and retry.",
         CloudError::Status { status: 400, .. } => "The hosted service refused this chat's proof as unusable (HTTP 400). Sign out of Agent Relay and sign in again, then retry. Retrying without that will not help.",
         CloudError::Status { status: 403, .. } => "The hosted service does not accept this computer's chat key (HTTP 403). Keep Agent Relay open for about a minute so it syncs the key again, then retry. If it keeps happening, sign out of Agent Relay and sign in again.",
         CloudError::Status { status: 404, .. } => "The hosted service does not take Claude chat proofs for this workspace (HTTP 404). Check that Agent Relay is signed in to the workspace this chat uses.",
@@ -101,6 +102,7 @@ pub(crate) fn handoff_failure(error: &CloudError) -> String {
         CloudError::Rejected => "failed: sign-in rejected".into(),
         CloudError::Status { status, .. } => format!("failed: HTTP {status}"),
         CloudError::Unreachable => "failed: Cloud unreachable".into(),
+        CloudError::AccessBlocked(_) => "failed: Cloudflare Access blocked".into(),
         CloudError::GateOnly { .. } => "failed: gate-only workspace".into(),
     }
 }

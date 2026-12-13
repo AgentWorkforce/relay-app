@@ -49,7 +49,7 @@ fn read_failure_is_transient(error: &CloudError) -> bool {
     match error {
         CloudError::Unreachable => true,
         CloudError::Status { status, .. } => matches!(status, 408 | 429 | 500..=599),
-        CloudError::SignedOut | CloudError::Rejected | CloudError::GateOnly { .. } => false,
+        CloudError::SignedOut | CloudError::Rejected | CloudError::GateOnly { .. } | CloudError::AccessBlocked(_) => false,
     }
 }
 
