@@ -299,15 +299,15 @@ fn a_profile_build_names_its_own_server_and_only_its_tools() {
     let production = core_on("/home/me/.agentworkforce/desktop/core.sock", "/a/desktop");
     assert_eq!(server_for(&production), SERVER);
     assert_eq!(server_for(&core_on("/s/core.dev.sock", "/a/x.dev")), SERVER);
-    let profile = core_on("/s/core.com.agentrelay.desktop.devaws.sock", "/a/p");
+    let profile = core_on("/s/core.com.agentrelay.desktop.devaws.sock", "/a/com.agentrelay.desktop.devaws");
     assert_eq!(server_for(&profile), "agent-relay-devaws");
     assert_eq!(
-        server_for(&core_on("/s/core.devaws.sock", "/a/p")),
+        server_for(&core_on("/s/core.devaws.sock", "/a/com.agentrelay.desktop.devaws")),
         "agent-relay-devaws"
     );
     let long = server_for(&core_on(
         "/s/core.a-very-long-profile-identifier.sock",
-        "/a/p",
+        "/a/a-very-long-profile-identifier",
     ));
     assert_eq!(long.len(), SERVER.len() + 1 + 12);
     assert!(long.len() + "mcp____join_relay".len() <= 64);

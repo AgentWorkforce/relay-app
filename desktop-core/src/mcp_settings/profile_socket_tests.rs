@@ -376,6 +376,44 @@ fn another_alias_does_not_verify_a_codex_entry_pointing_to_staging() {
     assert_eq!(fs::read_to_string(file).unwrap(), text);
 }
 
+#[cfg(unix)]
+#[test]
+fn codex_reclaims_a_renamed_profiles_wrapper_by_its_pinned_command() {
+    let root = tempfile::tempdir().unwrap();
+    let old_server = "agent-relay-acme-eu";
+    let new_server = "agent-relay-aabb1234aabb";
+    let command = "probe mcp-headers --socket /run/dotted.sock";
+    let old = codex_header_helper::expected(root.path(), old_server, command).unwrap();
+    let new = codex_header_helper::expected(root.path(), new_server, command).unwrap();
+    let other = codex_header_helper::expected(
+        root.path(),
+        "agent-relay-alpha",
+        "probe mcp-headers --socket /run/alpha.sock",
+    )
+    .unwrap();
+    let endpoint = binding().endpoint().unwrap();
+    let text = format!(
+        "[mcp_servers.{old_server}]\nurl = {endpoint:?}\nhttp_headers_helper = {old:?}\n\
+         enabled_tools = ['join_relay']\n\
+         [mcp_servers.agent-relay-alpha]\nurl = {endpoint:?}\nhttp_headers_helper = {other:?}\n"
+    );
+    let updated = codex::render_as(&text, &endpoint, &new, new_server, &mut |_| panic!()).unwrap();
+    let config: toml_edit::DocumentMut = updated.parse().unwrap();
+    let servers = config["mcp_servers"].as_table_like().unwrap();
+    assert!(servers.get(old_server).is_none());
+    assert_eq!(
+        servers.get(new_server).unwrap()["http_headers_helper"].as_str(),
+        Some(new.as_str())
+    );
+    assert!(servers.get(new_server).unwrap()["enabled_tools"]
+        .as_array()
+        .is_some());
+    assert_eq!(
+        servers.get("agent-relay-alpha").unwrap()["http_headers_helper"].as_str(),
+        Some(other.as_str())
+    );
+}
+
 #[test]
 fn the_default_socket_leaves_every_command_as_it_was() {
     let root = tempfile::tempdir().unwrap();

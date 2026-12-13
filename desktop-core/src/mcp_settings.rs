@@ -390,7 +390,7 @@ fn managed_helper(existing: &str, expected: &str) -> bool {
         codex_header_helper::scope(existing),
         codex_header_helper::scope(expected),
     ) {
-        return old == new;
+        return old == new || codex_header_helper::same_command(existing, expected);
     }
     [" --site ", " \"--site\" "].iter().any(|separator| {
         existing
@@ -411,7 +411,7 @@ fn other_build(existing: &str, expected: &str) -> bool {
         codex_header_helper::scope(existing),
         codex_header_helper::scope(expected),
     ) {
-        return old != new;
+        return old != new && !codex_header_helper::same_command(existing, expected);
     }
     desktop_helper(existing) && helper_socket(existing) != helper_socket(expected)
 }

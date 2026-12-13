@@ -99,6 +99,28 @@ pub(super) fn scope(helper: &str) -> Option<&str> {
     .then_some(parent)
 }
 
+/// A profile can change its server name while keeping its pinned command.
+pub(super) fn same_command(existing: &str, expected: &str) -> bool {
+    let Some((old_scope, new_scope)) = scope(existing).zip(scope(expected)) else {
+        return false;
+    };
+    let Some(((old_root, _), (new_root, _))) =
+        old_scope.rsplit_once('/').zip(new_scope.rsplit_once('/'))
+    else {
+        return false;
+    };
+    let old_file = existing[old_scope.len() + 1..].trim_end_matches('\'');
+    let new_file = &expected[new_scope.len() + 1..];
+    let digest = new_file
+        .strip_prefix("headers-")
+        .and_then(|name| name.strip_suffix(".sh"));
+    old_root == new_root
+        && old_file == new_file
+        && digest.is_some_and(|value| {
+            value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+        })
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
