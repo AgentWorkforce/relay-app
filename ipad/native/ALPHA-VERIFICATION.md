@@ -1,4 +1,108 @@
-# Staging Alpha verification — 1.1 (68)
+# Staging Alpha verification — 1.1 (69)
+
+Build 69 makes the staging agent detail a native session log using the aesthetics
+of `relay-mobile-prototype` at `bc01b257192124573ca298cecd2612d7d6d70a7f`,
+`src/app/c/[id].tsx`. No prototype implementation, sample data or runtime is ported.
+It builds on Sessions search build 68 (`b2cbb28a03001540bc9a391fdbb02b58df7d6cfc`).
+Only staging configurations advance to 69; production remains 64.
+
+The visible Alpha header has a back action, centered session title, harness/name
+and real state, with Summary and the existing Call/Fork/Release actions in a menu.
+The overview card is inside Summary. The log uses plain agent replies, rounded
+input bubbles, 17-point message text, 16-point card corners and expandable tool
+activity with actual outputs. File and message actions keep their existing behavior.
+
+## Data and sync coverage
+
+| Source | Scope and coverage |
+| --- | --- |
+| Cloud `/workspaces/:workspace/reflex/sessions/:session/events` | Existing authorized, paged provider transcript, prompts, replies, tool calls/results and activity; existing cache and polling retained |
+| Relaycast `/v1/dm/conversations/all` | Current-workspace conversation index; bodies are requested only for conversations containing the selected agent |
+| Relaycast `/v1/dm/conversations/:conversation/messages?limit=100&before=...` | Agent's peer DMs, including conversations with other agents and people; not restricted to the mobile person's DM |
+| Relaycast `/v1/console/messages?agent_id=:id&delivery_kind=channel&limit=100&before=...` | Sent channel messages, filtered by immutable registration ID; wrong-agent rows refused |
+| Roster `metadata.activity` | Actual published doing text/timestamp, deduplicated as observed activity; not a fabricated tool trace |
+
+Relay reads use the selected workspace key. They do not impersonate the target,
+mark its conversations read, alter permissions, or fetch unrelated conversation
+bodies. Earlier messages are reachable with paging; live refresh walks multiple
+pages when more than 100 messages arrived while the phone was away. It preserves
+older pages and refuses repeated cursors or malformed pages. Source failures keep
+available rows; denied access purges cached Relay message text. Workspace changes
+clear it and late responses are discarded. Relay data stays in memory only.
+
+Foreground polling normally runs every five seconds, with bounded failure backoff;
+unsupported channel logs are retried after a minute. Backgrounding and leaving the
+chat cancel its polling. New rows follow a reader already at the bottom. Actual
+message IDs and trusted Relay participants deduplicate the person's DM and native
+transcript copies, while distinct peer messages remain distinct. Unknown group
+recipients are not turned into invented handles. Fallback text never becomes an
+approval action.
+
+Unshared sessions display available Relay messages and activity, with a coverage
+note, rather than “No messages yet”. This is not proof of a complete native
+transcript: incoming channel traffic, expired server history, unpublished provider
+events and outputs already shortened upstream cannot be reconstructed. The
+existing session store's per-event shortening remains visibly marked. Long
+available content expands with Show more.
+
+## Backend gap and validation limits
+
+The provider event facade already exists in relay-control:
+`GET /api/v1/workspaces/:workspace/reflex/sessions/:session/events`, behind the
+staging `/cloud` prefix, returning `{sessionId, events, nextCursor}` from the
+workspace-authorized History Reader. A session absent there needs its actual
+provider session ID registered and its events ingested by the session producer.
+Desktop sharing belongs to relay-app's desktop history uploader; hosted/delegated
+agent production belongs to its hosted harness/History integration. No remote
+Desktop transcript capability usable by this mobile client was found; the local
+`sessions.transcript` socket method is not an iOS HTTP endpoint.
+
+For an unshared hosted session, the server owner must provide ingestion under the
+same workspace/native session identity, or an owner-authorized live event facade
+with the same paged event shape (IDs, source/machine, timestamp, role, content,
+tool name/status, truncation and cursor). A mobile view cannot supply missing raw
+prompts or tool output. No backend patch or deployment is made in this change.
+Endpoint contracts were checked in source. The specific phone agent's complete
+name/native session ID and authenticated events response were requested from the
+lead; real staging transcript synchronization is not established by these fixtures.
+
+## Build 69 checks
+
+Xcode 27.0 (27A266a), arm64 iPhone 17 Pro simulator, iOS 27.0 (24A434),
+overnight December 14–15, 2026:
+
+| Check | Result |
+| --- | --- |
+| Staging Debug and complete unit target | 737 passed, 1 production-only skip, 0 failures |
+| New shared/unshared log UI cases | Both passed, including live update, tool expansion and visible Summary menu |
+| Whitespace and public-source check | Passed |
+| Full Alpha shell and Inbox UI smoke paths | 12 passed, 1 opt-in live-sign-in skip, 0 failures |
+| Staging Release device build | Passed, unsigned arm64 Alpha 1.1 (69), bundle/version verified |
+
+Eleven new unit cases cover targeted conversation reads, sender/registration
+binding, older paging, multi-page live catch-up, repeated-cursor refusal,
+unsupported-source recovery, identity encoding, activity deduplication, native/DM
+copy deduplication, group attribution, workspace invalidation and refusal purge.
+The first log UI run exposed a covered toolbar; moving the controls into the
+visible Alpha header fixed it. Superseded receipts are retained outside the repo.
+
+Evidence root `/Volumes/Paris Drive/agent-builds/`:
+
+- `ios-alpha-69-final-unit.xcresult`, `.log`, `-summary.json`:
+  23:21:42–23:22:43 UTC, December 14.
+- `ios-alpha-69-final-ui.xcresult`, `.log`, `-summary.json`: final Alpha smoke run,
+  23:22:47–23:27:40 UTC, December 14; previously known nonfatal frame-dimension warning retained.
+- `ios-alpha-69-header-ui.xcresult`: focused log UI verification after the header fix.
+- `ios-alpha-69-release.log`: unsigned Release check.
+- `ios-alpha-69-open-source.log`: public-source check.
+
+[Simulator screenshots](verification/session-log-69/README.md) are synthetic fixture captures, not live production or
+staging transcript evidence. DerivedData/packages remain on Paris Drive; normal
+temp, two jobs and serial simulator tests keep internal free above 2 GiB.
+Historical macOS/GTK host limitations are recorded below. No main landing,
+signing, archive, release dispatch, TestFlight upload or server deploy is performed.
+
+## Historical verification — 1.1 (68)
 
 Build 68 fixes agent-name search in Sessions and makes Date grouping the fallback
 when initiative grouping is unavailable. It builds on Settings build 67 at

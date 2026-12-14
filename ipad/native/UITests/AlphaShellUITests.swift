@@ -19,7 +19,7 @@ final class AlphaShellUITests: XCTestCase {
         let composer = app.textFields["Message composer"]
         XCTAssertTrue(composer.waitForExistence(timeout: 10))
         XCTAssertEqual(composer.value as? String, "Summarize today's work across my agents.")
-        XCTAssertTrue(app.buttons["Toggle navigation menu"].exists)
+        XCTAssertTrue(app.buttons["Back to Sessions"].exists)
         openDrawer(app)
         app.buttons["Orchestrator"].firstMatch.tap()
         XCTAssertTrue(app.staticTexts["What should your agents do?"].waitForExistence(timeout: 5))
@@ -121,7 +121,7 @@ final class AlphaShellUITests: XCTestCase {
         for _ in 0..<8 where !app.buttons["Log out"].isHittable { app.swipeUp() }
         XCTAssertTrue(app.buttons["Reconnect"].exists)
         XCTAssertTrue(app.buttons["Delete account"].exists)
-        XCTAssertTrue(app.staticTexts["1.1 (68)"].isHittable)
+        XCTAssertTrue(app.staticTexts["1.1 (69)"].isHittable)
         XCTAssertTrue(app.staticTexts["Staging Alpha"].isHittable)
         attach(app, name: "Settings About and account actions")
         app.buttons["Log out"].tap()
@@ -144,6 +144,7 @@ final class AlphaShellUITests: XCTestCase {
     }
 
     private func openDrawer(_ app: XCUIApplication) {
+        if app.buttons["Back to Sessions"].exists { app.buttons["Back to Sessions"].tap() }
         if !app.buttons["Orchestrator"].firstMatch.isHittable {
             app.buttons["Toggle navigation menu"].tap()
         }

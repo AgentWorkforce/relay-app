@@ -483,6 +483,11 @@ private enum SecureStore {
     /// Each session's stored events read so far, by session id, for the app
     /// run and in the disk cache; both cleared at sign-out and workspace switch.
     @Published private(set) var sessionEvents: [String: SessionEventStore] = [:]
+    @Published private(set) var agentRelayLogs: [String: AgentRelayLog] = [:]
+    private var agentRelayLogReads: [String: UUID] = [:]
+    #if DEBUG
+    var agentRelayLogFetch: (@MainActor (String) async throws -> Any)?
+    #endif
     private struct SessionEventRead {
         let token: UUID
         let task: Task<Void, Never>
@@ -2329,6 +2334,77 @@ private enum SecureStore {
     }
     // MARK: Session events
 
+    func usesAgentSessionLog(for agent: RelayAgent) -> Bool {
+        #if RELAY_STAGING
+        !agent.isHuman && agent.source != .channel && attachedID == nil
+        #else
+        false
+        #endif
+    }
+
+    func agentRelayLogKey(for agent: RelayAgent) -> String { agent.id + "|" + agent.sessionID }
+
+    func agentRelayLog(for agent: RelayAgent) -> AgentRelayLog? { agentRelayLogs[agentRelayLogKey(for: agent)] }
+
+    /// Independent of History/summary availability. Reads only documented
+    /// workspace-key APIs; it neither adopts an agent token nor marks other
+    /// people's conversations read.
+    func refreshAgentRelayLog(for agent: RelayAgent, older: Bool = false) async {
+        guard usesAgentSessionLog(for: agent), paired, !signingOut, selectedConversation == agent.id else { return }
+        let key = agentRelayLogKey(for: agent)
+        guard agentRelayLogReads[key] == nil else { return }
+        let token = UUID()
+        agentRelayLogReads[key] = token
+        defer { if agentRelayLogReads[key] == token { agentRelayLogReads[key] = nil } }
+        let generation = sessionGeneration
+        let workspace = cloudWorkspaceID
+        let base = relaycast
+        func checkScope() throws {
+            try Task.checkCancellation()
+            guard !signingOut, paired, sessionGeneration == generation, cloudWorkspaceID == workspace,
+                  relaycast == base, selectedConversation == agent.id else { throw CancellationError() }
+        }
+        let current = relayAgents.first { $0.id == agent.id || $0.name == agent.name } ?? agent
+        var log = agentRelayLogs[key] ?? AgentRelayLog()
+        log.observe(current)
+        if agentRelayLogs[key] != log { agentRelayLogs[key] = log }
+        do {
+            let updated = try await AgentRelayLogReader.read(agent: current, previous: log, older: older) { path in
+                try checkScope()
+                let response: Any
+                #if DEBUG
+                if let fetch = self.agentRelayLogFetch { response = try await fetch(path) }
+                else { response = try await self.api(path) }
+                #else
+                response = try await self.api(path)
+                #endif
+                try checkScope()
+                return response
+            }
+            try checkScope()
+            if agentRelayLogs[key] != updated { agentRelayLogs[key] = updated }
+        } catch is CancellationError {
+            return
+        } catch {
+            guard (try? checkScope()) != nil else { return }
+            let failure = error as? RelayAPIError
+            if SessionEventsRequest.accessRevoked(status: failure?.status) {
+                // A refusal cannot leave cached third-party message text visible.
+                var refused = AgentRelayLog()
+                refused.denied = true
+                refused.loaded = true
+                refused.observe(current)
+                agentRelayLogs[key] = refused
+            } else {
+                var retained = agentRelayLogs[key] ?? log
+                retained.loaded = true
+                retained.failures += 1
+                retained.unavailable = [404, 405, 501].contains(failure?.status ?? 0)
+                agentRelayLogs[key] = retained
+            }
+        }
+    }
+
     /// Whether the chat can show `agent`'s stored session: it has a session
     /// id and Cloud access is approved.
     func sessionEventsAvailable(for agent: RelayAgent) -> Bool {
@@ -2445,6 +2521,9 @@ private enum SecureStore {
                                        spec: SessionEventsRequest.Spec) async throws -> SessionEventPage {
         if let sessionEventFetch { return try await sessionEventFetch(id, spec) }
         #if DEBUG
+        if AgentSessionLogFixture.missingTranscript, id == "session-builder" {
+            throw RelayAPIError(message: "Synthetic unshared transcript", status: 404, code: "session_not_found")
+        }
         if SessionEventsFixture.covers(id) {
             if SessionEventsFixture.delaysFirstPage, sessionEvents[id]?.loaded != true {
                 guard try await SessionEventsFixture.holdFirstPage() else {
@@ -2476,6 +2555,8 @@ private enum SecureStore {
 
     /// Forgets every session's events, in memory and on disk, and any read in flight.
     private func resetSessionEvents() {
+        agentRelayLogReads = [:]
+        agentRelayLogs = [:]
         sessionEventsGeneration += 1
         sessionEventReads.values.forEach { $0.task.cancel() }
         sessionEventReads = [:]

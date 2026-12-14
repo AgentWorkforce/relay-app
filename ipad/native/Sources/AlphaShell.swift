@@ -43,6 +43,7 @@ struct AlphaShell<Content: View>: View {
     let openConversation: (RelayAgent) -> Void
     let newChat: () -> Void
     let search: () -> Void
+    let sessionHeader: AnyView?
     @ViewBuilder let content: () -> Content
     @State private var drawerOpen = false
     @State private var wideLayout = false
@@ -79,7 +80,10 @@ struct AlphaShell<Content: View>: View {
         .preferredColorScheme(.dark)
     }
 
-    private var header: some View {
+    @ViewBuilder private var header: some View {
+        if let sessionHeader {
+            sessionHeader.frame(height: 58).padding(.horizontal, 8).background(AlphaTheme.background)
+        } else {
         HStack {
             Button(action: toggleDrawer) {
                 Image(systemName: "line.3.horizontal").frame(width: 44, height: 44)
@@ -104,6 +108,7 @@ struct AlphaShell<Content: View>: View {
         .frame(height: page == .settings ? 54 : 44, alignment: .top)
         .padding(.horizontal, page == .settings ? 16 : 8)
         .background(AlphaTheme.background)
+        }
     }
 
     private var drawer: some View {
