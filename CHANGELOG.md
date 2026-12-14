@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- On macOS, Linux and Windows, the history collector picks up the first Codex transcript in a newly created sessions folder while older sessions are still syncing.
+
 - On macOS, Sessions draws task rows as they scroll into view so new sessions appear faster on large pages.
 
 - On macOS, Linux and Windows, Needs your input shows the latest question from each agent at each urgency level. Choose *Show earlier questions* to see the rest. All pending approvals remain visible.

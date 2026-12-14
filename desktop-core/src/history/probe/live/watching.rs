@@ -193,7 +193,16 @@ impl Watching {
         match inventory::Watch::start_paths(paths, move |path| {
             let _ = events.send((Instant::now(), path));
         }) {
-            Ok(watch) => self.watch = Ok(watch),
+            Ok(watch) => {
+                // Close the gap between a new tree appearing and registration.
+                // Send hints through normal admission, debounce and pacing.
+                if let Ok(previous) = &self.watch {
+                    for path in watch.new_rollouts(previous) {
+                        let _ = self.events.send((Instant::now(), Some(path)));
+                    }
+                }
+                self.watch = Ok(watch);
+            }
             Err(reason) if self.watch.is_err() => self.watch = Err(reason),
             Err(_) => {}
         }
