@@ -206,3 +206,35 @@ fn expiry_is_optional_and_answers_are_bounded() {
         "Push main"
     );
 }
+
+#[test]
+fn earlier_questions_fold_by_agent_and_severity_without_settling() {
+    let mut data = OwnerInboxData::default();
+    let mut rows = mixed();
+    for row in &mut rows {
+        row.requester_agent_id = Some("a".into());
+    }
+    let mut old = rows.iter().find(|i| i.request_id == Q_NEW).unwrap().clone();
+    old.request_id = "huq_earlier01".into();
+    old.created_at = "2026-12-01T00:00:01Z".into();
+    let mut other = old.clone();
+    other.request_id = "huq_other0001".into();
+    other.requester_agent_id = Some("b".into());
+    rows.extend([old, other]);
+    data.apply(state(rows, 1));
+    assert_eq!(data.count(), 5);
+    assert_eq!(ids(&data), ["huq_other0001", Q_NEW, P_URGENT, Q_OLD]);
+    assert_eq!(data.earlier_count(), 1);
+    data.filter = OwnerInboxFilter::Approvals;
+    assert_eq!(data.earlier_count(), 0);
+    assert_eq!(ids(&data), [P_URGENT]);
+    data.filter = OwnerInboxFilter::Questions;
+    data.show_earlier = true;
+    assert_eq!(ids(&data).len(), 4);
+    data.show_earlier = false;
+    assert!(data.open_item("huq_earlier01"));
+    assert_eq!(ids(&data).len(), 4);
+    data.open = None;
+    data.settle(Q_NEW);
+    assert!(ids(&data).contains(&"huq_earlier01"));
+}

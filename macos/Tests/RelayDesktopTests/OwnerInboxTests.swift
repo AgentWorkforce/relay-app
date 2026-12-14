@@ -402,3 +402,31 @@ final class OwnerInboxTests: XCTestCase {
                  defaults: UserDefaults(suiteName: "owner-inbox-test-\(UUID())")!)
     }
 }
+
+extension OwnerInboxTests {
+    func testEarlierQuestionsFoldByAgentAndSeverityWithoutSettling() {
+        func question(_ id: String, _ agent: String, _ second: Int, _ severity: OwnerInboxSeverity = .blocking) -> OwnerInboxItem {
+            OwnerInboxItem(alerted: false, createdAt: "2026-12-01T00:00:0\(second)Z", kind: .question,
+                           question: "Synthetic question?", requestId: id, requesterAgentId: agent, severity: severity)
+        }
+        var list = OwnerInboxList()
+        let approval = Self.item(Self.pUrgent, .approval, .urgent, "2026-12-01T00:00:02Z")
+        list.apply(Self.state([question("old", "a", 1), question("new", "a", 5), question("other", "b", 2),
+                               question("normal", "a", 0, .normal), approval], 1))
+        XCTAssertEqual(list.count, 5)
+        XCTAssertEqual(list.shown.map(\.requestId), ["other", "new", Self.pUrgent, "normal"])
+        XCTAssertEqual(list.earlierCount, 1)
+        list.filter = .approvals
+        XCTAssertEqual(list.earlierCount, 0)
+        XCTAssertEqual(list.shown, [approval])
+        list.filter = .questions
+        list.showEarlier = true
+        XCTAssertEqual(list.shown.count, 4)
+        list.showEarlier = false
+        XCTAssertTrue(list.openItem("old"))
+        XCTAssertEqual(list.shown.count, 4)
+        list.open = nil
+        list.settle("new")
+        XCTAssertTrue(list.shown.contains { $0.requestId == "old" })
+    }
+}

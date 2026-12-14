@@ -60,6 +60,8 @@ final class OwnerInboxModel {
         keepAnswer()
     }
 
+    func toggleEarlier() { list.showEarlier.toggle() }
+
     func setFilter(_ filter: OwnerInboxFilter) { list.filter = filter }
 
     /// Sends the open question's answer.

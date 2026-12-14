@@ -212,7 +212,33 @@ public struct OwnerInboxList: Equatable, Sendable {
     }
 
     /// The listed items the filter shows: most severe first, then oldest.
-    public var shown: [OwnerInboxItem] { items.filter { filter.shows($0.kind) } }
+    public var showEarlier = false
+
+    // A newer question isn't proof of settlement. Fold only in the list,
+    // keeping the pending count, notification targets and any draft intact.
+    private var earlier: Set<String> {
+        guard filter.shows(.question) else { return [] }
+        var latest: [OwnerInboxSeverity: [String: String]] = [:]
+        var ids = Set<String>()
+        for item in items.reversed() where item.kind == .question {
+            guard let agent = item.requesterAgentId, !agent.isEmpty else { continue }
+            if let time = latest[item.severity]?[agent] {
+                if time > item.createdAt, item.requestId != open, item.requestId != sending {
+                    ids.insert(item.requestId)
+                }
+            } else {
+                latest[item.severity, default: [:]][agent] = item.createdAt
+            }
+        }
+        return ids
+    }
+
+    public var earlierCount: Int { earlier.count }
+
+    public var shown: [OwnerInboxItem] {
+        let folded = showEarlier ? [] : earlier
+        return items.filter { filter.shows($0.kind) && !folded.contains($0.requestId) }
+    }
 
     public func item(_ requestId: String) -> OwnerInboxItem? { items.first { $0.requestId == requestId } }
 

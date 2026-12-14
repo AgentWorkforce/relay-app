@@ -104,6 +104,7 @@ pub struct OwnerInboxData {
     // Local action/read ordering; a core restart can reset its revision.
     read_epoch: u64,
     pub filter: OwnerInboxFilter,
+    pub show_earlier: bool,
     /// The item opened in place.
     pub open: Option<String>,
     /// An item to open with the next listing (a notification's).
@@ -180,10 +181,51 @@ impl OwnerInboxData {
 
     /// The listed items the filter shows: most severe first, then oldest.
     pub fn shown(&self) -> Vec<&OwnerInboxItem> {
+        let folded = if self.show_earlier {
+            Default::default()
+        } else {
+            self.earlier()
+        };
         self.items
             .iter()
-            .filter(|item| self.filter.shows(item.kind))
+            .filter(|item| {
+                self.filter.shows(item.kind) && !folded.contains(item.request_id.as_str())
+            })
             .collect()
+    }
+
+    pub fn earlier_count(&self) -> usize {
+        self.earlier().len()
+    }
+
+    // Fold only in the list. Keep pending counts, notification targets and drafts.
+    fn earlier(&self) -> std::collections::HashSet<&str> {
+        let mut ids = std::collections::HashSet::new();
+        if !self.filter.shows(OwnerInboxKind::Question) {
+            return ids;
+        }
+        let mut latest = std::collections::BTreeMap::new();
+        for item in self
+            .items
+            .iter()
+            .rev()
+            .filter(|i| i.kind == OwnerInboxKind::Question)
+        {
+            let Some(agent) = item.requester_agent_id.as_deref().filter(|s| !s.is_empty()) else {
+                continue;
+            };
+            let time = latest
+                .entry((item.severity, agent))
+                .or_insert(item.created_at.as_str());
+            let id = item.request_id.as_str();
+            if *time > item.created_at.as_str()
+                && self.open.as_deref() != Some(id)
+                && self.sending.as_deref() != Some(id)
+            {
+                ids.insert(id);
+            }
+        }
+        ids
     }
 
     pub fn item(&self, request_id: &str) -> Option<&OwnerInboxItem> {

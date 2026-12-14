@@ -33,6 +33,14 @@ struct OwnerInboxPage: View {
                         Text(note).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
+                    let count = list.earlierCount
+                    if count > 0 {
+                        Button(list.showEarlier ? "Hide earlier questions" : "Show earlier questions (\(count))") {
+                            inbox.toggleEarlier()
+                        }
+                        .buttonStyle(.link)
+                        .zoomPadding(.vertical, 6)
+                    }
                     items(list)
                     if list.truncated {
                         Text(OwnerInboxCopy.truncated).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)

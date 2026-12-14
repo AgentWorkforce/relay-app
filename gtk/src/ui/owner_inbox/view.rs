@@ -59,6 +59,26 @@ impl App {
         if let Some(note) = data.status_note() {
             list.append(&text(note, &["secondary"]).wrapped());
         }
+        let count = data.earlier_count();
+        if count > 0 {
+            let label = if data.show_earlier {
+                "Hide earlier questions".to_string()
+            } else {
+                format!("Show earlier questions ({count})")
+            };
+            let toggle = gtk::Button::with_label(&label);
+            toggle.set_halign(gtk::Align::Start);
+            toggle.add_css_class("flat");
+            widgets::action_cursor(&toggle);
+            let change = self.on(|app| {
+                app.update_state(|state| {
+                    state.owner_inbox.show_earlier = !state.owner_inbox.show_earlier;
+                });
+                app.render_owner_inbox();
+            });
+            toggle.connect_clicked(move |_| change());
+            list.append(&toggle);
+        }
         self.owner_inbox_items(&list, &data, now);
         if data.truncated {
             list.append(&text(OWNER_INBOX_TRUNCATED, &["caption", "secondary"]).wrapped());
