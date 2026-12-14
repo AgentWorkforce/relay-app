@@ -72,6 +72,10 @@ pub(super) fn make_plan(
         paused: old.state == "paused",
         delta: incremental.then(|| (identities_requested.to_vec(), include)),
         cloud_selection: None,
+        cloud_confirmed: false,
+        attempts: 0,
+        not_before_ms: 0,
+        last_error: None,
     })
 }
 
