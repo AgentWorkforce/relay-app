@@ -312,7 +312,11 @@ pub(super) fn registration_command_for(
         "--method",
         "POST",
         "--path",
-        "/register",
+        // No leading slash: Git Bash (MSYS2), which Claude Code runs Bash
+        // tool commands in on Windows, rewrites `/register` into a Windows
+        // path before the probe sees it (customer-success #12). The probe
+        // takes a route without its slash on every platform.
+        "register",
         "--body",
         &body,
     ];

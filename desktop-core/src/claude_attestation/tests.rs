@@ -240,7 +240,10 @@ fn a_named_join_gives_a_quoted_local_command_without_running_it() {
     }).unwrap();
     assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "deny");
     let reason = output["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
-    for text in ["socket-request", "--path /register", "claude-assistant", "normal command permission check", "shares its conversation", "without name or description"] {
+    // `--path register`, never `/register`, which Git Bash rewrites into a
+    // Windows path (customer-success #12).
+    assert!(!reason.contains("/register"), "{reason}");
+    for text in ["socket-request", "--path register", "claude-assistant", "normal command permission check", "shares its conversation", "without name or description"] {
         assert!(reason.contains(text), "{reason}");
     }
     let command = hook::registration_command_for(Path::new("/Apps/Agent Relay/helper"), Path::new("/tmp/a'b.sock"), &json!({"name":"claude-assistant", "description":"$(not-executed) ' text"})).unwrap();
