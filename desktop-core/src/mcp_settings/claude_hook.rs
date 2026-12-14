@@ -121,7 +121,8 @@ impl Build {
 /// `--dev` and `--server`: one naming exactly this build's session socket, or
 /// none for Agent Relay's. Another build's hook is never ours.
 fn ours_for(hook: &Value, build: &Build, kind: Kind) -> bool {
-    hook["command"].as_str().is_some_and(|command| {
+    // Either form: the one-line command, or the exec form Windows now gets.
+    crate::claude_attestation::hook_command_text(hook).is_some_and(|command| {
         let body = command.trim();
         let body = body.strip_suffix(" --dev").unwrap_or(body).trim_end();
         let (body, socket) = match body.rsplit_once(" --socket ") {
@@ -139,7 +140,31 @@ fn ours(hook: &Value) -> bool {
 }
 
 fn entry(command: &str, build: &Build, kind: Kind) -> Value {
-    let hooks = json!([{"type": "command", "command": command, "timeout": TIMEOUT_SECS}]);
+    entry_in(command, build, kind, cfg!(windows))
+}
+
+/// One hook as Claude Code runs it. With `exec` (Windows), the program and
+/// its words go in `command` and `args`, which Claude runs without a shell:
+/// with no Git Bash it runs a one-line hook in PowerShell, which cannot
+/// parse a quoted program followed by arguments, so the identity hook
+/// failed and every hosted relay tool call was blocked (customer-success
+/// #8/#4). The identity hook keeps failing closed with `onFailure: block`.
+fn hook(command: &str, kind: Kind, exec: bool) -> Value {
+    if exec {
+        if let Some((program, args)) = crate::claude_attestation::exec_form(command) {
+            let mut hook =
+                json!({"type": "command", "command": program, "args": args, "timeout": TIMEOUT_SECS});
+            if kind == Kind::Attestation {
+                hook["onFailure"] = json!("block");
+            }
+            return hook;
+        }
+    }
+    json!({"type": "command", "command": command, "timeout": TIMEOUT_SECS})
+}
+
+fn entry_in(command: &str, build: &Build, kind: Kind, exec: bool) -> Value {
+    let hooks = json!([hook(command, kind, exec)]);
     match kind {
         Kind::Attestation => json!({"matcher": build.matcher, "hooks": hooks}),
         // Every session start: a new chat, a resumed one, after /clear and
