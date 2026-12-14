@@ -807,7 +807,7 @@ pub fn run_background(directory: &Path, startup_id: &str) -> Result<()> {
     ensure!(
         !directory.join("sharing-change.json").exists()
             && !directory.join("session-reset-pending.json").exists(),
-        user_error("A sharing update is incomplete. Run start to recover it before retrying.")
+        user_error("A sharing update is incomplete. Run start to recover it, `agent-relay-probe retry` to try a waiting update now, or `agent-relay-probe sharing cancel` to discard it.")
     );
     let config = read_config(directory)?;
     std::env::set_var("RELAYHISTORY_HOME", directory);
