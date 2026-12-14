@@ -16,6 +16,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - On macOS, Linux and Windows, Needs your input shows when each question or approval was requested in your local time.
 
+- On macOS, Linux and Windows, session transcripts show pasted images inline. Click *Attached image* to collapse a preview.
+
+## v2026.12.2-beta.2
+
 - On macOS, Linux and Windows, the history collector picks up the first Codex transcript in a newly created sessions folder while older sessions are still syncing.
 
 - On macOS, Sessions draws task rows as they scroll into view so new sessions appear faster on large pages.

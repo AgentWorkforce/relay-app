@@ -10,21 +10,6 @@ use gtk4 as gtk;
 /// conversation's column.
 const MAX_HEIGHT: i32 = 360;
 
-/// Opens every attached-image disclosure inside `widget`.
-pub fn expand_attachments(widget: &gtk::Widget) {
-    if widget.widget_name() == "transcript-attached-image" {
-        if let Some(disclosure) = widget.downcast_ref::<gtk::Expander>() {
-            disclosure.set_expanded(true);
-        }
-        return;
-    }
-    let mut child = widget.first_child();
-    while let Some(current) = child {
-        expand_attachments(&current);
-        child = current.next_sibling();
-    }
-}
-
 /// The image at `path`, drawn inline at most [`MAX_HEIGHT`] tall.
 pub fn inline_image(path: &str) -> gtk::Picture {
     let picture = gtk::Picture::for_filename(path);

@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import RelayDesktopCore
 
@@ -528,23 +529,8 @@ private struct TranscriptEntryView: View {
         }
     }
 
-    private var attachment: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Button { expanded.toggle() } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right").zoomFont(size: 9, weight: .semibold)
-                    Text("Attached image")
-                }.zoomFont(size: 12).zoomPadding(.vertical, 4).contentShape(Rectangle())
-            }.buttonStyle(.plain).foregroundStyle(CloudTheme.secondary)
-                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-            if expanded {
-                if let path = entry.imagePath, let image = NSImage(contentsOfFile: path) {
-                    Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
-                        .zoomFrame(maxWidth: 640, maxHeight: 480)
-                        .clipShape(RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Attached image")
-                } else { Text("Image unavailable").foregroundStyle(CloudTheme.secondary) }
-            }
-        }
+    @ViewBuilder private var attachment: some View {
+        if let path = entry.imagePath { TranscriptAttachment(path: path).id(path) }
     }
 
     private var copyButton: some View {
@@ -561,6 +547,50 @@ private struct TranscriptEntryView: View {
         if entry.truncated {
             Text("Long message shortened. Open the original session for the full output.")
                 .zoomFont(.caption).foregroundStyle(CloudTheme.secondary).zoomPadding(8)
+        }
+    }
+}
+
+struct TranscriptAttachment: View {
+    let path: String
+    @State private var expanded = true
+    @State private var image: CGImage?
+    @State private var failed = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button { expanded.toggle() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right").zoomFont(size: 9, weight: .semibold)
+                    Text("Attached image")
+                }.zoomFont(size: 12).zoomPadding(.vertical, 4).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(CloudTheme.secondary)
+                .accessibilityValue(expanded ? "Expanded" : "Collapsed")
+            if expanded {
+                if let image {
+                    Image(decorative: image, scale: 1).resizable().aspectRatio(contentMode: .fit)
+                        .zoomFrame(maxWidth: 640, maxHeight: 480)
+                        .clipShape(RoundedRectangle(cornerRadius: 8)).accessibilityLabel("Attached image")
+                } else if failed {
+                    Text("Image unavailable").foregroundStyle(CloudTheme.secondary)
+                } else {
+                    ProgressView().task {
+                        let file = URL(fileURLWithPath: path)
+                        let preview = await Task.detached(priority: .utility) { () -> CGImage? in
+                            guard let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
+                            return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                kCGImageSourceCreateThumbnailWithTransform: true,
+                                kCGImageSourceShouldCacheImmediately: true,
+                                kCGImageSourceThumbnailMaxPixelSize: 1280
+                            ] as CFDictionary)
+                        }.value
+                        guard !Task.isCancelled else { return }
+                        image = preview
+                        failed = preview == nil
+                    }
+                }
+            }
         }
     }
 }

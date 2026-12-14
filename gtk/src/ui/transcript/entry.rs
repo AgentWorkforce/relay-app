@@ -24,6 +24,7 @@ fn attachment_view(path: &str) -> gtk::Expander {
             disclosure.set_child(gtk::Widget::NONE);
         }
     });
+    disclosure.set_expanded(true);
     disclosure
 }
 

@@ -12,6 +12,33 @@ import Vision
 @MainActor final class TranscriptRenderingTests: XCTestCase {
     private var captureIndex = 0
 
+    func testPastedPNGAppearsWithoutOpeningDisclosure() async throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("clipboard-\(UUID()).png")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let sample = NSImage(size: NSSize(width: 100, height: 100), flipped: false) { rect in
+            NSColor.green.setFill()
+            rect.fill()
+            return true
+        }
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(data: XCTUnwrap(sample.tiffRepresentation)))
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: file)
+        let host = NSHostingView(rootView: TranscriptAttachment(path: file.path).frame(width: 240, height: 280))
+        let window = TranscriptRenderWindow(contentRect: NSRect(x: 0, y: 0, width: 240, height: 280),
+                                            styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        for _ in 0..<50 {
+            try await Task.sleep(for: .milliseconds(50))
+            host.layoutSubtreeIfNeeded()
+            let rendered = NSBitmapImageRep(cgImage: try captureImage(in: host))
+            if let pixel = rendered.colorAt(x: rendered.pixelsWide / 2, y: rendered.pixelsHigh / 2)?.usingColorSpace(.deviceRGB),
+               pixel.greenComponent > 0.8, pixel.redComponent < 0.3, pixel.blueComponent < 0.3 { return }
+        }
+        XCTFail("The green clipboard preview never appeared")
+    }
+
     func testReaderDisclosuresAndDetailsRenderAndRespondToClicks() async throws {
         let core = FakeCore()
         defer { core.stop() }
@@ -54,12 +81,14 @@ import Vision
         // Read the reader's leading columns in crops, retaining every assertion.
         let leading = readerCrops(in: host)
         let initial = try recognized(in: host).map(\.text).joined(separator:"\n")
-        for label in ["Activity", "System prompt", "Attached image", "Visible answer", "Shared files", "Interruptions", "Overflow", "Boundary"] {
+        for label in ["Activity", "System prompt", "Attached image", "Image unavailable", "Visible answer", "Shared files", "Interruptions", "Overflow", "Boundary"] {
             XCTAssertTrue(initial.contains(label), "Missing rendered label: \(label)\n\(initial)")
         }
-        for hidden in ["PRIVATE SETUP BODY", "PRIVATE TOOL BODY", "Image unavailable", "tool calls", "Refresh transcript"] {
+        for hidden in ["PRIVATE SETUP BODY", "PRIVATE TOOL BODY", "tool calls", "Refresh transcript"] {
             XCTAssertFalse(initial.contains(hidden), "Closed reader content appeared: \(hidden)")
         }
+        try await click("Attached image", in: host, window: window)
+        XCTAssertFalse(try recognized(in: host).contains { $0.text.contains("Image unavailable") })
         let header = try wordBounds("Messages", in: host, regions: leading)
         let value = try wordBounds("Interruptions", in: host, regions: leading)
         XCTAssertEqual(header.minX * host.bounds.width, value.minX * host.bounds.width, accuracy: 8,
@@ -71,8 +100,6 @@ import Vision
         XCTAssertFalse(app.showsSessionDetails)
         try await click("System prompt", in: host, window: window)
         XCTAssertTrue(try recognized(in: host).contains { $0.text.contains("PRIVATE SETUP BODY") })
-        try await click("Attached image", in: host, window: window)
-        XCTAssertTrue(try recognized(in: host).contains { $0.text.contains("Image unavailable") })
         try await click("Details", in: host, window: window)
         XCTAssertTrue(app.showsSessionDetails)
         let details = try recognized(in: host).map(\.text).joined(separator: "\n")

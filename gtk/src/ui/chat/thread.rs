@@ -481,7 +481,6 @@ impl Thread {
         let source = icon.as_deref().unwrap_or(source);
         let widget = entry_view(&turn.entry, source, &turn.author, None, &mut remaining);
         self.table_cells.set(remaining);
-        super::images::expand_attachments(&widget);
         if !is_tool(&turn.entry) {
             self.group.borrow_mut().take();
             let widget = match &turn.task {
