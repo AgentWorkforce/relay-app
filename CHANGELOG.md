@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- On macOS, Sessions draws task rows as they scroll into view so new sessions appear faster on large pages.
+
 - On macOS, Linux and Windows, Needs your input shows the latest question from each agent at each urgency level. Choose *Show earlier questions* to see the rest. All pending approvals remain visible.
 
 - **Message status no longer implies receipt when delivery is uncertain.** On macOS, Linux and Windows, a message that is no longer queued now says *No longer queued — delivery unconfirmed* because that state can also follow a refusal.

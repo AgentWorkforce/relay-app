@@ -101,21 +101,7 @@ struct LocalSessionsView: View {
                         header
                         Divider().overlay(CloudTheme.border)
                         ScrollView {
-                            LazyVStack(spacing: 0) {
-                                if model.sessionGrouping == .thread {
-                                    TimelineView(.periodic(from: .now, by: 30)) { clock in VStack(spacing: 0) { threads(at: clock.date) } }
-                                }
-                                else {
-                                    ForEach(pageGroups) { group in
-                                        if model.sessionGrouping != .none { groupHeading(group.id, title: group.key, count: group.rows.count) }
-                                        if !collapsed.contains(group.id) { ForEach(group.rows) { row in tableRow(row) } }
-                                    }
-                                }
-                                if rows.isEmpty {
-                                    Text(model.isLoadingSessions ? "Reading sessions…" : "No sessions match these filters.")
-                                        .zoomFont(size: 13).foregroundStyle(CloudTheme.secondary).zoomPadding(40)
-                                }
-                            }
+                            sessionRows
                         }
                     }.frame(minWidth: max(geometry.size.width, zoom.scale(presentedColumns.minimumWidth)), alignment: .leading)
                 }
@@ -190,39 +176,67 @@ struct LocalSessionsView: View {
             .zoomPadding(.horizontal, 18).zoomFrame(height: 32)
     }
 
-    @ViewBuilder private func threads(at now: Date) -> some View {
-        if let read = model.workGroupTopics, !read.isEmpty {
-            let topics = read.filter { $0.expiresAt.map { now < $0 } ?? true }.map { $0.refreshed(at: now) }
-            if topics.isEmpty { Text(WorkGroupsCopy.empty).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(16) }
-            let grouped = Set(topics.flatMap { $0.outline.map { "\($0.node.session.source):\($0.node.session.sessionId)" } })
-            ForEach(topics) { topic in
-                let members = rows.filter { row in topic.outline.contains { $0.node.session.source == row.source && $0.node.session.sessionId == row.sessionID } }
-                if !members.isEmpty || model.sessionSearch.isEmpty || topic.matches(model.sessionSearch) {
-                    groupHeading(topic.id, title: topic.label, summary: topic.generatedSummary, count: topic.memberCount)
-                    if !collapsed.contains(topic.id) {
-                        ForEach(topic.outline) { node in
-                            if let row = members.first(where: { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId }) {
-                                tableRow(row, depth: node.depth)
-                            } else if !model.localSessionRows.contains(where: { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId }) && !model.hiddenSessionIDs.contains("\(node.node.session.source):\(node.node.session.sessionId)") {
-                                HStack(spacing: 6) {
-                                    SessionTableBadge(source: node.node.session.source)
-                                    VStack(alignment: .leading, spacing: 4) {
-                                        Text(node.node.name).zoomFont(size: 14, weight: .medium).foregroundStyle(CloudTheme.foreground)
-                                        Text("Not on this computer").zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
-                                    }
-                                    Spacer(minLength: 0)
-                                }.zoomPadding(.leading, 58 + CGFloat(min(node.depth, 6) * 14)).zoomPadding(.trailing, 18).zoomFrame(height: 56)
-                            }
+    // Keep the rows directly inside the scroll view's lazy stack. A single
+    // eager stack inside a timeline laid out the entire page on every tick.
+    @ViewBuilder private var sessionRows: some View {
+        if model.sessionGrouping == .thread, let read = model.workGroupTopics, !read.isEmpty {
+            TimelineView(.periodic(from: .now, by: 30)) { clock in
+                LazyVStack(spacing: 0) {
+                    threads(read, at: clock.date)
+                    emptyState
+                }
+            }
+        } else {
+            LazyVStack(spacing: 0) {
+                if model.sessionGrouping == .thread {
+                    Text("Task grouping is not available yet. Your sessions are listed below.")
+                        .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(16)
+                    ForEach(rows) { row in tableRow(row) }
+                } else {
+                    ForEach(pageGroups) { group in
+                        if model.sessionGrouping != .none { groupHeading(group.id, title: group.key, count: group.rows.count) }
+                        if !collapsed.contains(group.id) { ForEach(group.rows) { row in tableRow(row) } }
+                    }
+                }
+                emptyState
+            }
+        }
+    }
+
+    @ViewBuilder private var emptyState: some View {
+        if rows.isEmpty {
+            Text(model.isLoadingSessions ? "Reading sessions…" : "No sessions match these filters.")
+                .zoomFont(size: 13).foregroundStyle(CloudTheme.secondary).zoomPadding(40)
+        }
+    }
+
+    @ViewBuilder private func threads(_ read: [WorkGroupTopic], at now: Date) -> some View {
+        let topics = read.filter { $0.expiresAt.map { now < $0 } ?? true }.map { $0.refreshed(at: now) }
+        if topics.isEmpty { Text(WorkGroupsCopy.empty).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(16) }
+        let grouped = Set(topics.flatMap { $0.outline.map { "\($0.node.session.source):\($0.node.session.sessionId)" } })
+        ForEach(topics) { topic in
+            let members = rows.filter { row in topic.outline.contains { $0.node.session.source == row.source && $0.node.session.sessionId == row.sessionID } }
+            if !members.isEmpty || model.sessionSearch.isEmpty || topic.matches(model.sessionSearch) {
+                groupHeading(topic.id, title: topic.label, summary: topic.generatedSummary, count: topic.memberCount)
+                if !collapsed.contains(topic.id) {
+                    ForEach(topic.outline) { node in
+                        if let row = members.first(where: { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId }) {
+                            tableRow(row, depth: node.depth)
+                        } else if !model.localSessionRows.contains(where: { $0.source == node.node.session.source && $0.sessionID == node.node.session.sessionId }) && !model.hiddenSessionIDs.contains("\(node.node.session.source):\(node.node.session.sessionId)") {
+                            HStack(spacing: 6) {
+                                SessionTableBadge(source: node.node.session.source)
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(node.node.name).zoomFont(size: 14, weight: .medium).foregroundStyle(CloudTheme.foreground)
+                                    Text("Not on this computer").zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
+                                }
+                                Spacer(minLength: 0)
+                            }.zoomPadding(.leading, 58 + CGFloat(min(node.depth, 6) * 14)).zoomPadding(.trailing, 18).zoomFrame(height: 56)
                         }
                     }
                 }
             }
-            ungrouped(rows.filter { !grouped.contains("\($0.source):\($0.sessionID)") })
-        } else {
-            Text("Task grouping is not available yet. Your sessions are listed below.")
-                .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).zoomPadding(16)
-            ForEach(rows) { row in tableRow(row) }
         }
+        ungrouped(rows.filter { !grouped.contains("\($0.source):\($0.sessionID)") })
     }
 
     @ViewBuilder private func ungrouped(_ rows: [LocalSessionRow]) -> some View {
