@@ -304,6 +304,41 @@ fn profile_and_agent_relay_keep_their_own_entries(coexists: bool) {
 }
 
 #[test]
+fn a_dotted_profile_installs_the_server_its_codex_join_hook_recognizes() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let directory = short("dotted");
+    let config = config(
+        home,
+        directory.join("com.agentrelay.desktop.acme.eu"),
+        directory.join("core.com.agentrelay.desktop.acme.eu.sock"),
+    );
+    let app = profile_installer(home, &config, false);
+    probe(home);
+    fs::create_dir_all(&app.codex.home).unwrap();
+    let b = binding();
+    app.select(vec!["codex".into()], Some(&b), None).unwrap();
+    assert!(app.refresh(Some(&b)).is_empty());
+    let codex: toml_edit::DocumentMut = fs::read_to_string(app.codex.home.join("config.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let servers = codex["mcp_servers"].as_table_like().unwrap();
+    let (name, entry) = servers.iter().next().unwrap();
+    assert_eq!(servers.len(), 1);
+    assert_eq!(entry["url"].as_str(), b.endpoint().as_deref());
+    assert_eq!(name, "agent-relay-6a5e7a0e28ce");
+
+    let server = agent_relay_node::relay::hosted_mcp::server_for(&config);
+    let fields = serde_json::json!({
+        "hook_event_name": "PreToolUse",
+        "tool_name": format!("mcp__{}__join_relay", name.replace('-', "_")),
+    });
+    assert!(crate::codex_join::matches(&server, &fields));
+    assert!(!crate::codex_join::matches(NAME, &fields));
+}
+
+#[test]
 fn refreshing_a_production_codex_entry_repairs_a_staging_url_without_adopting_alpha() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path();

@@ -159,6 +159,79 @@ async fn first_codex_mcp_join_denies_the_tool_if_registration_fails() {
     assert_eq!(refused["hookSpecificOutput"]["permissionDecision"], "deny");
 }
 
+#[tokio::test]
+async fn codex_join_keeps_the_setup_link_address_during_sender_rotation() {
+    use agent_relay_node::relay::setup::Setup;
+    use agent_relay_node::relay::store::AgentAlias;
+
+    let f = fixture_with(|_| Arc::new(CodexJoinDirectory));
+    let session = f.core.plugins.sessions.sessions().pop().unwrap();
+    let chat = registration("original-codex", session.target.clone());
+    let setup = Arc::new(Setup::new(f.core.clone(), Arc::new(NoDirect)));
+    f.core
+        .store
+        .update(|store| {
+            assert!(store.add(chat.clone(), Secret::new("original-fixture")));
+        })
+        .unwrap();
+    f.negotiate(json!({"native_session_identity": 1, "codex_active_sender": 1}))
+        .await;
+    let request = Request {
+        method: "POST".into(),
+        path: "/codex/stop-hook".into(),
+        body: serde_json::to_vec(&json!({
+            "session_id": session.target.id,
+            "turn_id": "turn-first",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "mcp__agent_relay__join_relay",
+        }))
+        .unwrap(),
+        ..Request::default()
+    };
+    let uid = agent_relay_node::relay::peer::current_uid();
+    let original = setup.status(&session).await["session"].clone();
+    let mut previous_address = original["address"].clone();
+    for name in ["first-codex-sender", "current-codex-sender"] {
+        f.core
+            .store
+            .update(|store| {
+                let mut chat = store.registration_for(&session.target).unwrap().clone();
+                chat.alias = Some(AgentAlias {
+                    name: name.into(),
+                    agent_id: format!("agent-{name}"),
+                    token: Secret::new(format!("{name}-fixture")),
+                    registered_at: iso8601_from_seconds(1.0),
+                    gate: None,
+                    owner_input_generation: None,
+                });
+                store.update(chat);
+            })
+            .unwrap();
+        assert_eq!(
+            f.outbound
+                .handle(IN_REGISTERED, uid, &request)
+                .await
+                .unwrap(),
+            json!({})
+        );
+        let status = setup.status(&session).await["session"].clone();
+        assert_ne!(status["address"], previous_address);
+        assert_eq!(status["link_address"], original["address"]);
+        let snapshot = f.last_put();
+        let synced = snapshot["identities"].as_array().unwrap();
+        let exact_chat = |role| {
+            synced
+                .iter()
+                .find(|row| row["native_session"] == json!({"kind": role, "id": session.target.id}))
+                .unwrap()
+        };
+        assert_eq!(exact_chat("codex")["agent_id"], chat.agent_id);
+        assert_eq!(exact_chat("codex")["address"], status["link_address"]);
+        assert_eq!(exact_chat("codex_sender")["address"], status["address"]);
+        previous_address = status["address"].clone();
+    }
+}
+
 struct NoDirect;
 impl DirectDelivery for NoDirect {
     fn delivers_directly(&self) -> bool {
