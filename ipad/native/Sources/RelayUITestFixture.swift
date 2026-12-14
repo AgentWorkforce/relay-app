@@ -145,6 +145,12 @@ enum RelayUITestFixture {
                  "address": "sam-lee@cloud-1234567890", "status": offlinePerson ? "offline" : "active"],
             ]
             if !departed || path != "/agents?status=active" { roster.append(reviewer) }
+            if ProcessInfo.processInfo.arguments.contains("-RelayUITestSessionSearch") {
+                roster.append(["id": "fixture-remote-registration", "name": "fix-owner-approval-attest",
+                    "address": "fix-owner-approval-attest@remote-mini.example.test", "status": "active",
+                    "metadata": ["source": "relay-desktop", "host": "remote-mini", "session_id": "fixture-remote-session",
+                                 "cli": "codex", "session_title": "Verify Owner Inbox approvals"]])
+            }
             // `-RelayUITestTypedAgent`: the builder's record states that it is an agent.
             if ProcessInfo.processInfo.arguments.contains("-RelayUITestTypedAgent"),
                let index = roster.firstIndex(where: { $0["name"] as? String == "builder" }) {

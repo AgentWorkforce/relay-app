@@ -133,11 +133,20 @@ struct AlphaSessionsList {
     let roster: [RosterEntry]
     let now: Date
 
+    static func grouping(requested: Grouping?, initiativesAvailable: Bool) -> Grouping {
+        initiativesAvailable ? (requested ?? .initiative) : .date
+    }
+
     func sections(grouping: Grouping, show: Show, machine: String, query: String,
                   calendar: Calendar = .current) -> [Section] {
         let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let agentQuery = query.hasPrefix("@") ? String(query.dropFirst()) : nil
         func includes(_ row: AlphaSessionSelection, initiative: String = "") -> Bool {
             guard show.includes(row), MobileMachineFilter.matches(row.machine, selected: machine) else { return false }
+            if let agentQuery {
+                return agentQuery.isEmpty || [row.agentName, row.agent?.name ?? ""]
+                    .contains { $0.localizedStandardContains(agentQuery) }
+            }
             return query.isEmpty || [row.title, row.agentName, row.preview ?? "", row.machine, row.cli, initiative]
                 .contains { $0.localizedStandardContains(query) }
         }

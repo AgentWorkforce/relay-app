@@ -63,6 +63,35 @@ final class AlphaShellUITests: XCTestCase {
         XCTAssertTrue(app.textFields["Message composer"].waitForExistence(timeout: 10))
     }
 
+    func testSessionMentionSearchAcrossMachinesAndDateFallback() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestSessionSearch"]
+        app.launch()
+        guard app.staticTexts["What should your agents do?"].waitForExistence(timeout: 15) else {
+            throw XCTSkip("Requires the Staging Alpha scheme")
+        }
+        openDrawer(app)
+        app.buttons["Sessions"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Showing sessions by date."].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.staticTexts["Initiative grouping is unavailable."].exists)
+        app.buttons["Session filters"].tap()
+        XCTAssertTrue(app.buttons["Date"].isSelected)
+        XCTAssertFalse(app.buttons["Initiative"].isEnabled)
+        app.buttons["All machines"].tap()
+        let search = app.textFields["Search"]
+        search.tap()
+        search.typeText("@FIX-OWNER")
+        XCTAssertTrue(app.staticTexts["fix-owner-approval-attest"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts["reviewer"].exists)
+        XCTAssertFalse(app.staticTexts["No sessions"].exists)
+        search.typeText("\n")
+        attach(app, name: "Agent mention search across machines with Date fallback")
+        app.buttons["Clear search"].tap()
+        search.tap()
+        search.typeText("@approval-attest")
+        XCTAssertTrue(app.staticTexts["fix-owner-approval-attest"].firstMatch.waitForExistence(timeout: 5))
+    }
+
     func testSettingsAccountActionsAndLogOut() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset"]
@@ -92,7 +121,7 @@ final class AlphaShellUITests: XCTestCase {
         for _ in 0..<8 where !app.buttons["Log out"].isHittable { app.swipeUp() }
         XCTAssertTrue(app.buttons["Reconnect"].exists)
         XCTAssertTrue(app.buttons["Delete account"].exists)
-        XCTAssertTrue(app.staticTexts["1.1 (67)"].isHittable)
+        XCTAssertTrue(app.staticTexts["1.1 (68)"].isHittable)
         XCTAssertTrue(app.staticTexts["Staging Alpha"].isHittable)
         attach(app, name: "Settings About and account actions")
         app.buttons["Log out"].tap()

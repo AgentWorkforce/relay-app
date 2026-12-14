@@ -19,7 +19,7 @@ struct AlphaSessionsView: View {
 
         var notice: String? {
             switch self {
-            case .unavailable: "Initiative grouping is unavailable."
+            case .unavailable: "Showing sessions by date."
             case .denied: "This account does not have access to initiative groups."
             case .failed: "Initiative groups couldn’t load. Pull to refresh."
             default: nil
@@ -48,11 +48,12 @@ struct AlphaSessionsView: View {
     private var currentPhase: Phase { loadedScope == scope ? phase : .loading }
 
     private var selectedGrouping: AlphaSessionsList.Grouping {
-        if let grouping { return grouping }
-        switch currentPhase {
-        case .unavailable, .denied, .failed: return .date
-        case .loading, .loaded: return .initiative
-        }
+        AlphaSessionsList.grouping(requested: grouping, initiativesAvailable: initiativesAvailable)
+    }
+
+    private var initiativesAvailable: Bool {
+        if case .loaded = currentPhase { return true }
+        return false
     }
 
     var body: some View {
@@ -315,6 +316,7 @@ struct AlphaSessionsView: View {
                 .accessibilityAddTraits(.isHeader)
             ForEach(AlphaSessionsList.Grouping.allCases, id: \.self) { option in
                 filterChoice(option.rawValue, icon: option.icon, selected: selectedGrouping == option) { grouping = option }
+                    .disabled(option == .initiative && !initiativesAvailable)
             }
             Divider().padding(.vertical, 4)
             Text("Show").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)

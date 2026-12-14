@@ -1051,12 +1051,10 @@ private enum SecureStore {
                     SessionWorkGroupsReader.path(workspaceID: scope, cursor: cursor), checkScope: checkScope)
             } catch let failure as RelayAPIError {
                 try checkScope()
-                switch failure.status {
-                case 409: throw SessionWorkGroupsReader.PageError.staleCursor
-                case 404, 405, 501: throw SessionWorkGroupsReader.PageError.unavailable
-                case 401, 403: throw SessionWorkGroupsReader.PageError.denied
-                default: throw failure
+                if let refusal = SessionWorkGroupsReader.PageError.forHTTPStatus(failure.status) {
+                    throw refusal
                 }
+                throw failure
             }
             try checkScope()
             return try SessionWorkGroupsPage.decode(JSONSerialization.data(withJSONObject: response))

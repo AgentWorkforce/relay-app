@@ -81,6 +81,70 @@ final class SessionWorkGroupsTests: XCTestCase {
         guard case .denied = denied else { return XCTFail("Expected a denied workspace") }
     }
 
+    func testUnsupportedGroupingUsesDateEvenAfterInitiativeWasSelected() {
+        for requested: AlphaSessionsList.Grouping? in [nil, .initiative, .date] {
+            XCTAssertEqual(AlphaSessionsList.grouping(requested: requested, initiativesAvailable: false), .date)
+        }
+        XCTAssertEqual(AlphaSessionsList.grouping(requested: nil, initiativesAvailable: true), .initiative)
+        XCTAssertEqual(AlphaSessionsList.grouping(requested: .date, initiativesAvailable: true), .date)
+    }
+
+    func testEndpointAvailabilityAndAuthFailuresRemainDistinct() {
+        for status in [404, 405, 501] {
+            XCTAssertEqual(SessionWorkGroupsReader.PageError.forHTTPStatus(status), .unavailable)
+        }
+        for status in [401, 403] {
+            XCTAssertEqual(SessionWorkGroupsReader.PageError.forHTTPStatus(status), .denied)
+        }
+        XCTAssertEqual(SessionWorkGroupsReader.PageError.forHTTPStatus(409), .staleCursor)
+        XCTAssertNil(SessionWorkGroupsReader.PageError.forHTTPStatus(500))
+        XCTAssertNil(SessionWorkGroupsReader.PageError.forHTTPStatus(nil))
+    }
+
+    func testAgentMentionsMatchPrefixesSubstringsAndCaseAcrossMachines() {
+        let now = Date()
+        let target = rosterEntry("fix-owner-approval-attest", machine: "remote-mini", now: now)
+        let other = rosterEntry("builder", machine: "local-mini", title: "fix-owner review", now: now)
+        let list = AlphaSessionsList(groups: [], roster: [target, other], now: now)
+        for grouping in AlphaSessionsList.Grouping.allCases {
+            for query in ["@fix-owner", "@FIX-OWNER", "@approval-attest", "  @OWNER-APPROVAL  "] {
+                let rows = list.sections(grouping: grouping, show: .all, machine: "", query: query).flatMap(\.rows)
+                XCTAssertEqual(rows.map(\.agentName), [target.agent.name], query)
+                XCTAssertEqual(rows.first?.agent?.address, "fix-owner-approval-attest@remote-mini")
+            }
+        }
+        XCTAssertEqual(list.sections(grouping: .date, show: .all, machine: "", query: "fix-owner").flatMap(\.rows).count, 2)
+        XCTAssertEqual(list.sections(grouping: .date, show: .all, machine: "", query: "@").flatMap(\.rows).count, 2)
+    }
+
+    func testMentionSearchStillHonorsExplicitMachineAndStateFilters() {
+        let now = Date()
+        let target = rosterEntry("fix-owner-approval-attest", machine: "remote-mini", now: now)
+        let list = AlphaSessionsList(groups: [], roster: [target], now: now)
+        XCTAssertEqual(list.sections(grouping: .date, show: .all, machine: "remote-mini", query: "@fix-owner").flatMap(\.rows).count, 1)
+        XCTAssertTrue(list.sections(grouping: .date, show: .all, machine: "local-mini", query: "@fix-owner").isEmpty)
+        XCTAssertTrue(list.sections(grouping: .date, show: .unread, machine: "", query: "@fix-owner").isEmpty)
+        XCTAssertTrue(list.sections(grouping: .date, show: .all, machine: "", query: "@remote-mini").isEmpty)
+    }
+
+    func testHistoricalAgentMentionsDoNotInventMessagingRoutes() {
+        let member = SessionWorkGroup.Member(session: .init(source: "codex", sessionId: "historical-session"),
+            displayName: "fix-owner-approval-attest", registrationRef: nil, presence: nil, lifecycle: "ended",
+            outcome: "succeeded", humanDecision: "unknown", membershipEvidence: [])
+        let group = SessionWorkGroup(id: "past", summary: "Owner Inbox", memberCount: 1, members: [member], decisions: [])
+        let list = AlphaSessionsList(groups: [group], roster: [], now: Date())
+        let rows = list.sections(grouping: .date, show: .all, machine: "", query: "@FIX-OWNER").flatMap(\.rows)
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertNil(rows.first?.agent)
+        XCTAssertEqual(rows.first?.routeKey, .recorded(member.session))
+    }
+
+    func testWorkGroupsRequestUsesOnlyTheSelectedWorkspace() {
+        let selectedWorkspace = "00000000-0000-4000-8000-000000000001"
+        XCTAssertEqual(SessionWorkGroupsReader.path(workspaceID: selectedWorkspace, cursor: nil),
+                       "/workspaces/\(selectedWorkspace)/session-intel/work-groups")
+    }
+
     func testInitiativeStatusDateDeduplicationAndPresenceExpiry() throws {
         let groups = try fixture("page-one").groups + fixture("page-two").groups
         let active = try Date.ISO8601FormatStyle().parse("2000-01-01T00:01:00Z")
@@ -125,6 +189,13 @@ final class SessionWorkGroupsTests: XCTestCase {
         let initiative = unbound.sections(grouping: .initiative, show: .all, machine: "", query: "mobile search").first
         XCTAssertNil(initiative?.rows.first?.agent)
         XCTAssertEqual(initiative?.rows.first?.unread, false)
+    }
+
+    private func rosterEntry(_ name: String, machine: String, title: String = "Session", now: Date) -> AlphaSessionsList.RosterEntry {
+        let agent = RelayAgent(relay: ["id": "registration-\(name)", "name": name, "address": "\(name)@\(machine)",
+            "status": "active", "metadata": ["session_id": "session-\(name)", "cli": "codex", "host": machine,
+                                              "session_title": title]])
+        return .init(agent: agent, model: AgentRowModel(agent: agent), cli: "Codex", lastActivity: now)
     }
 
     private func fixture(_ name: String, replacing fields: [String: String] = [:]) throws -> SessionWorkGroupsPage {

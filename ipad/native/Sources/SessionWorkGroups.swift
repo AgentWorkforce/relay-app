@@ -74,6 +74,15 @@ enum SessionWorkGroupsReader {
         case staleCursor
         case unavailable
         case denied
+
+        static func forHTTPStatus(_ status: Int?) -> Self? {
+            switch status {
+            case 409: .staleCursor
+            case 404, 405, 501: .unavailable
+            case 401, 403: .denied
+            default: nil
+            }
+        }
     }
 
     enum Result {
