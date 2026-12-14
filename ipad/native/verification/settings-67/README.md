@@ -25,23 +25,20 @@ prototype's sample photo and email.
 
 ## Behavior
 
-Account, Notifications, Agents, Sharing and privacy, About and Log out retain the
-prototype's order, labels and SF Symbols. The layout uses the navy surface palette,
-88-point centered avatar, rounded 16-point cards, 52-point minimum rows, dividers
-inset to the label and muted section labels and notes.
+The retained Account, Privacy, About, Connection and Log out sections use the
+prototype's SF Symbols, navy palette, 88-point profile, rounded 16-point cards,
+52-point minimum rows, inset dividers and muted section labels.
 
 Teammates displays the existing workspace-scoped profile directory. Reconnect,
 Cloud summary authorization/continuation, privacy, support, bundled licenses,
-account deletion and sign-out use the app's existing behavior. Connection and
-account-deletion rows remain available below the prototype sections. Log out
-requires confirmation and explains that agents continue running.
+account deletion and sign-out use the app's existing behavior. Log out requires
+an explicit Cancel/Log out alert and explains that agents continue running.
 
-The prototype's profile editor, notification-category preferences, shared-machine
-permissions, session-sharing preferences and usage-report switch have no native
-settings service. They are visibly marked unavailable, with disabled switches
-announced as “Unavailable” to accessibility clients. No mock preference is saved,
-no server policy is changed and an off-looking disabled switch does not assert
-the server's current policy. Machines continue to be selected in the existing new-agent form.
+Only rows with real data or actions are shown. Notification categories,
+teammate agent permissions, session-sharing preferences and usage reports are
+omitted, along with the unsupported profile-editor and default-machine
+placeholders. There are no disabled sample controls or availability notes.
+The prototype screenshots contain those sample-only rows as design reference.
 
 ## Receipts
 
@@ -49,9 +46,8 @@ External evidence root: `/Volumes/Paris Drive/agent-builds/`.
 
 - `ios-alpha-67-settings-before.xcresult`: original Settings capture.
 - `ios-alpha-67-prototype-reference-final.xcresult`: prototype capture after opening the Settings route and dismissing Expo Go's runtime menu.
-- `ios-alpha-67-settings-verified.xcresult`: focused Settings capture and visual/behavior guards.
-- `ios-alpha-67-unit-verified.xcresult`: full staging unit target.
-- `ios-alpha-67-ui-verified.xcresult`: Alpha shell and Owner Inbox UI suite, including Settings account actions and logout.
+- `ios-alpha-67-supported-unit.xcresult`: full staging unit target.
+- `ios-alpha-67-supported-ui.xcresult`: Alpha shell and Owner Inbox UI suite, including Settings account actions and logout.
 
 The temporary Expo Go capture helper was removed before the full native test runs.
 Earlier reference-capture attempts show the Expo Go opening dialog or development

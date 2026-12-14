@@ -1,8 +1,7 @@
 #if RELAY_STAGING
 import SwiftUI
 
-/// Native Alpha settings. Prototype-only preferences remain visibly unavailable;
-/// account and connection actions use the existing client and account pages.
+/// Native Alpha settings backed by the current account, client and account pages.
 struct AlphaSettingsView: View {
     @Environment(\.displayScale) private var displayScale
     @ObservedObject var client: RelayClient
@@ -36,23 +35,7 @@ struct AlphaSettingsView: View {
                     separator
                     action("Teammates", icon: "person.2") { showTeammates = true }
                 }
-                section("Notifications", note: "Notification preferences aren't available in Alpha.") {
-                    unavailableToggle("When an agent needs you", icon: "hand.raised")
-                    separator
-                    unavailableToggle("When an agent finishes", icon: "checkmark.circle")
-                    separator
-                    unavailableToggle("Messages from teammates", icon: "bubble.left.and.bubble.right")
-                }
-                section("Agents", note: "Choose a machine when starting an agent. Shared-machine permissions can't be changed in Alpha.") {
-                    row("Start new agents on", icon: "desktopcomputer", value: "Choose each time")
-                    separator
-                    unavailableToggle("Teammates can start agents", icon: "person.badge.plus")
-                }
-                section("Sharing and privacy", note: "Session-sharing and usage-report preferences aren't available in Alpha.") {
-                    row("Share sessions", icon: "square.and.arrow.up", value: "Unavailable")
-                    separator
-                    unavailableToggle("Share usage reports", icon: "chart.bar")
-                    separator
+                section("Privacy") {
                     summaryAccess
                     separator
                     Link(destination: privacyURL) { row("Privacy policy", icon: "hand.raised.square", chevron: true) }
@@ -116,13 +99,6 @@ struct AlphaSettingsView: View {
                 Text("@" + client.messagingHandle).font(.system(size: 15)).foregroundStyle(AlphaTheme.muted)
                     .lineLimit(1).padding(.top, 2)
             }
-            Text("Edit profile").font(.system(size: 14, weight: .medium))
-                .padding(.horizontal, 14).padding(.vertical, 7)
-                .overlay(Capsule().stroke(AlphaTheme.blue.opacity(0.28), lineWidth: 1 / displayScale))
-                .foregroundStyle(AlphaTheme.muted).padding(.top, 12)
-                .accessibilityLabel("Edit profile, unavailable in Alpha")
-            Text("Profile editing isn't available in Alpha.")
-                .font(.system(size: 13)).foregroundStyle(AlphaTheme.faint).padding(.top, 8)
         }
         .frame(maxWidth: .infinity).padding(.top, 8).padding(.bottom, 4)
     }
@@ -143,8 +119,7 @@ struct AlphaSettingsView: View {
         }
     }
 
-    private func section<Content: View>(_ title: String?, note: String? = nil,
-                                       @ViewBuilder content: () -> Content) -> some View {
+    private func section<Content: View>(_ title: String?, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             if let title {
                 Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(AlphaTheme.faint)
@@ -153,10 +128,6 @@ struct AlphaSettingsView: View {
             VStack(spacing: 0, content: content)
                 .background(AlphaTheme.field, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            if let note {
-                Text(note).font(.system(size: 13)).foregroundStyle(AlphaTheme.faint)
-                    .padding(.horizontal, 12).padding(.top, 8)
-            }
         }.padding(.top, 24)
     }
 
@@ -187,14 +158,6 @@ struct AlphaSettingsView: View {
                         chevron: Bool = true, action: @escaping () -> Void) -> some View {
         Button(action: action) { row(title, icon: icon, danger: danger, chevron: chevron) }
             .accessibilityLabel(title)
-    }
-
-    private func unavailableToggle(_ title: String, icon: String) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 20)).frame(width: 24, height: 24)
-            Toggle(title, isOn: .constant(false)).font(.system(size: 17))
-                .disabled(true).accessibilityValue("Unavailable").accessibilityHint("Not available in Alpha")
-        }.padding(.horizontal, 12).padding(.vertical, 8).frame(minHeight: 52)
     }
 
     private var teammates: some View {

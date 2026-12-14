@@ -81,9 +81,11 @@ final class AlphaShellUITests: XCTestCase {
         app.buttons["Teammates"].tap()
         XCTAssertTrue(app.navigationBars["Teammates"].waitForExistence(timeout: 5))
         app.buttons["Close"].tap()
-        let notifications = app.switches["When an agent needs you"]
-        XCTAssertTrue(notifications.exists)
-        XCTAssertFalse(notifications.isEnabled)
+        XCTAssertEqual(app.switches.count, 0)
+        for label in ["When an agent needs you", "When an agent finishes", "Messages from teammates",
+                      "Teammates can start agents", "Share sessions", "Share usage reports", "Edit profile"] {
+            XCTAssertFalse(app.descendants(matching: .any).matching(identifier: label).firstMatch.exists, label)
+        }
         attach(app, name: "Settings profile and Account")
         app.swipeUp()
         attach(app, name: "Settings preferences")

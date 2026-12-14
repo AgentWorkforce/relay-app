@@ -9,7 +9,7 @@ React Native runtime, sample account data or new package dependency is included.
 
 ## Build 67 Settings and verification
 
-The centered profile, section/row order, SF Symbols, dark palette, rounded cards,
+The centered profile, retained row order, SF Symbols, dark palette, rounded cards,
 row heights, label-inset dividers and destructive account actions are implemented
 in SwiftUI. The current account profile and workspace-scoped teammate directory
 supply real identity data. Existing connection, summary-authorization, support,
@@ -17,10 +17,11 @@ privacy, license, account-deletion and sign-out actions remain wired. Log out
 uses an explicit alert with Cancel and Log out. Settings has its own scroll root
 so the chat navigation stack cannot scroll the profile underneath the header.
 
-Prototype-only preferences without a settings service are marked unavailable.
-Disabled switches expose “Unavailable” to accessibility clients; they do not
-save dummy preferences or change server policy. Machines are still chosen in
-the existing new-agent form. Profile editing is explicitly unavailable.
+The final design includes only real account data and working actions. Notification
+categories, teammate agent permissions, session sharing and usage reports are
+omitted. Unsupported profile-editor and default-machine placeholders are also
+removed. There are no disabled sample controls or coming-soon notes. The original
+67 source `63e93f109d87885b71bb009ecf5d7f91fdcb5c4b` is superseded by this refinement.
 
 [Before / prototype / after screenshots](verification/settings-67/README.md)
 include unmodified, same-device simulator captures with their provenance.
@@ -31,21 +32,20 @@ iOS 27.0 (24A434), December 14, 2026:
 | Check | Result |
 | --- | --- |
 | Staging Debug and complete unit target | 720 passed, 1 production-only skip, 0 failures |
-| Focused Settings UI path | Passed: profile bounds, visible values, teammates, unavailable controls, Cancel and confirmed Log out |
+| Settings UI path | Passed: profile bounds, visible values, teammates, no sample controls, Cancel and confirmed Log out |
 | Full Alpha UI target | 9 passed, 1 opt-in live-canary skip, 0 failures |
 | Staging Release device build | Passed, unsigned arm64 Alpha 1.1 (67), bundle/version verified |
 | Whitespace and public-source check | Passed |
 
 Evidence root: `/Volumes/Paris Drive/agent-builds/`:
 
-- `ios-alpha-67-unit-verified.xcresult` and `.log`: full unit run.
-- `ios-alpha-67-settings-verified.xcresult` and `.log`: Settings behavior and after captures.
-- `ios-alpha-67-ui-verified.xcresult` and `.log`: complete shell and Owner Inbox UI paths.
-- `ios-alpha-67-release-build.log`: unsigned Staging Release device build.
+- `ios-alpha-67-supported-unit.xcresult` and `.log`: full unit run.
+- `ios-alpha-67-supported-ui.xcresult` and `.log`: complete shell and Owner Inbox UI paths.
+- `ios-alpha-67-supported-release.log`: unsigned Staging Release device build.
 - `ios-alpha-67-settings-before.xcresult`: build 66 Settings captures.
 - `ios-alpha-67-prototype-reference-final.xcresult`: actual prototype Settings.
 
-Unit receipts ran 17:29:33–17:30:22 UTC; UI receipts ran 17:30:26–17:34:22 UTC.
+Final unit receipts: 17:41:28–17:42:36 UTC; UI receipts: 17:42:41–17:46:36 UTC.
 The UI receipt retains the previously observed nonfatal frame-dimension warning.
 
 Initial visual checks exposed compressed values and a navigation inset clipping
