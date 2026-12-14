@@ -13,3 +13,14 @@ included in this work as Apache-2.0 licensed material.
 "Agent Relay" and the Agent Relay logos are trademarks of Agent Workforce, Inc.
 Builds signed and notarized by Agent Workforce, Inc. are distributed under its
 terms; your own builds must not use its signing identity or branding.
+
+Enterprise features (single sign-on, SCIM provisioning, audit logs, hard
+delete and retention controls, multi-team administration, and custom-domain
+desktop/headless build and release-feed tooling) are licensed under the
+Agent Relay Enterprise License (ee/LICENSE). Source is visible and free for
+development and evaluation. Production use requires an Agent Relay Enterprise
+agreement. Contact founders@agentrelay.com.
+
+Features still outside ee/ are reserved for Enterprise use and will move
+in a follow-up. See ee/LICENSE in AgentWorkforce/relay-control for the draft
+terms where this repository has no ee/ directory.
