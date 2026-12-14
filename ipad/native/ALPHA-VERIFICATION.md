@@ -1,4 +1,67 @@
-# Staging Alpha verification — 1.1 (67)
+# Staging Alpha verification — 1.1 (68)
+
+Build 68 fixes agent-name search in Sessions and makes Date grouping the fallback
+when initiative grouping is unavailable. It builds on Settings build 67 at
+`65f8cbd81655ecb4b71e98bbaf3cc752d99f3d58`. Only the staging configurations
+advance to 68; production remains 64.
+
+A leading `@` now searches agent names with case-insensitive prefix or substring
+matching. Ordinary text retains title, summary, machine, CLI and initiative search.
+Explicit machine and state filters still apply. Current roster sessions and
+historical work-group members both support agent-name search; historical matches
+never acquire a guessed messaging route.
+
+Sessions loads all machines in the selected workspace through Relaycast's
+`/agents?status=all`. It does not aggregate other workspaces. The Alpha build uses
+`https://api.public-staging.agentrelay.com/cloud/api/v1`; the selected workspace
+comes from the redeemed grant, or the account's current workspace on the legacy
+staging path. No workspace is hardcoded or broadened by this change.
+
+Unavailable initiative grouping now forces Date even if Initiative was previously
+selected. The notice reads “Showing sessions by date.” The Initiative choice is
+disabled until a valid snapshot is available. Endpoint 401/403 refusals and
+transport failures keep their separate notices. Unit coverage distinguishes those
+from unsupported 404/405/501 responses.
+
+The work-groups endpoint belongs to relay-control at
+`GET /api/v1/workspaces/:workspaceId/session-intel/work-groups` (behind the staging
+`/cloud` prefix). Its known staging `work_groups_not_configured` response reflects
+backend session-access/Reader configuration or unsupported Reader routing. No
+server code or configuration is changed. A fresh unauthenticated probe returned
+401 as expected; it does not verify the phone's authenticated response or saved
+workspace. Those device-specific receipts remain unavailable from this machine.
+
+Xcode 27.0 (27A266a), arm64 iPhone 17 Pro simulator, iOS 27.0 (24A434),
+December 14, 2026:
+
+| Check | Result |
+| --- | --- |
+| Staging Debug and complete unit target | 726 passed, 1 production-only skip, 0 failures |
+| Full Alpha shell and Inbox UI smoke paths | 10 passed, 1 opt-in live-sign-in skip, 0 failures |
+| New Sessions UI path | Passed: uppercase mention, substring mention, remote-machine session, automatic Date and disabled Initiative |
+| Staging Release device build | Passed, unsigned arm64 Alpha 1.1 (68), bundle/version verified |
+| Whitespace and public-source check | Passed |
+
+Six new unit cases cover mention search, remote-machine filters, historical
+identity, Date fallback, status classification and workspace routing. Existing
+Settings and Inbox UI paths remain in the full Alpha smoke run. The UI receipt
+retains the previously observed nonfatal frame-dimension warning.
+
+Evidence in `/Volumes/Paris Drive/agent-builds/`:
+
+- `ios-alpha-68-final-unit.xcresult`, `.log`, and `-summary.json`:
+  22:15:05–22:16:07 UTC.
+- `ios-alpha-68-final-ui.xcresult`, `.log`, and `-summary.json`:
+  22:16:13–22:20:46 UTC; includes a Sessions search screenshot attachment.
+- `ios-alpha-68-release.log`: unsigned Staging Release build.
+- `ios-alpha-68-open-source.log`: public-source check.
+
+DerivedData and packages remain on Paris Drive; normal system temp, two jobs and
+serial simulator tests keep internal free space above 2 GiB (9.5–11 GiB observed).
+The earlier macOS/GTK host limitations are retained in the historical evidence.
+No server patch, main landing, signing, archive or TestFlight upload is performed.
+
+## Historical verification — 1.1 (67)
 
 Build 67 replaces the staging Settings form with a native SwiftUI screen using
 only the aesthetics of the Settings design in `relay-mobile-prototype` at
