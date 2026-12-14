@@ -16,13 +16,25 @@ responses keep polling; expired, denied and consumed grants require a new start.
 The pending verifier and interval survive suspension in the same private store
 as the device code and are removed when the grant finishes or is cleared.
 
-A successful redemption must include `client_kind: "ios_native"` and a valid
-`workspace_id`. Persist that workspace with the credentials; a different
+Native Owner Inbox authority requires a redemption carrying
+`client_kind: "ios_native"` and a valid `workspace_id`. Persist that workspace with the credentials; a different
 `whoami.currentWorkspace` must not replace it. Refresh keeps the original grant
 workspace. Every successful credential rotation immediately discards prepared
 cards, including late preparation responses. Reload and prepare a fresh card.
 Older saved messaging sessions may reconnect, but carry no owner authority.
-Moving to another workspace requires a new authorization.
+During staging rollout, a newly redeemed generic device grant can also finish
+messaging sign-in. It clears all native grant markers and cannot call the owner
+Inbox routes. An explicit malformed or unsupported client kind still fails;
+an `ios_native` grant still requires its own valid workspace. Production grant
+handling is unchanged. Moving a native grant to another workspace requires a
+new authorization.
+
+The configured browser origin is accepted for sign-in. Control's configured API
+origin is accepted only for `/cloud/api/v1/auth/device/approve`, with one nonempty
+`user_code` and an optional `client_kind=ios_native`. Other API paths, query
+parameters, fragments, ports and origins are refused. The API entry point can
+redirect to the staging dashboard or serve the native consent page. The app
+continues to request PKCE; an older staging response never implies Inbox proof.
 
 The public [device grant contract](https://github.com/AgentWorkforce/relay-control/blob/bcb03e421e8a24c937f5474e9b440d3e83b08795/docs/ios-owner-inbox-device-auth.md)
 defines the server consent and session checks. The implementation does not grant

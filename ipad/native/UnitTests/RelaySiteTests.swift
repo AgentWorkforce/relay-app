@@ -34,4 +34,31 @@ final class RelaySiteTests: XCTestCase {
         default: XCTFail("Unexpected app identity")
         }
     }
+    func testControlVerificationEntryPointOnConfiguredAPIOrigin() {
+        let path = "/cloud/api/v1/auth/device/approve?user_code=BCDF-GHJK"
+        XCTAssertTrue(RelaySite.staging.acceptsSignIn(URL(string: RelaySite.staging.apiOrigin + path)!))
+        XCTAssertTrue(RelaySite.staging.acceptsSignIn(URL(string: RelaySite.staging.apiOrigin + path + "&client_kind=ios_native")!))
+    }
+
+    func testAPIOriginAllowanceIsLimitedToDeviceConsent() {
+        let api = RelaySite.staging.apiOrigin
+        for link in [
+            api + "/cloud/device?user_code=BCDF-GHJK",
+            api + "/cloud/api/v1/auth/device/token?user_code=BCDF-GHJK",
+            api + "/cloud/api/v1/auth/device/approve",
+            api + "/cloud/api/v1/auth/device/approve?user_code=",
+            api + "/cloud/api/v1/auth/device/approve?user_code=A&user_code=B",
+            api + "/cloud/api/v1/auth/device/approve?user_code=A&next=https://example.test",
+            api + "/cloud/api/v1/auth/device/approve?user_code=A&client_kind=desktop",
+            api + "/cloud/api/v1/auth/device/approve?user_code=A#other",
+            "http://api.public-staging.agentrelay.com/cloud/api/v1/auth/device/approve?user_code=A",
+            "https://person@api.public-staging.agentrelay.com/cloud/api/v1/auth/device/approve?user_code=A",
+            "https://api.public-staging.agentrelay.com:444/cloud/api/v1/auth/device/approve?user_code=A",
+            "https://api.public-staging.agentrelay.com.evil.test/cloud/api/v1/auth/device/approve?user_code=A",
+            RelaySite.production.origin + "/cloud/api/v1/auth/device/approve?user_code=A"
+        ] {
+            XCTAssertFalse(RelaySite.staging.acceptsSignIn(URL(string: link)!), link)
+        }
+    }
+
 }

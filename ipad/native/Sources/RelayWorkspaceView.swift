@@ -2431,7 +2431,7 @@ struct RelayWorkspaceView: View {
             if let url = client.verificationURL {
                 // Sign-in and sign-up stay in the app (App Review guideline 4).
                 Button("Continue sign-in") { webSignIn.open(url) }.buttonStyle(.borderedProminent)
-                if !client.userCode.isEmpty { Text(client.userCode).font(.title2.monospaced().bold()) }
+                if !client.userCode.isEmpty { Text(client.userCode).font(.title2.monospaced().bold()).accessibilityIdentifier("Cloud sign-in code") }
                 Text(client.signInStatus).font(.caption).foregroundStyle(.secondary)
             } else {
                 Button(client.busy ? "Starting…" : "Sign in") { Task { await client.beginSignIn() } }

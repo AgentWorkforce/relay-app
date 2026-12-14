@@ -142,4 +142,36 @@ final class OwnerApprovalUITests: XCTestCase {
         report(app, contains: "confirms=1")
     }
 
+    /// Opt-in real staging canary. A person approves the displayed device code
+    /// in their own browser; this test never substitutes a bearer or approval.
+    func testLiveStagingSignIn() throws {
+        guard ProcessInfo.processInfo.environment["RELAY_LIVE_SIGN_IN"] == "1" else {
+            throw XCTSkip("Opt-in staging canary requires browser approval")
+        }
+        let app = XCUIApplication()
+        app.launchArguments = []
+        app.launch()
+        let signIn = app.buttons["Sign in"]
+        XCTAssertTrue(signIn.waitForExistence(timeout: 15), "Use a signed-out staging simulator")
+        signIn.tap()
+        XCTAssertTrue(app.buttons["Continue sign-in"].waitForExistence(timeout: 25))
+        let code = app.staticTexts["Cloud sign-in code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 5))
+        // Private simulator evidence for the person coordinating browser approval.
+        // The code is never written to the test log or Relay messages.
+        let directory = try FileManager.default.url(for: .documentDirectory, in: .userDomainMask,
+                                                     appropriateFor: nil, create: true)
+        let receipt = directory.appendingPathComponent("staging-sign-in-user-code.txt")
+        try code.label.write(to: receipt, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: receipt) }
+        XCTAssertFalse(app.alerts["Cloud returned an invalid sign-in link"].exists)
+        app.buttons["Continue sign-in"].tap()
+        let system = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let consent = system.alerts.buttons["Continue"]
+        if consent.waitForExistence(timeout: 5) { consent.tap() }
+        XCTAssertTrue(app.buttons["Toggle navigation menu"].waitForExistence(timeout: 300),
+                      "A person must approve the code in the staging browser")
+        XCTAssertTrue(app.staticTexts["What should your agents do?"].waitForExistence(timeout: 10))
+    }
+
 }

@@ -1247,7 +1247,7 @@ private enum SecureStore {
                 throw RelayAPIError(message: "Cloud returned an invalid sign-in link")
             }
             verificationURL = url
-            signInStatus = "Tap Continue sign-in, then Approve Owner Inbox access in the browser."
+            signInStatus = "Tap Continue sign-in and approve this device in the browser."
             let seconds = min(max(grant["expires_in"] as? Int ?? 600, 30), 900)
             let interval = min(max(grant["interval"] as? Int ?? 5, 1), 60)
             let deadline = Date().addingTimeInterval(TimeInterval(seconds))
@@ -1282,10 +1282,10 @@ private enum SecureStore {
         guard !cloudToken.isEmpty, !refreshToken.isEmpty else {
             throw RelayAPIError(message: "Cloud did not grant persistent access. Start sign-in again.")
         }
-        // Existing saved messaging sessions may reconnect, but never gain Inbox authority.
-        // Every newly redeemed grant must carry the ios_native proof and workspace.
-        let legacySaved = allowingSavedLegacy && string(tokens["client_kind"]).isEmpty
-        let grantWorkspace = legacySaved ? nil : try CloudNativeDeviceGrant.workspace(from: tokens)
+        // Staging still serves the older device protocol. Its credentials may
+        // pair messaging, while ownerApprovalPath keeps native Inbox proof mandatory.
+        let grantWorkspace = try CloudNativeDeviceGrant.messagingWorkspace(
+            from: tokens, allowLegacy: allowingSavedLegacy || RelaySite.current == .staging)
         invalidateCloudRefresh()
         invalidateOwnerApprovalCards()
         // The device code is single-use. Keep the Cloud credential before any
