@@ -758,8 +758,19 @@ human-readable install/status/stop commands remain available.
   when it is not set up here. Each entry has `directory`, `site_url`,
   `account_id`, `workspace_id`, `sharing_mode`, `change_pending` (a
   `sharing-change.json` is still being applied) and `upgrade_required`: an
-  install a newer build set up is listed with `sharing_mode: null`. Plain `status <target>` ends
+  install a newer build set up is listed with `sharing_mode: null`. While a
+  change is pending the entry also has `change_attempts` (failed replays in a
+  row), `change_retry_at_ms` (when the desktop's next start replays it),
+  `change_error` (the last failure's user-facing text) and
+  `change_cloud_confirmed`. Plain `status <target>` ends
   with a `Sharing:` line naming the same mode.
+- `sharing cancel <target>`: discard a pending sharing change that Agent
+  Relay Cloud has not confirmed, then start uploads again. Nothing local is
+  committed before Cloud confirms, so the install keeps exactly the sharing
+  it last confirmed: a chat turned off stays off. The plan is kept as
+  `sharing-change.cancelled.json` for diagnostics and never replayed. A
+  change Cloud already confirmed is finished on this computer instead,
+  without asking Cloud again, so this computer and Cloud agree.
 
 Selected mode uses the core's normalized, deny-by-default session membership.
 A subagent or child thread is part of the session that delegated work to it,
@@ -861,7 +872,13 @@ runs one bounded cycle: delivery, then capture, then delivery again.
 
 Sharing mutations serialize on `desktop.lock`, stop the collector, and take
 its lock. A durable `sharing-change.json` records the intended change before
-any writes; replay completes it before delivery can restart. Selected-mode
+any writes; replay completes it before delivery can restart. A change that
+needs Cloud records Cloud's confirmation in the plan before its local half,
+so a replay never asks Cloud twice. A failed replay is recorded in the plan
+and the desktop's start replays it again only after a backoff of 1, 2, 4 …
+up to 60 minutes; a change the person makes, `retry` and `sharing cancel`
+do not wait. `pause` and `resume` apply to the current job and to the
+pending plan, so uploads can be paused while a change waits. Selected-mode
 include/exclude operations update only changed membership. Explicit sharing
 mode changes retain generation replacement semantics and preserve pause state.
 

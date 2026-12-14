@@ -22,6 +22,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows: Devin messages are not lost on a retry.** A message stays queued when a managed Devin connection confirms it did not send it, so switching to another app does not discard it, and an earlier delivery attempt can no longer overwrite the result of a later retry.
 
+- **A stuck upload-sharing change no longer blocks uploads for days.** On macOS, Linux and Windows, when Agent Relay Cloud cannot confirm a change to which chats upload, Agent Relay retries it less and less often, up to once an hour, instead of every minute. You can pause uploads while it waits. `agent-relay-probe sharing cancel` discards the change and keeps your sharing exactly as it was last confirmed, so a chat you turned off stays off. `agent-relay-probe retry` tries it again now. A change you make while an earlier one is waiting is refused with a message saying so, instead of appearing to work and then reverting.
+
 - **macOS: VS Code Copilot chats can join Relay again.** Agent Relay recognizes VS Code's newer bundled Copilot runtime path while verifying the running chat.
 
 - **Your messages reach the Antigravity chats you opened.** On macOS, Linux and Windows, a direct message from you to an Antigravity chat you opened yourself, including one sent from the Relay phone app, now reaches that chat through its hooks, as other agents' messages do. Before, Agent Relay refused it for good because Antigravity owns that chat's input. Antigravity chats Agent Relay started through `agy` still take your messages as your own turns.
