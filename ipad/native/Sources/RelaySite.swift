@@ -31,9 +31,18 @@ struct RelaySite: Equatable {
     func acceptsSignIn(_ url: URL) -> Bool {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme == "https",
-              components.host == siteHost,
               components.port == nil || components.port == 443,
               components.user == nil, components.password == nil else { return false }
-        return true
+        if components.host == siteHost { return true }
+        // Control advertises an API entry point that opens the configured
+        // dashboard (or serves native consent), rather than a browser-origin URL.
+        guard components.host == URL(string: apiOrigin)?.host,
+              components.percentEncodedPath == "/cloud/api/v1/auth/device/approve",
+              components.fragment == nil else { return false }
+        let query = components.queryItems ?? []
+        guard query.allSatisfy({ ["user_code", "client_kind"].contains($0.name) }),
+              Set(query.map(\.name)).count == query.count,
+              query.first(where: { $0.name == "user_code" })?.value?.isEmpty == false else { return false }
+        return query.first(where: { $0.name == "client_kind" }).map { $0.value == "ios_native" } ?? true
     }
 }

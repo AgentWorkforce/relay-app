@@ -1,4 +1,5 @@
 import Security
+import CryptoKit
 import XCTest
 @testable import AgentRelayiPad
 
@@ -10,14 +11,33 @@ final class RepairCloudURLProtocol: URLProtocol {
     static let relaycast = "https://relaycast.example"
     static var resolutionRelaycastURL: String? = relaycast
     static var currentWorkspaceID = workspaceID
+    static var nativeDeviceGrant = false
+    static var badVerificationLink = false
+    static var requests: [URLRequest] = []
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
     override func startLoading() {
         let path = request.url?.path ?? ""
+        Self.requests.append(request)
         let body: [String: Any]?
         switch path {
+        case "/cloud/api/v1/auth/device/start":
+            body = ["device_code": "fixture-device-code", "user_code": "BCDF-GHJK",
+                    "verification_uri_complete": (Self.badVerificationLink ? "https://untrusted.example.test" : RelaySite.current.apiOrigin)
+                        + "/cloud/api/v1/auth/device/approve?user_code=BCDF-GHJK"
+                        + (Self.nativeDeviceGrant ? "&client_kind=ios_native" : ""),
+                    "expires_in": 600, "interval": 1]
+        case "/cloud/api/v1/auth/device/token":
+            var token: [String: Any] = ["access_token": "access-fixture", "refresh_token": "refresh-fixture",
+                                       "access_token_expires_at": ISO8601DateFormatter().string(from: .now.addingTimeInterval(3600))]
+            if Self.nativeDeviceGrant {
+                token["client_kind"] = "ios_native"
+                token["workspace_id"] = Self.workspaceID
+            }
+            body = token
+
         case "/cloud/api/v1/auth/whoami":
             body = ["user": ["name": "Fixture Person"], "currentWorkspace": ["id": Self.currentWorkspaceID]]
         case "/cloud/api/v1/workspaces/\(Self.workspaceID)/resolve":
@@ -93,6 +113,9 @@ final class MessagingIdentityRepairTests: XCTestCase {
     override func setUp() async throws {
         RepairCloudURLProtocol.resolutionRelaycastURL = RepairCloudURLProtocol.relaycast
         RepairCloudURLProtocol.currentWorkspaceID = RepairCloudURLProtocol.workspaceID
+        RepairCloudURLProtocol.nativeDeviceGrant = false
+        RepairCloudURLProtocol.badVerificationLink = false
+        RepairCloudURLProtocol.requests = []
         for key in Self.secureKeys { savedSecure.updateValue(readSecure(key), forKey: key) }
         for key in Self.defaultsKeys { savedDefaults.updateValue(UserDefaults.standard.object(forKey: key), forKey: key) }
         // A previously launched UI fixture must not make resumePendingSignIn
@@ -106,6 +129,9 @@ final class MessagingIdentityRepairTests: XCTestCase {
         URLProtocol.unregisterClass(RepairCloudURLProtocol.self)
         RepairCloudURLProtocol.resolutionRelaycastURL = RepairCloudURLProtocol.relaycast
         RepairCloudURLProtocol.currentWorkspaceID = RepairCloudURLProtocol.workspaceID
+        RepairCloudURLProtocol.nativeDeviceGrant = false
+        RepairCloudURLProtocol.badVerificationLink = false
+        RepairCloudURLProtocol.requests = []
         for (key, value) in savedSecure { writeSecure(value, for: key) }
         for (key, value) in savedDefaults {
             if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
@@ -201,6 +227,74 @@ final class MessagingIdentityRepairTests: XCTestCase {
         XCTAssertTrue(client.paired)
         XCTAssertEqual(client.signInFailures, 0)
         XCTAssertEqual(client.cloudWorkspaceID, RepairCloudURLProtocol.workspaceID)
+    }
+
+    func testNewStagingLegacyDeviceGrantCompletesMessagingWithoutInboxAuthority() async throws {
+        guard RelaySite.current == .staging else { throw XCTSkip("Staging build only") }
+        let client = RelayClient()
+        await client.beginSignIn()
+        XCTAssertEqual(client.signInFailures, 0)
+        XCTAssertTrue(client.paired)
+        XCTAssertEqual(client.cloudWorkspaceID, RepairCloudURLProtocol.workspaceID)
+        XCTAssertNil(readSecure("cloudClientKind"))
+        XCTAssertNil(readSecure("cloudGrantWorkspaceID"))
+        XCTAssertNil(readSecure("cloudPendingVerifier"))
+        do {
+            _ = try await client.loadApprovalInbox()
+            XCTFail("A generic messaging credential must not authorize owner Inbox reads or decisions")
+        } catch let error as OwnerApprovalFailure {
+            XCTAssertTrue(error.requiresSignIn)
+        }
+        XCTAssertFalse(RepairCloudURLProtocol.requests.contains { $0.url?.path.contains("/delegates/inbox") == true })
+    }
+
+    func testNewNativeGrantPreservesWorkspaceAndPKCEThroughRedemption() async throws {
+        RepairCloudURLProtocol.nativeDeviceGrant = true
+        RepairCloudURLProtocol.currentWorkspaceID = "00000000-0000-4000-8000-000000000001"
+        let client = RelayClient()
+        await client.beginSignIn()
+        XCTAssertTrue(client.paired)
+        XCTAssertEqual(client.signInFailures, 0)
+        XCTAssertEqual(client.cloudWorkspaceID, RepairCloudURLProtocol.workspaceID)
+        XCTAssertEqual(readSecure("cloudClientKind"), "ios_native")
+        XCTAssertEqual(readSecure("cloudGrantWorkspaceID"), RepairCloudURLProtocol.workspaceID)
+        let requests = RepairCloudURLProtocol.requests
+        let start = try XCTUnwrap(requests.first { $0.url?.path.hasSuffix("/device/start") == true })
+        let token = try XCTUnwrap(requests.first { $0.url?.path.hasSuffix("/device/token") == true })
+        func body(_ request: URLRequest) throws -> [String: Any] {
+            var data = request.httpBody
+            if data == nil, let stream = request.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                var buffer = [UInt8](repeating: 0, count: 1024)
+                var collected = Data()
+                while stream.hasBytesAvailable {
+                    let count = stream.read(&buffer, maxLength: buffer.count)
+                    if count <= 0 { break }
+                    collected.append(contentsOf: buffer.prefix(count))
+                }
+                data = collected
+            }
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(data)) as? [String: Any])
+        }
+        let startBody = try body(start)
+        let tokenBody = try body(token)
+        let verifier = try XCTUnwrap(tokenBody["code_verifier"] as? String)
+        XCTAssertEqual(startBody["client_kind"] as? String, "ios_native")
+        XCTAssertEqual(startBody["code_challenge"] as? String,
+                       CloudNativeDeviceGrant(verifier: verifier).startBody["code_challenge"] as? String)
+        XCTAssertEqual(tokenBody["device_code"] as? String, "fixture-device-code")
+    }
+
+    func testUntrustedDeviceLinkStopsBeforePollingOrSavingCredentials() async throws {
+        RepairCloudURLProtocol.badVerificationLink = true
+        let client = RelayClient()
+        await client.beginSignIn()
+        XCTAssertEqual(client.signInFailures, 1)
+        XCTAssertFalse(client.paired)
+        XCTAssertEqual(client.error, "Cloud returned an invalid sign-in link")
+        XCTAssertNil(readSecure("cloudAccessToken"))
+        XCTAssertFalse(RepairCloudURLProtocol.requests.contains { $0.url?.path.hasSuffix("/device/token") == true })
     }
 
 }

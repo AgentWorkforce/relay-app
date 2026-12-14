@@ -1,3 +1,101 @@
+# Staging Alpha verification — 1.1 (66)
+
+This sign-in fix builds on `7f385a33b31dde6a60e47fd7eea4bf21efb61b97` on
+`review/ios-staging-alpha-shell`. Only the Staging Debug/Release build numbers
+advance to 66. The production bundle and build settings are unchanged. All
+source changes remain under `ipad/native/`; there is no backend deployment.
+
+## Sign-in failure and fix
+
+On 2026-12-14 the configured staging API returned HTTP 201 with
+`verification_uri_complete` on `api.public-staging.agentrelay.com` at
+`/cloud/api/v1/auth/device/approve?user_code=…`. GET returns HTTP 303 to the
+configured browser dashboard. Build 65 rejected that first API-host URL before
+opening the browser because its allowlist accepted only the browser hostname.
+
+Build 66 accepts the configured API host only for that exact approval path,
+with one nonempty `user_code` and optional `client_kind=ios_native`. HTTPS,
+default/443 port and absence of URL credentials remain required. Unrelated API
+paths, redirect parameters, fragments, duplicate parameters, other hosts and
+other environments remain rejected. Browser-origin links retain their existing
+behavior.
+
+Staging currently returns the legacy device flow without the native URL marker.
+Build 66 continues to request `ios_native` with PKCE, but a generic staging token
+can complete messaging setup using the workspace returned by `whoami`. It clears
+native grant markers and cannot access owner Inbox routes or authorize decisions.
+Native tokens still require their explicit grant workspace and retain it even
+when `whoami` differs. Explicit unsupported/malformed client kinds fail closed.
+Production credential handling is unchanged. The sign-in prompt now describes
+device approval without promising a button that the older server does not show.
+
+## Build 66 checks
+
+Xcode 27.0 (27A266a), arm64 iPhone 17 Pro simulator, iOS 27.0:
+
+| Check | Result |
+| --- | --- |
+| Staging Debug and full unit target | 720 passed, 1 production-only skip, 0 failures |
+| Normal UI smoke run | 8 passed, 1 opt-in live-canary skip, 0 failures |
+| Build for simulator testing | Passed |
+| Staging Release device archive | Passed, unsigned arm64 Alpha 1.1 (66), app dSYM present |
+| Real staging sign-in canary | Blocked: real start/browser redirect passed; test timed out awaiting browser approval, 1 failed live case |
+| Whitespace and public-source checks | Passed |
+| Repository macOS retry | Incomplete: two unrelated assertions, then stalled in `StartupSettingsTests`; test process terminated |
+| GTK suite | Unavailable: `xvfb-run: command not found` |
+
+New unit coverage drives the real `RelayClient.beginSignIn` through start,
+PKCE exchange, identity, workspace resolution and messaging setup against a
+synthetic transport for both generic staging and native grants. It checks that
+generic credentials cannot send Inbox HTTP requests and that an untrusted link
+stops before token polling or credential storage. URL tests use the observed
+Control response shape and reject unsupported API routes/parameters/origins.
+
+`OwnerApprovalUITests.testLiveStagingSignIn` is an opt-in real-network canary:
+set `RELAY_LIVE_SIGN_IN=1` in the UI test runner environment. It starts the app
+without fixture flags, obtains a real staging device code, opens the browser,
+and waits for a person to approve before asserting the real Alpha shell loads.
+It never injects an account token or substitutes an approval request. The
+short-lived code is kept in a private simulator document for the person
+coordinating approval; it is removed when the test finishes. Routine UI runs
+skip this case. Fixture results do not establish live sign-in completion.
+
+The real canary ran on 2026-12-14 from 09:38:33.825 through 09:44:04.337 UTC.
+It reached Continue sign-in and opened the configured staging account login page
+without the invalid-link alert. Its exact failure was `XCTAssertTrue failed -
+A person must approve the code in the staging browser` after the 300-second
+approval wait. The pending device grant remained present and no access/refresh
+credential had been issued. An authenticated person must approve a fresh code
+before a completed staging sign-in can be claimed. This remains an open
+verification gate; these results are not an upload-ready handoff.
+
+The macOS retry used an external scratch directory and excluded the already
+known stalled `SpawnTakeOverTests` class. It reported assertion failures in
+`SessionLocationNavigationTests.testResumeShellPreservesWorkingDirectoryAndLiteralArguments`
+and `SessionTitleHeaderTests.testActualHeaderRendersSeamlesslyAndReloadsCapabilityAfterReconnect`,
+then stopped making progress in
+`StartupSettingsTests.testGUIFailureLeavesTheServiceStartupChoiceAlone`.
+Only that test process was terminated. No Desktop source or running Relay
+service/core was changed. See `ios-alpha-66-macos.log` for the partial run.
+
+Evidence root: `/Volumes/Paris Drive/agent-builds/`:
+
+- `ios-alpha-66-unit.xcresult` and `.log`: full unit target.
+- `ios-alpha-66-ui.xcresult` and `.log`: eight fixture smoke paths and the gated skip.
+- `ios-alpha-66-build-for-testing.log`: simulator test build.
+- `ios-alpha-66-release-archive.log`: Release device archive.
+- `AgentRelayAlpha-1.1-66-unsigned.xcarchive`: verified Alpha bundle/version/device architecture.
+- `ios-alpha-66-live-signin.xcresult` and `.log`: opt-in real staging canary.
+- `ios-alpha-66-staging-browser.png`: simulator reached the real staging login page.
+- `ios-alpha-signin-diagnosis-20261214/DIAGNOSIS.md`: read-only diagnosis and sanitized live receipts.
+
+The raw diagnostic response and any live account credentials remain private;
+they are not included in source or Relay messages. No production operation,
+main merge/push or TestFlight upload was performed. Distribution signing and
+upload remain with the designated upload agent on the signing machine.
+
+---
+
 # Staging Alpha verification — 1.1 (65)
 
 Candidate branch: `review/ios-staging-alpha-shell`, based on

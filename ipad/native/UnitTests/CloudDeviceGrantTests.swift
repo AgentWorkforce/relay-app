@@ -50,4 +50,18 @@ final class CloudDeviceGrantTests: XCTestCase {
         XCTAssertThrowsError(try CloudNativeDeviceGrant.workspace(from: ["client_kind": "cli", "workspace_id": id]))
     }
 
+    func testLegacyStagingMessagingDoesNotClaimNativeWorkspace() throws {
+        let generic: [String: Any] = ["access_token": "fixture-access", "workspace_id": "00000000-0000-4000-8000-000000000001"]
+        XCTAssertNil(try CloudNativeDeviceGrant.messagingWorkspace(from: generic, allowLegacy: true))
+        XCTAssertThrowsError(try CloudNativeDeviceGrant.messagingWorkspace(from: generic, allowLegacy: false))
+        for malformed: [String: Any] in [
+            ["client_kind": "ios_native"],
+            ["client_kind": "ios_native", "workspace_id": "invalid"],
+            ["client_kind": "desktop"],
+            ["client_kind": NSNull()]
+        ] {
+            XCTAssertThrowsError(try CloudNativeDeviceGrant.messagingWorkspace(from: malformed, allowLegacy: true))
+        }
+    }
+
 }

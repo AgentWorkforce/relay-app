@@ -72,6 +72,12 @@ struct CloudNativeDeviceGrant {
         ["grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": deviceCode,
          "code_verifier": verifier]
     }
+    /// An older staging backend can issue messaging access without native
+    /// Inbox proof. Never turn an absent marker into owner decision authority.
+    static func messagingWorkspace(from tokens: [String: Any], allowLegacy: Bool) throws -> String? {
+        if allowLegacy && (tokens["client_kind"] == nil || tokens["client_kind"] as? String == "") { return nil }
+        return try workspace(from: tokens)
+    }
     static func workspace(from tokens: [String: Any]) throws -> String {
         guard tokens["client_kind"] as? String == "ios_native",
               let id = tokens["workspace_id"] as? String, let uuid = UUID(uuidString: id) else {
