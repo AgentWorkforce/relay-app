@@ -1690,6 +1690,25 @@ private enum SecureStore {
                                       workspaceID: cloudWorkspaceID, sessionGeneration: sessionGeneration)
     }
 
+    #if RELAY_STAGING
+    var settingsAccountProfile: WorkspacePerson? {
+        guard paired, !signingOut else { return nil }
+        return workspacePeople.person(handle: messagingHandle, isHuman: true,
+                                      workspaceID: cloudWorkspaceID, sessionGeneration: sessionGeneration)
+    }
+
+    var settingsPeople: [WorkspacePerson] {
+        guard paired, !signingOut else { return [] }
+        return workspacePeople.people.keys.compactMap {
+            workspacePeople.person(handle: $0, isHuman: true, workspaceID: cloudWorkspaceID,
+                                   sessionGeneration: sessionGeneration)
+        }.sorted {
+            ($0.displayName.isEmpty ? $0.handle : $0.displayName)
+                .localizedStandardCompare($1.displayName.isEmpty ? $1.handle : $1.displayName) == .orderedAscending
+        }
+    }
+    #endif
+
     func displayName(for agent: RelayAgent) -> String {
         if agent.source == .channel { return agent.address }
         guard agent.isHuman else { return agent.name }

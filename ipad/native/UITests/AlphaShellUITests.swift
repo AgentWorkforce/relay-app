@@ -32,7 +32,11 @@ final class AlphaShellUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Sessions"].firstMatch.waitForExistence(timeout: 5))
         openDrawer(app)
         app.buttons["Settings"].firstMatch.tap()
-        XCTAssertTrue(app.buttons["Reconnect"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Settings profile name"].waitForExistence(timeout: 5))
+        attach(app, name: "Settings top")
+        for _ in 0..<7 where !app.buttons["Reconnect"].isHittable { app.swipeUp() }
+        XCTAssertTrue(app.buttons["Reconnect"].isHittable)
+        attach(app, name: "Settings lower sections")
     }
 
     func testSessionsFiltersAndChatNavigation() throws {
@@ -57,6 +61,48 @@ final class AlphaShellUITests: XCTestCase {
         XCTAssertTrue(reviewer.waitForExistence(timeout: 10))
         reviewer.tap()
         XCTAssertTrue(app.textFields["Message composer"].waitForExistence(timeout: 10))
+    }
+
+    func testSettingsAccountActionsAndLogOut() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset"]
+        app.launch()
+        guard app.staticTexts["What should your agents do?"].waitForExistence(timeout: 15) else {
+            throw XCTSkip("Requires the Staging Alpha scheme")
+        }
+        openDrawer(app)
+        app.buttons["Settings"].firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["Settings profile name"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Workspace"].exists)
+        XCTAssertTrue(app.staticTexts["UI Test"].isHittable)
+        let photo = app.descendants(matching: .any).matching(identifier: "Settings profile photo").firstMatch
+        XCTAssertGreaterThanOrEqual(photo.frame.minY, app.buttons["Toggle navigation menu"].frame.maxY)
+        XCTAssertEqual(photo.frame.height, 88, accuracy: 1)
+        app.buttons["Teammates"].tap()
+        XCTAssertTrue(app.navigationBars["Teammates"].waitForExistence(timeout: 5))
+        app.buttons["Close"].tap()
+        let notifications = app.switches["When an agent needs you"]
+        XCTAssertTrue(notifications.exists)
+        XCTAssertFalse(notifications.isEnabled)
+        attach(app, name: "Settings profile and Account")
+        app.swipeUp()
+        attach(app, name: "Settings preferences")
+        for _ in 0..<8 where !app.buttons["Log out"].isHittable { app.swipeUp() }
+        XCTAssertTrue(app.buttons["Reconnect"].exists)
+        XCTAssertTrue(app.buttons["Delete account"].exists)
+        XCTAssertTrue(app.staticTexts["1.1 (67)"].isHittable)
+        XCTAssertTrue(app.staticTexts["Staging Alpha"].isHittable)
+        attach(app, name: "Settings About and account actions")
+        app.buttons["Log out"].tap()
+        let alert = app.alerts["Log out?"]
+        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        alert.buttons["Cancel"].tap()
+        XCTAssertTrue(app.buttons["Log out"].waitForExistence(timeout: 5))
+        app.buttons["Log out"].tap()
+        let confirmation = app.alerts["Log out?"].buttons["Log out"]
+        XCTAssertTrue(confirmation.waitForExistence(timeout: 5))
+        confirmation.tap()
+        XCTAssertTrue(app.buttons["Sign in"].waitForExistence(timeout: 15))
     }
 
     private func attach(_ app: XCUIApplication, name: String) {

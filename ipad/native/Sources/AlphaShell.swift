@@ -8,8 +8,10 @@ enum AlphaTheme {
     static let field = Color(red: 24/255, green: 42/255, blue: 62/255)
     static let ink = Color(red: 237/255, green: 244/255, blue: 251/255)
     static let muted = Color(red: 168/255, green: 184/255, blue: 200/255)
+    static let faint = Color(red: 115/255, green: 131/255, blue: 148/255)
     static let blue = Color(red: 116/255, green: 184/255, blue: 226/255)
     static let orange = Color(red: 206/255, green: 145/255, blue: 120/255)
+    static let red = Color(red: 240/255, green: 114/255, blue: 127/255)
 }
 
 struct AlphaComposeRequest: Identifiable {
@@ -79,14 +81,28 @@ struct AlphaShell<Content: View>: View {
 
     private var header: some View {
         HStack {
-            Button(action: toggleDrawer) { Image(systemName: "line.3.horizontal").frame(width: 44, height: 44).contentShape(Rectangle()) }
+            Button(action: toggleDrawer) {
+                Image(systemName: "line.3.horizontal").frame(width: 44, height: 44)
+                    .background(page == .settings ? AlphaTheme.ink.opacity(0.12) : .clear, in: Circle())
+                    .overlay {
+                        if page == .settings { Circle().stroke(AlphaTheme.ink.opacity(0.12), lineWidth: 0.5) }
+                    }
+                    .contentShape(Rectangle())
+            }
                 .accessibilityLabel("Toggle navigation menu")
             Spacer()
-            Button(action: newChat) { Image(systemName: "square.and.pencil").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .accessibilityLabel("New chat")
+            if page == .settings {
+                Text("Settings").font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+            } else {
+                Button(action: newChat) { Image(systemName: "square.and.pencil").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .accessibilityLabel("New chat")
+            }
         }
         .font(.system(size: 20))
-        .padding(.horizontal, 8)
+        .frame(height: page == .settings ? 54 : 44, alignment: .top)
+        .padding(.horizontal, page == .settings ? 16 : 8)
         .background(AlphaTheme.background)
     }
 

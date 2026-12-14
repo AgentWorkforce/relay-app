@@ -470,17 +470,24 @@ struct RelayWorkspaceView: View {
                        navigate: alphaNavigate, openConversation: alphaOpenConversation,
                        newChat: alphaNewChat,
                        search: { showSummarySearch = true }) {
-                NavigationStack(path: $phonePath) {
-                    alphaRoot(destination: destination, chatID: chatID, inbox: inbox)
-                        .navigationDestination(for: MobileConversationRoute.self) { route in
-                            ObservingContent(object: client) { phoneConversation(route) }
+                if destination == .settings {
+                    // Settings owns sheets, not conversation pushes. Keeping
+                    // its scroll view outside the chat NavigationStack avoids
+                    // a second navigation inset under the Alpha header.
+                    settingsContent
+                } else {
+                    NavigationStack(path: $phonePath) {
+                        alphaRoot(destination: destination, chatID: chatID, inbox: inbox)
+                            .navigationDestination(for: MobileConversationRoute.self) { route in
+                                ObservingContent(object: client) { phoneConversation(route) }
+                            }
+                    }
+                    .onChange(of: phonePath) { _, path in
+                        if path.isEmpty {
+                            selected = nil
+                            discardStagedAttachments()
+                            client.selectConversation(nil)
                         }
-                }
-                .onChange(of: phonePath) { _, path in
-                    if path.isEmpty {
-                        selected = nil
-                        discardStagedAttachments()
-                        client.selectConversation(nil)
                     }
                 }
             }
@@ -2448,7 +2455,30 @@ struct RelayWorkspaceView: View {
         NavigationStack { settingsContent }
             .frame(minWidth: sheetMinWidth(420), minHeight: 320)
     }
-    private var settingsContent: some View {
+    @ViewBuilder private var settingsContent: some View {
+        #if RELAY_STAGING
+        AlphaSettingsView(client: client, privacyURL: AccountLinks.privacy, supportURL: AccountLinks.support,
+                          reconnect: { Task { await client.checkConnection() } },
+                          logOut: { Task { await client.signOut(); showSettings = false } },
+                          enableSummaries: {
+                              Task {
+                                  if client.hasSavedCloudCredential { await client.resumePendingSignIn() }
+                                  else { await client.beginSignIn() }
+                              }
+                          },
+                          continueSignIn: { if let url = client.verificationURL { webSignIn.open(url) } },
+                          deleteAccount: { showAccountDeletion = true })
+            .toolbar(showSettings ? .visible : .hidden, for: .navigationBar)
+            .toolbar { if showSettings { Button("Done") { showSettings = false } } }
+            .sheet(isPresented: $showAccountDeletion) {
+                InAppSafariPage(url: AccountLinks.deletion) { showAccountDeletion = false }
+                    .ignoresSafeArea()
+            }
+        #else
+        legacySettingsContent
+        #endif
+    }
+    private var legacySettingsContent: some View {
         Form {
             Section("Connection") {
                 #if RELAY_STAGING
