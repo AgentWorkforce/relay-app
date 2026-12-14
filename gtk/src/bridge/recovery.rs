@@ -50,6 +50,7 @@ pub(super) fn is_read(method: &str) -> bool {
             | "messages.history"
             | "sessions.overview.get"
             | "sessions.overview.events"
+            | "sessions.access_groups.list"
             | "people.list"
             | "links.parse"
             | "login_item.status"

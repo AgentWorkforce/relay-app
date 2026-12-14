@@ -12,6 +12,7 @@ pub mod cursor_cloud;
 pub mod platform;
 pub mod replicas;
 pub mod service_callers;
+pub mod session_access_groups;
 pub mod skip_panel;
 pub mod tool_integrations;
 pub mod work_groups;
@@ -31,6 +32,7 @@ use cursor_cloud::*;
 use platform::*;
 use replicas::*;
 use service_callers::*;
+use session_access_groups::*;
 use skip_panel::*;
 use tool_integrations::*;
 
@@ -128,6 +130,8 @@ methods! {
     SessionsOverviewRequest = "sessions.overview.request", SessionOverviewParams => serde_json::Value;
     SessionsOverviewEvents = "sessions.overview.events", SessionOverviewParams => serde_json::Value;
     SessionsCloudTranscript = "sessions.cloud_transcript", CloudTranscriptParams => CloudTranscriptPage;
+    SessionAccessGroupsList = "sessions.access_groups.list", SessionAccessGroupsParams => SessionAccessGroupsAnswer;
+    SessionAccessGroupsRemove = "sessions.access_groups.remove", SessionAccessGroupRemoveParams => SessionAccessGroupsAnswer;
 
     // Launch at login.
     LoginItemSet = "login_item.set", LoginItemParams => Done;

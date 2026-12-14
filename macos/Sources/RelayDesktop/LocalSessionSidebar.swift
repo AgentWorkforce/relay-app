@@ -156,6 +156,7 @@ struct LocalSessionSidebar: View {
                             Button("Don't upload") { Task { await model.keepBack(upload) } }
                                 .help("Keep this session from uploading. It stays on this machine.")
                         }
+                        if SessionAccessGroups.shows(upload) { SessionAccessGroupChips(sessionID: upload.sessionId) }
                     } else {
                         Text("Upload session")
                         Label(SessionUploadState.discovering.iconTitle, systemImage: SessionUploadState.discovering.symbol)
