@@ -335,3 +335,97 @@ fn stock_and_profile_hooks_installed_together_give_one_redirect_in_either_order(
     assert!(reason.contains("Call mcp__agent-relay-devaws__join_relay with"), "{reason}");
     assert!(!reason.contains("mcp__agent-relay__"), "{reason}");
 }
+
+/// customer-success #8/#4: Claude Code runs a one-line hook in PowerShell
+/// when it finds no Git Bash, and PowerShell cannot parse a quoted program
+/// followed by arguments. Windows hooks are therefore written in exec form,
+/// and both forms are recognized as ours.
+const WINDOWS: &str = r#""C:\Users\A B\.local\bin\agent-relay-probe.exe" claude-attestation-hook --server "agent-relay-p1" --socket "C:\Users\A B\run\relay.sock" --dev"#;
+
+#[test]
+fn windows_hooks_are_written_in_exec_form_and_read_back_in_either_form() {
+    let exec = hook(WINDOWS, Kind::Attestation, true);
+    assert_eq!(exec["command"], r"C:\Users\A B\.local\bin\agent-relay-probe.exe");
+    assert_eq!(
+        exec["args"],
+        json!([
+            "claude-attestation-hook",
+            "--server",
+            "agent-relay-p1",
+            "--socket",
+            r"C:\Users\A B\run\relay.sock",
+            "--dev"
+        ])
+    );
+    // The identity hook still fails closed without a shell's exit code.
+    assert_eq!(exec["onFailure"], "block");
+    assert_eq!(exec["timeout"], 5);
+    // Read back, the exec form is the same one-line command.
+    assert_eq!(
+        crate::claude_attestation::hook_command_text(&exec).unwrap(),
+        WINDOWS
+    );
+    // The retired teammate-context hook is never told to block.
+    assert!(hook(WINDOWS, Kind::TeammateContext, true)
+        .get("onFailure")
+        .is_none());
+    // Without exec, or for Unix quoting, the one-line form is kept.
+    assert_eq!(hook(WINDOWS, Kind::Attestation, false)["command"], WINDOWS);
+    assert_eq!(hook(OURS, Kind::Attestation, true)["command"], OURS);
+    assert!(hook(OURS, Kind::Attestation, true).get("args").is_none());
+}
+
+#[test]
+fn an_older_one_line_windows_hook_is_ours_and_is_replaced_by_the_exec_form() {
+    let build = Build {
+        socket: Some(r#""C:\Users\A B\run\relay.sock""#.into()),
+        matcher: crate::claude_attestation::matcher_for("agent-relay-p1"),
+    };
+    let one_line = json!({"type": "command", "command": WINDOWS, "timeout": 5});
+    let exec = hook(WINDOWS, Kind::Attestation, true);
+    assert!(ours_for(&one_line, &build, Kind::Attestation));
+    assert!(ours_for(&exec, &build, Kind::Attestation));
+    // Another build's exec-form hook (another socket) is never ours.
+    let mut other = exec.clone();
+    other["args"][4] = json!(r"C:\other.sock");
+    assert!(!ours_for(&other, &build, Kind::Attestation));
+
+    // A file holding the older one-line hook beside someone else's: the
+    // refresh swaps ours for exactly one exec-form hook and keeps theirs.
+    let mut settings = others();
+    settings["hooks"]["PreToolUse"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"matcher": build.matcher, "hooks": [one_line]}));
+    let mut root = match settings {
+        Value::Object(root) => root,
+        _ => unreachable!(),
+    };
+    let groups = root["hooks"]["PreToolUse"].as_array_mut().unwrap();
+    take_out(groups, &build, Kind::Attestation);
+    groups.push(entry_in(WINDOWS, &build, Kind::Attestation, true));
+    let root = Value::Object(root);
+    let hooks: Vec<_> = root["hooks"]["PreToolUse"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|group| group["hooks"].as_array().unwrap().iter())
+        .collect();
+    assert_eq!(hooks.len(), 2, "{root}");
+    assert_eq!(hooks[0]["command"], "audit-bash");
+    assert_eq!(hooks[1]["args"][0], "claude-attestation-hook");
+    assert_eq!(
+        crate::claude_attestation::installed_servers(&root),
+        vec!["agent-relay-p1".to_string()]
+    );
+}
+
+#[test]
+fn exec_form_refuses_anything_it_cannot_split_exactly() {
+    for command in ["", "  ", "'/p' claude-attestation-hook", r#""C:\p.exe claude-attestation-hook"#, r#"C:\p"x.exe hook"#] {
+        assert!(crate::claude_attestation::exec_form(command).is_none(), "{command}");
+    }
+    let (program, args) = crate::claude_attestation::exec_form(r"C:\p.exe claude-attestation-hook").unwrap();
+    assert_eq!(program, r"C:\p.exe");
+    assert_eq!(args, vec!["claude-attestation-hook"]);
+}

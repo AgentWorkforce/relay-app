@@ -398,8 +398,84 @@ pub fn installed_servers(settings: &Value) -> Vec<String> {
         .into_iter()
         .flatten()
         .flat_map(|group| group["hooks"].as_array().into_iter().flatten())
-        .filter_map(|hook| hook_server(hook["command"].as_str()?))
+        .filter_map(|hook| hook_server(&hook_command_text(hook)?))
         .collect()
+}
+
+/// One Claude hook entry's command as a single line in the form
+/// `mcp_settings` writes it, whichever form the entry is in. A Windows entry
+/// in exec form (`command` is the program, `args` its words; see
+/// [`exec_form`]) reads back as `"<program>" <words>`, with each value after
+/// `--server` or `--socket` quoted as `command_for` quotes it, so an older
+/// one-string entry and a newer exec-form entry for the same hook compare
+/// alike.
+pub fn hook_command_text(hook: &Value) -> Option<String> {
+    let command = hook["command"].as_str()?;
+    let Some(args) = hook["args"].as_array() else {
+        return Some(command.to_string());
+    };
+    let mut text = format!("\"{command}\"");
+    let mut previous: Option<&str> = None;
+    for arg in args {
+        let arg = arg.as_str()?;
+        text.push(' ');
+        if matches!(previous, Some("--server" | "--socket")) {
+            text.push('"');
+            text.push_str(arg);
+            text.push('"');
+        } else {
+            text.push_str(arg);
+        }
+        previous = Some(arg);
+    }
+    Some(text)
+}
+
+/// A one-line hook command in Windows quoting (`"<program>" <word> "<value>"`,
+/// as `mcp_settings::quote` writes it) split into its program and words, for
+/// an exec-form entry that runs without a shell. Claude Code runs a one-line
+/// hook in PowerShell when it finds no Git Bash, and PowerShell cannot parse
+/// a quoted program followed by arguments, so on Windows every Agent Relay
+/// hook is written this way (customer-success #8/#4). `None` for anything
+/// else, such as Unix single quotes or a stray quote, which then keeps the
+/// one-line form.
+pub fn exec_form(command: &str) -> Option<(String, Vec<String>)> {
+    let mut words = Vec::new();
+    let mut chars = command.trim().chars().peekable();
+    while let Some(&c) = chars.peek() {
+        match c {
+            ' ' => {
+                chars.next();
+            }
+            '"' => {
+                chars.next();
+                let mut word = String::new();
+                loop {
+                    match chars.next()? {
+                        '"' => break,
+                        ch => word.push(ch),
+                    }
+                }
+                words.push(word);
+            }
+            '\'' => return None,
+            _ => {
+                let mut word = String::new();
+                while let Some(&ch) = chars.peek() {
+                    match ch {
+                        ' ' => break,
+                        '"' | '\'' => return None,
+                        _ => word.push(ch),
+                    }
+                    chars.next();
+                }
+                words.push(word);
+            }
+        }
+    }
+    let mut words = words.into_iter();
+    let program = words.next().filter(|program| !program.is_empty())?;
+    Some((program, words.collect()))
 }
 
 /// The server one identity hook command redirects to, in the form
