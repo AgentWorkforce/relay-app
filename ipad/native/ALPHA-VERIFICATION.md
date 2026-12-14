@@ -1,4 +1,74 @@
-# Staging Alpha verification — 1.1 (66)
+# Staging Alpha verification — 1.1 (67)
+
+Build 67 replaces the staging Settings form with a native SwiftUI screen using
+only the aesthetics of the Settings design in `relay-mobile-prototype` at
+`bc01b257192124573ca298cecd2612d7d6d70a7f`. It builds on Alpha build 66 at
+`c19fd8c0a122c2dae0ea2bf46ab370c4adb4ec6b`. The production build remains 64;
+only Staging Debug and Staging Release advance to 67. No prototype code,
+React Native runtime, sample account data or new package dependency is included.
+
+## Build 67 Settings and verification
+
+The centered profile, section/row order, SF Symbols, dark palette, rounded cards,
+row heights, label-inset dividers and destructive account actions are implemented
+in SwiftUI. The current account profile and workspace-scoped teammate directory
+supply real identity data. Existing connection, summary-authorization, support,
+privacy, license, account-deletion and sign-out actions remain wired. Log out
+uses an explicit alert with Cancel and Log out. Settings has its own scroll root
+so the chat navigation stack cannot scroll the profile underneath the header.
+
+Prototype-only preferences without a settings service are marked unavailable.
+Disabled switches expose “Unavailable” to accessibility clients; they do not
+save dummy preferences or change server policy. Machines are still chosen in
+the existing new-agent form. Profile editing is explicitly unavailable.
+
+[Before / prototype / after screenshots](verification/settings-67/README.md)
+include unmodified, same-device simulator captures with their provenance.
+
+Xcode 27.0 (27A266a), macOS 26.6.2, arm64 iPhone 17 Pro simulator,
+iOS 27.0 (24A434), December 14, 2026:
+
+| Check | Result |
+| --- | --- |
+| Staging Debug and complete unit target | 720 passed, 1 production-only skip, 0 failures |
+| Focused Settings UI path | Passed: profile bounds, visible values, teammates, unavailable controls, Cancel and confirmed Log out |
+| Full Alpha UI target | 9 passed, 1 opt-in live-canary skip, 0 failures |
+| Staging Release device build | Passed, unsigned arm64 Alpha 1.1 (67), bundle/version verified |
+| Whitespace and public-source check | Passed |
+
+Evidence root: `/Volumes/Paris Drive/agent-builds/`:
+
+- `ios-alpha-67-unit-verified.xcresult` and `.log`: full unit run.
+- `ios-alpha-67-settings-verified.xcresult` and `.log`: Settings behavior and after captures.
+- `ios-alpha-67-ui-verified.xcresult` and `.log`: complete shell and Owner Inbox UI paths.
+- `ios-alpha-67-release-build.log`: unsigned Staging Release device build.
+- `ios-alpha-67-settings-before.xcresult`: build 66 Settings captures.
+- `ios-alpha-67-prototype-reference-final.xcresult`: actual prototype Settings.
+
+Unit receipts ran 17:29:33–17:30:22 UTC; UI receipts ran 17:30:26–17:34:22 UTC.
+The UI receipt retains the previously observed nonfatal frame-dimension warning.
+
+Initial visual checks exposed compressed values and a navigation inset clipping
+the profile. The final Settings UI guard checks the full 88-point profile below
+the header and visible workspace/version/environment values. The first broad UI
+run also exposed an action-sheet Cancel presentation difference; the final
+implementation uses the prototype's alert style. Earlier failed/superseded runs
+are retained outside the repository, not presented as passing verification.
+
+Builds keep DerivedData and package checkouts on Paris Drive, use normal system
+temp, two build jobs and serial simulator tests. Internal disk free space remains
+above the 2 GiB stop threshold. No Simulator.app launch was required. The
+repository's unchanged macOS/GTK validation limitations remain recorded below.
+
+This Settings update does not deploy the native sign-in backend. Staging device
+start at 16:51 UTC still omitted the native URL marker. Control PR #467 has a
+separate staging rollout with migration/backup/operator and token-retirement
+holds. The live Inbox and complete human-approved staging sign-in are not proven
+by the fixture UI results. No main merge, signing, archive upload or TestFlight
+upload is performed here; the upload agent will archive build 67 from the pushed
+source after its own release gate.
+
+## Build 66 sign-in history
 
 This sign-in fix builds on `7f385a33b31dde6a60e47fd7eea4bf21efb61b97` on
 `review/ios-staging-alpha-shell`. Only the Staging Debug/Release build numbers
