@@ -157,3 +157,9 @@ current members open their existing authenticated conversation.
 
 See [Staging Alpha verification](ALPHA-VERIFICATION.md) for the checked code
 snapshot, simulator results and remaining live staging canary gates.
+
+### Staging Alpha agent session log
+
+Alpha 69 shows the agent's shared transcript and tool activity alongside Relay messages to and from its peers, including conversations outside the phone person's DM. The native layout follows the prototype session screen: title and state above the thread, plain agent replies, input bubbles, expandable activity, and a Summary/actions menu. Available earlier rows load with paging and foreground polling adds new rows.
+
+When History has no transcript, the screen shows authorized Relay messages and published activity with a coverage note. That fallback cannot recreate unshared prompts or tool output, incoming channel deliveries, expired history or source-shortened text. It does not impersonate the agent, mark other conversations read or cross workspace credentials. See [verification and data contracts](ALPHA-VERIFICATION.md) and [fixture screenshots](verification/session-log-69/README.md).

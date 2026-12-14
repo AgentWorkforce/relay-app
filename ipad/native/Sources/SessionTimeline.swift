@@ -174,9 +174,18 @@ enum SessionTimeline {
     /// twice shows once, while the same text from someone else, to someone
     /// else, or long after shows again.
     static func items(messages: [RelayMessage], events: [SessionEvent],
-                      pending: [Pending] = [], me: String = "") -> [ChatTimelineItem] {
+                      pending: [Pending] = [], me: String = "",
+                      relayLog: [AgentRelayLog.Message] = []) -> [ChatTimelineItem] {
         var relayTexts: [String: String] = [:]
         for message in messages where message.hasServerID { relayTexts[message.id] = normalized(message.text) }
+        let shared = relayLog.filter { message in
+            guard relayTexts[message.id] == nil else { return false }
+            if message.incoming, message.sender == me, let date = message.date,
+               pending.contains(where: { normalized($0.text) == normalized(message.text) &&
+                   pendingCopyWindow.contains(date.timeIntervalSince($0.createdAt)) }) { return false }
+            return true
+        }
+        for message in shared { relayTexts[message.id] = normalized(message.text) }
         var reader = Reader(relayTexts: relayTexts,
                             pending: pending.map { (text: normalized($0.text), createdAt: $0.createdAt) }, me: me)
         if !events.isEmpty {
@@ -187,11 +196,24 @@ enum SessionTimeline {
                     : relayKey(incoming: false, counterpart: me, message.text)
                 reader.seen.record(key, at: message.createdAt)
             }
+            for message in shared {
+                reader.senders.insert(message.sender)
+                if message.incoming || !message.counterpart.isEmpty {
+                    reader.seen.record(relayKey(incoming: message.incoming,
+                        counterpart: message.incoming ? message.sender : message.counterpart, message.text), at: message.date)
+                }
+            }
         }
-        var rows: [SessionEventRow] = []
+        var rows: [SessionEventRow] = shared.sorted {
+            ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id)
+        }.map(\.row)
         for event in ChatEntryRules.withoutToolEchoes(ChatEntryRules.withoutCopies(events)) {
             if let row = reader.row(for: event) { rows.append(row) }
         }
+        rows = rows.enumerated().sorted {
+            let left = $0.element.event.ts ?? .distantPast, right = $1.element.event.ts ?? .distantPast
+            return left == right ? $0.offset < $1.offset : left < right
+        }.map(\.element)
         var result: [ChatTimelineItem] = []
         result.reserveCapacity(messages.count + rows.count)
         var m = 0, e = 0

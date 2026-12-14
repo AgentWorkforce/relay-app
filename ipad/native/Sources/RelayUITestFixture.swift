@@ -48,6 +48,8 @@ enum RelayUITestFixture {
     static func response(_ path: String, method: String = "GET", body: JSONObject? = nil) -> Any? {
         if let unitTestResponder { return unitTestResponder(path, method, body) }
         guard enabled else { return nil }
+        if let log = AgentSessionLogFixture.response(path) { return log }
+        if path == "/dm/conversations/all" || path.hasPrefix("/console/messages?") { return [JSONObject]() }
         if let handoff = MobileHandoffFixture.response(path, method: method, body: body) { return handoff }
         if let fork = SessionForkFixture.response(path, method: method, body: body) { return fork }
         if let question = QuestionCardFixture.response(path, method: method, body: body) { return question }
@@ -145,6 +147,14 @@ enum RelayUITestFixture {
                  "address": "sam-lee@cloud-1234567890", "status": offlinePerson ? "offline" : "active"],
             ]
             if !departed || path != "/agents?status=active" { roster.append(reviewer) }
+            if AgentSessionLogFixture.enabled, let index = roster.firstIndex(where: { $0["name"] as? String == "builder" }) {
+                roster[index]["id"] = "fixture-builder"
+                var metadata = roster[index]["metadata"] as? JSONObject ?? [:]
+                metadata["session_title"] = "Verify the staging rollout"
+                metadata["activity"] = ["turn": "working", "doing": "Comparing the staging migration receipts",
+                                        "updated_ms": AgentSessionLogFixture.observed.timeIntervalSince1970 * 1000]
+                roster[index]["metadata"] = metadata
+            }
             if ProcessInfo.processInfo.arguments.contains("-RelayUITestSessionSearch") {
                 roster.append(["id": "fixture-remote-registration", "name": "fix-owner-approval-attest",
                     "address": "fix-owner-approval-attest@remote-mini.example.test", "status": "active",

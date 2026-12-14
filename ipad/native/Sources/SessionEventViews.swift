@@ -16,6 +16,13 @@ struct SessionEventBubble: View {
     /// `Attachments:` block (`SessionAttachmentBlock`); nil leaves the text.
     var pictures: AttachmentPictureContext? = nil
     @State private var expanded = false
+    private var alpha: Bool {
+        #if RELAY_STAGING
+        true
+        #else
+        false
+        #endif
+    }
 
     var body: some View {
         let attached = attachedPictures
@@ -59,7 +66,7 @@ struct SessionEventBubble: View {
             if person { Spacer(minLength: 45) }
             VStack(alignment: .leading, spacing: 5) {
                 if !shown.isEmpty || attached.isEmpty {
-                    Text(ChatLinks.render(shown)).font(.system(size: 14))
+                    Text(ChatLinks.render(shown)).font(.system(size: alpha ? 17 : 14))
                         .textSelection(.enabled).tint(accent)
                 }
                 if preview.isCut || row.event.contentTruncated {
@@ -74,14 +81,17 @@ struct SessionEventBubble: View {
                         }
                     }
                 }
-                Text(person ? "In session" : "\(agentName) · in session")
+                if !alpha { Text(person ? "In session" : "\(agentName) · in session")
                     .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
-            .padding(12)
-            .background(person ? accent.opacity(0.06) : Color(.secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.15)))
-            if !person { Spacer(minLength: 45) }
+            .padding(.horizontal, alpha ? (person ? 14 : 0) : 12)
+            .padding(.vertical, alpha ? (person ? 10 : 0) : 12)
+            .background(alpha ? (person ? AlphaTheme.field : Color.clear)
+                        : (person ? accent.opacity(0.06) : Color(.secondarySystemGroupedBackground)),
+                        in: RoundedRectangle(cornerRadius: alpha ? 20 : 12))
+            .overlay(RoundedRectangle(cornerRadius: alpha ? 20 : 12).strokeBorder(Color.secondary.opacity(alpha ? 0 : 0.15)))
+            if !person { Spacer(minLength: alpha ? 0 : 45) }
         }
         .accessibilityIdentifier(person ? "Session prompt" : "Session reply")
     }
@@ -91,13 +101,14 @@ struct SessionEventBubble: View {
         let collapsedLimit = 240
         let canExpand = preview.isCut || preview.text.count > collapsedLimit
             || preview.text.split(separator: "\n", omittingEmptySubsequences: false).count > 3
-        let title = tool ? (row.event.toolName.isEmpty ? "Tool" : row.event.toolName)
+        let title = alpha && row.event.key.source == "relay_presence" ? "Live activity"
+            : tool ? (row.event.toolName.isEmpty ? "Tool" : row.event.toolName)
             : (row.event.kind.isEmpty ? "Activity" : row.event.kind.replacingOccurrences(of: "_", with: " "))
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: tool ? "wrench.and.screwdriver" : "circle.dotted")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
-                Text(title).font(.system(size: 12, weight: .semibold, design: tool ? .monospaced : .default))
+                Text(title).font(.system(size: alpha ? 15 : 12, weight: .semibold, design: tool ? .monospaced : .default))
                 if !row.event.toolStatus.isEmpty {
                     Text(row.event.toolStatus).font(.system(size: 11)).foregroundStyle(.secondary)
                 }
@@ -111,7 +122,7 @@ struct SessionEventBubble: View {
                 // Collapsed rows are cut here rather than by a line limit, so
                 // the text's size does not depend on its wrapped height.
                 Text(expanded ? shown : SessionTimeline.collapsed(shown, characters: collapsedLimit))
-                    .font(.system(size: 11, design: tool ? .monospaced : .default))
+                    .font(.system(size: alpha ? 13 : 11, design: tool ? .monospaced : .default))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -119,9 +130,9 @@ struct SessionEventBubble: View {
                 showMore(canExpand: canExpand)
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
+        .padding(.horizontal, alpha ? 12 : 10).padding(.vertical, alpha ? 10 : 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 8))
+        .background(alpha ? AlphaTheme.field : Color(.tertiarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: alpha ? 16 : 8))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(tool ? "Session tool row" : "Session activity row")
     }
@@ -132,7 +143,7 @@ struct SessionEventBubble: View {
         HStack(spacing: 8) {
             if canExpand {
                 Button(expanded ? "Show less" : "Show more") { expanded.toggle() }
-                    .font(.system(size: 11, weight: .medium)).buttonStyle(.borderless)
+                    .font(.system(size: alpha ? 13 : 11, weight: .medium)).buttonStyle(.borderless)
             }
             if row.event.contentTruncated && (expanded || !canExpand) {
                 Text("Shortened by the session store").font(.system(size: 10)).foregroundStyle(.secondary)
@@ -236,6 +247,15 @@ struct SessionActivityGroupView: View {
     }
 
     private var expanded: Bool { expansion.isExpanded(group) }
+    private var alpha: Bool { RelaySite.current == .staging }
+
+    private func icon(_ row: SessionEventRow) -> String {
+        let name = row.event.toolName.lowercased()
+        if name.contains("search") { return "magnifyingglass" }
+        if name.contains("read") || name.contains("view") { return "doc.text" }
+        if name.contains("edit") || name.contains("patch") { return "pencil" }
+        return "terminal"
+    }
 
     private func update(_ change: (inout ActivityExpansion) -> Void) {
         change(&expansion)
@@ -249,11 +269,13 @@ struct SessionActivityGroupView: View {
                 update { $0.setExpanded(open, group) }
             } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                    if !alpha { Image(systemName: expanded ? "chevron.down" : "chevron.right")
                         .font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary)
-                    Text("Activity").font(.system(size: 12, weight: .semibold))
+                    }
+                    Text("Activity").font(.system(size: alpha ? 15 : 12, weight: alpha ? .regular : .semibold))
                     Text(group.rows.count == 1 ? "1 step" : "\(group.rows.count) steps")
-                        .font(.system(size: 11)).foregroundStyle(.secondary)
+                        .font(.system(size: alpha ? 15 : 11)).foregroundStyle(.secondary)
+                    if alpha { Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.system(size: 12)) }
                     Spacer(minLength: 0)
                 }
                 .contentShape(Rectangle())
@@ -261,18 +283,22 @@ struct SessionActivityGroupView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("Session activity group")
             if expanded {
-                ForEach(group.rows) { row in
+                VStack(spacing: 0) {
+                ForEach(Array(group.rows.enumerated()), id: \.element.id) { index, row in
+                    if alpha && index > 0 { Rectangle().fill(AlphaTheme.blue.opacity(0.16)).frame(height: 0.5).padding(.leading, 48) }
                     let line = ActivityGroup.line(for: row)
                     Button {
                         let open = !expansion.isOpened(row)
                         update { $0.setOpened(row, open) }
                     } label: {
                         HStack(spacing: 6) {
-                            Text(line.title).font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            Text(line.target).font(.system(size: 11, design: .monospaced))
+                            if alpha { Image(systemName: icon(row)).font(.system(size: 17)).frame(width: 24, height: 24).foregroundStyle(.secondary) }
+                            Text(line.title).font(.system(size: alpha ? 15 : 11, weight: .semibold, design: alpha ? .default : .monospaced))
+                            Text(line.target).font(.system(size: alpha ? 15 : 11, design: alpha ? .default : .monospaced))
                                 .foregroundStyle(.secondary).lineLimit(1)
                             Spacer(minLength: 0)
                         }
+                        .frame(minHeight: alpha ? 44 : 0)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -281,12 +307,15 @@ struct SessionActivityGroupView: View {
                         SessionEventBubble(row: row, agentName: agentName, accent: accent)
                     }
                 }
-                .padding(.leading, 16)
+                }
+                .padding(.horizontal, alpha ? 12 : 0)
+                .padding(.leading, alpha ? 0 : 16)
+                .background(alpha ? AlphaTheme.field : Color.clear, in: RoundedRectangle(cornerRadius: 16))
             }
         }
-        .padding(.horizontal, 10).padding(.vertical, 7)
+        .padding(.horizontal, alpha ? 0 : 10).padding(.vertical, alpha ? 0 : 7)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.tertiarySystemGroupedBackground).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+        .background(alpha ? Color.clear : Color(.tertiarySystemGroupedBackground).opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

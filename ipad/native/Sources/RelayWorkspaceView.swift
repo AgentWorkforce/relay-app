@@ -121,6 +121,7 @@ struct RelayWorkspaceView: View {
     /// The row to keep in place while an older session page loads.
     @State private var olderPageAnchor: OlderPageAnchor?
     @State private var collapsedOverviewIDs: Set<String> = []
+    @State private var alphaSummaryAgent: RelayAgent?
     @State private var commandDraft = ""
     @State private var newRecipient = ""
     @State private var showCompose = false
@@ -198,6 +199,20 @@ struct RelayWorkspaceView: View {
         .sheet(isPresented: $showSpawn) { spawnSheet }
         .sheet(item: $forkSource) { forkSheet($0) }
         .sheet(isPresented: $showScreenHistory) { screenHistoryView }
+        .sheet(item: $alphaSummaryAgent) { agent in
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text(agent.name).font(.headline)
+                        if !agent.machine.isEmpty { Text("Runs on \(agent.machine)").font(.subheadline).foregroundStyle(.secondary) }
+                        summaryCard(for: agent)
+                    }.padding(16)
+                }
+                    .background(RelaySurface.background)
+                    .navigationTitle("Summary").navigationBarTitleDisplayMode(.inline)
+                    .toolbar { Button("Done") { alphaSummaryAgent = nil } }
+            }.preferredColorScheme(.dark)
+        }
         .sheet(isPresented: $voiceCalls.screenPresented, onDismiss: { voiceCalls.screenClosed() }) {
             if let call = voiceCalls.current { VoiceCallView(call: call) }
         }
@@ -488,7 +503,7 @@ struct RelayWorkspaceView: View {
                        recent: client.conversations.filter { !client.hiddenConversationIDs.contains($0.id) },
                        navigate: alphaNavigate, openConversation: alphaOpenConversation,
                        newChat: alphaNewChat,
-                       search: { showSummarySearch = true }) {
+                       search: { showSummarySearch = true }, sessionHeader: alphaSessionHeader) {
                 if destination == .settings {
                     // Settings owns sheets, not conversation pushes. Keeping
                     // its scroll view outside the chat NavigationStack avoids
@@ -512,6 +527,21 @@ struct RelayWorkspaceView: View {
             }
         }.id(client.approvalScope)
     }
+    private var alphaSessionHeader: AnyView? {
+        guard let route = phonePath.last else { return nil }
+        let agent = selected?.id == route.id ? selected ?? route.agent : route.agent
+        guard client.usesAgentSessionLog(for: agent) else { return nil }
+        return AnyView(HStack(spacing: 8) {
+            Button {
+                phonePath.removeLast()
+            } label: {
+                Image(systemName: "chevron.left").font(.system(size: 19, weight: .medium)).frame(width: 44, height: 44)
+            }.accessibilityLabel("Back to Sessions")
+            alphaSessionTitle(agent).frame(maxWidth: .infinity)
+            alphaSessionActions(agent).frame(width: 44, height: 44)
+        }.buttonStyle(.plain))
+    }
+
     @ViewBuilder private func alphaRoot(destination: AlphaPage, chatID: UUID, inbox: OwnerApprovalInbox) -> some View {
         switch destination {
         case .orchestrator:
@@ -1020,7 +1050,7 @@ struct RelayWorkspaceView: View {
             .navigationTitle(client.displayName(for: agent))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if SessionFork.Placement.current == .menu {
+                if !client.usesAgentSessionLog(for: agent) && SessionFork.Placement.current == .menu {
                     ToolbarItem(placement: .topBarTrailing) { forkMenu(agent) }
                 }
                 // The navigation bar is never under the keyboard, so
@@ -1233,6 +1263,7 @@ struct RelayWorkspaceView: View {
     /// `phone`: in the iPhone's navigation stack, whose bar holds the actions menu.
     private func agentDetail(_ agent: RelayAgent, phone: Bool = false) -> some View {
         VStack(spacing: 0) {
+            if !client.usesAgentSessionLog(for: agent) {
             HStack(spacing: 12) {
                 avatar(agent, size: 38, identifier: "Person header avatar")
                 VStack(alignment: .leading, spacing: 3) {
@@ -1282,6 +1313,7 @@ struct RelayWorkspaceView: View {
                 case .row: EmptyView()
                 }
             }.padding(.horizontal, 16).frame(height: 70)
+            }
             if let notice = client.visibleHandoffNotice(for: agent) {
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -1323,7 +1355,7 @@ struct RelayWorkspaceView: View {
                     .padding(.horizontal, 16).padding(.vertical, 8)
                     .accessibilityIdentifier("Conversation refresh status")
             }
-            Divider()
+            if !client.usesAgentSessionLog(for: agent) { Divider() }
             if client.attachedID != nil {
                 summaryCard(for: agent)
                 HStack(spacing: 12) {
@@ -1345,6 +1377,45 @@ struct RelayWorkspaceView: View {
                 conversation(for: agent)
             }
         }
+    }
+
+    private func alphaSessionTitle(_ agent: RelayAgent) -> some View {
+        let current = client.relayAgents.first { $0.id == agent.id } ?? agent
+        let row = client.rowModel(for: current)
+        return VStack(spacing: 3) {
+            Text(row.title ?? agent.name).font(.system(size: 17, weight: .semibold)).lineLimit(1)
+            HStack(spacing: 5) {
+                agentAvatar(current, size: 14)
+                if row.title != nil { Text(agent.name).lineLimit(1) }
+                if row.status == .waiting {
+                    Text("Needs you").foregroundStyle(AlphaTheme.orange)
+                } else if let activity = row.activity, activity != .idle {
+                    Text(activity.label)
+                        .foregroundStyle(activity == .working ? Color.green : Color.secondary)
+                }
+            }.font(.system(size: 13)).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: 240)
+        .accessibilityIdentifier("Session log title")
+    }
+
+    private func alphaSessionActions(_ agent: RelayAgent) -> some View {
+        Menu {
+            Button("Summary", systemImage: "text.alignleft") { alphaSummaryAgent = agent }
+            if VoiceCallFeature.isEnabled, !agent.isHuman {
+                Button("Call agent", systemImage: "phone") { voiceCalls.call(agent, client: client) }
+                    .disabled(!client.isLive(agent))
+            }
+            if SessionFork.offered(for: agent) {
+                Button("Fork session", systemImage: "arrow.triangle.branch") { openFork(agent) }
+            }
+            if let target = releasableFleetAgent(for: agent) {
+                Button("Release", systemImage: "stop.circle", role: .destructive) { releaseCandidate = target }
+                    .disabled(releasingAgent)
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.system(size: 19, weight: .semibold))
+        }.accessibilityLabel("Session actions")
     }
     private func releasableFleetAgent(for agent: RelayAgent) -> RelayAgent? {
         if agent.source == .channel { return nil }
@@ -1494,10 +1565,16 @@ struct RelayWorkspaceView: View {
             messages: client.messages.map(\.id))
         let sessionApplies = client.sessionEventsAvailable(for: agent)
         let store = sessionApplies ? client.sessionEvents[agent.sessionID] : nil
+        let isSessionLog = client.usesAgentSessionLog(for: agent)
+        let relayLog = isSessionLog ? client.agentRelayLog(for: agent) : nil
+        let events = ((store?.events ?? []) + (relayLog?.activity ?? [])).enumerated().sorted {
+            let left = $0.element.ts ?? .distantPast, right = $1.element.ts ?? .distantPast
+            return left == right ? $0.offset < $1.offset : left < right
+        }.map(\.element)
         let rows = SessionTimeline.items(
-            messages: client.messages, events: store?.events ?? [],
+            messages: client.messages, events: events,
             pending: pending.map { SessionTimeline.Pending(text: $0.text, createdAt: $0.createdAt) },
-            me: client.messagingHandle)
+            me: client.messagingHandle, relayLog: relayLog.map { Array($0.messages.values) } ?? [])
         let timeline = SessionTimeline.grouped(rows)
         let turnOpen = SessionTurn.isOpen(rows, events: store?.events ?? [], me: client.messagingHandle)
         // The roster's record when it has one: the open chat's copy can be stale.
@@ -1505,7 +1582,8 @@ struct RelayWorkspaceView: View {
         let offline = SessionTurn.isOffline(status: presence.status, lastSeen: presence.lastSeen, now: Date())
         let placeholder = SessionTimeline.placeholder(
             hasRows: !timeline.isEmpty || !pending.isEmpty,
-            historyChecked: client.historyCheckedConversation == agent.id || client.historyLoaded(for: agent),
+            historyChecked: (client.historyCheckedConversation == agent.id || client.historyLoaded(for: agent)) &&
+                (!isSessionLog || relayLog?.loaded == true || !timeline.isEmpty),
             sessionApplies: sessionApplies, sessionSettled: client.sessionEventsSettled(for: agent))
         let lastMineID = client.messages.last(where: \.mine)?.id
         // A question card reads the messages after its own, so it takes its
@@ -1513,6 +1591,7 @@ struct RelayWorkspaceView: View {
         let messagePositions = Dictionary(client.messages.enumerated().map { ($0.element.id, $0.offset) },
                                           uniquingKeysWith: { first, _ in first })
         let lastEventID = store?.newest?.id
+        let relayMarker = (relayLog?.rows.last?.id ?? "") + "|" + (relayLog?.activity.last?.id ?? "")
         // The chat's newest message, sent or received: it sets the poll's
         // pace with the newest event.
         let chatActivityAt = (client.messages.compactMap(\.createdAt) + pending.map(\.createdAt)).max()
@@ -1536,9 +1615,17 @@ struct RelayWorkspaceView: View {
             ScrollViewReader { proxy in
                 GeometryReader { geometry in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            if agent.source != .channel { summaryCard(for: agent) }
-                            if agent.source != .channel, !agent.isHuman, !sessionApplies {
+                        LazyVStack(alignment: .leading, spacing: isSessionLog ? 16 : 12) {
+                            if agent.source != .channel && !isSessionLog { summaryCard(for: agent) }
+                            if isSessionLog {
+                                alphaSessionCoverage(agent, relayLog: relayLog, store: store)
+                                if relayLog?.hasOlder == true {
+                                    Button("Load earlier Relay messages", systemImage: "arrow.up.circle") {
+                                        Task { await client.refreshAgentRelayLog(for: agent, older: true) }
+                                    }.font(.footnote).frame(maxWidth: .infinity)
+                                }
+                            }
+                            if agent.source != .channel, !agent.isHuman, !sessionApplies, !isSessionLog {
                                 Text("This agent's session is not available here.")
                                     .font(.caption).foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity)
@@ -1559,16 +1646,17 @@ struct RelayWorkspaceView: View {
                                 .accessibilityElement(children: .combine)
                                 .accessibilityIdentifier("Conversation loading")
                             } else if placeholder == .empty {
-                                Text(agent.source == .channel ? "No messages yet. Everyone in \(agent.address) will see what you send."
+                                Text(isSessionLog ? "Waiting for shared session activity."
+                                     : agent.source == .channel ? "No messages yet. Everyone in \(agent.address) will see what you send."
                                      : "No messages yet. Send one to keep this agent moving.")
                                     .font(.subheadline).foregroundStyle(.secondary)
                                     .frame(maxWidth: .infinity).padding(.top, 45)
                             }
-                            if let store, store.unavailable {
+                            if let store, store.unavailable && !isSessionLog {
                                 Text(store.loaded ? "Newer session activity is not available for this session."
                                      : "Session activity is not available for this session.")
                                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
-                            } else if let store, store.failures > 0 {
+                            } else if let store, store.failures > 0 && !isSessionLog {
                                 Text(store.loaded ? "Session activity could not refresh. Retrying…"
                                      : "Session activity could not load. Retrying…")
                                     .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
@@ -1609,7 +1697,7 @@ struct RelayWorkspaceView: View {
                                             retry(pending.id, to: agent)
                                         } label: {
                                             VStack(alignment: .trailing, spacing: 5) {
-                                                Text(ChatLinks.render(pending.text)).font(.system(size: 14)).tint(accent)
+                                                Text(ChatLinks.render(pending.text)).font(.system(size: isSessionLog ? 17 : 14)).tint(accent)
                                                     .accessibilityValue("Sent \(ChatTimestamps.divider(pending.createdAt))")
                                                 // The whole failed bubble is the tap-to-edit button, so its
                                                 // attachments are labels, not nested download buttons.
@@ -1618,7 +1706,9 @@ struct RelayWorkspaceView: View {
                                                 }
                                                 outgoingStatus(pending.state).font(.system(size: 10))
                                             }
-                                            .padding(12).background(accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 12))
+                                            .padding(isSessionLog ? 14 : 12)
+                                            .background(isSessionLog ? AlphaTheme.field : accent.opacity(0.12),
+                                                        in: RoundedRectangle(cornerRadius: isSessionLog ? 20 : 12))
                                         }.buttonStyle(.plain)
                                         .contextMenu {
                                             if pending.state == .failed {
@@ -1649,7 +1739,7 @@ struct RelayWorkspaceView: View {
                                 .id(MobileChatScrollTarget.end)
                                 .onAppear { chatPosition.atBottom = true }
                                 .onDisappear { chatPosition.atBottom = false }
-                        }.padding(20)
+                        }.padding(isSessionLog ? 16 : 20)
                         // Fill the visible message area so a tap below a short
                         // thread counts as empty space too; the reader's height
                         // already excludes the composer inset and the keyboard,
@@ -1660,6 +1750,7 @@ struct RelayWorkspaceView: View {
                         .dismissesKeyboardOnBackgroundTap()
                     }
                     .accessibilityIdentifier("Conversation thread")
+                    .background(isSessionLog ? AlphaTheme.background : RelaySurface.background)
                     .scrollDismissesKeyboard(.interactively)
                     .simultaneousGesture(
                         DragGesture(minimumDistance: 15).updating($revealedTimeWidth) { drag, width, _ in
@@ -1682,6 +1773,10 @@ struct RelayWorkspaceView: View {
                         // The first page lands at the end; later events only
                         // follow a reader who is already there.
                         guard previous == nil || chatPosition.atBottom else { return }
+                        proxy.scrollTo(MobileChatScrollTarget.end, anchor: .bottom)
+                    }
+                    .onChange(of: relayMarker) { _, _ in
+                        guard chatPosition.atBottom else { return }
                         proxy.scrollTo(MobileChatScrollTarget.end, anchor: .bottom)
                     }
                     .onChange(of: store?.events.first?.id) { _, oldest in
@@ -1716,16 +1811,52 @@ struct RelayWorkspaceView: View {
                             try? await Task.sleep(for: .seconds(delay))
                         }
                     }
+                    .task(id: "relay-log|\(agent.id)|\(agent.sessionID)|\(client.cloudWorkspaceID ?? "")|\(client.sessionGeneration)|\(scenePhase == .active)") {
+                        guard isSessionLog, scenePhase == .active else { return }
+                        while !Task.isCancelled {
+                            await client.refreshAgentRelayLog(for: agent)
+                            let log = client.agentRelayLog(for: agent)
+                            let failures = min(log?.failures ?? 0, 4)
+                            let delay = log?.unavailable == true || log?.denied == true ? 60.0 : min(60, 5 * pow(2, Double(failures)))
+                            do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                        }
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 messageComposer(for: agent)
-                    .background(RelaySurface.background)
+                    .background(isSessionLog ? AlphaTheme.background : RelaySurface.background)
             }
         }
     }
+
+    @ViewBuilder
+    private func alphaSessionCoverage(_ agent: RelayAgent, relayLog: AgentRelayLog?, store: SessionEventStore?) -> some View {
+        if relayLog?.denied == true {
+            Text("Sign in again to sync this agent’s Relay messages.")
+                .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("Session log coverage")
+        } else if store?.loaded != true || store?.unavailable == true || (store?.failures ?? 0) > 0 {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Relay messages and live activity")
+                    .font(.footnote.weight(.medium))
+                Text(store?.loaded == true ? "Showing saved session events while the transcript reconnects."
+                     : "The full transcript and tool output aren’t available here yet.")
+                    .font(.footnote).foregroundStyle(.secondary)
+                if relayLog?.unavailable == true || (relayLog?.failures ?? 0) > 0 {
+                    Text("Relay history couldn’t refresh. Showing available activity.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("Session log coverage")
+        } else if relayLog?.channelsUnavailable == true {
+            Text("Some Relay channel history is unavailable. Shared transcript and direct messages are shown.")
+                .font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("Session log coverage")
+        }
+    }
     private func messageRow(_ message: RelayMessage, in agent: RelayAgent, showsDelivery: Bool) -> some View {
-        messageTimeRow(at: message.createdAt) {
+        let alpha = client.usesAgentSessionLog(for: agent)
+        return messageTimeRow(at: message.createdAt) {
             VStack(alignment: .trailing, spacing: 3) {
             HStack(alignment: .bottom) {
                 if message.mine {
@@ -1736,7 +1867,7 @@ struct RelayWorkspaceView: View {
                     avatar(client.sender(of: message), size: 28, identifier: "Message sender avatar")
                 }
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(ChatLinks.render(message.text)).font(.system(size: 14))
+                    Text(ChatLinks.render(message.text)).font(.system(size: alpha ? 17 : 14))
                         .textSelection(.enabled).tint(accent)
                         .accessibilityValue(message.createdAt.map {
                             "\(message.mine ? "Sent" : "Received") \(ChatTimestamps.divider($0))"
@@ -1744,11 +1875,16 @@ struct RelayWorkspaceView: View {
                     ForEach(message.attachments) { attachment in
                         attachmentView(attachment)
                     }
-                    Text(senderLabel(message, in: agent))
+                    if !alpha { Text(senderLabel(message, in: agent))
                         .font(.system(size: 10)).foregroundStyle(.secondary)
                         .lineLimit(1)
+                    }
                 }
-                .padding(12).background(message.mine ? accent.opacity(0.12) : RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 12))
+                .padding(.horizontal, alpha ? (message.mine ? 14 : 0) : 12)
+                .padding(.vertical, alpha ? (message.mine ? 10 : 0) : 12)
+                .background(alpha ? (message.mine ? AlphaTheme.field : Color.clear)
+                            : (message.mine ? accent.opacity(0.12) : RelaySurface.secondary),
+                            in: RoundedRectangle(cornerRadius: alpha ? 20 : 12))
                 if !message.mine { Spacer(minLength: 45) }
             }
             // Part of the row so it scrolls into view and
@@ -1820,6 +1956,9 @@ struct RelayWorkspaceView: View {
     }
     private func messageComposer(for agent: RelayAgent) -> some View {
         let uploadingAttachments = attachmentUploadState.isUploading(for: agent.id)
+        let alpha = client.usesAgentSessionLog(for: agent)
+        let recipient = alpha && !agent.machine.isEmpty ? "\(agent.name) on \(agent.machine)"
+            : agent.source == .channel ? agent.address : agent.name
         return VStack(spacing: 0) {
             if uploadingAttachments {
                 HStack(spacing: 7) {
@@ -1845,19 +1984,19 @@ struct RelayWorkspaceView: View {
                     }.padding(.horizontal, 14).padding(.vertical, 7)
                 }
             }
-            Divider()
+            if !alpha { Divider() }
             HStack(alignment: .bottom, spacing: 10) {
                 Button { showFileImporter = true } label: {
-                    Image(systemName: "paperclip").font(.system(size: 17, weight: .medium))
+                    Image(systemName: alpha ? "plus" : "paperclip").font(.system(size: 17, weight: .medium))
                         .frame(width: 28, height: 40)
                 }
                 .buttonStyle(.plain).foregroundStyle(accent)
                 .disabled(uploadingAttachments)
                 .accessibilityLabel("Attach file")
-                TextField("Message \(agent.source == .channel ? agent.address : agent.name)…", text: $messageDraft, axis: .vertical)
+                TextField("Message \(recipient)…", text: $messageDraft, axis: .vertical)
                     .accessibilityIdentifier("Message composer")
-                    .lineLimit(1...5).font(.system(size: 14)).padding(12)
-                    .background(RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 10))
+                    .lineLimit(1...5).font(.system(size: alpha ? 17 : 14)).padding(12)
+                    .background(alpha ? AlphaTheme.field : RelaySurface.secondary, in: RoundedRectangle(cornerRadius: alpha ? 24 : 10))
                     .focused($messageFocused)
                     .submitLabel(.send)
                     .onSubmit { sendDraft(to: agent) }
@@ -1870,6 +2009,9 @@ struct RelayWorkspaceView: View {
                     Image(systemName: "arrow.up").font(.system(size: 15, weight: .bold)).frame(width: 26, height: 26)
                 }
                 .buttonStyle(.borderedProminent)
+                .buttonBorderShape(alpha ? .circle : .automatic)
+                .tint(alpha ? Color.white : accent)
+                .foregroundStyle(alpha ? Color.black : Color.white)
                 .accessibilityLabel("Send message")
                 .disabled(uploadingAttachments || (messageDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && uploadedAttachments.isEmpty))
             }.padding(14)
