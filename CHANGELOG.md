@@ -15,6 +15,9 @@ whose `## Unreleased` section has no bullet stops before building.
 ## Unreleased
 
 - **macOS, Linux and Windows: Agent Relay's tools work in every Codex account.** Agent Relay now adds its hosted MCP server, with its own header helper, to each shared Codex home it watches (such as one made by **Add Codex Account…**), not only `~/.codex`. A Codex home you stop sharing gets nothing, and the entry it had while shared is taken out. Removing Agent Relay from Codex takes it out of every home.
+- On macOS, Linux and Windows, the history collector picks up the first Codex transcript in a newly created sessions folder while older sessions are still syncing.
+
+- On macOS, Sessions draws task rows as they scroll into view so new sessions appear faster on large pages.
 
 - **macOS, Linux and Windows: chats from every Codex account go on the relay.** Agent Relay now watches each Codex home, not only `~/.codex`: the `.codex-<name>` folders beside it that hold a Codex login or Codex's state (such as one made by **Add Codex Account…**), homes listed in `AGENT_RELAY_CODEX_HOMES` and the `CODEX_HOME` of a running Codex. Each is shared unless you turn it off, and messages to a Codex chat are delivered through the home it runs in. On Linux, a Codex installed under any watched home is trusted too.
 

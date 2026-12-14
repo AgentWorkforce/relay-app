@@ -1169,6 +1169,12 @@ mod scheduling_tests {
         // the next recent poll reconciles at once and keeps the short
         // backstop until the watcher covers it.
         std::fs::create_dir_all(home.join(".codex/sessions")).unwrap();
+        let folder = home.join(".codex/sessions/2026/12/14");
+        std::fs::create_dir_all(&folder).unwrap();
+        let rollout = folder.join("rollout-new.jsonl");
+        std::fs::write(&rollout, b"{}\n").unwrap();
+        let unrelated = folder.join("other.txt");
+        std::fs::write(&unrelated, b"ignore").unwrap();
         scheduler.poll_recent(scheduler.poll_at);
         assert!(
             scheduler.lost,
@@ -1189,6 +1195,11 @@ mod scheduling_tests {
             !scheduler.rounds.is_empty(),
             "the new root is reconciled at once"
         );
+        assert!(scheduler.prepare());
+        let pending = scheduler.owed.as_ref().expect("first rollout scheduled");
+        assert!(pending.paths.contains(&rollout));
+        assert!(pending.priority.contains(&rollout));
+        assert!(!pending.paths.contains(&unrelated));
         scheduler.poll_recent(scheduler.poll_at);
         assert_eq!(
             scheduler.coverage_interval(),

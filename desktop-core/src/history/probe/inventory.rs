@@ -217,6 +217,54 @@ impl Watch {
         self.sources(path).next().is_some()
     }
 
+    /// A new Codex sessions tree can already contain its first rollout
+    /// before the recursive watch attaches. Offer a bounded set of exact
+    /// paths to the live scheduler. The normal cold round remains owed.
+    pub(super) fn new_rollouts(&self, previous: &Self) -> Vec<PathBuf> {
+        let mut pending = Vec::new();
+        for (source, covered) in &self.covered {
+            let root = &covered.watched.path;
+            if *source == Source::Codex
+                && covered.watched.scope == WatchScope::Tree
+                && self.registered.get(root) == Some(&RecursiveMode::Recursive)
+                && !previous.registered.contains_key(root)
+            {
+                pending.push(root.clone());
+            }
+        }
+        let mut remaining = 64usize;
+        let mut files = Vec::new();
+        while let Some(dir) = pending.pop() {
+            if remaining == 0 {
+                break;
+            }
+            if !std::fs::symlink_metadata(&dir).is_ok_and(|meta| meta.is_dir()) {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
+            for entry in entries.take(remaining) {
+                remaining -= 1;
+                let Ok(entry) = entry else { continue };
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                let path = entry.path();
+                if kind.is_dir() {
+                    pending.push(path);
+                } else if kind.is_file()
+                    && entry.file_name().to_string_lossy().starts_with("rollout-")
+                    && path.extension().is_some_and(|ext| ext == "jsonl")
+                    && self.covers(&path)
+                {
+                    files.push(path);
+                }
+            }
+        }
+        files
+    }
+
     /// Whether registering afresh would watch something this watcher does
     /// not: a provider root created since, or one whose registration failed.
     /// So is one whose kernel watch ended: a root deleted and recreated at
