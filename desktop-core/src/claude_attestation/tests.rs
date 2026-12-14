@@ -240,16 +240,20 @@ fn a_named_join_gives_a_quoted_local_command_without_running_it() {
     }).unwrap();
     assert_eq!(output["hookSpecificOutput"]["permissionDecision"], "deny");
     let reason = output["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
-    for text in ["socket-request", "--path /register", "claude-assistant", "normal command permission check", "shares its conversation", "without name or description"] {
+    // The probe's register command: plain words, no JSON body and no
+    // `/register` route, so it survives PowerShell 5.1 and Git Bash
+    // (customer-success #8/#4, #12).
+    assert!(!reason.contains("socket-request") && !reason.contains("--body") && !reason.contains("/register"), "{reason}");
+    for text in [" register --socket ", "--name 'claude-assistant'", "--mcp ", "put & before the quoted program", "normal command permission check", "shares its conversation", "without name or description"] {
         assert!(reason.contains(text), "{reason}");
     }
     let command = hook::registration_command_for(Path::new("/Apps/Agent Relay/helper"), Path::new("/tmp/a'b.sock"), &json!({"name":"claude-assistant", "description":"$(not-executed) ' text"})).unwrap();
-    assert!(command.starts_with("'/Apps/Agent Relay/helper' socket-request"));
+    assert!(command.starts_with("'/Apps/Agent Relay/helper' register --socket "), "{command}");
     // relay#2382: an apostrophe is written `'"'"'`, which Codex's sandbox
     // rules can read literally, rather than `'\''`.
     assert!(command.contains(r#"'/tmp/a'"'"'b.sock'"#), "{command}");
     assert!(!command.contains("'\\''"), "{command}");
-    assert!(command.contains("--body '{"));
+    assert!(command.contains("--description '$(not-executed) '\"'\"' text'"), "{command}");
 }
 
 #[test]
