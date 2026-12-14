@@ -73,11 +73,11 @@ fn stdin_file(input: impl Read) -> Result<StdinCopy, Failure> {
 }
 
 fn unreadable() -> Failure {
-    Failure {
-        code: "enrollment_key_unreadable",
-        message: "Setup could not read the enrollment key. Pass --enrollment-key-file with a file \
+    Failure::new(
+        "enrollment_key_unreadable",
+        "Setup could not read the enrollment key. Pass --enrollment-key-file with a file \
                   holding only the key, or - to read it from stdin.",
-    }
+    )
 }
 
 /// The first sign-in of this run: with the enrollment key when one was
@@ -169,17 +169,16 @@ pub(super) fn advance(
             wait.keyed = false;
             Ok(Some(Progress::Restarted))
         }
-        REJECTED => Err(Failure {
-            code: REJECTED,
-            message: "The enrollment key was not accepted. Ask your administrator for a new key, \
+        REJECTED => Err(Failure::new(
+            REJECTED,
+            "The enrollment key was not accepted. Ask your administrator for a new key, \
                       then rerun setup.",
-        }),
-        BUSY => Err(Failure {
-            code: BUSY,
-            message:
-                "Agent Relay Cloud is busy. Rerun setup with the same enrollment key in a few \
+        )),
+        BUSY => Err(Failure::new(
+            BUSY,
+            "Agent Relay Cloud is busy. Rerun setup with the same enrollment key in a few \
                       minutes.",
-        }),
+        )),
         _ => Ok(None),
     }
 }

@@ -724,6 +724,15 @@ not take it, or the pending sign-in was started for another session, and a
 person approves the code as before. The `setup_in_progress` and
 `setup_timeout` results carry the same fields.
 
+When a call to the local core fails, the `error` result keeps its `code` and
+`message` and adds `"step"`, the core method that failed (for example
+`"step": "account.sign_in"`). When sign-in fails, it may add `"detail"`, the
+core's reason. The reason is only one of the core's own fixed messages, such
+as `Could not reach Agent Relay Cloud.`. Text from Agent Relay Cloud, a
+provider or a server is never repeated, and then `detail` is left out. The
+terminal output prints the same on one line after the message, for example
+`Failed step: account.sign_in. Reason: Could not reach Agent Relay Cloud.`
+
 For an unattended install, an administrator can mint a per-employee
 enrollment key in Agent Relay instead. Put only the key in a file and pass
 its path, or `-` to read it from standard input:

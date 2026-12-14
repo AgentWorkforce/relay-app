@@ -231,6 +231,9 @@ impl Interface for Terminal {
         if let Some(message) = fields["message"].as_str() {
             println!("{message}");
         }
+        if let Some(line) = failure_detail_line(&fields) {
+            println!("{line}");
+        }
         if let Some(url) = fields["verification_url_complete"]
             .as_str()
             .or(fields["verification_url"].as_str())
@@ -270,36 +273,109 @@ impl Interface for Terminal {
 struct Failure {
     code: &'static str,
     message: &'static str,
+    /// The core method whose call failed (`account.sign_in`), when one did:
+    /// a name from this file, never the core's answer.
+    step: Option<&'static str>,
+    /// The core's own reason for a failed sign-in, only when it is one of
+    /// [`SIGN_IN_REASONS`].
+    detail: Option<&'static str>,
 }
 impl Failure {
+    const fn new(code: &'static str, message: &'static str) -> Self {
+        Self {
+            code,
+            message,
+            step: None,
+            detail: None,
+        }
+    }
     fn step() -> Self {
-        Self { code: "core_request_failed", message: "Agent Relay could not complete this setup step. Check the running core and retry setup." }
+        Self::new("core_request_failed", "Agent Relay could not complete this setup step. Check the running core and retry setup.")
+    }
+    /// A failed step that names the core method that failed.
+    fn at(method: &'static str) -> Self {
+        Self {
+            step: Some(method),
+            ..Self::step()
+        }
     }
     /// Cloud calls refuse `SSL_CERT_FILE` and `SSL_CERT_DIR`; the core says
     /// so in the account's phase, and setup in its own words.
     fn tls_roots_refused() -> Self {
-        Self {
-            code: TLS_ROOTS_REFUSED,
-            message: TLS_ROOTS_REFUSED_MESSAGE,
-        }
+        Self::new(TLS_ROOTS_REFUSED, TLS_ROOTS_REFUSED_MESSAGE)
     }
     fn choice() -> Self {
-        Self {
-            code: "invalid_choice",
-            message: "That setup choice was not recognized. Use the choices shown by --help.",
+        Self::new(
+            "invalid_choice",
+            "That setup choice was not recognized. Use the choices shown by --help.",
+        )
+    }
+    /// The `result` event: `code` and `message` as always, then `step` and
+    /// `detail` when known.
+    fn result(&self) -> Value {
+        let mut fields = json!({"status":"error", "code":self.code, "message":self.message});
+        if let Some(step) = self.step {
+            fields["step"] = json!(step);
         }
+        if let Some(detail) = self.detail {
+            fields["detail"] = json!(detail);
+        }
+        fields
+    }
+}
+/// The failed sign-in reasons setup repeats from `account.status`'s `error`.
+/// The status can also carry Cloud's own text (a `CloudError::Status` message
+/// while the workspace connects) or the uploader's, so its `error` is never
+/// passed through: only these exact texts, which the core writes itself, are.
+/// From the pinned relay-node `cloud_login.rs` (`DeviceLogin::begin_with`,
+/// `poll`) and this crate's `account.rs` and `browser_login.rs`.
+const SIGN_IN_REASONS: [&str; 13] = [
+    "The Agent Relay site is not a trusted https origin.",
+    "The Agent Relay site must be an https origin.",
+    "Could not start local sign-in. Try again.",
+    "Could not identify this computer for sign-in.",
+    "Could not reach Agent Relay Cloud.",
+    "Agent Relay Cloud did not start a safe device login.",
+    "Agent Relay Cloud returned an approval link on another site.",
+    "Agent Relay Cloud did not return a sign-in session.",
+    "Agent Relay Cloud changed origin during sign-in.",
+    "Could not check the saved sign-in.",
+    "Agent Relay did not connect the selected workspace.",
+    "Agent Relay returned an account this app cannot use.",
+    "Agent Relay could not finish signing in. Please try again.",
+];
+/// The account's failed sign-in reason, when it is one of [`SIGN_IN_REASONS`].
+fn sign_in_reason(account: &Value) -> Option<&'static str> {
+    if account["state"] != "error" {
+        return None;
+    }
+    let text = account["error"].as_str()?;
+    SIGN_IN_REASONS.into_iter().find(|known| *known == text)
+}
+/// One line for a person with what a failed `result` adds to its message.
+fn failure_detail_line(fields: &Value) -> Option<String> {
+    match (fields["step"].as_str(), fields["detail"].as_str()) {
+        (Some(step), Some(detail)) => Some(format!("Failed step: {step}. Reason: {detail}")),
+        (Some(step), None) => Some(format!("Failed step: {step}.")),
+        (None, Some(detail)) => Some(format!("Reason: {detail}")),
+        (None, None) => None,
     }
 }
 fn call(core: &mut impl Backend, method: &'static str, params: Value) -> Result<Value, Failure> {
-    core.call(method, params).map_err(|_| Failure::step())
+    core.call(method, params).map_err(|_| Failure::at(method))
 }
 /// Why `account.sign_in` failed, from the account's status, never from the
 /// RPC's text: a refused certificate-file override says how to fix it,
-/// anything else stays a failed step.
+/// anything else is a failed `account.sign_in` step, with the core's reason
+/// when it is one of [`SIGN_IN_REASONS`].
 fn sign_in_failure(core: &mut impl Backend) -> Failure {
     match core.call("account.status", json!({})) {
         Ok(account) if account["phase"] == TLS_ROOTS_REFUSED => Failure::tls_roots_refused(),
-        _ => Failure::step(),
+        Ok(account) => Failure {
+            detail: sign_in_reason(&account),
+            ..Failure::at("account.sign_in")
+        },
+        Err(()) => Failure::at("account.sign_in"),
     }
 }
 fn pending(ui: &mut impl Interface, code: &'static str, fields: Value) -> i32 {
@@ -361,9 +437,12 @@ fn terminal_auth_failure(report: &Value) -> Option<Failure> {
         return Some(Failure::tls_roots_refused());
     }
     match report["state"].as_str()? {
-        "denied" => Some(Failure { code:"approval_denied", message:"Device approval was denied. Rerun setup when you are ready to approve this server." }),
-        "expired" => Some(Failure { code:"approval_expired", message:"Device approval expired. Rerun setup to get a new code." }),
-        "error" => Some(Failure { code:"sign_in_failed", message:"Agent Relay sign-in did not finish. Check your account and network, then rerun setup." }),
+        "denied" => Some(Failure::new("approval_denied", "Device approval was denied. Rerun setup when you are ready to approve this server.")),
+        "expired" => Some(Failure::new("approval_expired", "Device approval expired. Rerun setup to get a new code.")),
+        "error" => Some(Failure {
+            detail: sign_in_reason(report),
+            ..Failure::new("sign_in_failed", "Agent Relay sign-in did not finish. Check your account and network, then rerun setup.")
+        }),
         _ => None,
     }
 }
@@ -429,10 +508,7 @@ pub fn run(arguments: &[String]) -> i32 {
                 json,
                 interactive: false,
             }
-            .event(
-                "result",
-                json!({"status":"error", "code":failure.code, "message":failure.message}),
-            );
+            .event("result", failure.result());
             return 1;
         }
     };
@@ -450,10 +526,7 @@ pub fn run(arguments: &[String]) -> i32 {
     match setup(&mut core, &mut terminal, &options) {
         Ok(exit) => exit,
         Err(failure) => {
-            terminal.event(
-                "result",
-                json!({"status":"error", "code":failure.code, "message":failure.message}),
-            );
+            terminal.event("result", failure.result());
             1
         }
     }

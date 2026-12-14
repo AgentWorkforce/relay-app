@@ -945,4 +945,123 @@ fn a_key_file_the_person_named_is_left_for_the_core() {
     assert!(named.path().exists());
 }
 
+/// A computer that is signed out and whose `account.sign_in` call fails,
+/// leaving `status` as the account's status.
+fn sign_in_fails_with(status: Value) -> Fake {
+    Fake {
+        account: json!({"state":"signed_out"}),
+        statuses: VecDeque::from([json!({"state":"signed_out"}), status]),
+        failed: Some("account.sign_in"),
+        ..Fake::default()
+    }
+}
+#[test]
+fn a_failed_core_call_names_its_step_and_keeps_its_code_and_message() {
+    let mut core = Fake {
+        failed: Some("tools.status"),
+        ..Fake::default()
+    };
+    let mut ui = Console::default();
+    let failure = setup(&mut core, &mut ui, &options(&["--json"])).unwrap_err();
+    let result = failure.result();
+    assert_eq!(
+        result,
+        json!({"status":"error", "code":"core_request_failed", "step":"tools.status",
+               "message":"Agent Relay could not complete this setup step. Check the running core and retry setup."})
+    );
+    assert_eq!(
+        failure_detail_line(&result).as_deref(),
+        Some("Failed step: tools.status.")
+    );
+    // A failure that is not a core call adds nothing.
+    let choice = Failure::choice().result();
+    assert_eq!(choice.as_object().unwrap().len(), 3);
+    assert_eq!(failure_detail_line(&choice), None);
+}
+#[test]
+fn a_failed_sign_in_repeats_the_cores_own_reason() {
+    let reason = "Agent Relay Cloud did not start a safe device login.";
+    for args in [
+        &["--json"][..],
+        &["--json", "--enrollment-key-file", KEY_FILE],
+    ] {
+        let mut core = sign_in_fails_with(json!({"state":"error", "error":reason}));
+        let mut ui = Console::default();
+        let failure = setup(&mut core, &mut ui, &options(args)).unwrap_err();
+        let result = failure.result();
+        assert_eq!(result["code"], "core_request_failed", "{args:?}");
+        assert_eq!(result["message"], Failure::step().message);
+        assert_eq!(result["step"], "account.sign_in");
+        assert_eq!(result["detail"], reason);
+        assert_eq!(
+            failure_detail_line(&result).unwrap(),
+            format!("Failed step: account.sign_in. Reason: {reason}")
+        );
+    }
+    // A sign-in that ends in error while setup waits says why as well.
+    let mut core = Fake {
+        account: json!({"state":"signed_out"}),
+        sign_in: json!({"state":"error", "error":"Could not reach Agent Relay Cloud."}),
+        ..Fake::default()
+    };
+    let mut ui = Console::default();
+    let result = setup(&mut core, &mut ui, &options(&["--json", "--wait"]))
+        .unwrap_err()
+        .result();
+    assert_eq!(result["code"], "sign_in_failed");
+    assert_eq!(result.get("step"), None);
+    assert_eq!(result["detail"], "Could not reach Agent Relay Cloud.");
+    assert_eq!(
+        failure_detail_line(&result).unwrap(),
+        "Reason: Could not reach Agent Relay Cloud."
+    );
+}
+#[test]
+fn a_failed_sign_in_never_repeats_text_the_core_did_not_write() {
+    for status in [
+        // Cloud's own text, as a workspace connection failure carries it.
+        json!({"state":"error", "error":"RAW_BACKEND_FAILURE SECRET_ACCESS_TOKEN"}),
+        // A known reason with anything added is not that reason.
+        json!({"state":"error", "error":"Agent Relay Cloud did not start a safe device login. SECRET_ACCESS_TOKEN"}),
+        // A known reason outside an ended sign-in is not repeated.
+        json!({"state":"signed_out", "error":"Could not reach Agent Relay Cloud."}),
+        json!({"state":"error", "error":{"message":"SECRET_ACCESS_TOKEN"}}),
+        json!({"state":"error"}),
+    ] {
+        let mut core = sign_in_fails_with(status.clone());
+        let mut ui = Console::default();
+        let failure = setup(&mut core, &mut ui, &options(&["--json"])).unwrap_err();
+        let result = failure.result();
+        assert_eq!(result["code"], "core_request_failed", "{status}");
+        assert_eq!(result["step"], "account.sign_in", "{status}");
+        assert_eq!(result.get("detail"), None, "{status}");
+        ui.event("result", result);
+        ui.assert_private();
+    }
+    let mut core = Fake {
+        account: json!({"state":"signed_out"}),
+        sign_in: json!({"state":"error", "error":"RAW_BACKEND_FAILURE"}),
+        ..Fake::default()
+    };
+    let mut ui = Console::default();
+    let result = setup(&mut core, &mut ui, &options(&["--json", "--wait"]))
+        .unwrap_err()
+        .result();
+    assert_eq!(result["code"], "sign_in_failed");
+    assert_eq!(result.get("detail"), None);
+    // A refused certificate override is reported as before, with nothing added.
+    let mut core = sign_in_fails_with(
+        json!({"state":"error", "phase":"tls_roots_refused", "error":"Could not reach Agent Relay Cloud."}),
+    );
+    let mut ui = Console::default();
+    let result = setup(&mut core, &mut ui, &options(&["--json"]))
+        .unwrap_err()
+        .result();
+    assert_eq!(
+        result,
+        json!({"status":"error", "code":"tls_roots_refused",
+               "message":crate::account::login_start::TLS_ROOTS_REFUSED_MESSAGE})
+    );
+}
+
 mod web_session;

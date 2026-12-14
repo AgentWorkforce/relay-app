@@ -114,7 +114,7 @@ fn requested_ids(requested: &str, all: &[Value]) -> Result<BTreeSet<String>, Fai
         .iter()
         .any(|id| !all.iter().any(|tool| tool["id"] == *id))
     {
-        return Err(Failure { code:"unknown_provider", message:"A requested provider is not in this core's provider catalog. Use a listed provider ID or --providers detected." });
+        return Err(Failure::new("unknown_provider", "A requested provider is not in this core's provider catalog. Use a listed provider ID or --providers detected."));
     }
     Ok(ids)
 }

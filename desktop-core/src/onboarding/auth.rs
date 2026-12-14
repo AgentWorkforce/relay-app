@@ -107,10 +107,7 @@ fn initial_account(
         }
         core.pause(Duration::from_secs(1));
     }
-    Err(Failure {
-        code: "service_unavailable",
-        message: SERVICE_UNAVAILABLE,
-    })
+    Err(Failure::new("service_unavailable", SERVICE_UNAVAILABLE))
 }
 fn advance(
     core: &mut impl Backend,
@@ -189,7 +186,7 @@ fn acknowledge(
     wait: &mut Wait,
 ) -> Result<Progress, Failure> {
     if wait.acknowledged {
-        return Err(Failure { code:"schedule_acknowledgement_failed", message:"Setup still cannot confirm older upload schedules after acknowledgement. Check the existing installation." });
+        return Err(Failure::new("schedule_acknowledgement_failed", "Setup still cannot confirm older upload schedules after acknowledgement. Check the existing installation."));
     }
     let consent = if ui.interactive() {
         let answer = ui.prompt("Older upload schedules could not be inspected. Continuing may leave those schedules active. Continue anyway? [y/N]").map_err(|_| Failure::choice())?;
