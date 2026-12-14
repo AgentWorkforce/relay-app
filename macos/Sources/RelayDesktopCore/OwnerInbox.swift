@@ -88,6 +88,15 @@ public enum OwnerInbox {
         return date <= now
     }
 
+    public static func requestedAt(_ item: OwnerInboxItem, timeZone: TimeZone = .current) -> String? {
+        guard let date = rfc3339(item.createdAt) else { return nil }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "MMM d yyyy, HH:mm"
+        return formatter.string(from: date)
+    }
+
     private static func rfc3339(_ text: String) -> Date? {
         let fractional = ISO8601DateFormatter()
         fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

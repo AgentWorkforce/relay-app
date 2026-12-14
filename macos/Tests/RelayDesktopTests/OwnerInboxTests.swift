@@ -19,6 +19,16 @@ final class OwnerInboxTests: XCTestCase {
                        requesterName: "builder", severity: severity)
     }
 
+    func testRequestedAtUsesLocalDateAndTimeForBothKinds() throws {
+        let zone = try XCTUnwrap(TimeZone(secondsFromGMT: 7200))
+        for (kind, at) in [(OwnerInboxKind.question, "2026-12-31T23:09:00.100Z"),
+                           (.approval, "2027-01-01T02:09:00+03:00")] {
+            let request = Self.item("request", kind, .normal, at)
+            XCTAssertEqual(OwnerInbox.requestedAt(request, timeZone: zone), "Jan 1 2027, 01:09")
+        }
+        XCTAssertNil(OwnerInbox.requestedAt(Self.item("invalid", .approval, .normal, "invalid")))
+    }
+
     private static func mixed() -> [OwnerInboxItem] {
         [item(qOld, .question, .normal, "2026-12-01T00:00:00Z"),
          item(pUrgent, .approval, .urgent, "2026-12-01T00:00:02Z"),

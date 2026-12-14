@@ -159,7 +159,15 @@ fn needs_your_input_counts_and_lists_by_severity_then_age(runtime: &tokio::runti
         askers(&case),
         ["blocking-asker", "urgent-asker", "normal-asker"]
     );
+    let local = chrono::DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Local)
+        .format("%b %-d %Y, %H:%M")
+        .to_string();
+    let timestamps = || page_labels(&case).iter().filter(|s| **s == local).count();
+    assert_eq!(timestamps(), 3);
     page_button(&case, OWNER_INBOX_QUESTIONS).emit_clicked();
+    assert_eq!(timestamps(), 2);
     assert_eq!(askers(&case), ["blocking-asker", "normal-asker"]);
 }
 

@@ -18,6 +18,28 @@ fn item(id: &str, kind: OwnerInboxKind, severity: OwnerInboxSeverity, at: &str) 
     }
 }
 
+#[test]
+fn local_request_date_and_time_for_both_kinds() {
+    let zone = super::super::time::tests::zone();
+    for (kind, at) in [
+        (OwnerInboxKind::Question, "2026-12-31T23:09:00.100Z"),
+        (OwnerInboxKind::Approval, "2027-01-01T02:09:00+03:00"),
+    ] {
+        let request = item("request", kind, OwnerInboxSeverity::Normal, at);
+        assert_eq!(
+            owner_inbox_requested_at(&request, &zone).as_deref(),
+            Some("Jan 1 2027, 01:09")
+        );
+    }
+    let invalid = item(
+        "invalid",
+        OwnerInboxKind::Approval,
+        OwnerInboxSeverity::Normal,
+        "invalid",
+    );
+    assert_eq!(owner_inbox_requested_at(&invalid, &zone), None);
+}
+
 fn state(items: Vec<OwnerInboxItem>, revision: u64) -> OwnerInboxState {
     OwnerInboxState {
         signed_in: true,

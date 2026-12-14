@@ -3,11 +3,11 @@
 use super::super::app::App;
 use super::super::widgets::{self, clear, hbox, text, vbox, LabelStyle, Tone};
 use crate::models::{
-    owner_inbox_action_text, owner_inbox_expired, owner_inbox_requester, OwnerInboxData,
-    OwnerInboxFilter, OWNER_INBOX_ACTIONS, OWNER_INBOX_ANSWER_PLACEHOLDER, OWNER_INBOX_APPROVAL,
-    OWNER_INBOX_BLOCKING, OWNER_INBOX_EMPTY, OWNER_INBOX_EMPTY_FILTERED, OWNER_INBOX_EXPIRED,
-    OWNER_INBOX_OPEN_SESSION, OWNER_INBOX_QUESTION, OWNER_INBOX_SEND, OWNER_INBOX_SENDING,
-    OWNER_INBOX_SINGLE_USE, OWNER_INBOX_TRUNCATED, OWNER_INBOX_URGENT,
+    owner_inbox_action_text, owner_inbox_expired, owner_inbox_requested_at, owner_inbox_requester,
+    OwnerInboxData, OwnerInboxFilter, OWNER_INBOX_ACTIONS, OWNER_INBOX_ANSWER_PLACEHOLDER,
+    OWNER_INBOX_APPROVAL, OWNER_INBOX_BLOCKING, OWNER_INBOX_EMPTY, OWNER_INBOX_EMPTY_FILTERED,
+    OWNER_INBOX_EXPIRED, OWNER_INBOX_OPEN_SESSION, OWNER_INBOX_QUESTION, OWNER_INBOX_SEND,
+    OWNER_INBOX_SENDING, OWNER_INBOX_SINGLE_USE, OWNER_INBOX_TRUNCATED, OWNER_INBOX_URGENT,
 };
 use agent_relay_desktop_core::contract::owner_inbox::{
     OwnerInboxDecision, OwnerInboxItem, OwnerInboxKind, OwnerInboxSeverity,
@@ -144,6 +144,12 @@ impl App {
         let heading = hbox(8, &[]);
         heading.append(&text(owner_inbox_requester(item), &["row-title"]).ellipsized());
         heading.append(&text(&kind_words(item), &["caption", "secondary"]));
+        if let Some(at) = owner_inbox_requested_at(item, &chrono::Local) {
+            let timestamp = text(&at, &["caption", "secondary"]);
+            timestamp.set_hexpand(true);
+            timestamp.set_xalign(1.0);
+            heading.append(&timestamp);
+        }
         content.append(&heading);
         content.append(&text(&summary(item), &["secondary"]).ellipsized());
         button.set_child(Some(&content));

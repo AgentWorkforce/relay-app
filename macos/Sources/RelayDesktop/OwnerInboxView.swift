@@ -83,12 +83,18 @@ struct OwnerInboxPage: View {
 
     /// An item's row: who asked, what kind, and how pressing.
     private func row(_ item: OwnerInboxItem, open: Bool) -> some View {
-        Button { inbox.toggle(item.requestId) } label: {
+        let requestedAt = OwnerInbox.requestedAt(item)
+        return Button { inbox.toggle(item.requestId) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Text(OwnerInbox.requester(item)).zoomFont(size: 13, weight: .semibold).lineLimit(1)
                     Text(OwnerInbox.kindWords(item)).zoomFont(size: 11)
                         .foregroundStyle(item.severity == .normal ? CloudTheme.secondary : CloudTheme.warning)
+                    if let requestedAt {
+                        Spacer(minLength: 0)
+                        Text(requestedAt).zoomFont(size: 11).monospacedDigit()
+                            .foregroundStyle(CloudTheme.secondary).layoutPriority(1)
+                    }
                 }
                 Text(OwnerInbox.summary(item)).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
                     .lineLimit(1).truncationMode(.tail)
@@ -104,7 +110,8 @@ struct OwnerInboxPage: View {
             guard item.kind == .approval, abs(x) >= 80, abs(x) > abs(y) * 1.5 else { return }
             stage(item, x > 0 ? .approve : .deny)
         })
-        .accessibilityLabel("\(OwnerInbox.requester(item)), \(OwnerInbox.kindWords(item))")
+        .accessibilityLabel([OwnerInbox.requester(item), OwnerInbox.kindWords(item), requestedAt]
+            .compactMap { $0 }.joined(separator: ", "))
     }
 
     /// The item open in place.

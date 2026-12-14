@@ -329,6 +329,18 @@ pub fn owner_inbox_expired(item: &OwnerInboxItem, now: DateTime<Utc>) -> bool {
         .is_some_and(|at| at <= now)
 }
 
+/// Local creation time for a question or approval, independent of expiry.
+pub fn owner_inbox_requested_at<Tz: chrono::TimeZone>(
+    item: &OwnerInboxItem,
+    zone: &Tz,
+) -> Option<String>
+where
+    Tz::Offset: std::fmt::Display,
+{
+    let at = DateTime::parse_from_rfc3339(&item.created_at).ok()?;
+    super::time::dated_clock(Some(at.timestamp_millis()), zone)
+}
+
 /// An approval request's action, as words.
 pub fn owner_inbox_action_text(action: &serde_json::Value) -> String {
     match action {
