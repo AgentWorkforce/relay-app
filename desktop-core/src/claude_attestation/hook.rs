@@ -276,7 +276,7 @@ fn refused_join(input: &Value, socket: Option<&Path>, response: &Value) -> Optio
             let name = input["tool_input"]["name"].as_str().filter(|name| !name.trim().is_empty());
             if let (Some(socket), Some(name)) = (socket, name) {
                 let command = registration_command_for(&std::env::current_exe().ok()?, socket, &input["tool_input"])?;
-                format!("This Claude chat must register locally under the approved name {name:?} before hosted Relay can verify its identity. Run {command} from this chat's own Bash tool, through the normal command permission check; do not bypass that check. This registers only this chat and shares its conversation with the workspace. After it succeeds, retry join_relay without name or description. Do not run the command from a separate terminal, substitute another chat ID, or use a hosted account identity.")
+                format!("This Claude chat must register locally under the approved name {name:?} before hosted Relay can verify its identity. Run {command} from this chat's own shell tool (in PowerShell, put & before the quoted program), through the normal command permission check; do not bypass that check. This registers only this chat and shares its conversation with the workspace. After it succeeds, retry join_relay without name or description. Do not run the command from a separate terminal, substitute another chat ID, or use a hosted account identity.")
             } else {
                 "This Claude chat has not joined Agent Relay Desktop. Ask the person what name to use, then call join_relay with that name to get its local registration command. Do not substitute a hosted account identity.".into()
             }
@@ -296,26 +296,23 @@ pub(super) fn registration_command_for(
     if !executable.is_absolute() || !socket.is_absolute() {
         return None;
     }
-    let mut body = json!({
-        "name": arguments.get("name")?,
-        "mcp": agent_relay_node::relay::hosted_mcp::SERVER_NAME,
-    });
-    if let Some(description) = arguments.get("description") {
-        body["description"] = description.clone();
-    }
-    let body = serde_json::to_string(&body).ok()?;
-    let parts = [
+    // The probe's `register` command takes the name and description as plain
+    // words: no JSON body and no `/register` route argument. A JSON body lost
+    // its double quotes in Windows PowerShell 5.1 (`invalid_json`), and Git
+    // Bash rewrote `/register` into a Windows path (customer-success #8/#4,
+    // #12). Single-quoted words read the same in Bash and PowerShell.
+    let mut parts = vec![
         executable.to_str()?,
-        "socket-request",
+        "register",
         "--socket",
         socket.to_str()?,
-        "--method",
-        "POST",
-        "--path",
-        "/register",
-        "--body",
-        &body,
+        "--name",
+        arguments.get("name")?.as_str()?,
     ];
+    if let Some(description) = arguments.get("description").and_then(Value::as_str) {
+        parts.extend(["--description", description]);
+    }
+    parts.extend(["--mcp", agent_relay_node::relay::hosted_mcp::SERVER_NAME]);
     Some(
         parts
             .iter()
