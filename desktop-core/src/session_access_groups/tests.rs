@@ -34,14 +34,17 @@ fn transport(
 
 async fn run_list(answers: Vec<Result<Answer, Unreachable>>) -> (SessionAccessGroupsAnswer, Asked) {
     let (answers, asked) = transport(answers);
-    let result = list(|method, body| {
-        asked.borrow_mut().push((method, body));
-        let next = answers
-            .borrow_mut()
-            .pop_front()
-            .expect("an answer for each request");
-        async move { next }
-    })
+    let result = list(
+        |method, body| {
+            asked.borrow_mut().push((method, body));
+            let next = answers
+                .borrow_mut()
+                .pop_front()
+                .expect("an answer for each request");
+            async move { next }
+        },
+        Duration::ZERO,
+    )
     .await;
     assert!(answers.borrow().is_empty(), "every answer was asked for");
     (result, asked.into_inner())
@@ -61,6 +64,7 @@ async fn run_remove(
             async move { next }
         },
         GROUP,
+        Duration::ZERO,
     )
     .await;
     assert!(answers.borrow().is_empty(), "every answer was asked for");
@@ -150,6 +154,7 @@ async fn the_gid_is_never_serialized() {
 #[tokio::test]
 async fn every_list_refusal_or_outage_shows_no_chips_and_says_nothing() {
     for (status, code) in [
+        (404, "not_found"),
         (404, "group_directory_unavailable"),
         (403, "not_access_admin"),
         (404, "session_access_not_configured"),
@@ -219,11 +224,6 @@ async fn refused_removes_keep_the_chips_with_a_short_message() {
             404,
             json!({ "error": { "code": "not_found" } }),
             "This session isn't on Agent Relay Cloud.",
-        ),
-        (
-            409,
-            json!({ "code": "directory_stale" }),
-            "Groups are being updated. Try again shortly.",
         ),
         (
             403,
@@ -358,4 +358,200 @@ fn uuids_are_checked() {
     assert!(!is_uuid(""));
     assert!(!is_uuid("6f1c2a7e0b8d4c359a513e2f7d9b4c10"));
     assert!(!is_uuid("6f1c2a7e-0b8d-4c35-9a51-3e2f7d9b4c1g"));
+}
+
+fn stale() -> Result<Answer, Unreachable> {
+    reply(409, json!({ "error": "directory_stale" }))
+}
+
+#[tokio::test]
+async fn a_stale_list_is_read_once_more_and_then_shown() {
+    let (answer, asked) = run_list(vec![stale(), listed(json!([row(GROUP, 1, "active")]))]).await;
+    assert_eq!(asked, vec![("GET", None), ("GET", None)]);
+    assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Ok);
+    assert_eq!(ids(&answer), vec![GROUP]);
+    assert_eq!(answer.message, None);
+}
+
+#[tokio::test]
+async fn a_list_still_stale_keeps_the_chips_with_a_note() {
+    // The code may come in any of Cloud's error shapes.
+    for second in [
+        stale(),
+        reply(409, json!({ "error": { "code": "directory_stale" } })),
+        reply(409, json!({ "code": "directory_stale" })),
+    ] {
+        let (answer, asked) = run_list(vec![stale(), second]).await;
+        assert_eq!(asked, vec![("GET", None), ("GET", None)], "retried once only");
+        // Failed, not Unavailable: the apps keep the chips they show.
+        assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Failed);
+        assert!(answer.groups.is_empty());
+        assert_eq!(answer.message.as_deref(), Some(STALE_MESSAGE));
+    }
+    assert_eq!(STALE_MESSAGE, "Groups are being updated. Try again shortly.");
+}
+
+#[tokio::test]
+async fn a_list_not_found_or_not_an_access_admin_says_nothing_about_sharing() {
+    for (status, code) in [(404, "not_found"), (403, "not_access_admin")] {
+        let (answer, asked) = run_list(vec![reply(status, json!({ "error": code }))]).await;
+        assert_eq!(asked.len(), 1, "{status} {code} is not retried");
+        assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Unavailable);
+        assert!(answer.groups.is_empty());
+        // No wording at all, so none claims the session is unshared.
+        assert_eq!(answer.message, None);
+    }
+}
+
+#[tokio::test]
+async fn only_the_top_level_groups_are_shown() {
+    let (answer, _) = run_list(vec![reply(
+        200,
+        json!({ "access": { "version": 3, "groups": [row(OTHER, 2, "active")] },
+                "groups": [row(GROUP, 1, "active")] }),
+    )])
+    .await;
+    assert_eq!(ids(&answer), vec![GROUP]);
+    // `access.groups` alone is not a list of the session's groups.
+    let (answer, _) = run_list(vec![reply(
+        200,
+        json!({ "access": { "groups": [row(OTHER, 2, "active")] } }),
+    )])
+    .await;
+    assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Unavailable);
+    assert!(answer.groups.is_empty());
+}
+
+#[tokio::test]
+async fn a_stale_remove_sends_the_same_delete_once_more_without_reading() {
+    let (answer, asked) = run_remove(vec![stale(), listed(json!([row(OTHER, 2, "active")]))]).await;
+    let delete = ("DELETE", Some(json!({ "groupId": GROUP })));
+    assert_eq!(asked, vec![delete.clone(), delete]);
+    assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Ok);
+    assert_eq!(ids(&answer), vec![OTHER]);
+    assert_eq!(answer.message, None);
+}
+
+#[tokio::test]
+async fn a_remove_still_stale_keeps_the_chips_with_a_note() {
+    let (answer, asked) = run_remove(vec![stale(), stale()]).await;
+    let delete = ("DELETE", Some(json!({ "groupId": GROUP })));
+    assert_eq!(asked, vec![delete.clone(), delete], "no third send, no read");
+    assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Failed);
+    assert!(answer.groups.is_empty());
+    assert_eq!(answer.message.as_deref(), Some(STALE_MESSAGE));
+}
+
+#[tokio::test]
+async fn a_retried_remove_that_then_conflicts_or_times_out_reads_and_never_resends() {
+    for (second, message) in [
+        (
+            reply(409, json!({ "error": "conflict" })),
+            "Sharing changed elsewhere. Showing it as it is now.",
+        ),
+        (
+            reply(504, json!({ "error": "session_access_outcome_unknown" })),
+            "Couldn't confirm the change. Showing sharing as it is now.",
+        ),
+    ] {
+        let (answer, asked) =
+            run_remove(vec![stale(), second, listed(json!([row(GROUP, 1, "active")]))]).await;
+        assert_eq!(
+            asked.iter().map(|(method, _)| *method).collect::<Vec<_>>(),
+            vec!["DELETE", "DELETE", "GET"]
+        );
+        assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Ok);
+        assert_eq!(ids(&answer), vec![GROUP]);
+        assert_eq!(answer.message.as_deref(), Some(message));
+    }
+}
+
+#[tokio::test]
+async fn a_reread_that_is_stale_is_retried_then_keeps_the_chips() {
+    let (answer, asked) = run_remove(vec![
+        reply(504, json!({ "error": "session_access_outcome_unknown" })),
+        stale(),
+        listed(json!([])),
+    ])
+    .await;
+    assert_eq!(
+        asked.iter().map(|(method, _)| *method).collect::<Vec<_>>(),
+        vec!["DELETE", "GET", "GET"]
+    );
+    assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Ok);
+    let (answer, asked) = run_remove(vec![
+        reply(409, json!({ "error": "conflict" })),
+        stale(),
+        stale(),
+    ])
+    .await;
+    assert_eq!(
+        asked.iter().map(|(method, _)| *method).collect::<Vec<_>>(),
+        vec!["DELETE", "GET", "GET"]
+    );
+    assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Failed);
+    assert_eq!(
+        answer.message.as_deref(),
+        Some("Couldn't confirm the change. Try again later.")
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_stale_retry_waits_first() {
+    let (answers, asked) = transport(vec![stale(), listed(json!([]))]);
+    let started = tokio::time::Instant::now();
+    let sent_at = RefCell::new(Vec::new());
+    let answer = list(
+        |method, body| {
+            sent_at.borrow_mut().push(started.elapsed());
+            asked.borrow_mut().push((method, body));
+            let next = answers.borrow_mut().pop_front().unwrap();
+            async move { next }
+        },
+        STALE_RETRY,
+    )
+    .await;
+    assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Ok);
+    assert_eq!(STALE_RETRY, Duration::from_millis(1500));
+    let sent_at = sent_at.into_inner();
+    assert_eq!(sent_at.len(), 2);
+    assert!(sent_at[1] - sent_at[0] >= STALE_RETRY, "{sent_at:?}");
+}
+
+fn target(site: &str, workspace: Option<&str>) -> Target {
+    Target {
+        site_url: site.into(),
+        account_id: Some("account".into()),
+        workspace_id: workspace.map(str::to_owned),
+    }
+}
+
+#[test]
+fn the_route_is_in_the_upload_workspace() {
+    let upload = target("https://agentrelay.com", Some("upload-ws"));
+    assert_eq!(
+        route(Some(&upload), " session-1 "),
+        Some((
+            "https://agentrelay.com".to_string(),
+            "/workspaces/upload-ws/sessions/session-1/access/groups".to_string()
+        ))
+    );
+}
+
+#[test]
+fn without_the_upload_workspace_there_is_no_route() {
+    // No install attached, or one that names no workspace: nothing is read,
+    // and no other workspace stands in for it.
+    assert_eq!(route(None, "session-1"), None);
+    assert_eq!(route(Some(&target("https://agentrelay.com", None)), "session-1"), None);
+    assert_eq!(route(Some(&target("https://agentrelay.com", Some(" "))), "session-1"), None);
+    let upload = target("https://agentrelay.com", Some("upload-ws"));
+    assert_eq!(route(Some(&upload), "  "), None);
+    assert_eq!(route(Some(&upload), &"x".repeat(513)), None);
+}
+
+#[test]
+fn sites_compare_without_a_trailing_slash() {
+    assert!(same_site("https://agentrelay.com/", "https://agentrelay.com"));
+    assert!(!same_site("https://agentrelay.com", "https://staging.agentrelay.com"));
 }

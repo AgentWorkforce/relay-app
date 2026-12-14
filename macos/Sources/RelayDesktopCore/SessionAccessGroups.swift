@@ -19,12 +19,13 @@ public enum SessionAccessGroups {
     public static func shows(_ upload: UploadSession?) -> Bool { upload?.status == .uploaded }
 
     /// The group ids to show after `answer`, or nil to keep the chips shown.
-    /// A list that is not available shows none; a remove that failed keeps
-    /// what was shown.
+    /// A list that is not available shows none; a failed answer (a remove
+    /// that failed, or groups still being updated) keeps what was shown.
     public static func after(_ answer: SessionAccessGroupsAnswer, removing: Bool) -> [String]? {
         switch answer.outcome {
         case .ok: answer.groups.map(\.groupId)
-        case .unavailable, .failed: removing ? nil : []
+        case .failed: nil
+        case .unavailable: removing ? nil : []
         }
     }
 }

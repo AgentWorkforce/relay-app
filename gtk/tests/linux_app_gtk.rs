@@ -2913,6 +2913,30 @@ fn uploaded_session_shows_and_removes_shared_with_group_chips(
     case.settle();
     assert_eq!(case.called("sessions.access_groups.list").len(), reads);
     assert!(!shows(&chip));
+
+    // Groups still being updated after the core's one retry: the list says
+    // so instead of reading as no groups, silently.
+    let stale = "Groups are being updated. Try again shortly.";
+    case.answer(
+        "sessions.access_groups.list",
+        json!({"outcome": "failed", "groups": [], "message": stale}),
+    );
+    let third = LocalSessionRow {
+        upload: Some(
+            serde_json::from_value(upload_row(
+                "codex", "three", "Ship it", "/w/api", true, "uploaded",
+            ))
+            .unwrap(),
+        ),
+        relay: None,
+    };
+    open_in_chat(&case, &third);
+    case.pump(|_| shows(stale));
+    assert_eq!(
+        case.called("sessions.access_groups.list").last().unwrap()["session_id"],
+        "three"
+    );
+    assert!(!shows(&chip));
 }
 
 fn session_opening_drops_a_stale_reply_and_coalesces_rapid_clicks(

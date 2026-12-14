@@ -10,15 +10,17 @@ final class SessionAccessGroupsTests: XCTestCase {
         XCTAssertEqual(SessionAccessGroups.removeFailed, "Couldn't remove that group. Try again.")
     }
 
-    func testAFailedRemoveKeepsTheChipsAndAnUnavailableListShowsNone() {
+    func testAFailedAnswerKeepsTheChipsAndAnUnavailableListShowsNone() {
         let ok = SessionAccessGroupsAnswer(groups: [SessionAccessGroup(groupId: group, perm: "read", state: "tombstoned")], outcome: .ok)
         XCTAssertEqual(SessionAccessGroups.after(ok, removing: false), [group])
         XCTAssertEqual(SessionAccessGroups.after(ok, removing: true), [group])
-        for outcome in [SessionAccessGroupsOutcome.unavailable, .failed] {
-            let answer = SessionAccessGroupsAnswer(groups: [], message: "No.", outcome: outcome)
-            XCTAssertEqual(SessionAccessGroups.after(answer, removing: false), [])
-            XCTAssertNil(SessionAccessGroups.after(answer, removing: true))
-        }
+        let unavailable = SessionAccessGroupsAnswer(groups: [], outcome: .unavailable)
+        XCTAssertEqual(SessionAccessGroups.after(unavailable, removing: false), [])
+        XCTAssertNil(SessionAccessGroups.after(unavailable, removing: true))
+        // A list still `directory_stale` after the core's retry keeps the chips too.
+        let stale = SessionAccessGroupsAnswer(groups: [], message: "Groups are being updated. Try again shortly.", outcome: .failed)
+        XCTAssertNil(SessionAccessGroups.after(stale, removing: false))
+        XCTAssertNil(SessionAccessGroups.after(stale, removing: true))
     }
 
     func testAnUnknownOutcomeReadsAsUnavailable() throws {

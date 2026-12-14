@@ -28,8 +28,8 @@ pub fn shows_access_groups(upload: Option<&UploadSession>) -> bool {
 }
 
 /// The group ids to show after `answer`, or `None` to keep the chips shown.
-/// A list that is not available shows none; a remove that failed keeps
-/// what was shown.
+/// A list that is not available shows none; a failed answer (a remove that
+/// failed, or groups still being updated) keeps what was shown.
 pub fn access_groups_after(
     answer: &SessionAccessGroupsAnswer,
     removing: bool,
@@ -42,8 +42,9 @@ pub fn access_groups_after(
                 .map(|group| group.group_id.clone())
                 .collect(),
         ),
-        _ if removing => None,
-        _ => Some(Vec::new()),
+        SessionAccessGroupsOutcome::Failed => None,
+        SessionAccessGroupsOutcome::Unavailable if removing => None,
+        SessionAccessGroupsOutcome::Unavailable => Some(Vec::new()),
     }
 }
 
@@ -79,7 +80,7 @@ mod tests {
     }
 
     #[test]
-    fn a_list_replaces_the_chips_and_a_failed_remove_keeps_them() {
+    fn a_list_replaces_the_chips_and_a_failed_answer_keeps_them() {
         use SessionAccessGroupsOutcome::*;
         assert_eq!(
             access_groups_after(&answer(Ok, &[GROUP]), false),
@@ -90,10 +91,9 @@ mod tests {
             access_groups_after(&answer(Unavailable, &[]), false),
             Some(vec![])
         );
-        assert_eq!(
-            access_groups_after(&answer(Failed, &[]), false),
-            Some(vec![])
-        );
+        // A list still `directory_stale` after its retry is `failed`: the
+        // chips shown stay, as after a failed remove.
+        assert_eq!(access_groups_after(&answer(Failed, &[]), false), None);
         assert_eq!(access_groups_after(&answer(Failed, &[]), true), None);
         assert_eq!(access_groups_after(&answer(Unavailable, &[]), true), None);
     }

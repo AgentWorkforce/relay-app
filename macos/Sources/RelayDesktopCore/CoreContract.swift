@@ -8708,8 +8708,8 @@ public struct SessionAccessGroupRemoveParams: Codable, Equatable, Hashable, Send
 public struct SessionAccessGroupsAnswer: Codable, Equatable, Hashable, Sendable {
     /// The session's groups when the outcome is `ok`; else empty.
     public let groups: [SessionAccessGroup]
-    /// A short line to show beside the groups: why a remove failed, or that
-    /// it was read again instead. Never set for a list.
+    /// A short line to show beside the groups: why a remove failed, that it
+    /// was read again instead, or that the groups are being updated.
     public let message: String?
     public let outcome: SessionAccessGroupsOutcome
 
@@ -8744,11 +8744,14 @@ public struct SessionAccessGroupsAnswer: Codable, Equatable, Hashable, Sendable 
 public enum SessionAccessGroupsOutcome: String, Codable, CaseIterable, Hashable, Sendable {
     /// `groups` are current: show one chip per group.
     case ok
-    /// Not served, not configured, not allowed for this person, or not
-    /// reachable: show no chips, and say nothing.
+    /// Not found, not served, not configured, not allowed for this person
+    /// (which does not mean the session is unshared), or not reachable: show
+    /// no chips, and say nothing.
     case unavailable
-    /// A remove did not happen or could not be confirmed, and the groups
-    /// could not be read again: keep the chips shown and show `message`.
+    /// A remove did not happen or could not be confirmed and the groups could
+    /// not be read again, or the groups are being updated (a list or remove
+    /// still `directory_stale` after one retry): keep the chips shown and
+    /// show `message`.
     case failed
 
     /// A value this build does not know reads as `unavailable`.
@@ -8760,7 +8763,8 @@ public enum SessionAccessGroupsOutcome: String, Codable, CaseIterable, Hashable,
 /// `sessions.access_groups.list`'s parameters.
 public struct SessionAccessGroupsParams: Codable, Equatable, Hashable, Sendable {
     /// The uploaded session, as the roster names it. It is read in the
-    /// account's workspace.
+    /// workspace its upload was sent to (the attached history install's);
+    /// while that is unknown, no groups are read.
     public let sessionId: String
 
     public init(sessionId: String) {

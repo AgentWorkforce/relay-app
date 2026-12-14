@@ -89,11 +89,18 @@ impl App {
                 if access.ticket.get() != ticket {
                     return;
                 }
-                // Anything but a list reads as no chips, silently.
-                *access.groups.borrow_mut() = result
-                    .ok()
-                    .and_then(|answer| access_groups_after(&answer, false))
-                    .unwrap_or_default();
+                // Anything but a list reads as no chips, silently; groups
+                // still being updated keep the chips shown, with the note.
+                let (groups, message) = match result {
+                    Ok(answer) => (access_groups_after(&answer, false), answer.message),
+                    Err(_) => (Some(Vec::new()), None),
+                };
+                if let Some(groups) = groups {
+                    *access.groups.borrow_mut() = groups;
+                }
+                let message = message.unwrap_or_default();
+                access.message.set_text(&message);
+                access.message.set_visible(!message.is_empty());
                 app.draw_access_groups();
             },
         );
@@ -158,7 +165,7 @@ impl App {
         }
         access
             .root
-            .set_visible(!access.groups.borrow().is_empty() || access.message.is_visible());
+            .set_visible(!access.groups.borrow().is_empty() || access.message.get_visible());
     }
 
     fn access_group_chip(&self, group_id: &str, removing: bool) -> gtk::Box {

@@ -1420,11 +1420,16 @@ is lost: the name the session was registered with until it leaves the relay, a
 name a later rename replaced for 24 hours.
 Under an uploaded session's status, chips read *shared with* and the id of
 each group on its Cloud access list (`sessions.access_groups.list`, read with
-the person's sign-in, never a workspace credential); each has a remove button
+the person's sign-in, never a workspace credential, in the workspace the
+session was uploaded to: the attached history install's, never the account's
+own; with that unknown, no chips); each has a remove button
 named `Remove shared with <id>` (`sessions.access_groups.remove`). A list that
-fails shows no chips, silently; a refused remove keeps the chips and shows a
-short note. A conflict or timeout re-reads the list; the remove is never sent
-again. Sessions that aren't uploaded show no chips. Granting is not offered.
+fails (including not found, or not an access admin) shows no chips, silently;
+a refused remove keeps the chips and shows a short note. Groups still being
+updated (`409 directory_stale`, the same request sent once more after 1.5s)
+keep the chips shown, with "Groups are being updated. Try again shortly." A
+conflict or timeout re-reads the list; the remove is never sent again.
+Sessions that aren't uploaded show no chips. Granting is not offered.
 Turning Upload session off uses the
 existing cloud-deletion confirmation. Back to sessions keeps the table’s search,
 grouping, collapsed sections, and scroll position.

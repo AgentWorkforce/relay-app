@@ -5,19 +5,28 @@
 //! `/workspaces/{workspaceId}/sessions/{sessionId}/access/groups`, read
 //! (`GET`) and narrowed (`DELETE` with `{"groupId":…}`) with the same person
 //! bearer the core sends on its other Cloud calls; never a workspace or
-//! service credential. Granting is not offered here.
+//! service credential. Granting is not offered here. The workspace is the
+//! one the session was uploaded to: the attached history install's, which
+//! is what the session's Uploaded status attests. While that is unknown no
+//! request is made; the account's own workspace is never used instead.
 //!
 //! The route may not be served at all: every refusal or outage of a list
-//! reads as `unavailable`, and the apps show no chips. A remove that fails
-//! keeps the chips shown, with a short message. A remove whose outcome is
-//! not known (`504 session_access_outcome_unknown`, no answer) or that lost
-//! a race (`409` other than `directory_stale`) is never sent again: the list
-//! is read again instead, and that answer is shown.
+//! reads as `unavailable`, and the apps show no chips (a `403` says only that
+//! this person may not see the list, not that the session is unshared). A
+//! remove that fails keeps the chips shown, with a short message. A
+//! `409 directory_stale` wrote nothing: the same request is sent once more
+//! after a short pause, and if the directory is still stale the chips shown
+//! are kept with a short message. A remove whose outcome is not known
+//! (`504 session_access_outcome_unknown`, no answer) or that lost a race
+//! (`409` other than `directory_stale`) is never sent again: the list is read
+//! again instead, and that answer is shown.
 
+use crate::contract::account::Target;
 use crate::contract::method;
 use crate::contract::session_access_groups::{
     SessionAccessGroup, SessionAccessGroupsAnswer, SessionAccessGroupsOutcome,
 };
+use crate::history::uploader::Uploader;
 use agent_relay_node::relay::cloud_http::{self, Answer, Unreachable};
 use agent_relay_node::relay::cloud_session::{api_base, segment, timeout_for, CloudAccess};
 use agent_relay_node::relay::contract::answer;
@@ -25,38 +34,64 @@ use agent_relay_node::relay::daemon::Core;
 use agent_relay_node::relay::protocol::RpcError;
 use serde_json::{json, Value};
 use std::future::Future;
+use std::time::Duration;
+
+/// How long to wait before sending a request again that Cloud answered
+/// `409 directory_stale` (nothing was written).
+pub const STALE_RETRY: Duration = Duration::from_millis(1500);
+
+/// Shown when the group directory stayed stale through the one retry.
+pub const STALE_MESSAGE: &str = "Groups are being updated. Try again shortly.";
 
 /// Reads the session's groups through `send`, which makes one request to
-/// the session's access-groups route.
-pub async fn list<F, Fut>(mut send: F) -> SessionAccessGroupsAnswer
+/// the session's access-groups route. A `409 directory_stale` is asked once
+/// more after `stale_retry`.
+pub async fn list<F, Fut>(mut send: F, stale_retry: Duration) -> SessionAccessGroupsAnswer
 where
     F: FnMut(&'static str, Option<Value>) -> Fut,
     Fut: Future<Output = Result<Answer, Unreachable>>,
 {
-    match send("GET", None).await {
+    match unless_stale(&mut send, "GET", None, stale_retry).await {
         Ok(answer) if answer.ok() => match groups(&answer) {
             Some(groups) => current(groups, None),
             None => unavailable(),
         },
-        // Not served, not configured, not an access admin, refused or down:
-        // no chips, and nothing said.
+        // Still stale after the retry: nothing is known to have changed, so
+        // the chips shown stay, with a note.
+        Ok(answer) if is_stale(&answer) => failed(STALE_MESSAGE),
+        // Not found, not served, not configured, not an access admin,
+        // refused or down: no chips, and nothing said. A 403 is not an
+        // answer that the session is unshared, so nothing claims it is.
         _ => unavailable(),
     }
 }
 
 /// Removes `group_id` from the session through `send`, once. A remove that
 /// may or may not have happened is never repeated: the list is read again.
-pub async fn remove<F, Fut>(mut send: F, group_id: &str) -> SessionAccessGroupsAnswer
+/// Only a `409 directory_stale`, which wrote nothing, is sent once more.
+pub async fn remove<F, Fut>(
+    mut send: F,
+    group_id: &str,
+    stale_retry: Duration,
+) -> SessionAccessGroupsAnswer
 where
     F: FnMut(&'static str, Option<Value>) -> Fut,
     Fut: Future<Output = Result<Answer, Unreachable>>,
 {
-    let answer = match send("DELETE", Some(remove_body(group_id))).await {
+    let answer = match unless_stale(
+        &mut send,
+        "DELETE",
+        Some(remove_body(group_id)),
+        stale_retry,
+    )
+    .await
+    {
         Ok(answer) => answer,
         Err(Unreachable) => {
             return reread(
                 send,
                 "Couldn't confirm the change. Showing sharing as it is now.",
+                stale_retry,
             )
             .await
         }
@@ -64,21 +99,59 @@ where
     if answer.ok() {
         return match groups(&answer) {
             Some(groups) => current(groups, None),
-            None => reread(send, "Removed. Showing sharing as it is now.").await,
+            None => reread(send, "Removed. Showing sharing as it is now.", stale_retry).await,
         };
     }
-    match (answer.status, code(&answer.body).as_deref()) {
-        (409, Some("directory_stale")) => failed("Groups are being updated. Try again shortly."),
-        (409, _) => reread(send, "Sharing changed elsewhere. Showing it as it is now.").await,
-        (504, _) => {
+    if is_stale(&answer) {
+        return failed(STALE_MESSAGE);
+    }
+    match answer.status {
+        409 => {
             reread(
                 send,
-                "Couldn't confirm the change. Showing sharing as it is now.",
+                "Sharing changed elsewhere. Showing it as it is now.",
+                stale_retry,
             )
             .await
         }
-        (status, code) => failed(refusal(status, code)),
+        504 => {
+            reread(
+                send,
+                "Couldn't confirm the change. Showing sharing as it is now.",
+                stale_retry,
+            )
+            .await
+        }
+        status => failed(refusal(status, code(&answer.body).as_deref())),
     }
+}
+
+/// Sends `method` once, and once more after `pause` if Cloud answered
+/// `409 directory_stale`: that answer wrote nothing, so the same request is
+/// safe to repeat. Nothing is read in between.
+async fn unless_stale<F, Fut>(
+    send: &mut F,
+    method: &'static str,
+    body: Option<Value>,
+    pause: Duration,
+) -> Result<Answer, Unreachable>
+where
+    F: FnMut(&'static str, Option<Value>) -> Fut,
+    Fut: Future<Output = Result<Answer, Unreachable>>,
+{
+    let answer = send(method, body.clone()).await?;
+    if !is_stale(&answer) {
+        return Ok(answer);
+    }
+    if !pause.is_zero() {
+        tokio::time::sleep(pause).await;
+    }
+    send(method, body).await
+}
+
+/// Whether Cloud answered `409 directory_stale`: nothing was written.
+fn is_stale(answer: &Answer) -> bool {
+    answer.status == 409 && code(&answer.body).as_deref() == Some("directory_stale")
 }
 
 /// The remove request's body: the group's id and nothing else.
@@ -101,12 +174,12 @@ fn refusal(status: u16, code: Option<&str>) -> &'static str {
 
 /// The list read again after a remove that may have happened; `message`
 /// says so beside the answer. If it cannot be read, the chips are kept.
-async fn reread<F, Fut>(send: F, message: &str) -> SessionAccessGroupsAnswer
+async fn reread<F, Fut>(send: F, message: &str, stale_retry: Duration) -> SessionAccessGroupsAnswer
 where
     F: FnMut(&'static str, Option<Value>) -> Fut,
     Fut: Future<Output = Result<Answer, Unreachable>>,
 {
-    let answer = list(send).await;
+    let answer = list(send, stale_retry).await;
     match answer.outcome {
         SessionAccessGroupsOutcome::Ok => current(answer.groups, Some(message.into())),
         _ => failed("Couldn't confirm the change. Try again later."),
@@ -189,19 +262,34 @@ pub fn path(workspace_id: &str, session_id: &str) -> String {
     )
 }
 
-/// The account's workspace and the route of `session_id` in it; `None` when
-/// signed out, not connected to a workspace, or the id is not one.
-fn route(core: &Core, session_id: &str) -> Option<String> {
-    let account = core.plugins.cloud.account()?;
+/// Where `session_id`'s access list is: the site and route in the workspace
+/// its upload was sent to, the attached history install's `target`. `None`
+/// when no install is attached, it names no workspace, or the id is not
+/// one; the account's workspace is never used instead.
+pub fn route(target: Option<&Target>, session_id: &str) -> Option<(String, String)> {
+    let target = target?;
+    let workspace_id = target.workspace_id.as_deref()?.trim();
     let session_id = session_id.trim();
-    (!account.workspace_id.is_empty() && !session_id.is_empty() && session_id.len() <= 512)
-        .then(|| path(&account.workspace_id, session_id))
+    (!workspace_id.is_empty()
+        && !target.site_url.is_empty()
+        && !session_id.is_empty()
+        && session_id.len() <= 512)
+        .then(|| (target.site_url.clone(), path(workspace_id, session_id)))
+}
+
+/// Whether `a` and `b` name the same site, ignoring a trailing slash.
+fn same_site(a: &str, b: &str) -> bool {
+    a.trim_end_matches('/')
+        .eq_ignore_ascii_case(b.trim_end_matches('/'))
 }
 
 /// One request as the signed-in person: the bearer the core's other Cloud
-/// calls use, renewed once if Cloud refuses it. Signed out answers as a 401.
+/// calls use, renewed once if Cloud refuses it. Signed out, or signed in to
+/// another site than the upload's `upload_site`, answers as a 401: the
+/// bearer is never sent elsewhere.
 async fn as_person(
     cloud: &dyn CloudAccess,
+    upload_site: &str,
     method: &'static str,
     path: &str,
     body: Option<Value>,
@@ -213,6 +301,9 @@ async fn as_person(
     let Some((site, bearer)) = cloud.credential(None).await else {
         return Ok(signed_out);
     };
+    if !same_site(&site, upload_site) {
+        return Ok(signed_out);
+    }
     let send = |site: &str, bearer: String, body: Option<Value>| {
         cloud_http::send(
             method,
@@ -227,21 +318,42 @@ async fn as_person(
         return Ok(answer);
     }
     match cloud.credential(Some(bearer)).await {
-        Some((site, renewed)) => send(&site, renewed.expose().to_string(), body).await,
-        None => Ok(signed_out),
+        Some((site, renewed)) if same_site(&site, upload_site) => {
+            send(&site, renewed.expose().to_string(), body).await
+        }
+        _ => Ok(signed_out),
     }
 }
 
 /// Answers `method`, or `None` when this module has no such method.
-pub async fn call(core: &Core, method: &str, raw: Value) -> Option<Result<Value, RpcError>> {
+/// `uploader`'s attached install names the workspace the uploaded sessions
+/// went to.
+pub async fn call(
+    core: &Core,
+    uploader: &Uploader,
+    method: &str,
+    raw: Value,
+) -> Option<Result<Value, RpcError>> {
     let cloud = &*core.plugins.cloud;
+    if !matches!(
+        method,
+        method::SessionAccessGroupsList::NAME | method::SessionAccessGroupsRemove::NAME
+    ) {
+        return None;
+    }
+    let upload_target = uploader.target();
+    let upload_target = upload_target.as_ref();
     match method {
         method::SessionAccessGroupsList::NAME => Some(
             answer::<method::SessionAccessGroupsList, _>(raw, |params| async move {
-                let Some(path) = route(core, &params.session_id) else {
+                let Some((site, path)) = route(upload_target, &params.session_id) else {
                     return Ok(unavailable());
                 };
-                Ok(list(|method, body| as_person(cloud, method, &path, body)).await)
+                Ok(list(
+                    |method, body| as_person(cloud, &site, method, &path, body),
+                    STALE_RETRY,
+                )
+                .await)
             })
             .await,
         ),
@@ -251,12 +363,15 @@ pub async fn call(core: &Core, method: &str, raw: Value) -> Option<Result<Value,
                 if !is_uuid(group_id) {
                     return Err(RpcError::invalid_params("Give the group's id."));
                 }
-                let Some(path) = route(core, &params.session_id) else {
-                    return Ok(failed("Sign in to Agent Relay to change sharing."));
+                let Some((site, path)) = route(upload_target, &params.session_id) else {
+                    return Ok(failed(
+                        "Sharing can't be changed right now. Try again later.",
+                    ));
                 };
                 Ok(remove(
-                    |method, body| as_person(cloud, method, &path, body),
+                    |method, body| as_person(cloud, &site, method, &path, body),
                     group_id,
+                    STALE_RETRY,
                 )
                 .await)
             })

@@ -212,7 +212,8 @@ impl MethodExtension for AccountMethods {
                 return Some(answer);
             }
             if let Some(answer) =
-                crate::session_access_groups::call(core, method, raw.clone()).await
+                crate::session_access_groups::call(core, &self.0.uploader, method, raw.clone())
+                    .await
             {
                 return Some(answer);
             }

@@ -13,7 +13,9 @@ struct SessionAccessGroupChips: View {
     @State private var message: String?
 
     /// Read again when the session or the account it is read as changes.
-    private var key: String { [sessionID, model.workspaceID ?? "", model.accountID ?? ""].joined(separator: "\u{1f}") }
+    /// The core reads it in the workspace the session was uploaded to, not
+    /// the account's, so the account's workspace is not part of the key.
+    private var key: String { [sessionID, model.accountID ?? ""].joined(separator: "\u{1f}") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -41,10 +43,13 @@ struct SessionAccessGroupChips: View {
         removing = false
         message = nil
         let read = key
-        // Anything but a list reads as no chips, silently.
+        // Anything but a list reads as no chips, silently; groups still
+        // being updated keep the chips shown, with the note.
         let answer = try? await model.client.sessionsAccessGroupsList(SessionAccessGroupsParams(sessionId: sessionID))
         guard read == key, !Task.isCancelled else { return }
-        groups = answer.flatMap { SessionAccessGroups.after($0, removing: false) } ?? []
+        guard let answer else { groups = []; return }
+        if let shown = SessionAccessGroups.after(answer, removing: false) { groups = shown }
+        message = answer.message
     }
 
     private func remove(_ group: String) {

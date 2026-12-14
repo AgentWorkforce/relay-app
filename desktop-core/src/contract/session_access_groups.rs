@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
 pub struct SessionAccessGroupsParams {
     /// The uploaded session, as the roster names it. It is read in the
-    /// account's workspace.
+    /// workspace its upload was sent to (the attached history install's);
+    /// while that is unknown, no groups are read.
     pub session_id: String,
 }
 
@@ -27,8 +28,8 @@ pub struct SessionAccessGroupsAnswer {
     pub outcome: SessionAccessGroupsOutcome,
     /// The session's groups when the outcome is `ok`; else empty.
     pub groups: Vec<SessionAccessGroup>,
-    /// A short line to show beside the groups: why a remove failed, or that
-    /// it was read again instead. Never set for a list.
+    /// A short line to show beside the groups: why a remove failed, that it
+    /// was read again instead, or that the groups are being updated.
     pub message: Option<String>,
 }
 
@@ -51,10 +52,13 @@ pub struct SessionAccessGroup {
 pub enum SessionAccessGroupsOutcome {
     /// `groups` are current: show one chip per group.
     Ok,
-    /// Not served, not configured, not allowed for this person, or not
-    /// reachable: show no chips, and say nothing.
+    /// Not found, not served, not configured, not allowed for this person
+    /// (which does not mean the session is unshared), or not reachable: show
+    /// no chips, and say nothing.
     Unavailable,
-    /// A remove did not happen or could not be confirmed, and the groups
-    /// could not be read again: keep the chips shown and show `message`.
+    /// A remove did not happen or could not be confirmed and the groups could
+    /// not be read again, or the groups are being updated (a list or remove
+    /// still `directory_stale` after one retry): keep the chips shown and
+    /// show `message`.
     Failed,
 }
