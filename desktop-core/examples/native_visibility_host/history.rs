@@ -315,7 +315,7 @@ pub struct Backfill {
     accepted: Arc<std::sync::atomic::AtomicUsize>,
     batches: Arc<std::sync::atomic::AtomicUsize>,
     receiver: tokio::task::JoinHandle<()>,
-    bodies: Arc<Mutex<Vec<(Instant, String)>>>,
+    bodies: Arc<Mutex<Vec<(Instant, Arc<Value>)>>>,
     receipts: Arc<Receipts>,
     new_paths: Mutex<std::collections::HashMap<String, (Instant, MarkerStamp)>>,
 }
@@ -370,9 +370,10 @@ impl Backfill {
                         if reader.read_exact(&mut bytes).await.is_err() {
                             return;
                         }
+                        let mut body = None;
                         let result = if line.starts_with("GET /v1/delivery/limits ") { json!({"maxRecords":500,"maxRequestBytes":2097152}) }
                         else {
-                            let request: Value = serde_json::from_slice(&bytes).unwrap();
+                            let request = body.insert(Arc::new(serde_json::from_slice::<Value>(&bytes).unwrap()));
                             if let Some(records) = request["batch"]["records"].as_array() {
                                 receipts.record("backfill_batch_held", json!({"record_count":records.len(),"accepted_records":seen.load(Ordering::SeqCst)}));
                                 started.notify_one();
@@ -383,10 +384,10 @@ impl Backfill {
                             } else { json!({}) }
                         }.to_string();
                         if write.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{result}",result.len()).as_bytes()).await.is_err() { return; }
-                        captured
-                            .lock()
-                            .unwrap()
-                            .push((Instant::now(), String::from_utf8(bytes).unwrap()));
+                        if let Some(body) = body {
+                            let acknowledged = Instant::now();
+                            captured.lock().unwrap().push((acknowledged, body));
+                        }
                     }
                 });
             }
@@ -478,9 +479,17 @@ impl Backfill {
             .get(marker)
             .expect("new history path was written")
             .clone();
+        // The receiver appends immutable requests after writing the ACK. Scan
+        // each once per marker and never block the receiver during matching.
+        let mut checked = 0;
         let observed = loop {
-            let received = self.bodies.lock().unwrap().iter().find_map(|(at, body)| {
-                let request: Value = serde_json::from_str(body).ok()?;
+            let pending = {
+                let bodies = self.bodies.lock().unwrap();
+                let pending = bodies[checked..].to_vec();
+                checked = bodies.len();
+                pending
+            };
+            let received = pending.iter().find_map(|(at, request)| {
                 let batch = &request["batch"];
                 let record = marker_record(batch, marker, &self.job, &stamp)?;
                 Some((*at, batch["batch_id"].as_str()?.to_string(), record.clone()))
