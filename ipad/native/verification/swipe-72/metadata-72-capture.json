@@ -1,0 +1,25 @@
+{
+  "sourceBase": "679c061144e6e3644a33cc5a743b61dd64683e89",
+  "localChanges": "Staging build versions 71 to 72, Settings version assertion updated; no app logic changes",
+  "appVersion": "1.1 (72)",
+  "bundle": {
+    "CFBundleIdentifier": "com.agentworkforce.relayipad.alpha",
+    "CFBundleShortVersionString": "1.1",
+    "CFBundleVersion": "72",
+    "CFBundleDisplayName": "Agent Relay Alpha",
+    "DTXcodeBuild": "27A266a",
+    "DTPlatformName": "iphonesimulator"
+  },
+  "file": "20-build-72-settings.png",
+  "capture": "Settings About and account actions",
+  "sourceAttachment": "4B4540F0-E04F-4A04-AF72-0235FA7AEC6B.png",
+  "test": "AlphaShellUITests/testSettingsAccountActionsAndLogOut()",
+  "capturedAtUTC": "2026-12-15T13:42:17.874000+00:00",
+  "sha256": "c97d774d0eca517675b09bb9d304247b47c9b3d5c21c5efa40d1e181ce8307e1",
+  "recheck": {
+    "unitPassed": 3,
+    "uiPassed": 1,
+    "skipped": 0,
+    "failed": 0
+  }
+}
