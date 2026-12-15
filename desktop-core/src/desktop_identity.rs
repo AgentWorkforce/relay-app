@@ -551,13 +551,15 @@ mod tests {
     use agent_relay_node::relay::hosted_mcp::{McpAccess, NO_SERVER as NO_SERVER_FOR_TEST};
     use agent_relay_node::relay::paths::CorePaths;
     use agent_relay_node::relay::push::PushTiming;
+    use agent_relay_node::relay::spawn::node::NODE_FILE;
     use agent_relay_node::relay::state::{SpawnClaim, SpawnClaimState, SpawnState, SpawnStatus};
     use agent_relay_node::relay::store::{
         iso8601_from_seconds, AgentAlias, CloudWorkspace, Registration, RetiredAlias, SessionKind,
-        SpawnOrigin, Target,
+        SpawnOrigin, SpawnOwner, Target,
     };
     use agent_relay_node::relay::workspace::Secret;
     use futures_util::future::BoxFuture;
+    use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
     use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
     use std::net::{TcpListener, TcpStream};
@@ -1057,6 +1059,17 @@ mod tests {
     #[tokio::test]
     async fn a_native_spawn_syncs_only_as_a_scoped_actor_from_a_claimed_node() {
         let (_temp, core, cloud) = core();
+        let credited_owner = AgentOwner {
+            user_id: "user-1".into(),
+            workspace_id: Some(WORKSPACE.into()),
+        };
+        let bound_owner = SpawnOwner {
+            user_id: credited_owner.user_id.clone(),
+            workspace_id: WORKSPACE.into(),
+            relay_workspace_id: "rw_cast".into(),
+            actor_id: "actor-1".into(),
+            authority_hash: "authority-fixture".into(),
+        };
         let mut spawned = registration("spawned", "agent-2", KEY);
         spawned.alias = Some(AgentAlias {
             name: "alias".into(),
@@ -1066,7 +1079,7 @@ mod tests {
             gate: None,
             owner_input_generation: None,
         });
-        spawned.spawn = Some(SpawnOrigin {
+        let origin = SpawnOrigin {
             node_id: "node-1".into(),
             node_name: "test-desk".into(),
             invocation_id: "invocation-1".into(),
@@ -1075,13 +1088,14 @@ mod tests {
             launcher: None,
             process: None,
             worker_cwd: None,
-            owner: None,
+            owner: Some(bound_owner.clone()),
             taken_over_at: None,
             task_unconfirmed: None,
             gate_launch: false,
             approval_profile: None,
             codex_full_access: false,
-        });
+        };
+        spawned.spawn = Some(origin.clone());
         let mut grok = registration("spawned-grok", "agent-4", KEY);
         grok.target.kind = SessionKind::Grok;
         grok.spawn = spawned.spawn.clone().map(|spawn| SpawnOrigin {
@@ -1096,27 +1110,35 @@ mod tests {
                 assert!(store.add(spawned.clone(), Secret::new("two")));
                 assert!(store.add(grok.clone(), Secret::new("four")));
                 for agent in [&spawned, &grok] {
-                    store.agent_owners.insert(
-                        agent.agent_id.clone(),
-                        AgentOwner {
-                            user_id: "user-1".into(),
-                            workspace_id: Some(WORKSPACE.into()),
-                        },
-                    );
+                    store
+                        .agent_owners
+                        .insert(agent.agent_id.clone(), credited_owner.clone());
                 }
             })
             .unwrap();
-        core.hub.update(|status| {
-            status.spawn = Some(SpawnStatus {
-                state: SpawnState::Live,
-                node_name: Some("test-desk".into()),
-                claim: Some(SpawnClaim {
-                    state: SpawnClaimState::Claimed,
-                    note: None,
-                }),
-                ..SpawnStatus::default()
+        let live = SpawnStatus {
+            state: SpawnState::Live,
+            node_name: Some("test-desk".into()),
+            claim: Some(SpawnClaim {
+                state: SpawnClaimState::Claimed,
+                note: None,
+            }),
+            ..SpawnStatus::default()
+        };
+        let write_enrollment = |id, name| {
+            let digest = format!("{:x}", Sha256::digest(KEY.as_bytes()));
+            let enrollment = json!({
+                "nodeID": id, "nodeName": name, "baseURL": CAST,
+                "workspace": &digest[..16],
             });
-        });
+            std::fs::write(
+                core.config.app_data_dir.join(NODE_FILE),
+                serde_json::to_vec(&enrollment).unwrap(),
+            )
+            .unwrap();
+        };
+        write_enrollment("node-1", "test-desk");
+        core.hub.update(|status| status.spawn = Some(live.clone()));
         // Cloud must explicitly support checking a spawn's live agent and
         // node claim before Desktop includes its credential in the snapshot.
         *cloud.response.lock().unwrap() = Some(json!({
@@ -1146,39 +1168,149 @@ mod tests {
         core.sync_desktop_identities().await;
         let calls = cloud.writes();
         assert_eq!(calls.len(), 2);
-        assert_eq!(
-            calls[1].2.as_ref().unwrap()["identities"],
-            json!([ordinary, {
-                "name": "spawned",
-                "address": "spawned@test-desk",
-                "agent_id": "agent-2",
-                "token": "two",
-                "native_session": {"kind": "codex", "id": spawned.target.id},
-                "spawn_node_id": "node-1",
-            }])
-        );
+        let with_spawn = json!([ordinary, {
+            "name": "spawned",
+            "address": "spawned@test-desk",
+            "agent_id": "agent-2",
+            "token": "two",
+            "native_session": {"kind": "codex", "id": spawned.target.id},
+            "spawn_node_id": "node-1",
+        }]);
+        assert_eq!(calls[1].2.as_ref().unwrap()["identities"], with_spawn);
 
-        let recorded_owner = core
-            .store
-            .update(|store| store.agent_owners.remove(&spawned.agent_id).unwrap())
-            .unwrap();
-        core.sync_desktop_identities().await;
-        let calls = cloud.writes();
-        assert_eq!(calls.len(), 3);
-        assert_eq!(
-            calls[2].2.as_ref().unwrap()["identities"],
-            json!([ordinary])
-        );
+        let snapshot = || {
+            let account = cloud.account().unwrap();
+            let generation = cloud.identity_sync_generation();
+            core.sync_payload(&account, generation, None).unwrap().body["identities"].clone()
+        };
+        let without_spawn = json!([ordinary]);
+        let update_origin = |origin| {
+            core.store
+                .update(|store| {
+                    let mut registration = spawned.clone();
+                    registration.spawn = Some(origin);
+                    store.update(registration);
+                })
+                .unwrap();
+        };
 
+        for (reason, denied) in [
+            (
+                "unbound owner",
+                SpawnOrigin {
+                    owner: None,
+                    ..origin.clone()
+                },
+            ),
+            (
+                "different owner",
+                SpawnOrigin {
+                    owner: Some(SpawnOwner {
+                        user_id: "other-user".into(),
+                        ..bound_owner.clone()
+                    }),
+                    ..origin.clone()
+                },
+            ),
+            (
+                "owner in another workspace",
+                SpawnOrigin {
+                    owner: Some(SpawnOwner {
+                        workspace_id: "other-workspace".into(),
+                        ..bound_owner.clone()
+                    }),
+                    ..origin.clone()
+                },
+            ),
+            (
+                "gate launch",
+                SpawnOrigin {
+                    gate_launch: true,
+                    ..origin.clone()
+                },
+            ),
+            (
+                "taken over",
+                SpawnOrigin {
+                    taken_over_at: Some(iso8601_from_seconds(2.0)),
+                    ..origin.clone()
+                },
+            ),
+            (
+                "different node with the same name",
+                SpawnOrigin {
+                    node_id: "node-2".into(),
+                    ..origin.clone()
+                },
+            ),
+        ] {
+            update_origin(denied);
+            assert_eq!(snapshot(), without_spawn, "{reason}");
+        }
+
+        write_enrollment("bad/node", "test-desk");
+        update_origin(SpawnOrigin {
+            node_id: "bad/node".into(),
+            ..origin.clone()
+        });
+        assert_eq!(
+            snapshot(),
+            without_spawn,
+            "malformed ID leaves ordinary rows"
+        );
+        update_origin(origin);
+
+        // A stale name in the spawn's record does not change its node ID.
+        write_enrollment("node-1", "renamed-desk");
+        assert_eq!(
+            snapshot(),
+            without_spawn,
+            "live status has a different enrollment name"
+        );
+        core.hub.update(|status| {
+            status.spawn.as_mut().unwrap().node_name = Some("renamed-desk".into());
+        });
+        assert_eq!(snapshot(), with_spawn, "same ID after node rename");
+        core.hub.update(|status| {
+            status.spawn.as_mut().unwrap().state = SpawnState::Waiting;
+        });
+        assert_eq!(snapshot(), without_spawn, "node is offline");
         core.store
-            .update(|store| store.agent_owners.insert(spawned.agent_id, recorded_owner))
+            .update(|store| store.agent_owners.remove(&spawned.agent_id))
+            .unwrap();
+        core.hub.update(|status| {
+            status.spawn.as_mut().unwrap().state = SpawnState::Live;
+        });
+        assert_eq!(snapshot(), without_spawn, "missing node-owner credit");
+        core.store
+            .update(|store| {
+                store
+                    .agent_owners
+                    .insert(spawned.agent_id.clone(), credited_owner)
+            })
             .unwrap();
         core.hub.update(|status| {
             status.spawn.as_mut().unwrap().claim.as_mut().unwrap().state =
                 SpawnClaimState::OwnedByOther;
         });
+        assert_eq!(
+            snapshot(),
+            without_spawn,
+            "node claim belongs to another person"
+        );
+        core.hub.update(|status| {
+            status.spawn.as_mut().unwrap().claim.as_mut().unwrap().state = SpawnClaimState::Claimed;
+        });
+        assert_eq!(snapshot(), with_spawn);
+
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1}
+        }));
+        core.refresh_mcp_links().await;
         core.sync_desktop_identities().await;
-        assert_eq!(cloud.writes().len(), 3);
+        let calls = cloud.writes();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[2].2.as_ref().unwrap()["identities"], without_spawn);
     }
 
     #[tokio::test]

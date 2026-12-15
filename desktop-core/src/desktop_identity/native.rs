@@ -425,7 +425,7 @@ pub(super) fn spawned_codex_identity(
     if registration.target.kind != SessionKind::Codex
         || registration.archived_at.is_some()
         || spawn.taken_over_at.is_some()
-        || spawn.node_id.is_empty()
+        || !valid_spawn_node_id(&spawn.node_id)
         || spawn.invocation_id.is_empty()
         || token.expose().is_empty()
     {
@@ -443,6 +443,14 @@ pub(super) fn spawned_codex_identity(
     identity.get("native_session")?;
     identity["spawn_node_id"] = json!(spawn.node_id);
     Some(identity)
+}
+
+fn valid_spawn_node_id(id: &str) -> bool {
+    // The Cloud and Control desktop-identities routes use [A-Za-z0-9._:-]{1,200}.
+    (1..=200).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
 }
 
 fn row(sender: &Registration, token: &Secret, prefix: &str) -> Value {

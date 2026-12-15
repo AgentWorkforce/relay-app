@@ -2,11 +2,15 @@
 use super::{claude, native, owner_matches, verified_as_account_workspace, Identities};
 use agent_relay_node::relay::{
     cloud_session::CloudAccount,
-    state::{SpawnClaimState, SpawnState, Verification},
+    spawn::node::NODE_FILE,
+    state::{SpawnClaimState, SpawnState, SpawnStatus, Verification},
     store::Target,
     workspace::Secret,
 };
+use serde::Deserialize;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::path::Path;
 
 #[derive(PartialEq)]
 pub(super) struct Payload {
@@ -20,6 +24,39 @@ pub(super) struct RelayWorkspace {
     base_url: String,
     id: Option<String>,
     key: Secret,
+}
+
+/// The enrollment record for the node the pinned core reports as live.
+/// Read only the metadata needed to identify its workspace and immutable ID.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SpawnNodeEnrollment {
+    #[serde(rename = "nodeID")]
+    node_id: String,
+    node_name: String,
+    #[serde(rename = "baseURL")]
+    base_url: String,
+    workspace: String,
+}
+
+impl SpawnNodeEnrollment {
+    fn live_claimed(status: &SpawnStatus, app_data_dir: &Path) -> Option<Self> {
+        if status.state != SpawnState::Live
+            || status.claim.as_ref()?.state != SpawnClaimState::Claimed
+        {
+            return None;
+        }
+        let bytes = std::fs::read(app_data_dir.join(NODE_FILE)).ok()?;
+        let enrollment: Self = serde_json::from_slice(&bytes).ok()?;
+        // The status only exposes the current enrollment's name. Once
+        // paired with that enrollment, compare spawns by node ID.
+        (status.node_name.as_deref() == Some(enrollment.node_name.as_str())).then_some(enrollment)
+    }
+
+    fn matches_workspace(&self, base_url: &str, key: &Secret) -> bool {
+        let digest = format!("{:x}", Sha256::digest(key.expose().as_bytes()));
+        self.base_url == base_url && self.workspace == digest[..16]
+    }
 }
 
 impl Identities {
@@ -38,15 +75,8 @@ impl Identities {
         let active_status = status.workspace;
         let claimed_spawn_node = status
             .spawn
-            .filter(|spawn| {
-                support.spawned_native_session
-                    && spawn.state == SpawnState::Live
-                    && spawn
-                        .claim
-                        .as_ref()
-                        .is_some_and(|claim| claim.state == SpawnClaimState::Claimed)
-            })
-            .and_then(|spawn| spawn.node_name);
+            .filter(|_| support.spawned_native_session && target.is_none())
+            .and_then(|spawn| SpawnNodeEnrollment::live_claimed(&spawn, &self.config.app_data_dir));
         self.store.read(|store| {
             let source_id = store.desktop_sync_source_id.clone()?;
             let cloud = store.cloud.as_ref()?;
@@ -62,6 +92,20 @@ impl Identities {
                 &active_status,
                 cloud.workspace_id.as_ref(),
             );
+            let claimed_spawn_node_id = claimed_spawn_node.as_ref().and_then(|node| {
+                let key = match &active_workspace {
+                    Some(workspace)
+                        if workspace.base_url == cloud.base_url
+                            && (workspace.key == cloud.key || active_is_account_workspace) =>
+                    {
+                        &workspace.key
+                    }
+                    Some(_) => return None,
+                    None => &cloud.key,
+                };
+                node.matches_workspace(&cloud.base_url, key)
+                    .then_some(node.node_id.as_str())
+            });
             let unresolved_active_key = active_workspace.as_ref().is_some_and(|workspace| {
                 workspace.base_url == cloud.base_url
                     && workspace.key != cloud.key
@@ -118,18 +162,16 @@ impl Identities {
                         return None;
                     }
                     if let Some(spawn) = &registration.spawn {
-                        // Relay credits this exact agent only after verifying
-                        // its node claim. A legacy unowned row or a claim for
-                        // another workspace cannot supply this provenance.
+                        // Node credit identifies the host's owner. The spawn
+                        // must also carry its own binding to that person.
                         let owner = store.agent_owners.get(&registration.agent_id)?;
-                        if claimed_spawn_node.as_deref() != Some(spawn.node_name.as_str())
+                        let bound = spawn.owner.as_ref()?;
+                        if claimed_spawn_node_id != Some(spawn.node_id.as_str())
                             || owner.workspace_id.as_deref() != Some(account.workspace_id.as_str())
-                            || spawn.owner.as_ref().is_some_and(|bound| {
-                                bound.user_id != owner.user_id
-                                    || bound.workspace_id != account.workspace_id
-                                    || cloud.workspace_id.as_deref()
-                                        != Some(bound.relay_workspace_id.as_str())
-                            })
+                            || bound.user_id != owner.user_id
+                            || bound.workspace_id != account.workspace_id
+                            || cloud.workspace_id.as_deref()
+                                != Some(bound.relay_workspace_id.as_str())
                             || spawn.gate_launch
                         {
                             return None;
