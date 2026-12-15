@@ -317,6 +317,22 @@ async fn a_refused_marker_is_posted_once() {
 }
 
 #[tokio::test]
+async fn a_proof_or_marker_blocked_by_cloudflare_access_is_posted_once() {
+    let f = declared_fixture().await;
+    let blocked = CloudError::AccessBlocked("blocked by Cloudflare Access".into());
+    *f.cloud.failure.lock().unwrap() = Some(blocked);
+    let answer = f.ask(IN_REGISTERED, call(REGISTERED, SEND)).await.unwrap();
+    assert_eq!(answer["pending"], true);
+    f.ask(IN_UNREGISTERED, call(UNREGISTERED, SEND))
+        .await
+        .unwrap_err();
+    posted(&f, |body| body.get("attestation").is_some()).await;
+    posted(&f, |body| body.get("unattested").is_some()).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(handoffs(&f), 2, "an Access block is a refusal, not retried");
+}
+
+#[tokio::test]
 async fn a_declaration_ages_through_a_system_suspend() {
     let f = declared_fixture().await;
     let identities = Identities::new(f.core.clone());

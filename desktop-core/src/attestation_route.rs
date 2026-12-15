@@ -362,7 +362,10 @@ async fn deposit(
                 return Err(handoff_failure(&error).replacen("failed", "refused", 1));
             }
             Ok(Err(
-                error @ (CloudError::Rejected | CloudError::SignedOut | CloudError::GateOnly { .. }),
+                error @ (CloudError::Rejected
+                | CloudError::SignedOut
+                | CloudError::GateOnly { .. }
+                | CloudError::AccessBlocked(_)),
             )) => {
                 return Err(handoff_failure(&error).replacen("failed", "refused", 1));
             }
