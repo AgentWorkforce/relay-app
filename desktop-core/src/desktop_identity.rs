@@ -1661,6 +1661,42 @@ mod tests {
         assert!(core.codex_identity_accepted(&chat.target));
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn an_unchanged_not_owned_registration_waits_for_refresh() {
+        let (_temp, core, cloud) = core();
+        let chat = registration("first", "agent-1", KEY);
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("one")));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1},
+            "synced": 0,
+            "skipped": [{"agent_id": "agent-1", "reason": "not_owned"}]
+        }));
+        core.sync_desktop_identities().await;
+        assert!(!core.codex_identity_accepted(&chat.target));
+        *cloud.response.lock().unwrap() = Some(json!({"synced": 1}));
+        tokio::time::advance(Duration::from_secs(61)).await;
+        core.sync_desktop_identities().await;
+        assert_eq!(
+            cloud.writes().len(),
+            1,
+            "unchanged not_owned rows do not retry every minute"
+        );
+        assert!(!core.codex_identity_accepted(&chat.target));
+        tokio::time::advance(Duration::from_secs(30 * 60)).await;
+        core.sync_desktop_identities().await;
+        assert_eq!(
+            cloud.writes().len(),
+            2,
+            "the normal refresh rechecks ownership"
+        );
+        assert!(core.codex_identity_accepted(&chat.target));
+    }
+
     #[tokio::test]
     async fn a_changed_codex_credential_or_account_cannot_reuse_an_accepted_receipt() {
         let (_temp, core, cloud) = core();

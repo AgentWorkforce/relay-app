@@ -18,6 +18,9 @@ pub(super) struct SyncedSnapshot {
     generation: u64,
     payload: Payload,
     accepted_agents: BTreeSet<String>,
+    /// These rows were explicitly refused for a stable ownership or shape
+    /// reason. They remain unaccepted, but an unchanged PUT waits for REFRESH.
+    deferred_agents: BTreeSet<String>,
     at: Instant,
     refresh_needed: bool,
 }
@@ -88,8 +91,8 @@ impl DesktopIdentitySync {
             })
     }
 
-    /// Whether Cloud already holds exactly this snapshot, accepted less than
-    /// `REFRESH` ago.
+    /// Whether Cloud has recently handled this exact snapshot. An unchanged
+    /// transient skip retries soon; a stable refusal waits for refresh.
     pub(super) fn already_synced(
         &self,
         account: &CloudAccount,
@@ -110,9 +113,10 @@ impl DesktopIdentitySync {
                             .as_array()
                             .is_some_and(|rows| {
                                 rows.iter().all(|row| {
-                                    row["agent_id"]
-                                        .as_str()
-                                        .is_some_and(|id| snapshot.accepted_agents.contains(id))
+                                    row["agent_id"].as_str().is_some_and(|id| {
+                                        snapshot.accepted_agents.contains(id)
+                                            || snapshot.deferred_agents.contains(id)
+                                    })
                                 })
                             }))
             })
@@ -125,7 +129,8 @@ impl DesktopIdentitySync {
         payload: Payload,
         response: &Value,
     ) {
-        let accepted_agents = accepted_agents(&payload.body, response).unwrap_or_default();
+        let (accepted_agents, deferred_agents) =
+            accepted_agents(&payload.body, response).unwrap_or_default();
         *self
             .synced
             .lock()
@@ -134,6 +139,7 @@ impl DesktopIdentitySync {
             generation,
             payload,
             accepted_agents,
+            deferred_agents,
             at: Instant::now(),
             refresh_needed: false,
         });
@@ -187,13 +193,14 @@ impl SyncedSnapshot {
 
 /// Cloud's PUT can succeed while skipping some or all agents. A versioned
 /// snapshot requires a receipt confirming both the version and accepted count.
-fn accepted_agents(body: &Value, response: &Value) -> Option<BTreeSet<String>> {
+fn accepted_agents(body: &Value, response: &Value) -> Option<(BTreeSet<String>, BTreeSet<String>)> {
     let version = body.get("claude_attestation_version");
     if version.is_some_and(|version| response.get("claude_attestation_version") != Some(version)) {
         return None;
     }
     let rows = body["identities"].as_array()?;
     let mut accepted = BTreeSet::new();
+    let mut deferred = BTreeSet::new();
     for row in rows {
         if !accepted.insert(row["agent_id"].as_str()?.to_owned()) {
             return None;
@@ -201,13 +208,20 @@ fn accepted_agents(body: &Value, response: &Value) -> Option<BTreeSet<String>> {
     }
     if let Some(skipped) = response.get("skipped") {
         for row in skipped.as_array()? {
-            if !accepted.remove(row["agent_id"].as_str()?) {
+            let id = row["agent_id"].as_str()?;
+            if !accepted.remove(id) {
                 return None;
+            }
+            if matches!(
+                row["reason"].as_str()?,
+                "not_owned" | "invalid_codex_sender"
+            ) {
+                deferred.insert(id.to_owned());
             }
         }
     }
     if response["synced"].as_u64()? != accepted.len() as u64 {
         return None;
     }
-    Some(accepted)
+    Some((accepted, deferred))
 }
