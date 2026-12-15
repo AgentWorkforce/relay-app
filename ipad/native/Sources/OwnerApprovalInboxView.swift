@@ -8,14 +8,20 @@ struct OwnerApprovalInboxView: View {
     @AppStorage("relay.ownerInboxHintDismissed") private var swiped = false
     @StateObject private var inbox: OwnerApprovalInbox
     @State private var reviewing = false
+    @State private var why: OwnerApprovalRequest?
+    /// Opened once the sheet is gone; leaving the page under it would strand the sheet.
+    @State private var opening: RelayAgent?
+    private let routes: OwnerWhyRoutes
     private let agentArtwork: (String) -> String?
 
-    init(service: any OwnerApprovalServing, agentArtwork: @escaping (String) -> String? = { _ in nil }) {
+    init(service: any OwnerApprovalServing, routes: OwnerWhyRoutes = .init(), agentArtwork: @escaping (String) -> String? = { _ in nil }) {
         _inbox = StateObject(wrappedValue: OwnerApprovalInbox(service: service))
+        self.routes = routes
         self.agentArtwork = agentArtwork
     }
-    init(inbox: OwnerApprovalInbox, agentArtwork: @escaping (String) -> String? = { _ in nil }) {
+    init(inbox: OwnerApprovalInbox, routes: OwnerWhyRoutes = .init(), agentArtwork: @escaping (String) -> String? = { _ in nil }) {
         _inbox = StateObject(wrappedValue: inbox)
+        self.routes = routes
         self.agentArtwork = agentArtwork
     }
     var body: some View {
@@ -37,7 +43,7 @@ struct OwnerApprovalInboxView: View {
                 }
                 ForEach(inbox.waiting) { item in
                     OwnerApprovalRow(item: item, inbox: inbox, artwork: agentArtwork(item.requester.agent_id),
-                                     peek: !swiped && inbox.canDecide && item.id == firstSwipeable) { swiped = true }
+                                     peek: !swiped && inbox.canDecide && item.id == firstSwipeable, routes: routes, why: { why = item }) { swiped = true }
                 }
                 if inbox.truncated {
                     Text("Showing the first 100 requests. Refresh after deciding to load more.")
@@ -95,11 +101,21 @@ struct OwnerApprovalInboxView: View {
         }
         .refreshable { await inbox.load() }
         .task { await inbox.load() }
-        .sheet(isPresented: $reviewing, onDismiss: { if inbox.held?.needsConfirmation == true { inbox.undo() } }) {
-            if let review = inbox.review { OwnerApprovalReviewView(review: review, inbox: inbox) }
+        .sheet(isPresented: $reviewing, onDismiss: {
+            if inbox.held?.needsConfirmation == true { inbox.undo() }
+            openPending()
+        }) {
+            if let review = inbox.review {
+                OwnerApprovalReviewView(review: review, inbox: inbox, routes: routes) { opening = $0; reviewing = false }
+            }
+        }
+        .sheet(item: $why, onDismiss: openPending) { item in
+            OwnerWhyView(item: item, routes: routes) { opening = $0; why = nil }
         }
         .onChange(of: inbox.review?.id) { _, id in if id == nil { reviewing = false } }
         .onChange(of: scenePhase) { _, phase in
+            // A passing alert leaves a typed reply alone; leaving the app closes it.
+            if phase == .background { why = nil }
             if phase != .active { reviewing = false; inbox.reset() }
             else { Task { await inbox.load() } }
         }
@@ -108,6 +124,11 @@ struct OwnerApprovalInboxView: View {
         // A held decision still goes out after its window, as the toast said. One that
         // needs confirming can't be confirmed from another page, so it is dropped.
         .onDisappear { reviewing = false; if inbox.held?.needsConfirmation == true { inbox.undo() } }
+    }
+    private func openPending() {
+        guard let agent = opening else { return }
+        opening = nil
+        routes.open(agent)
     }
     private var firstSwipeable: String? { inbox.waiting.first { OwnerSwipe($0) != nil }?.id }
     private static func undoWindow(voiceOver: Bool) -> Duration {
@@ -173,6 +194,70 @@ struct OwnerSwipe {
     }
 }
 
+/// A sideways pan over one card. It is settled with the list's own scrolling before either
+/// starts: up and down always scrolls, sideways only ever moves the card. SwiftUI's drag
+/// leaves that choice to each iOS version.
+private struct OwnerCardPan: UIViewRepresentable {
+    let enabled: Bool
+    let moved: (CGFloat) -> Void
+    let ended: (_ lifted: Bool) -> Void
+
+    func makeUIView(context: Context) -> Probe { Probe() }
+    func updateUIView(_ view: Probe, context: Context) {
+        view.enabled = enabled
+        view.moved = moved
+        view.ended = ended
+    }
+    static func dismantleUIView(_ view: Probe, coordinator: ()) { view.detach() }
+
+    /// Marks the card's place; the recognizer itself lives on the list.
+    final class Probe: UIView, UIGestureRecognizerDelegate {
+        var enabled = false
+        var moved: (CGFloat) -> Void = { _ in }
+        var ended: (Bool) -> Void = { _ in }
+        private weak var list: UIScrollView?
+        private lazy var pan: UIPanGestureRecognizer = {
+            let pan = UIPanGestureRecognizer(target: self, action: #selector(panned))
+            pan.maximumNumberOfTouches = 1
+            pan.delegate = self
+            return pan
+        }()
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+        required init?(coder: NSCoder) { nil }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            detach()
+            guard window != nil else { return }
+            var parent = superview
+            while let view = parent, !(view is UIScrollView) { parent = view.superview }
+            list = parent as? UIScrollView
+            list?.addGestureRecognizer(pan)
+        }
+        func detach() { pan.view?.removeGestureRecognizer(pan) }
+
+        override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+            guard recognizer === pan else { return super.gestureRecognizerShouldBegin(recognizer) }
+            let velocity = pan.velocity(in: list), moved = pan.translation(in: list), now = pan.location(in: self)
+            return enabled && abs(velocity.x) > abs(velocity.y) && bounds.contains(CGPoint(x: now.x - moved.x, y: now.y - moved.y))
+        }
+        func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
+            other === list?.panGestureRecognizer
+        }
+        @objc private func panned() {
+            switch pan.state {
+            case .began, .changed: moved(pan.translation(in: list).x)
+            case .ended: moved(pan.translation(in: list).x); ended(true)
+            case .cancelled, .failed: ended(false)
+            default: break
+            }
+        }
+    }
+}
+
 /// One waiting request. Motion, sizes and colors follow the prototype's
 /// src/app/inbox.tsx (relay-mobile-prototype 5513fb8a).
 private struct OwnerApprovalRow: View {
@@ -182,17 +267,19 @@ private struct OwnerApprovalRow: View {
     let artwork: String?
     /// Slide a little each way once, to show there is something on both sides.
     let peek: Bool
+    let routes: OwnerWhyRoutes
+    let why: () -> Void
     let decided: () -> Void
     @State private var answering = false
     @State private var showingDetails = false
+    @State private var opening: RelayAgent?
     @State private var x: CGFloat = 0
     @State private var start: CGFloat = 0
     @State private var armed = 0
-    @State private var axis: Axis?
+    @State private var dragging = false
     @State private var sliding = false
     @State private var width: CGFloat = 360
-    @State private var suppressDetailsUntil = Date.distantPast
-    @GestureState private var touching = false
+    @State private var suppressTapsUntil = Date.distantPast
 
     /// A swipe past this share of the card decides; anything shorter springs back.
     private static let commitShare: CGFloat = 0.4
@@ -213,20 +300,20 @@ private struct OwnerApprovalRow: View {
                 .offset(x: x)
                 .background(RelaySurface.secondary)
                 .overlay { if let swipe { glow(swipe) } }
+                .background(OwnerCardPan(enabled: swipe != nil && !blocked && !sliding, moved: move, ended: settle))
                 .background(GeometryReader { proxy in
                     Color.clear.onChange(of: proxy.size.width, initial: true) { _, value in width = value }
                 })
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .contentShape(Rectangle())
-                .simultaneousGesture(drag, including: swipe == nil ? .subviews : .all)
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("Owner request \(item.id)")
         }
-        .onChange(of: touching) { _, now in if !now { settle() } }
         .task(id: peek) { await showPeek() }
         .sheet(isPresented: $answering) { answerSheet }
-        .sheet(isPresented: $showingDetails) {
-            OwnerApprovalDetailView(requestID: item.id, inbox: inbox) { request, decision, answer in
+        .sheet(isPresented: $showingDetails, onDismiss: { if let agent = opening { opening = nil; routes.open(agent) } }) {
+            OwnerApprovalDetailView(requestID: item.id, inbox: inbox, routes: routes,
+                                    open: { opening = $0; showingDetails = false }) { request, decision, answer in
                 showingDetails = false
                 decided()
                 feedback(decision, answer: answer)
@@ -237,37 +324,25 @@ private struct OwnerApprovalRow: View {
 
     // MARK: Swipe
 
-    private var drag: some Gesture {
-        DragGesture(minimumDistance: 8)
-            .updating($touching) { _, state, _ in state = true }
-            .onChanged { value in
-                guard let swipe, !blocked, !sliding else { return }
-                if axis == nil {
-                    // The first clear direction wins, so scrolling the list never moves a card.
-                    let sideways = abs(value.translation.width) >= 8 && abs(value.translation.width) > abs(value.translation.height)
-                    axis = sideways ? .horizontal : .vertical
-                    start = x
-                }
-                guard axis == .horizontal else { return }
-                // A simultaneous drag must not also release the
-                // detail button beneath the person's finger.
-                suppressDetailsUntil = .now.addingTimeInterval(0.6)
-                let moved = start + value.translation.width
-                // A side that can't be taken gives a little and goes no further.
-                x = (moved > 0 ? swipe.right : swipe.left).permitted(item, now: .now) ? moved : moved * 0.15
-                let side = x > commitAt ? 1 : x < -commitAt ? -1 : 0
-                if side != armed {
-                    armed = side
-                    if side != 0 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-                }
-            }
+    private func move(_ distance: CGFloat) {
+        guard let swipe else { return }
+        if !dragging { dragging = true; start = x }
+        suppressTapsUntil = .now.addingTimeInterval(0.6)
+        let moved = start + distance
+        // A side that can't be taken gives a little and goes no further.
+        x = (moved > 0 ? swipe.right : swipe.left).permitted(item, now: .now) ? moved : moved * 0.15
+        let side = x > commitAt ? 1 : x < -commitAt ? -1 : 0
+        if side != armed {
+            armed = side
+            if side != 0 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+        }
     }
-    /// The finger lifted, or the system took the touch away.
-    private func settle() {
-        defer { axis = nil; armed = 0 }
-        guard axis == .horizontal else { return }
-        suppressDetailsUntil = .now.addingTimeInterval(0.6)
-        guard armed != 0, let swipe else { return withAnimation(Self.spring) { x = 0 } }
+    /// The finger lifted or, when not `lifted`, the system took the touch away: that never decides.
+    private func settle(lifted: Bool) {
+        defer { dragging = false; armed = 0 }
+        guard dragging else { return }
+        suppressTapsUntil = .now.addingTimeInterval(0.6)
+        guard lifted, armed != 0, let swipe else { return withAnimation(Self.spring) { x = 0 } }
         choose(armed > 0 ? swipe.right : swipe.left, toward: armed > 0 ? 1 : -1)
     }
     /// The card slides off to its side, then the decision goes into the Undo window.
@@ -297,12 +372,12 @@ private struct OwnerApprovalRow: View {
         do {
             try await Task.sleep(for: .milliseconds(700))
             for (target, pause) in [(far, 380), (0, 530), (-far, 380), (0, 0)] as [(CGFloat, Int)] {
-                guard axis == nil, !sliding else { return }
+                guard !dragging, !sliding else { return }
                 withAnimation(Self.easeInOutQuad) { x = target }
                 try await Task.sleep(for: .milliseconds(pause))
             }
         } catch {
-            if axis == nil, !sliding { withAnimation(Self.spring) { x = 0 } }
+            if !dragging, !sliding { withAnimation(Self.spring) { x = 0 } }
         }
     }
 
@@ -336,8 +411,7 @@ private struct OwnerApprovalRow: View {
 
     private func card(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            Button {
-                guard Date.now >= suppressDetailsUntil else { return }
+            tap {
                 // A card that's slid open closes on tap; otherwise the tap opens every detail.
                 if abs(x) > 4 { withAnimation(Self.spring) { x = 0 } } else { showingDetails = true }
             } label: {
@@ -365,7 +439,7 @@ private struct OwnerApprovalRow: View {
                         }
                     }.multilineTextAlignment(.leading)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
-            }.buttonStyle(.plain).accessibilityHint("Shows the complete request and its conditions")
+            }.accessibilityHint("Shows the complete request and its conditions")
                 .accessibilityIdentifier("Owner request details " + item.id)
                 .accessibilityActions {
                     if let swipe, !blocked {
@@ -374,6 +448,13 @@ private struct OwnerApprovalRow: View {
                     }
                 }
             Spacer(minLength: 0)
+            tap(why) {
+                HStack(spacing: 5) { Image(systemName: "questionmark.circle"); Text("Why?") }
+                    .font(.system(size: 15, weight: .medium)).foregroundStyle(.secondary)
+                    .frame(minHeight: 44).padding(.trailing, 16).contentShape(Rectangle())
+            }.padding(.vertical, -10)
+                .accessibilityLabel("Why is " + OwnerApprovalText.visible(item.requester.name) + " asking?")
+                .accessibilityIdentifier("Owner request why " + item.id)
             if let swipe {
                 // Each with an arrow pointing the way you'd swipe for it.
                 HStack(spacing: 10) {
@@ -387,22 +468,30 @@ private struct OwnerApprovalRow: View {
                     }.foregroundStyle(RelaySurface.background).background(Color.primary, in: Capsule())
                 }
             } else if item.kind == "question" {
-                Button { answering = true } label: {
+                tap { answering = true } label: {
                     HStack(spacing: 6) { Image(systemName: "text.bubble").font(.system(size: 15)); Text("Answer") }
                         .font(.callout.weight(.medium)).frame(maxWidth: .infinity, minHeight: 46).contentShape(Capsule())
-                }.buttonStyle(.plain).background(Color.primary.opacity(0.08), in: Capsule())
+                }.background(Color.primary.opacity(0.08), in: Capsule())
             }
         }
         .padding(20).frame(minHeight: 236)
     }
+    /// Every button on the card. They move with it, so a swipe can end on the button it
+    /// started on; that must not press it, or a swipe right from Deny would deny.
+    private func tap<Label: View>(_ action: @escaping () -> Void, @ViewBuilder label: () -> Label) -> some View {
+        Button {
+            guard !dragging, Date.now >= suppressTapsUntil else { return }
+            action()
+        } label: { label() }.buttonStyle(.plain)
+    }
     private func pill<Label: View>(_ side: OwnerSwipe.Side, toward direction: CGFloat, now: Date, @ViewBuilder label: () -> Label) -> some View {
         let enabled = !blocked && side.permitted(item, now: now)
         let name = ["Approve": "Queue approval", "Deny": "Queue denial"][side.title] ?? "Answer " + side.title.lowercased()
-        return Button { choose(side, toward: direction) } label: {
+        return tap { choose(side, toward: direction) } label: {
             HStack(spacing: 6) { label() }.font(.callout.weight(.medium))
                 .frame(maxWidth: .infinity, minHeight: 46).contentShape(Capsule())
         }
-        .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.4)
+        .disabled(!enabled).opacity(enabled ? 1 : 0.4)
         .accessibilityLabel(side.answer.map { OwnerApprovalText.visible($0.label) } ?? side.title)
         .accessibilityIdentifier(name)
     }
@@ -551,6 +640,8 @@ private struct OwnerApprovalDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let requestID: String
     @ObservedObject var inbox: OwnerApprovalInbox
+    let routes: OwnerWhyRoutes
+    let open: (RelayAgent) -> Void
     let queue: (OwnerApprovalRequest, OwnerApprovalDecision, OwnerQuestionStyle.Answer?) -> Void
     @State private var item: OwnerApprovalRequest?
     @State private var notice: String?
@@ -586,6 +677,8 @@ private struct OwnerApprovalDetailView: View {
                             Text("Owner confirmations are not available on this server yet.")
                                 .font(.subheadline).foregroundStyle(.secondary)
                         }
+                        Divider()
+                        OwnerWhySection(item: item, routes: routes, open: open)
                     }
                 }.padding(20)
             }
@@ -682,6 +775,8 @@ private struct OwnerApprovalCardContent: View {
 private struct OwnerApprovalReviewView: View {
     let review: OwnerApprovalInbox.Review
     @ObservedObject var inbox: OwnerApprovalInbox
+    let routes: OwnerWhyRoutes
+    let open: (RelayAgent) -> Void
     private var label: String {
         switch review.card.decision {
         case .approve: "Confirm approval"
@@ -710,6 +805,9 @@ private struct OwnerApprovalReviewView: View {
                             .disabled(inbox.busy || !review.card.validates(for: review.card.request, decision: review.card.decision,
                                                                         answer: review.answer, choiceID: review.choiceID, now: timeline.date))
                             .accessibilityIdentifier("Confirm owner decision")
+                        Divider()
+                        OwnerWhySection(item: review.card.request, routes: routes, open: open,
+                                        warning: "Opening it takes back this queued decision.")
                     }.padding(20)
                 }
             }

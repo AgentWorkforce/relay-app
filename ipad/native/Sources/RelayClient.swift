@@ -740,6 +740,9 @@ private enum SecureStore {
     private func api(_ path: String, agent: Bool = false, method: String = "GET", body: JSONObject? = nil,
                      idempotencyKey: String? = nil, requiringPerson: String? = nil) async throws -> Any {
         #if DEBUG
+        if OwnerApprovalFixture.enabled, path == "/dm", method == "POST" {
+            return try OwnerApprovalFixture.shared.receive(body, key: idempotencyKey)
+        }
         if let fixture = RelayUITestFixture.response(path, method: method, body: body) { return fixture }
         #endif
         // Who the request is made as, before anything can change it.
@@ -2849,8 +2852,10 @@ private enum SecureStore {
     /// Returns as soon as Relaycast answers; history and delivery are then
     /// refreshed in the background, so a slow refresh cannot hold the
     /// composer's bubble in "Sending…".
+    /// `alerts`: false for a sheet that shows the failure itself. The app's
+    /// alert would close that sheet, and the typed text with it.
     func send(_ text: String, attachments: [RelayAttachment], to agent: RelayAgent,
-              idempotencyKey: String = UUID().uuidString) async -> RelaySendOutcome {
+              idempotencyKey: String = UUID().uuidString, alerts: Bool = true) async -> RelaySendOutcome {
         // Every send reaches here (composer, failed-bubble retry, voice), so a
         // new attempt shows its handoff failure even when the detail repeats.
         forgetHandoffDismissal(for: agent)
@@ -2880,7 +2885,7 @@ private enum SecureStore {
             threadMisses.sent(to: agent.name)
             return response
         }, onFailure: { error in
-            self.reportFailure(error)
+            if alerts { self.reportFailure(error) }
             // The POST may still have been applied; history decides, never a re-send.
             Task { if self.selectedConversation == agent.id { await self.loadHistory(for: agent, reportsErrors: false) } }
         }, afterAcceptance: { [weak self] in
