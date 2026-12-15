@@ -1186,7 +1186,7 @@ and relay d01c830b (#2111).
 | `packages/core-bridge/src/spawn.ts` | `caller_secret?` (52, 73, 86); the key lists (159, 170, 176); `callerSecret()` (217 to 221) and its calls (272, 313, 339). |
 | `packages/core-bridge/src/spawn.test.ts`, `packages/core-bridge/src/paths.test.ts` | Every `caller_secret` case (21 and 3 occurrences). |
 | `packages/core-bridge/README.md` | Lines 130 and 162: `caller_secret` as the service-caller credential. |
-| `CHANGELOG.md` | Line 35 describes the optional `caller_secret`. Add a superseding entry; history is not rewritten. |
+| Upstream PR title | Describe the change from per-request `caller_secret` authentication so [Relay CI generates the superseding note](https://github.com/AgentWorkforce/relay/tree/main/changelog.d). |
 
 ### Logs and audit
 

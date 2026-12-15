@@ -17,7 +17,12 @@ for [Agent Relay](https://agentrelay.com), licensed under FSL-1.1-ALv2 (see LICE
 
 The messaging core itself lives in
 [AgentWorkforce/relay](https://github.com/AgentWorkforce/relay)
-(`crates/relay-node`); changes to it go there first.
+(`crates/relay-node`); changes to it go there first. Describe the user-facing
+core change in the upstream PR title so Relay CI can generate its entry.
+See the [Relay changelog guidance](https://github.com/AgentWorkforce/relay/tree/main/changelog.d).
+
+Desktop release notes come from [this repository’s changelog](CHANGELOG.md).
+Record user-facing Desktop behavior in its platform-specific Unreleased notes.
 
 ## Proposing a change
 
