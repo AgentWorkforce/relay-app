@@ -9,9 +9,9 @@ const REFUSED: &str = "Could not remove your Cloud copy. Try again later.";
 const WORKSPACE_HEADER: &str = "X-Relayhistory-Workspace-Id";
 
 fn valid_identity(source: &str, session_id: &str) -> bool {
-    !source.is_empty()
-        && !session_id.is_empty()
-        && source.len() <= 128
+    !source.trim().is_empty()
+        && !session_id.trim().is_empty()
+        && source.len() <= 512
         && session_id.len() <= 512
         && !source.chars().any(char::is_control)
         && !session_id.chars().any(char::is_control)
@@ -34,10 +34,6 @@ pub fn remove_own_upload(
     source: &str,
     session_id: &str,
 ) -> Result<()> {
-    ensure!(
-        valid_identity(source, session_id) && !workspace_id.is_empty(),
-        REFUSED
-    );
     ensure!(
         valid_identity(source, session_id) && !workspace_id.is_empty(),
         REFUSED
@@ -185,6 +181,10 @@ mod tests {
     #[test]
     fn request_requires_one_bounded_identity() {
         assert!(valid_identity("codex", "session:1"));
+        assert!(valid_identity(&"é".repeat(256), "id")); // 512 UTF-8 bytes
+        assert!(valid_identity("codex", &"é".repeat(256)));
+        assert!(!valid_identity(&"é".repeat(257), "id"));
+        assert!(!valid_identity("codex", &"é".repeat(257)));
         for (source, id) in [
             ("", "id"),
             ("codex", ""),
@@ -193,5 +193,7 @@ mod tests {
         ] {
             assert!(!valid_identity(source, id));
         }
+        assert!(!valid_identity("   ", "id"));
+        assert!(!valid_identity("codex", "   "));
     }
 }

@@ -960,9 +960,9 @@ impl Uploader {
                 "Removing your Cloud copy is not available yet.",
             ));
         }
-        if source.is_empty()
-            || session_id.is_empty()
-            || source.len() > 128
+        if source.trim().is_empty()
+            || session_id.trim().is_empty()
+            || source.len() > 512
             || session_id.len() > 512
             || source.chars().any(char::is_control)
             || session_id.chars().any(char::is_control)
@@ -995,6 +995,20 @@ mod tests {
         let uploader = Uploader::new(Arc::new(ProcessRunner::new(PathBuf::from("unused"))));
         let error = uploader.sessions_own_removal("codex", "s1").await.unwrap_err();
         assert_eq!(error.message, "Removing your Cloud copy is not available yet.");
+    }
+
+    #[cfg(feature = "own-upload-removal-preview")]
+    #[tokio::test]
+    async fn own_removal_rpc_uses_the_512_byte_identity_limit() {
+        let uploader = Uploader::new(Arc::new(ProcessRunner::new(PathBuf::from("unused"))));
+        let allowed = "é".repeat(256);
+        let too_long = "é".repeat(257);
+        let valid = uploader.sessions_own_removal(&allowed, &allowed).await.unwrap_err();
+        assert_eq!(valid.message, "Sign in to Agent Relay to upload sessions.");
+        for (source, session_id) in [(&too_long, &allowed), (&allowed, &too_long)] {
+            let error = uploader.sessions_own_removal(source, session_id).await.unwrap_err();
+            assert_eq!(error.message, "Invalid session identity.");
+        }
     }
 
     mod operator_policy;
