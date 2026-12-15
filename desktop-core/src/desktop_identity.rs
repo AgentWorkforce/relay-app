@@ -1138,7 +1138,9 @@ mod tests {
             launcher: None,
             process: None,
             worker_cwd: None,
-            owner: Some(bound_owner.clone()),
+            // This is what the pinned core writes for a real spawn. The
+            // credited owner and Cloud's live node claim provide the scope.
+            owner: None,
             taken_over_at: None,
             task_unconfirmed: None,
             gate_launch: false,
@@ -1245,14 +1247,14 @@ mod tests {
                 .unwrap();
         };
 
+        update_origin(SpawnOrigin {
+            owner: Some(bound_owner.clone()),
+            ..origin.clone()
+        });
+        assert_eq!(snapshot(), with_spawn, "a matching bound owner is accepted");
+        update_origin(origin.clone());
+
         for (reason, denied) in [
-            (
-                "unbound owner",
-                SpawnOrigin {
-                    owner: None,
-                    ..origin.clone()
-                },
-            ),
             (
                 "different owner",
                 SpawnOrigin {
@@ -1370,7 +1372,7 @@ mod tests {
                 "spawned_native_session_identity": 1
             },
             "synced": 1,
-            "skipped": [{"agent_id": "agent-2", "reason": "unverified"}]
+            "skipped": [{"agent_id": "agent-2", "reason": "not_owned"}]
         }));
         cloud
             .identity_sync_generation
