@@ -582,8 +582,14 @@ struct RelayWorkspaceView: View {
                                   microphone: { alphaVoicePicker = true })
                 .id(chatID)
         case .inbox:
-            OwnerApprovalInboxView(inbox: inbox, agentArtwork: { id in
-                guard let agent = client.relayAgents.first(where: { $0.id == id }) else { return nil }
+            OwnerApprovalInboxView(inbox: inbox, routes: OwnerWhyRoutes(
+                agents: client.relayAgents + client.conversations + client.fleetAgents,
+                name: { client.displayName(for: $0) }, open: alphaOpenConversation,
+                reply: { text, agent, key in
+                    if case .accepted = await client.send(text, attachments: [], to: agent, idempotencyKey: key, alerts: false) { return true }
+                    return false
+                }), agentArtwork: { id in
+                guard let agent = client.relayAgents.first(where: { $0.registrationID == id || $0.id == id }) else { return nil }
                 let name = artworkName(for: client.displayCLI(for: agent))
                 return name.isEmpty ? nil : name
             })

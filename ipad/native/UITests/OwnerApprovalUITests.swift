@@ -53,13 +53,18 @@ final class OwnerApprovalUITests: XCTestCase {
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.45))
         let end = row.coordinate(withNormalizedOffset: CGVector(dx: approve ? from + share : from - share, dy: 0.45))
         guard let capture else { return start.press(forDuration: 0.05, thenDragTo: end) }
-        // Photograph the card from another thread while the finger is still down.
+        // Photograph the card from another thread while the finger is still down. How long
+        // the touch takes to start varies, so take several.
         let taken = expectation(description: capture)
-        DispatchQueue.global().asyncAfter(deadline: .now() + 2.5) {
-            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-            shot.name = capture
-            shot.lifetime = .keepAlways
-            DispatchQueue.main.async { self.add(shot); taken.fulfill() }
+        taken.expectedFulfillmentCount = 6
+        DispatchQueue.global().async {
+            for index in 1...6 {
+                Thread.sleep(forTimeInterval: 0.7)
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = "\(capture)-\(index)"
+                shot.lifetime = .keepAlways
+                DispatchQueue.main.async { self.add(shot); taken.fulfill() }
+            }
         }
         start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 3.5)
         wait(for: [taken], timeout: 15)
@@ -69,8 +74,14 @@ final class OwnerApprovalUITests: XCTestCase {
         try open(["-RelayUITestOwnerSwipe"], undo: undo, first: Self.yesNo, peek: peek)
     }
     private func scroll(_ app: XCUIApplication, to element: XCUIElement) {
-        for _ in 0..<8 where !element.exists || !element.isHittable { app.swipeUp(velocity: .slow) }
-        XCTAssertTrue(element.isHittable)
+        // Short steps, and back up when one went past: how far a flick travels differs by iOS version.
+        for _ in 0..<24 where !element.exists || !element.isHittable {
+            let up = element.exists && element.frame.midY < app.frame.midY
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.4 : 0.65))
+                .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: up ? 0.65 : 0.4)),
+                       withVelocity: .default, thenHoldForDuration: 0.2)
+        }
+        XCTAssertTrue(element.exists && element.isHittable, app.debugDescription)
     }
 
     func testYesNoQuestionSwipesRightForYesAndIsSentAfterTheUndoWindow() throws {
@@ -92,6 +103,40 @@ final class OwnerApprovalUITests: XCTestCase {
         app.buttons["Undo"].tap()
         XCTAssertTrue(element(app, "Owner request huq_fixtureyesno").waitForExistence(timeout: 5))
         report(app, contains: "confirms=0")
+    }
+    /// A button moves with its card, so the finger is still on it when the swipe ends.
+    func testSwipeStartingOnTheOppositeButtonFollowsTheSwipe() throws {
+        let app = try openSwipes(undo: 8)
+        for (from, to, outcome) in [(0.2, 0.8, "Answered Yes"), (0.8, 0.2, "Answered No")] {
+            let row = element(app, "Owner request huq_fixtureyesno")
+            XCTAssertTrue(row.waitForExistence(timeout: 5))
+            row.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.82))
+                .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: to, dy: 0.82)),
+                       withVelocity: .default, thenHoldForDuration: 1)
+            XCTAssertTrue(app.staticTexts[outcome].waitForExistence(timeout: 5), outcome)
+            app.buttons["Undo"].tap()
+        }
+        // The Why button moves with the card too.
+        swipeFromWhy(app)
+        // Short of the threshold, the card springs back and the button stays quiet.
+        let row = element(app, "Owner request huq_fixtureyesno")
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.82))
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.82)),
+                   withVelocity: .default, thenHoldForDuration: 1)
+        sleep(1)
+        XCTAssertFalse(app.buttons["Undo"].exists)
+        XCTAssertTrue(row.exists)
+        report(app, contains: "confirms=0")
+    }
+    private func swipeFromWhy(_ app: XCUIApplication) {
+        let why = app.buttons["Owner request why huq_fixtureyesno"]
+        XCTAssertTrue(why.waitForExistence(timeout: 5))
+        let start = why.coordinate(withNormalizedOffset: CGVector(dx: 0.4, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 230, dy: 0)), withVelocity: .default, thenHoldForDuration: 1)
+        XCTAssertTrue(app.staticTexts["Answered Yes"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.navigationBars["Why planner is asking"].exists)
+        app.buttons["Undo"].tap()
     }
     func testShortSwipeSpringsBackAndOpensNothing() throws {
         let app = try openSwipes()
@@ -129,9 +174,21 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Answered Yes"].waitForExistence(timeout: 5))
         report(app, contains: "prepares=1 confirms=1")
     }
+    /// Every card can be swiped, and a drag up or down that starts on one still scrolls.
+    func testDraggingUpOnACardScrollsTheList() throws {
+        let app = try openSwipes()
+        let row = element(app, "Owner request huq_fixtureyesno")
+        let before = row.frame.minY
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: row.coordinate(withNormalizedOffset: CGVector(dx: 0.55, dy: -0.1)),
+                   withVelocity: .default, thenHoldForDuration: 0.5)
+        XCTAssertTrue(!row.exists || row.frame.minY < before - 60, "\(before) -> \(row.frame.minY)")
+        XCTAssertFalse(app.buttons["Undo"].exists)
+        report(app, contains: "prepares=0 confirms=0")
+    }
     func testUnclearQuestionOffersButtonsAndText() throws {
         let app = try openSwipes(undo: 1)
-        let answer = app.buttons["Answer"].firstMatch
+        let answer = element(app, "Owner request huq_fixtureunsure").buttons["Answer"]
         scroll(app, to: answer)
         answer.tap()
         XCTAssertTrue(app.buttons["Answer sheet yes"].waitForExistence(timeout: 5))
@@ -164,10 +221,110 @@ final class OwnerApprovalUITests: XCTestCase {
         attach(app, "gated-confirm")
     }
     func testPeekShowsBothSidesWithoutDeciding() throws {
+        // The peek is over before the app is idle, so photograph it from another thread.
+        let taken = expectation(description: "peek")
+        taken.expectedFulfillmentCount = 60
+        DispatchQueue.global().async {
+            for index in 0..<60 {
+                let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+                shot.name = String(format: "peek-%02d", index)
+                shot.lifetime = .keepAlways
+                DispatchQueue.main.async { self.add(shot); taken.fulfill() }
+                Thread.sleep(forTimeInterval: 0.15)
+            }
+        }
         let app = try openSwipes(peek: true)
-        sleep(3)
+        wait(for: [taken], timeout: 60)
         XCTAssertTrue(element(app, "Owner request huq_fixtureyesno").exists)
         report(app, contains: "prepares=0 confirms=0")
+    }
+    private func openWhy(_ app: XCUIApplication, _ id: String, from name: String = "planner") {
+        let why = app.buttons["Owner request why " + id]
+        scroll(app, to: why)
+        why.tap()
+        XCTAssertTrue(app.navigationBars["Why \(name) is asking"].waitForExistence(timeout: 5))
+    }
+    func testWhyShowsTheReasonAndRepliesWithoutDeciding() throws {
+        let app = try openSwipes()
+        openWhy(app, "apq_fixturererun")
+        XCTAssertEqual(element(app, "Why reason").label, "One test timed out on the last run.")
+        XCTAssertEqual(app.buttons["Why open session"].label, "Open session")
+        XCTAssertEqual(element(app, "Why context").label, "Asked by planner in \"Release screenshots\".")
+        XCTAssertFalse(app.buttons["Why send"].isEnabled)
+        attach(app, "why-approval")
+        element(app, "Why reply").tap()
+        element(app, "Why reply").typeText("Which test?")
+        app.buttons["Why send"].tap()
+        XCTAssertTrue(element(app, "Why reply sent").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(element(app, "Why reply sent").isHittable)
+        attach(app, "why-reply-sent")
+        app.buttons["Done"].tap()
+        report(app, contains: "prepares=0 confirms=0")
+        report(app, contains: "replies=1 keys=1 to=planner text=About your request \"PR ops")
+        XCTAssertTrue(element(app, "Owner request apq_fixturererun").exists)
+    }
+    func testWhyOpensTheSessionThatAsked() throws {
+        let app = try openSwipes()
+        openWhy(app, "huq_fixtureyesno")
+        XCTAssertEqual(element(app, "Why reason").label, "No reason given")
+        XCTAssertEqual(app.buttons["Why open session"].label, "Open session")
+        attach(app, "why-question")
+        app.buttons["Why open session"].tap()
+        XCTAssertTrue(app.buttons["Back to Sessions"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.navigationBars["Why planner is asking"].exists)
+    }
+    func testWhyKeepsAFailedReplyAndSendsTheSameMessageAgain() throws {
+        let app = try open(["-RelayUITestOwnerSwipe", "-RelayUITestWhyReplyFails"], first: Self.yesNo)
+        openWhy(app, "huq_fixtureyesno")
+        element(app, "Why reply").tap()
+        element(app, "Why reply").typeText("Which ones?")
+        app.buttons["Why send"].tap()
+        XCTAssertTrue(element(app, "Why reply failed").waitForExistence(timeout: 5))
+        attach(app, "why-reply-failed")
+        XCTAssertEqual(element(app, "Why reply").value as? String, "Which ones?")
+        app.buttons["Why send"].tap()
+        XCTAssertTrue(element(app, "Why reply sent").waitForExistence(timeout: 5))
+        app.buttons["Done"].tap()
+        report(app, contains: "replies=2 keys=1 to=planner")
+    }
+    func testWhyWorksWhenTheRequestNamesNoSession() throws {
+        let app = try openSwipes()
+        openWhy(app, "huq_fixturechoice")
+        XCTAssertEqual(element(app, "Why reason").label, "No reason given")
+        XCTAssertEqual(element(app, "Why context").label, "Asked by planner.")
+        // The button must not claim that this is the session that asked.
+        XCTAssertEqual(app.buttons["Why open session"].label, "Open planner's current session")
+        XCTAssertTrue(element(app, "Why reply").exists)
+        attach(app, "why-no-session-recorded")
+        app.buttons["Why open session"].tap()
+        XCTAssertTrue(app.buttons["Back to Sessions"].waitForExistence(timeout: 10))
+    }
+    func testDetailsAndReviewShowWhy() throws {
+        let app = try open(undo: 20)
+        app.buttons["Owner request details apq_fixtureapproval"].tap()
+        XCTAssertTrue(app.navigationBars["Request details"].waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "Why reason").waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Why open session"].exists)
+        app.buttons["Done"].tap()
+        swipe(app, approve: true)
+        XCTAssertTrue(app.buttons["Review"].waitForExistence(timeout: 5))
+        app.buttons["Review"].tap()
+        XCTAssertTrue(app.buttons["Confirm owner decision"].waitForExistence(timeout: 10))
+        let session = app.buttons["Why open session"]
+        for _ in 0..<5 where !session.isHittable { app.swipeUp() }
+        attach(app, "why-in-review")
+        // Leaving a queued gated decision takes it back.
+        session.tap()
+        XCTAssertTrue(app.buttons["Back to Sessions"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Undo"].exists)
+    }
+    func testWhySaysSoWhenTheAgentCannotBeReached() throws {
+        let app = try openSwipes()
+        openWhy(app, "huq_fixtureunsure", from: "archivist")
+        XCTAssertTrue(element(app, "Why no session").exists)
+        XCTAssertFalse(app.buttons["Why open session"].exists)
+        XCTAssertFalse(element(app, "Why reply").exists)
     }
     private func confirm(_ app: XCUIApplication) {
         let review = app.buttons["Review"]

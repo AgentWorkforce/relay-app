@@ -168,6 +168,7 @@ enum RelayUITestFixture {
                let index = roster.firstIndex(where: { $0["name"] as? String == "builder" }) {
                 roster[index]["type"] = "agent"
             }
+            if OwnerApprovalFixture.enabled { roster.append(OwnerApprovalFixture.planner) }
             if unreadOrder { roster.append(UnreadOrder.tester) }
             return (path == "/agents?status=active" ? roster.filter { $0["status"] as? String == "active" } : roster).map {
                 var row = $0

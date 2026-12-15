@@ -42,12 +42,18 @@ struct OwnerApprovalRequest: Decodable, Equatable, Identifiable {
     }
     let decided_at: Date?
     let answered_at: Date?
+    /// The session that asked, as the server recorded it. Older servers and requests send none.
+    let origin_session_id: String?
+    let origin_session_kind: String?
+    let origin_thread_id: String?
+    let origin_run_id: String?
     var id: String { request_id }
 
     // Legacy staging cards remain readable, but missing digests never permit a decision.
     private enum CodingKeys: String, CodingKey {
         case kind, request_id, status, severity, requester, created_at, expires_at, action_digest, approve_url
         case actions, note, single_use, replacement_required, question, choices, choice_id, decided_at, answered_at
+        case origin_session_id, origin_session_kind, origin_thread_id, origin_run_id
     }
     init(from decoder: Decoder) throws {
         let box = try decoder.container(keyedBy: CodingKeys.self)
@@ -69,6 +75,15 @@ struct OwnerApprovalRequest: Decodable, Equatable, Identifiable {
         choice_id = try box.decodeIfPresent(String.self, forKey: .choice_id)
         decided_at = try box.decodeIfPresent(Date.self, forKey: .decided_at)
         answered_at = try box.decodeIfPresent(Date.self, forKey: .answered_at)
+        // Only a link back to the session: a surprise here must not hide a request.
+        func origin(_ key: CodingKeys) -> String? {
+            guard let value = try? box.decodeIfPresent(String.self, forKey: key), !value.isEmpty else { return nil }
+            return value
+        }
+        origin_session_id = origin(.origin_session_id)
+        origin_session_kind = origin(.origin_session_kind)
+        origin_thread_id = origin(.origin_thread_id)
+        origin_run_id = origin(.origin_run_id)
     }
 
     var title: String {

@@ -95,6 +95,33 @@ deploy, delete, release, secret, IAM or production. See `needsConfirmation`.
 - When it is unclear, there is no swipe. **Answer** offers Yes, No and a text
   field. Only a plainly open question shows the field alone.
 
+A swipe that starts on a button follows the swipe. Buttons move with their card, so
+every button on it ignores the touch that dragged it.
+
+## Why
+
+Every card has a **Why?** button. Its sheet (`OwnerWhy.swift`) shows the agent's
+note, or "No reason given", and who asked. The details and Review sheets show the
+same section. Questions carry no separate reason on the server, so for them the
+question is the only explanation.
+
+- **Open session** appears when a listed agent's session ID equals the request's
+  `origin_session_id`. Without that match, **Open …'s current session** appears when
+  the requester's `agent_id` matches a listed agent, with a line saying why. Names
+  are never used to match. Opening it from Review takes back the queued decision.
+- **Reply** sends that same agent a chat message, the way the session's own
+  composer does. It names the request and says it is a comment, not a decision. It
+  never calls prepare or confirm, and the request stays in the Inbox. Trying again
+  after an unclear failure reuses the same idempotency key.
+- If neither ID matches a listed agent, the sheet says so and offers neither.
+
+`origin_session_id`, `origin_session_kind`, `origin_thread_id` and `origin_run_id`
+come from relay-control #481, which was not merged when this was written. All four
+are optional: absent, null or malformed values never hide a request. Only the
+session ID is used so far.
+
+## Missing capabilities and stored data
+
 Missing capabilities or digests disable decisions. There is no legacy detail or
 settlement fallback. Displayed review preserves targets and every condition,
 including full head SHAs. Agent content is literal text with control and
@@ -129,6 +156,7 @@ environments and the build's real bundle identity.
 the Undo window, the confirm step, malformed choices, single use, scope changes, refresh during
 preparation, expiry, Undo, conflicts, response loss and literal content.
 `OwnerYesNoTests` covers yes/no detection and which requests are gated.
+`OwnerWhyTests` covers the origin fields, matching by ID and the reply text.
 `OwnerApprovalUITests` uses Debug-only synthetic cards for approval, denial,
 swipes, yes/no, free-text and structured answers, Undo, conflicts and response loss. These
 fixtures establish no live staging consent, real decision or APNs delivery.

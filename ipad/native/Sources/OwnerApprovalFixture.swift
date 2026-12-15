@@ -5,7 +5,7 @@ import Foundation
 /// This tests client behavior; it does not establish mobile human-auth or APNs delivery.
 @MainActor final class OwnerApprovalFixture: OwnerApprovalServing {
     static let shared = OwnerApprovalFixture()
-    static var enabled: Bool {
+    nonisolated static var enabled: Bool {
         RelayUITestFixture.enabled && ProcessInfo.processInfo.arguments.contains("-RelayUITestOwnerApprovals")
     }
     /// A fixed Undo window, so a slow simulator can still reach the toast.
@@ -19,7 +19,21 @@ import Foundation
     private(set) var preparations = 0
     private(set) var confirmations = 0
     private(set) var reads = 0
-    var report: String { "prepares=\(preparations) confirms=\(confirmations) reads=\(reads)" }
+    private var replies: [(to: String, text: String, key: String)] = []
+    var report: String {
+        let sent = replies.last.map { " replies=\(replies.count) keys=\(Set(replies.map(\.key)).count) to=\($0.to) text=\($0.text)" } ?? ""
+        return "prepares=\(preparations) confirms=\(confirmations) reads=\(reads)" + sent
+    }
+    /// The asking agent as the roster lists it; a request names it only by ID.
+    nonisolated static var planner: JSONObject { [
+        "id": "fixture-planner", "name": "planner", "status": "active", "address": "planner@test-mini-789",
+        "metadata": ["host": "test-mini", "session_id": "session-planner", "session_title": "Release screenshots", "cli": "claudecode"] as JSONObject
+    ] }
+    func receive(_ message: JSONObject?, key: String?) throws -> JSONObject {
+        replies.append((message?["to"] as? String ?? "", message?["text"] as? String ?? "", key ?? ""))
+        if ProcessInfo.processInfo.arguments.contains("-RelayUITestWhyReplyFails"), replies.count == 1 { throw OwnerApprovalFailure.http(503) }
+        return ["id": "m_why_\(replies.count)"]
+    }
     private init() {
         let stamp = ISO8601DateFormatter()
         let common: [String: Any] = [
@@ -55,11 +69,17 @@ import Foundation
             "request_id": "apq_fixturererun", "severity": "normal", "actions": [["class": "pr_ops", "target": "demo/repo#12:rerun_ci"]],
             "approve_url": "https://agentrelay.com/cloud/dashboard/approvals/apq_fixturererun", "note": "One test timed out on the last run."
         ]) { _, new in new }
+        // As relay-control #481 sends it. The choice card has none, like a request made before it.
+        let origin: [String: Any] = ["origin_session_id": "session-planner", "origin_session_kind": "claudecode",
+                                     "origin_thread_id": NSNull(), "origin_run_id": NSNull()]
         requests = [
-            ask("fixtureyesno", "Build 70 passed its checks. Should I tidy up the old screenshots?"), rerun,
+            ask("fixtureyesno", "Build 70 passed its checks. Should I tidy up the old screenshots?").merging(origin) { _, new in new },
+            rerun.merging(origin) { _, new in new },
             ask("fixturechoice", "Should I also retry the upload once before failing?",
                 [["id": "fail", "label": "No, fail right away"], ["id": "retry", "label": "Yes, retry once"]]),
-            approval, ask("fixtureunsure", "Should I use the blue icon or the green one?"), question
+            approval.merging(["origin_session_id": "session-ended"]) { _, new in new }, ask("fixtureunsure", "Should I use the blue icon or the green one?")
+                .merging(["requester": ["agent_id": "fixture-gone", "name": "archivist"], "origin_session_id": "session-gone"]) { _, new in new },
+            question
         ]
     }
     func loadApprovalInbox() async throws -> OwnerApprovalEnvelope {
