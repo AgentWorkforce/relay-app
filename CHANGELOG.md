@@ -14,6 +14,14 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.
+
+- **Windows: Claude Code chats can go on the relay from Git Bash.** Claude Code runs its Bash tool in Git Bash, which rewrote the relay route `/register` into a Windows path such as `C:/Program Files/Git/register`, so registering failed with "Unsupported relay socket request." Agent Relay now takes the route back when the path starts with a Git Bash or MSYS2 installation, and also accepts a route written without its leading slash.
+
+- **Windows: more T3 Code chats receive Relay messages.** Agent Relay recognizes T3 Code installed in the vendor's `t3code` directory, and finds its live listener on Windows versions that report the wrong connection state, so its Codex and Claude conversations can receive messages. Codex delivery to a T3 Code chat no longer reports a successful handoff as uncertain when T3 escapes the message ID or adds its tool-origin notice.
+
+- **macOS, Linux and Windows: Devin messages are not lost on a retry.** A message stays queued when a managed Devin connection confirms it did not send it, so switching to another app does not discard it, and an earlier delivery attempt can no longer overwrite the result of a later retry.
+
 - **macOS: VS Code Copilot chats can join Relay again.** Agent Relay recognizes VS Code's newer bundled Copilot runtime path while verifying the running chat.
 
 - **Your messages reach the Antigravity chats you opened.** On macOS, Linux and Windows, a direct message from you to an Antigravity chat you opened yourself, including one sent from the Relay phone app, now reaches that chat through its hooks, as other agents' messages do. Before, Agent Relay refused it for good because Antigravity owns that chat's input. Antigravity chats Agent Relay started through `agy` still take your messages as your own turns.
