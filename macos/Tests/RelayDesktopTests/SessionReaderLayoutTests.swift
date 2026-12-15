@@ -182,7 +182,16 @@ final class SessionReaderLayoutTests: XCTestCase {
             let labels = (button.results ?? []).compactMap { $0.topCandidates(1).first?.string }
             XCTAssertTrue(labels.joined(separator: " ").contains("Open in Codex"), "Expected Open in Codex in details, saw \(labels)")
             XCTAssertGreaterThan(messages.1.minY, upload.1.maxY, "Messages precedes Upload")
-            XCTAssertTrue(words.contains { $0.0.contains("The session is ready to read.") }, "Keep the transcript visible beside details")
+            // Read the transcript column independently of the sidebar and composer.
+            // Vision may split the sentence across multiple observations.
+            let transcript = VNRecognizeTextRequest()
+            transcript.recognitionLevel = .accurate
+            transcript.recognitionLanguages = ["en-US"]
+            transcript.regionOfInterest = CGRect(x: detailsEnd, y: 0.15, width: 1 - detailsEnd, height: 0.74)
+            try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([transcript])
+            let lines = (transcript.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            XCTAssertTrue(lines.joined(separator: " ").contains("The session is ready to read."),
+                          "Keep the transcript visible beside details, saw \(lines)")
             XCTAssertFalse(words.contains { $0.0.contains("Save session") })
             if !messagingEnabled {
                 XCTAssertFalse(words.contains { $0.0.contains("session-helper") && $0.1.minY < 0.9 }, "No editable agent name without messaging")

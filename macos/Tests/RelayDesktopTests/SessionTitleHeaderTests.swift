@@ -60,26 +60,44 @@ import Vision
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
             .write(to: diagnostics.appendingPathExtension("png"))
     }
-    let request = VNRecognizeTextRequest()
-    request.recognitionLevel = .accurate
-    request.recognitionLanguages = ["en-US"]
-    try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([request])
     var result: [String: CGRect] = [:]
     var observations: [[String: Any]] = []
-    for observation in request.results ?? [] {
-        guard let text = observation.topCandidates(1).first else { continue }
-        var matches: [String: [String: Double]] = [:]
-        // Extract individual labels even when Vision combines adjacent controls.
-        for label in ["Rename title", "Done", "Cancel", "Polish session titles", "Polish", "Codex", "Back to sessions"] {
-            guard let range = text.string.range(of: label), let box = try text.boundingBox(for: range) else { continue }
-            let rect = CGRect(x: box.boundingBox.minX * host.bounds.width,
-                y: box.boundingBox.minY * host.bounds.height,
-                width: box.boundingBox.width * host.bounds.width, height: box.boundingBox.height * host.bounds.height)
-            result[label] = rect
-            matches[label] = titleRect(rect)
+    func recognize(_ image: CGImage, height: CGFloat, x: CGFloat = 0) throws {
+        let request = VNRecognizeTextRequest()
+        request.recognitionLevel = .accurate
+        request.recognitionLanguages = ["en-US"]
+        try VNImageRequestHandler(cgImage: image, options: [:]).perform([request])
+        for observation in request.results ?? [] {
+            guard let text = observation.topCandidates(1).first else { continue }
+            var matches: [String: [String: Double]] = [:]
+            // Extract individual labels even when Vision combines adjacent controls.
+            for label in ["Rename title", "Done", "Cancel", "Polish session titles", "Polish", "Codex", "Back to sessions"] {
+                guard let range = text.string.range(of: label), let box = try text.boundingBox(for: range) else { continue }
+                let width = CGFloat(image.width) * host.bounds.width / CGFloat(bitmap.pixelsWide)
+                let rect = CGRect(x: x + box.boundingBox.minX * width,
+                    y: host.bounds.height - (1 - box.boundingBox.minY) * height,
+                    width: box.boundingBox.width * width, height: box.boundingBox.height * height)
+                if result[label] == nil { result[label] = rect }
+                matches[label] = titleRect(rect)
+            }
+            observations.append(["text": text.string, "confidence": text.confidence,
+                                 "normalized_box": titleRect(observation.boundingBox), "matches": matches])
         }
-        observations.append(["text": text.string, "confidence": text.confidence,
-                             "normalized_box": titleRect(observation.boundingBox), "matches": matches])
+    }
+    let full = try XCTUnwrap(bitmap.cgImage)
+    try recognize(full, height: host.bounds.height)
+    // Vision can join the title and Rename button into one misspelled line.
+    // Retry exact labels in the header, retaining full-frame matches and click coordinates.
+    if result["Rename title"] == nil || result["Codex"] == nil || result["Polish session titles"] == nil {
+        let pixels = ceil(80 * CGFloat(full.height) / host.bounds.height)
+        let strip = try XCTUnwrap(full.cropping(to: CGRect(x: 0, y: 0, width: CGFloat(full.width), height: pixels)))
+        let height = pixels * host.bounds.height / CGFloat(full.height)
+        try recognize(strip, height: height)
+        // Remove the navigation controls and Details to give small labels more resolution.
+        let inset = floor(CGFloat(strip.width) * 0.20)
+        let center = try XCTUnwrap(strip.cropping(to: CGRect(x: inset, y: 0,
+            width: CGFloat(strip.width) - 2 * inset, height: pixels)))
+        try recognize(center, height: height, x: inset * host.bounds.width / CGFloat(full.width))
     }
     if let diagnostics {
         try JSONSerialization.data(withJSONObject: ["observations": observations,
