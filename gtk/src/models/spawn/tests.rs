@@ -54,7 +54,7 @@ fn spawn_wording_matches_the_mac() {
     );
     assert_eq!(
         spawn_full_access_detail(&descriptor("codex")),
-        "Full access lets spawned Codex run outside the sandbox and use tools without approval prompts. Off uses the workspace sandbox and allows remote approvals."
+        "Full access lets spawned Codex run outside the sandbox and use shell commands and MCP tools without approval prompts. Off uses the workspace sandbox, and its approval prompts go to the agent that spawned it, or to you if that agent cannot answer them."
     );
     assert_eq!(
         spawn_full_access_title(&descriptor("claude")),
@@ -62,7 +62,7 @@ fn spawn_wording_matches_the_mac() {
     );
     assert_eq!(
         spawn_full_access_detail(&descriptor("claude")),
-        "Spawned Claude runs with --dangerously-skip-permissions. Off lets it edit files; anything else that would ask can be answered remotely."
+        "Spawned Claude runs with --dangerously-skip-permissions. Off lets it edit files; anything else that would ask goes to the agent that spawned it, or to you if that agent cannot answer it."
     );
     assert!(!SPAWN_DESCRIPTION.contains("Codex"));
     assert_eq!(SPAWN_MAX_AGENTS_TITLE, "Max spawned agents");
@@ -81,7 +81,7 @@ fn spawn_wording_matches_the_mac() {
         SPAWN_REQUESTER_APPROVALS_TITLE,
         "Approvals from the spawning agent"
     );
-    assert_eq!(SPAWN_REQUESTER_APPROVALS_DETAIL, "Off: only you can answer a spawned session's permission prompts. On: the agent that spawned it can answer them too, by direct message, and the first answer counts. Teammates and other agents never can.");
+    assert_eq!(SPAWN_REQUESTER_APPROVALS_DETAIL, "Off: approval prompts go to you. On: approval requests from a non-interactive spawn go to the agent that spawned it, or to you if that agent cannot answer. Interactive spawns, choices, forms, input and local verification still go to you. Teammates and other agents cannot answer.");
     assert_eq!(SPAWN_SHARE_USAGE_TITLE, "Share subscription usage");
     assert_eq!(SPAWN_SHARE_USAGE_DETAIL, "On: people and agents who can see this computer’s spawn capabilities in your workspace can see Claude’s usage percentages, reset times and plan. Account identifiers are omitted. Off: collection stops and the next update removes usage.");
     assert_eq!(SPAWN_TEAMMATES_TITLE, "Allow teammates to spawn here");

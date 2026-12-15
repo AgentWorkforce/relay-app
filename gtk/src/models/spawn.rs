@@ -24,7 +24,7 @@ pub const SPAWN_NATIVE_INPUT_DETAIL: &str = "Off: messages arrive as peer messag
 /// Shown while native input from the spawning agent is on. The core
 /// defaults it on in Agent Relay Dev and off in the release build.
 pub const SPAWN_REQUESTER_APPROVALS_TITLE: &str = "Approvals from the spawning agent";
-pub const SPAWN_REQUESTER_APPROVALS_DETAIL: &str = "Off: only you can answer a spawned session's permission prompts. On: the agent that spawned it can answer them too, by direct message, and the first answer counts. Teammates and other agents never can.";
+pub const SPAWN_REQUESTER_APPROVALS_DETAIL: &str = "Off: approval prompts go to you. On: approval requests from a non-interactive spawn go to the agent that spawned it, or to you if that agent cannot answer. Interactive spawns, choices, forms, input and local verification still go to you. Teammates and other agents cannot answer.";
 
 pub const SPAWN_TEAMMATES_TITLE: &str = "Allow teammates to spawn here";
 pub const SPAWN_TEAMMATES_DETAIL: &str =

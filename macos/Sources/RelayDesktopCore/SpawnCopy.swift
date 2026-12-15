@@ -74,7 +74,7 @@ public enum SpawnCopy {
     /// Shown while native input from the spawning agent is on. The core
     /// defaults it on in Agent Relay Dev and off in the release build.
     public static let requesterApprovalsTitle = "Approvals from the spawning agent"
-    public static let requesterApprovalsDetail = "Off: only you can answer a spawned session's permission prompts. On: the agent that spawned it can answer them too, by direct message, and the first answer counts. Teammates and other agents never can."
+    public static let requesterApprovalsDetail = "Off: approval prompts go to you. On: approval requests from a non-interactive spawn go to the agent that spawned it, or to you if that agent cannot answer. Interactive spawns, choices, forms, input and local verification still go to you. Teammates and other agents cannot answer."
 
     public static let maxAgentsTitle = "Max spawned agents"
     public static let maxAgentsDetail = "Leave empty for no limit. An optional cap limits how many spawned agents may run here at once. An idle agent keeps its place until it is released; a spawn beyond the cap is refused, never queued."
