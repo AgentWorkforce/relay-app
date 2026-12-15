@@ -18,6 +18,17 @@ final class OrchestratorEvidenceTests: XCTestCase {
         XCTAssertTrue(text.contains("visible-line-60 "))
         XCTAssertLessThanOrEqual(text.count, 10_000)
     }
+    func testOpenAgentRequiresAnExplicitCommandAndExactName() throws {
+        let name = try XCTUnwrap(OrchestratorEvidence.openTarget("Open the agent license-busl-rollout-4"))
+        XCTAssertNil(OrchestratorEvidence.openTarget("open agent foo and reply"))
+        XCTAssertNil(OrchestratorEvidence.openTarget("how do I open @foo"))
+        let title = "You are license-busl-rollout-4, spawned by emgrok"
+        let rows = [row("one").withTitle(title), row("two").withTitle(title)]
+        XCTAssertEqual(OrchestratorEvidence.matchingSessions(name, visible: rows, roster: []).count, 2)
+        XCTAssertEqual(OrchestratorEvidence.matchingSessions(name, visible: [rows[0]], roster: []).first?.sessionID, "one")
+        XCTAssertTrue(OrchestratorEvidence.matchingSessions("license", visible: rows, roster: []).isEmpty)
+    }
+
     private func row(_ id: String) -> LocalSessionRow {
         LocalSessionRow.merge(uploads: [UploadSession(firstActivityMs: 946684800000, included: false, isAgent: false, lastActivityMs: 946685400000, sessionId: id, source: "codex", status: .notShared, title: id)], sessions: [])[0]
     }

@@ -14,6 +14,9 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- On macOS, Linux and Windows, type “open agent @name” or “open session ID” in Skip to jump to a matching session. Session headers have more space above and below the title.
+- On macOS, you can message a registered background agent directly from its session transcript.
+
 - On macOS, Linux and Windows, Needs your input shows when each question or approval was requested in your local time.
 
 - On macOS, Linux and Windows, session transcripts show pasted images inline. Click *Attached image* to collapse a preview.

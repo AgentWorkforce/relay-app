@@ -154,22 +154,33 @@ final class SessionReaderLayoutTests: XCTestCase {
                 guard let text = observation.topCandidates(1).first?.string else { return nil }
                 return (text, observation.boundingBox)
             }
+            if let folder = ProcessInfo.processInfo.environment["RELAY_SESSION_READER_PREVIEW"] {
+                try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("session-header-\(messagingEnabled ? (dark ? "dark" : "light") : "off").png"))
+            }
             let titles = words.filter { $0.0.contains(row.title) }
             XCTAssertEqual(titles.count, 1, "Render the session title once")
             let title = try XCTUnwrap(titles.first)
             let back = try XCTUnwrap(words.first { $0.0.contains("Back to sessions") })
             // Vision uses normalized coordinates with the origin at the bottom left.
-            XCTAssertGreaterThan(title.1.minY, 0.9, "Title belongs in the 40-point shared header")
+            XCTAssertGreaterThan(title.1.minY, 0.9, "Title belongs in the shared header")
+            XCTAssertGreaterThan((1 - title.1.maxY) * host.bounds.height, 7, "Leave space above the title")
             XCTAssertGreaterThan(back.1.minY, 0.9, "Back belongs in the shared header")
             XCTAssertLessThan(back.1.maxX, title.1.minX, "Back precedes the session icon and title")
             XCTAssertGreaterThan(back.1.minX, 0.15, "Back follows the wordmark")
             let sharing = try XCTUnwrap(words.first { $0.0 == "Sharing" })
             let messages = try XCTUnwrap(words.first { $0.0 == "Messages" })
             let upload = try XCTUnwrap(words.first { $0.0 == "Upload" })
-            let open = try XCTUnwrap(words.first { $0.0.contains("Open in Codex") })
             let detailsEnd = (WorkspaceNavigation.width + SessionDetailsLayout.defaultWidth) / host.bounds.width
             XCTAssertLessThan(sharing.1.maxX, detailsEnd, "Sharing belongs in the left details pane")
-            XCTAssertLessThan(open.1.maxX, detailsEnd, "The provider-specific desktop action stays in details")
+            // Recognize the button separately when Vision joins neighboring columns.
+            let button = VNRecognizeTextRequest()
+            button.recognitionLevel = .accurate
+            button.recognitionLanguages = ["en-US"]
+            let start = WorkspaceNavigation.width / host.bounds.width
+            button.regionOfInterest = CGRect(x: start, y: 0.72, width: detailsEnd - start, height: 0.17)
+            try VNImageRequestHandler(cgImage: XCTUnwrap(bitmap.cgImage), options: [:]).perform([button])
+            let labels = (button.results ?? []).compactMap { $0.topCandidates(1).first?.string }
+            XCTAssertTrue(labels.joined(separator: " ").contains("Open in Codex"), "Expected Open in Codex in details, saw \(labels)")
             XCTAssertGreaterThan(messages.1.minY, upload.1.maxY, "Messages precedes Upload")
             XCTAssertTrue(words.contains { $0.0.contains("The session is ready to read.") }, "Keep the transcript visible beside details")
             XCTAssertFalse(words.contains { $0.0.contains("Save session") })
@@ -181,9 +192,6 @@ final class SessionReaderLayoutTests: XCTestCase {
             let agentName = try XCTUnwrap(words.first { $0.0.contains("session-helper") && $0.1.minY < 0.88 }, "The inline name remains visible without scrolling")
             XCTAssertLessThan(agentName.1.maxX, detailsEnd)
             XCTAssertEqual(agentName.1.midY, messages.1.midY, accuracy: 0.02, "Name editing shares the Messages row")
-            if let folder = ProcessInfo.processInfo.environment["RELAY_SESSION_READER_PREVIEW"] {
-                try bitmap.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: folder).appendingPathComponent("session-header-\(dark ? "dark" : "light").png"))
-            }
         }
     }
 }

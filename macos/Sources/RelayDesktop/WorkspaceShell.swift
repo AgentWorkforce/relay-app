@@ -172,7 +172,7 @@ struct WorkspaceShell<Content: View>: View {
                     backToSessionsButton
                     Divider().zoomFrame(height: 28).overlay(CloudTheme.border)
                     AgentIconView(source: row.iconSource, size: 26)
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 5) {
                         SessionTitleEditor(state: relay.titleState(for: currentTitleRow(row)),
                             preload: { relay.preloadTitle(row) },
                             save: { title in Task { await relay.setSessionTitle(title, for: currentTitleRow(row)) } })
@@ -186,6 +186,7 @@ struct WorkspaceShell<Content: View>: View {
                     .buttonStyle(CloudControlStyle(flat: true, height: 32))
                     .accessibilityValue(model.showsSessionDetails ? "Expanded" : "Collapsed")
                 }.frame(maxWidth: .infinity, alignment: .leading)
+                .zoomPadding(.vertical, 12)
             } else {
                 backToSessionsButton
                 Spacer(minLength: 0)
@@ -195,7 +196,8 @@ struct WorkspaceShell<Content: View>: View {
             }
         }
         .zoomPadding(.horizontal, 18)
-        .zoomFrame(height: 40)
+        // Keep Back to sessions aligned across the reader and Settings.
+        .zoomFrame(minHeight: model.page.isSettings || (model.page == .sessions && model.selectedLocalSession != nil) ? 68 : 40)
         .background(CloudTheme.sidebar)
     }
 

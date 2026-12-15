@@ -90,3 +90,21 @@ fn time_context_omits_sessions_outside_the_period_and_unknown_timestamps() {
     assert!(!text.contains("outside-period"));
     assert!(!text.contains("unknown-time"));
 }
+
+#[test]
+fn open_agent_requires_explicit_command_and_exact_name() {
+    let target = session_open_target("Open the agent license-busl-rollout-4").unwrap();
+    assert_eq!(session_open_target("how do I open @foo"), None);
+    assert_eq!(session_open_target("open agent foo and reply"), None);
+    let mut rows = [row("one"), row("two")];
+    for item in &mut rows {
+        item.upload.as_mut().unwrap().title =
+            "You are license-busl-rollout-4, spawned by emgrok".into();
+    }
+    assert_eq!(matching_sessions(&target, &rows, &[]).len(), 2);
+    assert_eq!(
+        matching_sessions(&target, &rows[..1], &[])[0].session_id(),
+        "one"
+    );
+    assert!(matching_sessions("license", &rows, &[]).is_empty());
+}

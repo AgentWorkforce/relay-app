@@ -31,6 +31,31 @@ enum OrchestratorEvidence {
         return String(lines.joined(separator: "\n").prefix(10_000))
     }
 
+    // Only the typed command can navigate. A title can identify a reader, never a message recipient.
+    static func openTarget(_ text: String) -> String? {
+        let words = text.lowercased().split(whereSeparator: \.isWhitespace)
+        guard words.first == "open", let last = words.last else { return nil }
+        let prefix = words.dropLast().joined(separator: " ")
+        guard ["open agent", "open the agent", "open session", "open the session"].contains(prefix)
+                || (prefix == "open" && last.hasPrefix("@")) else { return nil }
+        let name = last.hasPrefix("@") ? last.dropFirst() : last
+        return name.isEmpty ? nil : String(name)
+    }
+
+    static func matchingSessions(_ target: String, visible: [LocalSessionRow], roster: [RosterAgent]) -> [LocalSessionRow] {
+        let ids = visible.filter { $0.sessionID.lowercased() == target || $0.id.lowercased() == target }
+        if !ids.isEmpty { return ids }
+        let linked = Set(roster.filter { $0.kind == "agent" && ($0.name.lowercased() == target || $0.address?.lowercased() == target) }
+            .flatMap { rosterRows($0, roster: roster, visible: visible) }.map(\.id))
+        return visible.filter { row in
+            let registration = row.relay?.registration
+            let title = row.title.lowercased()
+            return linked.contains(row.id) || registration?.name.lowercased() == target
+                || registration?.alias?.lowercased() == target || registration?.address.lowercased() == target
+                || title == target || title.hasPrefix("you are \(target), spawned by ")
+        }
+    }
+
     static func rosterRows(_ subject: RosterAgent, roster: [RosterAgent], visible: [LocalSessionRow]) -> [LocalSessionRow] {
         let agents: [RosterAgent]
         if subject.kind == "human" {

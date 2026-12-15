@@ -125,7 +125,7 @@ impl ChatPage {
 
         let view = vbox(0, &[]);
         let header = hbox(12, &["chat-header"]);
-        widgets::pad(&header, 10, Some(20), None);
+        widgets::pad(&header, 12, Some(20), None);
         // Kenny's ask: hide the list and give the conversation the window.
         let toggle_list =
             widgets::icon_button("sidebar-show-symbolic", CHAT_HIDE_LIST, &["flat"], || {});

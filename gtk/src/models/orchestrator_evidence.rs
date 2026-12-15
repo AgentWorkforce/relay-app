@@ -149,3 +149,65 @@ pub fn orchestrator_task_evidence(
         detail.chars().take(10_000).collect(),
     ))
 }
+
+/// Native navigation only. Never interpret a provider response as a command.
+pub fn session_open_target(text: &str) -> Option<String> {
+    let text = text.to_lowercase();
+    let words = text.split_whitespace().collect::<Vec<_>>();
+    let last = match words.as_slice() {
+        ["open", "agent" | "session", name] | ["open", "the", "agent" | "session", name] => name,
+        ["open", name] if name.starts_with('@') => name,
+        _ => return None,
+    };
+    let name = last.strip_prefix('@').unwrap_or(last);
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+pub fn matching_sessions(
+    target: &str,
+    visible: &[LocalSessionRow],
+    roster: &[RosterAgent],
+) -> Vec<LocalSessionRow> {
+    let ids: Vec<_> = visible
+        .iter()
+        .filter(|row| {
+            row.key().to_lowercase() == target || row.session_id().to_lowercase() == target
+        })
+        .cloned()
+        .collect();
+    if !ids.is_empty() {
+        return ids;
+    }
+    let linked: std::collections::HashSet<_> = roster
+        .iter()
+        .filter(|a| {
+            a.kind == "agent"
+                && (a.name.to_lowercase() == target
+                    || a.address
+                        .as_ref()
+                        .is_some_and(|v| v.to_lowercase() == target))
+        })
+        .flat_map(|a| orchestrator_roster_rows(a, roster, visible))
+        .map(|r| r.key())
+        .collect();
+    let prefix = format!("you are {target}, spawned by ");
+    visible
+        .iter()
+        .filter(|row| {
+            let title = row.title().to_lowercase();
+            linked.contains(&row.key())
+                || title == target
+                || title.starts_with(&prefix)
+                || row
+                    .relay
+                    .as_ref()
+                    .and_then(|r| r.registration.as_ref())
+                    .is_some_and(|r| {
+                        r.name.to_lowercase() == target
+                            || r.address.to_lowercase() == target
+                            || r.alias.as_ref().is_some_and(|s| s.to_lowercase() == target)
+                    })
+        })
+        .cloned()
+        .collect()
+}

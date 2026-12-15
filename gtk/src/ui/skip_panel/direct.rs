@@ -123,6 +123,57 @@ impl App {
         if typed.is_empty() {
             return;
         }
+        if let Some(target) = crate::models::session_open_target(&typed) {
+            let scopes = shell.skip.scopes.borrow().clone();
+            if scopes.is_empty() || (scopes.len() == 1 && scopes[0].kind == "Sessions") {
+                if self.with_state(|s| s.skip.thread().is_some_and(|t| t.asking)) {
+                    return;
+                }
+                let allowed = scopes.first().map(|scope| {
+                    shell
+                        .skip
+                        .captured_session_keys
+                        .borrow()
+                        .get(&scope.reference)
+                        .cloned()
+                        .unwrap_or_default()
+                });
+                let visible: Vec<_> = self
+                    .local_session_rows()
+                    .into_iter()
+                    .filter(|row| {
+                        !self.session_hidden(&row.key())
+                            && allowed
+                                .as_ref()
+                                .is_none_or(|keys| keys.contains(&row.key()))
+                    })
+                    .collect();
+                let matches = self.with_state(|state| {
+                    crate::models::matching_sessions(&target, &visible, &state.roster)
+                });
+                let page = self.local_assistant_page();
+                self.update_state(|state| {
+                    state
+                        .skip
+                        .threads
+                        .entry(page.key.clone())
+                        .or_default()
+                        .error = match matches.len() {
+                        0 => Some("No matching session here. Check the name or session ID.".into()),
+                        1 => None,
+                        _ => Some("More than one session matches. Use the full session ID.".into()),
+                    };
+                    state.skip.page = Some(page);
+                });
+                if let [row] = matches.as_slice() {
+                    shell.skip.entry.set_text("");
+                    shell.skip.scopes.borrow_mut().clear();
+                    self.show_chat_page(Some(&crate::models::chat_key(row)));
+                }
+                self.render_skip_panel();
+                return;
+            }
+        }
         let scopes = shell
             .skip
             .scopes

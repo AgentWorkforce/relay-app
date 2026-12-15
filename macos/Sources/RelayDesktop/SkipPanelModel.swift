@@ -503,6 +503,29 @@ final class SkipPanelModel {
         if ran { threads[key]?.actions.removeAll { $0 == action } }
     }
 
+    func handleSessionNavigation(in model: AppModel) -> Bool {
+        guard canSendLocal, identity == model.readIdentity, let page,
+              scopes.isEmpty || (scopes.count == 1 && scopes.first?.kind == "Sessions"),
+              let target = OrchestratorEvidence.openTarget(draft) else { return false }
+        let allowed = scopes.first.map { capturedSessionIDs[$0.id, default: []] }
+        let visible = model.sessionSearchSource.rows(model: model, relay: model.relay).values.filter {
+            !model.hiddenSessionIDs.contains($0.id) && (allowed?.contains($0.id) ?? true)
+        }
+        let matches = OrchestratorEvidence.matchingSessions(target, visible: Array(visible), roster: model.relay.roster)
+        guard matches.count == 1, let row = matches.first else {
+            threads[page.key, default: SkipPageThread(text: page.text)].error = matches.isEmpty
+                ? "No matching session here. Check the name or session ID."
+                : "More than one session matches. Use the full session ID."
+            return true
+        }
+        threads[page.key]?.error = nil
+        draft = ""
+        scopes = []
+        model.page = .sessions
+        model.selectedLocalSession = row
+        return true
+    }
+
     /// Runs the selected local provider. No Relay messages or hosted fallback.
     func sendLocal(taskTopics: [WorkGroupTopic]? = nil, taskOwner: String? = nil, hidden: Set<String> = []) async {
         guard canSendLocal else { return }

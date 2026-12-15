@@ -62,6 +62,37 @@ fn legacy_or_unavailable_provider_hides_every_assistant_entry(runtime: &tokio::r
         assert!(case.called("skip_panel.ask").is_empty());
     }
 }
+fn open_agent_from_skip(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, local);
+    open(&case);
+    let shell = case.app.shell().unwrap();
+    let row: agent_relay_app::models::LocalSessionRow = serde_json::from_value(json!({
+        "upload":{"source":"codex","session_id":"one","title":"You are license-busl-rollout-4, spawned by emgrok",
+        "is_agent":false,"included":false,"status":"not_shared"},"relay":null
+    })).unwrap();
+    case.app
+        .update_state(|state| state.sessions.push(row.upload.clone().unwrap()));
+    shell.skip.scopes.borrow_mut().push(OrchestratorScope {
+        kind: "Sessions".into(),
+        title: "All sessions".into(),
+        reference: "all".into(),
+    });
+    let command = "open the agent license-busl-rollout-4";
+    send(&case, command);
+    assert_eq!(case.app.page(), Page::Home);
+    assert_eq!(shell.skip.entry.text(), command);
+    shell
+        .skip
+        .captured_session_keys
+        .borrow_mut()
+        .insert("all".into(), vec![row.key()]);
+    send(&case, command);
+    assert_eq!(case.app.page(), Page::Chat);
+    assert!(shell.skip.entry.text().is_empty());
+    assert!(case.called("skip_panel.ask").is_empty());
+    no_skip_messages(&case);
+}
+
 fn local_question_uses_provider_rpc_and_keeps_context(runtime: &tokio::runtime::Runtime) {
     let case = Case::with(runtime, local);
     open(&case);
@@ -525,6 +556,7 @@ pub const TESTS: &[(&str, Test)] = &[
         "legacy_or_unavailable_provider_hides_every_assistant_entry",
         legacy_or_unavailable_provider_hides_every_assistant_entry,
     ),
+    ("open_agent_from_skip", open_agent_from_skip),
     (
         "local_question_uses_provider_rpc_and_keeps_context",
         local_question_uses_provider_rpc_and_keeps_context,

@@ -20,9 +20,12 @@ final class LocalTranscriptModel {
     @ObservationIgnored private let client: CoreClient
     let row: LocalSessionRow
     fileprivate let followsLocalSession: Bool
-    /// The row's session as last read: a spawned agent's changes as it is
-    /// taken over.
+    /// The current local registration, including sessions discovered after opening history.
     private(set) var session: LocalSession?
+    var registeredChatActivity: ChatActivity? {
+        guard let session, session.registration != nil, session.running != false else { return nil }
+        return session.live ? .idle : .offline
+    }
     /// Where following continues once the whole transcript is read, and the
     /// spawned agent read from (nil: the session's transcript).
     @ObservationIgnored private var followFrom: LocalTranscriptCursor?
@@ -32,7 +35,7 @@ final class LocalTranscriptModel {
     @ObservationIgnored private var reads = 0
     /// Keeps `session` as the relay lists it while the transcript shows.
     @ObservationIgnored private var sessionFeed: ModelReaction<LocalSession?>?
-    /// Reads a spawned agent's new output every 3 s while it shows: the
+    /// Reads new chat output every 3 s while it shows: the
     /// core announces no transcript growth.
     @ObservationIgnored private var followTask: Task<Void, Never>?
     @ObservationIgnored private var shown = false
@@ -42,11 +45,20 @@ final class LocalTranscriptModel {
         self.followsLocalSession = followsLocalSession
         self.client = client
         session = row.relay
-        if let relay, let id = row.relay?.id {
-            sessionFeed = ModelReaction(read: { relay.sessions.first { $0.id == id } }, apply: { [weak self] listed in
-                guard let self, let listed, listed != self.session else { return }
+        if let relay {
+            if !followsLocalSession, SpawnHandover.of(row.relay) == nil {
+                session = LocalSessionRow.relaySession(for: row.id, in: relay.sessions)
+            }
+            sessionFeed = ModelReaction(read: {
+                if followsLocalSession, let id = row.relay?.id {
+                    return relay.sessions.first { $0.id == id }
+                }
+                return LocalSessionRow.relaySession(for: row.id, in: relay.sessions)
+            }, apply: { [weak self] listed in
+                guard let self, listed != self.session else { return }
+                if listed == nil && (followsLocalSession || SpawnHandover.of(self.session) != nil) { return }
                 self.session = listed
-                self.followSpawnedAgent()
+                self.updateTranscriptFollow()
             })
         }
     }
@@ -56,11 +68,12 @@ final class LocalTranscriptModel {
         guard self.shown != shown else { return }
         self.shown = shown
         if shown { sessionFeed?.start() } else { sessionFeed?.stop() }
-        followSpawnedAgent()
+        updateTranscriptFollow()
     }
 
-    private func followSpawnedAgent() {
-        guard shown, SpawnHandover.of(session) != nil || (followsLocalSession && session?.running != false && session != nil) else {
+    private func updateTranscriptFollow() {
+        let followingChat = followsLocalSession && session != nil && session?.running != false
+        guard shown, SpawnHandover.of(session) != nil || followingChat || registeredChatActivity != nil else {
             followTask?.cancel()
             followTask = nil
             return
@@ -219,6 +232,8 @@ struct LocalTranscriptView: View {
                         .zoomFrame(maxWidth: 760, alignment: .leading).zoomPadding(.horizontal, 32).zoomPadding(.top, 8)
                         .frame(maxWidth: .infinity)
                     SpawnComposer(relay: relay, name: registration.name, address: registration.address)
+                } else if let activity = transcript.registeredChatActivity {
+                    chatControls(activity).id(session?.id)
                 }
             }
 

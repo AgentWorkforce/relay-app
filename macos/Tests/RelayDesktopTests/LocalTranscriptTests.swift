@@ -4,6 +4,19 @@ import XCTest
 
 final class LocalTranscriptTests: XCTestCase {
     @MainActor
+    func testRegisteredBackgroundSessionHasChatWithoutSpawnOrWindow() {
+        let core = FakeCore()
+        defer { core.stop() }
+        let session = LocalSession(live: true,
+            registration: SessionRegistration(addedBySession: false, address: "agent@desk", name: "agent"),
+            suggestedName: "agent", target: Target(id: "thread-9", kind: .codex), title: "Work")
+        let row = LocalSessionRow.merge(uploads: [], sessions: [session])[0]
+        let model = LocalTranscriptModel(row: row, client: CoreClient(socketPath: core.path))
+        XCTAssertFalse(SpawnHandover.joins(session))
+        XCTAssertEqual(model.registeredChatActivity, .idle)
+    }
+
+    @MainActor
     func testCursorlessFollowIsDistinctFromOpenAndRefresh() async {
         let core = FakeCore()
         defer { core.stop() }
