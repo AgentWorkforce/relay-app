@@ -162,21 +162,18 @@ impl Identities {
                         return None;
                     }
                     if let Some(spawn) = &registration.spawn {
-                        // Core-created spawns have no SpawnOwner: Relaycast's
-                        // invoke does not identify a person. Node credit is
-                        // bound once after a successful claim. Cloud still
-                        // checks the live claim, token, and stamped origin.
+                        // Node credit can be assigned after a claim changes
+                        // hands. Only a spawn-time owner binding prevents an
+                        // old uncredited worker from following the new owner.
                         let owner = store.agent_owners.get(&registration.agent_id)?;
+                        let bound = spawn.owner.as_ref()?;
                         if claimed_spawn_node_id != Some(spawn.node_id.as_str())
                             || Some(owner.user_id.as_str()) != account.user_id.as_deref()
                             || owner.workspace_id.as_deref() != Some(account.workspace_id.as_str())
-                            || cloud.workspace_id.is_none()
-                            || spawn.owner.as_ref().is_some_and(|bound| {
-                                bound.user_id != owner.user_id
-                                    || bound.workspace_id != account.workspace_id
-                                    || cloud.workspace_id.as_deref()
-                                        != Some(bound.relay_workspace_id.as_str())
-                            })
+                            || bound.user_id != owner.user_id
+                            || bound.workspace_id != account.workspace_id
+                            || cloud.workspace_id.as_deref()
+                                != Some(bound.relay_workspace_id.as_str())
                             || spawn.gate_launch
                         {
                             return None;

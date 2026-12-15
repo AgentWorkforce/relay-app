@@ -1138,9 +1138,7 @@ mod tests {
             launcher: None,
             process: None,
             worker_cwd: None,
-            // This is what the pinned core writes for a real spawn. The
-            // credited owner and Cloud's live node claim provide the scope.
-            owner: None,
+            owner: Some(bound_owner.clone()),
             taken_over_at: None,
             task_unconfirmed: None,
             gate_launch: false,
@@ -1247,14 +1245,17 @@ mod tests {
                 .unwrap();
         };
 
-        update_origin(SpawnOrigin {
-            owner: Some(bound_owner.clone()),
-            ..origin.clone()
-        });
-        assert_eq!(snapshot(), with_spawn, "a matching bound owner is accepted");
-        update_origin(origin.clone());
-
         for (reason, denied) in [
+            (
+                // A worker started under B without a bound owner can be
+                // credited to A after B releases and A claims this node.
+                // The current A claim and per-agent credit are insufficient.
+                "unbound old worker after node transfer",
+                SpawnOrigin {
+                    owner: None,
+                    ..origin.clone()
+                },
+            ),
             (
                 "different owner",
                 SpawnOrigin {
