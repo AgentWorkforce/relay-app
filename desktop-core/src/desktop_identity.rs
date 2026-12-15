@@ -1117,6 +1117,8 @@ mod tests {
                 ..SpawnStatus::default()
             });
         });
+        // Cloud must explicitly support checking a spawn's live agent and
+        // node claim before Desktop includes its credential in the snapshot.
         *cloud.response.lock().unwrap() = Some(json!({
             "capabilities": {"native_session_identity": 1}
         }));
