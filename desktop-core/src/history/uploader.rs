@@ -33,7 +33,6 @@ use tokio::sync::mpsc;
 
 mod install_stream;
 mod operator_gates;
-mod own_removal;
 mod process_io;
 mod query;
 use process_io::{wait_bounded, Capture};

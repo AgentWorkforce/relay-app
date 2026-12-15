@@ -33,7 +33,7 @@ before sending, and respects the operator retroactive deletion policy.
 The `/v1/cli/login` exchange currently does not persist a 503 Retry-After;
 its failure remains unconfirmed and a later explicit command may exchange
 a new session. No own-removal POST is sent if that exchange fails.
-There is no user-facing control or capability advertisement in this change. Keep it off
+There is no visible user-facing control or capability advertisement in this branch. Keep it off
 until the History writer is assigned, implements member-bound `rth:sync`
 authorization and a durable per-member fence and receipt against reupload,
 qualifies that fence across subsequent uploads and retries, and the Control

@@ -148,6 +148,57 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.ownRemovalCapability)
     }
 
+    func testOwnRemovalRequestKeepsConfirmedAccountAcrossDispatch() async throws {
+        let status = Locked<[String: Any]>([
+            "running": true, "paused": false, "sharing_mode": "new", "directory": "/tmp/install",
+            "collector_replacing": false, "collector_outdated": false,
+            "delivery": ["bootstrap_complete": true, "pending_records": 0, "acknowledged_records": 0,
+                         "quarantined_records": 0, "skipped_records": 0, "unqueued_changes": 0],
+            "sessions": ["total": 1, "shared": 1, "excluded": 0], "stage": "up_to_date",
+            "needs_start": false, "journal_full": false, "upgrading": false, "stalled": false,
+            "workspace_capabilities": ["own_upload_removal": true],
+        ])
+        core.on("uploader.status") { _ in status.value }
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.on("uploader.sessions.own_removal") { _ in
+            release.wait()
+            return ["updated": true]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.phase == .attached && model.ownRemovalCapability }
+        XCTAssertTrue(ready)
+        let a = try XCTUnwrap(model.ownRemovalIdentity)
+        var bAccount = FakeCore.signedIn
+        bAccount["person"] = ["id": "user_2", "name": "Bea", "email": "bea@example.com"]
+        core.setStatus(FakeCore.snapshot(revision: 3, account: bAccount))
+        let changedToB = await eventually { model.ownRemovalIdentity?.person == "user_2" }
+        XCTAssertTrue(changedToB)
+        let refused = await model.removeOwnUpload(source: "codex", sessionID: "one", expected: a)
+        XCTAssertEqual(refused, .accountChanged)
+        XCTAssertEqual(core.callCount("uploader.sessions.own_removal"), 0)
+
+        await model.refreshStatus()
+        let b = try XCTUnwrap(model.ownRemovalIdentity)
+        let request = Task { await model.removeOwnUpload(source: "codex", sessionID: "one", expected: b) }
+        let dispatched = await eventually { self.core.callCount("uploader.sessions.own_removal") == 1 }
+        XCTAssertTrue(dispatched)
+        let params = try XCTUnwrap(core.lastParams("uploader.sessions.own_removal"))
+        XCTAssertEqual(params["expected_account_id"] as? String, "user_2")
+        XCTAssertEqual(params["expected_workspace_id"] as? String, b.workspace)
+        XCTAssertEqual(params["expected_site_url"] as? String, b.site)
+        core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
+        let returnedToA = await eventually { model.ownRemovalIdentity?.person == "user_1" }
+        XCTAssertTrue(returnedToA)
+        release.signal()
+        let outcome = await request.value
+        XCTAssertEqual(outcome, .accountChanged)
+        XCTAssertEqual(core.callCount("uploader.sessions.own_removal"), 1)
+    }
+
     func testEnforcedControlsAreRemovedAndWithheldUploadsLockTheRows() async {
         var answer: [String: Any] = [
             "running": true, "paused": false, "sharing_mode": "all",

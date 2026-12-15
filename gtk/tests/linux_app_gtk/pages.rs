@@ -3480,7 +3480,13 @@ fn own_removal_needs_explicit_workspace_capability(runtime: &tokio::runtime::Run
     case.answer("uploader.sessions.own_removal", json!({"updated": false}));
     remove.emit_clicked();
     case.pump(|case| !case.called("uploader.sessions.own_removal").is_empty());
-    assert_eq!(case.called("uploader.sessions.own_removal"), vec![json!({"source":"codex","session_id":"one"})]);
+    let account = case.app.with_state(|state| state.account());
+    assert_eq!(case.called("uploader.sessions.own_removal"), vec![json!({
+        "expected_site_url": account.site_url.unwrap(),
+        "expected_account_id": account.person.unwrap().id.unwrap(),
+        "expected_workspace_id": account.workspace_id.unwrap(),
+        "source": "codex", "session_id": "one"
+    })]);
     case.pump(|case| case.app.with_state(|state| state.page_error.is_some()));
     assert_eq!(case.app.with_state(|state| state.page_error.clone()).as_deref(),
         Some("Could not remove your uploaded Cloud copy. Please try again later."));
@@ -3547,7 +3553,43 @@ fn own_removal_confirmation_does_not_cross_account(runtime: &tokio::runtime::Run
     }
 }
 
+fn own_removal_reply_from_old_account_stays_unconfirmed(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::LocalSessionRow;
+    let case = Case::new(runtime);
+    let arrived = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    case.answer("uploader.sessions.own_removal", held_answer(arrived.clone(), release.clone(), json!({"updated": true})));
+    case.sign_in();
+    let row = LocalSessionRow {
+        upload: Some(serde_json::from_value(upload_row("codex", "one", "Fix login", "/w/api", true, "uploaded")).unwrap()),
+        relay: None,
+    };
+    open_in_chat(&case, &row);
+    let mut enabled = uploader();
+    enabled["workspace_capabilities"] = json!({"own_upload_removal": true});
+    case.answer("uploader.status", check::<agent_relay_desktop_core::contract::method::UploaderStatus>(enabled));
+    case.app.refresh_uploader(false);
+    case.pump(|case| case.app.with_state(|state| state.own_removal_capability));
+    let shell = case.app.shell().unwrap();
+    let remove = buttons(&shell.pages.sessions.transcript.sidebar, "Remove my uploaded Cloud copy").remove(0);
+    case.desktop.answer.set(true);
+    remove.emit_clicked();
+    case.pump(|case| case.called("uploader.sessions.own_removal").len() == 1);
+    runtime.block_on(arrived.notified());
+    let sent = &case.called("uploader.sessions.own_removal")[0];
+    assert_eq!(sent["expected_account_id"], "user_1");
+    let mut another = workspace_snapshot();
+    another["account"]["person"]["id"] = json!("another-person");
+    case.app.on_status(serde_json::from_value(another).unwrap());
+    assert!(!remove.is_visible());
+    release.notify_one();
+    case.settle();
+    assert!(!labels(&shell.pages.sessions.transcript.sidebar).contains(&"Your uploaded Cloud copy was removed.".to_string()));
+    assert_eq!(case.called("uploader.sessions.own_removal").len(), 1);
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    ("own_removal_reply_from_old_account_stays_unconfirmed", own_removal_reply_from_old_account_stays_unconfirmed),
     ("own_removal_confirmation_does_not_cross_account", own_removal_confirmation_does_not_cross_account),
     ("own_removal_needs_explicit_workspace_capability", own_removal_needs_explicit_workspace_capability),
     (

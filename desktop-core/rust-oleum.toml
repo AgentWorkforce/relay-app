@@ -40,7 +40,7 @@ rust_roots = ["src"]
 "src/history/probe/bridge.rs" = 764
 "src/history/probe/collector.rs" = 846
 "src/history/probe/live.rs" = 754
-"src/history/uploader.rs" = 748
+"src/history/uploader.rs" = 747
 "src/telemetry.rs" = 781
 
 [baseline.cyclomatic]

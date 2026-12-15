@@ -6,9 +6,16 @@ import RelayDesktopCore
 import UserNotifications
 
 struct OwnRemovalIdentity: Equatable {
+    let site: String
     let person: String
     let workspace: String
     let revision: UInt64
+}
+
+enum OwnRemovalOutcome: Equatable {
+    case removed
+    case failed
+    case accountChanged
 }
 
 /// The app's state: a client of the relay core that keeps only what the
@@ -708,9 +715,22 @@ final class AppModel {
     var workspaceID: String? { account.workspaceId }
     var ownRemovalIdentity: OwnRemovalIdentity? {
         guard phase == .attached,
+              let site = account.siteUrl, !site.isEmpty,
               let person = accountID, !person.isEmpty,
               let workspace = workspaceID, !workspace.isEmpty else { return nil }
-        return OwnRemovalIdentity(person: person, workspace: workspace, revision: requestIdentityRevision)
+        return OwnRemovalIdentity(site: site, person: person, workspace: workspace, revision: requestIdentityRevision)
+    }
+    func removeOwnUpload(source: String, sessionID: String, expected identity: OwnRemovalIdentity) async -> OwnRemovalOutcome {
+        guard ownRemovalCapability, ownRemovalIdentity == identity else { return .accountChanged }
+        do {
+            let answer = try await client.uploaderSessionsOwnRemoval(
+                OwnRemovalParams(expectedAccountId: identity.person, expectedSiteUrl: identity.site,
+                                 expectedWorkspaceId: identity.workspace, sessionId: sessionID, source: source))
+            guard ownRemovalIdentity == identity else { return .accountChanged }
+            return answer.updated ? .removed : .failed
+        } catch {
+            return ownRemovalIdentity == identity ? .failed : .accountChanged
+        }
     }
     var workspaceName: String {
         if let name = account.workspaceName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
@@ -1677,7 +1697,7 @@ final class AppModel {
         core = snapshot
         let after = phase
         recordPageView()
-        if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
+        if beforeAccount?.siteUrl != snapshot.account.siteUrl || beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
             ownRemovalCapability = false
             relaycastUpgrade = nil
             lastRelaycastUpgradeAt = nil

@@ -358,12 +358,6 @@ async fn account_actions(
                 })
             }).await
         }
-        crate::contract::method::UploaderSessionsOwnRemoval::NAME => {
-            answer::<crate::contract::method::UploaderSessionsOwnRemoval, _>(raw, |request| async move {
-                let value = uploader.sessions_own_removal(&request.source, &request.session_id).await?;
-                read_answer::<crate::contract::account::OwnRemovalResult>(value)
-            }).await
-        }
         crate::contract::method::AccountMcpHeaders::NAME => {
             answer::<crate::contract::method::AccountMcpHeaders, _>(raw, |request| account.mcp_headers(request))
                 .await

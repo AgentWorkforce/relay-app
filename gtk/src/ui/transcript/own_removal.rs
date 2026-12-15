@@ -8,6 +8,7 @@ const FAILURE: &str = "Could not remove your uploaded Cloud copy. Please try aga
 
 #[derive(Clone, PartialEq, Eq)]
 struct OwnRemovalIdentity {
+    site: String,
     person: String,
     workspace: String,
     revision: u64,
@@ -15,12 +16,14 @@ struct OwnRemovalIdentity {
 
 fn own_removal_identity(state: &State) -> Option<OwnRemovalIdentity> {
     let account = state.account();
+    let site = account.site_url?;
     let person = account.person?.id?;
     let workspace = account.workspace_id?;
-    if !state.connected() || person.is_empty() || workspace.is_empty() {
+    if !state.connected() || site.is_empty() || person.is_empty() || workspace.is_empty() {
         return None;
     }
     Some(OwnRemovalIdentity {
+        site,
         person,
         workspace,
         revision: state.request_identity_revision,
@@ -86,6 +89,9 @@ impl App {
             }
             app.view_call::<UploaderSessionsOwnRemoval>(
                 OwnRemovalParams {
+                    expected_site_url: identity.site.clone(),
+                    expected_account_id: identity.person.clone(),
+                    expected_workspace_id: identity.workspace.clone(),
                     source: upload.source,
                     session_id: upload.session_id,
                 },

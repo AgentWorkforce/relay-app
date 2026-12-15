@@ -214,15 +214,12 @@ struct LocalSessionSidebar: View {
                         removingOwnUpload = false
                         return
                     }
-                    do {
-                        let result = try await model.client.uploaderSessionsOwnRemoval(
-                            OwnRemovalParams(sessionId: upload.sessionId, source: upload.source))
-                        if identity == model.ownRemovalIdentity {
-                            ownRemovalStatus = result.updated ? "Your uploaded Cloud copy was removed." : "Could not remove your uploaded Cloud copy. Please try again later."
-                        }
-                    } catch {
-                        if identity == model.ownRemovalIdentity {
-                            ownRemovalStatus = "Could not remove your uploaded Cloud copy. Please try again later."
+                    let result = await model.removeOwnUpload(source: upload.source, sessionID: upload.sessionId, expected: identity)
+                    if identity == model.ownRemovalIdentity {
+                        switch result {
+                        case .removed: ownRemovalStatus = "Your uploaded Cloud copy was removed."
+                        case .failed: ownRemovalStatus = "Could not remove your uploaded Cloud copy. Please try again later."
+                        case .accountChanged: break
                         }
                     }
                     if identity == model.ownRemovalIdentity { removingOwnUpload = false }

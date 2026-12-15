@@ -30,10 +30,12 @@ impl State {
         before: Option<SignInState>,
     ) -> bool {
         let account = self.account();
+        let site_changed = previous.site_url != account.site_url;
         let workspace_changed = previous.workspace_id != account.workspace_id;
         let person_changed = previous.person.as_ref().map(|person| &person.id)
             != account.person.as_ref().map(|person| &person.id);
-        if workspace_changed
+        if site_changed
+            || workspace_changed
             || person_changed
             || (account.state == SignInState::SignedOut && before != Some(SignInState::SignedOut))
         {
@@ -44,7 +46,7 @@ impl State {
                 chrono::Utc::now().timestamp_millis().max(0) as u64;
         }
         let unchanged_known_person = previous.person.is_some() && !person_changed;
-        person_changed
+        site_changed || person_changed
             || (workspace_changed && (previous.workspace_id.is_some() || !unchanged_known_person))
     }
 }
