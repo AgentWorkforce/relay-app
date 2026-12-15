@@ -1,4 +1,101 @@
-# Staging Alpha verification — 1.1 (71)
+# Staging Alpha verification — 1.1 (72)
+
+Build 72 follows tested source `679c061144e6e3644a33cc5a743b61dd64683e89`.
+Only the staging configurations advance; production remains build 64. The full
+feature suite below ran on that exact source before the version bump, at 1.1 (71).
+The follow-up changes only staging version metadata, its UI assertion and evidence.
+No archive, upload, main merge, server patch or deployment is part of this change.
+
+## Inbox swipes and Why
+
+Yes/no questions and routine approvals can be answered with a swipe or their
+labeled buttons. Ungated decisions send after the five-second Undo window; gated
+actions stop at Review and Confirm. Ambiguous questions retain their answer sheet.
+Leaving the active app drops queued decisions with a not-sent notice. Canonical
+request, choice and digest verification remains on the existing prepare/confirm path.
+
+A UIKit pan begins only for sideways motion within the card. Vertical motion stays
+with the list, and swipes beginning over the opposite answer button or Why never
+also activate that button. Both regressions and the formerly unreachable Answer
+button passed on iOS 27. Captures include both peek directions and held Deny.
+
+Why shows the agent's note, question context and requesting identity. Recorded
+session IDs open the existing session view; follow-ups use the existing message
+composer transport with an idempotency key and an explicit comment-not-decision
+prefix. Replies do not prepare or confirm an approval. Failed sends retain text.
+
+Without an available recorded origin, a stable requester agent ID can offer the
+explicitly labeled **current session**, with a line explaining whether the
+origin is missing or unavailable. Names never establish that link. If no ID matches,
+Open and Reply are absent. This follows the later implementation brief; the earlier
+hide-all-actions instruction for missing origin fields was superseded.
+
+## Validation
+
+Full exact-source run: **775 unit passed, 1 production-only skipped, 0 failures**
+(776 cases); **39 UI passed, 1 opt-in live-sign-in skipped, 0 failures** (40 cases).
+Combined: 814 passed, 2 skipped, 0 failed. The Alpha scheme ran all four staging UI
+suites: AlphaShell, OwnerApproval, AgentSessionLog and SessionLogScroll. This used
+synthetic fixtures; it does not prove live consent, owner decisions or APNs delivery.
+
+Xcode **27.0 (27A266a)**; **iPhone 17 Pro arm64**, **iOS 27.0 (24A434)**;
+simulator `53ABB757-3E0F-4819-836A-987E029DF4D8`. Full run 15 December 2026,
+14:11:39–14:30:37 Europe/Oslo. `xcodegen` ran first; one Xcode job ran on Finn.
+DerivedData and receipts stayed on Paris Drive, using normal `/tmp`. Internal free
+space stayed above the 2 GiB stop threshold. No Xcode 16 compatibility edits were used.
+
+Key UI cases: card-origin scroll 19.943 s; opposite-button swipe 35.053 s;
+ambiguous-question answer 27.001 s; unreachable-agent Why 26.621 s. The reported
+106-second delay in the last case was not reproduced. All five session-scroll
+regressions passed. The result bundle reports the same invalid-frame runtime
+warning already present in the earlier e6 input, with no test failures.
+
+[Captures, exact command and provenance](verification/swipe-72/README.md) describe
+19 unmodified feature PNGs from exact 679c0611, still labeled 1.1 (71) before the
+metadata bump, plus one actual-build-72 Settings capture. “Build 70” in a request is fixture text, not the installed app version.
+`captures.json` records each attachment, test, timestamp and SHA-256. The unrelated
+`verification/swipe-yesno` directory is the writer's iOS 18.6 evidence.
+
+Receipt root:
+`/Volumes/Paris Drive/RelayWork/khaliqgant/jobs/ios-alpha-72-swipe-validation-20261215/`.
+Full suite: `input-679.log`, `input-679.xcresult`, `input-679-summary.json`.
+Captures: `input-679-attachments/manifest.json`. Source check and whitespace check
+passed. Version-dependent tests were rerun after the bump; their results follow.
+
+### Version-dependent recheck
+
+**Passed: 3 MobilePushDevice unit cases + 1 Settings/account-actions UI case;
+0 skips, 0 failures.** Receipts: `metadata-72.log`, `metadata-72.xcresult` and
+`metadata-72-summary.json`. The actual simulator app plist reports
+`com.agentworkforce.relayipad.alpha`, version `1.1`, build `72` (Xcode `27A266a`).
+`metadata-72-bundle.json` records that readback. The UI assertion and capture show
+`1.1 (72)` and `Staging Alpha`. These repeated checks are not added to the full-suite
+count. Staging Debug and Staging Release are both configured for 72; production
+remains 64. No app logic changed after the full exact-source run.
+
+## Backend and release boundaries
+
+The origin fields `origin_session_id`, `origin_session_kind`, `origin_thread_id`
+and `origin_run_id` are optional nullable strings from relay-control #481. The
+app tolerates absence, null and malformed fields. The recorded-origin link needs
+those fields plus a matching listed session; the current-session fallback does
+not claim to be the originating session. No #481 backend deployment was assumed.
+
+Live native owner bearer admission and physical-device approval push routing still
+need their separate backend/device verification. The staging work-groups
+`501 work_groups_not_configured` response retains Date grouping. No backend endpoint
+or deployment was changed for this update.
+
+No build 72 archive, signing/export action, TestFlight upload or release workflow
+was performed. Historical unsigned build 65 archive/signing receipts are retained below;  they do not establish signing readiness for build 72. TestFlight packaging
+and upload remain with the separately authorized release operator.
+
+## Prior verification records
+
+<details>
+<summary>Build 71 and earlier receipts (historical)</summary>
+
+### Build 71 and earlier verification records
 
 Build 71 follows `d35cece3254d76115f2de6d78c01db8cbd893552`. Only staging
 configurations advance; production remains 64. No archive, upload, main merge,
@@ -662,3 +759,5 @@ producer routing/delivery remain required. The known staging work-groups read
 returns HTTP 501 `work_groups_not_configured`; Date grouping remains available.
 
 No pull request, main merge/push or TestFlight upload was performed.
+
+</details>

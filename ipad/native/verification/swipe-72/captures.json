@@ -1,0 +1,161 @@
+{
+  "sourceCommit": "679c061144e6e3644a33cc5a743b61dd64683e89",
+  "appVersion": "1.1 (71), before build 72 bump",
+  "device": "iPhone 17 Pro simulator",
+  "os": "iOS 27.0 (24A434)",
+  "xcode": "27.0 (27A266a)",
+  "captures": [
+    {
+      "file": "01-rest-pills.png",
+      "capture": "rest",
+      "sourceAttachment": "B382DD41-7446-4936-A027-336A622AD5DB.png",
+      "test": "OwnerApprovalUITests/testYesNoQuestionSwipesRightForYesAndIsSentAfterTheUndoWindow()",
+      "capturedAtUTC": "2026-12-15T13:28:15.523000+00:00",
+      "sha256": "83b078489f72aa00893a897962846b4d96c4b6cd9c53e92f8e01e394a470a1b2"
+    },
+    {
+      "file": "02-held-yes.png",
+      "capture": "swiping-right-yes-4",
+      "sourceAttachment": "08E97128-BACA-42B4-BA6A-0EB21BD252F8.png",
+      "test": "OwnerApprovalUITests/testSwipeStatesAreVisibleUnderTheFinger()",
+      "capturedAtUTC": "2026-12-15T13:24:03.599000+00:00",
+      "sha256": "0cb127d9a1ad03e2c5e5ed59a1bc968ddfa49f67f5f1e07a03e2db795149dd63"
+    },
+    {
+      "file": "03-held-no.png",
+      "capture": "swiping-left-no-4",
+      "sourceAttachment": "B04E2399-62EF-47AA-AB01-01B19217FC6B.png",
+      "test": "OwnerApprovalUITests/testSwipeStatesAreVisibleUnderTheFinger()",
+      "capturedAtUTC": "2026-12-15T13:24:09.570000+00:00",
+      "sha256": "68d158ed093c3643812d323013d99c03bcb2e3f12d051572b88d2d9614286c71"
+    },
+    {
+      "file": "04-held-approve.png",
+      "capture": "swiping-right-approve-4",
+      "sourceAttachment": "D48FDB48-9361-4C16-8CE6-30DCCDCAA5F0.png",
+      "test": "OwnerApprovalUITests/testSwipeStatesAreVisibleUnderTheFinger()",
+      "capturedAtUTC": "2026-12-15T13:24:15.552000+00:00",
+      "sha256": "b78d2fbac7bc040a58052ae6c6324459c251f28998cd8fdd53dcc0fb6d79209c"
+    },
+    {
+      "file": "05-held-deny.png",
+      "capture": "swiping-left-deny-5",
+      "sourceAttachment": "C19F2EF9-3EB1-4CC9-BF26-A9ADC10495DF.png",
+      "test": "OwnerApprovalUITests/testSwipeStatesAreVisibleUnderTheFinger()",
+      "capturedAtUTC": "2026-12-15T13:24:22.327000+00:00",
+      "sha256": "976885a6565cedfe299168da5543a3140b02608a8026a5a727ad6c573f9064bc"
+    },
+    {
+      "file": "06-undo-toast.png",
+      "capture": "undo-toast-yes",
+      "sourceAttachment": "75C75B99-6567-4806-96FF-5FA0279B59A3.png",
+      "test": "OwnerApprovalUITests/testYesNoQuestionSwipesRightForYesAndIsSentAfterTheUndoWindow()",
+      "capturedAtUTC": "2026-12-15T13:28:19.433000+00:00",
+      "sha256": "ec2fcb5e2f694aa3fe2d53f181348f8ce3d3162eae261a890e8056b72249f56a"
+    },
+    {
+      "file": "07-peek-right.png",
+      "capture": "peek-50",
+      "sourceAttachment": "FA4D0D1C-BFF6-4FDD-AE3B-6536BC180466.png",
+      "test": "OwnerApprovalUITests/testPeekShowsBothSidesWithoutDeciding()",
+      "capturedAtUTC": "2026-12-15T13:21:54.033000+00:00",
+      "sha256": "db7991b22aeb9dfdbad766fdc451f806e73e51886e31db2a85b67fe00a760914"
+    },
+    {
+      "file": "08-peek-left.png",
+      "capture": "peek-53",
+      "sourceAttachment": "5A01B42A-C2B3-4F85-A5EA-F9C4F842C23F.png",
+      "test": "OwnerApprovalUITests/testPeekShowsBothSidesWithoutDeciding()",
+      "capturedAtUTC": "2026-12-15T13:21:54.829000+00:00",
+      "sha256": "5b5be4cbcc7683216b627ebb208c1ee68bb6661f6c24a7a1fa5009a3f96fc229"
+    },
+    {
+      "file": "09-gated-queued.png",
+      "capture": "gated-queued",
+      "sourceAttachment": "805A7E65-4FE6-473F-A44C-5D9F1F02E3DA.png",
+      "test": "OwnerApprovalUITests/testGatedSwipeStopsAtTheConfirmStep()",
+      "capturedAtUTC": "2026-12-15T13:20:12.280000+00:00",
+      "sha256": "eb47ea2b1c08ec4dc097f1140554025f050b997171d0295cd0ba477b0c7a32de"
+    },
+    {
+      "file": "10-gated-confirm.png",
+      "capture": "gated-confirm",
+      "sourceAttachment": "EB441DE1-1E46-41AA-96CB-500F7FEB13A3.png",
+      "test": "OwnerApprovalUITests/testGatedSwipeStopsAtTheConfirmStep()",
+      "capturedAtUTC": "2026-12-15T13:20:14.397000+00:00",
+      "sha256": "56a868ee10f5f5bcc392ad7a7929d47352bdfc548f9e1c4aaa09806ad04623fc"
+    },
+    {
+      "file": "11-why-question.png",
+      "capture": "why-question",
+      "sourceAttachment": "7E6E5FA5-54BB-4C3E-A3BB-CB018C6B7767.png",
+      "test": "OwnerApprovalUITests/testWhyOpensTheSessionThatAsked()",
+      "capturedAtUTC": "2026-12-15T13:26:33.344000+00:00",
+      "sha256": "79776ab26d12876ce62dd2c5d94d530558ec85b8ba1ba67387178ac9ba3ed3f5"
+    },
+    {
+      "file": "12-why-approval.png",
+      "capture": "why-approval",
+      "sourceAttachment": "3C2E3594-9EDA-437C-8E06-3EF214CD4F25.png",
+      "test": "OwnerApprovalUITests/testWhyShowsTheReasonAndRepliesWithoutDeciding()",
+      "capturedAtUTC": "2026-12-15T13:27:21.898000+00:00",
+      "sha256": "1376787a22df707a91fa2294ffe3164b7abc3cb69094cdb3e407f40078c2d5d1"
+    },
+    {
+      "file": "13-why-reply-sent.png",
+      "capture": "why-reply-sent",
+      "sourceAttachment": "0C62D34F-B3E3-4665-8962-672BE851306D.png",
+      "test": "OwnerApprovalUITests/testWhyShowsTheReasonAndRepliesWithoutDeciding()",
+      "capturedAtUTC": "2026-12-15T13:27:27.948000+00:00",
+      "sha256": "531617e1f2d0000f6f58f07b674f858e34d5eed96bc2754517a9c7952bce3db7"
+    },
+    {
+      "file": "14-why-reply-failed.png",
+      "capture": "why-reply-failed",
+      "sourceAttachment": "2DF4F426-CBD7-4CC9-AFE6-E27F68AF0A53.png",
+      "test": "OwnerApprovalUITests/testWhyKeepsAFailedReplyAndSendsTheSameMessageAgain()",
+      "capturedAtUTC": "2026-12-15T13:26:10.291000+00:00",
+      "sha256": "9f73f1d4b60389585bd1c063c4ba9fee5fc7cd6b828c4ba3ace18363e59d22f0"
+    },
+    {
+      "file": "15-why-no-origin.png",
+      "capture": "why-no-session-recorded",
+      "sourceAttachment": "1532F943-2E4F-48ED-B09D-900289889086.png",
+      "test": "OwnerApprovalUITests/testWhyWorksWhenTheRequestNamesNoSession()",
+      "capturedAtUTC": "2026-12-15T13:27:57.054000+00:00",
+      "sha256": "3e764305ac19d670205e9af75f906f5a87aff6992efef441a3f4f987796750bf"
+    },
+    {
+      "file": "16-why-in-review.png",
+      "capture": "why-in-review",
+      "sourceAttachment": "DC5537AC-EABD-45A5-83B0-3AE35B34FD1B.png",
+      "test": "OwnerApprovalUITests/testDetailsAndReviewShowWhy()",
+      "capturedAtUTC": "2026-12-15T13:19:02.849000+00:00",
+      "sha256": "5bd8f3808a26fc89de4d09d1fcbc9a00b9a94d4abff23f2baf7bd45da2e4f7a5"
+    },
+    {
+      "file": "17-ambiguous-question.png",
+      "capture": "fallback-buttons-and-text",
+      "sourceAttachment": "A0BEB992-91C5-40E4-8F0E-8E21EE10F8A3.png",
+      "test": "OwnerApprovalUITests/testUnclearQuestionOffersButtonsAndText()",
+      "capturedAtUTC": "2026-12-15T13:25:38.555000+00:00",
+      "sha256": "ce3873401bcf20c11474a39f37acc1ab52a35de6945a471e0220ce4cadbec757"
+    },
+    {
+      "file": "18-structured-choice.png",
+      "capture": "yes-no-options-card",
+      "sourceAttachment": "AEF18038-2069-4E35-B64F-8ED481B2BC52.png",
+      "test": "OwnerApprovalUITests/testTwoOptionQuestionSwipesWithItsOwnWords()",
+      "capturedAtUTC": "2026-12-15T13:25:04.634000+00:00",
+      "sha256": "83461bc984f3fab9a16c9cea1386e3f9b664b3b8ac80fc6f1636dfd431eb683d"
+    },
+    {
+      "file": "19-yes-no-details.png",
+      "capture": "yes-no-details",
+      "sourceAttachment": "8C344358-8004-476A-9DD7-9E5234627FB0.png",
+      "test": "OwnerApprovalUITests/testTappingAYesNoCardOpensDetailsWithButtonsAndNoField()",
+      "capturedAtUTC": "2026-12-15T13:24:43.498000+00:00",
+      "sha256": "4d08d4304e4e4495c80f6bc16e45d51be7e24c83914f945c732a2bddb26b459d"
+    }
+  ]
+}
