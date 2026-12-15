@@ -2,13 +2,26 @@ import SwiftUI
 import UserNotifications
 
 @MainActor final class RelayPushState {
-    static let shared = RelayPushState()
+    static let shared = RelayPushState(defaults: .standard)
     var token: String?
     var pendingConversationID: String?
     /// A tapped channel notification, opened once the channel list loads.
     var pendingChannelName: String?
     /// The channel on screen, whose pushes update it in place.
     var openChannelName: String?
+    var pendingOwnerInbox = false
+    private var ownerInboxJournal: OwnerInboxPushJournal
+    init(defaults: UserDefaults? = nil) { ownerInboxJournal = OwnerInboxPushJournal(defaults: defaults) }
+
+    func receiveOwnerInboxPush(_ hint: OwnerInboxPush, tapped: Bool) -> Bool {
+        if tapped { pendingOwnerInbox = true }
+        return ownerInboxJournal.receive(hint)
+    }
+    func takePendingOwnerInbox(signedIn: Bool) -> Bool {
+        guard signedIn, pendingOwnerInbox else { return false }
+        pendingOwnerInbox = false
+        return true
+    }
 
     /// Keep a notification pending until roster or person enrichment makes
     /// its peer available. Consume it once, before starting navigation work.
@@ -23,6 +36,7 @@ import UserNotifications
     /// Pushes carry no approval authority; the alpha re-reads its owner Inbox.
     static let notificationArrived = Notification.Name("relay.notificationArrived")
     static let openChannel = Notification.Name("relay.openChannel")
+    static let openOwnerInbox = Notification.Name("relay.openOwnerInbox")
     static let channelMessageArrived = Notification.Name("relay.channelMessageArrived")
 }
 
@@ -42,6 +56,16 @@ final class RelayAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
                                 willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let userInfo = notification.request.content.userInfo
+        #if RELAY_STAGING
+        if let hint = OwnerInboxPush(userInfo) {
+            Task { @MainActor in
+                let first = RelayPushState.shared.receiveOwnerInboxPush(hint, tapped: false)
+                if first { NotificationCenter.default.post(name: RelayPushState.notificationArrived, object: nil) }
+                completionHandler(first ? [.banner, .sound, .list] : [])
+            }
+            return
+        }
+        #endif
         notifyMessageArrival(userInfo)
         // A message in the open channel already appears in the chat.
         let channel = userInfo["channel_name"] as? String
@@ -53,6 +77,17 @@ final class RelayAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
                                 didReceive response: UNNotificationResponse,
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         let userInfo = response.notification.request.content.userInfo
+        #if RELAY_STAGING
+        if let hint = OwnerInboxPush(userInfo) {
+            Task { @MainActor in
+                _ = RelayPushState.shared.receiveOwnerInboxPush(hint, tapped: true)
+                NotificationCenter.default.post(name: RelayPushState.notificationArrived, object: nil)
+                NotificationCenter.default.post(name: RelayPushState.openOwnerInbox, object: nil)
+                completionHandler()
+            }
+            return
+        }
+        #endif
         notifyOwnerInboxChange()
         if let conversationID = userInfo["conversation_id"] as? String {
             Task { @MainActor in

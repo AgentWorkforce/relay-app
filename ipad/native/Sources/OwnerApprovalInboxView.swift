@@ -206,10 +206,9 @@ private struct OwnerApprovalRow: View {
         }
         .sheet(isPresented: $answering) { answerSheet }
         .sheet(isPresented: $showingDetails) {
-            NavigationStack {
-                ScrollView { OwnerApprovalCardContent(item: item).padding(20) }
-                    .navigationTitle("Request details").navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { showingDetails = false } } }
+            OwnerApprovalDetailView(requestID: item.id, inbox: inbox) { request, decision in
+                showingDetails = false
+                Task { await inbox.queue(request, decision: decision) }
             }
         }
     }
@@ -237,6 +236,7 @@ private struct OwnerApprovalRow: View {
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("Shows the complete request and its conditions")
+                .accessibilityIdentifier("Owner request details " + item.id)
             if item.kind == "approval" {
                 HStack(spacing: 10) {
                     Button { queue(.deny) } label: { Label("Deny", systemImage: "chevron.left").frame(maxWidth: .infinity, minHeight: 46) }
@@ -305,6 +305,79 @@ private struct OwnerApprovalRow: View {
     private func queue(_ decision: OwnerApprovalDecision) {
         guard !blocked else { return }
         Task { await inbox.queue(item, decision: decision, answer: decision == .answer ? answer : nil) }
+    }
+}
+
+/// Native counterpart of the prototype request sheet. Conditions remain fully
+/// visible, and both actions still prepare a separate human confirmation card.
+private struct OwnerApprovalDetailView: View {
+    @Environment(\.dismiss) private var dismiss
+    let requestID: String
+    @ObservedObject var inbox: OwnerApprovalInbox
+    let queue: (OwnerApprovalRequest, OwnerApprovalDecision) -> Void
+    @State private var item: OwnerApprovalRequest?
+    @State private var notice: String?
+    @State private var loading = false
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if loading { ProgressView("Loading request…") }
+                    if let notice {
+                        Text(verbatim: notice).foregroundStyle(.secondary)
+                        Button("Try again") { Task { await load() } }.disabled(loading)
+                    }
+                    if let item {
+                        OwnerApprovalCardContent(item: item)
+                        if item.kind == "approval" {
+                            TimelineView(.periodic(from: .now, by: 1)) { timeline in
+                                HStack(spacing: 12) {
+                                    decision("Deny", .deny, item: item, now: timeline.date)
+                                    decision("Approve", .approve, item: item, now: timeline.date)
+                                }
+                            }
+                            Text("Review and confirm before your decision is sent.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        if item.status != "pending" {
+                            Text("This request is \(item.status).").font(.subheadline)
+                        } else if !inbox.supportsDecisions {
+                            Text("Owner confirmations are not available on this server yet.")
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                    }
+                }.padding(20)
+            }
+            .background(RelaySurface.grouped)
+            .navigationTitle("Request details").navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } } }
+        }
+        .task { await load() }
+    }
+    private func decision(_ label: String, _ decision: OwnerApprovalDecision, item: OwnerApprovalRequest, now: Date) -> some View {
+        Button { queue(item, decision) } label: {
+            HStack(spacing: 6) {
+                if decision == .deny { Image(systemName: "chevron.left") }
+                Text(label)
+                if decision == .approve { Image(systemName: "chevron.right") }
+            }.frame(maxWidth: .infinity, minHeight: 52)
+        }
+        .buttonStyle(.plain).font(.body.weight(.medium))
+        .foregroundStyle(decision == .deny ? Color.red : RelaySurface.background)
+        .background(decision == .deny ? Color.red.opacity(0.14) : Color.primary, in: Capsule())
+        .disabled(loading || inbox.busy || inbox.needsRefresh || !inbox.supportsDecisions || inbox.review != nil ||
+                  !item.permits(decision, answer: nil, now: now))
+        .accessibilityIdentifier("Queue detail " + decision.rawValue)
+    }
+    @MainActor private func load() async {
+        guard !loading else { return }
+        loading = true
+        item = nil
+        notice = nil
+        defer { loading = false }
+        do { item = try await inbox.detail(requestID) }
+        catch is CancellationError { }
+        catch { notice = (error as? OwnerApprovalFailure)?.localizedDescription ?? OwnerApprovalFailure.unavailable.localizedDescription }
     }
 }
 

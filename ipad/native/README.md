@@ -152,3 +152,10 @@ snapshot, simulator results and remaining live staging canary gates.
 Alpha 69 shows the agent's shared transcript and tool activity alongside Relay messages to and from its peers, including conversations outside the phone person's DM. The native layout follows the prototype session screen: title and state above the thread, plain agent replies, input bubbles, expandable activity, and a Summary/actions menu. Available earlier rows load with paging and foreground polling adds new rows.
 
 When History has no transcript, the screen shows authorized Relay messages and published activity with a coverage note. That fallback cannot recreate unshared prompts or tool output, incoming channel deliveries, expired history or source-shortened text. It does not impersonate the agent, mark other conversations read or cross workspace credentials. See [verification and data contracts](ALPHA-VERIFICATION.md) and [fixture screenshots](verification/session-log-69/README.md).
+
+The staging Alpha Inbox uses the same owner-request records as the dashboard.
+Request details offer native Approve and Deny controls followed by explicit
+confirmation. Generic owner-inbox notification taps open and refresh that Inbox;
+push payloads never decide a request. Server-native auth, the dedicated alert
+receiver/owner binding, per-device Alpha topic support and APNs credentials are
+separate rollout requirements. See `ALPHA-VERIFICATION.md` for the precise gaps.

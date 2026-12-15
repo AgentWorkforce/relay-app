@@ -51,12 +51,15 @@ import Combine
         var getFailure: OwnerApprovalFailure?
         var terminalOnFailure = false
         var pausePrepare = false
+        var pauseGet = false
+        var getContinuation: CheckedContinuation<Void, Never>?
         var prepareContinuation: CheckedContinuation<Void, Never>?
         var lastAnswer: String?
         init(item: OwnerApprovalRequest) { self.item = item }
         func loadApprovalInbox() async throws -> OwnerApprovalEnvelope { OwnerApprovalTests.envelope(item, capable: capable) }
         func getApprovalRequest(_ id: String) async throws -> OwnerApprovalRequest {
             reads += 1
+            if pauseGet { await withCheckedContinuation { getContinuation = $0 } }
             if let getFailure { throw getFailure }
             return item
         }
@@ -83,6 +86,54 @@ import Combine
             if let confirmFailure { throw confirmFailure }
             return item
         }
+    }
+
+    func testDetailRefreshesExactPendingRequestBeforeQueuing() async throws {
+        let service = Service(item: try Self.item())
+        let inbox = OwnerApprovalInbox(service: service)
+        await inbox.load()
+        service.item = try Self.item(overrides: ["note": "Updated exact request"])
+        let detail = try await inbox.detail(service.item.id)
+        XCTAssertEqual(detail.note, "Updated exact request")
+        XCTAssertEqual(inbox.items, [detail])
+        await inbox.queue(detail, decision: .approve)
+        XCTAssertEqual(service.preparations, 1)
+        XCTAssertEqual(service.confirmations, 0)
+    }
+    func testDetailCannotRestoreRowsAfterScopeChangeAndRejectsWrongIdentity() async throws {
+        let service = Service(item: try Self.item())
+        let inbox = OwnerApprovalInbox(service: service)
+        await inbox.load()
+        do { _ = try await inbox.detail("apq_anotherrequest"); XCTFail("Mismatched detail must be refused") }
+        catch { XCTAssertNil(inbox.review) }
+        service.pauseGet = true
+        let pending = Task { try await inbox.detail(service.item.id) }
+        while service.getContinuation == nil { await Task.yield() }
+        service.approvalScope = "another-workspace"
+        service.scopeUpdates.send(service.approvalScope)
+        service.getContinuation?.resume()
+        do { _ = try await pending.value; XCTFail("Late detail must not escape") }
+        catch is CancellationError { }
+        XCTAssertTrue(inbox.items.isEmpty)
+        XCTAssertNil(inbox.review)
+    }
+    func testDetailRefusalPurgesOwnerDataAndSettledRequestCannotQueue() async throws {
+        let service = Service(item: try Self.item())
+        let inbox = OwnerApprovalInbox(service: service)
+        await inbox.load()
+        service.item = try Self.item(overrides: ["status": "denied"])
+        let detail = try await inbox.detail(service.item.id)
+        XCTAssertTrue(inbox.items.isEmpty)
+        XCTAssertEqual(inbox.done.first?.status, "denied")
+        await inbox.queue(detail, decision: .approve)
+        XCTAssertEqual(service.preparations, 0)
+        service.getFailure = .http(403)
+        do { _ = try await inbox.detail(detail.id); XCTFail("Auth refusal must escape") }
+        catch { }
+        XCTAssertTrue(inbox.items.isEmpty)
+        XCTAssertTrue(inbox.done.isEmpty)
+        XCTAssertTrue(inbox.needsRefresh)
+        XCTAssertFalse(inbox.supportsDecisions)
     }
 
     func testCanonicalEnvelopeCardAndWireBodies() throws {

@@ -248,6 +248,7 @@ struct RelayWorkspaceView: View {
             if client.paired { await requestNotifications() }
             if let id = RelayPushState.shared.pendingConversationID { await openNotificationConversation(id) }
             if RelayPushState.shared.pendingChannelName != nil { consumePendingChannelNotification() }
+            consumePendingOwnerInboxNotification()
             while !Task.isCancelled {
                 // Reconcile presence as well as messages: saved DM threads do
                 // not tell us whether their peer is still on the relay.
@@ -297,6 +298,7 @@ struct RelayWorkspaceView: View {
             if paired {
                 Task { await requestNotifications() }
             } else {
+                RelayPushState.shared.pendingOwnerInbox = false
                 selected = nil
                 phonePath = []
                 messageDraft = ""
@@ -391,6 +393,9 @@ struct RelayWorkspaceView: View {
         .onReceive(NotificationCenter.default.publisher(for: RelayPushState.openConversation)) { event in
             if let id = event.object as? String { Task { await openNotificationConversation(id) } }
         }
+        .onReceive(NotificationCenter.default.publisher(for: RelayPushState.openOwnerInbox)) { _ in
+            consumePendingOwnerInboxNotification()
+        }
         .onReceive(NotificationCenter.default.publisher(for: RelayPushState.messageArrived)) { event in
             if let id = event.object as? String { Task { await refreshForPush(conversationID: id) } }
         }
@@ -431,6 +436,15 @@ struct RelayWorkspaceView: View {
             UIApplication.shared.registerForRemoteNotifications()
             if let token = RelayPushState.shared.token { await client.registerPushToken(token) }
         }
+    }
+
+    private func consumePendingOwnerInboxNotification() {
+        #if RELAY_STAGING
+        guard RelayPushState.shared.takePendingOwnerInbox(signedIn: client.paired) else { return }
+        // Always read the canonical Inbox in the current signed-in workspace.
+        // The payload cannot select a workspace, prepare or confirm a decision.
+        alphaNavigate(.inbox)
+        #endif
     }
 
     private func openNotificationConversation(_ id: String) async {
@@ -507,6 +521,15 @@ struct RelayWorkspaceView: View {
                 }
             }
         }.id(client.approvalScope)
+            .task {
+                #if DEBUG
+                if OwnerApprovalFixture.enabled, ProcessInfo.processInfo.arguments.contains("-RelayUITestOwnerPush"),
+                   let hint = OwnerInboxPush(["owner_inbox": ["version": 1, "notification_id": "fixture-notification"]]) {
+                    _ = RelayPushState.shared.receiveOwnerInboxPush(hint, tapped: true)
+                }
+                #endif
+                consumePendingOwnerInboxNotification()
+            }
     }
     private var alphaSessionHeader: AnyView? {
         guard let route = phonePath.last else { return nil }

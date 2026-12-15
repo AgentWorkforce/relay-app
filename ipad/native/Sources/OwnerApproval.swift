@@ -321,6 +321,31 @@ extension OwnerApprovalServing {
             notice = (error as? OwnerApprovalFailure)?.localizedDescription ?? OwnerApprovalFailure.http(503).localizedDescription
         }
     }
+    /// Detail is re-read from the same human route before presenting its actions.
+    /// Refreshing cannot carry a response across a sign-out or token rotation.
+    func detail(_ id: String) async throws -> OwnerApprovalRequest {
+        let started = generation
+        guard current(started), review == nil else { throw CancellationError() }
+        let item: OwnerApprovalRequest
+        do { item = try await service.getApprovalRequest(id) }
+        catch {
+            guard current(started) else { throw CancellationError() }
+            if (error as? OwnerApprovalFailure)?.requiresSignIn == true {
+                reset()
+                notice = (error as? OwnerApprovalFailure)?.localizedDescription
+            }
+            throw error
+        }
+        guard current(started), review == nil else { throw CancellationError() }
+        guard item.id == id else { throw OwnerApprovalFailure.invalidResponse }
+        if item.status == "pending" {
+            if let index = items.firstIndex(where: { $0.id == id }) { items[index] = item }
+        } else {
+            items.removeAll { $0.id == id }
+            if ["approved", "denied", "answered"].contains(item.status) { remember(item) }
+        }
+        return item
+    }
     func queue(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String? = nil, choiceID: String? = nil, now: Date = .now) async {
         guard !busy, current(generation), review == nil, !needsRefresh, supportsDecisions, items.contains(item) else { return }
         let answer = answer?.trimmingCharacters(in: .whitespacesAndNewlines)
