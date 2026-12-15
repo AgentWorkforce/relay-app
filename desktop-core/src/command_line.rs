@@ -16,6 +16,8 @@ const CORE_COMMANDS: &[(&str, &str)] = &[
     ("whoami", "Print the calling session's name and address"),
     ("fetch-attachment", "Fetch an attachment the session was sent"),
     ("connect-send", "Send to the Relay Connect room the session joined"),
+    ("ask-owner-question", "Raise a blocker in the owner's Agent Relay inbox"),
+    ("get-owner-question", "Check a question sent to the owner's inbox"),
     ("subscribe-channel", "Join or leave a channel as the calling session"),
     ("socket-request", "Make a documented session-scoped request"),
     ("settings", "Print or change Agent Relay's settings"),
