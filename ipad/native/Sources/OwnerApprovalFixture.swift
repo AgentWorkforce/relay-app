@@ -43,7 +43,8 @@ import Foundation
         requests = [approval, question]
     }
     func loadApprovalInbox() async throws -> OwnerApprovalEnvelope {
-        try OwnerApprovalCodec.decode(OwnerApprovalEnvelope.self, from: [
+        if ProcessInfo.processInfo.arguments.contains("-RelayUITestOwnerApprovalForbidden") { throw OwnerApprovalFailure.http(403) }
+        return try OwnerApprovalCodec.decode(OwnerApprovalEnvelope.self, from: [
             "items": requests.filter { $0["status"] as? String == "pending" }, "truncated": false,
             "capabilities": ["owner_confirmation_v1": ["version": 1, "human_client_only": true, "max_age_seconds": 300]]
         ])

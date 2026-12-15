@@ -1,3 +1,127 @@
+# Staging Alpha verification — 1.1 (70)
+
+Build 70 adds native request-detail actions and generic approval-push routing on
+`3e974c23ebe749d1a94de2e0197e0250b16903e3`. Staging configurations advance to 70;
+production stays 64. No backend, signing, deployment or TestFlight operation.
+
+## Approvals and notifications
+
+The existing Inbox already lists both owner approval requests (`apq_`) and
+questions (`huq_`). These are the dashboard's `delegation_approval_requests`
+records, not a separate mobile approval queue. Its native API is
+`GET /api/v1/workspaces/:workspace/delegates/inbox?inbox_version=1&limit=100`,
+with detail `GET .../inbox/requests/:request`. Preparation is
+`POST .../requests/:request/confirmations`; confirmation is
+`POST .../requests/:request/confirmations/:confirmation`. It uses the native
+owner bearer exclusively. There is no fallback to an agent token or the older
+one-step dashboard decision route.
+
+Tapping a row now re-reads its detail from the authorized owner endpoint and
+shows complete conditions plus equal Deny/Approve controls in a native sheet.
+They queue a verified confirmation card; a second explicit confirmation sends
+the decision. Expired/settled requests cannot queue. A scope change discards a
+late detail response; an auth refusal purges cached owner data. The design
+reference remains `relay-mobile-prototype` at
+`bc01b257192124573ca298cecd2612d7d6d70a7f`, `src/app/r/[id].tsx` and `inbox.tsx`.
+No prototype implementation or runtime was copied.
+
+Alpha recognizes the receiver's exact generic hint:
+`owner_inbox: {version: 1, notification_id: "opaque-id"}`. Foreground duplicates
+are suppressed with a bounded, persistent 512-ID journal containing no request
+content or credentials. A tap opens the current signed-in workspace's canonical
+Inbox, including a cold launch. A prior display does not consume the tap. Unknown
+versions and malformed hints do not route. Payload URLs, workspaces and decisions
+are ignored. No lock-screen approval action is registered. Existing foreground
+Inbox refresh and 30-second polling remain; push does not grant authority.
+
+APNs registration/deletion already use Relaycast `PUT/DELETE
+/v1/mobile/push-device` with the authenticated human messaging agent, token,
+environment and `apns_topic: com.agentworkforce.relayipad.alpha`. TestFlight uses
+production APNs; a Debug development build uses sandbox. A registered token or
+simulated hint does not prove physical-device delivery.
+
+## Backend gaps and diagnosis limits (source checked Dec 15)
+
+* Control main `4922aac0e6b280f196b45a73a40a62d9d8e4f2d0` does not admit native
+  iOS owner bearers. PR #467, head
+  `7c12cf860ad20cb711838d3b4858b6d8e033aaf6`, remains open and adds consent/PKCE,
+  exact-session owner admission and migrations 0117/0120. Actual staging
+  revision/ledger is unverified; the earlier rollout is still held. Existing
+  generic sign-ins do not gain owner authority from an app update. After an
+  authorized backend rollout a fresh native browser consent/sign-in is required.
+* Hosted Cloud main `9b5886fe684833a36740deb99dac5b9525721d44` has the older
+  dashboard human-session API. Its confirmation/notification integration is
+  open PR #7028, and native owner bearer admission is open #7030. For this
+  self-host staging origin Control is the relevant authoritative backend.
+* Relaycast main `f4916885ddf28f01ad39e62103b2f8465e84f8f5` registers devices and
+  sends ordinary message pushes, but hard-codes the production bundle topic.
+  PR #412 (`8f45a58c7026ec4a97d6f3d4bff009d4cbe22495`) adds the dedicated
+  `POST /v1/notifications/owner-inbox` receiver, scoped owner-to-human binding,
+  durable receipts, queue/consumer and generic APNs. Stacked #413
+  (`9f6eb871f4b491429529ef70d20690fd1d802795`) adds per-device Alpha topic routing.
+  Both are open; #413 requires migrations 0094, 0095, 0096 in order. Authorized
+  operator provisioning must bind the exact authoritative workspace/owner to
+  its Relaycast human, configure the dedicated producer credential and queue,
+  and verify APNs key coverage for the Alpha topic and environment. No provisioning
+  or key inspection was performed here.
+* Control `src/human-inbox/engine.ts:enqueueInboxAlerts` (and Cloud's paired
+  confirmation adapter) queues only **urgent/blocking** creation. Normal approvals
+  get no outbox row or immediate dispatch wake. Push for **every** new approval
+  needs a backend policy change to enqueue normal approval creation and wake
+  dispatch too, preserving transactional idempotency and settlement. No server
+  patch was made. The configured Control adapter dispatches through the dedicated
+  receiver only when an eligible encrypted `human_inbox_alert_producers` record
+  exists; ordinary DM push registration is insufficient.
+
+A missing mobile screen or an alternative dashboard request type is not the
+source-level cause: the app already has the correct list and decision contracts.
+A fresh staging probe at 2026-12-15 05:33:05 UTC sent the exact app start
+body (ios_native, client name, PKCE S256) to
+`https://api.public-staging.agentrelay.com/cloud/api/v1/auth/device/start`.
+It returned HTTP 201 but its approval URL contained only `user_code`, without
+`client_kind=ios_native`. This matches the pre-#467 start path, not the native
+consent URL emitted by the candidate. The ephemeral grant was not approved or
+redeemed. No user/device codes, verifier or credentials were retained in the
+redacted receipt (`ios-alpha-70-device-start-redacted.json`, outside the repo).
+An old device grant is rejected locally before the list call; an unrolled native
+backend rejects the bearer. The installed phone's marker presence and exact
+Inbox HTTP status/code were requested from the lead without credentials and
+remain unmeasured. Do not turn an open PR or a contract fixture into live deployment,
+authentication or push-delivery evidence. Real end-to-end delivery and owner
+decisions remain blocked by those backend rollout/provisioning gates.
+
+## Build 70 validation
+
+Xcode 27.0 (27A266a), iPhone 17 Pro arm64 simulator, iOS 27.0 (24A434),
+UDID `53ABB757-3E0F-4819-836A-987E029DF4D8`. DerivedData and SourcePackages
+remain on Paris Drive, `TMPDIR=/tmp`, two build jobs, serial tests. Internal
+free space stayed about 12 GiB, above the 2 GiB stop threshold.
+
+* Final units: **745 passed, 1 production-only skipped, 0 failures**.
+  Receipt `ios-alpha-70-final-unit.xcresult`, plus `.log` and `-summary.json`.
+* Full staging UI regression: **16 passed, 1 opt-in live-sign-in skipped,
+  0 failures**. Receipt `ios-alpha-70-ui.xcresult`, plus `.log` and `-summary.json`.
+  New paths cover detail approval, detail denial, simulated push-tap navigation
+  without any decision call, and auth refusal instead of an empty Inbox. Existing
+  Sessions, Settings, log, swipe, conflict and response-loss paths also passed.
+* Eight new unit cases cover fresh/stale/refused details, settlement, malformed
+  or future hints, bounded persistent deduplication and sign-in/tap routing.
+* [Simulator captures](verification/approvals-70/README.md) are synthetic and
+  unmodified. They do not prove a real owner decision or physical APNs delivery.
+  The live sign-in test requires the person's browser consent; no consent,
+  real approval decision or token exchange was performed by these fixtures.
+
+Unsigned arm64 Staging Release **passed** (`ios-alpha-70-release.log`), with
+built Info.plist confirming `com.agentworkforce.relayipad.alpha`, `1.1 (70)`.
+Public-source guard and whitespace checks passed. Final unit receipt spans
+05:38:35–05:39:08 UTC and UI receipt 05:31:34–05:38:00 UTC on Dec 15, 2026.
+Full exact commands are in the local `ios-alpha-70-evidence-packet.md`; regenerate
+the ignored project with `xcodegen generate --spec ipad/native/project.yml`
+before archiving. No signed archive or upload was made. Earlier macOS/GTK host
+limitations remain recorded below; no Desktop source changed.
+
+---
+
 # Staging Alpha verification — 1.1 (69)
 
 Build 69 makes the staging agent detail a native session log using the aesthetics

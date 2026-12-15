@@ -142,6 +142,52 @@ final class OwnerApprovalUITests: XCTestCase {
         report(app, contains: "confirms=1")
     }
 
+    func testDetailReReadsConditionsAndQueuesApprovalForExplicitConfirmation() throws {
+        let app = try open()
+        app.buttons["Owner request details apq_fixtureapproval"].tap()
+        XCTAssertTrue(app.navigationBars["Request details"].waitForExistence(timeout: 10))
+        let approve = app.buttons["Queue detail approve"]
+        XCTAssertTrue(approve.waitForExistence(timeout: 10))
+        if !approve.isHittable { app.swipeUp() }
+        attach(app, "approval-detail")
+        approve.tap()
+        report(app, contains: "confirms=0")
+        confirm(app)
+        XCTAssertTrue(app.staticTexts["Decision confirmed: approved."].waitForExistence(timeout: 10))
+        report(app, contains: "confirms=1")
+    }
+    func testDetailDenialStillNeedsExplicitConfirmation() throws {
+        let app = try open()
+        app.buttons["Owner request details apq_fixtureapproval"].tap()
+        let deny = app.buttons["Queue detail deny"]
+        XCTAssertTrue(deny.waitForExistence(timeout: 10))
+        if !deny.isHittable { app.swipeUp() }
+        deny.tap()
+        report(app, contains: "confirms=0")
+        confirm(app)
+        XCTAssertTrue(app.staticTexts["Decision confirmed: denied."].waitForExistence(timeout: 10))
+    }
+    func testGenericPushTapOpensCanonicalInboxWithoutDeciding() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestOwnerApprovals", "-RelayUITestOwnerPush"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].waitForExistence(timeout: 10))
+        report(app, contains: "prepares=0 confirms=0")
+        attach(app, "approval-push-inbox")
+    }
+    func testAuthRefusalShowsUnavailableRatherThanEmptyInbox() throws {
+        let app = XCUIApplication()
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestOwnerApprovals", "-RelayUITestOwnerPush", "-RelayUITestOwnerApprovalForbidden"]
+        app.launch()
+        XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 15))
+        XCTAssertTrue(app.staticTexts["Sign in again with your own account to review approvals."].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Your inbox is unavailable"].exists)
+        XCTAssertFalse(app.staticTexts["Nothing needs you right now"].exists)
+        XCTAssertFalse(app.buttons["Queue approval"].exists)
+        report(app, contains: "prepares=0 confirms=0")
+    }
+
     /// Opt-in real staging canary. A person approves the displayed device code
     /// in their own browser; this test never substitutes a bearer or approval.
     func testLiveStagingSignIn() throws {
