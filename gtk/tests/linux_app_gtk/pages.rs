@@ -1386,21 +1386,27 @@ fn chat_does_not_offer_workspace_skip_as_a_local_assistant(runtime: &tokio::runt
 fn chat_draws_an_image_posted_over_relay(runtime: &tokio::runtime::Runtime) {
     let data = tempfile::tempdir().unwrap();
     // Put back the caller's data folder even when an assertion fails.
+    const DATA_ENV: &str = if cfg!(target_os = "macos") {
+        "HOME"
+    } else {
+        "XDG_DATA_HOME"
+    };
     struct Restore(Option<std::ffi::OsString>);
     impl Drop for Restore {
         fn drop(&mut self) {
             match self.0.take() {
-                Some(value) => std::env::set_var("XDG_DATA_HOME", value),
-                None => std::env::remove_var("XDG_DATA_HOME"),
+                Some(value) => std::env::set_var(DATA_ENV, value),
+                None => std::env::remove_var(DATA_ENV),
             }
         }
     }
-    let _restore = Restore(std::env::var_os("XDG_DATA_HOME"));
-    std::env::set_var("XDG_DATA_HOME", data.path());
-    let saved = data
-        .path()
-        .join(agent_relay_node::relay::app_store::APP_ID)
-        .join("attachments/file_1");
+    let _restore = Restore(std::env::var_os(DATA_ENV));
+    std::env::set_var(DATA_ENV, data.path());
+    let saved = agent_relay_node::relay::app_store::default_data_dir(
+        &|key| std::env::var(key).ok(),
+        data.path(),
+    )
+    .join("attachments/file_1");
     std::fs::create_dir_all(&saved).unwrap();
     // Solid squares in colours nothing else in the window uses: red for the
     // screenshot the person posted, blue for the one an agent sent.

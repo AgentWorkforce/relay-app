@@ -9,7 +9,7 @@ import Vision
     ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height]
 }
 
-@MainActor private func titleInk(_ bitmap: NSBitmapImageRep, size: CGSize, near rect: CGRect) throws -> CGRect {
+@MainActor func leadingGlyphInk(_ bitmap: NSBitmapImageRep, size: CGSize, near rect: CGRect, minimumWidth: CGFloat = 2) throws -> CGRect {
     // OCR/native rectangles only locate a small search region. Measure the
     // rendered ink itself in both states, at the bitmap's actual scale.
     let sx = CGFloat(bitmap.pixelsWide) / size.width
@@ -50,7 +50,7 @@ import Vision
         // right edge touches the left boundary of this sample, unlike the first glyph.
         guard minX > 0 else { continue }
         // Exclude the thin insertion caret and horizontal focus decoration.
-        if b.width >= 2 && b.height >= 5 { components.append(b) }
+        if b.width >= minimumWidth && b.height >= 5 { components.append(b) }
     }
     return try XCTUnwrap(components.min(by: { $0.minX < $1.minX }))
 }
@@ -185,7 +185,7 @@ import Vision
             try snapshot("resting")
             let beforeTitle = try XCTUnwrap(resting[title])
             XCTAssertLessThan(rename.minX - beforeTitle.maxX, 45, "Rename stays beside the visible session title")
-            let beforeInk = try titleInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: beforeTitle)
+            let beforeInk = try leadingGlyphInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: beforeTitle)
             clickTitleControl(CGPoint(x: rename.midX, y: rename.midY), window: window)
             try await settle()
             let field = try XCTUnwrap(window.firstResponder as? NSTextView)
@@ -209,7 +209,7 @@ import Vision
             // resting label. Capture this before the later diagnostic frame.
             let nativeLine = window.convertFromScreen(field.firstRect(
                 forCharacterRange: NSRange(location: 0, length: 1), actualRange: nil))
-            let editingInk = try titleInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: nativeLine)
+            let editingInk = try leadingGlyphInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: nativeLine)
             try JSONSerialization.data(withJSONObject: ["resting": titleRect(beforeInk), "editing": titleRect(editingInk)],
                 options: [.prettyPrinted, .sortedKeys]).write(to: diagnostic("ink-bounds").appendingPathExtension("json"))
             try snapshot("editing")

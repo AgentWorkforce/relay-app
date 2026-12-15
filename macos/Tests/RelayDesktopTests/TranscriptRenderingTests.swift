@@ -91,7 +91,15 @@ import Vision
         XCTAssertFalse(try recognized(in: host).contains { $0.text.contains("Image unavailable") })
         let header = try wordBounds("Messages", in: host, regions: leading)
         let value = try wordBounds("Interruptions", in: host, regions: leading)
-        XCTAssertEqual(header.minX * host.bounds.width, value.minX * host.bounds.width, accuracy: 8,
+        // Vision estimates a word offset inside a whole row. Use that estimate
+        // to locate the rendered first glyph, including the narrow I in Interruptions.
+        let bitmap = try SessionRenderFixture.bitmap(for: host)
+        func columnStart(_ box: CGRect) throws -> CGFloat {
+            let size = host.bounds.size
+            let rect = box.applying(CGAffineTransform(scaleX: size.width, y: size.height))
+            return try leadingGlyphInk(bitmap, size: size, near: rect, minimumWidth: 1).minX
+        }
+        XCTAssertEqual(try columnStart(header), try columnStart(value), accuracy: 8,
                        "The rendered Markdown must align table columns; a zero budget would render raw pipes with different offsets")
         let overflowHeader = try wordBounds("Overflow", in: host, regions: leading)
         let overflowValue = try wordBounds("Boundary", in: host, regions: leading)
