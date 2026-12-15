@@ -1,6 +1,5 @@
-//! The groups an uploaded session is shared with, read and removed as the
-//! signed-in person (`sessions.access_groups.list`,
-//! `sessions.access_groups.remove`). Granting is not offered here.
+//! Directory-group sharing as the signed-in person. Lists, grants and
+//! removals use the workspace the session was uploaded to.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -22,7 +21,17 @@ pub struct SessionAccessGroupRemoveParams {
     pub group_id: String,
 }
 
-/// What a list or a remove left the session's groups as.
+/// `sessions.access_groups.add`'s parameters.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct SessionAccessGroupAddParams {
+    pub session_id: String,
+    /// The directory group's UUID, never its display name.
+    pub group_id: String,
+}
+
+/// Current session groups, or available directory groups for the picker.
+/// `sessions.access_groups.directory` uses the same session-scoped params
+/// to resolve the upload workspace; it reads that workspace's directory.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 pub struct SessionAccessGroupsAnswer {
     pub outcome: SessionAccessGroupsOutcome,
@@ -38,6 +47,9 @@ pub struct SessionAccessGroupsAnswer {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 pub struct SessionAccessGroup {
     pub group_id: String,
+    /// Human-readable directory name; older servers may omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     /// `r`, `w` or `rw`, as the server sent it.
     pub perm: String,
     /// `active` or `tombstoned`, as the server sent it. A tombstoned group is

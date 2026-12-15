@@ -126,6 +126,8 @@ public enum CoreMethod {
     public static let sessionsOverviewEvents = "sessions.overview.events"
     public static let sessionsCloudTranscript = "sessions.cloud_transcript"
     public static let sessionsAccessGroupsList = "sessions.access_groups.list"
+    public static let sessionsAccessGroupsDirectory = "sessions.access_groups.directory"
+    public static let sessionsAccessGroupsAdd = "sessions.access_groups.add"
     public static let sessionsAccessGroupsRemove = "sessions.access_groups.remove"
     public static let loginItemSet = "login_item.set"
     public static let loginItemStatus = "login_item.status"
@@ -8641,6 +8643,8 @@ public struct Service: Codable, Equatable, Hashable, Sendable {
 /// One group the session is shared with. Its number on the server (`gid`)
 /// is never kept: it is neither shown nor sent back.
 public struct SessionAccessGroup: Codable, Equatable, Hashable, Sendable {
+    /// Human-readable directory name; older servers may omit it.
+    public let displayName: String?
     public let groupId: String
     /// `r`, `w` or `rw`, as the server sent it.
     public let perm: String
@@ -8648,13 +8652,15 @@ public struct SessionAccessGroup: Codable, Equatable, Hashable, Sendable {
     /// still on the session's access list, so it is shown like any other.
     public let state: String
 
-    public init(groupId: String, perm: String, state: String) {
+    public init(displayName: String? = nil, groupId: String, perm: String, state: String) {
+        self.displayName = displayName
         self.groupId = groupId
         self.perm = perm
         self.state = state
     }
 
     enum CodingKeys: String, CodingKey {
+        case displayName = "display_name"
         case groupId = "group_id"
         case perm
         case state
@@ -8662,6 +8668,7 @@ public struct SessionAccessGroup: Codable, Equatable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
         self.groupId = try c.decode(String.self, forKey: .groupId)
         self.perm = try c.decode(String.self, forKey: .perm)
         self.state = try c.decode(String.self, forKey: .state)
@@ -8669,9 +8676,39 @@ public struct SessionAccessGroup: Codable, Equatable, Hashable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.displayName, forKey: .displayName)
         try c.encode(self.groupId, forKey: .groupId)
         try c.encode(self.perm, forKey: .perm)
         try c.encode(self.state, forKey: .state)
+    }
+}
+
+/// `sessions.access_groups.add`'s parameters.
+public struct SessionAccessGroupAddParams: Codable, Equatable, Hashable, Sendable {
+    /// The directory group's UUID, never its display name.
+    public let groupId: String
+    public let sessionId: String
+
+    public init(groupId: String, sessionId: String) {
+        self.groupId = groupId
+        self.sessionId = sessionId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case groupId = "group_id"
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.groupId = try c.decode(String.self, forKey: .groupId)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.groupId, forKey: .groupId)
+        try c.encode(self.sessionId, forKey: .sessionId)
     }
 }
 
@@ -8704,7 +8741,9 @@ public struct SessionAccessGroupRemoveParams: Codable, Equatable, Hashable, Send
     }
 }
 
-/// What a list or a remove left the session's groups as.
+/// Current session groups, or available directory groups for the picker.
+/// `sessions.access_groups.directory` uses the same session-scoped params
+/// to resolve the upload workspace; it reads that workspace's directory.
 public struct SessionAccessGroupsAnswer: Codable, Equatable, Hashable, Sendable {
     /// The session's groups when the outcome is `ok`; else empty.
     public let groups: [SessionAccessGroup]
@@ -14727,6 +14766,18 @@ extension CoreClient {
     @discardableResult
     public func sessionsAccessGroupsList(_ params: SessionAccessGroupsParams) async throws -> SessionAccessGroupsAnswer {
         try await call(CoreMethod.sessionsAccessGroupsList, params)
+    }
+
+    /// `sessions.access_groups.directory`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsAccessGroupsDirectory(_ params: SessionAccessGroupsParams) async throws -> SessionAccessGroupsAnswer {
+        try await call(CoreMethod.sessionsAccessGroupsDirectory, params)
+    }
+
+    /// `sessions.access_groups.add`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsAccessGroupsAdd(_ params: SessionAccessGroupAddParams) async throws -> SessionAccessGroupsAnswer {
+        try await call(CoreMethod.sessionsAccessGroupsAdd, params)
     }
 
     /// `sessions.access_groups.remove`; only a core built with an account answers it.

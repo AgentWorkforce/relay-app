@@ -2829,13 +2829,17 @@ fn uploaded_session_shows_and_removes_shared_with_group_chips(
 ) {
     use agent_relay_app::models::LocalSessionRow;
     const GROUP: &str = "0b9f6a52-3f43-4c61-9d4e-2f1f6c1f8e3a";
-    let chip = format!("shared with {GROUP}");
-    let remove_label = format!("Remove shared with {GROUP}");
+    let chip = "shared with Research".to_owned();
+    let remove_label = "Remove shared with Research".to_owned();
     let case = Case::new(runtime);
     case.sign_in();
     case.answer(
         "sessions.access_groups.list",
-        json!({"outcome": "ok", "groups": [{"group_id": GROUP, "perm": "read", "state": "active"}]}),
+        json!({"outcome": "ok", "groups": [{"group_id": GROUP, "display_name": "Research", "perm": "read", "state": "active"}]}),
+    );
+    case.answer(
+        "sessions.access_groups.directory",
+        json!({"outcome":"ok","groups":[{"group_id": GROUP,"display_name":"Research","perm":"r","state":"active"}]}),
     );
     case.answer(
         "sessions.access_groups.remove",
@@ -2898,6 +2902,36 @@ fn uploaded_session_shows_and_removes_shared_with_group_chips(
     case.pump(|_| !shows(&chip));
     assert!(!shows(refused));
     assert!(remove_button().is_none());
+
+    // The directory picker displays the name, but grants by UUID.
+    case.pump(|_| !case.called("sessions.access_groups.directory").is_empty());
+    let mut picker = None;
+    walk(window.upcast_ref(), &mut |widget| {
+        if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
+            if menu.label().as_deref() == Some("Add group") && menu.is_mapped() { picker = Some(menu.clone()); }
+        }
+    });
+    let picker = picker.expect("an authorized uploaded session has Add group");
+    case.answer("sessions.access_groups.add", json!({"outcome":"failed","groups":[],"message":"That group no longer exists."}));
+    picker.popup();
+    case.settle();
+    let popover = picker.popover().unwrap();
+    buttons(&popover, "Research").first().expect("picker offers the display name").emit_clicked();
+    case.pump(|_| shows("That group no longer exists."));
+    assert!(!shows(&chip), "a refused grant does not invent a chip");
+    case.answer("sessions.access_groups.add", json!({"outcome":"ok","groups":[{"group_id":GROUP,"display_name":"Research","perm":"r","state":"active"}]}));
+    picker.popup();
+    case.settle();
+    buttons(&popover, "Research").first().unwrap().emit_clicked();
+    case.pump(|_| shows(&chip));
+    let sent = case.called("sessions.access_groups.add");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["group_id"], GROUP);
+    assert_eq!(sent[1]["session_id"], "one");
+    picker.popup();
+    case.settle();
+    assert!(buttons(&popover, "Research").is_empty(), "existing grants cannot be picked twice");
+    picker.popdown();
 
     let reads = case.called("sessions.access_groups.list").len();
     let not_shared = LocalSessionRow {

@@ -5,7 +5,8 @@
 //! `/workspaces/{workspaceId}/sessions/{sessionId}/access/groups`, read
 //! (`GET`) and narrowed (`DELETE` with `{"groupId":…}`) with the same person
 //! bearer the core sends on its other Cloud calls; never a workspace or
-//! service credential. Granting is not offered here. The workspace is the
+//! service credential. POST grants one directory group an `r` entry; the
+//! picker reads `/workspaces/{workspaceId}/directory/groups`. The workspace is the
 //! one the session was uploaded to: the attached history install's, which
 //! is what the session's Uploaded status attests. While that is unknown no
 //! request is made; the account's own workspace is never used instead.
@@ -70,7 +71,7 @@ where
 /// may or may not have happened is never repeated: the list is read again.
 /// Only a `409 directory_stale`, which wrote nothing, is sent once more.
 pub async fn remove<F, Fut>(
-    mut send: F,
+    send: F,
     group_id: &str,
     stale_retry: Duration,
 ) -> SessionAccessGroupsAnswer
@@ -78,14 +79,34 @@ where
     F: FnMut(&'static str, Option<Value>) -> Fut,
     Fut: Future<Output = Result<Answer, Unreachable>>,
 {
-    let answer = match unless_stale(
-        &mut send,
-        "DELETE",
-        Some(remove_body(group_id)),
-        stale_retry,
-    )
-    .await
-    {
+    change(send, "DELETE", remove_body(group_id), stale_retry).await
+}
+
+/// Grants a directory group read access. Unknown outcomes are reconciled
+/// by GET, never by replaying a potentially successful POST.
+pub async fn add<F, Fut>(
+    send: F,
+    group_id: &str,
+    stale_retry: Duration,
+) -> SessionAccessGroupsAnswer
+where
+    F: FnMut(&'static str, Option<Value>) -> Fut,
+    Fut: Future<Output = Result<Answer, Unreachable>>,
+{
+    change(send, "POST", json!({ "groupId": group_id }), stale_retry).await
+}
+
+async fn change<F, Fut>(
+    mut send: F,
+    method: &'static str,
+    body: Value,
+    stale_retry: Duration,
+) -> SessionAccessGroupsAnswer
+where
+    F: FnMut(&'static str, Option<Value>) -> Fut,
+    Fut: Future<Output = Result<Answer, Unreachable>>,
+{
+    let answer = match unless_stale(&mut send, method, Some(body), stale_retry).await {
         Ok(answer) => answer,
         Err(Unreachable) => {
             return reread(
@@ -99,7 +120,7 @@ where
     if answer.ok() {
         return match groups(&answer) {
             Some(groups) => current(groups, None),
-            None => reread(send, "Removed. Showing sharing as it is now.", stale_retry).await,
+            None => reread(send, "Updated. Showing sharing as it is now.", stale_retry).await,
         };
     }
     if is_stale(&answer) {
@@ -122,7 +143,14 @@ where
             )
             .await
         }
-        status => failed(refusal(status, code(&answer.body).as_deref())),
+        status => {
+            let message = refusal(status, code(&answer.body).as_deref());
+            failed(&if method == "POST" {
+                message.replace("remove", "add")
+            } else {
+                message.into()
+            })
+        }
     }
 }
 
@@ -204,15 +232,76 @@ pub fn groups(answer: &Answer) -> Option<Vec<SessionAccessGroup>> {
     Some(
         rows.iter()
             .filter_map(|row| {
-                let group_id = row.get("groupId")?.as_str()?.trim();
+                let group_id = row
+                    .get("groupId")
+                    .or_else(|| row.get("group_id"))?
+                    .as_str()?
+                    .trim();
                 is_uuid(group_id).then(|| SessionAccessGroup {
                     group_id: group_id.to_owned(),
+                    display_name: display_name(row),
                     perm: text(row, "perm").unwrap_or_default(),
                     state: text(row, "state").unwrap_or_else(|| "active".into()),
                 })
             })
             .collect(),
     )
+}
+
+fn display_name(row: &Value) -> Option<String> {
+    text(row, "display_name")
+        .or_else(|| text(row, "displayName"))
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty())
+}
+
+/// Directory rows use `id` and `display_name`; tolerate camelCase names,
+/// an optional data envelope (Answer::inner), and unknown fields. Skip
+/// malformed ids and inactive rows; never offer a tombstoned grant.
+pub fn directory_groups(answer: &Answer) -> Option<Vec<SessionAccessGroup>> {
+    let inner = answer.inner();
+    let rows = inner.get("groups").unwrap_or(inner).as_array()?;
+    let mut groups = Vec::new();
+    for row in rows {
+        let Some(id) = row
+            .get("id")
+            .or_else(|| row.get("group_id"))
+            .or_else(|| row.get("groupId"))
+            .and_then(Value::as_str)
+        else {
+            continue;
+        };
+        let id = id.trim();
+        if !is_uuid(id)
+            || text(row, "state").is_some_and(|state| state != "active")
+            || groups
+                .iter()
+                .any(|group: &SessionAccessGroup| group.group_id == id)
+        {
+            continue;
+        }
+        groups.push(SessionAccessGroup {
+            group_id: id.into(),
+            display_name: display_name(row),
+            perm: "r".into(),
+            state: "active".into(),
+        });
+    }
+    Some(groups)
+}
+
+pub async fn directory<F, Fut>(mut send: F, stale_retry: Duration) -> SessionAccessGroupsAnswer
+where
+    F: FnMut(&'static str, Option<Value>) -> Fut,
+    Fut: Future<Output = Result<Answer, Unreachable>>,
+{
+    match unless_stale(&mut send, "GET", None, stale_retry).await {
+        Ok(answer) if answer.ok() => directory_groups(&answer)
+            .map(|groups| current(groups, None))
+            .unwrap_or_else(unavailable),
+        Ok(answer) if is_stale(&answer) => failed(STALE_MESSAGE),
+        _ => unavailable(),
+    }
 }
 
 fn text(row: &Value, key: &str) -> Option<String> {
@@ -251,6 +340,10 @@ fn failed(message: &str) -> SessionAccessGroupsAnswer {
         groups: Vec::new(),
         message: Some(message.into()),
     }
+}
+
+pub fn directory_path(workspace_id: &str) -> String {
+    format!("/workspaces/{}/directory/groups", segment(workspace_id))
 }
 
 /// The session's access-groups route in `workspace_id`.
@@ -337,13 +430,64 @@ pub async fn call(
     let cloud = &*core.plugins.cloud;
     if !matches!(
         method,
-        method::SessionAccessGroupsList::NAME | method::SessionAccessGroupsRemove::NAME
+        method::SessionAccessGroupsList::NAME
+            | method::SessionAccessGroupsRemove::NAME
+            | method::SessionAccessGroupsAdd::NAME
+            | method::SessionAccessGroupsDirectory::NAME
     ) {
         return None;
     }
     let upload_target = uploader.target();
     let upload_target = upload_target.as_ref();
     match method {
+        method::SessionAccessGroupsDirectory::NAME => Some(
+            answer::<method::SessionAccessGroupsDirectory, _>(raw, |params| async move {
+                let Some((site, access_path)) = route(upload_target, &params.session_id) else {
+                    return Ok(unavailable());
+                };
+                // A successful access-list read is required before offering
+                // directory groups, including for direct local RPC callers.
+                let access = list(
+                    |method, body| as_person(cloud, &site, method, &access_path, body),
+                    STALE_RETRY,
+                )
+                .await;
+                if access.outcome != SessionAccessGroupsOutcome::Ok {
+                    return Ok(unavailable());
+                }
+                let workspace = upload_target
+                    .and_then(|target| target.workspace_id.as_deref())
+                    .unwrap()
+                    .trim();
+                let path = directory_path(workspace);
+                Ok(directory(
+                    |method, body| as_person(cloud, &site, method, &path, body),
+                    STALE_RETRY,
+                )
+                .await)
+            })
+            .await,
+        ),
+        method::SessionAccessGroupsAdd::NAME => Some(
+            answer::<method::SessionAccessGroupsAdd, _>(raw, |params| async move {
+                let group_id = params.group_id.trim();
+                if !is_uuid(group_id) {
+                    return Err(RpcError::invalid_params("Give the group's id."));
+                }
+                let Some((site, path)) = route(upload_target, &params.session_id) else {
+                    return Ok(failed(
+                        "Sharing can't be changed right now. Try again later.",
+                    ));
+                };
+                Ok(add(
+                    |method, body| as_person(cloud, &site, method, &path, body),
+                    group_id,
+                    STALE_RETRY,
+                )
+                .await)
+            })
+            .await,
+        ),
         method::SessionAccessGroupsList::NAME => Some(
             answer::<method::SessionAccessGroupsList, _>(raw, |params| async move {
                 let Some((site, path)) = route(upload_target, &params.session_id) else {

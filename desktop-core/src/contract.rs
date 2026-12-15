@@ -131,6 +131,8 @@ methods! {
     SessionsOverviewEvents = "sessions.overview.events", SessionOverviewParams => serde_json::Value;
     SessionsCloudTranscript = "sessions.cloud_transcript", CloudTranscriptParams => CloudTranscriptPage;
     SessionAccessGroupsList = "sessions.access_groups.list", SessionAccessGroupsParams => SessionAccessGroupsAnswer;
+    SessionAccessGroupsDirectory = "sessions.access_groups.directory", SessionAccessGroupsParams => SessionAccessGroupsAnswer;
+    SessionAccessGroupsAdd = "sessions.access_groups.add", SessionAccessGroupAddParams => SessionAccessGroupsAnswer;
     SessionAccessGroupsRemove = "sessions.access_groups.remove", SessionAccessGroupRemoveParams => SessionAccessGroupsAnswer;
 
     // Launch at login.

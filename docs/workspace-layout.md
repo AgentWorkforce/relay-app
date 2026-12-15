@@ -1418,18 +1418,40 @@ replaces it, so only the new name is shown and replies come from it, while the
 earlier name only forwards messages sent to it, so nothing sent while renaming
 is lost: the name the session was registered with until it leaves the relay, a
 name a later rename replaced for 24 hours.
-Under an uploaded session's status, chips read *shared with* and the id of
-each group on its Cloud access list (`sessions.access_groups.list`, read with
-the person's sign-in, never a workspace credential, in the workspace the
-session was uploaded to: the attached history install's, never the account's
-own; with that unknown, no chips); each has a remove button
-named `Remove shared with <id>` (`sessions.access_groups.remove`). A list that
-fails (including not found, or not an access admin) shows no chips, silently;
-a refused remove keeps the chips and shows a short note. Groups still being
-updated (`409 directory_stale`, the same request sent once more after 1.5s)
-keep the chips shown, with "Groups are being updated. Try again shortly." A
-conflict or timeout re-reads the list; the remove is never sent again.
-Sessions that aren't uploaded show no chips. Granting is not offered.
+Under an uploaded session's status, chips read *shared with* and the directory
+group's display name, falling back to its UUID when the name is missing or blank.
+`sessions.access_groups.list` reads the Cloud access list with the person's
+sign-in, in the workspace the session was uploaded to: the attached history
+install's, never the account's own. With that workspace unknown no request is
+made. Each chip has `Remove shared with <name>` (`sessions.access_groups.remove`);
+removal always sends the UUID, regardless of the name shown.
+After a successful access-list read, `sessions.access_groups.directory` reads
+`GET /workspaces/{ws}/directory/groups`, accepting `{groups: [{id, display_name}]}`
+(with an optional data envelope). Unknown fields and missing names are tolerated;
+malformed ids and inactive groups are skipped. Directory names also supply chip
+names when an older access-list response omits them.
+An **Add group** menu offers active directory groups by display name, sorted by
+name, excluding groups already granted. Duplicate names include their UUIDs to
+distinguish them. An empty menu says **No groups available**.
+Choosing a group calls `sessions.access_groups.add` with `session_id` and
+`group_id`; the core sends POST access/groups with `{groupId}` to grant `r`.
+Cloud enforces session-owner/access-administrator authorization. The picker is
+shown only after both the access list and directory can be read successfully;
+these are workspace directory groups, unrelated to Topics/Reader work groups,
+organization teams, tags or delegation groups.
+A list that fails (including not found or not an access admin) shows no chips,
+silently. Refused changes keep the chips and show a short note. While changing,
+add and remove controls are disabled; answers for a previous session/account are
+dropped. Groups still being updated (`409 directory_stale`) retry the same
+request once after 1.5s, then keep the chips with "Groups are being updated. Try
+again shortly." A conflict or uncertain outcome re-reads the list instead of
+repeating the write. Sessions that aren't uploaded show no sharing controls.
+This requires relay-control #471, relaygate #56 and the directory-groups admin
+API changes (#478) to be deployed together. The current directory-list endpoint
+in #478 requires a workspace owner/admin; a session owner without that workspace
+role cannot use Add group until the backend permits directory reads for them.
+Older servers continue to show id-only
+chips and omit the picker when the directory endpoint is unavailable.
 Turning Upload session off uses the
 existing cloud-deletion confirmation. Back to sessions keeps the table’s search,
 grouping, collapsed sections, and scroll position.

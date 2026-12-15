@@ -94,12 +94,14 @@ async fn a_list_reads_every_row_ignoring_unknown_fields() {
         vec![
             SessionAccessGroup {
                 group_id: GROUP.into(),
+                display_name: None,
                 perm: "rw".into(),
                 state: "active".into(),
             },
             // Tombstoned rows are still on the access list, so still listed.
             SessionAccessGroup {
                 group_id: OTHER.into(),
+                display_name: None,
                 perm: "r".into(),
                 state: "tombstoned".into(),
             },
@@ -382,13 +384,20 @@ async fn a_list_still_stale_keeps_the_chips_with_a_note() {
         reply(409, json!({ "code": "directory_stale" })),
     ] {
         let (answer, asked) = run_list(vec![stale(), second]).await;
-        assert_eq!(asked, vec![("GET", None), ("GET", None)], "retried once only");
+        assert_eq!(
+            asked,
+            vec![("GET", None), ("GET", None)],
+            "retried once only"
+        );
         // Failed, not Unavailable: the apps keep the chips they show.
         assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Failed);
         assert!(answer.groups.is_empty());
         assert_eq!(answer.message.as_deref(), Some(STALE_MESSAGE));
     }
-    assert_eq!(STALE_MESSAGE, "Groups are being updated. Try again shortly.");
+    assert_eq!(
+        STALE_MESSAGE,
+        "Groups are being updated. Try again shortly."
+    );
 }
 
 #[tokio::test]
@@ -436,7 +445,11 @@ async fn a_stale_remove_sends_the_same_delete_once_more_without_reading() {
 async fn a_remove_still_stale_keeps_the_chips_with_a_note() {
     let (answer, asked) = run_remove(vec![stale(), stale()]).await;
     let delete = ("DELETE", Some(json!({ "groupId": GROUP })));
-    assert_eq!(asked, vec![delete.clone(), delete], "no third send, no read");
+    assert_eq!(
+        asked,
+        vec![delete.clone(), delete],
+        "no third send, no read"
+    );
     assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Failed);
     assert!(answer.groups.is_empty());
     assert_eq!(answer.message.as_deref(), Some(STALE_MESSAGE));
@@ -454,8 +467,12 @@ async fn a_retried_remove_that_then_conflicts_or_times_out_reads_and_never_resen
             "Couldn't confirm the change. Showing sharing as it is now.",
         ),
     ] {
-        let (answer, asked) =
-            run_remove(vec![stale(), second, listed(json!([row(GROUP, 1, "active")]))]).await;
+        let (answer, asked) = run_remove(vec![
+            stale(),
+            second,
+            listed(json!([row(GROUP, 1, "active")])),
+        ])
+        .await;
         assert_eq!(
             asked.iter().map(|(method, _)| *method).collect::<Vec<_>>(),
             vec!["DELETE", "DELETE", "GET"]
@@ -543,8 +560,17 @@ fn without_the_upload_workspace_there_is_no_route() {
     // No install attached, or one that names no workspace: nothing is read,
     // and no other workspace stands in for it.
     assert_eq!(route(None, "session-1"), None);
-    assert_eq!(route(Some(&target("https://agentrelay.com", None)), "session-1"), None);
-    assert_eq!(route(Some(&target("https://agentrelay.com", Some(" "))), "session-1"), None);
+    assert_eq!(
+        route(Some(&target("https://agentrelay.com", None)), "session-1"),
+        None
+    );
+    assert_eq!(
+        route(
+            Some(&target("https://agentrelay.com", Some(" "))),
+            "session-1"
+        ),
+        None
+    );
     let upload = target("https://agentrelay.com", Some("upload-ws"));
     assert_eq!(route(Some(&upload), "  "), None);
     assert_eq!(route(Some(&upload), &"x".repeat(513)), None);
@@ -552,6 +578,140 @@ fn without_the_upload_workspace_there_is_no_route() {
 
 #[test]
 fn sites_compare_without_a_trailing_slash() {
-    assert!(same_site("https://agentrelay.com/", "https://agentrelay.com"));
-    assert!(!same_site("https://agentrelay.com", "https://staging.agentrelay.com"));
+    assert!(same_site(
+        "https://agentrelay.com/",
+        "https://agentrelay.com"
+    ));
+    assert!(!same_site(
+        "https://agentrelay.com",
+        "https://staging.agentrelay.com"
+    ));
+}
+
+#[tokio::test]
+async fn names_are_tolerant_and_do_not_replace_group_ids() {
+    let (answer, _) = run_list(vec![listed(json!([
+        {"groupId": GROUP, "display_name": " Research ", "state": "active"},
+        {"group_id": OTHER, "displayName": "Engineering"},
+    ]))])
+    .await;
+    assert_eq!(ids(&answer), vec![GROUP, OTHER]);
+    assert_eq!(answer.groups[0].display_name.as_deref(), Some("Research"));
+    assert_eq!(
+        answer.groups[1].display_name.as_deref(),
+        Some("Engineering")
+    );
+    let (answer, _) = run_list(vec![listed(json!([
+        {"groupId": GROUP, "display_name": "  "},
+        {"groupId": OTHER, "display_name": 42},
+    ]))])
+    .await;
+    assert!(answer
+        .groups
+        .iter()
+        .all(|group| group.display_name.is_none()));
+}
+
+#[test]
+fn directory_decoding_accepts_envelopes_and_skips_invalid_or_inactive_rows() {
+    for envelope in [false, true] {
+        let raw = json!({"groups": [
+            {"id": GROUP, "display_name": "Research", "unknown": true},
+            {"id": GROUP, "display_name": "Duplicate"},
+            {"id": OTHER, "displayName": "Engineering"},
+            {"id": "not-a-uuid", "display_name": "Bad"},
+            {"id": "12345678-1234-1234-1234-123456789012", "state": "tombstoned"},
+            {"id": 42}, null
+        ]});
+        let body = if envelope { json!({"data": raw}) } else { raw };
+        let groups = directory_groups(&Answer { status: 200, body }).unwrap();
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].group_id, GROUP);
+        assert_eq!(groups[0].display_name.as_deref(), Some("Research"));
+        assert_eq!(groups[1].display_name.as_deref(), Some("Engineering"));
+    }
+    assert!(directory_groups(&Answer {
+        status: 200,
+        body: json!({"groups": null})
+    })
+    .is_none());
+    assert_eq!(
+        directory_path("work space"),
+        "/workspaces/work%20space/directory/groups"
+    );
+}
+
+async fn run_add(answers: Vec<Result<Answer, Unreachable>>) -> (SessionAccessGroupsAnswer, Asked) {
+    let (answers, asked) = transport(answers);
+    let result = add(
+        |method, body| {
+            asked.borrow_mut().push((method, body));
+            let next = answers
+                .borrow_mut()
+                .pop_front()
+                .expect("one answer per call");
+            async move { next }
+        },
+        GROUP,
+        Duration::ZERO,
+    )
+    .await;
+    assert!(answers.borrow().is_empty());
+    (result, asked.into_inner())
+}
+
+#[tokio::test]
+async fn a_grant_posts_only_the_group_id_and_shows_current_groups() {
+    let (answer, asked) = run_add(vec![listed(
+        json!([{"groupId": GROUP, "display_name": "Research", "perm": "r"}]),
+    )])
+    .await;
+    assert_eq!(asked, vec![("POST", Some(json!({"groupId": GROUP})))]);
+    assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Ok);
+    assert_eq!(answer.groups[0].display_name.as_deref(), Some("Research"));
+}
+
+#[tokio::test]
+async fn only_a_stale_grant_is_retried_and_uncertain_grants_are_reconciled() {
+    let post = ("POST", Some(json!({"groupId": GROUP})));
+    let (answer, asked) = run_add(vec![stale(), listed(json!([]))]).await;
+    assert_eq!(asked, vec![post.clone(), post.clone()]);
+    assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Ok);
+    let (answer, asked) = run_add(vec![stale(), stale()]).await;
+    assert_eq!(asked, vec![post.clone(), post.clone()]);
+    assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Failed);
+    assert_eq!(answer.message.as_deref(), Some(STALE_MESSAGE));
+    for first in [
+        reply(409, json!({"error": "conflict"})),
+        reply(504, Value::Null),
+        Err(Unreachable),
+        reply(200, Value::Null),
+    ] {
+        let (answer, asked) = run_add(vec![first, listed(json!([row(GROUP, 2, "active")]))]).await;
+        assert_eq!(asked, vec![post.clone(), ("GET", None)]);
+        assert_eq!(ids(&answer), vec![GROUP]);
+    }
+}
+
+#[tokio::test]
+async fn a_refused_grant_keeps_the_current_chips() {
+    for (status, code, expected) in [
+        (
+            403,
+            "not_access_admin",
+            "You can't change who this session is shared with.",
+        ),
+        (404, "unknown_group", "That group no longer exists."),
+        (400, "invalid_request", "Couldn't add that group."),
+        (
+            503,
+            "directory_unavailable",
+            "Sharing can't be changed right now. Try again later.",
+        ),
+    ] {
+        let (answer, asked) = run_add(vec![reply(status, json!({"error": code}))]).await;
+        assert_eq!(asked.len(), 1);
+        assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Failed);
+        assert_eq!(answer.message.as_deref(), Some(expected));
+    }
 }

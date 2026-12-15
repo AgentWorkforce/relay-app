@@ -1,37 +1,46 @@
 import SwiftUI
 import RelayDesktopCore
 
-/// The "shared with <group>" chips under an uploaded session's Upload
-/// session switch, each with a button that removes the group from the
-/// session. A session Cloud does not know, or a server without the
-/// session's access list, shows none.
+/// Directory-group grants for an uploaded session, using the person's sign-in.
 struct SessionAccessGroupChips: View {
     @Environment(AppModel.self) private var model
     let sessionID: String
-    @State private var groups: [String] = []
-    @State private var removing = false
+    @State private var groups: [SessionAccessGroup] = []
+    @State private var directory: [SessionAccessGroup]?
+    @State private var changing = false
     @State private var message: String?
+    @State private var ticket = UUID()
 
-    /// Read again when the session or the account it is read as changes.
-    /// The core reads it in the workspace the session was uploaded to, not
-    /// the account's, so the account's workspace is not part of the key.
     private var key: String { [sessionID, model.accountID ?? ""].joined(separator: "\u{1f}") }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(groups, id: \.self) { group in
+            ForEach(groups, id: \.groupId) { group in
+                let name = SessionAccessGroups.name(group, directory: directory ?? [])
                 HStack(spacing: 6) {
-                    Text(SessionAccessGroups.chip(group))
+                    Text(SessionAccessGroups.chip(name))
                         .lineLimit(1).truncationMode(.middle)
-                        .help(SessionAccessGroups.chip(group))
-                    Button { remove(group) } label: { Image(systemName: "xmark").imageScale(.small) }
+                        .help(SessionAccessGroups.chip(name))
+                    Button { change(group.groupId, adding: false) } label: { Image(systemName: "xmark").imageScale(.small) }
                         .buttonStyle(.plain)
-                        .disabled(removing)
-                        .help(SessionAccessGroups.removeLabel(group))
-                        .accessibilityLabel(SessionAccessGroups.removeLabel(group))
+                        .disabled(changing)
+                        .help(SessionAccessGroups.removeLabel(name))
+                        .accessibilityLabel(SessionAccessGroups.removeLabel(name))
                 }
                 .padding(.horizontal, 8).padding(.vertical, 3)
                 .background(Capsule().fill(CloudTheme.border.opacity(0.5)))
+            }
+            if let directory {
+                Menu {
+                    let available = SessionAccessGroups.available(directory, shared: groups)
+                    if available.isEmpty { Text("No groups available") }
+                    ForEach(available, id: \.groupId) { group in
+                        Button(SessionAccessGroups.pickerLabel(group, directory: available)) { change(group.groupId, adding: true) }
+                            .help(group.groupId)
+                    }
+                } label: { Label("Add group", systemImage: "plus") }
+                .disabled(changing)
+                .accessibilityLabel("Add group")
             }
             if let message { Text(message).foregroundStyle(CloudTheme.warning) }
         }
@@ -39,36 +48,45 @@ struct SessionAccessGroupChips: View {
     }
 
     private func load() async {
+        ticket = UUID()
+        let read = ticket
         groups = []
-        removing = false
+        directory = nil
+        changing = false
         message = nil
-        let read = key
-        // Anything but a list reads as no chips, silently; groups still
-        // being updated keep the chips shown, with the note.
         let answer = try? await model.client.sessionsAccessGroupsList(SessionAccessGroupsParams(sessionId: sessionID))
-        guard read == key, !Task.isCancelled else { return }
-        guard let answer else { groups = []; return }
+        guard read == ticket, !Task.isCancelled else { return }
+        guard let answer else { return }
         if let shown = SessionAccessGroups.after(answer, removing: false) { groups = shown }
         message = answer.message
+        guard answer.outcome == .ok else { return }
+        let choices = try? await model.client.sessionsAccessGroupsDirectory(SessionAccessGroupsParams(sessionId: sessionID))
+        guard read == ticket, !Task.isCancelled else { return }
+        if let choices, choices.outcome == .ok { directory = choices.groups }
     }
 
-    private func remove(_ group: String) {
-        guard !removing else { return }
-        removing = true
+    private func change(_ groupID: String, adding: Bool) {
+        guard !changing else { return }
+        changing = true
         message = nil
-        let read = key
+        let read = ticket
+        let identity = key
+        let session = sessionID
         Task {
-            var shown: [String]?
-            var said: String? = SessionAccessGroups.removeFailed
-            if let answer = try? await model.client.sessionsAccessGroupsRemove(
-                SessionAccessGroupRemoveParams(groupId: group, sessionId: sessionID)) {
-                shown = SessionAccessGroups.after(answer, removing: true)
-                said = answer.message
+            let answer: SessionAccessGroupsAnswer?
+            if adding {
+                answer = try? await model.client.sessionsAccessGroupsAdd(SessionAccessGroupAddParams(groupId: groupID, sessionId: session))
+            } else {
+                answer = try? await model.client.sessionsAccessGroupsRemove(SessionAccessGroupRemoveParams(groupId: groupID, sessionId: session))
             }
-            guard read == key else { return }
-            removing = false
-            if let shown { groups = shown }
-            message = said
+            guard read == ticket, identity == key else { return }
+            changing = false
+            if let answer {
+                if let shown = SessionAccessGroups.after(answer, removing: true) { groups = shown }
+                message = answer.message
+            } else {
+                message = adding ? SessionAccessGroups.addFailed : SessionAccessGroups.removeFailed
+            }
         }
     }
 }

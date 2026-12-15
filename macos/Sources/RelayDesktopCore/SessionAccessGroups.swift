@@ -1,29 +1,43 @@
 import Foundation
 
-/// The "shared with <group>" chips in an uploaded session's details
-/// (`sessions.access_groups.*`). Linux words them the same
-/// (`gtk/src/models/session_access_groups.rs`).
+/// Shared wording and presentation rules for session directory groups.
 public enum SessionAccessGroups {
-    /// A chip's text: the group's id, as the server names it. A tombstoned
-    /// group is still on the session's access list and reads the same.
-    public static func chip(_ groupID: String) -> String { "shared with \(groupID)" }
+    public static func name(_ group: SessionAccessGroup, directory: [SessionAccessGroup] = []) -> String {
+        let names = [group.displayName, directory.first { $0.groupId == group.groupId }?.displayName]
+        return names.compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? group.groupId
+    }
 
-    /// The chip's remove button, as read aloud and on hover.
-    public static func removeLabel(_ groupID: String) -> String { "Remove \(chip(groupID))" }
-
-    /// Shown when the core could not be asked to remove a group at all.
+    public static func chip(_ group: SessionAccessGroup, directory: [SessionAccessGroup] = []) -> String {
+        chip(name(group, directory: directory))
+    }
+    public static func chip(_ name: String) -> String { "shared with \(name)" }
+    public static func removeLabel(_ name: String) -> String { "Remove \(chip(name))" }
     public static let removeFailed = "Couldn't remove that group. Try again."
+    public static let addFailed = "Couldn't add that group. Try again."
 
-    /// Whether Cloud knows the session, so it can have groups: only an
-    /// uploaded session does; a local-only one shows no chips.
     public static func shows(_ upload: UploadSession?) -> Bool { upload?.status == .uploaded }
 
-    /// The group ids to show after `answer`, or nil to keep the chips shown.
-    /// A list that is not available shows none; a failed answer (a remove
-    /// that failed, or groups still being updated) keeps what was shown.
-    public static func after(_ answer: SessionAccessGroupsAnswer, removing: Bool) -> [String]? {
+    /// Exclude existing grants and inactive directory groups. Sort by name;
+    /// the UUID makes ordering stable when names are the same.
+    public static func available(_ directory: [SessionAccessGroup], shared: [SessionAccessGroup]) -> [SessionAccessGroup] {
+        directory.filter { group in
+            group.state == "active" && !shared.contains { $0.groupId == group.groupId }
+        }.sorted {
+            let compared = name($0).localizedCaseInsensitiveCompare(name($1))
+            return compared == .orderedSame ? $0.groupId < $1.groupId : compared == .orderedAscending
+        }
+    }
+
+    public static func pickerLabel(_ group: SessionAccessGroup, directory: [SessionAccessGroup]) -> String {
+        let label = name(group)
+        return directory.filter { name($0) == label }.count > 1 ? "\(label) (\(group.groupId))" : label
+    }
+
+    /// nil keeps the current chips after a failed or uncertain change.
+    public static func after(_ answer: SessionAccessGroupsAnswer, removing: Bool) -> [SessionAccessGroup]? {
         switch answer.outcome {
-        case .ok: answer.groups.map(\.groupId)
+        case .ok: answer.groups
         case .failed: nil
         case .unavailable: removing ? nil : []
         }

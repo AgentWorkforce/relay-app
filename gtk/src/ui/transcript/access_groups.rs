@@ -4,12 +4,14 @@
 //! session's access list, shows none.
 use super::*;
 use crate::models::{
-    access_group_chip, access_group_remove_label, access_groups_after, shows_access_groups,
+    access_group_chip, access_group_name, access_group_picker_label, access_group_remove_label,
+    access_groups_after, available_access_groups, shows_access_groups, ACCESS_GROUP_ADD_FAILED,
     ACCESS_GROUP_REMOVE_FAILED,
 };
 use agent_relay_desktop_core::contract::method as desktop_method;
 use agent_relay_desktop_core::contract::session_access_groups::{
-    SessionAccessGroupRemoveParams, SessionAccessGroupsParams,
+    SessionAccessGroup, SessionAccessGroupAddParams, SessionAccessGroupRemoveParams,
+    SessionAccessGroupsAnswer, SessionAccessGroupsOutcome, SessionAccessGroupsParams,
 };
 
 pub(super) struct AccessGroups {
@@ -18,8 +20,11 @@ pub(super) struct AccessGroups {
     message: gtk::Label,
     /// The account view and session the chips are for.
     shown_for: RefCell<Option<(u64, String)>>,
-    groups: RefCell<Vec<String>>,
-    removing: Cell<bool>,
+    groups: RefCell<Vec<SessionAccessGroup>>,
+    directory: RefCell<Option<Vec<SessionAccessGroup>>>,
+    add: gtk::MenuButton,
+    choices: gtk::Box,
+    changing: Cell<bool>,
     /// Bumped whenever the chips are for another session: an answer for
     /// the one before is dropped.
     ticket: Cell<u64>,
@@ -31,6 +36,23 @@ impl AccessGroups {
         root.set_visible(false);
         let chips = vbox(4, &[]);
         root.append(&chips);
+        let add = gtk::MenuButton::new();
+        add.set_label("Add group");
+        widgets::name(&add, "Add group");
+        widgets::action_cursor(&add);
+        add.set_halign(gtk::Align::Start);
+        add.set_visible(false);
+        let choices = vbox(4, &[]);
+        let scroll = gtk::ScrolledWindow::builder()
+            .max_content_height(260)
+            .propagate_natural_height(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .child(&choices)
+            .build();
+        let popover = gtk::Popover::new();
+        popover.set_child(Some(&scroll));
+        add.set_popover(Some(&popover));
+        root.append(&add);
         let message = sidebar_note("");
         message.set_visible(false);
         root.append(&message);
@@ -41,7 +63,10 @@ impl AccessGroups {
             message,
             shown_for: RefCell::default(),
             groups: RefCell::default(),
-            removing: Cell::new(false),
+            directory: RefCell::default(),
+            add,
+            choices,
+            changing: Cell::new(false),
             ticket: Cell::new(0),
         }
     }
@@ -70,8 +95,10 @@ impl App {
             return;
         }
         access.ticket.set(access.ticket.get() + 1);
-        access.removing.set(false);
+        access.changing.set(false);
         access.groups.borrow_mut().clear();
+        *access.directory.borrow_mut() = None;
+        access.add.popdown();
         access.message.set_visible(false);
         *access.shown_for.borrow_mut() = wanted.clone();
         self.draw_access_groups();
@@ -79,6 +106,7 @@ impl App {
             return;
         };
         let ticket = access.ticket.get();
+        let directory_session = session_id.clone();
         self.call::<desktop_method::SessionAccessGroupsList>(
             SessionAccessGroupsParams { session_id },
             move |app, result| {
@@ -91,6 +119,9 @@ impl App {
                 }
                 // Anything but a list reads as no chips, silently; groups
                 // still being updated keep the chips shown, with the note.
+                let allowed = result
+                    .as_ref()
+                    .is_ok_and(|answer| answer.outcome == SessionAccessGroupsOutcome::Ok);
                 let (groups, message) = match result {
                     Ok(answer) => (access_groups_after(&answer, false), answer.message),
                     Err(_) => (Some(Vec::new()), None),
@@ -102,31 +133,16 @@ impl App {
                 access.message.set_text(&message);
                 access.message.set_visible(!message.is_empty());
                 app.draw_access_groups();
+                if allowed {
+                    app.load_access_group_directory(directory_session, ticket);
+                }
             },
         );
     }
 
-    /// Removes `group_id` from the selected session. A failure keeps the
-    /// chips shown and says why under them.
-    fn remove_access_group(&self, group_id: String) {
-        let Some(shell) = self.shell() else {
-            return;
-        };
-        let access = &shell.pages.sessions.transcript.access_groups;
-        let Some((_, session_id)) = access.shown_for.borrow().clone() else {
-            return;
-        };
-        if access.removing.replace(true) {
-            return;
-        }
-        access.message.set_visible(false);
-        self.draw_access_groups();
-        let ticket = access.ticket.get();
-        self.call::<desktop_method::SessionAccessGroupsRemove>(
-            SessionAccessGroupRemoveParams {
-                session_id,
-                group_id,
-            },
+    fn load_access_group_directory(&self, session_id: String, ticket: u64) {
+        self.call::<desktop_method::SessionAccessGroupsDirectory>(
+            SessionAccessGroupsParams { session_id },
             move |app, result| {
                 let Some(shell) = app.shell() else {
                     return;
@@ -135,10 +151,56 @@ impl App {
                 if access.ticket.get() != ticket {
                     return;
                 }
-                access.removing.set(false);
+                if let Ok(answer) = result {
+                    if answer.outcome == SessionAccessGroupsOutcome::Ok {
+                        *access.directory.borrow_mut() = Some(answer.groups);
+                    }
+                }
+                app.draw_access_groups();
+            },
+        );
+    }
+
+    /// Changes one group grant. A failure keeps the current chips and
+    /// shows why under them.
+    fn change_access_group(&self, group_id: String, adding: bool) {
+        let Some(shell) = self.shell() else {
+            return;
+        };
+        let access = &shell.pages.sessions.transcript.access_groups;
+        let Some((_, session_id)) = access.shown_for.borrow().clone() else {
+            return;
+        };
+        if access.changing.replace(true) {
+            return;
+        }
+        access.message.set_visible(false);
+        self.draw_access_groups();
+        let ticket = access.ticket.get();
+        let finished =
+            move |app: &App,
+                  result: Result<SessionAccessGroupsAnswer, crate::bridge::CoreError>| {
+                let Some(shell) = app.shell() else {
+                    return;
+                };
+                let access = &shell.pages.sessions.transcript.access_groups;
+                if access.ticket.get() != ticket {
+                    return;
+                }
+                access.changing.set(false);
                 let (groups, message) = match result {
                     Ok(answer) => (access_groups_after(&answer, true), answer.message),
-                    Err(_) => (None, Some(ACCESS_GROUP_REMOVE_FAILED.to_owned())),
+                    Err(_) => (
+                        None,
+                        Some(
+                            if adding {
+                                ACCESS_GROUP_ADD_FAILED
+                            } else {
+                                ACCESS_GROUP_REMOVE_FAILED
+                            }
+                            .to_owned(),
+                        ),
+                    ),
                 };
                 if let Some(groups) = groups {
                     *access.groups.borrow_mut() = groups;
@@ -147,8 +209,24 @@ impl App {
                 access.message.set_text(&message);
                 access.message.set_visible(!message.is_empty());
                 app.draw_access_groups();
-            },
-        );
+            };
+        if adding {
+            self.call::<desktop_method::SessionAccessGroupsAdd>(
+                SessionAccessGroupAddParams {
+                    session_id,
+                    group_id,
+                },
+                finished,
+            );
+        } else {
+            self.call::<desktop_method::SessionAccessGroupsRemove>(
+                SessionAccessGroupRemoveParams {
+                    session_id,
+                    group_id,
+                },
+                finished,
+            );
+        }
     }
 
     fn draw_access_groups(&self) {
@@ -157,19 +235,69 @@ impl App {
         };
         let access = &shell.pages.sessions.transcript.access_groups;
         clear(&access.chips);
-        let removing = access.removing.get();
-        for group_id in access.groups.borrow().iter() {
-            access
-                .chips
-                .append(&self.access_group_chip(group_id, removing));
+        let changing = access.changing.get();
+        let directory = access.directory.borrow();
+        for group in access.groups.borrow().iter() {
+            access.chips.append(&self.access_group_chip(
+                group,
+                directory.as_deref().unwrap_or_default(),
+                changing,
+            ));
         }
-        access
-            .root
-            .set_visible(!access.groups.borrow().is_empty() || access.message.get_visible());
+        access.add.set_visible(directory.is_some());
+        access.add.set_sensitive(!changing);
+        clear(&access.choices);
+        if let Some(directory) = directory.as_ref() {
+            let available = available_access_groups(directory, &access.groups.borrow());
+            if available.is_empty() {
+                access.choices.append(&text("No groups available", &[]));
+            }
+            for group in &available {
+                let weak = self.downgrade();
+                let menu = access.add.clone();
+                let id = group.group_id.clone();
+                let button = widgets::button(
+                    &access_group_picker_label(group, &available),
+                    &[],
+                    move || {
+                        menu.popdown();
+                        if let Some(app) = weak.upgrade() {
+                            app.change_access_group(id.clone(), true);
+                        }
+                    },
+                );
+                if let Some(label) = button
+                    .child()
+                    .and_then(|child| child.downcast::<gtk::Label>().ok())
+                {
+                    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                    label.set_max_width_chars(32);
+                    label.set_xalign(0.0);
+                }
+                button.set_tooltip_text(Some(&format!(
+                    "{} ({})",
+                    access_group_name(group, &[]),
+                    group.group_id
+                )));
+                button.set_sensitive(!changing);
+                access.choices.append(&button);
+            }
+        }
+        access.root.set_visible(
+            !access.groups.borrow().is_empty()
+                || directory.is_some()
+                || access.message.get_visible(),
+        );
     }
 
-    fn access_group_chip(&self, group_id: &str, removing: bool) -> gtk::Box {
-        let title = access_group_chip(group_id);
+    fn access_group_chip(
+        &self,
+        group: &SessionAccessGroup,
+        directory: &[SessionAccessGroup],
+        changing: bool,
+    ) -> gtk::Box {
+        let name = access_group_name(group, directory);
+        let title = access_group_chip(name);
         let chip = hbox(6, &["session-filter-chip"]);
         chip.set_halign(gtk::Align::Start);
         let label = text(&title, &[]);
@@ -177,18 +305,18 @@ impl App {
         label.set_hexpand(true);
         label.set_tooltip_text(Some(&title));
         chip.append(&label);
-        let remove_label = access_group_remove_label(group_id);
+        let remove_label = access_group_remove_label(name);
         let weak = self.downgrade();
-        let id = group_id.to_owned();
+        let id = group.group_id.clone();
         let remove = widgets::button("", &["session-filter-remove"], move || {
             if let Some(app) = weak.upgrade() {
-                app.remove_access_group(id.clone());
+                app.change_access_group(id.clone(), false);
             }
         });
         remove.set_child(Some(&widgets::icon("window-close-symbolic", 10)));
         widgets::name(&remove, &remove_label);
         remove.set_tooltip_text(Some(&remove_label));
-        remove.set_sensitive(!removing);
+        remove.set_sensitive(!changing);
         chip.append(&remove);
         chip
     }
