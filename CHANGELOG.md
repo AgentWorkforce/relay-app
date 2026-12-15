@@ -16,7 +16,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS and Windows: Copilot's Agent Relay tools work in site profile builds.** A site profile build such as Agent Relay (E2E) now tells Copilot's `copilot-mcp` helper which Agent Relay to reach, as it already did for Cursor and Antigravity. Before, the helper looked for the standard Agent Relay instead, so Copilot chats reported "Agent Relay is not available." or reached the wrong Agent Relay. Agent Relay's own builds write the same Copilot configuration as before.
 
-- **macOS, Linux and Windows: Desktop repairs missing Relay MCP identities.** If the connected workspace loses a registered chat’s identity, Desktop sends it again on the next sync.
+- **macOS, Linux and Windows: Desktop repairs missing Relay MCP identities.** If the connected workspace loses a registered chat’s identity, Desktop sends it again on the next sync. After moving a headless host to another workspace, run `agent-relay-probe relink --workspace <uuid>` from the affected chat.
 
 - **macOS: VS Code Copilot chats can join Relay again.** Agent Relay recognizes VS Code's newer bundled Copilot runtime path while verifying the running chat.
 

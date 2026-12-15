@@ -14,6 +14,10 @@ const CORE_COMMANDS: &[(&str, &str)] = &[
     ("send", "Send a message as the calling session"),
     ("agents", "List the agents the calling session can message"),
     ("whoami", "Print the calling session's name and address"),
+    (
+        "relink",
+        "Repair the calling chat's registration in the selected workspace",
+    ),
     ("fetch-attachment", "Fetch an attachment the session was sent"),
     ("connect-send", "Send to the Relay Connect room the session joined"),
     ("subscribe-channel", "Join or leave a channel as the calling session"),

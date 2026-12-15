@@ -150,7 +150,10 @@ impl Identities {
         let sync = tokio::spawn(async move {
             Identities::new(core).sync_desktop_identities().await;
         });
-        tokio::time::timeout(wait, sync).await.ok()?.ok()
+        tokio::time::timeout(wait, sync)
+            .await
+            .ok()?
+            .ok()
     }
 
     async fn sync_current_desktop_identities(&self) {
@@ -172,9 +175,9 @@ impl Identities {
         if self.state.already_synced(&account, generation, &payload) {
             return;
         }
-        if let Some(unsupported) =
-            self.state
-                .wait_for_refusal_retry(&account, generation, &payload.body)
+        if let Some(unsupported) = self
+            .state
+            .wait_for_refusal_retry(&account, generation, &payload.body)
         {
             // A site without the identity route is no failed sync on a
             // backoff pass either (`failure::identity_sync_unsupported`).
@@ -185,11 +188,7 @@ impl Identities {
         match self
             .plugins
             .cloud
-            .request(
-                "PUT",
-                path(&account.workspace_id),
-                Some(payload.body.clone()),
-            )
+            .request("PUT", path(&account.workspace_id), Some(payload.body.clone()))
             .await
         {
             Ok(response) => {
@@ -981,8 +980,9 @@ mod tests {
             }])
         );
 
-        *cloud.response.lock().unwrap() =
-            Some(json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}));
+        *cloud.response.lock().unwrap() = Some(
+            json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}),
+        );
         cloud
             .identity_sync_generation
             .fetch_add(1, Ordering::SeqCst);
@@ -1077,6 +1077,7 @@ mod tests {
                     task_unconfirmed: None,
                     gate_launch: false,
                     approval_profile: None,
+                    approval_profile_defaulted: false,
                     codex_full_access: false,
                 });
                 assert!(store.add(spawned, Secret::new("two")));
