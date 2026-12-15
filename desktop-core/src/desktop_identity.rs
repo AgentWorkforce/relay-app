@@ -1082,18 +1082,28 @@ mod tests {
             approval_profile: None,
             codex_full_access: false,
         });
+        let mut grok = registration("spawned-grok", "agent-4", KEY);
+        grok.target.kind = SessionKind::Grok;
+        grok.spawn = spawned.spawn.clone().map(|spawn| SpawnOrigin {
+            harness: "grok".into(),
+            invocation_id: "invocation-2".into(),
+            ..spawn
+        });
         core.store
             .update(|store| {
                 account_cloud(store);
                 assert!(store.add(registration("session", "agent-1", KEY), Secret::new("one")));
                 assert!(store.add(spawned.clone(), Secret::new("two")));
-                store.agent_owners.insert(
-                    spawned.agent_id.clone(),
-                    AgentOwner {
-                        user_id: "user-1".into(),
-                        workspace_id: Some(WORKSPACE.into()),
-                    },
-                );
+                assert!(store.add(grok.clone(), Secret::new("four")));
+                for agent in [&spawned, &grok] {
+                    store.agent_owners.insert(
+                        agent.agent_id.clone(),
+                        AgentOwner {
+                            user_id: "user-1".into(),
+                            workspace_id: Some(WORKSPACE.into()),
+                        },
+                    );
+                }
             })
             .unwrap();
         core.hub.update(|status| {
@@ -1124,7 +1134,8 @@ mod tests {
             "capabilities": {
                 "native_session_identity": 1,
                 "codex_active_sender": 1,
-                "spawned_actor_identity": 1
+                "provider_native_session_identity": 1,
+                "spawned_native_session_identity": 1
             }
         }));
         cloud
@@ -1141,7 +1152,7 @@ mod tests {
                 "agent_id": "agent-2",
                 "token": "two",
                 "native_session": {"kind": "codex", "id": spawned.target.id},
-                "spawn_origin": {"node_id": "node-1", "invocation_id": "invocation-1"},
+                "spawn_node_id": "node-1",
             }])
         );
 
