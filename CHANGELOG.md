@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS, Linux and Windows: Codex joins wait for Cloud to accept the exact chat.** If Cloud skips its identity, Agent Relay asks the chat to retry and checks again soon instead of reporting a successful join.
+- **macOS, Linux and Windows: Codex joins wait for Cloud to accept the exact chat.** Agent Relay does not report a successful join when Cloud skips that chat's identity. Temporary skips retry soon; ownership and invalid Codex sender refusals wait for the normal refresh.
 
 - **macOS, Linux and Windows: spawned Codex identity sync requires spawn-time ownership.** Agent Relay admits a spawned Codex identity only with a verified spawn-time owner binding. Spawns without that binding remain excluded until their provenance is available.
 
