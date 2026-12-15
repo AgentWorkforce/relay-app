@@ -6685,27 +6685,42 @@ public struct OrganizationPolicyState: Codable, Equatable, Hashable, Sendable {
 /// Remove just the signed-in member's uploaded copy. This never changes the
 /// local catalog, upload selection, or any teammate's copy.
 public struct OwnRemovalParams: Codable, Equatable, Hashable, Sendable {
+    public let expectedAccountId: String
+    public let expectedSiteUrl: String
+    public let expectedWorkspaceId: String
     public let sessionId: String
     public let source: String
 
-    public init(sessionId: String, source: String) {
+    public init(expectedAccountId: String, expectedSiteUrl: String, expectedWorkspaceId: String, sessionId: String, source: String) {
+        self.expectedAccountId = expectedAccountId
+        self.expectedSiteUrl = expectedSiteUrl
+        self.expectedWorkspaceId = expectedWorkspaceId
         self.sessionId = sessionId
         self.source = source
     }
 
     enum CodingKeys: String, CodingKey {
+        case expectedAccountId = "expected_account_id"
+        case expectedSiteUrl = "expected_site_url"
+        case expectedWorkspaceId = "expected_workspace_id"
         case sessionId = "session_id"
         case source
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.expectedAccountId = try c.decode(String.self, forKey: .expectedAccountId)
+        self.expectedSiteUrl = try c.decode(String.self, forKey: .expectedSiteUrl)
+        self.expectedWorkspaceId = try c.decode(String.self, forKey: .expectedWorkspaceId)
         self.sessionId = try c.decode(String.self, forKey: .sessionId)
         self.source = try c.decode(String.self, forKey: .source)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.expectedAccountId, forKey: .expectedAccountId)
+        try c.encode(self.expectedSiteUrl, forKey: .expectedSiteUrl)
+        try c.encode(self.expectedWorkspaceId, forKey: .expectedWorkspaceId)
         try c.encode(self.sessionId, forKey: .sessionId)
         try c.encode(self.source, forKey: .source)
     }

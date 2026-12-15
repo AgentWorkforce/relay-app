@@ -195,6 +195,24 @@ async fn a_withdrawn_delete_refuses_the_persons_deletion_and_runs_nothing() {
     assert_eq!(probe.names(), ["pause", "resume"]);
 }
 
+#[cfg(feature = "own-upload-removal-preview")]
+#[tokio::test]
+async fn a_withdrawn_delete_refuses_own_removal_too() {
+    let (_dir, probe, uploader, _policy) = uploader(json!({
+        "workspace_id": "w1", "revision": 1, "fetched_at": 1,
+        "settings": { "user_retroactive_delete": false },
+    }));
+    let request = crate::contract::account::OwnRemovalParams {
+        expected_site_url: "https://agentrelay.com".into(),
+        expected_account_id: "u1".into(),
+        expected_workspace_id: "w1".into(),
+        source: "codex".into(), session_id: "s1".into(),
+    };
+    let error = uploader.sessions_own_removal(&request).await.unwrap_err();
+    assert_eq!(error.message, ENFORCED);
+    assert!(probe.names().is_empty());
+}
+
 #[tokio::test]
 async fn a_withdrawn_delete_refuses_the_reset_too() {
     let (_dir, probe, uploader, _policy) = uploader(json!({

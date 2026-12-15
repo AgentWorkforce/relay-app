@@ -297,6 +297,13 @@ printf 'run: cargo build --features %s\n' "$feature" > "$work/guard/.github/work
 { [ -n "$feature" ] && ! bash "$SCRIPTS/test-dev-attest-guard.sh" "$work/guard" >/dev/null; } \
   || fail "test-dev-attest-guard.sh passed a workflow that enables the preview feature"
 
+# The member removal preview must remain absent from release builds and packages.
+bash "$SCRIPTS/test-own-removal-guard.sh" || fail "test-own-removal-guard.sh: preview enabled"
+feature="$(sed -n 's/^feature="\(.*\)"$/\1/p' "$SCRIPTS/test-own-removal-guard.sh")"
+printf 'run: cargo build --features %s\n' "$feature" > "$work/guard/.github/workflows/build.yml"
+{ [ -n "$feature" ] && ! bash "$SCRIPTS/test-own-removal-guard.sh" "$work/guard" >/dev/null; } \
+  || fail "test-own-removal-guard.sh passed a workflow enabling the preview"
+
 # A co-brand: the mark (an SVG or a PNG) and the name together, only for a
 # site profile; the name trimmed and checked as the app checks it, reaching
 # cargo and the record beside the app but never the output.

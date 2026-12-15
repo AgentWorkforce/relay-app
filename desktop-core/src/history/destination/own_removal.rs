@@ -39,6 +39,8 @@ fn retry_after(value: Option<&str>) -> Option<Duration> {
 fn valid_identity(source: &str, session_id: &str) -> bool {
     !source.trim().is_empty()
         && !session_id.trim().is_empty()
+        && !source.starts_with('-')
+        && !session_id.starts_with('-')
         && source.len() <= 512
         && session_id.len() <= 512
         && !source.chars().any(char::is_control)
@@ -107,6 +109,15 @@ pub fn remove_own_upload(
         check,
         Some(&budget),
     )?;
+    ensure!(response.status() == 200, REFUSED);
+    let content_type = response.header("Content-Type").unwrap_or("");
+    ensure!(
+        content_type
+            .split(';')
+            .next()
+            .is_some_and(|kind| kind.trim().eq_ignore_ascii_case("application/json")),
+        REFUSED
+    );
     let attested = response.header(WORKSPACE_HEADER).map(str::to_owned);
     let answer = command_answer(response).map_err(|_| anyhow::anyhow!(REFUSED))?;
     accepted(workspace_id, attested.as_deref(), answer)
@@ -123,6 +134,15 @@ mod tests {
         header: &str,
         answer: &str,
     ) -> (cloud::StoredAuth, std::thread::JoinHandle<String>) {
+        with_receiver_type(status, header, answer, "application/json")
+    }
+
+    fn with_receiver_type(
+        status: &str,
+        header: &str,
+        answer: &str,
+        content_type: &str,
+    ) -> (cloud::StoredAuth, std::thread::JoinHandle<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base_url = format!("http://{}", listener.local_addr().unwrap());
         let auth = cloud::StoredAuth {
@@ -133,7 +153,12 @@ mod tests {
             org_id: Some("org".into()),
             workspace_id: Some("ws".into()),
         };
-        let (status, header, answer) = (status.to_owned(), header.to_owned(), answer.to_owned());
+        let (status, header, answer, content_type) = (
+            status.to_owned(),
+            header.to_owned(),
+            answer.to_owned(),
+            content_type.to_owned(),
+        );
         let server = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
             let mut bytes = Vec::new();
@@ -157,7 +182,7 @@ mod tests {
                     }
                 }
             }
-            let response = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{header}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+            let response = format!("HTTP/1.1 {status}\r\nContent-Type: {content_type}\r\n{header}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
             stream.write_all(response.as_bytes()).unwrap();
             String::from_utf8(bytes).unwrap()
         });
@@ -211,6 +236,28 @@ mod tests {
             error.downcast_ref::<RetryAfter>().unwrap().0,
             Duration::from_secs(2)
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn acknowledgement_requires_http_200_and_json_type() {
+        let account = account_id("org", Some("ws"));
+        for status in ["201 Created", "204 No Content"] {
+            let (auth, server) = with_receiver(
+                status,
+                "X-Relayhistory-Workspace-Id: ws",
+                r#"{"updated":true}"#,
+            );
+            assert!(remove_own_upload(&auth, &account, "ws", "codex", "s1").is_err());
+            server.join().unwrap();
+        }
+        let (auth, server) = with_receiver_type(
+            "200 OK",
+            "X-Relayhistory-Workspace-Id: ws",
+            r#"{"updated":true}"#,
+            "text/plain",
+        );
+        assert!(remove_own_upload(&auth, &account, "ws", "codex", "s1").is_err());
         server.join().unwrap();
     }
 

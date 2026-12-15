@@ -913,7 +913,7 @@ pub fn workspace_session(
 
 use workspace_session::{issue_workspace_session, Issued};
 
-mod workspace_session;
+pub(crate) mod workspace_session;
 
 mod history_origin;
 mod refresh_failure;

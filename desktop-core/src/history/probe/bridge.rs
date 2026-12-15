@@ -416,15 +416,7 @@ pub fn status(directory: &Path) -> Result<()> {
 }
 pub fn sessions(command: SessionCommand) -> Result<()> {
     if let SessionCommand::Reset(options) = command {
-        return if options.local {
-            super::session_reset::reset_mode(
-                &options.target.directory()?,
-                &options.confirmation,
-                true,
-            )
-        } else {
-            super::session_reset::reset(&options.target.directory()?, &options.confirmation)
-        };
+        return session_commands::reset(options);
     }
     let _reader = command
         .requires_reader()

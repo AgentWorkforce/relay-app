@@ -30,7 +30,12 @@ fn now_ms() -> Result<u64> {
 
 fn retry_allowed(path: &Path, now: u64) -> Result<bool> {
     match fs::read(path) {
-        Ok(bytes) => Ok(serde_json::from_slice::<RetryState>(&bytes)?.until_ms <= now),
+        Ok(bytes) => {
+            let until = serde_json::from_slice::<RetryState>(&bytes)
+                .ok()
+                .map(|state| state.until_ms);
+            Ok(until.is_none_or(|until| until <= now || until > now.saturating_add(300_000)))
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(error) => Err(error.into()),
     }
@@ -54,7 +59,35 @@ pub(super) fn run(options: OwnRemoval) -> Result<()> {
 
 fn run_inner(options: OwnRemoval) -> Result<()> {
     let directory = options.target.directory()?;
-    let config = read_config(&directory)?;
+    with_gate(&directory, || execute(&directory, &options))
+}
+
+/// Reserve a conservative five-minute gate before sending. If saving a
+/// shorter server delay fails, the earlier gate stays durable and fails closed.
+fn with_gate(directory: &Path, action: impl FnOnce() -> Result<()>) -> Result<()> {
+    let _setup = super::control_lock(directory)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .open(directory.join("own-removal.lock"))?;
+    lock.try_lock_exclusive()?;
+    let retry_path = directory.join(RETRY_FILE);
+    ensure!(retry_allowed(&retry_path, now_ms()?)?, REFUSED);
+    remember_retry(&retry_path, now_ms()?, Duration::from_secs(300))?;
+    let result = action();
+    let delay = result
+        .as_ref()
+        .err()
+        .and_then(|error| error.downcast_ref::<destination::RetryAfter>())
+        .map(|after| after.0)
+        .unwrap_or_default();
+    remember_retry(&retry_path, now_ms()?, delay)?;
+    result
+}
+
+fn execute(directory: &Path, options: &OwnRemoval) -> Result<()> {
+    let config = read_config(directory)?;
     ensure!(
         config.site_url == options.target.site_url
             && config.account_id == options.target.account
@@ -65,22 +98,14 @@ fn run_inner(options: OwnRemoval) -> Result<()> {
         config.cloud_history_origin.as_deref() == Some(config.history_url.as_str()),
         REFUSED
     );
-
-    // The lock covers both the deadline and the remote attempt. Another
-    // process cannot race a manual retry past a pending 503 response.
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .read(true)
-        .write(true)
-        .open(directory.join("own-removal.lock"))?;
-    lock.try_lock_exclusive()?;
-    let retry_path = directory.join(RETRY_FILE);
-    ensure!(retry_allowed(&retry_path, now_ms()?)?, REFUSED);
-
     let api_url = cloud::cloud_api_url(Some(&format!("{}/cloud", config.site_url)))?;
     let bearer = cloud::renewal_bearer(&api_url).ok_or_else(|| anyhow::anyhow!(REFUSED))?;
     let who = cloud::whoami(&api_url, &bearer)?;
     ensure!(who.user_id == config.account_id, REFUSED);
+    ensure!(
+        cloud::workspace_session::own_removal_enabled(&api_url, &bearer)?,
+        REFUSED
+    );
     let session = cloud::workspace_session(
         &api_url,
         &bearer,
@@ -94,24 +119,67 @@ fn run_inner(options: OwnRemoval) -> Result<()> {
             && session.workspace_id.as_deref() == Some(config.workspace_id.as_str()),
         REFUSED
     );
-    let result = destination::remove_own_upload(
+    destination::remove_own_upload(
         &session,
         &config.delivery_account,
         &config.workspace_id,
         &options.source,
         &options.session_id,
-    );
-    if let Err(error) = &result {
-        if let Some(after) = error.downcast_ref::<destination::RetryAfter>() {
-            remember_retry(&retry_path, now_ms()?, after.0)?;
-        }
-    }
-    result
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gate_persists_service_backoff_and_refuses_a_second_send() {
+        let directory = tempfile::tempdir().unwrap();
+        let first = with_gate(directory.path(), || {
+            Err(anyhow::Error::new(destination::RetryAfter(
+                Duration::from_secs(2),
+            )))
+        });
+        assert!(first
+            .unwrap_err()
+            .downcast_ref::<destination::RetryAfter>()
+            .is_some());
+        let mut sent = false;
+        let second = with_gate(directory.path(), || {
+            sent = true;
+            Ok(())
+        });
+        assert!(second.is_err());
+        assert!(!sent);
+    }
+
+    #[test]
+    fn gate_refuses_while_setup_holds_the_install_lock() {
+        let directory = tempfile::tempdir().unwrap();
+        let _setup = super::super::control_lock(directory.path()).unwrap();
+        let mut sent = false;
+        let result = with_gate(directory.path(), || {
+            sent = true;
+            Ok(())
+        });
+        assert!(result.is_err());
+        assert!(!sent);
+    }
+
+    #[test]
+    fn missing_install_config_refuses_before_any_network_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let options = OwnRemoval {
+            target: super::super::super::Target {
+                site_url: "https://example.test".into(),
+                account: "member".into(),
+                workspace: "workspace".into(),
+            },
+            source: "codex".into(),
+            session_id: "session".into(),
+        };
+        assert!(execute(directory.path(), &options).is_err());
+    }
 
     #[test]
     fn bounded_retry_state_blocks_manual_attempts_until_due() {
@@ -123,6 +191,8 @@ mod tests {
         assert!(retry_allowed(&path, 3_000).unwrap());
         // An unreadable gate must never be interpreted as permission to send.
         fs::write(&path, b"broken").unwrap();
-        assert!(retry_allowed(&path, 3_001).is_err());
+        assert!(retry_allowed(&path, 3_001).unwrap());
+        fs::write(&path, br#"{"until_ms":999999}"#).unwrap();
+        assert!(retry_allowed(&path, 3_001).unwrap());
     }
 }

@@ -26,6 +26,7 @@ pub enum SessionCommand {
     /// Delete the cloud copy and stop future uploads; local history is retained.
     Delete(SessionMutation),
     /// Held: remove only this member's uploaded Cloud copy.
+    #[command(hide = true)]
     OwnRemoval(OwnRemoval),
     /// Reset sessions; --local starts over locally without deleting cloud sessions.
     Reset(SessionReset),
@@ -80,4 +81,14 @@ pub(super) fn preview(options: SessionPreview) -> anyhow::Result<()> {
     super::super::save_json(&directory.join("sessions.json"), &response)?;
     emit(response);
     Ok(())
+}
+
+pub(super) fn reset(options: SessionReset) -> anyhow::Result<()> {
+    if options.local {
+        super::super::session_reset::reset_mode(
+            &options.target.directory()?, &options.confirmation, true)
+    } else {
+        super::super::session_reset::reset(
+            &options.target.directory()?, &options.confirmation)
+    }
 }

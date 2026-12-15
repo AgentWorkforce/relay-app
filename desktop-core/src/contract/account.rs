@@ -460,6 +460,9 @@ pub struct SessionsUpdated {
 /// local catalog, upload selection, or any teammate's copy.
 #[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
 pub struct OwnRemovalParams {
+    pub expected_site_url: String,
+    pub expected_account_id: String,
+    pub expected_workspace_id: String,
     pub source: String,
     pub session_id: String,
 }
