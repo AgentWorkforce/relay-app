@@ -10,7 +10,7 @@ use agent_relay_node::relay::cloud_session::{
 use agent_relay_node::relay::daemon::Core;
 use agent_relay_node::relay::hosted_mcp;
 use agent_relay_node::relay::state::{Verification, WorkspaceStatus};
-use agent_relay_node::relay::store::{CloudSession, DesktopIdentityClear};
+use agent_relay_node::relay::store::{CloudSession, DesktopIdentityClear, SessionKind, Target};
 use agent_relay_node::relay::workspace::Workspace;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,6 +142,49 @@ impl Identities {
         self.sync_current_desktop_identities().await;
     }
 
+    /// The canonical Codex registration for this exact thread must have a
+    /// current credential and an accepted receipt in the current snapshot.
+    pub(crate) fn codex_identity_accepted(&self, target: &Target) -> bool {
+        if target.kind != SessionKind::Codex {
+            return false;
+        }
+        let Some(account) = self.plugins.cloud.account() else {
+            return false;
+        };
+        let generation = self.plugins.cloud.identity_sync_generation();
+        let (support, _) = self.native_support(&account, generation);
+        let Some(identity) = self.store.read(|store| {
+            let registration = store.registration_for(target)?;
+            if registration.missing_since.is_some() {
+                return None;
+            }
+            let token = store.tokens.get(&registration.name)?;
+            match &registration.spawn {
+                Some(spawn) => {
+                    native::spawned_codex_identity(registration, spawn, token, &self.machine_prefix)
+                }
+                None => Some(native::sending_identity(
+                    registration,
+                    token,
+                    &self.machine_prefix,
+                    support,
+                )),
+            }
+        }) else {
+            return false;
+        };
+        if identity["native_session"] != json!({"kind": "codex", "id": target.id}) {
+            return false;
+        }
+        let Some(current) = self.sync_payload(&account, generation, None) else {
+            return false;
+        };
+        self.state
+            .identity_synced_in_payload(&account, generation, &current, &identity)
+            && self.plugins.cloud.account().as_ref() == Some(&account)
+            && self.plugins.cloud.identity_sync_generation() == generation
+    }
+
     async fn sync_before(&self, deadline: Instant) -> Option<()> {
         let wait = deadline.checked_duration_since(Instant::now())?;
         // Keep the lock through an in-flight PUT even if the hook stops
@@ -150,10 +193,7 @@ impl Identities {
         let sync = tokio::spawn(async move {
             Identities::new(core).sync_desktop_identities().await;
         });
-        tokio::time::timeout(wait, sync)
-            .await
-            .ok()?
-            .ok()
+        tokio::time::timeout(wait, sync).await.ok()?.ok()
     }
 
     async fn sync_current_desktop_identities(&self) {
@@ -175,9 +215,9 @@ impl Identities {
         if self.state.already_synced(&account, generation, &payload) {
             return;
         }
-        if let Some(unsupported) = self
-            .state
-            .wait_for_refusal_retry(&account, generation, &payload.body)
+        if let Some(unsupported) =
+            self.state
+                .wait_for_refusal_retry(&account, generation, &payload.body)
         {
             // A site without the identity route is no failed sync on a
             // backoff pass either (`failure::identity_sync_unsupported`).
@@ -188,7 +228,11 @@ impl Identities {
         match self
             .plugins
             .cloud
-            .request("PUT", path(&account.workspace_id), Some(payload.body.clone()))
+            .request(
+                "PUT",
+                path(&account.workspace_id),
+                Some(payload.body.clone()),
+            )
             .await
         {
             Ok(response) => {
@@ -577,7 +621,7 @@ mod tests {
     struct FakeCloud {
         calls: Mutex<Vec<(String, String, Option<Value>)>>,
         identity_sync_generation: AtomicU64,
-        /// What every request answers; `{"synced": true}` when unset.
+        /// What every request answers; an accepted count when unset.
         response: Mutex<Option<Value>>,
         /// Runs when a request is sent, before it answers.
         on_request: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -628,6 +672,10 @@ mod tests {
             path: String,
             body: Option<Value>,
         ) -> BoxFuture<'_, Result<Value, CloudError>> {
+            let accepted_count = body
+                .as_ref()
+                .and_then(|body| body["identities"].as_array())
+                .map_or(0, Vec::len);
             self.calls.lock().unwrap().push((method.into(), path, body));
             if let Some(hook) = self.on_request.lock().unwrap().as_ref() {
                 hook();
@@ -635,12 +683,15 @@ mod tests {
             if let Some(error) = self.failure.lock().unwrap().clone() {
                 return Box::pin(async move { Err(error) });
             }
-            let response = self
+            let mut response = self
                 .response
                 .lock()
                 .unwrap()
                 .clone()
-                .unwrap_or_else(|| json!({"synced": true}));
+                .unwrap_or_else(|| json!({"synced": accepted_count}));
+            if method == "PUT" && response.get("synced").is_none() {
+                response["synced"] = json!(accepted_count);
+            }
             Box::pin(async move { Ok(response) })
         }
     }
@@ -981,9 +1032,8 @@ mod tests {
             }])
         );
 
-        *cloud.response.lock().unwrap() = Some(
-            json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}),
-        );
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}));
         cloud
             .identity_sync_generation
             .fetch_add(1, Ordering::SeqCst);
@@ -1177,6 +1227,7 @@ mod tests {
             "spawn_node_id": "node-1",
         }]);
         assert_eq!(calls[1].2.as_ref().unwrap()["identities"], with_spawn);
+        assert!(core.codex_identity_accepted(&spawned.target));
 
         let snapshot = || {
             let account = cloud.account().unwrap();
@@ -1311,6 +1362,25 @@ mod tests {
         let calls = cloud.writes();
         assert_eq!(calls.len(), 3);
         assert_eq!(calls[2].2.as_ref().unwrap()["identities"], without_spawn);
+        assert!(!core.codex_identity_accepted(&spawned.target));
+
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {
+                "native_session_identity": 1,
+                "spawned_native_session_identity": 1
+            },
+            "synced": 1,
+            "skipped": [{"agent_id": "agent-2", "reason": "unverified"}]
+        }));
+        cloud
+            .identity_sync_generation
+            .fetch_add(1, Ordering::SeqCst);
+        core.sync_desktop_identities().await;
+        assert_eq!(
+            cloud.writes()[3].2.as_ref().unwrap()["identities"],
+            with_spawn
+        );
+        assert!(!core.codex_identity_accepted(&spawned.target));
     }
 
     #[tokio::test]
@@ -1536,6 +1606,129 @@ mod tests {
         core.sync_desktop_identities().await;
         core.sync_desktop_identities().await;
         assert_eq!(cloud.writes().len(), 1, "a 200 is a sync");
+    }
+
+    #[tokio::test]
+    async fn a_skipped_codex_registration_is_not_synced() {
+        let (_temp, core, cloud) = core();
+        let chat = registration("first", "agent-1", KEY);
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("one")));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1},
+            "synced": 0,
+            "skipped": [{"agent_id": "agent-1", "reason": "unverified"}]
+        }));
+        core.sync_desktop_identities().await;
+        let body = cloud.writes()[0].2.clone().unwrap();
+        let account = core.plugins.cloud.account().unwrap();
+        let generation = core.plugins.cloud.identity_sync_generation();
+        assert!(!core.state.identity_synced(
+            &account,
+            generation,
+            body["source_id"].as_str().unwrap(),
+            &body["identities"][0]
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_skipped_codex_registration_retries_and_becomes_ready_after_acceptance() {
+        let (_temp, core, cloud) = core();
+        let chat = registration("first", "agent-1", KEY);
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("one")));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1},
+            "synced": 0,
+            "skipped": [{"agent_id": "agent-1", "reason": "unverified"}]
+        }));
+        core.sync_desktop_identities().await;
+        assert!(!core.codex_identity_accepted(&chat.target));
+        *cloud.response.lock().unwrap() = Some(json!({"synced": 1}));
+        core.sync_desktop_identities().await;
+        assert_eq!(cloud.writes().len(), 1, "skipped rows use a short retry");
+        tokio::time::advance(Duration::from_secs(61)).await;
+        core.sync_desktop_identities().await;
+        assert_eq!(cloud.writes().len(), 2);
+        assert!(core.codex_identity_accepted(&chat.target));
+    }
+
+    #[tokio::test]
+    async fn a_changed_codex_credential_or_account_cannot_reuse_an_accepted_receipt() {
+        let (_temp, core, cloud) = core();
+        let chat = registration("first", "agent-1", KEY);
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("one")));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1}, "synced": 1
+        }));
+        core.sync_desktop_identities().await;
+        assert!(core.codex_identity_accepted(&chat.target));
+        core.store
+            .update(|store| {
+                store
+                    .tokens
+                    .insert(chat.name.clone(), Secret::new("changed"));
+            })
+            .unwrap();
+        assert!(!core.codex_identity_accepted(&chat.target));
+        core.store
+            .update(|store| {
+                store.tokens.insert(chat.name.clone(), Secret::new("one"));
+            })
+            .unwrap();
+        *cloud.site.lock().unwrap() = Some("https://another.agentrelay.com".into());
+        assert!(!core.codex_identity_accepted(&chat.target));
+        *cloud.site.lock().unwrap() = None;
+        core.store
+            .update(|store| {
+                let current = store.registration_for(&chat.target).unwrap().name.clone();
+                store
+                    .registrations
+                    .iter_mut()
+                    .find(|registration| registration.target == chat.target)
+                    .unwrap()
+                    .name = "renamed".into();
+                let token = store.tokens.remove(&current).unwrap();
+                store.tokens.insert("renamed".into(), token);
+            })
+            .unwrap();
+        assert!(!core.codex_identity_accepted(&chat.target));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_codex_receipt_requires_an_exact_count_and_expires() {
+        let (_temp, core, cloud) = core();
+        let chat = registration("first", "agent-1", KEY);
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("one")));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1}, "synced": true
+        }));
+        core.sync_desktop_identities().await;
+        assert!(!core.codex_identity_accepted(&chat.target));
+        *cloud.response.lock().unwrap() = Some(json!({"synced": 1}));
+        tokio::time::advance(Duration::from_secs(61)).await;
+        core.sync_desktop_identities().await;
+        assert!(core.codex_identity_accepted(&chat.target));
+        tokio::time::advance(Duration::from_secs(30 * 60)).await;
+        assert!(!core.codex_identity_accepted(&chat.target));
     }
 
     #[tokio::test]

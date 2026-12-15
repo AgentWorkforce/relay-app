@@ -36,11 +36,28 @@ impl DesktopIdentitySync {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .as_ref()
+            .is_some_and(|snapshot| snapshot.accepted(account, generation, source, identity))
+    }
+
+    pub(super) fn identity_synced_in_payload(
+        &self,
+        account: &CloudAccount,
+        generation: u64,
+        current: &Payload,
+        identity: &Value,
+    ) -> bool {
+        let Some(source) = current.body["source_id"].as_str() else {
+            return false;
+        };
+        self.synced
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
             .is_some_and(|snapshot| {
-                snapshot.account == *account
-                    && snapshot.generation == generation
-                    && snapshot.payload.body["source_id"] == source
-                    && snapshot.payload.body["identities"]
+                snapshot.accepted(account, generation, source, identity)
+                    && snapshot.payload.relay_workspace == current.relay_workspace
+                    && snapshot.payload.body["attestation_key"] == current.body["attestation_key"]
+                    && current.body["identities"]
                         .as_array()
                         .is_some_and(|identities| identities.contains(identity))
             })
@@ -89,11 +106,15 @@ impl DesktopIdentitySync {
                     && snapshot.payload == *payload
                     && snapshot.fresh()
                     && (snapshot.at.elapsed() < RETRY_SKIPPED
-                        || snapshot
-                            .payload
-                            .claude_senders
-                            .iter()
-                            .all(|sender| snapshot.accepted_agents.contains(sender.agent_id())))
+                        || snapshot.payload.body["identities"]
+                            .as_array()
+                            .is_some_and(|rows| {
+                                rows.iter().all(|row| {
+                                    row["agent_id"]
+                                        .as_str()
+                                        .is_some_and(|id| snapshot.accepted_agents.contains(id))
+                                })
+                            }))
             })
     }
 
@@ -140,6 +161,25 @@ impl DesktopIdentitySync {
 }
 
 impl SyncedSnapshot {
+    fn accepted(
+        &self,
+        account: &CloudAccount,
+        generation: u64,
+        source: &str,
+        identity: &Value,
+    ) -> bool {
+        self.account == *account
+            && self.generation == generation
+            && self.at.elapsed() < REFRESH
+            && self.payload.body["source_id"] == source
+            && self.payload.body["identities"]
+                .as_array()
+                .is_some_and(|identities| identities.contains(identity))
+            && identity["agent_id"]
+                .as_str()
+                .is_some_and(|id| self.accepted_agents.contains(id))
+    }
+
     fn fresh(&self) -> bool {
         !self.refresh_needed && self.at.elapsed() < REFRESH
     }
@@ -166,7 +206,7 @@ fn accepted_agents(body: &Value, response: &Value) -> Option<BTreeSet<String>> {
             }
         }
     }
-    if version.is_some() && response["synced"].as_u64()? != accepted.len() as u64 {
+    if response["synced"].as_u64()? != accepted.len() as u64 {
         return None;
     }
     Some(accepted)
