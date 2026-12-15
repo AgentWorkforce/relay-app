@@ -12,6 +12,12 @@ import XCTest
         /// Answered on the read after the question was sent; nil never answers.
         var reply: ((String) -> String)?
         var reads = 0
+        var chatReply: String?
+        var chats: [[String]] = []
+        func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> String? {
+            chats.append(history.flatMap { [$0.question, $0.text] } + [question])
+            return chatReply
+        }
         func send(_ text: String, to lead: RelayAgent, key: String) async -> Bool {
             sent.append((text, lead.name, key))
             guard accepts else { return false }
@@ -184,7 +190,29 @@ import XCTest
 
     // MARK: When Skip can't be reached
 
-    func testWithoutASkipLeadNothingIsSentAndTheThreadSaysSo() async {
+    func testWorkspaceChatWithoutLeadKeepsFollowupsAndResets() async {
+        let stub = Stub()
+        stub.chatReply = "Today"
+        let chat = thread()
+        for question in ["Summary", "Details"] {
+            await chat.ask(question, lead: nil, transport: stub, waiting: { [] }, sessions: 1)
+        }
+        XCTAssertEqual(stub.chats, [["Summary"], ["Summary", "Today", "Details"]])
+        XCTAssertEqual(chat.lastReply?.text, "Today")
+        XCTAssertTrue(stub.sent.isEmpty)
+        chat.reset()
+        await chat.ask("New", lead: nil, transport: stub, waiting: { [] }, sessions: 1)
+        XCTAssertEqual(stub.chats.last, ["New"])
+    }
+    func testRejectedDMNeverFallsBackToWorkspaceChat() async {
+        let stub = Stub()
+        stub.accepts = false
+        let chat = thread()
+        await chat.ask("Summary", lead: lead, transport: stub, waiting: { [] }, sessions: 1)
+        XCTAssertTrue(stub.chats.isEmpty)
+        XCTAssertEqual(chat.entries.last?.kind, .problem(.notSent))
+    }
+    func testWithoutEitherSkipRouteNothingIsSentAndTheThreadSaysSo() async {
         let stub = Stub()
         let chat = thread()
         await chat.ask("Who's waiting for me?", lead: nil, transport: stub, waiting: { [] }, sessions: 1)

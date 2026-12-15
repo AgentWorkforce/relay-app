@@ -3267,3 +3267,56 @@ extension SessionFork {
         return known.first { !$0.cli.isEmpty }?.cli ?? ""
     }
 }
+
+#if RELAY_STAGING
+extension RelayClient {
+    func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> String? {
+        #if DEBUG
+        if RelayUITestFixture.enabled || AlphaSkipFixture.enabled { return nil }
+        #endif
+        guard question.utf16.count <= 12_000 else { throw RelayAPIError(message: "Question too long.") }
+        guard paired, !signingOut, let workspace = cloudWorkspaceID, UUID(uuidString: workspace) != nil else {
+            throw RelayAPIError(message: "Select a workspace.", status: 403)
+        }
+        let owner = approvalScope
+        var messages = [[String: String]]()
+        for turn in history {
+            messages.append(["role": "user", "content": String(turn.question.prefix(1200))])
+            messages.append(["role": "assistant", "content": String(turn.text.prefix(2400))])
+        }
+        messages.append(["role": "user", "content": question])
+        var seen = Set<String>()
+        let hidden = hiddenConversationIDs
+        let roster = Array(relayAgents.lazy.filter {
+            $0.isListed && !$0.isHuman && !hidden.contains($0.id) && !$0.id.isEmpty && !$0.name.isEmpty && $0.id.utf8.count <= 512 && $0.name.utf8.count <= 512 && seen.insert($0.id).inserted
+        }.prefix(100))
+        var agents = roster.map { agent -> [String: String] in
+            let row = rowModel(for: agent)
+            var entry = ["id": agent.id, "name": agent.name, "status": row.status?.label ?? "Unknown"]
+            if !agent.sessionID.isEmpty && agent.sessionID.utf8.count <= 512 { entry["sessionId"] = agent.sessionID }
+            if !agent.cli.isEmpty && agent.cli.utf8.count <= 128 { entry["source"] = agent.cli }
+            let details = [row.machine, row.title, row.summary].compactMap { $0 }.joined(separator: " · ")
+            if !details.isEmpty { entry["project"] = String(details.prefix(280)) }
+            return entry
+        }
+        var body: JSONObject = ["messages": messages, "agents": agents, "timezone": TimeZone.current.identifier]
+        while try JSONSerialization.data(withJSONObject: body).count > 120_000 {
+            if messages.count > 1 { messages.removeFirst(2); body["messages"] = messages }
+            else if !agents.isEmpty { agents.removeLast(); body["agents"] = agents }
+            else { throw RelayAPIError(message: "Question too long.") }
+        }
+        let response = try await authorizedCloudCall("/workspaces/\(workspace)/skip/chat", method: "POST", body: body) {
+            guard self.approvalScope == owner, self.paired, !self.signingOut else { throw CancellationError() }
+        }
+        try Task.checkCancellation()
+        guard approvalScope == owner else { throw CancellationError() }
+        let text = AlphaSkip.visibleReply(response["message"] as? String ?? "")
+        // Proposals are never executed by this read-only chat.
+        if let actions = response["actions"] as? [JSONObject], !actions.isEmpty {
+            return [text, "Skip suggested a message. Nothing was sent."].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        }
+        guard !text.isEmpty else { throw RelayAPIError(message: "Empty Skip reply.") }
+        return text
+    }
+}
+#endif

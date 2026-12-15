@@ -92,6 +92,7 @@ enum AlphaSkip {
 
 /// How the thread reaches Skip. `RelayClient` in the app; a stub in unit tests.
 @MainActor protocol AlphaSkipTransport {
+    func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> String?
     /// One POST of the question. `key` lets the relay recognise a send it already applied.
     func send(_ text: String, to lead: RelayAgent, key: String) async -> Bool
     /// The DM history with Skip, oldest first; empty when there is no thread yet, nil when it could not be read.
@@ -99,6 +100,9 @@ enum AlphaSkip {
 }
 
 extension RelayClient: AlphaSkipTransport {
+    #if !RELAY_STAGING
+    func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> String? { nil }
+    #endif
     func send(_ text: String, to lead: RelayAgent, key: String) async -> Bool {
         if case .accepted = await send(text, attachments: [], to: lead, idempotencyKey: key, alerts: false) { return true }
         return false
@@ -124,6 +128,7 @@ extension RelayClient: AlphaSkipTransport {
     enum Problem: Equatable {
         /// No cloud Skip lead in this workspace's roster; nothing was sent.
         case noLead
+        case chatFailed
         /// The question could not be sent.
         case notSent
         /// Sent, but no reply came within the wait.
@@ -206,7 +211,25 @@ extension RelayClient: AlphaSkipTransport {
         let current = { [weak self] in self?.generation == mine }
         thinking = AlphaSkip.checking(question, openRequests: waiting().count, sessions: sessions)
         defer { if current() { thinking = nil } }
-        guard let lead else { return problem(.noLead, question) }
+        func answer(_ text: String) {
+            let linked = AlphaSkip.linked(reply: text, question: question, waiting: waiting())
+            append(.reply(linked: linked, offersInbox: !linked.isEmpty || AlphaSkip.asksWhatsWaiting(question)),
+                   text: text, question: question)
+        }
+        guard let lead else {
+            // A delayed DM may still arrive. Never replay it through chat.
+            guard resend else { return problem(.noReply, question) }
+            let history = entries.filter { if case .reply = $0.kind { return true }; return false }
+            do {
+                let reply = try await transport.workspaceChat(question, history: Array(history.suffix(3)))
+                guard current(), !Task.isCancelled else { return }
+                guard let reply else { return problem(.noLead, question) }
+                answer(reply)
+            } catch {
+                if current(), !Task.isCancelled { problem(.chatFailed, question) }
+            }
+            return
+        }
         if resend {
             // What is already there, so an older reply is never taken for this one's.
             guard let before = await transport.history(with: lead), current() else {
@@ -224,9 +247,7 @@ extension RelayClient: AlphaSkipTransport {
             guard current(), !Task.isCancelled else { return }
             if let history = await transport.history(with: lead), current(),
                let text = AlphaSkip.reply(in: history, after: pendingBaseline, lead: lead.name) {
-                let linked = AlphaSkip.linked(reply: text, question: question, waiting: waiting())
-                append(.reply(linked: linked, offersInbox: !linked.isEmpty || AlphaSkip.asksWhatsWaiting(question)),
-                       text: text, question: question)
+                answer(text)
                 return
             }
         }
@@ -235,6 +256,7 @@ extension RelayClient: AlphaSkipTransport {
 
     private func problem(_ problem: Problem, _ question: String) {
         let text = switch problem {
+        case .chatFailed: "Couldn’t get a reply from workspace Skip. Try again."
         case .noLead: "Skip isn't running in this workspace, so your question wasn't sent."
         case .notSent: "Couldn't send this to Skip."
         case .noReply: "Skip hasn't answered yet."
