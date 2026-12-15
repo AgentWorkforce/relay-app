@@ -481,6 +481,12 @@ impl App {
             if matches!(self.page(), Page::Settings(_)) && !self.inner.updating.get() {
                 self.render_settings();
             }
+            // Needs your input names the site and workspace: a snapshot that
+            // changes only those (a name read late, a rename) redraws it, as
+            // it does the sidebar. Its own signature skips an unchanged page.
+            if self.page() == Page::OwnerInbox {
+                self.render_owner_inbox();
+            }
         }
         self.replay_links();
     }

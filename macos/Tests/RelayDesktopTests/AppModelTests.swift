@@ -1,6 +1,7 @@
 import XCTest
 import Vision
 import SwiftUI
+import Observation
 import AppKit
 @testable import RelayDesktop
 @testable import RelayDesktopCore
@@ -2433,6 +2434,38 @@ final class AppModelTests: XCTestCase {
         await model.bootstrapIfNeeded()
         let ready = await eventually { model.workspaceName == "Upload workspace" }
         XCTAssertTrue(ready)
+        model.shutdown()
+    }
+
+    /// Needs your input and the sidebar header read the site and workspace
+    /// from the observed account, so a snapshot that changes only those (a
+    /// name read late, a rename, another site) redraws them with the inbox
+    /// unchanged. `the_page_follows_the_site_and_workspace_with_the_inbox_unchanged`
+    /// on Linux and Windows.
+    func testTheSiteBadgeAndWorkspaceFollowASnapshotThatChangesOnlyThem() async {
+        var account = FakeCore.signedIn
+        account["workspace_name"] = NSNull()
+        account["site_url"] = "https://agentrelay.com"
+        core.setStatus(FakeCore.snapshot(revision: 2, account: account))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        let ready = await eventually { model.workspaceID != nil }
+        XCTAssertTrue(ready)
+        XCTAssertEqual(SiteBadge.ownerInboxEmptyHint(site: model.siteBadge, workspace: model.workspaceName),
+                       "Showing Production · Workspace. Items filed on another environment won't appear here.")
+
+        let changed = Changed()
+        withObservationTracking {
+            _ = SiteBadge.heading(site: model.siteBadge, workspace: model.workspaceName)
+        } onChange: { changed.fired = true }
+        account["workspace_name"] = "Acme"
+        account["site_url"] = "https://app.public-staging.agentrelay.com"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: account))
+        let renamed = await eventually { model.workspaceName == "Acme" && model.siteBadge == .staging }
+        XCTAssertTrue(renamed)
+        XCTAssertTrue(changed.fired, "a view reading the badge is invalidated")
+        XCTAssertEqual(SiteBadge.ownerInboxEmptyHint(site: model.siteBadge, workspace: model.workspaceName),
+                       "Showing Staging · Acme. Items filed on another environment won't appear here.")
         model.shutdown()
     }
 
@@ -6324,4 +6357,9 @@ private final class Counter: @unchecked Sendable {
     var value: Int { lock.withLock { count } }
     func increment() { lock.withLock { count += 1 } }
     func set(_ value: Int) { lock.withLock { count = value } }
+}
+
+/// Whether an observation fired.
+private final class Changed: @unchecked Sendable {
+    var fired = false
 }

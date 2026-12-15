@@ -368,6 +368,47 @@ fn a_notification_opens_its_item_and_sign_out_clears(runtime: &tokio::runtime::R
         .with_state(|state| state.owner_inbox.shown().is_empty()));
 }
 
+/// The page names the site and workspace it shows, and a snapshot that
+/// changes only those (a workspace name read late, a rename, another site)
+/// redraws it while the inbox itself is unchanged.
+fn the_page_follows_the_site_and_workspace_with_the_inbox_unchanged(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let (case, _) = signed_in_with(runtime, vec![]);
+    let mut snapshot = workspace_snapshot();
+    snapshot["account"]["site_url"] = json!("https://agentrelay.com");
+    snapshot["account"]["workspace_name"] = json!(null);
+    case.set_state(snapshot.clone());
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    let hint = |site: &str, workspace: &str| {
+        format!(
+            "Showing {site} · {workspace}. Items filed on another environment won't appear here."
+        )
+    };
+    case.pump(|case| page_labels(case).contains(&hint("Production", "Workspace")));
+    let revision = case
+        .app
+        .with_state(|state| format!("{:?}", state.owner_inbox));
+
+    snapshot["account"]["workspace_name"] = json!("Acme");
+    case.set_state(snapshot.clone());
+    case.pump(|case| page_labels(case).contains(&hint("Production", "Acme")));
+    assert!(page_labels(&case).contains(&"Production".to_string()));
+
+    snapshot["account"]["site_url"] = json!("https://app.public-staging.agentrelay.com");
+    case.set_state(snapshot);
+    case.pump(|case| page_labels(case).contains(&hint("Staging", "Acme")));
+    assert!(page_labels(&case).contains(&"Staging".to_string()));
+    assert!(!page_labels(&case).contains(&hint("Production", "Acme")));
+    assert_eq!(
+        case.app
+            .with_state(|state| format!("{:?}", state.owner_inbox)),
+        revision,
+        "only the snapshot changed, never the inbox"
+    );
+}
+
 fn a_swipe_stages_exact_actions_and_replaces_a_changed_review(runtime: &tokio::runtime::Runtime) {
     let mut approval = item(P_URGENT, "urgent", "2026-12-01T00:00:00Z", "urgent-asker");
     approval["actions"] = json!([{"summary":"Publish change", "command":"git push origin test", "conditions":{"head_sha":"0000000000000000000000000000000000000000"}}]);
@@ -512,6 +553,10 @@ fn a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted(
 }
 
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "the_page_follows_the_site_and_workspace_with_the_inbox_unchanged",
+        the_page_follows_the_site_and_workspace_with_the_inbox_unchanged,
+    ),
     (
         "a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted",
         a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted,
