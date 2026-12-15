@@ -1,5 +1,5 @@
-//! The window's left panel outside Settings: Skip, Sessions, Needs your input,
-//! and Saved views. The Mac's `WorkspaceNavigation.swift` is the
+//! The window's left panel outside Settings: the site and workspace shown,
+//! Skip, Sessions, Needs your input, and Saved views. The Mac's `WorkspaceNavigation.swift` is the
 //! reference, word for word.
 
 use crate::models::{
@@ -33,6 +33,9 @@ impl App {
                     .map(|view| view.id)
             })
             .flatten();
+        let heading = self.site_badge_heading();
+        widgets::pad(&heading, 0, Some(8), Some(6));
+        rows.append(&heading);
         if self.skip_enabled() {
             rows.append(&sidebar_row(
                 SIDEBAR_HOME,

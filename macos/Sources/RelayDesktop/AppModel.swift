@@ -738,6 +738,10 @@ final class AppModel {
         return "Workspace"
     }
     var siteURL: String { account.siteUrl ?? configuredSite }
+    /// Which site the window shows: the sidebar header's and Needs your
+    /// input's "Production", "Staging" or custom host, from the core's
+    /// site for the account, else this build's own.
+    var siteBadge: SiteBadge { SiteBadge(siteURL: siteURL) }
     /// The sign-in screen's "Development" badge: the site of a core for
     /// another site than production, nil for production. The core's site
     /// once it reported one, else this build's own: the app and the core

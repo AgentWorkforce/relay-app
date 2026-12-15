@@ -80,6 +80,7 @@ mod settings_spawn;
 mod sharing_disclosure;
 pub mod shell;
 mod sign_in_actions;
+mod site_badge;
 mod sign_in_methods;
 pub mod skip_panel;
 mod spawn_end;

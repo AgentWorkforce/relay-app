@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- On macOS, Linux and Windows, the sidebar header and Needs your input show which site you are signed in to (*Production*, *Staging* or a custom host) and the active workspace. When Needs your input is empty, it says which site and workspace it is showing, because items filed on another environment do not appear.
+
 - On macOS, Linux and Windows, type “open agent @name” or “open session ID” in Skip to jump to a matching session. Session headers have more space above and below the title.
 - On macOS, you can message a registered background agent directly from its session transcript.
 

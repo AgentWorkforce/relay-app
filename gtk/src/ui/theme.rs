@@ -104,6 +104,7 @@ label.secondary, .secondary, label.subtitle, label.muted { color: $secondary; }
 label.tertiary { color: $tertiary; }
 label.ok, .ok { color: $green; }
 label.warn, .warn { color: $orange; }
+label.site-badge { border: 1px solid currentColor; border-radius: 8px; padding: 0 6px; font-weight: 600; }
 label.error, .error { color: $red; }
 label.accent { color: $accent; }
 label.mono { font-family: monospace; }

@@ -38,7 +38,12 @@ impl App {
             .iter()
             .map(|item| owner_inbox_expired(item, now))
             .collect();
-        let signature = format!("{data:?}|{expired:?}|{:?}", page.review.borrow());
+        let (site, workspace) = self.site_and_workspace();
+        let signature = format!(
+            "{data:?}|{expired:?}|{:?}|{}",
+            page.review.borrow(),
+            site.heading(&workspace)
+        );
         if *page.drawn.borrow() == signature {
             return;
         }
@@ -100,6 +105,10 @@ impl App {
             button.connect_clicked(move |_| choose());
             bar.append(&button);
         }
+        let heading = self.site_badge_heading();
+        heading.set_hexpand(true);
+        heading.set_halign(gtk::Align::End);
+        bar.append(&heading);
         bar
     }
 
@@ -113,6 +122,14 @@ impl App {
                     OWNER_INBOX_EMPTY_FILTERED
                 };
                 list.append(&text(empty, &["secondary"]).wrapped());
+                let (site, workspace) = self.site_and_workspace();
+                let hint = text(
+                    &site.owner_inbox_empty_hint(&workspace),
+                    &["caption", "secondary"],
+                )
+                .wrapped();
+                hint.set_margin_top(4);
+                list.append(&hint);
             }
             return;
         }

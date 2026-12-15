@@ -18,6 +18,9 @@ struct WorkspaceNavigation: View {
         let views = model.savedSessionViews.views
         let current = model.page == .sessions ? model.currentSavedSessionView : nil
         VStack(spacing: 0) {
+        SiteBadgeHeading(site: model.siteBadge, workspace: model.workspaceName)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .zoomPadding(.horizontal, 18).zoomPadding(.top, 10).zoomPadding(.bottom, 2)
         ScrollView {
             VStack(alignment: .leading, spacing: 2) {
                 if model.skipPanel.isEnabled {
@@ -93,6 +96,31 @@ struct WorkspaceNavigation: View {
         case .cloud: return "cloud"
         case .servers: return "server.rack"
         }
+    }
+}
+
+/// Which site and workspace the window shows: the sidebar header's and
+/// Needs your input's "Production · Acme". Any site but production stands
+/// out. `SiteBadge` decides; `gtk/src/ui/site_badge.rs` on Linux and Windows.
+struct SiteBadgeHeading: View {
+    let site: SiteBadge
+    let workspace: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(site.label)
+                .zoomFont(size: 10, weight: .semibold)
+                .foregroundStyle(site.isProduction ? CloudTheme.secondary : CloudTheme.warning)
+                .lineLimit(1).truncationMode(.middle)
+                .zoomPadding(.horizontal, 6).zoomPadding(.vertical, 2)
+                .background(Capsule().stroke(site.isProduction ? CloudTheme.border : CloudTheme.warning, lineWidth: 1))
+            Text(workspace)
+                .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
+                .lineLimit(1).truncationMode(.tail)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(SiteBadge.heading(site: site, workspace: workspace))
+        .help(SiteBadge.heading(site: site, workspace: workspace))
     }
 }
 

@@ -19,7 +19,8 @@ struct OwnerInboxPage: View {
                     SidebarRow(title: filter.label, selected: list.filter == filter) { inbox.setFilter(filter) }
                         .fixedSize()
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
+                SiteBadgeHeading(site: model.siteBadge, workspace: model.workspaceName)
             }
             .zoomPadding(.horizontal, 24).zoomPadding(.vertical, 10)
             Divider().overlay(CloudTheme.border)
@@ -70,6 +71,10 @@ struct OwnerInboxPage: View {
             if list.statusNote == nil {
                 Text(list.filter == .all ? OwnerInboxCopy.empty : OwnerInboxCopy.emptyFiltered)
                     .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
+                Text(SiteBadge.ownerInboxEmptyHint(site: model.siteBadge, workspace: model.workspaceName))
+                    .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .zoomPadding(.top, 4)
             }
         } else {
             ForEach(shown, id: \.requestId) { item in
