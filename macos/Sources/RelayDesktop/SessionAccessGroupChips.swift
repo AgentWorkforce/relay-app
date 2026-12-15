@@ -50,18 +50,19 @@ struct SessionAccessGroupChips: View {
     private func load() async {
         ticket = UUID()
         let read = ticket
+        let identity = key
         groups = []
         directory = nil
         changing = false
         message = nil
         let answer = try? await model.client.sessionsAccessGroupsList(SessionAccessGroupsParams(sessionId: sessionID))
-        guard read == ticket, !Task.isCancelled else { return }
+        guard read == ticket, identity == key, !Task.isCancelled else { return }
         guard let answer else { return }
         if let shown = SessionAccessGroups.after(answer, removing: false) { groups = shown }
         message = answer.message
         guard answer.outcome == .ok else { return }
         let choices = try? await model.client.sessionsAccessGroupsDirectory(SessionAccessGroupsParams(sessionId: sessionID))
-        guard read == ticket, !Task.isCancelled else { return }
+        guard read == ticket, identity == key, !Task.isCancelled else { return }
         if let choices, choices.outcome == .ok { directory = choices.groups }
     }
 
