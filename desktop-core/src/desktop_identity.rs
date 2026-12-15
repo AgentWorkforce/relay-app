@@ -551,6 +551,7 @@ mod tests {
     use agent_relay_node::relay::hosted_mcp::{McpAccess, NO_SERVER as NO_SERVER_FOR_TEST};
     use agent_relay_node::relay::paths::CorePaths;
     use agent_relay_node::relay::push::PushTiming;
+    use agent_relay_node::relay::state::{SpawnClaim, SpawnClaimState, SpawnState, SpawnStatus};
     use agent_relay_node::relay::store::{
         iso8601_from_seconds, AgentAlias, CloudWorkspace, Registration, RetiredAlias, SessionKind,
         SpawnOrigin, Target,
@@ -1054,46 +1055,117 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn native_spawns_are_not_desktop_session_identities() {
+    async fn a_native_spawn_syncs_only_as_a_scoped_actor_from_a_claimed_node() {
         let (_temp, core, cloud) = core();
+        let mut spawned = registration("spawned", "agent-2", KEY);
+        spawned.alias = Some(AgentAlias {
+            name: "alias".into(),
+            agent_id: "agent-3".into(),
+            token: Secret::new("alias-fixture"),
+            registered_at: iso8601_from_seconds(1.0),
+            gate: None,
+            owner_input_generation: None,
+        });
+        spawned.spawn = Some(SpawnOrigin {
+            node_id: "node-1".into(),
+            node_name: "test-desk".into(),
+            invocation_id: "invocation-1".into(),
+            harness: "codex".into(),
+            requester: None,
+            launcher: None,
+            process: None,
+            worker_cwd: None,
+            owner: None,
+            taken_over_at: None,
+            task_unconfirmed: None,
+            gate_launch: false,
+            approval_profile: None,
+            codex_full_access: false,
+        });
         core.store
             .update(|store| {
                 account_cloud(store);
                 assert!(store.add(registration("session", "agent-1", KEY), Secret::new("one")));
-                let mut spawned = registration("spawned", "agent-2", KEY);
-                spawned.spawn = Some(SpawnOrigin {
-                    node_id: "node-1".into(),
-                    node_name: "test-desk".into(),
-                    invocation_id: "invocation-1".into(),
-                    harness: "claude".into(),
-                    requester: None,
-                    launcher: None,
-                    process: None,
-                    worker_cwd: None,
-                    owner: None,
-                    taken_over_at: None,
-                    task_unconfirmed: None,
-                    gate_launch: false,
-                    approval_profile: None,
-                    codex_full_access: false,
-                });
-                assert!(store.add(spawned, Secret::new("two")));
+                assert!(store.add(spawned.clone(), Secret::new("two")));
+                store.agent_owners.insert(
+                    spawned.agent_id.clone(),
+                    AgentOwner {
+                        user_id: "user-1".into(),
+                        workspace_id: Some(WORKSPACE.into()),
+                    },
+                );
             })
             .unwrap();
+        core.hub.update(|status| {
+            status.spawn = Some(SpawnStatus {
+                state: SpawnState::Live,
+                node_name: Some("test-desk".into()),
+                claim: Some(SpawnClaim {
+                    state: SpawnClaimState::Claimed,
+                    note: None,
+                }),
+                ..SpawnStatus::default()
+            });
+        });
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1}
+        }));
 
         core.sync_desktop_identities().await;
-
-        let calls = cloud.writes();
-        assert_eq!(calls.len(), 1);
+        let first = cloud.writes();
+        let ordinary = first[0].2.as_ref().unwrap()["identities"][0].clone();
+        assert_eq!(ordinary["agent_id"], "agent-1");
         assert_eq!(
-            calls[0].2.as_ref().unwrap()["identities"],
-            json!([{
-                "name": "session",
-                "address": "session@test-desk-agent-1",
-                "agent_id": "agent-1",
-                "token": "one",
+            first[0].2.as_ref().unwrap()["identities"],
+            json!([ordinary])
+        );
+
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {
+                "native_session_identity": 1,
+                "codex_active_sender": 1,
+                "spawned_actor_identity": 1
+            }
+        }));
+        cloud
+            .identity_sync_generation
+            .fetch_add(1, Ordering::SeqCst);
+        core.sync_desktop_identities().await;
+        let calls = cloud.writes();
+        assert_eq!(calls.len(), 2);
+        assert_eq!(
+            calls[1].2.as_ref().unwrap()["identities"],
+            json!([ordinary, {
+                "name": "spawned",
+                "address": "spawned@test-desk",
+                "agent_id": "agent-2",
+                "token": "two",
+                "native_session": {"kind": "codex", "id": spawned.target.id},
+                "spawn_origin": {"node_id": "node-1", "invocation_id": "invocation-1"},
             }])
         );
+
+        let recorded_owner = core
+            .store
+            .update(|store| store.agent_owners.remove(&spawned.agent_id).unwrap())
+            .unwrap();
+        core.sync_desktop_identities().await;
+        let calls = cloud.writes();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(
+            calls[2].2.as_ref().unwrap()["identities"],
+            json!([ordinary])
+        );
+
+        core.store
+            .update(|store| store.agent_owners.insert(spawned.agent_id, recorded_owner))
+            .unwrap();
+        core.hub.update(|status| {
+            status.spawn.as_mut().unwrap().claim.as_mut().unwrap().state =
+                SpawnClaimState::OwnedByOther;
+        });
+        core.sync_desktop_identities().await;
+        assert_eq!(cloud.writes().len(), 3);
     }
 
     #[tokio::test]
