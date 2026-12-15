@@ -96,6 +96,17 @@ impl App {
         );
     }
 
+    /// The chrome after a status snapshot, and Needs your input while it
+    /// shows: both name the site and workspace, so a snapshot that changes
+    /// only those (a name read late, a rename) redraws the page as it does
+    /// the sidebar. The page's own signature skips an unchanged redraw.
+    pub(in crate::ui) fn render_account_chrome(&self) {
+        self.render_chrome();
+        if self.page() == Page::OwnerInbox {
+            self.render_owner_inbox();
+        }
+    }
+
     /// The sidebar's count and, while it shows, the page.
     fn owner_inbox_changed(&self) {
         if self.shell().is_none() {
