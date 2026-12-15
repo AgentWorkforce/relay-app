@@ -176,6 +176,10 @@ final class CoreClientTests: XCTestCase {
         XCTAssertTrue(CoreClient.isRead(CoreMethod.replicasSpawnGet))
         XCTAssertFalse(CoreClient.isRead(CoreMethod.cursorCloudRunsCreate))
         XCTAssertFalse(CoreClient.isRead(CoreMethod.cursorCloudRunsCancel))
+        XCTAssertTrue(CoreClient.isRead(CoreMethod.sessionsAccessGroupsDirectory))
+        XCTAssertEqual(CoreClient.timeout(for: CoreMethod.sessionsAccessGroupsDirectory), 30)
+        XCTAssertFalse(CoreClient.isRead(CoreMethod.sessionsAccessGroupsAdd))
+        XCTAssertFalse(CoreClient.isRead(CoreMethod.sessionsAccessGroupsRemove))
         XCTAssertFalse(CoreClient.isRead("agents.test_message"))
         XCTAssertFalse(CoreClient.isRead("future.status"))
     }

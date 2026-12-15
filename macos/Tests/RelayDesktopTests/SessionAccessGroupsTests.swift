@@ -60,7 +60,9 @@ final class SessionAccessGroupsTests: XCTestCase {
 
     @MainActor
     func testNamedChipsAndPickerRenderAtBothWindowWidths() async throws {
-        let socket = FileManager.default.temporaryDirectory.appendingPathComponent("chips-\(UUID().uuidString.prefix(8)).sock")
+        let temporary = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(fileURLWithPath: $0) }
+            ?? FileManager.default.temporaryDirectory
+        let socket = temporary.appendingPathComponent("chips-\(UUID().uuidString.prefix(8)).sock")
         let core = FakeCore(path: socket.path)
         defer { core.stop() }
         let groupID = id

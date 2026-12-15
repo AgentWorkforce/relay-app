@@ -455,11 +455,12 @@ pub async fn call(
                 if access.outcome != SessionAccessGroupsOutcome::Ok {
                     return Ok(unavailable());
                 }
-                let workspace = upload_target
-                    .and_then(|target| target.workspace_id.as_deref())
-                    .unwrap()
-                    .trim();
-                let path = directory_path(workspace);
+                let Some(workspace) =
+                    upload_target.and_then(|target| target.workspace_id.as_deref())
+                else {
+                    return Ok(unavailable());
+                };
+                let path = directory_path(workspace.trim());
                 Ok(directory(
                     |method, body| as_person(cloud, &site, method, &path, body),
                     STALE_RETRY,
