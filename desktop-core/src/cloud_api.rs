@@ -38,7 +38,7 @@ pub async fn exchange_handoff(
         Duration::from_secs(10),
     )
     .await
-    .map_err(|_| CloudError::Unreachable)?;
+    .map_err(CloudError::from)?;
     if !answer.ok() {
         return Err(status_error(&answer));
     }
@@ -69,7 +69,7 @@ pub(crate) async fn post_from_site(
     timeout: Duration,
 ) -> Result<cloud_http::Answer, cloud_http::Unreachable> {
     let origin = url::Url::parse(site)
-        .map_err(|_| cloud_http::Unreachable)?
+        .map_err(|_| cloud_http::Unreachable::default())?
         .origin()
         .ascii_serialization();
     tokio::task::spawn_blocking(move || {
@@ -82,10 +82,10 @@ pub(crate) async fn post_from_site(
             Some(&body),
             timeout,
         )
-        .map_err(|_| cloud_http::Unreachable)
+        .map_err(|error| cloud_http::Unreachable::from_raw(&url, error))
     })
     .await
-    .unwrap_or(Err(cloud_http::Unreachable))
+    .unwrap_or_else(|_| Err(cloud_http::Unreachable::default()))
 }
 
 /// Revokes a refresh token so it cannot be used again. Best effort.
