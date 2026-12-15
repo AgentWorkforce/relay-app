@@ -25,6 +25,18 @@ enum HomeCopy {
         "What needs me next?",
         "Which agents are working on the same thing?",
     ]
+    static let starters = [
+        ("Summarize today", suggestions[0]),
+        ("Check other machines", "Summarize the other machines and their agent counts. Do not infer task status from counts."),
+        ("Find overlaps", suggestions[3]),
+    ]
+
+    static func questions(empty: Bool, followUps: [String]) -> [(String, String)] {
+        if empty { return starters }
+        let next = followUps.isEmpty ? [suggestions[2], suggestions[1]] : followUps
+        return next.prefix(3).map { ($0, $0) }
+    }
+
     static let currentWork = "Current work"
     static let refresh = "Refresh"
     static let reading = "Reading your current work…"
@@ -75,6 +87,9 @@ private struct HomeConversation: View {
             }
             ForEach(Array(turns.enumerated()), id: \.offset) { _, turn in
                 SkipTurnRow(turn: SkipTurn(content: turn.role == "user" ? OrchestratorDraft.visible(turn.content) : turn.content, role: turn.role))
+            }
+            if !panel.isAsking && !panel.conversation.isOnCall && !panel.dictation.isOn {
+                shortcuts(answer: turns.last?.role == "assistant" ? turns.last?.content : nil, empty: turns.isEmpty)
             }
             if panel.isAsking {
                 HStack(spacing: 6) {
@@ -185,6 +200,64 @@ private struct HomeConversation: View {
             guard panel.isEnabled, token == panel.contextSelectionToken else { return }
             panel.draft = value
         })
+    }
+
+    private func shortcuts(answer: String?, empty: Bool) -> some View {
+        let owner = model.readIdentity
+        let token = panel.contextSelectionToken
+        let questions = HomeCopy.questions(empty: empty, followUps: panel.thread?.suggestions ?? [])
+        let links = panel.visibleSessions(owner: owner).filter {
+            !model.hiddenSessionIDs.contains($0.id) && answer?.contains("[id: \($0.id)]") == true
+        }
+        return VStack(alignment: .leading, spacing: 8) {
+            ForEach(links.prefix(4), id: \.id) { row in
+                Button {
+                    guard owner == model.readIdentity, token == panel.contextSelectionToken,
+                          !model.hiddenSessionIDs.contains(row.id),
+                          let current = panel.visibleSessions(owner: owner).first(where: { $0.id == row.id }) else { return }
+                    model.page = .sessions
+                    model.selectedLocalSession = current
+                } label: {
+                    Label { Text(verbatim: row.title).lineLimit(2) } icon: { Image(systemName: "arrow.up.forward.app") }
+                }
+            }
+            let waiting = model.ownerInbox.list.shown.filter { !OwnerInbox.isExpired($0) }.prefix(3)
+            if !waiting.isEmpty {
+                Text("Waiting for you").zoomFont(size: 12, weight: .medium).foregroundStyle(CloudTheme.secondary)
+                ForEach(waiting, id: \.requestId) { item in
+                    Button {
+                        guard owner == model.readIdentity,
+                              let current = model.ownerInbox.list.item(item.requestId),
+                              !OwnerInbox.isExpired(current) else { return }
+                        if model.ownerInbox.list.open != item.requestId { model.ownerInbox.toggle(item.requestId) }
+                        model.showOwnerInbox()
+                    } label: {
+                        Text(verbatim: [OwnerInbox.requester(item), OwnerInbox.requestedAt(item)]
+                            .compactMap { $0 }.joined(separator: " · ")).lineLimit(1)
+                    }
+                }
+            }
+            Button("Open Inbox") { model.showOwnerInbox() }
+            ForEach(Array(questions.enumerated()), id: \.offset) { _, item in
+                Button {
+                    guard owner == model.readIdentity, token == panel.contextSelectionToken,
+                          panel.draft.isEmpty else { return }
+                    if empty && item.0 == "Check other machines" {
+                        let machines = model.machines.filter { $0.kind != .thisComputer }
+                        let detail = machines.isEmpty ? "No other machines listed." : machines.prefix(60).map {
+                            "\($0.name): \($0.count) agents on Relay"
+                        }.joined(separator: "\n")
+                        let scope = OrchestratorScope(kind: "Machines", title: "Other machines", reference: "workspace:other-machines")
+                        guard panel.captureContext(reference: scope.reference, text: detail, token: token, owner: owner, sessionIDs: []) else { return }
+                        if !panel.scopes.contains(scope) { panel.scopes.append(scope) }
+                    }
+                    panel.draft = item.1
+                    send()
+                } label: { Text(verbatim: item.0).multilineTextAlignment(.leading) }
+                .disabled(!panel.draft.isEmpty)
+            }
+        }
+        .buttonStyle(.link)
     }
 
     private func send() {

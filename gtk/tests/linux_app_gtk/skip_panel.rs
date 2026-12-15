@@ -62,6 +62,52 @@ fn legacy_or_unavailable_provider_hides_every_assistant_entry(runtime: &tokio::r
         assert!(case.called("skip_panel.ask").is_empty());
     }
 }
+fn skip_home_shortcuts_keep_thread_and_draft(runtime: &tokio::runtime::Runtime) {
+    fn find(root: &gtk::Widget, label: &str) -> Option<gtk::Button> {
+        if let Some(button) = root.downcast_ref::<gtk::Button>() {
+            if button.label().as_deref() == Some(label) {
+                return Some(button.clone());
+            }
+        }
+        let mut child = root.first_child();
+        while let Some(widget) = child {
+            if let Some(found) = find(&widget, label) {
+                return Some(found);
+            }
+            child = widget.next_sibling();
+        }
+        None
+    }
+    let case = Case::with(runtime, |core| {
+        local(core);
+        core.answer(
+            "skip_panel.ask",
+            json!({"message":"Today's summary","suggestions":["What next?"],"actions":[]}),
+        );
+    });
+    open(&case);
+    let shell = case.app.shell().unwrap();
+    let button = |label: &str| find(shell.skip.root.upcast_ref(), label).unwrap();
+    shell.skip.entry.set_text("Unsent");
+    assert!(!button("Summarize today").is_sensitive());
+    shell.skip.entry.set_text("");
+    button("Summarize today").emit_clicked();
+    case.pump(|c| says(c, "Today's summary"));
+    assert_eq!(
+        case.called("skip_panel.ask")[0]["question"],
+        "What did the agents get done today?"
+    );
+    button("Open Inbox").emit_clicked();
+    assert_eq!(case.app.page(), Page::OwnerInbox);
+    case.app.go(Page::Home);
+    case.settle();
+    assert!(says(&case, "Today's summary"));
+    button("What next?").emit_clicked();
+    case.pump(|c| c.called("skip_panel.ask").len() == 2);
+    assert_eq!(case.called("skip_panel.ask")[1]["question"], "What next?");
+    no_skip_messages(&case);
+}
+
 fn open_agent_from_skip(runtime: &tokio::runtime::Runtime) {
     let case = Case::with(runtime, local);
     open(&case);
@@ -555,6 +601,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "legacy_or_unavailable_provider_hides_every_assistant_entry",
         legacy_or_unavailable_provider_hides_every_assistant_entry,
+    ),
+    (
+        "skip_home_shortcuts_keep_thread_and_draft",
+        skip_home_shortcuts_keep_thread_and_draft,
     ),
     ("open_agent_from_skip", open_agent_from_skip),
     (

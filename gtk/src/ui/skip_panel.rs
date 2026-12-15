@@ -66,6 +66,10 @@ impl SkipPanel {
         content.set_visible(false);
         root.append(&content);
 
+        let suggestions = vbox(6, &[]);
+        suggestions.set_visible(false);
+        root.append(&suggestions);
+
         let composer = vbox(8, &[]);
         let card = vbox(10, &["home-composer"]);
         super::zoom::size(&card, -1, 110);
@@ -137,9 +141,6 @@ impl SkipPanel {
         composer.append(&scope);
         root.append(&composer);
 
-        let suggestions = vbox(6, &[]);
-        suggestions.set_visible(false);
-        root.append(&suggestions);
         app.start_skip_poll(&root);
 
         SkipPanel {

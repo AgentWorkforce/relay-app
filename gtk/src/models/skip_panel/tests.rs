@@ -474,3 +474,17 @@ fn a_failed_first_summary_is_tried_again_on_a_backoff_or_a_change() {
     let changed = SkipPageSnapshot::new("sessions|".into(), "Sessions".into(), "new rows".into());
     assert!(skip_needs_summary(Some(&thread), &changed, NOW + 1_000));
 }
+
+#[test]
+fn home_questions_follow_the_conversation() {
+    let starters = home_questions(true, &[]);
+    assert_eq!(
+        starters.iter().map(|q| q.0.as_str()).collect::<Vec<_>>(),
+        ["Summarize today", "Check other machines", "Find overlaps"]
+    );
+    assert_eq!(
+        home_questions(false, &["Which ones?".into()])[0].1,
+        "Which ones?"
+    );
+    assert!(!home_questions(false, &[]).is_empty());
+}

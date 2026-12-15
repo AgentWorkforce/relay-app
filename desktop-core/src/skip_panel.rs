@@ -56,7 +56,7 @@ pub const PAGE_PREAMBLE: &str = "I'm looking at this page in the Agent Relay des
 pub const SUMMARY_REQUEST: &str = "Summarize what's on this page in a few short bullet points. Point out anything that needs my attention or looks stuck, and say what you could help me with next. On the last line, write SUGGESTIONS: followed by up to three short follow-up questions I might ask you, separated by \" | \".";
 
 /// Added to each question for an answer-only reply with optional next questions.
-pub const QUESTION_SUFFIX: &str = "(Answer about this page. Do not operate the app or emit action commands. If it helps, end with a SUGGESTIONS: line as before.)";
+pub const QUESTION_SUFFIX: &str = "(Answer about this page. Do not operate the app or emit action commands. When referring to a listed session, cite its exact [id: ...] from the page so the person can open it. Never invent an ID. If it helps, end with a SUGGESTIONS: line as before.)";
 
 /// Added instead to a question spoken on a call: the answer is said aloud,
 /// so it is asked for in a sentence or two rather than as a panel answer.

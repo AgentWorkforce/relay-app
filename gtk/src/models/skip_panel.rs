@@ -7,6 +7,28 @@ use super::LocalSessionRow;
 use agent_relay_desktop_core::contract::skip_panel::{SkipAppAction, SkipAppActionKind, SkipTurn};
 use agent_relay_node::relay::contract::transcript::LocalTranscriptEntry;
 
+pub fn home_questions(empty: bool, follow_ups: &[String]) -> Vec<(String, String)> {
+    let prompts = super::HOME_SUGGESTIONS;
+    if empty {
+        return vec![
+            ("Summarize today".into(), prompts[0].into()),
+            ("Check other machines".into(), "Summarize the other machines and their agent counts. Do not infer task status from counts.".into()),
+            ("Find overlaps".into(), prompts[3].into()),
+        ];
+    }
+    if follow_ups.is_empty() {
+        return [prompts[2], prompts[1]]
+            .into_iter()
+            .map(|q| (q.into(), q.into()))
+            .collect();
+    }
+    follow_ups
+        .iter()
+        .take(3)
+        .map(|q| (q.clone(), q.clone()))
+        .collect()
+}
+
 pub const SKIP_TITLE: &str = "Skip";
 pub const SKIP_SETTING_TITLE: &str = "Skip panel (preview)";
 pub const SKIP_SETTING_DETAIL: &str = "Ask about the context you choose using Claude or Codex signed in on this computer. Conversations stay in this window and use your local provider account.";

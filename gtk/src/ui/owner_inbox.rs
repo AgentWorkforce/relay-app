@@ -102,6 +102,9 @@ impl App {
             return;
         }
         self.render_sidebar();
+        if self.page() == Page::Home {
+            self.render_skip_panel();
+        }
         if self.page() == Page::OwnerInbox {
             self.render_owner_inbox();
         }

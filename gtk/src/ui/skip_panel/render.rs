@@ -20,7 +20,7 @@ impl App {
         let Some(shell) = self.shell() else {
             return;
         };
-        self.follow_skip_identity();
+        let owner = self.follow_skip_identity();
         let panel = &shell.skip;
         let enabled = self.skip_enabled();
         panel.root.set_visible(enabled);
@@ -48,7 +48,36 @@ impl App {
         self.render_skip_composer();
         let (thread, partial) =
             self.with_state(|state| (state.skip.thread().cloned(), state.skip.partial.clone()));
-        let signature = format!("{enabled}|{thread:?}|{partial}");
+        let answer = thread
+            .as_ref()
+            .and_then(|t| t.turns.last())
+            .filter(|turn| turn.role == "assistant");
+        let mut links = Vec::new();
+        if let Some(turn) = answer.filter(|turn| turn.content.contains("[id: ")) {
+            links = super::context::visible_sessions(self)
+                .into_iter()
+                .filter(|row| turn.content.contains(&format!("[id: {}]", row.key())))
+                .take(4)
+                .map(|row| (row.key(), row.title().to_string()))
+                .collect();
+        }
+        let waiting = self.with_state(|state| {
+            let now = chrono::Utc::now();
+            state
+                .owner_inbox
+                .shown()
+                .into_iter()
+                .filter(|item| !crate::models::owner_inbox_expired(item, now))
+                .take(3)
+                .map(|item| {
+                    let name = crate::models::owner_inbox_requester(item);
+                    let label = crate::models::owner_inbox_requested_at(item, &chrono::Local)
+                        .map_or_else(|| name.to_string(), |at| format!("{name} · {at}"));
+                    (item.request_id.clone(), label)
+                })
+                .collect::<Vec<_>>()
+        });
+        let signature = format!("{owner}|{enabled}|{thread:?}|{partial}|{links:?}|{waiting:?}");
         if *panel.drawn.borrow() == signature {
             return;
         }
@@ -70,6 +99,109 @@ impl App {
             .map(|thread| thread.turns.as_slice())
             .unwrap_or_default();
         panel.heading.set_visible(turns.is_empty());
+        if !thread.as_ref().is_some_and(|t| t.asking) {
+            panel.suggestions.set_visible(true);
+            for (key, title) in links {
+                let app = self.clone();
+                let identity = owner.clone();
+                panel
+                    .suggestions
+                    .append(&widgets::button(&title, &["flat"], move || {
+                        if identity != app.projects_identity() {
+                            return;
+                        }
+                        if let Some(row) = super::context::visible_sessions(&app)
+                            .into_iter()
+                            .find(|r| r.key() == key)
+                        {
+                            app.show_chat_page(Some(&crate::models::chat_key(&row)));
+                        }
+                    }));
+            }
+            if !waiting.is_empty() {
+                panel
+                    .suggestions
+                    .append(&text("Waiting for you", &["caption", "secondary"]));
+            }
+            for (id, label) in waiting {
+                let app = self.clone();
+                let identity = owner.clone();
+                panel
+                    .suggestions
+                    .append(&widgets::button(&label, &["flat"], move || {
+                        if app.projects_identity() != identity {
+                            return;
+                        }
+                        if app.update_state(|state| {
+                            let inbox = &mut state.owner_inbox;
+                            inbox.item(&id).is_some_and(|item| {
+                                !crate::models::owner_inbox_expired(item, chrono::Utc::now())
+                            }) && inbox.open_item(&id)
+                        }) {
+                            app.go(crate::ui::state::Page::OwnerInbox);
+                        }
+                    }));
+            }
+            let app = self.clone();
+            panel
+                .suggestions
+                .append(&widgets::button("Open Inbox", &["flat"], move || {
+                    app.go(crate::ui::state::Page::OwnerInbox)
+                }));
+            let follow_ups = thread
+                .as_ref()
+                .map(|t| t.suggestions.as_slice())
+                .unwrap_or_default();
+            for (label, prompt) in crate::models::home_questions(turns.is_empty(), follow_ups) {
+                let app = self.clone();
+                let identity = owner.clone();
+                let machines = turns.is_empty() && label == "Check other machines";
+                let button = widgets::button(&label, &["flat"], move || {
+                    let Some(shell) = app.shell() else {
+                        return;
+                    };
+                    if identity != app.projects_identity()
+                        || !app.skip_enabled()
+                        || !shell.skip.entry.text().is_empty()
+                    {
+                        return;
+                    }
+                    if machines {
+                        let rows = app
+                            .workspace_machines()
+                            .into_iter()
+                            .filter(|m| m.id != crate::models::WorkspaceMachine::THIS_COMPUTER)
+                            .take(60)
+                            .map(|m| format!("{}: {} agents on Relay", m.name, m.count))
+                            .collect::<Vec<_>>();
+                        let detail = if rows.is_empty() {
+                            "No other machines listed.".to_string()
+                        } else {
+                            rows.join("\n")
+                        };
+                        let scope = crate::models::OrchestratorScope {
+                            kind: "Machines".into(),
+                            title: "Other machines".into(),
+                            reference: "workspace:other-machines".into(),
+                        };
+                        shell
+                            .skip
+                            .captured_context
+                            .borrow_mut()
+                            .insert(scope.reference.clone(), detail);
+                        let mut scopes = shell.skip.scopes.borrow_mut();
+                        if !scopes.contains(&scope) {
+                            scopes.push(scope);
+                        }
+                    }
+                    shell.skip.entry.set_text(&prompt);
+                    app.send_skip_message();
+                });
+                button.add_css_class("skip-question");
+                button.set_sensitive(panel.entry.text().is_empty());
+                panel.suggestions.append(&button);
+            }
+        }
         for turn in turns {
             panel.content.append(&turn_row(turn));
         }
@@ -122,6 +254,13 @@ impl App {
             && !self.with_state(|state| state.skip.asking())
             && !shell.skip.entry.text().trim().is_empty();
         shell.skip.send.set_sensitive(can);
+        let mut child = shell.skip.suggestions.first_child();
+        while let Some(widget) = child {
+            if widget.has_css_class("skip-question") {
+                widget.set_sensitive(shell.skip.entry.text().is_empty());
+            }
+            child = widget.next_sibling();
+        }
     }
 
     // Settings › Messages.

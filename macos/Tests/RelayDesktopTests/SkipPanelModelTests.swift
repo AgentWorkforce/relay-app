@@ -10,6 +10,13 @@ final class SkipPanelModelTests: XCTestCase {
     private let page = SkipPageSnapshot(key: "sessions|", title: "Sessions", text: "- fix-ci (claude)")
 
     /// A core whose summaries are numbered: "Summary 1", "Summary 2", ….
+    func testHomeQuestionsFollowTheConversation() {
+        XCTAssertEqual(HomeCopy.questions(empty: true, followUps: []).map { $0.0 },
+                       ["Summarize today", "Check other machines", "Find overlaps"])
+        XCTAssertEqual(HomeCopy.questions(empty: false, followUps: ["Which ones?"]).first?.1, "Which ones?")
+        XCTAssertFalse(HomeCopy.questions(empty: false, followUps: []).isEmpty)
+    }
+
     private func core() -> FakeCore {
         let core = FakeCore()
         let summaries = Counter()
