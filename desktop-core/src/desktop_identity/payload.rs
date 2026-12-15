@@ -3,7 +3,7 @@ use super::{claude, native, owner_matches, verified_as_account_workspace, Identi
 use agent_relay_node::relay::{
     cloud_session::CloudAccount,
     state::{SpawnClaimState, SpawnState, Verification},
-    store::{Registration, Target},
+    store::Target,
     workspace::Secret,
 };
 use serde_json::{json, Value};
@@ -20,33 +20,6 @@ pub(super) struct RelayWorkspace {
     base_url: String,
     id: Option<String>,
     key: Secret,
-}
-
-/// A scoped row names the original spawn's own native chat and credential.
-/// Its invocation and node identify the binding Cloud must reverify.
-fn spawned_identity(
-    registration: &Registration,
-    token: &Secret,
-    prefix: &str,
-    support: native::Support,
-) -> Option<Value> {
-    let spawn = registration.spawn.as_ref()?;
-    if registration.archived_at.is_some()
-        || spawn.taken_over_at.is_some()
-        || spawn.node_id.is_empty()
-        || spawn.invocation_id.is_empty()
-        || token.expose().is_empty()
-    {
-        return None;
-    }
-    let mut identity = native::row(registration, token, prefix);
-    native::attach(&mut identity, &registration.target, support);
-    identity.get("native_session")?;
-    identity["spawn_origin"] = json!({
-        "node_id": spawn.node_id,
-        "invocation_id": spawn.invocation_id,
-    });
-    Some(identity)
 }
 
 impl Identities {
@@ -66,7 +39,7 @@ impl Identities {
         let claimed_spawn_node = status
             .spawn
             .filter(|spawn| {
-                support.spawned_actor
+                support.spawned_native_session
                     && spawn.state == SpawnState::Live
                     && spawn
                         .claim
@@ -161,11 +134,11 @@ impl Identities {
                         {
                             return None;
                         }
-                        return spawned_identity(
+                        return native::spawned_codex_identity(
                             registration,
+                            spawn,
                             token,
                             &self.machine_prefix,
-                            support,
                         )
                         .map(|identity| vec![identity]);
                     }
