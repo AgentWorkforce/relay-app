@@ -14,6 +14,7 @@ enum AgentSessionLogFixture {
 
     static func response(_ path: String) -> Any? {
         guard enabled else { return nil }
+        if let response = SessionLogFixture.relay(path) { return response }
         if path == "/dm/conversations" { return [JSONObject]() }
         if path == "/dm/conversations/all" {
             return [["id": "fixture-agent-thread", "participants": ["builder", "scout"]],

@@ -27,6 +27,7 @@ enum RelayUITestFixture {
         guard enabled else { return }
         UserDefaults.standard.set(me, forKey: "relay.mobileName")
         UserDefaults.standard.set("ui-test-workspace", forKey: "relay.workspaceID")
+        if SessionLogFixture.enabled { UserDefaults.standard.set(SessionLogFixture.workspace, forKey: "relay.workspaceID") }
         UserDefaults.standard.set("UI Test", forKey: "relay.workspaceName")
         UserDefaults.standard.set("cloud", forKey: "relay.messagingIdentitySource")
         if ProcessInfo.processInfo.arguments.contains("-RelayUITestReset") {
@@ -151,6 +152,7 @@ enum RelayUITestFixture {
                 roster[index]["id"] = "fixture-builder"
                 var metadata = roster[index]["metadata"] as? JSONObject ?? [:]
                 metadata["session_title"] = "Verify the staging rollout"
+                if SessionLogFixture.enabled { metadata["session_id"] = SessionLogFixture.session }
                 metadata["activity"] = ["turn": "working", "doing": "Comparing the staging migration receipts",
                                         "updated_ms": AgentSessionLogFixture.observed.timeIntervalSince1970 * 1000]
                 roster[index]["metadata"] = metadata

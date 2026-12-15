@@ -483,6 +483,7 @@ private enum SecureStore {
     /// Each session's stored events read so far, by session id, for the app
     /// run and in the disk cache; both cleared at sign-out and workspace switch.
     @Published private(set) var sessionEvents: [String: SessionEventStore] = [:]
+    @Published private(set) var sessionEventDiagnostics: [String: SessionEventsDiagnostic] = [:]
     @Published private(set) var agentRelayLogs: [String: AgentRelayLog] = [:]
     private var agentRelayLogReads: [String: UUID] = [:]
     #if DEBUG
@@ -688,15 +689,17 @@ private enum SecureStore {
         if screenHistory.count > 120 { screenHistory.removeFirst(screenHistory.count - 120) }
     }
 
-    private func call(_ url: URL, token: String? = nil, method: String = "GET", body: JSONObject? = nil) async throws -> JSONObject {
-        try await call(RelayRequestSpec(url: url, token: token, method: method, body: body))
+    private func call(_ url: URL, token: String? = nil, method: String = "GET", body: JSONObject? = nil,
+                      onHTTPStatus: ((Int) -> Void)? = nil) async throws -> JSONObject {
+        try await call(RelayRequestSpec(url: url, token: token, method: method, body: body), onHTTPStatus: onHTTPStatus)
     }
-    private func call(_ spec: RelayRequestSpec) async throws -> JSONObject {
+    private func call(_ spec: RelayRequestSpec, onHTTPStatus: ((Int) -> Void)? = nil) async throws -> JSONObject {
         let maximumAttempts = RelayRequestRetry.automaticAttempts(method: spec.method)
         for attempt in 0..<maximumAttempts {
             let request = try spec.urlRequest()
             let (data, response) = try await URLSession.shared.data(for: request)
             guard let http = response as? HTTPURLResponse else { throw RelayAPIError(message: "No response from Agent Relay") }
+            onHTTPStatus?(http.statusCode)
             let json = (try? JSONSerialization.jsonObject(with: data)) as? JSONObject ?? [:]
             guard !(200..<300).contains(http.statusCode) else { return json }
             let problem = object(json["error"])
@@ -873,9 +876,10 @@ private enum SecureStore {
                 return true
             })
     }
-    private func cloudCall(_ path: String, token: String? = nil, method: String? = nil, body: JSONObject? = nil) async throws -> JSONObject {
+    private func cloudCall(_ path: String, token: String? = nil, method: String? = nil, body: JSONObject? = nil,
+                           onHTTPStatus: ((Int) -> Void)? = nil) async throws -> JSONObject {
         guard let url = URL(string: cloud + path) else { throw RelayAPIError(message: "Invalid Cloud URL") }
-        return try await call(url, token: token, method: method ?? (body == nil ? "GET" : "POST"), body: body)
+        return try await call(url, token: token, method: method ?? (body == nil ? "GET" : "POST"), body: body, onHTTPStatus: onHTTPStatus)
     }
     /// Owner UI traffic uses only Cloud's verified-human routes. No Relaycast/MCP credential fallback.
     private var ownerApprovalConfirmationScope: String?
@@ -1020,6 +1024,7 @@ private enum SecureStore {
         }
     }
     private func authorizedCloudCall(_ path: String, method: String = "GET", body: JSONObject? = nil,
+                                     onHTTPStatus: ((Int) -> Void)? = nil,
                                      checkScope: () throws -> Void = {}) async throws -> JSONObject {
         try checkScope()
         let access: String
@@ -1029,12 +1034,12 @@ private enum SecureStore {
             access = SecureStore.read("cloudAccessToken") ?? ""
         }
         try checkScope()
-        do { return try await cloudCall(path, token: access, method: method, body: body) }
+        do { return try await cloudCall(path, token: access, method: method, body: body, onHTTPStatus: onHTTPStatus) }
         catch let failure as RelayAPIError where failure.status == 401 {
             try checkScope()
             let renewed = try await refreshCloudToken()
             try checkScope()
-            return try await cloudCall(path, token: renewed, method: method, body: body)
+            return try await cloudCall(path, token: renewed, method: method, body: body, onHTTPStatus: onHTTPStatus)
         }
     }
     /// Read as the current Cloud account, through the same origin and token
@@ -2411,6 +2416,7 @@ private enum SecureStore {
         guard !agent.sessionID.isEmpty, agent.source != .channel, !agent.isHuman else { return false }
         if sessionEventFetch != nil { return true }
         #if DEBUG
+        if SessionLogFixture.enabled, agent.sessionID == SessionLogFixture.session { return true }
         if SessionEventsFixture.covers(agent.sessionID) { return true }
         #endif
         return canLoadSummaries
@@ -2519,9 +2525,34 @@ private enum SecureStore {
 
     private func fetchSessionEventPage(_ id: String, workspaceID: String?,
                                        spec: SessionEventsRequest.Spec) async throws -> SessionEventPage {
-        if let sessionEventFetch { return try await sessionEventFetch(id, spec) }
+        let generation = sessionEventsGeneration
+        var status: Int?
+        var decoded = 0
+        defer {
+            if generation == sessionEventsGeneration, workspaceID == cloudWorkspaceID {
+                let next = SessionEventsDiagnostic(workspaceID: workspaceID, sessionID: id, httpStatus: status, decodedCount: decoded)
+                if sessionEventDiagnostics[id] != next { sessionEventDiagnostics[id] = next }
+            }
+        }
+        if let sessionEventFetch {
+            do {
+                let page = try await sessionEventFetch(id, spec)
+                decoded = page.events.count
+                return page
+            } catch {
+                status = (error as? RelayAPIError)?.status
+                throw error
+            }
+        }
         #if DEBUG
+        if SessionLogFixture.enabled, id == SessionLogFixture.session {
+            status = SessionLogFixture.unshared ? 404 : 200
+            let page = try await SessionLogFixture.events(spec)
+            decoded = page.events.count
+            return page
+        }
         if AgentSessionLogFixture.missingTranscript, id == "session-builder" {
+            status = 404
             throw RelayAPIError(message: "Synthetic unshared transcript", status: 404, code: "session_not_found")
         }
         if SessionEventsFixture.covers(id) {
@@ -2533,14 +2564,21 @@ private enum SecureStore {
             guard let data = SessionEventsFixture.response(sessionID: id, spec: spec) else {
                 throw RelayAPIError(message: "No fixture events")
             }
-            return try SessionEventPage.decode(data, sessionID: id)
+            status = 200
+            let page = try SessionEventPage.decode(data, sessionID: id)
+            decoded = page.events.count
+            return page
         }
         #endif
         guard let workspaceID, let path = SessionEventsRequest.path(workspaceID: workspaceID, sessionID: id, spec: spec) else {
             throw RelayAPIError(message: "Sign in again to view this session")
         }
-        let response = try await authorizedCloudCall(path)
-        return try SessionEventPage.decode(try JSONSerialization.data(withJSONObject: response), sessionID: id)
+        let response = try await authorizedCloudCall(path, onHTTPStatus: { status = $0 }, checkScope: {
+            guard generation == self.sessionEventsGeneration, workspaceID == self.cloudWorkspaceID else { throw CancellationError() }
+        })
+        let page = try SessionEventPage.decode(try JSONSerialization.data(withJSONObject: response), sessionID: id)
+        decoded = page.events.count
+        return page
     }
 
     /// Starts a new identity session: work from the previous one is
@@ -2562,6 +2600,7 @@ private enum SecureStore {
         sessionEventReads = [:]
         sessionEventLastRead = [:]
         sessionEvents = [:]
+        sessionEventDiagnostics = [:]
         sessionEventSnapshots.removeAll()
     }
 

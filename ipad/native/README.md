@@ -159,3 +159,11 @@ confirmation. Generic owner-inbox notification taps open and refresh that Inbox;
 push payloads never decide a request. Server-native auth, the dedicated alert
 receiver/owner binding, per-device Alpha topic support and APNs credentials are
 separate rollout requirements. See `ALPHA-VERIFICATION.md` for the precise gaps.
+
+Alpha agent session logs open at the newest entry. Live updates follow while you
+are at the end, and preserve your position while you read older activity. Native
+history pages automatically at the measured top; earlier Relay messages remain
+available from their load control. The Session actions menu offers **Session
+diagnostics** and **Copy diagnostics**: only the requested workspace/session
+UUIDs, last events GET status and per-response decoded count. No log content,
+error body or credential is included.
