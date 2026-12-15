@@ -41,6 +41,18 @@ impl SessionCommand {
     }
 }
 
+pub(super) fn reset(options: SessionReset) -> anyhow::Result<()> {
+    if options.local {
+        super::super::session_reset::reset_mode(
+            &options.target.directory()?,
+            &options.confirmation,
+            true,
+        )
+    } else {
+        super::super::session_reset::reset(&options.target.directory()?, &options.confirmation)
+    }
+}
+
 pub(super) fn preview(options: SessionPreview) -> anyhow::Result<()> {
     use super::{emit, preview_response, rank_sessions, recency_candidate_limit, Preview};
     use crate::history::delivery;

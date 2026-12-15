@@ -33,6 +33,7 @@ use tokio::sync::mpsc;
 
 mod install_stream;
 mod operator_gates;
+mod own_removal;
 mod process_io;
 mod query;
 use process_io::{wait_bounded, Capture};
@@ -926,25 +927,6 @@ impl Uploader {
             return Err(UploaderError::new("The reset was not confirmed. Try again.").into());
         }
         Ok(result)
-    }
-
-    /// Explicit deletion consent, separate from the legacy stop-uploading
-    /// command; refused when the operator does not let the person delete.
-    pub async fn sessions_delete(&self, keys: &[String]) -> Result<Value, RpcError> {
-        let target = self.attached_for_delete()?;
-        if keys.is_empty() {
-            return Ok(json!({ "updated": 0 }));
-        }
-        if keys.iter().any(|key| !key.contains(':') || key.len() > 512) {
-            return Err(RpcError::invalid_params(
-                "Session keys are source:session_id.",
-            ));
-        }
-        let _changing = self.changing();
-        self.runner
-            .run(command::sessions_delete(&target, keys), None)
-            .await?;
-        Ok(json!({ "updated": keys.len() }))
     }
 
     /// Bumped whenever the attached install changes (`attach`).

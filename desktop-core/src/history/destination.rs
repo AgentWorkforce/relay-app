@@ -22,7 +22,7 @@ pub mod encoding;
 mod guard;
 mod payload;
 use anyhow::Result;
-use encoding::{published_encoding, ContentEncoding, WireBody};
+use encoding::{hash, published_encoding, ContentEncoding, WireBody};
 pub(crate) use payload::sanitize_payload;
 use payload::storable_body;
 #[cfg(test)]
@@ -51,7 +51,6 @@ mod retry_after;
 mod transport;
 use rejection::{error_body_bytes, parse_error_body, rejection_log, safe_error_code};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashSet},
     sync::{Arc, LazyLock, Mutex},
@@ -157,9 +156,6 @@ fn require(condition: bool, kind: DeliveryFailure) -> Result<()> {
     } else {
         Err(fail(kind))
     }
-}
-fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
 }
 /// An expected-account assertion; server authentication remains authoritative.
 pub fn account_id(org: &str, workspace: Option<&str>) -> String {

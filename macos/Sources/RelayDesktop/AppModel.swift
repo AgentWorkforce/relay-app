@@ -123,12 +123,15 @@ final class AppModel {
 
     private(set) var status: UploaderStatus? {
         didSet {
+            if status == nil { ownRemovalCapability = false }
             if oldValue?.sharingMode != status?.sharingMode || oldValue?.uploadPolicyRevision != status?.uploadPolicyRevision { hiddenConfirmed = [] }
             // SessionUploadState reads only the gate; delivery counters
             // reach the footer without rebuilding every search row.
             updateDerivedStatus()
         }
     }
+    /// Only a fresh, successfully decoded workspace capability can reveal the held control.
+    private(set) var ownRemovalCapability = false
     private(set) var sessions: [UploadSession] = [] {
         didSet { if oldValue != sessions { sessionRowsRevision &+= 1 } }
     }
@@ -1930,10 +1933,12 @@ final class AppModel {
 
     func refreshStatus() async {
         guard phase == .attached || phase == .preparingSessions else { return }
+        ownRemovalCapability = false
         let revision = connectionRevision
         do {
             let response = try await client.uploaderStatus()
             guard revision == connectionRevision else { return }
+            ownRemovalCapability = OwnRemovalVisibility.canShow(response.workspaceCapabilities)
             if status != response {
                 let policyChanged = status?.sharingMode != response.sharingMode || status?.uploadPolicyRevision != response.uploadPolicyRevision
                 status = response

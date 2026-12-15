@@ -2,6 +2,23 @@ mod own_removal;
 use super::*;
 use std::path::Path;
 impl Uploader {
+    /// Explicit deletion consent, separate from the legacy stop-uploading
+    /// command; refused when the operator does not let the person delete.
+    pub async fn sessions_delete(&self, keys: &[String]) -> Result<Value, RpcError> {
+        let target = self.attached_for_delete()?;
+        if keys.is_empty() {
+            return Ok(json!({ "updated": 0 }));
+        }
+        if keys.iter().any(|key| !key.contains(':') || key.len() > 512) {
+            return Err(RpcError::invalid_params(
+                "Session keys are source:session_id.",
+            ));
+        }
+        let _changing = self.changing();
+        self.runner.run(command::sessions_delete(&target, keys), None).await?;
+        Ok(json!({ "updated": keys.len() }))
+    }
+
     pub async fn sessions_change(&self, include: bool, keys: &[String]) -> Result<Value, RpcError> {
         let keys = if include {
             keys.to_vec()

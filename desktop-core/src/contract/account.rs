@@ -98,6 +98,9 @@ pub struct UploaderStatus {
     pub running: bool,
     pub paused: bool,
     pub sharing_mode: SharingMode,
+    /// Workspace-scoped preview controls. Absent is an explicit deny.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_capabilities: Option<WorkspaceCapabilities>,
     /// Saved upload membership/exclusion changes, independent of counts and
     /// delivery progress. Absent while upgrading or with an older probe.
     #[serde(default)]
@@ -153,6 +156,13 @@ pub struct UploaderStatus {
     /// Absent from a core where Upload policy always decided that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_connect: Option<AutoConnect>,
+}
+
+/// Capabilities supplied by the workspace. This build never enables removal.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema, Deserialize)]
+pub struct WorkspaceCapabilities {
+    #[serde(default)]
+    pub own_upload_removal: Option<bool>,
 }
 
 /// Auto-connect: whether sessions join the relay by themselves is the

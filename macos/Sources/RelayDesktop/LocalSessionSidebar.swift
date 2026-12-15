@@ -14,6 +14,9 @@ struct LocalSessionSidebar: View {
     @State private var newName = ""
     @State private var renaming = false
     @State private var renameStatus: String?
+    @State private var confirmsOwnRemoval = false
+    @State private var removingOwnUpload = false
+    @State private var ownRemovalStatus: String?
 
     private var upload: UploadSession? {
         model.sessions.first { $0.id == row.id } ?? row.upload
@@ -156,6 +159,16 @@ struct LocalSessionSidebar: View {
                             Button("Don't upload") { Task { await model.keepBack(upload) } }
                                 .help("Keep this session from uploading. It stays on this machine.")
                         }
+                        if model.ownRemovalCapability, state == .uploaded,
+                           model.client.offers(CoreMethod.uploaderSessionsOwnRemoval) {
+                            Button("Remove my uploaded Cloud copy") { confirmsOwnRemoval = true }
+                                .frame(maxWidth: .infinity)
+                                .buttonStyle(CloudControlStyle(height: 38, horizontalPadding: 12))
+                                .disabled(removingOwnUpload)
+                            if let ownRemovalStatus {
+                                Text(ownRemovalStatus).foregroundStyle(CloudTheme.secondary)
+                            }
+                        }
                     } else {
                         Text("Upload session")
                         Label(SessionUploadState.discovering.iconTitle, systemImage: SessionUploadState.discovering.symbol)
@@ -176,6 +189,26 @@ struct LocalSessionSidebar: View {
             }
         } message: {
             Text("This removes the uploaded copy of this session and its subagents from Cloud and stops future uploads. Your local history stays on this machine. This session also leaves Agent Relay, including if you put it on the relay yourself. Turn Upload session on again to upload a new copy.")
+        }
+        .confirmationDialog("Remove your uploaded Cloud copy?", isPresented: $confirmsOwnRemoval) {
+            Button("Remove my uploaded Cloud copy", role: .destructive) {
+                guard let upload, !removingOwnUpload,
+                      model.ownRemovalCapability else { return }
+                removingOwnUpload = true
+                ownRemovalStatus = nil
+                Task {
+                    do {
+                        let result = try await model.client.uploaderSessionsOwnRemoval(
+                            OwnRemovalParams(sessionId: upload.sessionId, source: upload.source))
+                        ownRemovalStatus = result.updated ? "Your uploaded Cloud copy was removed." : "Could not remove your uploaded Cloud copy. Please try again later."
+                    } catch {
+                        ownRemovalStatus = "Could not remove your uploaded Cloud copy. Please try again later."
+                    }
+                    removingOwnUpload = false
+                }
+            }
+        } message: {
+            Text("This requests removal of only your uploaded copy from Cloud. Your local history and Upload session setting stay as they are.")
         }
     }
 

@@ -105,10 +105,14 @@ impl App {
             }
             state.uploader_stale = false;
             state.refreshing_uploader = true;
+            state.own_removal_capability = false;
             false
         });
         if deferred {
             return;
+        }
+        if self.page() == Page::Chat {
+            self.render_transcript_controls();
         }
         let generation = self.with_state(|state| state.generation);
         let current = move |app: &App| {
@@ -124,7 +128,10 @@ impl App {
             }
             match result {
                 Ok(status) => app.upload_status_answered(&status),
-                Err(error) => app.refresh_failed(&error),
+                Err(error) => {
+                    app.refresh_failed(&error);
+                    if app.page() == Page::Chat { app.render_transcript_controls(); }
+                }
             }
             app.refresh_if_stale();
         });
@@ -180,6 +187,9 @@ impl App {
             Page::Sessions | Page::Chat => self.render_page(),
             Page::Settings(pane) if !busy => self.render_uploader_settings(pane),
             _ => {}
+        }
+        if self.page() == Page::Chat {
+            self.render_transcript_controls();
         }
         self.render_status_bar();
         if self.page().section() == Section::Mine {

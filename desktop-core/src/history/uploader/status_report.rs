@@ -17,6 +17,7 @@ pub fn status_report(status: &Value) -> UploaderStatus {
         running: flag(&status["running"]),
         paused: flag(&status["paused"]),
         sharing_mode: sharing_report::mode(status),
+        workspace_capabilities: None,
         upload_policy_revision: status["upload_policy_revision"].as_i64(),
         directory: text(&status["directory"]),
         collector_replacing: flag(&status["collector_replacing"]),
@@ -52,6 +53,19 @@ pub fn status_report(status: &Value) -> UploaderStatus {
         suggested_sharing_mode: None,
         workspace_id: None,
         auto_connect: None,
+    }
+}
+
+#[cfg(test)]
+mod capability_tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_status_never_advertises_the_held_removal_capability() {
+        let status = status_report(&serde_json::json!({}));
+        assert!(status.workspace_capabilities.is_none());
+        let json = serde_json::to_value(status).unwrap();
+        assert!(json.get("workspace_capabilities").is_none());
     }
 }
 

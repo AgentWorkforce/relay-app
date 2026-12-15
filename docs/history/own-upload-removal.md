@@ -18,6 +18,15 @@ manual request before that deadline is refused without sending. The client
 never retries automatically, and timeout or any other failure remains
 unconfirmed.
 
+The macOS and GTK session details contain a separate **Remove my uploaded
+Cloud copy** control. Both require `uploader.status.workspace_capabilities.
+own_upload_removal` to be explicitly `true`; absent, null, false, or unknown
+capability answers hide it. This branch leaves that capability unset, so the
+control remains hidden. When gated on in tests, it confirms one session
+request, reports success only for `updated: true`, and shows one generic
+failure for a refusal or error. It does not change the Upload session switch,
+local catalog, or the existing Delete from Cloud action.
+
 The `own-upload-removal-preview` Cargo feature is **off by default**.
 The client also requires Control to advertise `session_upload_remove_own`
 before sending, and respects the operator retroactive deletion policy.

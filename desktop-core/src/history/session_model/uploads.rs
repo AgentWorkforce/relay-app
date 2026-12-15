@@ -57,6 +57,8 @@ pub struct StatusView {
     /// The person may delete their sessions from Cloud; when the operator
     /// withdraws it, every delete control is removed.
     pub can_delete_from_cloud: bool,
+    /// Workspace must explicitly expose the held own-copy removal preview.
+    pub can_remove_own_upload: bool,
     /// The sharing mode the organization suggests while the person has not
     /// chosen one; shown only, never applied.
     pub suggested_sharing: Option<SharingMode>,
@@ -159,6 +161,8 @@ impl StatusView {
             uploads_withheld: status.uploads_withheld,
             uploads_operator_run: uploads_operator_run_in(&status.enforced_settings),
             can_delete_from_cloud: delete_allowed_in(&status.enforced_settings),
+            can_remove_own_upload: status.workspace_capabilities.as_ref()
+                .and_then(|capabilities| capabilities.own_upload_removal) == Some(true),
             suggested_sharing: status.suggested_sharing_mode,
             upload_workspace: status.workspace_id.clone(),
             auto_connect_follows_upload_policy: status.auto_connect.map(|a| a.follows_upload_policy),
@@ -593,6 +597,16 @@ pub(super) mod tests {
 
     pub fn view(changes: Value) -> StatusView {
         StatusView::new(&status(changes))
+    }
+
+    #[test]
+    fn own_removal_needs_explicit_workspace_capability() {
+        for capability in [Value::Null, json!({}), json!({"own_upload_removal": null}), json!({"own_upload_removal": false})] {
+            assert!(!view(json!({"workspace_capabilities": capability})).can_remove_own_upload);
+        }
+        assert!(view(json!({"workspace_capabilities": {"own_upload_removal": true}})).can_remove_own_upload);
+        assert!(!view(json!({"workspace_capabilities": {"future_capability": true}})).can_remove_own_upload);
+        assert!(view(json!({"enforced_settings": {"user_retroactive_delete": "false"}, "workspace_capabilities": {"own_upload_removal": true}})).can_remove_own_upload);
     }
 
     pub fn row(changes: Value) -> UploadSession {

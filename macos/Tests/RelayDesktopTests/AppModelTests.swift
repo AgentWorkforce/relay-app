@@ -93,6 +93,40 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(AppModel.uploaderSafetyNet, 60_000_000_000)
     }
 
+    func testOwnRemovalNeedsFreshExplicitWorkspaceCapability() async {
+        let status = Locked<[String: Any]>([
+            "running": true, "paused": false, "sharing_mode": "new", "directory": "/tmp/install",
+            "collector_replacing": false, "collector_outdated": false,
+            "delivery": ["bootstrap_complete": true, "pending_records": 0, "acknowledged_records": 0,
+                         "quarantined_records": 0, "skipped_records": 0, "unqueued_changes": 0],
+            "sessions": ["total": 1, "shared": 1, "excluded": 0], "stage": "up_to_date",
+            "needs_start": false, "journal_full": false, "upgrading": false, "stalled": false,
+        ])
+        core.on("uploader.status") { _ in status.value }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.phase == .attached && model.status != nil }
+        XCTAssertTrue(ready)
+        XCTAssertFalse(model.ownRemovalCapability)
+        XCTAssertTrue(model.canDeleteFromCloud)
+
+        status.value["workspace_capabilities"] = ["own_upload_removal": true]
+        await model.refreshStatus()
+        XCTAssertTrue(model.ownRemovalCapability)
+        XCTAssertTrue(model.canDeleteFromCloud)
+
+        status.value["workspace_capabilities"] = ["own_upload_removal": "future"]
+        await model.refreshStatus()
+        XCTAssertFalse(model.ownRemovalCapability)
+        XCTAssertTrue(model.canDeleteFromCloud)
+
+        status.value["workspace_capabilities"] = ["own_upload_removal": false]
+        await model.refreshStatus()
+        XCTAssertFalse(model.ownRemovalCapability)
+    }
+
     func testEnforcedControlsAreRemovedAndWithheldUploadsLockTheRows() async {
         var answer: [String: Any] = [
             "running": true, "paused": false, "sharing_mode": "all",

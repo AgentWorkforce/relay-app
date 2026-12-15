@@ -12,6 +12,7 @@ use crate::models::{
     AgentName, LocalSessionRow, SessionUploadState,
 };
 use agent_relay_node::relay::contract::{agents::RenameParams, method, transcript::LocalTranscriptEntry};
+use agent_relay_desktop_core::contract::{account::OwnRemovalParams, method::UploaderSessionsOwnRemoval};
 use gtk::prelude::*;
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
@@ -33,6 +34,7 @@ const MARKDOWN_TABLE_CELLS: usize = 400;
 mod markdown;
 use markdown::append_markdown;
 mod receive_feedback;
+mod own_removal;
 use receive_feedback::sidebar_note;
 mod controls;
 mod rename;
@@ -52,6 +54,9 @@ pub struct TranscriptPage {
     /// Taking over and ending a spawned agent.
     pub join: super::spawn_join::SpawnJoin,
     pub save: gtk::Switch,
+    own_removal: gtk::Button,
+    own_removal_status: gtk::Label,
+    own_removal_pending: Cell<bool>,
     pub receive: gtk::Switch,
     pub agent_name: gtk::Entry,
     pub rename: gtk::Button,
@@ -181,6 +186,15 @@ impl TranscriptPage {
         save.set_tooltip_text(Some("Upload this session and future changes to Cloud. This doesn't put it on the relay."));
         let status = vbox(6, &[]);
         saving.append(&status);
+        let own_removal = gtk::Button::with_label("Remove my uploaded Cloud copy");
+        own_removal.set_hexpand(true);
+        own_removal.set_halign(gtk::Align::Fill);
+        widgets::action_cursor(&own_removal);
+        widgets::name(&own_removal, "Remove my uploaded Cloud copy");
+        saving.append(&own_removal);
+        let own_removal_status = sidebar_note("");
+        own_removal_status.set_visible(false);
+        saving.append(&own_removal_status);
         sidebar.append(&saving);
         Self {
             sidebar,
@@ -191,6 +205,9 @@ impl TranscriptPage {
             opening_error,
             join,
             save,
+            own_removal,
+            own_removal_status,
+            own_removal_pending: Cell::new(false),
             receive,
             agent_name,
             rename,
@@ -237,6 +254,8 @@ impl App {
             }
             gtk::glib::Propagation::Stop
         });
+        let remove = self.on(App::request_own_removal);
+        page.own_removal.connect_clicked(move |_| remove());
         let weak = self.downgrade();
         page.receive.connect_state_set(move |_, on| {
             let Some(app) = weak.upgrade() else {
@@ -316,6 +335,8 @@ impl App {
             return;
         }
         page.generation.set(page.generation.get() + 1);
+        page.own_removal_pending.set(false);
+        page.own_removal_status.set_text("");
         page.join.open_plan.borrow_mut().take();
         page.renaming.set(false);
         page.current_name.borrow_mut().take();
@@ -391,6 +412,13 @@ impl App {
                     && !state.sessions_read_only()
                     && !stopping,
             );
+            let removal_visible = state.own_removal_capability
+                && row.upload.as_ref().is_some_and(|upload|
+                    SessionUploadState::of(upload, state.status.as_ref()) == SessionUploadState::Uploaded)
+                && self.bridge().offers(UploaderSessionsOwnRemoval::NAME);
+            page.own_removal.set_visible(removal_visible);
+            page.own_removal_status.set_visible(removal_visible && !page.own_removal_status.text().is_empty());
+            page.own_removal.set_sensitive(removal_visible && !page.own_removal_pending.get());
             self.render_upload_status(page, state, &row, managed, requesting, stopping);
             let presence = row.relay.as_ref().map(|session| state.presence_of(session));
             let on = presence.is_some_and(|presence| presence.is_on());

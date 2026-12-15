@@ -196,6 +196,7 @@ impl State {
     pub fn forget_account_view(&mut self) {
         self.connection_interrupted();
         self.status = None;
+        self.own_removal_capability = false;
         self.sessions.clear();
         self.session_query.local_sessions = None;
         self.session_query.archived_keys = None;
