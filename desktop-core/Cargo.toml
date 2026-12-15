@@ -26,6 +26,9 @@ test-site = []
 # compile error outside the debug profile, and never in a release or a
 # landing diff (scripts/test-dev-attest-guard.sh).
 service-callers-dev-attest = []
+# Held until the self-hosted History writer and its durable per-member upload
+# fence are qualified. Shipped builds do not expose this removal request.
+own-upload-removal-preview = []
 
 [dependencies]
 # Relay's public core (AgentWorkforce/relay crates/relay-node), pinned to relay

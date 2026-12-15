@@ -36,6 +36,8 @@ use stage::{SessionCache, Stage};
 mod acquisition_tests;
 use acquisition::{entries_for, presented, validate_request, writer_hold};
 mod capabilities;
+mod own_removal;
+pub use own_removal::remove_own_upload;
 mod rejection;
 pub use capabilities::{require_session_deletion, require_session_reset};
 mod reset;

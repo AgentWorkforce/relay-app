@@ -322,6 +322,12 @@ pub(crate) async fn account_call(
             })
             .await
         }
+        crate::contract::method::UploaderSessionsOwnRemoval::NAME => {
+            answer::<crate::contract::method::UploaderSessionsOwnRemoval, _>(raw, |request| async move {
+                let value = uploader.sessions_own_removal(&request.source, &request.session_id).await?;
+                read_answer::<crate::contract::account::OwnRemovalResult>(value)
+            }).await
+        }
         crate::contract::method::UploaderSessionsExclude::NAME => {
             answer::<crate::contract::method::UploaderSessionsExclude, _>(raw, |request| async move {
                 tracked::<SessionsUpdated>(

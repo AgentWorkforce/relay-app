@@ -94,6 +94,7 @@ public enum CoreMethod {
     public static let uploaderSessionsInclude = "uploader.sessions.include"
     public static let uploaderSessionsReset = "uploader.sessions.reset"
     public static let uploaderSessionsDelete = "uploader.sessions.delete"
+    public static let uploaderSessionsOwnRemoval = "uploader.sessions.own_removal"
     public static let uploaderSessionsExclude = "uploader.sessions.exclude"
     public static let sessionsTranscript = "sessions.transcript"
     public static let toolsStatus = "tools.status"
@@ -6678,6 +6679,57 @@ public struct OrganizationPolicyState: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.locked, forKey: .locked)
         try c.encode(self.managed, forKey: .managed)
         try c.encode(self.mismatched, forKey: .mismatched)
+    }
+}
+
+/// Remove just the signed-in member's uploaded copy. This never changes the
+/// local catalog, upload selection, or any teammate's copy.
+public struct OwnRemovalParams: Codable, Equatable, Hashable, Sendable {
+    public let sessionId: String
+    public let source: String
+
+    public init(sessionId: String, source: String) {
+        self.sessionId = sessionId
+        self.source = source
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId = "session_id"
+        case source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decode(String.self, forKey: .source)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.source, forKey: .source)
+    }
+}
+
+public struct OwnRemovalResult: Codable, Equatable, Hashable, Sendable {
+    public let updated: Bool
+
+    public init(updated: Bool) {
+        self.updated = updated
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case updated
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.updated = try c.decode(Bool.self, forKey: .updated)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.updated, forKey: .updated)
     }
 }
 
@@ -14385,6 +14437,12 @@ extension CoreClient {
     @discardableResult
     public func uploaderSessionsDelete(_ params: SessionKeysParams) async throws -> SessionsUpdated {
         try await call(CoreMethod.uploaderSessionsDelete, params)
+    }
+
+    /// `uploader.sessions.own_removal`; only a core built with an account answers it.
+    @discardableResult
+    public func uploaderSessionsOwnRemoval(_ params: OwnRemovalParams) async throws -> OwnRemovalResult {
+        try await call(CoreMethod.uploaderSessionsOwnRemoval, params)
     }
 
     /// `uploader.sessions.exclude`; only a core built with an account answers it.

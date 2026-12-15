@@ -947,6 +947,38 @@ impl Uploader {
         Ok(json!({ "updated": keys.len() }))
     }
 
+    /// A separate, held member-only request. The probe makes no local store
+    /// changes; the receiver must own the per-member upload fence.
+    pub async fn sessions_own_removal(
+        &self,
+        source: &str,
+        session_id: &str,
+    ) -> Result<Value, RpcError> {
+        if !cfg!(feature = "own-upload-removal-preview") {
+            return Err(RpcError::new(
+                ErrorKind::Refused,
+                "Removing your Cloud copy is not available yet.",
+            ));
+        }
+        if source.is_empty()
+            || session_id.is_empty()
+            || source.len() > 128
+            || session_id.len() > 512
+            || source.chars().any(char::is_control)
+            || session_id.chars().any(char::is_control)
+        {
+            return Err(RpcError::invalid_params("Invalid session identity."));
+        }
+        let target = self.attached()?;
+        self.runner
+            .run(
+                command::sessions_own_removal(&target, source, session_id),
+                Some(Duration::from_secs(90)),
+            )
+            .await
+            .map_err(Into::into)
+    }
+
     /// Bumped whenever the attached install changes (`attach`).
     pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::SeqCst)
@@ -956,6 +988,14 @@ impl Uploader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(feature = "own-upload-removal-preview"))]
+    #[tokio::test]
+    async fn own_removal_is_unavailable_in_default_builds() {
+        let uploader = Uploader::new(Arc::new(ProcessRunner::new(PathBuf::from("unused"))));
+        let error = uploader.sessions_own_removal("codex", "s1").await.unwrap_err();
+        assert_eq!(error.message, "Removing your Cloud copy is not available yet.");
+    }
 
     mod operator_policy;
     mod reset;

@@ -1,6 +1,16 @@
 use super::super::transcript;
-use super::{SessionList, SessionMutation, SessionPreview, SessionReset};
-use clap::Subcommand;
+use super::{SessionList, SessionMutation, SessionPreview, SessionReset, Target};
+use clap::{Args, Subcommand};
+
+#[derive(Args)]
+pub struct OwnRemoval {
+    #[command(flatten)]
+    pub target: Target,
+    #[arg(long)]
+    pub source: String,
+    #[arg(long)]
+    pub session_id: String,
+}
 
 #[derive(Subcommand)]
 pub enum SessionCommand {
@@ -15,6 +25,8 @@ pub enum SessionCommand {
     Exclude(SessionMutation),
     /// Delete the cloud copy and stop future uploads; local history is retained.
     Delete(SessionMutation),
+    /// Held: remove only this member's uploaded Cloud copy.
+    OwnRemoval(OwnRemoval),
     /// Reset sessions; --local starts over locally without deleting cloud sessions.
     Reset(SessionReset),
 }

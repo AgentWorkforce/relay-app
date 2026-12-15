@@ -1,0 +1,197 @@
+//! Held self-hosted member removal. The History writer owns authorization,
+//! member isolation, and its durable fence against later uploads.
+use super::{account_id, cloud, command_answer, command_budget};
+use anyhow::{ensure, Result};
+use serde_json::{json, Value};
+use std::time::Duration;
+
+const REFUSED: &str = "Could not remove your Cloud copy. Try again later.";
+const WORKSPACE_HEADER: &str = "X-Relayhistory-Workspace-Id";
+
+fn valid_identity(source: &str, session_id: &str) -> bool {
+    !source.is_empty()
+        && !session_id.is_empty()
+        && source.len() <= 128
+        && session_id.len() <= 512
+        && !source.chars().any(char::is_control)
+        && !session_id.chars().any(char::is_control)
+}
+
+fn accepted(workspace_id: &str, attested_workspace: Option<&str>, body: Value) -> Result<()> {
+    ensure!(
+        attested_workspace == Some(workspace_id) && body["updated"] == true,
+        REFUSED
+    );
+    Ok(())
+}
+
+/// POST exactly one local identity using a fresh member-bound workspace sync
+/// session. No local history, upload membership, or Relay registration changes.
+pub fn remove_own_upload(
+    auth: &cloud::StoredAuth,
+    expected_account: &str,
+    workspace_id: &str,
+    source: &str,
+    session_id: &str,
+) -> Result<()> {
+    ensure!(
+        valid_identity(source, session_id) && !workspace_id.is_empty(),
+        REFUSED
+    );
+    ensure!(
+        valid_identity(source, session_id) && !workspace_id.is_empty(),
+        REFUSED
+    );
+    let check = |current: &cloud::StoredAuth| {
+        let org = current.org_id.as_deref().filter(|id| !id.is_empty());
+        ensure!(
+            current.workspace_id.as_deref() == Some(workspace_id)
+                && org.is_some_and(|org| account_id(org, Some(workspace_id)) == expected_account),
+            REFUSED
+        );
+        Ok(())
+    };
+    check(auth)?;
+    let url = format!(
+        "{}/v1/delivery/sessions/own-removal",
+        cloud::normalized_stage(&auth.base_url)?
+    );
+    let body = json!({"account_id": expected_account, "source": source, "session_id": session_id})
+        .to_string();
+    let agent = cloud::history_agent()
+        .redirects(0)
+        .timeout(Duration::from_secs(30))
+        .build();
+    let budget = command_budget(Duration::from_secs(30));
+    let response = cloud::send_with_fixed_auth_checked_with_budget(
+        auth,
+        |current, remaining| {
+            agent
+                .post(&url)
+                .timeout(remaining.unwrap_or(Duration::from_secs(30)))
+                .set("Authorization", &format!("Bearer {}", current.access_token))
+                .set("Content-Type", "application/json")
+                .send_string(&body)
+                .map_err(Box::new)
+        },
+        |_| anyhow::anyhow!(REFUSED),
+        check,
+        Some(&budget),
+    )?;
+    let attested = response.header(WORKSPACE_HEADER).map(str::to_owned);
+    let answer = command_answer(response).map_err(|_| anyhow::anyhow!(REFUSED))?;
+    accepted(workspace_id, attested.as_deref(), answer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn with_receiver(
+        status: &str,
+        header: &str,
+        answer: &str,
+    ) -> (cloud::StoredAuth, std::thread::JoinHandle<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_url = format!("http://{}", listener.local_addr().unwrap());
+        let auth = cloud::StoredAuth {
+            base_url,
+            access_token: "rth_at_member".into(),
+            access_token_expires_at: None,
+            refresh_token: None,
+            org_id: Some("org".into()),
+            workspace_id: Some("ws".into()),
+        };
+        let (status, header, answer) = (status.to_owned(), header.to_owned(), answer.to_owned());
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = Vec::new();
+            let mut buffer = [0; 4096];
+            loop {
+                let n = stream.read(&mut buffer).unwrap();
+                bytes.extend_from_slice(&buffer[..n]);
+                if let Some(split) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&bytes[..split]);
+                    let len = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("content-length")
+                                .then(|| value.trim().parse::<usize>().ok())
+                                .flatten()
+                        })
+                        .unwrap();
+                    if bytes.len() >= split + 4 + len {
+                        break;
+                    }
+                }
+            }
+            let response = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{header}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+            stream.write_all(response.as_bytes()).unwrap();
+            String::from_utf8(bytes).unwrap()
+        });
+        (auth, server)
+    }
+
+    #[test]
+    fn transport_sends_exact_identity_and_requires_attested_acknowledgement() {
+        let account = account_id("org", Some("ws"));
+        let (auth, server) = with_receiver(
+            "200 OK",
+            "X-Relayhistory-Workspace-Id: ws",
+            r#"{"updated":true}"#,
+        );
+        remove_own_upload(&auth, &account, "ws", "codex", "s1").unwrap();
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /v1/delivery/sessions/own-removal HTTP/1.1\r\n"));
+        assert!(request
+            .to_ascii_lowercase()
+            .contains("authorization: bearer rth_at_member"));
+        let body = request.split("\r\n\r\n").nth(1).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(body).unwrap(),
+            json!({"account_id": account, "source": "codex", "session_id": "s1"})
+        );
+
+        let (auth, server) = with_receiver(
+            "200 OK",
+            "X-Relayhistory-Workspace-Id: other",
+            r#"{"updated":true}"#,
+        );
+        assert!(remove_own_upload(&auth, &account, "ws", "codex", "s1").is_err());
+        server.join().unwrap();
+
+        let (auth, server) = with_receiver("404 Not Found", "X-Relayhistory-Workspace-Id: ws", r#"{"private":"not-owned"}"#);
+        let error = remove_own_upload(&auth, &account, "ws", "codex", "s1").unwrap_err();
+        assert_eq!(error.to_string(), REFUSED);
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn only_an_exact_workspace_attested_update_completes() {
+        assert!(accepted("ws", Some("ws"), json!({"updated": true})).is_ok());
+        for (header, value) in [
+            (None, json!({"updated": true})),
+            (Some("other"), json!({"updated": true})),
+            (Some("ws"), json!({"updated": false})),
+            (Some("ws"), json!({"updated": 1})),
+        ] {
+            assert!(accepted("ws", header, value).is_err());
+        }
+    }
+
+    #[test]
+    fn request_requires_one_bounded_identity() {
+        assert!(valid_identity("codex", "session:1"));
+        for (source, id) in [
+            ("", "id"),
+            ("codex", ""),
+            ("codex\n", "id"),
+            ("codex", "id\0"),
+        ] {
+            assert!(!valid_identity(source, id));
+        }
+    }
+}

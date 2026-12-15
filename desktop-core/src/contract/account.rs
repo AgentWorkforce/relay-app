@@ -456,6 +456,19 @@ pub struct SessionsUpdated {
     pub updated: usize,
 }
 
+/// Remove just the signed-in member's uploaded copy. This never changes the
+/// local catalog, upload selection, or any teammate's copy.
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct OwnRemovalParams {
+    pub source: String,
+    pub session_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct OwnRemovalResult {
+    pub updated: bool,
+}
+
 /// Exact typed consent is validated by the core, helper, and Cloud service.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct ResetSessionsParams {

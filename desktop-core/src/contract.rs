@@ -93,6 +93,7 @@ methods! {
     UploaderSessionsInclude = "uploader.sessions.include", SessionKeysParams => SessionsUpdated;
     UploaderSessionsReset = "uploader.sessions.reset", ResetSessionsParams => SessionsReset;
     UploaderSessionsDelete = "uploader.sessions.delete", SessionKeysParams => SessionsUpdated;
+    UploaderSessionsOwnRemoval = "uploader.sessions.own_removal", account::OwnRemovalParams => account::OwnRemovalResult;
     UploaderSessionsExclude = "uploader.sessions.exclude", SessionKeysParams => SessionsUpdated;
 
     // Session transcripts, provider setup and usage.
