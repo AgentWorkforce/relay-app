@@ -1,3 +1,99 @@
+# Staging Alpha verification — 1.1 (71)
+
+Build 71 follows `d35cece3254d76115f2de6d78c01db8cbd893552`. Only staging
+configurations advance; production remains 64. No archive, upload, main merge,
+server patch or deployment is part of this change.
+
+## Session viewport
+
+Alpha agent logs now observe their actual scroll viewport on iOS 17 and later.
+Opening or reopening a session follows the end through cache restoration, delayed
+first pages and lazy row sizing. Following remains on as events, Relay messages
+and activity arrive. A person's upward scroll turns it off; returning within
+44 points of the end resumes following. The old lazy-sentinel visibility check
+and unconditional message scroll no longer drive Alpha agent logs. Ordinary
+production chats retain their existing behavior.
+
+While reading, the first visible row and its pixel offset anchor the viewport.
+Older native or Relay paging preserves that position. If prepending changes the
+identity of a collapsed activity group, inserted-height restoration is the
+fallback. Earlier native activity still pages automatically when a person reaches the
+measured top of the viewport, and the Load earlier control remains available.
+Lazy row appearance alone cannot trigger a page: prefetching a row is not
+evidence the person reached it.
+The scroll observer never replaces UIKit's delegate or pan gesture.
+
+## Session diagnostics
+
+Open **Session actions → Session diagnostics**, then **Copy diagnostics**.
+The view and clipboard contain exactly four values:
+
+* Workspace UUID captured for the events request.
+* Resolved session UUID from the agent's `metadata.session_id` (including existing
+  conversation metadata enrichment).
+* The last session-events GET HTTP status, not a token-refresh response.
+* Number decoded from that response page, not the total cached log count.
+
+No response body, error message, URL, event content, message text, token or header
+enters this representation. UUID inputs are validated; invalid/opaque identifiers
+show Unavailable. Not received means no HTTP response is recorded. Decode failure
+or HTTP refusal records zero decoded events even when older cached rows remain.
+Unchanged results do not republish. Workspace/account changes clear the values,
+dismiss the sheet and discard late results. Diagnostic values remain memory-only.
+
+## Workspace selection in builds 69/70
+
+There is no hardcoded staging workspace in the events reader.
+`RelayClient.readSessionEvents` captures `cloudWorkspaceID` and passes it to
+`SessionEventsRequest.path`; the route uses the lowercase UUID. Startup restores
+that value from `relay.workspaceID`. Successful `finishSignIn` chooses the
+redeemed native grant's `workspace_id` in preference to `whoami.currentWorkspace.id`.
+For the staging legacy messaging grant, no native workspace is present, so it
+uses `whoami.currentWorkspace.id`. It persists and assigns that selected workspace
+when pairing succeeds. Changing workspace invalidates the events cache/read state.
+
+For Khaliq's previously confirmed staging selection, the expected UUID is
+`c6f63f49-89fa-4364-8345-5abb6811f006`. The code uses it if it is the returned or
+stored selection; it cannot prove today's phone state or force that account into
+that workspace. A native grant for another workspace deliberately overrides a
+different whoami current workspace. The new readout verifies the actual request.
+
+## Validation
+
+Final complete suite: **749 unit passed, 1 production-only skipped, 0 failures**
+(750 cases); **21 UI passed, 1 opt-in live-sign-in skipped, 0 failures** (22 cases).
+The Alpha scheme includes its unit suite and all four staging UI suites:
+AlphaShell, OwnerApproval, AgentSessionLog and SessionLogScroll. Four new unit
+cases and five new UI cases cover native/fallback delayed opening, following,
+reading without jumps, and the same visible row within five points after older
+history is prepended. The UIKit unit regression also recycles the anchor row and
+finishes the fetch before prefix layout, reproducing the corrected Relay race.
+Diagnostic transport tests intercept actual GET statuses (including 206/403/404),
+malformed bodies and network failure; content/token markers never enter the view
+or clipboard representation. No live credentials or real sign-in were used.
+
+Xcode **27.0 (27A266a)**; **iPhone 17 Pro arm64**, **iOS 27.0 (24A434)**,
+simulator `53ABB757-3E0F-4819-836A-987E029DF4D8`. Final unit suite finished at
+10:29:08 UTC and UI at 10:38:24 UTC, Dec 15 2026 (11:29/11:38 Oslo).
+The built simulator Info.plist confirms the Alpha bundle, 1.1 (71).
+
+Receipt: `final.xcresult`, `final.log` and `final-summary.json` under the job
+path below. Exact command and intermediate receipts are in `EVIDENCE.md` there.
+The earlier focused Relay paging failure is superseded by its passing targeted
+rerun and the final full suite. [Unmodified simulator screenshots](verification/session-scroll-71/README.md)
+use synthetic logs/UUIDs, not the live phone's data. No archive or upload was made.
+Public-source and whitespace checks passed with the final source and captures
+staged. Historical macOS/GTK host limitations remain recorded below; no Desktop
+source changed.
+
+Artifacts for this task are under
+`/Volumes/Paris Drive/RelayWork/khaliqgant/jobs/ios-alpha-71-session-scroll-20261215`.
+The existing checkout and package cache stay in place; new DerivedData and receipts
+use that job directory. Paris Drive was verified mounted/writable; internal disk
+stays above the 2 GiB stop threshold.
+
+---
+
 # Staging Alpha verification — 1.1 (70)
 
 Build 70 adds native request-detail actions and generic approval-push routing on

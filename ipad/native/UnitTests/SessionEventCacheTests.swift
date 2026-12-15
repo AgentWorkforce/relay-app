@@ -262,6 +262,7 @@ final class SessionEventCacheLifecycleTests: XCTestCase {
         client.cloudWorkspaceID = UUID().uuidString.lowercased()
         await read.value
         XCTAssertNil(client.sessionEvents["s1"]?.events.first, "the old workspace's read is dropped")
+        XCTAssertTrue(client.sessionEventDiagnostics.isEmpty, "the old workspace's diagnostic must also be dropped")
         XCTAssertTrue(spy.saved.isEmpty)
     }
 

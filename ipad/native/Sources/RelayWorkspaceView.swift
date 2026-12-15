@@ -118,10 +118,12 @@ struct RelayWorkspaceView: View {
     /// Whether the end of the open chat is on screen; new session events
     /// scroll it only then, so reading older activity is not interrupted.
     @State private var chatPosition = ChatScrollPosition()
+    @State private var sessionLogScroll = SessionLogScrollPosition()
     /// The row to keep in place while an older session page loads.
     @State private var olderPageAnchor: OlderPageAnchor?
     @State private var collapsedOverviewIDs: Set<String> = []
     @State private var alphaSummaryAgent: RelayAgent?
+    @State private var diagnosticAgent: RelayAgent?
     @State private var commandDraft = ""
     @State private var newRecipient = ""
     @State private var showCompose = false
@@ -213,6 +215,12 @@ struct RelayWorkspaceView: View {
                     .toolbar { Button("Done") { alphaSummaryAgent = nil } }
             }.preferredColorScheme(.dark)
         }
+        .sheet(item: $diagnosticAgent) { agent in
+            ObservingContent(object: client) {
+                SessionEventsDiagnosticView(diagnostic: client.sessionEventDiagnostics[agent.sessionID]
+                    ?? SessionEventsDiagnostic(workspaceID: client.cloudWorkspaceID, sessionID: agent.sessionID))
+            }
+        }
         .sheet(isPresented: $voiceCalls.screenPresented, onDismiss: { voiceCalls.screenClosed() }) {
             if let call = voiceCalls.current { VoiceCallView(call: call) }
         }
@@ -295,12 +303,13 @@ struct RelayWorkspaceView: View {
             discardStagedAttachments()
             loadPinnedAgents()
         }
-        .onChange(of: client.cloudWorkspaceID) { _, _ in loadPinnedAgents() }
+        .onChange(of: client.cloudWorkspaceID) { _, _ in loadPinnedAgents(); diagnosticAgent = nil }
         .onChange(of: client.canLoadSummaries) { _, _ in client.refreshRowSummaries() }
         .onChange(of: client.sessionGeneration) { _, _ in
             // Drafts, uploads and unsent bubbles belong to the account that
             // made them; never carry them into the next one.
             discardStagedAttachments()
+            diagnosticAgent = nil
             showFileImporter = false
             outgoing.removeAll()
             acceptedQuestionAnswers = [:]
@@ -1425,6 +1434,26 @@ struct RelayWorkspaceView: View {
     private func alphaSessionActions(_ agent: RelayAgent) -> some View {
         Menu {
             Button("Summary", systemImage: "text.alignleft") { alphaSummaryAgent = agent }
+            Button("Session diagnostics", systemImage: "info.circle") { diagnosticAgent = agent }
+            #if DEBUG
+            if SessionLogFixture.enabled {
+                Button("Append test entry") {
+                    SessionLogFixture.append()
+                    Task {
+                        if SessionLogFixture.unshared { await client.refreshAgentRelayLog(for: agent) }
+                        else { await client.refreshSessionEvents(for: agent) }
+                    }
+                }
+                Button("Load test earlier") {
+                    Task {
+                        sessionLogScroll.beginPrepending()
+                        if SessionLogFixture.unshared { await client.refreshAgentRelayLog(for: agent, older: true) }
+                        else { await client.loadOlderSessionEvents(for: agent) }
+                        sessionLogScroll.finishPrepending()
+                    }
+                }
+            }
+            #endif
             if VoiceCallFeature.isEnabled, !agent.isHuman {
                 Button("Call agent", systemImage: "phone") { voiceCalls.call(agent, client: client) }
                     .disabled(!client.isLive(agent))
@@ -1644,7 +1673,11 @@ struct RelayWorkspaceView: View {
                                 alphaSessionCoverage(agent, relayLog: relayLog, store: store)
                                 if relayLog?.hasOlder == true {
                                     Button("Load earlier Relay messages", systemImage: "arrow.up.circle") {
-                                        Task { await client.refreshAgentRelayLog(for: agent, older: true) }
+                                        Task {
+                                            sessionLogScroll.beginPrepending()
+                                            await client.refreshAgentRelayLog(for: agent, older: true)
+                                            sessionLogScroll.finishPrepending()
+                                        }
                                     }.font(.footnote).frame(maxWidth: .infinity)
                                 }
                             }
@@ -1656,7 +1689,7 @@ struct RelayWorkspaceView: View {
                             }
                             if let store, store.hasOlder {
                                 OlderSessionRow(cursorKey: "\(agent.id)|\(store.olderCursor ?? "restart")",
-                                                autoLoads: !store.olderAutoLoadStopped) {
+                                                autoLoads: !isSessionLog && !store.olderAutoLoadStopped) {
                                     await loadOlder(for: agent)
                                 }
                             }
@@ -1693,7 +1726,7 @@ struct RelayWorkspaceView: View {
                                         .frame(maxWidth: .infinity)
                                         .padding(.top, 15).padding(.bottom, 4)
                                 }
-                                switch item {
+                                Group { switch item {
                                 case .message(let message):
                                     if let position = messagePositions[message.id],
                                        let question = questionCard(message, at: position, in: agent) {
@@ -1709,6 +1742,8 @@ struct RelayWorkspaceView: View {
                                 case .activity(let group):
                                     SessionActivityGroupView(group: group, agentName: agent.name, accent: accent)
                                         .id(MobileChatScrollTarget.message(group.id))
+                                } }.background {
+                                    if isSessionLog { SessionLogRowAnchor(position: sessionLogScroll, id: item.id) }
                                 }
                             }
                             ForEach(pending) { pending in
@@ -1760,8 +1795,8 @@ struct RelayWorkspaceView: View {
                             }
                             Color.clear.frame(height: 1)
                                 .id(MobileChatScrollTarget.end)
-                                .onAppear { chatPosition.atBottom = true }
-                                .onDisappear { chatPosition.atBottom = false }
+                                .onAppear { if !isSessionLog { chatPosition.atBottom = true } }
+                                .onDisappear { if !isSessionLog { chatPosition.atBottom = false } }
                         }.padding(isSessionLog ? 16 : 20)
                         // Fill the visible message area so a tap below a short
                         // thread counts as empty space too; the reader's height
@@ -1771,8 +1806,16 @@ struct RelayWorkspaceView: View {
                         // buttons keep their taps, only empty space hides the keyboard.
                         .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .top)
                         .dismissesKeyboardOnBackgroundTap()
+                        .background {
+                            if isSessionLog {
+                                SessionLogScrollProbe(position: sessionLogScroll, identity: agent.id + "|" + agent.sessionID,
+                                    loadEarlier: store?.hasOlder == true && store?.olderAutoLoadStopped == false
+                                        ? { Task { await loadOlder(for: agent) } } : nil)
+                            }
+                        }
                     }
                     .accessibilityIdentifier("Conversation thread")
+                    .accessibilityValue(sessionLogTestValue(store: store, relayLog: relayLog))
                     .background(isSessionLog ? AlphaTheme.background : RelaySurface.background)
                     .scrollDismissesKeyboard(.interactively)
                     .simultaneousGesture(
@@ -1784,6 +1827,7 @@ struct RelayWorkspaceView: View {
                         }
                     )
                     .task(id: scrollRequest) {
+                        guard !isSessionLog else { return }
                         // A send can insert history and remove its pending row in
                         // one update. Reconcile once, then scroll to the end:
                         // the new bubble or message is there, with any session
@@ -1793,16 +1837,19 @@ struct RelayWorkspaceView: View {
                         withAnimation { proxy.scrollTo(destination, anchor: .bottom) }
                     }
                     .onChange(of: lastEventID) { previous, _ in
+                        guard !isSessionLog else { return }
                         // The first page lands at the end; later events only
                         // follow a reader who is already there.
                         guard previous == nil || chatPosition.atBottom else { return }
                         proxy.scrollTo(MobileChatScrollTarget.end, anchor: .bottom)
                     }
                     .onChange(of: relayMarker) { _, _ in
+                        guard !isSessionLog else { return }
                         guard chatPosition.atBottom else { return }
                         proxy.scrollTo(MobileChatScrollTarget.end, anchor: .bottom)
                     }
                     .onChange(of: store?.events.first?.id) { _, oldest in
+                        guard !isSessionLog else { return }
                         // An older page's rows are in the chat now: keep the
                         // row that was first before it at the top.
                         guard let anchor = olderPageAnchor else { return }
@@ -1925,6 +1972,12 @@ struct RelayWorkspaceView: View {
     /// conversation's change of oldest event), from the store as it is when
     /// the load starts, not a row id captured when the load was scheduled.
     private func loadOlder(for agent: RelayAgent) async {
+        if client.usesAgentSessionLog(for: agent) {
+            sessionLogScroll.beginPrepending()
+            await client.loadOlderSessionEvents(for: agent)
+            sessionLogScroll.finishPrepending()
+            return
+        }
         let anchor = OlderPageAnchor(sessionID: agent.sessionID, oldest: client.sessionEvents[agent.sessionID]?.events.first)
         olderPageAnchor = anchor
         await client.loadOlderSessionEvents(for: agent)
@@ -1933,6 +1986,12 @@ struct RelayWorkspaceView: View {
            client.sessionEvents[agent.sessionID]?.events.first?.id == anchor.oldestID {
             olderPageAnchor = nil
         }
+    }
+    private func sessionLogTestValue(store: SessionEventStore?, relayLog: AgentRelayLog?) -> String {
+        #if DEBUG
+        if SessionLogFixture.enabled { return "events=\(store?.events.count ?? 0) relay=\(relayLog?.messages.count ?? 0)" }
+        #endif
+        return ""
     }
     @ViewBuilder
     private func outgoingStatus(_ state: OutgoingMessage.State) -> some View {
