@@ -254,13 +254,15 @@ impl App {
             }
             for group in &available {
                 let weak = self.downgrade();
-                let menu = access.add.clone();
+                let menu = access.add.downgrade();
                 let id = group.group_id.clone();
                 let button = widgets::button(
                     &access_group_picker_label(group, &available),
                     &[],
                     move || {
-                        menu.popdown();
+                        if let Some(menu) = menu.upgrade() {
+                            menu.popdown();
+                        }
                         if let Some(app) = weak.upgrade() {
                             app.change_access_group(id.clone(), true);
                         }
