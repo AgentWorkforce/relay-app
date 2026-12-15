@@ -5,6 +5,12 @@ import OSLog
 import RelayDesktopCore
 import UserNotifications
 
+struct OwnRemovalIdentity: Equatable {
+    let person: String
+    let workspace: String
+    let revision: UInt64
+}
+
 /// The app's state: a client of the relay core that keeps only what the
 /// windows and the menu bar need. The core owns sign-in, the uploader,
 /// agents, delivery and every Cloud and Relaycast call; this model renders
@@ -700,6 +706,12 @@ final class AppModel {
     var workspaceAvatarURL: String? { account.workspaceAvatarUrl }
     var accountAvatarURL: String? { account.person?.avatarUrl }
     var workspaceID: String? { account.workspaceId }
+    var ownRemovalIdentity: OwnRemovalIdentity? {
+        guard phase == .attached,
+              let person = accountID, !person.isEmpty,
+              let workspace = workspaceID, !workspace.isEmpty else { return nil }
+        return OwnRemovalIdentity(person: person, workspace: workspace, revision: requestIdentityRevision)
+    }
     var workspaceName: String {
         if let name = account.workspaceName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
         return "Workspace"
@@ -1666,6 +1678,7 @@ final class AppModel {
         let after = phase
         recordPageView()
         if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
+            ownRemovalCapability = false
             relaycastUpgrade = nil
             lastRelaycastUpgradeAt = nil
             requestIdentityRevision &+= 1
@@ -1935,9 +1948,10 @@ final class AppModel {
         guard phase == .attached || phase == .preparingSessions else { return }
         ownRemovalCapability = false
         let revision = connectionRevision
+        let identityRevision = requestIdentityRevision
         do {
             let response = try await client.uploaderStatus()
-            guard revision == connectionRevision else { return }
+            guard revision == connectionRevision, identityRevision == requestIdentityRevision else { return }
             ownRemovalCapability = OwnRemovalVisibility.canShow(response.workspaceCapabilities)
             if status != response {
                 let policyChanged = status?.sharingMode != response.sharingMode || status?.uploadPolicyRevision != response.uploadPolicyRevision
@@ -1949,10 +1963,10 @@ final class AppModel {
             if lastError != nil { lastError = nil }
             coreAnswered()
         } catch let error as CoreError where error.kind == ErrorKind.notSignedIn.rawValue {
-            guard revision == connectionRevision else { return }
+            guard revision == connectionRevision, identityRevision == requestIdentityRevision else { return }
             if status != nil { status = nil }
         } catch {
-            guard revision == connectionRevision else { return }
+            guard revision == connectionRevision, identityRevision == requestIdentityRevision else { return }
             if lastError != error.localizedDescription { lastError = error.localizedDescription }
         }
     }

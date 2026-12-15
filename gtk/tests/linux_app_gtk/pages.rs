@@ -3508,7 +3508,47 @@ fn own_removal_needs_explicit_workspace_capability(runtime: &tokio::runtime::Run
     assert!(!remove.is_visible());
 }
 
+fn own_removal_confirmation_does_not_cross_account(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::LocalSessionRow;
+    for change_workspace in [false, true] {
+        let case = Case::new(runtime);
+        case.answer("uploader.sessions.own_removal", json!({"updated": true}));
+        case.sign_in();
+        let row = LocalSessionRow {
+            upload: Some(serde_json::from_value(upload_row("codex", "one", "Fix login", "/w/api", true, "uploaded")).unwrap()),
+            relay: None,
+        };
+        open_in_chat(&case, &row);
+        let mut enabled = uploader();
+        enabled["workspace_capabilities"] = json!({"own_upload_removal": true});
+        case.answer("uploader.status", check::<agent_relay_desktop_core::contract::method::UploaderStatus>(enabled));
+        case.app.refresh_uploader(false);
+        case.pump(|case| case.app.with_state(|state| state.own_removal_capability));
+        let shell = case.app.shell().unwrap();
+        let remove = buttons(&shell.pages.sessions.transcript.sidebar, "Remove my uploaded Cloud copy").remove(0);
+        case.desktop.answer.set(true);
+        remove.emit_clicked();
+        let mut another = workspace_snapshot();
+        if change_workspace {
+            another["account"]["workspace_id"] = json!("another-workspace");
+        } else {
+            another["account"]["person"]["id"] = json!("another-person");
+        }
+        case.app.on_status(serde_json::from_value(another).unwrap());
+        assert!(!case.app.with_state(|state| state.own_removal_capability));
+        assert!(!remove.is_visible());
+        case.settle();
+        assert!(case.called("uploader.sessions.own_removal").is_empty());
+        if change_workspace {
+            assert_eq!(case.app.with_state(|state| state.account().workspace_id), Some("another-workspace".into()));
+        } else {
+            assert_eq!(case.app.with_state(|state| state.account().person.and_then(|person| person.id)), Some("another-person".into()));
+        }
+    }
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    ("own_removal_confirmation_does_not_cross_account", own_removal_confirmation_does_not_cross_account),
     ("own_removal_needs_explicit_workspace_capability", own_removal_needs_explicit_workspace_capability),
     (
         "a_signed_in_window_opens_on_the_sessions_table",

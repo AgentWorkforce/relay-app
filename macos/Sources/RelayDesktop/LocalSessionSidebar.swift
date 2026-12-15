@@ -17,6 +17,7 @@ struct LocalSessionSidebar: View {
     @State private var confirmsOwnRemoval = false
     @State private var removingOwnUpload = false
     @State private var ownRemovalStatus: String?
+    @State private var ownRemovalIdentity: OwnRemovalIdentity?
 
     private var upload: UploadSession? {
         model.sessions.first { $0.id == row.id } ?? row.upload
@@ -159,9 +160,12 @@ struct LocalSessionSidebar: View {
                             Button("Don't upload") { Task { await model.keepBack(upload) } }
                                 .help("Keep this session from uploading. It stays on this machine.")
                         }
-                        if model.ownRemovalCapability, state == .uploaded,
+                        if model.ownRemovalCapability, model.ownRemovalIdentity != nil, state == .uploaded,
                            model.client.offers(CoreMethod.uploaderSessionsOwnRemoval) {
-                            Button("Remove my uploaded Cloud copy") { confirmsOwnRemoval = true }
+                            Button("Remove my uploaded Cloud copy") {
+                                ownRemovalIdentity = model.ownRemovalIdentity
+                                confirmsOwnRemoval = ownRemovalIdentity != nil
+                            }
                                 .frame(maxWidth: .infinity)
                                 .buttonStyle(CloudControlStyle(height: 38, horizontalPadding: 12))
                                 .disabled(removingOwnUpload)
@@ -183,6 +187,12 @@ struct LocalSessionSidebar: View {
         .background(CloudTheme.card)
         .onAppear { newName = agent?.displayName ?? "" }
         .onChange(of: agent?.displayName) { newName = $1 ?? "" }
+        .onChange(of: model.ownRemovalIdentity) { _, _ in
+            confirmsOwnRemoval = false
+            ownRemovalIdentity = nil
+            removingOwnUpload = false
+            ownRemovalStatus = nil
+        }
         .confirmationDialog("Delete this session from Cloud?", isPresented: $confirmsDeletion) {
             Button("Delete from Cloud", role: .destructive) {
                 if let upload { Task { await model.excludeSessions(keys: [upload.id], confirmedAt: deletionRevision) } }
@@ -193,18 +203,29 @@ struct LocalSessionSidebar: View {
         .confirmationDialog("Remove your uploaded Cloud copy?", isPresented: $confirmsOwnRemoval) {
             Button("Remove my uploaded Cloud copy", role: .destructive) {
                 guard let upload, !removingOwnUpload,
+                      let identity = ownRemovalIdentity,
+                      identity == model.ownRemovalIdentity,
                       model.ownRemovalCapability else { return }
                 removingOwnUpload = true
                 ownRemovalStatus = nil
                 Task {
+                    guard identity == model.ownRemovalIdentity else { return }
+                    guard model.ownRemovalCapability else {
+                        removingOwnUpload = false
+                        return
+                    }
                     do {
                         let result = try await model.client.uploaderSessionsOwnRemoval(
                             OwnRemovalParams(sessionId: upload.sessionId, source: upload.source))
-                        ownRemovalStatus = result.updated ? "Your uploaded Cloud copy was removed." : "Could not remove your uploaded Cloud copy. Please try again later."
+                        if identity == model.ownRemovalIdentity {
+                            ownRemovalStatus = result.updated ? "Your uploaded Cloud copy was removed." : "Could not remove your uploaded Cloud copy. Please try again later."
+                        }
                     } catch {
-                        ownRemovalStatus = "Could not remove your uploaded Cloud copy. Please try again later."
+                        if identity == model.ownRemovalIdentity {
+                            ownRemovalStatus = "Could not remove your uploaded Cloud copy. Please try again later."
+                        }
                     }
-                    removingOwnUpload = false
+                    if identity == model.ownRemovalIdentity { removingOwnUpload = false }
                 }
             }
         } message: {

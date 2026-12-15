@@ -2,10 +2,40 @@
 
 use super::*;
 use crate::ui::desktop::Confirmation;
+use crate::ui::state::State;
 
 const FAILURE: &str = "Could not remove your uploaded Cloud copy. Please try again later.";
 
+#[derive(Clone, PartialEq, Eq)]
+struct OwnRemovalIdentity {
+    person: String,
+    workspace: String,
+    revision: u64,
+}
+
+fn own_removal_identity(state: &State) -> Option<OwnRemovalIdentity> {
+    let account = state.account();
+    let person = account.person?.id?;
+    let workspace = account.workspace_id?;
+    if !state.connected() || person.is_empty() || workspace.is_empty() {
+        return None;
+    }
+    Some(OwnRemovalIdentity {
+        person,
+        workspace,
+        revision: state.request_identity_revision,
+    })
+}
+
 impl App {
+    pub(crate) fn reset_own_removal_for_account_change(&self) {
+        let Some(shell) = self.shell() else { return };
+        let page = &shell.pages.sessions.transcript;
+        page.own_removal_pending.set(false);
+        page.own_removal_status.set_text("");
+        self.render_transcript_controls();
+    }
+
     pub(super) fn request_own_removal(&self) {
         let Some(shell) = self.shell() else { return };
         let page = &shell.pages.sessions.transcript;
@@ -28,6 +58,7 @@ impl App {
         }) {
             return;
         }
+        let Some(identity) = self.with_state(own_removal_identity) else { return };
         let generation = page.generation.get();
         page.own_removal_pending.set(true);
         page.own_removal_status.set_text("");
@@ -43,7 +74,9 @@ impl App {
             let Some(app) = weak.upgrade() else { return };
             let Some(shell) = app.shell() else { return };
             let page = &shell.pages.sessions.transcript;
-            if page.generation.get() != generation {
+            if page.generation.get() != generation
+                || app.with_state(own_removal_identity) != Some(identity.clone())
+            {
                 return;
             }
             if !confirmed || !app.with_state(|state| state.own_removal_capability) {
@@ -59,7 +92,9 @@ impl App {
                 move |app, result| {
                     let Some(shell) = app.shell() else { return };
                     let page = &shell.pages.sessions.transcript;
-                    if page.generation.get() != generation {
+                    if page.generation.get() != generation
+                        || app.with_state(own_removal_identity) != Some(identity)
+                    {
                         return;
                     }
                     page.own_removal_pending.set(false);

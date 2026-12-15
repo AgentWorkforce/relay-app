@@ -93,7 +93,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(AppModel.uploaderSafetyNet, 60_000_000_000)
     }
 
-    func testOwnRemovalNeedsFreshExplicitWorkspaceCapability() async {
+    func testOwnRemovalNeedsFreshExplicitWorkspaceCapability() async throws {
         let status = Locked<[String: Any]>([
             "running": true, "paused": false, "sharing_mode": "new", "directory": "/tmp/install",
             "collector_replacing": false, "collector_outdated": false,
@@ -116,6 +116,27 @@ final class AppModelTests: XCTestCase {
         await model.refreshStatus()
         XCTAssertTrue(model.ownRemovalCapability)
         XCTAssertTrue(model.canDeleteFromCloud)
+        let originalIdentity = try XCTUnwrap(model.ownRemovalIdentity)
+        status.value["workspace_capabilities"] = nil
+        var anotherAccount = FakeCore.signedIn
+        anotherAccount["person"] = ["id": "user_2", "name": "Bea", "email": "bea@example.com"]
+        anotherAccount["workspace_id"] = "another-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: anotherAccount))
+        let changedIdentity = await eventually { model.ownRemovalIdentity?.person == "user_2" }
+        XCTAssertTrue(changedIdentity)
+        XCTAssertNotEqual(model.ownRemovalIdentity, originalIdentity)
+        XCTAssertFalse(model.ownRemovalCapability)
+        XCTAssertTrue(model.canDeleteFromCloud)
+        status.value["workspace_capabilities"] = ["own_upload_removal": true]
+        await model.refreshStatus()
+        XCTAssertTrue(model.ownRemovalCapability)
+        let secondIdentity = try XCTUnwrap(model.ownRemovalIdentity)
+        anotherAccount["workspace_id"] = "third-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 4, account: anotherAccount))
+        let changedWorkspace = await eventually { model.ownRemovalIdentity?.workspace == "third-workspace" }
+        XCTAssertTrue(changedWorkspace)
+        XCTAssertNotEqual(model.ownRemovalIdentity, secondIdentity)
+        XCTAssertFalse(model.ownRemovalCapability)
 
         status.value["workspace_capabilities"] = ["own_upload_removal": "future"]
         await model.refreshStatus()

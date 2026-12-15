@@ -14,6 +14,7 @@ mod content;
 mod invalidated;
 mod lifecycle;
 mod links;
+mod status;
 mod welcome;
 use super::shell::Shell;
 use super::state::{Page, Pane, PendingConnect, State, View, ViewKey};
@@ -419,68 +420,6 @@ impl App {
             BridgeEvent::Notify(notification) => self.notify(&notification),
             BridgeEvent::SignIn(report) => self.sign_in_link(report.link),
         }
-    }
-
-    /// A snapshot newer than any before.
-    pub fn on_status(&self, snapshot: Status) {
-        let (landed, first, retire_account_view) = self.update_state(|state| {
-            let previous_account = state.prepare_account_update(&snapshot.account);
-            let before = state
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.account.state);
-            state.snapshot = Some(snapshot);
-            state.core_connected = true;
-            let landed = state.sign_in_landed(before);
-            let first = !std::mem::replace(&mut state.launch_recorded, true);
-            let retire_account_view = state.note_account_identity_change(&previous_account, before);
-            let account = state.account();
-            match account.state {
-                SignInState::Denied | SignInState::Expired | SignInState::Error => {
-                    state.sign_in_error = account.error.clone();
-                }
-                SignInState::SignedOut => {}
-                _ => state.sign_in_error = None,
-            }
-            if account.state != SignInState::PendingApproval && !state.connecting_workspace() {
-                state.sign_in_link = None;
-            }
-            if state.connect_requested && state.has_workspace() {
-                state.connect_requested = false;
-            }
-            if state.starting_sign_in
-                && (Some(account.state) != state.sign_in_from || state.sign_in_answered)
-            {
-                // The snapshot shows where the attempt stands; its state
-                // guards from here.
-                state.starting_sign_in = false;
-            }
-            if state.signing_out && state.sign_out_answered && !state.account_present() {
-                state.signing_out = false;
-            }
-            (landed, first, retire_account_view)
-        });
-        self.retire_connected_account_view_if_needed(retire_account_view);
-        if first {
-            self.record(
-                TelemetryOperation::AppLaunch,
-                TelemetryOutcome::Started,
-                None,
-            );
-            self.load_settings();
-        }
-        self.sync_tools_account();
-        self.render();
-        if self.with_state(|state| state.connected()) {
-            if landed {
-                self.go(Page::Sessions);
-            }
-            self.render_chrome();
-            if matches!(self.page(), Page::Settings(_)) && !self.inner.updating.get() {
-                self.render_settings();
-            }
-        }
-        self.replay_links();
     }
 
     pub fn notify(&self, notification: &CoreNotification) {
