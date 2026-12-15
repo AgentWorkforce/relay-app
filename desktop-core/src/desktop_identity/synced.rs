@@ -40,6 +40,9 @@ impl DesktopIdentitySync {
                 snapshot.account == *account
                     && snapshot.generation == generation
                     && snapshot.payload.body["source_id"] == source
+                    && identity["agent_id"]
+                        .as_str()
+                        .is_some_and(|id| snapshot.accepted_agents.contains(id))
                     && snapshot.payload.body["identities"]
                         .as_array()
                         .is_some_and(|identities| identities.contains(identity))
@@ -116,6 +119,37 @@ impl DesktopIdentitySync {
             at: Instant::now(),
             refresh_needed: false,
         });
+    }
+
+    /// The link inventory includes every synced identity, even agents with
+    /// no MCP link. A missing previously accepted id invalidates this
+    /// source's snapshot so the next sync republishes it.
+    pub(super) fn observe_link_inventory(
+        &self,
+        account: &CloudAccount,
+        generation: u64,
+        source: &str,
+        response: &Value,
+    ) {
+        let Some(present) = response["identities"].as_array().and_then(|rows| {
+            rows.iter()
+                .map(|row| row["agent_id"].as_str())
+                .collect::<Option<BTreeSet<_>>>()
+        }) else {
+            return;
+        };
+        let mut synced = self.synced.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(snapshot) = synced.as_mut().filter(|snapshot| {
+            snapshot.account == *account
+                && snapshot.generation == generation
+                && snapshot.payload.body["source_id"] == source
+        }) {
+            let accepted = snapshot.accepted_agents.len();
+            snapshot
+                .accepted_agents
+                .retain(|id| present.contains(id.as_str()));
+            snapshot.refresh_needed |= snapshot.accepted_agents.len() < accepted;
+        }
     }
 
     /// A failed refresh must be retried under the normal backoff, but it

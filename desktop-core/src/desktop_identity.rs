@@ -150,10 +150,7 @@ impl Identities {
         let sync = tokio::spawn(async move {
             Identities::new(core).sync_desktop_identities().await;
         });
-        tokio::time::timeout(wait, sync)
-            .await
-            .ok()?
-            .ok()
+        tokio::time::timeout(wait, sync).await.ok()?.ok()
     }
 
     async fn sync_current_desktop_identities(&self) {
@@ -175,9 +172,9 @@ impl Identities {
         if self.state.already_synced(&account, generation, &payload) {
             return;
         }
-        if let Some(unsupported) = self
-            .state
-            .wait_for_refusal_retry(&account, generation, &payload.body)
+        if let Some(unsupported) =
+            self.state
+                .wait_for_refusal_retry(&account, generation, &payload.body)
         {
             // A site without the identity route is no failed sync on a
             // backoff pass either (`failure::identity_sync_unsupported`).
@@ -188,7 +185,11 @@ impl Identities {
         match self
             .plugins
             .cloud
-            .request("PUT", path(&account.workspace_id), Some(payload.body.clone()))
+            .request(
+                "PUT",
+                path(&account.workspace_id),
+                Some(payload.body.clone()),
+            )
             .await
         {
             Ok(response) => {
@@ -272,6 +273,8 @@ impl Identities {
             return Ok(());
         }
         self.record_native_capability(account, generation, &response);
+        self.state
+            .observe_link_inventory(account, generation, &source_id, &response);
         self.apply_mcp_links(&account.workspace_id, &clears, &response);
         Ok(())
     }
@@ -978,9 +981,8 @@ mod tests {
             }])
         );
 
-        *cloud.response.lock().unwrap() = Some(
-            json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}),
-        );
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}));
         cloud
             .identity_sync_generation
             .fetch_add(1, Ordering::SeqCst);
@@ -1756,6 +1758,39 @@ mod tests {
         ]}));
         core.refresh_mcp_links().await;
         assert_eq!(access(&core, "said-none"), McpAccess::SocketOnly);
+    }
+
+    #[tokio::test]
+    async fn cloud_dropping_an_identity_republishes_an_unchanged_registration() {
+        let (_temp, core, cloud) = core();
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(
+                    registration("layered-lead", "agent-1", KEY),
+                    Secret::new("test-token")
+                ));
+            })
+            .unwrap();
+        let present = json!({"synced": 1, "identities": [
+            {"agent_id": "agent-1", "linked_mcp": null, "linked_at": null},
+        ]});
+        *cloud.response.lock().unwrap() = Some(present.clone());
+        core.sync_desktop_identities().await;
+        assert_eq!(cloud.writes().len(), 1);
+
+        // A chat can be synced without an MCP transport link.
+        core.refresh_mcp_links().await;
+        core.sync_desktop_identities().await;
+        assert_eq!(cloud.writes().len(), 1);
+
+        *cloud.response.lock().unwrap() = Some(json!({"identities": []}));
+        core.refresh_mcp_links().await;
+        *cloud.response.lock().unwrap() = Some(present);
+        core.sync_desktop_identities().await;
+        let writes = cloud.writes();
+        assert_eq!(writes.len(), 2);
+        assert_eq!(writes[0].2, writes[1].2);
     }
 
     #[tokio::test]
