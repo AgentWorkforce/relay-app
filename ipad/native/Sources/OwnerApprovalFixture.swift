@@ -8,6 +8,11 @@ import Foundation
     static var enabled: Bool {
         RelayUITestFixture.enabled && ProcessInfo.processInfo.arguments.contains("-RelayUITestOwnerApprovals")
     }
+    /// A fixed Undo window, so a slow simulator can still reach the toast.
+    static var undoSeconds: Int? {
+        guard enabled, let value = UserDefaults.standard.string(forKey: "RelayUITestUndoSeconds") else { return nil }
+        return Int(value)
+    }
     let approvalScope = "owner-approval-offline-fixture"
     private var requests: [[String: Any]]
     private var cards: [String: OwnerApprovalConfirmation] = [:]
@@ -41,6 +46,21 @@ import Foundation
             question["choices"] = [["id": "thursday", "label": "Thursday"], ["id": "friday", "label": "Friday"]]
         }
         requests = [approval, question]
+        guard ProcessInfo.processInfo.arguments.contains("-RelayUITestOwnerSwipe") else { return }
+        func ask(_ id: String, _ text: String, _ choices: Any = NSNull()) -> [String: Any] {
+            question.merging(["request_id": "huq_" + id, "question": text, "choices": choices, "severity": "normal"]) { _, new in new }
+        }
+        var rerun = approval
+        rerun.merge([
+            "request_id": "apq_fixturererun", "severity": "normal", "actions": [["class": "pr_ops", "target": "demo/repo#12:rerun_ci"]],
+            "approve_url": "https://agentrelay.com/cloud/dashboard/approvals/apq_fixturererun", "note": "One test timed out on the last run."
+        ]) { _, new in new }
+        requests = [
+            ask("fixtureyesno", "Build 70 passed its checks. Should I tidy up the old screenshots?"), rerun,
+            ask("fixturechoice", "Should I also retry the upload once before failing?",
+                [["id": "fail", "label": "No, fail right away"], ["id": "retry", "label": "Yes, retry once"]]),
+            approval, ask("fixtureunsure", "Should I use the blue icon or the green one?"), question
+        ]
     }
     func loadApprovalInbox() async throws -> OwnerApprovalEnvelope {
         if ProcessInfo.processInfo.arguments.contains("-RelayUITestOwnerApprovalForbidden") { throw OwnerApprovalFailure.http(403) }

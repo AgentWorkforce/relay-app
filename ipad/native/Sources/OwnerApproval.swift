@@ -73,7 +73,12 @@ struct OwnerApprovalRequest: Decodable, Equatable, Identifiable {
 
     var title: String {
         if let question { return OwnerApprovalText.visible(question) }
-        return actions?.map { OwnerApprovalText.visible($0.class.capitalized + " · " + $0.target) }.joined(separator: "\n") ?? "Approval request"
+        return actions?.map { OwnerApprovalText.visible(Self.actionName($0.class) + " · " + $0.target) }.joined(separator: "\n") ?? "Approval request"
+    }
+    /// "pr_ops" reads as "PR ops", "secret_change" as "Secret change".
+    static func actionName(_ name: String) -> String {
+        let words = name.replacingOccurrences(of: "_", with: " ")
+        return words.hasPrefix("pr ") ? "PR" + words.dropFirst(2) : words.prefix(1).uppercased() + words.dropFirst()
     }
     var settledAt: Date? { decided_at ?? answered_at }
 
@@ -261,14 +266,42 @@ extension OwnerApprovalServing {
     @Published private(set) var updatedAt: Date?
     @Published private(set) var supportsDecisions = false
     @Published var review: Review?
+    /// Decided on the card but not sent yet. Its row has left the list and Undo takes it back.
+    struct Held: Identifiable, Equatable {
+        let id = UUID()
+        let item: OwnerApprovalRequest
+        let decision: OwnerApprovalDecision
+        let answer: String?
+        let choiceID: String?
+        var needsConfirmation: Bool { item.needsConfirmation }
+    }
+    @Published private(set) var held: Held?
+    /// Rows whose decision is held or on its way. A failed one returns to the list.
+    @Published private(set) var leaving: Set<String> = []
+    var waiting: [OwnerApprovalRequest] { items.filter { !leaving.contains($0.id) && $0.id != review?.card.request.id } }
+    /// A gated decision stays up until it is confirmed or undone; others give way to the next swipe.
+    var canDecide: Bool { !needsRefresh && supportsDecisions && held?.needsConfirmation != true && (review == nil || held != nil) }
+    var undoWindow: Duration
+    private var running: Held?
+    private var tail: Task<Void, Never>?
+    private var countdown: Task<Void, Never>?
+    private var unsent = false
+    private static let unsentNotice = "Your last decision wasn't sent. Review it and decide again."
     private let service: any OwnerApprovalServing
     private var scope: String
     private var generation = 0
     private var scopeSubscription: AnyCancellable?
-    init(service: any OwnerApprovalServing) {
+    init(service: any OwnerApprovalServing, undoWindow: Duration = .seconds(5)) {
         self.service = service
+        self.undoWindow = undoWindow
         scope = service.approvalScope
-        scopeSubscription = service.approvalScopeUpdates.sink { [weak self] _ in self?.reset() }
+        scopeSubscription = service.approvalScopeUpdates.sink { [weak self] _ in
+            guard let self else { return }
+            let interrupted = held != nil
+            reset()
+            // Preparing can itself renew the sign-in. Bring the list back so the person can decide again.
+            if interrupted { Task { [weak self] in await self?.load() } }
+        }
     }
     private func current(_ started: Int) -> Bool {
         guard generation == started else { return false }
@@ -277,9 +310,12 @@ extension OwnerApprovalServing {
     }
 
     func reset() {
+        // Leaving the app or a new credential drops an unsent decision. Say so once the list is back.
+        unsent = held != nil || unsent
         scope = service.approvalScope
         generation += 1
         review = nil
+        clearHeld()
         items = []
         done = []
         updatedAt = nil
@@ -294,9 +330,74 @@ extension OwnerApprovalServing {
         generation += 1
         review = nil
         busy = false
+        clearHeld()
+    }
+    private func clearHeld() {
+        held = nil
+        leaving = []
+        countdown?.cancel()
+    }
+
+    /// The one way a card decides. The row leaves at once and Undo shows; after the
+    /// window, the prepared single-use card is confirmed. Gated actions stop at the
+    /// prepared card until the person confirms it. Another decision ends the window early.
+    func decide(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String? = nil, choiceID: String? = nil) async {
+        let answer = answer?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard current(generation), canDecide, items.contains(item), !leaving.contains(item.id),
+              item.permits(decision, answer: answer, choiceID: choiceID, now: .now) else { return }
+        let entry = Held(item: item, decision: decision, answer: answer, choiceID: choiceID)
+        let started = generation
+        let deadline = ContinuousClock.now + undoWindow
+        held = entry
+        leaving.insert(item.id)
+        unsent = false
+        countdown?.cancel()
+        // One at a time: each card is prepared and confirmed before the next is prepared.
+        let previous = tail
+        let task = Task { [weak self] in
+            await previous?.value
+            await self?.run(entry, started: started, deadline: deadline)
+        }
+        tail = task
+        await task.value
+    }
+    private func run(_ entry: Held, started: Int, deadline: ContinuousClock.Instant) async {
+        func dropped() -> Bool { generation != started || !leaving.contains(entry.item.id) }
+        // The periodic refresh may be in flight; a decision waits for it rather than being lost.
+        while busy, !dropped() { try? await Task.sleep(for: .milliseconds(20)) }
+        guard !dropped() else { return }
+        running = entry
+        defer { if running?.id == entry.id { running = nil } }
+        await queue(entry.item, decision: entry.decision, answer: entry.answer, choiceID: entry.choiceID)
+        guard !dropped() else { return }
+        guard review?.card.request.id == entry.item.id else {
+            release(entry)
+            if notice == nil { notice = "This request changed. Review it and decide again." }
+            return
+        }
+        if entry.needsConfirmation { return }
+        if held?.id == entry.id {
+            let wait = Task { _ = try? await Task.sleep(until: deadline, clock: .continuous) }
+            countdown = wait
+            await wait.value
+        }
+        guard !dropped() else { return }
+        await confirm()
+    }
+    private func release(_ entry: Held) {
+        leaving.remove(entry.item.id)
+        if held?.id == entry.id { held = nil }
+    }
+    /// Takes back the decision the toast names. One already on its way isn't affected,
+    /// so a tap that lands as the window closes can't hide what was sent.
+    func undo() {
+        guard let entry = held else { return }
+        if running?.id == entry.id || review?.card.request.id == entry.item.id { discard() }
+        else { release(entry) }
     }
     func load() async {
-        guard !busy, current(generation) else { return }
+        // A refresh would drop the held card, so it waits for the decision.
+        guard !busy, held == nil, current(generation) else { return }
         review = nil
         busy = true
         let started = generation
@@ -311,7 +412,7 @@ extension OwnerApprovalServing {
             truncated = response.truncated
             needsRefresh = false
             updatedAt = .now
-            notice = supportsDecisions ? nil : OwnerApprovalFailure.unavailable.localizedDescription
+            notice = !supportsDecisions ? OwnerApprovalFailure.unavailable.localizedDescription : unsent ? Self.unsentNotice : nil
         } catch {
             guard current(started) else { return }
             items = []
@@ -325,7 +426,7 @@ extension OwnerApprovalServing {
     /// Refreshing cannot carry a response across a sign-out or token rotation.
     func detail(_ id: String) async throws -> OwnerApprovalRequest {
         let started = generation
-        guard current(started), review == nil else { throw CancellationError() }
+        guard current(started), review?.card.request.id != id else { throw CancellationError() }
         let item: OwnerApprovalRequest
         do { item = try await service.getApprovalRequest(id) }
         catch {
@@ -336,7 +437,7 @@ extension OwnerApprovalServing {
             }
             throw error
         }
-        guard current(started), review == nil else { throw CancellationError() }
+        guard current(started), review?.card.request.id != id else { throw CancellationError() }
         guard item.id == id else { throw OwnerApprovalFailure.invalidResponse }
         if item.status == "pending" {
             if let index = items.firstIndex(where: { $0.id == id }) { items[index] = item }
@@ -368,6 +469,10 @@ extension OwnerApprovalServing {
         guard !busy, current(generation), let queued = review else { return }
         // Spend the local capability before the first await. Double taps cannot reuse it.
         review = nil
+        // Past this point there is nothing to undo. The row stays away until the result is known.
+        if held?.item.id == queued.card.request.id { held = nil }
+        let confirming = generation
+        defer { if generation == confirming { leaving.remove(queued.card.request.id) } }
         guard queued.card.validates(for: queued.card.request, decision: queued.card.decision, answer: queued.answer, choiceID: queued.choiceID, now: now) else {
             notice = "This card expired. Queue the decision again for a fresh card."
             return

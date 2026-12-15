@@ -49,8 +49,9 @@ itself authority based on a client name or an Apple bundle identifier.
    current state through the same workspace-scoped bearer.
 3. `POST .../requests/{request_id}/confirmations` prepares the exact `decision`
    and item `action_digest`. Free-text questions add `answer`. Structured
-   questions add `choice_id` and omit `answer`. A swipe only prepares a card.
-4. Review the server card, then explicitly tap Confirm. `POST
+   questions add `choice_id` and omit `answer`. A swipe or a tap prepares a card.
+4. Undo shows for five seconds (20 with VoiceOver), then the app confirms that
+   card. A gated request waits for the person to review it and tap Confirm. `POST
    .../confirmations/{confirmation_id}` sends only `confirmation_token` and the
    card's `action_digest`. Confirmation never refreshes credentials or retries
    its POST. Conflicts and lost responses trigger a canonical current-state read.
@@ -62,6 +63,37 @@ supply the SHA-256 of compact UTF-8 JSON
 `["owner-inbox-v1-choice", item_digest, choice_id]` as its card digest. Both are
 validated before review and again before confirmation. Unknown or malformed
 choice shapes remain read-only. The final response must carry the selected ID.
+
+## Swipes, buttons and the confirm step
+
+The card follows the prototype's
+[inbox.tsx](https://github.com/AgentWorkforce/relay-mobile-prototype/blob/5513fb8a/src/app/inbox.tsx).
+Right approves or says yes; left denies or says no. A swipe past 40% of the card
+decides and a shorter one springs back. The two buttons and the VoiceOver
+actions do the same. All of them, and the request sheet, call
+`OwnerApprovalInbox.decide`, which uses the prepare and confirm calls above.
+
+The row leaves at once. Undo discards the prepared card, so nothing is sent. The
+next decision ends the earlier one's window and sends it. Moving to another page
+does not stop a held decision. Leaving the app or renewing the sign-in does: the
+request returns with a notice that the decision was not sent.
+
+**Gated requests** stop at the prepared card, for both approve and deny. Every
+approval class is gated except `pr_ops`, `external_comms` and `prompt_approval`,
+so a new class is gated until someone decides otherwise. Those three, and
+questions, are gated too when the target, question or an option names a merge,
+deploy, delete, release, secret, IAM or production. See `needsConfirmation`.
+
+**Yes/no questions** are recognised in `OwnerYesNo.swift`:
+
+- Two options are yes/no when one label starts with a yes word and the other
+  with a no word. The swipe sends that option's `choice_id`.
+- Without options, the text must end with its only question, which opens like a
+  yes/no question ("Should I", "Do you want me to", "Is it OK to", "Proceed?")
+  or is marked "(yes/no)". Alternatives ("A or B"), negatives, listed options and
+  requests for information rule it out. The swipe sends `yes` or `no` as `answer`.
+- When it is unclear, there is no swipe. **Answer** offers Yes, No and a text
+  field. Only a plainly open question shows the field alone.
 
 Missing capabilities or digests disable decisions. There is no legacy detail or
 settlement fallback. Displayed review preserves targets and every condition,
@@ -94,8 +126,9 @@ real saved-native sign-in keeps the approved workspace when `whoami` differs.
 environments and the build's real bundle identity.
 
 `OwnerApprovalTests` covers prepare/confirm, choice ID/digest verification,
-reviewed labels, malformed choices, single use, scope changes, refresh during
+the Undo window, the confirm step, malformed choices, single use, scope changes, refresh during
 preparation, expiry, Undo, conflicts, response loss and literal content.
+`OwnerYesNoTests` covers yes/no detection and which requests are gated.
 `OwnerApprovalUITests` uses Debug-only synthetic cards for approval, denial,
-free-text and structured answers, Undo, conflicts and response loss. These
+swipes, yes/no, free-text and structured answers, Undo, conflicts and response loss. These
 fixtures establish no live staging consent, real decision or APNs delivery.
