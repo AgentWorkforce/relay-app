@@ -3,9 +3,10 @@ import XCTest
 /// Synthetic v1 server cards. No owner account, APNs registration or real decision.
 final class OwnerApprovalUITests: XCTestCase {
     override func setUp() { continueAfterFailure = false }
-    private func open(_ extra: [String] = []) throws -> XCUIApplication {
+    private func open(_ extra: [String] = [], undo: Int = 4, first: String = "Merge · demo/repo#12", peek: Bool = false) throws -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestOwnerApprovals"] + extra
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestOwnerApprovals",
+                               "-RelayUITestUndoSeconds", "\(undo)", "-relay.ownerInboxHintDismissed", peek ? "NO" : "YES"] + extra
         app.launch()
         guard app.buttons["Toggle navigation menu"].waitForExistence(timeout: 5)
                 || app.navigationBars["Inbox"].exists else {
@@ -18,8 +19,14 @@ final class OwnerApprovalUITests: XCTestCase {
         XCTAssertTrue(entry.waitForExistence(timeout: 5))
         entry.tap()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 15))
-        XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts[first].waitForExistence(timeout: 10))
         return app
+    }
+    /// A fresh install asks about notifications on launch. Until that is answered the
+    /// app is inactive, and an inactive app keeps no Inbox data.
+    private func answerNotificationPrompt() {
+        let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+        if allow.waitForExistence(timeout: 3) { allow.tap() }
     }
     private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
@@ -39,12 +46,128 @@ final class OwnerApprovalUITests: XCTestCase {
         tree.lifetime = .keepAlways
         add(tree)
     }
-    private func swipe(_ app: XCUIApplication, approve: Bool) {
-        let row = element(app, "Owner request apq_fixtureapproval")
+    private func swipe(_ app: XCUIApplication, approve: Bool, _ id: String = "apq_fixtureapproval", share: Double = 0.9, capture: String? = nil) {
+        let row = element(app, "Owner request " + id)
         XCTAssertTrue(row.waitForExistence(timeout: 10))
-        let start = row.coordinate(withNormalizedOffset: CGVector(dx: approve ? 0.05 : 0.95, dy: 0.5))
-        let end = row.coordinate(withNormalizedOffset: CGVector(dx: approve ? 0.95 : 0.05, dy: 0.5))
-        start.press(forDuration: 0.05, thenDragTo: end)
+        let from = approve ? 0.05 : 0.95
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: from, dy: 0.45))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: approve ? from + share : from - share, dy: 0.45))
+        guard let capture else { return start.press(forDuration: 0.05, thenDragTo: end) }
+        // Photograph the card from another thread while the finger is still down.
+        let taken = expectation(description: capture)
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2.5) {
+            let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+            shot.name = capture
+            shot.lifetime = .keepAlways
+            DispatchQueue.main.async { self.add(shot); taken.fulfill() }
+        }
+        start.press(forDuration: 0.05, thenDragTo: end, withVelocity: .default, thenHoldForDuration: 3.5)
+        wait(for: [taken], timeout: 15)
+    }
+    private static let yesNo = "Build 70 passed its checks. Should I tidy up the old screenshots?"
+    private func openSwipes(undo: Int = 4, peek: Bool = false) throws -> XCUIApplication {
+        try open(["-RelayUITestOwnerSwipe"], undo: undo, first: Self.yesNo, peek: peek)
+    }
+    private func scroll(_ app: XCUIApplication, to element: XCUIElement) {
+        for _ in 0..<8 where !element.exists || !element.isHittable { app.swipeUp(velocity: .slow) }
+        XCTAssertTrue(element.isHittable)
+    }
+
+    func testYesNoQuestionSwipesRightForYesAndIsSentAfterTheUndoWindow() throws {
+        let app = try openSwipes(undo: 6)
+        attach(app, "rest")
+        swipe(app, approve: true, "huq_fixtureyesno")
+        XCTAssertTrue(app.staticTexts["Answered Yes"].waitForExistence(timeout: 5))
+        attach(app, "undo-toast-yes")
+        XCTAssertFalse(app.buttons["Review"].exists)
+        XCTAssertTrue(app.staticTexts["Decision confirmed: answered."].waitForExistence(timeout: 15))
+        report(app, contains: "prepares=1 confirms=1")
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+    }
+    func testLeftSwipeAnswersNoAndUndoBringsTheCardBack() throws {
+        let app = try openSwipes(undo: 15)
+        swipe(app, approve: false, "huq_fixtureyesno")
+        XCTAssertTrue(app.staticTexts["Answered No"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.staticTexts[Self.yesNo].exists && element(app, "Owner request huq_fixtureyesno").exists)
+        app.buttons["Undo"].tap()
+        XCTAssertTrue(element(app, "Owner request huq_fixtureyesno").waitForExistence(timeout: 5))
+        report(app, contains: "confirms=0")
+    }
+    func testShortSwipeSpringsBackAndOpensNothing() throws {
+        let app = try openSwipes()
+        swipe(app, approve: true, "huq_fixtureyesno", share: 0.3)
+        swipe(app, approve: false, "huq_fixtureyesno", share: 0.3)
+        XCTAssertTrue(element(app, "Owner request huq_fixtureyesno").exists)
+        XCTAssertFalse(app.buttons["Undo"].exists)
+        XCTAssertFalse(app.navigationBars["Request details"].exists)
+        report(app, contains: "prepares=0 confirms=0")
+    }
+    func testSwipeStatesAreVisibleUnderTheFinger() throws {
+        let app = try openSwipes()
+        swipe(app, approve: true, "huq_fixtureyesno", share: 0.35, capture: "swiping-right-yes")
+        swipe(app, approve: false, "huq_fixtureyesno", share: 0.35, capture: "swiping-left-no")
+        swipe(app, approve: true, "apq_fixturererun", share: 0.35, capture: "swiping-right-approve")
+        swipe(app, approve: false, "apq_fixturererun", share: 0.35, capture: "swiping-left-deny")
+        report(app, contains: "prepares=0 confirms=0")
+    }
+    func testButtonsAnswerWithoutSwipingOrTyping() throws {
+        let app = try openSwipes(undo: 1)
+        app.buttons["Answer yes"].firstMatch.tap()
+        report(app, contains: "confirms=1")
+        let approve = app.buttons["Queue approval"].firstMatch
+        XCTAssertTrue(approve.waitForExistence(timeout: 5))
+        approve.tap()
+        report(app, contains: "confirms=2")
+        XCTAssertFalse(app.keyboards.firstMatch.exists)
+    }
+    func testTwoOptionQuestionSwipesWithItsOwnWords() throws {
+        let app = try openSwipes(undo: 5)
+        let card = element(app, "Owner request huq_fixturechoice")
+        for _ in 0..<6 where !card.exists || card.frame.maxY > app.frame.height - 60 { app.swipeUp(velocity: .slow) }
+        attach(app, "yes-no-options-card")
+        swipe(app, approve: true, "huq_fixturechoice")
+        XCTAssertTrue(app.staticTexts["Answered Yes"].waitForExistence(timeout: 5))
+        report(app, contains: "prepares=1 confirms=1")
+    }
+    func testUnclearQuestionOffersButtonsAndText() throws {
+        let app = try openSwipes(undo: 1)
+        let answer = app.buttons["Answer"].firstMatch
+        scroll(app, to: answer)
+        answer.tap()
+        XCTAssertTrue(app.buttons["Answer sheet yes"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Answer sheet no"].exists)
+        XCTAssertTrue(element(app, "Owner question answer").exists)
+        attach(app, "fallback-buttons-and-text")
+        app.buttons["Answer sheet no"].tap()
+        report(app, contains: "confirms=1")
+    }
+    func testTappingAYesNoCardOpensDetailsWithButtonsAndNoField() throws {
+        let app = try openSwipes(undo: 1)
+        app.buttons["Owner request details huq_fixtureyesno"].tap()
+        XCTAssertTrue(app.navigationBars["Request details"].waitForExistence(timeout: 10))
+        let yes = app.buttons["Answer sheet yes"]
+        XCTAssertTrue(yes.waitForExistence(timeout: 5))
+        XCTAssertFalse(element(app, "Owner question answer").exists)
+        attach(app, "yes-no-details")
+        yes.tap()
+        report(app, contains: "confirms=1")
+    }
+    func testGatedSwipeStopsAtTheConfirmStep() throws {
+        let app = try open(undo: 1)
+        swipe(app, approve: true)
+        XCTAssertTrue(app.staticTexts["Approval queued"].waitForExistence(timeout: 5))
+        sleep(3)
+        report(app, contains: "prepares=1 confirms=0")
+        attach(app, "gated-queued")
+        app.buttons["Review"].tap()
+        XCTAssertTrue(app.buttons["Confirm owner decision"].waitForExistence(timeout: 10))
+        attach(app, "gated-confirm")
+    }
+    func testPeekShowsBothSidesWithoutDeciding() throws {
+        let app = try openSwipes(peek: true)
+        sleep(3)
+        XCTAssertTrue(element(app, "Owner request huq_fixtureyesno").exists)
+        report(app, contains: "prepares=0 confirms=0")
     }
     private func confirm(_ app: XCUIApplication) {
         let review = app.buttons["Review"]
@@ -104,7 +227,7 @@ final class OwnerApprovalUITests: XCTestCase {
         report(app, contains: "confirms=1")
         attach(app, "response-loss-reconciled")
     }
-    func testFreeAnswerRequiresReviewAndConfirmation() throws {
+    func testFreeAnswerIsSentAfterTheUndoWindow() throws {
         let app = try open()
         let answer = app.buttons["Answer"]
         if !answer.isHittable { app.swipeUp() }
@@ -116,13 +239,12 @@ final class OwnerApprovalUITests: XCTestCase {
         app.typeText("Thursday")
         if app.buttons["Hide keyboard"].exists { app.buttons["Hide keyboard"].tap() }
         app.buttons["Queue answer"].tap()
-        XCTAssertTrue(app.staticTexts["Answer queued"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Answered"].waitForExistence(timeout: 10))
         attach(app, "queued-answer-toast")
-        confirm(app)
         XCTAssertTrue(app.staticTexts["Decision confirmed: answered."].waitForExistence(timeout: 10))
         report(app, contains: "confirms=1")
     }
-    func testStructuredChoiceQueuesLabelThenConfirms() throws {
+    func testStructuredChoiceIsSentAfterTheUndoWindow() throws {
         let app = try open(["-RelayUITestOwnerChoice"])
         let answer = app.buttons["Answer"]
         if !answer.isHittable { app.swipeUp() }
@@ -130,14 +252,8 @@ final class OwnerApprovalUITests: XCTestCase {
         let choice = app.buttons["Owner choice friday"]
         XCTAssertTrue(choice.waitForExistence(timeout: 10))
         choice.tap()
-        XCTAssertTrue(app.staticTexts["Answer queued"].waitForExistence(timeout: 10))
-        report(app, contains: "confirms=0")
-        app.buttons["Review"].tap()
-        XCTAssertTrue(app.staticTexts["Friday"].waitForExistence(timeout: 10))
-        let button = app.buttons["Confirm owner decision"]
-        XCTAssertTrue(button.waitForExistence(timeout: 10))
-        if !button.isHittable { app.swipeUp() }
-        button.tap()
+        XCTAssertTrue(app.staticTexts["Answered"].waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["Friday"].exists)
         XCTAssertTrue(app.staticTexts["Decision confirmed: answered."].waitForExistence(timeout: 10))
         report(app, contains: "confirms=1")
     }
@@ -171,6 +287,7 @@ final class OwnerApprovalUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestOwnerApprovals", "-RelayUITestOwnerPush"]
         app.launch()
+        answerNotificationPrompt()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Merge · demo/repo#12"].waitForExistence(timeout: 10))
         report(app, contains: "prepares=0 confirms=0")
@@ -180,6 +297,7 @@ final class OwnerApprovalUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestOwnerApprovals", "-RelayUITestOwnerPush", "-RelayUITestOwnerApprovalForbidden"]
         app.launch()
+        answerNotificationPrompt()
         XCTAssertTrue(app.navigationBars["Inbox"].waitForExistence(timeout: 15))
         XCTAssertTrue(app.staticTexts["Sign in again with your own account to review approvals."].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Your inbox is unavailable"].exists)

@@ -114,8 +114,9 @@ one-step dashboard decision route.
 
 Tapping a row now re-reads its detail from the authorized owner endpoint and
 shows complete conditions plus equal Deny/Approve controls in a native sheet.
-They queue a verified confirmation card; a second explicit confirmation sends
-the decision. Expired/settled requests cannot queue. A scope change discards a
+They prepare a verified confirmation card. Gated requests then need a second
+explicit confirmation; others are sent when the Undo window ends (see
+[OWNER-INBOX.md](OWNER-INBOX.md)). Expired/settled requests cannot queue. A scope change discards a
 late detail response; an auth refusal purges cached owner data. The design
 reference remains `relay-mobile-prototype` at
 `bc01b257192124573ca298cecd2612d7d6d70a7f`, `src/app/r/[id].tsx` and `inbox.tsx`.

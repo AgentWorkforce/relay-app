@@ -11,6 +11,7 @@ enum AlphaTheme {
     static let faint = Color(red: 115/255, green: 131/255, blue: 148/255)
     static let blue = Color(red: 116/255, green: 184/255, blue: 226/255)
     static let orange = Color(red: 206/255, green: 145/255, blue: 120/255)
+    static let green = Color(red: 99/255, green: 209/255, blue: 139/255)
     static let red = Color(red: 240/255, green: 114/255, blue: 127/255)
 }
 

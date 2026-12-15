@@ -42,6 +42,9 @@ import Combine
         let scopeUpdates = PassthroughSubject<String, Never>()
         var approvalScopeUpdates: AnyPublisher<String, Never> { scopeUpdates.eraseToAnyPublisher() }
         var item: OwnerApprovalRequest
+        var others: [OwnerApprovalRequest] = []
+        var confirmed: [String] = []
+        var whileConfirming: () -> Void = {}
         var capable = true
         var preparations = 0
         var confirmations = 0
@@ -56,7 +59,10 @@ import Combine
         var prepareContinuation: CheckedContinuation<Void, Never>?
         var lastAnswer: String?
         init(item: OwnerApprovalRequest) { self.item = item }
-        func loadApprovalInbox() async throws -> OwnerApprovalEnvelope { OwnerApprovalTests.envelope(item, capable: capable) }
+        func loadApprovalInbox() async throws -> OwnerApprovalEnvelope {
+            let first = OwnerApprovalTests.envelope(item, capable: capable)
+            return .init(items: first.items + others, truncated: first.truncated, capabilities: first.capabilities)
+        }
         func getApprovalRequest(_ id: String) async throws -> OwnerApprovalRequest {
             reads += 1
             if pauseGet { await withCheckedContinuation { getContinuation = $0 } }
@@ -74,9 +80,11 @@ import Combine
         }
         func confirmApproval(_ card: OwnerApprovalConfirmation) async throws -> OwnerApprovalRequest {
             confirmations += 1
+            confirmed.append(card.request.id)
+            whileConfirming()
             let status = card.decision == .approve ? "approved" : card.decision == .deny ? "denied" : "answered"
             if terminalOnFailure || confirmFailure == nil {
-                var payload = OwnerApprovalTests.payload(question: card.decision == .answer, overrides: ["status": status])
+                var payload = OwnerApprovalTests.payload(question: card.decision == .answer, overrides: ["status": status, "request_id": card.request.id])
                 if let choiceID = card.choice_id {
                     payload["choices"] = OwnerApprovalTests.choices
                     payload["choice_id"] = choiceID
@@ -473,4 +481,150 @@ import Combine
         XCTAssertTrue(inbox.needsRefresh)
     }
 
+    // MARK: Deciding from the card
+
+    private static func routine(_ id: String = "apq_testapproval") throws -> OwnerApprovalRequest {
+        try item(overrides: ["request_id": id, "actions": [["class": "pr_ops", "target": "demo/repo#12:rerun_ci"]]])
+    }
+    private func until(_ condition: () -> Bool) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertTrue(condition())
+    }
+    func testSwipeIsSentOnceAfterTheUndoWindow() async throws {
+        let service = Service(item: try Self.routine())
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(200))
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { inbox.review != nil }
+        XCTAssertEqual(service.confirmations, 0)
+        XCTAssertTrue(inbox.waiting.isEmpty, "The row leaves at once")
+        XCTAssertNotNil(inbox.held)
+        await inbox.load()
+        XCTAssertNotNil(inbox.review, "A refresh must not drop a held decision")
+        await swipe.value
+        XCTAssertEqual(service.preparations, 1)
+        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertNil(inbox.held)
+        XCTAssertEqual(inbox.done.first?.status, "approved")
+    }
+    func testUndoInsideTheWindowSendsNothingAndReturnsTheRow() async throws {
+        let service = Service(item: try Self.routine())
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(150))
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .deny) }
+        await until { inbox.review != nil }
+        inbox.undo()
+        XCTAssertNil(inbox.held)
+        XCTAssertEqual(inbox.waiting.count, 1)
+        await swipe.value
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(service.confirmations, 0)
+    }
+    func testUndoTooLateKeepsTheResultOfTheSentDecision() async throws {
+        let service = Service(item: try Self.routine())
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        service.whileConfirming = { inbox.undo() }
+        await inbox.decide(service.item, decision: .approve)
+        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertTrue(inbox.items.isEmpty)
+        XCTAssertEqual(inbox.done.first?.status, "approved")
+        XCTAssertFalse(inbox.busy)
+    }
+    func testUndoWhileTheCardIsBeingPreparedSendsNothing() async throws {
+        let service = Service(item: try Self.routine())
+        service.pausePrepare = true
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { service.prepareContinuation != nil }
+        inbox.undo()
+        service.prepareContinuation?.resume()
+        await swipe.value
+        XCTAssertEqual(service.confirmations, 0)
+        XCTAssertNil(inbox.review)
+        XCTAssertEqual(inbox.waiting.count, 1)
+    }
+    func testGatedSwipeWaitsForAnExplicitConfirmation() async throws {
+        let service = Service(item: try Self.item())
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        await inbox.decide(service.item, decision: .approve)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(service.confirmations, 0)
+        XCTAssertNotNil(inbox.review)
+        XCTAssertNotNil(inbox.held)
+        XCTAssertFalse(inbox.canDecide)
+        await inbox.confirm()
+        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertNil(inbox.held)
+        XCTAssertTrue(inbox.canDecide)
+    }
+    func testNextSwipeSendsTheEarlierOneWithoutWaiting() async throws {
+        let first = try Self.routine("apq_firstrequest"), second = try Self.routine("apq_secondrequest")
+        let service = Service(item: first)
+        service.others = [second]
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .seconds(30))
+        await inbox.load()
+        let one = Task { await inbox.decide(first, decision: .approve) }
+        await until { inbox.review != nil }
+        let two = Task { await inbox.decide(second, decision: .approve) }
+        await one.value
+        XCTAssertEqual(service.confirmed, [first.id])
+        await until { inbox.review?.card.request.id == second.id }
+        XCTAssertEqual(inbox.held?.item.id, second.id)
+        inbox.undo()
+        await two.value
+        XCTAssertEqual(service.confirmed, [first.id], "Undo applies to the decision the toast names")
+        XCTAssertEqual(inbox.waiting.map(\.id), [second.id])
+        XCTAssertEqual(inbox.done.map(\.id), [first.id])
+    }
+    func testYesNoSwipeSendsLiteralAnswerThroughTheSamePath() async throws {
+        let service = Service(item: try Self.item(question: true, overrides: ["question": "Should I retry?"]))
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        let no = try XCTUnwrap(OwnerSwipe(service.item)).left
+        await inbox.decide(service.item, decision: no.decision, answer: no.answer?.text, choiceID: no.answer?.choiceID)
+        XCTAssertEqual(service.lastAnswer, "no")
+        XCTAssertEqual(service.preparations, 1)
+        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertEqual(inbox.done.first?.status, "answered")
+    }
+    func testFailedPreparationReturnsTheRow() async throws {
+        let service = Service(item: try Self.routine())
+        service.prepareFailure = .http(409)
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
+        await inbox.load()
+        await inbox.decide(service.item, decision: .approve)
+        XCTAssertNil(inbox.held)
+        XCTAssertEqual(inbox.waiting.count, 1)
+        XCTAssertNotNil(inbox.notice)
+        XCTAssertEqual(service.confirmations, 0)
+    }
+    func testLeavingTheAppDropsTheHeldDecisionAndSaysSo() async throws {
+        let service = Service(item: try Self.routine())
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(100))
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { inbox.review != nil }
+        inbox.reset()
+        await swipe.value
+        await inbox.load()
+        XCTAssertEqual(service.confirmations, 0)
+        XCTAssertEqual(inbox.waiting.count, 1)
+        XCTAssertEqual(inbox.notice, "Your last decision wasn't sent. Review it and decide again.")
+    }
+    func testCredentialRotationDuringTheWindowReloadsAndSaysSo() async throws {
+        let service = Service(item: try Self.routine())
+        let inbox = OwnerApprovalInbox(service: service, undoWindow: .milliseconds(100))
+        await inbox.load()
+        let swipe = Task { await inbox.decide(service.item, decision: .approve) }
+        await until { inbox.review != nil }
+        service.approvalScope += "|rotated-token"
+        service.scopeUpdates.send(service.approvalScope)
+        await swipe.value
+        await until { inbox.waiting.count == 1 }
+        XCTAssertEqual(service.confirmations, 0)
+        XCTAssertNotNil(inbox.notice)
+    }
 }

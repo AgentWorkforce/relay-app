@@ -3,7 +3,9 @@ import SwiftUI
 /// Embedded by the staging shell; owns no navigation stack or account credentials.
 struct OwnerApprovalInboxView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage("relay.ownerInboxHintDismissed") private var hintDismissed = false
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    /// Set by the first decision. Until then the first swipeable card shows how.
+    @AppStorage("relay.ownerInboxHintDismissed") private var swiped = false
     @StateObject private var inbox: OwnerApprovalInbox
     @State private var reviewing = false
     private let agentArtwork: (String) -> String?
@@ -19,23 +21,12 @@ struct OwnerApprovalInboxView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 12) {
-                if !hintDismissed, inbox.supportsDecisions, inbox.items.contains(where: { $0.kind == "approval" }) {
-                    HStack(spacing: 12) {
-                        Text("Swipe right to approve, left to deny")
-                            .font(.subheadline).foregroundStyle(.secondary)
-                        Spacer(minLength: 0)
-                        Button("Got it") { hintDismissed = true }
-                            .font(.subheadline.weight(.semibold)).frame(minHeight: 44)
-                    }
-                    Text("Swipes queue a decision. Review the request before confirming.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                if inbox.busy { ProgressView("Updating inbox…").frame(maxWidth: .infinity) }
+                if inbox.busy, inbox.items.isEmpty { ProgressView("Updating inbox…").frame(maxWidth: .infinity) }
                 if let notice = inbox.notice {
                     Text(verbatim: notice).font(.subheadline).foregroundStyle(.secondary)
                         .accessibilityIdentifier("Owner approval notice")
                 }
-                if inbox.items.isEmpty && !inbox.busy {
+                if inbox.waiting.isEmpty && !inbox.busy {
                     VStack(alignment: .leading, spacing: 6) {
                         Text(inbox.needsRefresh ? "Your inbox is unavailable" : "Nothing needs you right now")
                             .font(.headline)
@@ -44,8 +35,9 @@ struct OwnerApprovalInboxView: View {
                     }.frame(maxWidth: .infinity, alignment: .leading).padding(20)
                         .background(RelaySurface.secondary, in: RoundedRectangle(cornerRadius: 24))
                 }
-                ForEach(inbox.items.filter { $0.id != inbox.review?.card.request.id }) { item in
-                    OwnerApprovalRow(item: item, inbox: inbox, artwork: agentArtwork(item.requester.agent_id))
+                ForEach(inbox.waiting) { item in
+                    OwnerApprovalRow(item: item, inbox: inbox, artwork: agentArtwork(item.requester.agent_id),
+                                     peek: !swiped && inbox.canDecide && item.id == firstSwipeable) { swiped = true }
                 }
                 if inbox.truncated {
                     Text("Showing the first 100 requests. Refresh after deciding to load more.")
@@ -62,7 +54,7 @@ struct OwnerApprovalInboxView: View {
                             Text(verbatim: item.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
                             HStack(spacing: 4) {
                                 Text(item.status.capitalized)
-                                    .foregroundStyle(item.status == "denied" ? Color.red : item.status == "approved" ? .green : .secondary)
+                                    .foregroundStyle(item.status == "denied" ? AlphaTheme.red : item.status == "approved" ? AlphaTheme.green : .secondary)
                                 Text("· " + doneTime(item.settledAt))
                             }.font(.caption)
                         }
@@ -73,43 +65,37 @@ struct OwnerApprovalInboxView: View {
                         .font(.caption).foregroundStyle(.tertiary).frame(maxWidth: .infinity).padding(.top, 12)
                         .accessibilityIdentifier("Inbox updated time")
                 }
-                #if DEBUG
-                if OwnerApprovalFixture.enabled {
-                    Text(OwnerApprovalFixture.shared.report).font(.caption2)
-                        .accessibilityIdentifier("Owner approval fixture report")
-                }
-                #endif
-            }.padding(16).padding(.bottom, 16)
+            }.padding(16).padding(.bottom, 104)
         }
+        #if DEBUG
+        // Outside the lazy list, so tests can read it wherever the list is scrolled.
+        .overlay(alignment: .topLeading) {
+            if OwnerApprovalFixture.enabled {
+                Text(OwnerApprovalFixture.shared.report).font(.caption2).foregroundStyle(.clear).allowsHitTesting(false)
+                    .accessibilityIdentifier("Owner approval fixture report")
+            }
+        }
+        #endif
         .background(RelaySurface.grouped)
         .navigationTitle("Inbox")
         .scrollDismissesKeyboard(.interactively)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button { Task { await inbox.load() } } label: { Image(systemName: "arrow.clockwise") }
-                    .disabled(inbox.busy || inbox.review != nil).accessibilityLabel("Refresh approvals")
+                    .disabled(inbox.busy || inbox.held != nil || inbox.review != nil).accessibilityLabel("Refresh approvals")
             }
         }
-        .safeAreaInset(edge: .bottom) {
-            if let review = inbox.review {
-                HStack(spacing: 12) {
-                    Image(systemName: review.card.decision == .deny ? "xmark.circle.fill" : "checkmark.circle.fill")
-                        .foregroundStyle(review.card.decision == .deny ? Color.red : .green)
-                    Text(review.card.decision == .answer ? "Answer queued" : review.card.decision == .approve ? "Approval queued" : "Denial queued")
-                        .font(.subheadline.weight(.medium))
-                    Spacer(minLength: 0)
-                    Button("Undo") { inbox.discard() }.frame(minHeight: 44)
-                    Button("Review") { reviewing = true }.fontWeight(.semibold).frame(minHeight: 44)
+        .overlay(alignment: .bottom) {
+            ZStack {
+                if let held = inbox.held {
+                    OwnerHeldToast(held: held, ready: inbox.review != nil, undo: { inbox.undo() }, review: { reviewing = true })
+                        .id(held.id).transition(.opacity)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 6)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
-                .padding(.horizontal, 16).padding(.bottom, 8)
-                .accessibilityIdentifier("Queued decision toast")
-            }
+            }.animation(.easeInOut(duration: 0.16), value: inbox.held?.id)
         }
-        .refreshable { if inbox.review == nil { await inbox.load() } }
+        .refreshable { await inbox.load() }
         .task { await inbox.load() }
-        .sheet(isPresented: $reviewing, onDismiss: { if !inbox.busy { inbox.discard() } }) {
+        .sheet(isPresented: $reviewing, onDismiss: { if inbox.held?.needsConfirmation == true { inbox.undo() } }) {
             if let review = inbox.review { OwnerApprovalReviewView(review: review, inbox: inbox) }
         }
         .onChange(of: inbox.review?.id) { _, id in if id == nil { reviewing = false } }
@@ -117,7 +103,18 @@ struct OwnerApprovalInboxView: View {
             if phase != .active { reviewing = false; inbox.reset() }
             else { Task { await inbox.load() } }
         }
-        .onDisappear { reviewing = false; inbox.discard() }
+        // Finding Undo takes longer by ear than by eye.
+        .onChange(of: voiceOver, initial: true) { _, on in inbox.undoWindow = Self.undoWindow(voiceOver: on) }
+        // A held decision still goes out after its window, as the toast said. One that
+        // needs confirming can't be confirmed from another page, so it is dropped.
+        .onDisappear { reviewing = false; if inbox.held?.needsConfirmation == true { inbox.undo() } }
+    }
+    private var firstSwipeable: String? { inbox.waiting.first { OwnerSwipe($0) != nil }?.id }
+    private static func undoWindow(voiceOver: Bool) -> Duration {
+        #if DEBUG
+        if let seconds = OwnerApprovalFixture.undoSeconds { return .seconds(seconds) }
+        #endif
+        return .seconds(voiceOver ? 20 : 5)
     }
     private func doneTime(_ date: Date?) -> String {
         guard let date else { return "Time unavailable" }
@@ -144,126 +141,279 @@ private struct OwnerApprovalAgentIcon: View {
     }
 }
 
+/// What each side of a card does: right approves or says yes, left denies or says no.
+struct OwnerSwipe {
+    struct Side {
+        /// On the button and beside the swipe.
+        let title: String
+        let decision: OwnerApprovalDecision
+        var answer: OwnerQuestionStyle.Answer?
+        func permitted(_ item: OwnerApprovalRequest, now: Date) -> Bool {
+            item.permits(decision, answer: answer?.text, choiceID: answer?.choiceID, now: now)
+        }
+    }
+    let left: Side
+    let right: Side
+    /// nil when the card is answered with a tap instead.
+    init?(_ item: OwnerApprovalRequest) {
+        if item.kind == "approval" {
+            left = Side(title: "Deny", decision: .deny)
+            right = Side(title: "Approve", decision: .approve)
+        } else if case .yesNo(let yes, let no) = item.questionStyle {
+            left = Side(title: "No", decision: .answer, answer: no)
+            right = Side(title: "Yes", decision: .answer, answer: yes)
+        } else { return nil }
+    }
+    /// The options' own words, when they say more than Yes and No.
+    var meaning: [String] {
+        [right, left].compactMap { side in
+            guard let label = side.answer?.label, label.lowercased() != side.title.lowercased() else { return nil }
+            return OwnerApprovalText.visible(label)
+        }
+    }
+}
+
+/// One waiting request. Motion, sizes and colors follow the prototype's
+/// src/app/inbox.tsx (relay-mobile-prototype 5513fb8a).
 private struct OwnerApprovalRow: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let item: OwnerApprovalRequest
     @ObservedObject var inbox: OwnerApprovalInbox
     let artwork: String?
+    /// Slide a little each way once, to show there is something on both sides.
+    let peek: Bool
+    let decided: () -> Void
     @State private var answering = false
     @State private var showingDetails = false
-    @State private var answer = ""
-    @State private var offset: CGFloat = 0
-    @State private var horizontalDrag = false
+    @State private var x: CGFloat = 0
+    @State private var start: CGFloat = 0
+    @State private var armed = 0
+    @State private var axis: Axis?
+    @State private var sliding = false
+    @State private var width: CGFloat = 360
     @State private var suppressDetailsUntil = Date.distantPast
-    private var blocked: Bool { inbox.busy || inbox.needsRefresh || !inbox.supportsDecisions || inbox.review != nil }
+    @GestureState private var touching = false
+
+    /// A swipe past this share of the card decides; anything shorter springs back.
+    private static let commitShare: CGFloat = 0.4
+    private static let labelWidth: CGFloat = 96
+    private static let spring = Animation.interpolatingSpring(mass: 4, stiffness: 260, damping: 22)
+    private static let easeInOutQuad = Animation.timingCurve(0.455, 0.03, 0.515, 0.955, duration: 0.38)
+
+    private var swipe: OwnerSwipe? { OwnerSwipe(item) }
+    private var blocked: Bool { !inbox.canDecide }
+    private var commitAt: CGFloat { width * Self.commitShare }
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { timeline in
-            GeometryReader { geometry in
-                ZStack {
-                    if offset != 0 {
-                        LinearGradient(colors: [swipeColor.opacity(0.15), swipeColor],
-                                       startPoint: offset > 0 ? .leading : .trailing,
-                                       endPoint: offset > 0 ? .trailing : .leading)
-                        HStack {
-                            if offset > 0 { Spacer() }
-                            Label(offset > 0 ? "Approve" : "Deny", systemImage: offset > 0 ? "checkmark" : "xmark")
-                                .font(.headline).foregroundStyle(.white).padding(20)
-                            if offset < 0 { Spacer() }
-                        }
-                    }
-                    card(now: timeline.date)
-                        .background(RelaySurface.secondary)
-                        .offset(x: offset)
-                        .opacity(1 - min(abs(offset) / max(geometry.size.width, 1), 0.6))
-                        .simultaneousGesture(DragGesture(minimumDistance: 16)
-                            .onChanged { value in
-                                guard item.kind == "approval", !blocked else { return }
-                                if !horizontalDrag {
-                                    guard abs(value.translation.width) > abs(value.translation.height) * 1.5 else { return }
-                                    horizontalDrag = true
-                                }
-                                // A simultaneous drag must not also release the
-                                // detail button beneath the person's finger.
-                                suppressDetailsUntil = .now.addingTimeInterval(0.6)
-                                offset = value.translation.width
-                            }
-                            .onEnded { _ in
-                                if horizontalDrag { suppressDetailsUntil = .now.addingTimeInterval(0.6) }
-                                defer { horizontalDrag = false; withAnimation(.spring(response: 0.3)) { offset = 0 } }
-                                guard horizontalDrag, abs(offset) > geometry.size.width * 0.4 else { return }
-                                queue(offset > 0 ? .approve : .deny)
-                            })
-                }.clipShape(RoundedRectangle(cornerRadius: 24))
-            }
-            .frame(height: cardHeight)
-            .accessibilityElement(children: .contain)
-            .accessibilityIdentifier("Owner request \(item.id)")
-            .accessibilityActions {
-                if item.kind == "approval", !blocked {
-                    Button("Queue approval") { queue(.approve) }
-                    Button("Queue denial") { queue(.deny) }
-                }
-            }
+            card(now: timeline.date)
+                // The card's text steps back as it moves, so the side coming in reads clearly.
+                .opacity(1 - 0.7 * min(abs(x) / max(commitAt, 1), 1))
+                .background(RelaySurface.secondary)
+                .offset(x: x)
+                .background(RelaySurface.secondary)
+                .overlay { if let swipe { glow(swipe) } }
+                .background(GeometryReader { proxy in
+                    Color.clear.onChange(of: proxy.size.width, initial: true) { _, value in width = value }
+                })
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .contentShape(Rectangle())
+                .simultaneousGesture(drag, including: swipe == nil ? .subviews : .all)
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("Owner request \(item.id)")
         }
+        .onChange(of: touching) { _, now in if !now { settle() } }
+        .task(id: peek) { await showPeek() }
         .sheet(isPresented: $answering) { answerSheet }
         .sheet(isPresented: $showingDetails) {
-            OwnerApprovalDetailView(requestID: item.id, inbox: inbox) { request, decision in
+            OwnerApprovalDetailView(requestID: item.id, inbox: inbox) { request, decision, answer in
                 showingDetails = false
-                Task { await inbox.queue(request, decision: decision) }
+                decided()
+                feedback(decision, answer: answer)
+                Task { await inbox.decide(request, decision: decision, answer: answer?.text, choiceID: answer?.choiceID) }
             }
         }
     }
-    @State private var cardHeight: CGFloat = 260
-    private var swipeColor: Color { offset > 0 ? .green : .red }
+
+    // MARK: Swipe
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .updating($touching) { _, state, _ in state = true }
+            .onChanged { value in
+                guard let swipe, !blocked, !sliding else { return }
+                if axis == nil {
+                    // The first clear direction wins, so scrolling the list never moves a card.
+                    let sideways = abs(value.translation.width) >= 8 && abs(value.translation.width) > abs(value.translation.height)
+                    axis = sideways ? .horizontal : .vertical
+                    start = x
+                }
+                guard axis == .horizontal else { return }
+                // A simultaneous drag must not also release the
+                // detail button beneath the person's finger.
+                suppressDetailsUntil = .now.addingTimeInterval(0.6)
+                let moved = start + value.translation.width
+                // A side that can't be taken gives a little and goes no further.
+                x = (moved > 0 ? swipe.right : swipe.left).permitted(item, now: .now) ? moved : moved * 0.15
+                let side = x > commitAt ? 1 : x < -commitAt ? -1 : 0
+                if side != armed {
+                    armed = side
+                    if side != 0 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+                }
+            }
+    }
+    /// The finger lifted, or the system took the touch away.
+    private func settle() {
+        defer { axis = nil; armed = 0 }
+        guard axis == .horizontal else { return }
+        suppressDetailsUntil = .now.addingTimeInterval(0.6)
+        guard armed != 0, let swipe else { return withAnimation(Self.spring) { x = 0 } }
+        choose(armed > 0 ? swipe.right : swipe.left, toward: armed > 0 ? 1 : -1)
+    }
+    /// The card slides off to its side, then the decision goes into the Undo window.
+    private func choose(_ side: OwnerSwipe.Side, toward direction: CGFloat) {
+        guard !blocked, !sliding, side.permitted(item, now: .now) else { return withAnimation(Self.spring) { x = 0 } }
+        sliding = true
+        feedback(side.decision, answer: side.answer)
+        withAnimation(.timingCurve(0.455, 0.03, 0.515, 0.955, duration: 0.2)) { x = direction * (width + 32) }
+        Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            decided()
+            await inbox.decide(item, decision: side.decision, answer: side.answer?.text, choiceID: side.answer?.choiceID)
+            // Undone, refused or failed: the card is back in its place.
+            sliding = false
+            x = 0
+        }
+    }
+    private func feedback(_ decision: OwnerApprovalDecision, answer: OwnerQuestionStyle.Answer?) {
+        var negative = decision == .deny
+        if let swipe, let answer, swipe.left.answer == answer { negative = true }
+        if negative { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+        else { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+    }
+    private func showPeek() async {
+        guard peek, !reduceMotion else { return }
+        let far = Self.labelWidth * 0.8
+        do {
+            try await Task.sleep(for: .milliseconds(700))
+            for (target, pause) in [(far, 380), (0, 530), (-far, 380), (0, 0)] as [(CGFloat, Int)] {
+                guard axis == nil, !sliding else { return }
+                withAnimation(Self.easeInOutQuad) { x = target }
+                try await Task.sleep(for: .milliseconds(pause))
+            }
+        } catch {
+            if axis == nil, !sliding { withAnimation(Self.spring) { x = 0 } }
+        }
+    }
+
+    /// The color fades in from the side of the button it stands for, pinned in place while
+    /// the card slides into it: green on the right, red on the left.
+    private func glow(_ swipe: OwnerSwipe) -> some View {
+        ZStack {
+            side(swipe.right.title, symbol: "checkmark", color: AlphaTheme.green, edge: .trailing, progress: x / max(commitAt, 1))
+            side(swipe.left.title, symbol: "xmark", color: AlphaTheme.red, edge: .leading, progress: -x / max(commitAt, 1))
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+    private func side(_ title: String, symbol: String, color: Color, edge: HorizontalEdge, progress: CGFloat) -> some View {
+        let trailing = edge == .trailing
+        return LinearGradient(stops: [.init(color: color, location: 0), .init(color: color.opacity(0.6), location: 0.35),
+                                      .init(color: color.opacity(0), location: 1)],
+                              startPoint: trailing ? .trailing : .leading, endPoint: trailing ? .leading : .trailing)
+            .overlay(alignment: trailing ? .trailing : .leading) {
+                VStack(spacing: 4) {
+                    Image(systemName: symbol).font(.system(size: 20))
+                    Text(title).font(.system(size: 13, weight: .semibold))
+                }.foregroundStyle(.white).frame(width: Self.labelWidth)
+                    // The label reaches full white a little before the color does.
+                    .opacity(min(max(progress / 0.6, 0), 1))
+            }
+            .frame(width: width * 0.55)
+            .frame(maxWidth: .infinity, alignment: trailing ? .trailing : .leading)
+            .opacity(min(max(progress, 0), 1))
+    }
+
+    // MARK: Card
+
     private func card(now: Date) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             Button {
                 guard Date.now >= suppressDetailsUntil else { return }
-                showingDetails = true
+                // A card that's slid open closes on tap; otherwise the tap opens every detail.
+                if abs(x) > 4 { withAnimation(Self.spring) { x = 0 } } else { showingDetails = true }
             } label: {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack(spacing: 8) {
                         OwnerApprovalAgentIcon(artwork: artwork)
                         Text(verbatim: OwnerApprovalText.visible(item.requester.name))
-                            .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                            .font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: 4)
-                        Text(urgency(now: now)).font(.caption.weight(.semibold))
-                            .foregroundStyle(item.severity != "normal" || (item.expires_at?.timeIntervalSince(now) ?? 3600) < 3600 ? Color.red : .secondary)
+                        if item.severity != "normal" {
+                            Text(item.severity == "blocking" ? "Blocking" : "Urgent").font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(AlphaTheme.orange).padding(.horizontal, 8).padding(.vertical, 2)
+                                .background(AlphaTheme.orange.opacity(0.16), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                        Text(timing(now: now)).font(.system(size: 13, weight: .medium).monospacedDigit())
+                            .foregroundStyle(.secondary).lineLimit(1)
                     }
-                    Text(verbatim: item.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
-                    if let note = item.note, !note.isEmpty {
-                        Text(verbatim: OwnerApprovalText.visible(note)).font(.subheadline).foregroundStyle(.secondary)
-                            .lineLimit(3).frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(verbatim: item.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                        if let swipe, !swipe.meaning.isEmpty {
+                            Text(verbatim: swipe.meaning.joined(separator: "\n")).font(.callout).foregroundStyle(.secondary)
+                        }
+                        if let note = item.note, !note.isEmpty {
+                            Text(verbatim: OwnerApprovalText.visible(note)).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                        }
+                    }.multilineTextAlignment(.leading)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityHint("Shows the complete request and its conditions")
                 .accessibilityIdentifier("Owner request details " + item.id)
-            if item.kind == "approval" {
-                HStack(spacing: 10) {
-                    Button { queue(.deny) } label: { Label("Deny", systemImage: "chevron.left").frame(maxWidth: .infinity, minHeight: 46) }
-                        .foregroundStyle(.red).background(Color.red.opacity(0.12), in: Capsule())
-                        .disabled(blocked || !item.permits(.deny, answer: nil, now: now)).accessibilityLabel("Queue denial")
-                    Button { queue(.approve) } label: {
-                        HStack { Text("Approve"); Image(systemName: "chevron.right") }.frame(maxWidth: .infinity, minHeight: 46)
+                .accessibilityActions {
+                    if let swipe, !blocked {
+                        if swipe.right.permitted(item, now: now) { Button(swipe.right.title) { choose(swipe.right, toward: 1) } }
+                        if swipe.left.permitted(item, now: now) { Button(swipe.left.title) { choose(swipe.left, toward: -1) } }
                     }
-                    .foregroundStyle(RelaySurface.background).background(Color.primary, in: Capsule())
-                    .disabled(blocked || !item.permits(.approve, answer: nil, now: now)).accessibilityLabel("Queue approval")
-                }.buttonStyle(.plain)
+                }
+            Spacer(minLength: 0)
+            if let swipe {
+                // Each with an arrow pointing the way you'd swipe for it.
+                HStack(spacing: 10) {
+                    pill(swipe.left, toward: -1, now: now) {
+                        Image(systemName: "chevron.left").font(.system(size: 14, weight: .semibold))
+                        Text(swipe.left.title)
+                    }.foregroundStyle(AlphaTheme.red).background(AlphaTheme.red.opacity(0.14), in: Capsule())
+                    pill(swipe.right, toward: 1, now: now) {
+                        Text(swipe.right.title)
+                        Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+                    }.foregroundStyle(RelaySurface.background).background(Color.primary, in: Capsule())
+                }
             } else if item.kind == "question" {
-                Button { answering = true } label: { Label("Answer", systemImage: "text.bubble").frame(maxWidth: .infinity, minHeight: 46) }
-                    .buttonStyle(.plain).background(Color.primary.opacity(0.08), in: Capsule())
+                Button { answering = true } label: {
+                    HStack(spacing: 6) { Image(systemName: "text.bubble").font(.system(size: 15)); Text("Answer") }
+                        .font(.callout.weight(.medium)).frame(maxWidth: .infinity, minHeight: 46).contentShape(Capsule())
+                }.buttonStyle(.plain).background(Color.primary.opacity(0.08), in: Capsule())
             }
-        }.padding(20)
-        .background(GeometryReader { proxy in
-            Color.clear.onAppear { cardHeight = proxy.size.height }
-                .onChange(of: proxy.size.height) { _, height in cardHeight = height }
-        })
-        .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(20).frame(minHeight: 236)
     }
-    private func urgency(now: Date) -> String {
-        let prefix = item.severity == "normal" ? "" : item.severity == "blocking" ? "Blocking · " : "Urgent · "
-        guard let deadline = item.expires_at else { return prefix + "No deadline" }
-        let minutes = Int(ceil(deadline.timeIntervalSince(now) / 60))
-        return minutes <= 0 ? "Expired" : prefix + "\(minutes) min left"
+    private func pill<Label: View>(_ side: OwnerSwipe.Side, toward direction: CGFloat, now: Date, @ViewBuilder label: () -> Label) -> some View {
+        let enabled = !blocked && side.permitted(item, now: now)
+        let name = ["Approve": "Queue approval", "Deny": "Queue denial"][side.title] ?? "Answer " + side.title.lowercased()
+        return Button { choose(side, toward: direction) } label: {
+            HStack(spacing: 6) { label() }.font(.callout.weight(.medium))
+                .frame(maxWidth: .infinity, minHeight: 46).contentShape(Capsule())
+        }
+        .buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.4)
+        .accessibilityLabel(side.answer.map { OwnerApprovalText.visible($0.label) } ?? side.title)
+        .accessibilityIdentifier(name)
+    }
+    /// How long is left to decide or, without a deadline, how long it has waited.
+    private func timing(now: Date) -> String {
+        func span(_ seconds: TimeInterval) -> String {
+            let minutes = max(1, Int(ceil(seconds / 60)))
+            return minutes < 60 ? "\(minutes) min" : minutes < 1440 ? "\(Int((Double(minutes) / 60).rounded())) h" : "\(minutes / 1440) d"
+        }
+        guard let deadline = item.expires_at else { return span(now.timeIntervalSince(item.created_at)) + " ago" }
+        return deadline <= now ? "Expired" : "Expires in " + span(deadline.timeIntervalSince(now))
     }
     private var answerSheet: some View {
         NavigationStack {
@@ -274,26 +424,11 @@ private struct OwnerApprovalRow: View {
                         Text("Answering is not available on this server yet.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
-                    if let options = item.structuredChoices {
-                        ForEach(options) { option in
-                            Button {
-                                answering = false
-                                Task { await inbox.queue(item, decision: .answer, choiceID: option.id) }
-                            } label: {
-                                Text(verbatim: OwnerApprovalText.visible(option.label))
-                                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            }
-                            .buttonStyle(.bordered).accessibilityIdentifier("Owner choice " + option.id)
-                            .disabled(blocked || !item.permits(.answer, answer: nil, choiceID: option.id, now: .now))
-                        }
-                    } else if item.choices != nil && item.choices != .null {
-                        Text("These answer options are unavailable. Refresh and try again.")
-                    } else {
-                        TextField("Your answer", text: $answer, axis: .vertical).lineLimit(3...8)
-                            .textFieldStyle(.roundedBorder).accessibilityIdentifier("Owner question answer")
-                        Button("Queue answer") { answering = false; queue(.answer) }
-                            .buttonStyle(.borderedProminent)
-                            .disabled(blocked || !item.permits(.answer, answer: answer.trimmingCharacters(in: .whitespacesAndNewlines), now: .now))
+                    OwnerAnswerControls(item: item, inbox: inbox) { answer in
+                        answering = false
+                        decided()
+                        feedback(.answer, answer: answer)
+                        Task { await inbox.decide(item, decision: .answer, answer: answer.text, choiceID: answer.choiceID) }
                     }
                 }.padding(20)
             }
@@ -302,9 +437,111 @@ private struct OwnerApprovalRow: View {
             .toolbar { ToolbarItem(placement: .topBarLeading) { Button("Cancel") { answering = false } } }
         }
     }
-    private func queue(_ decision: OwnerApprovalDecision) {
-        guard !blocked else { return }
-        Task { await inbox.queue(item, decision: decision, answer: decision == .answer ? answer : nil) }
+}
+
+/// The ways to answer a question with a tap. Typing is offered only when the
+/// question may need the person's own words.
+private struct OwnerAnswerControls: View {
+    let item: OwnerApprovalRequest
+    @ObservedObject var inbox: OwnerApprovalInbox
+    let send: (OwnerQuestionStyle.Answer) -> Void
+    @State private var text = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            switch item.questionStyle {
+            case .yesNo(let yes, let no):
+                yesNo(yes: yes, no: no)
+            case .possible:
+                yesNo(yes: .yes, no: .no)
+                field("Or type another answer")
+            case .choices:
+                ForEach(item.structuredChoices ?? []) { option in
+                    let answer = OwnerQuestionStyle.Answer(label: option.label, text: nil, choiceID: option.id)
+                    button(answer, fill: Color.primary.opacity(0.08), ink: .primary).accessibilityIdentifier("Owner choice " + option.id)
+                }
+            case .open:
+                field("Type your answer")
+            case .unavailable:
+                Text("These answer options are unavailable. Refresh and try again.")
+            }
+        }
+    }
+    private func yesNo(yes: OwnerQuestionStyle.Answer, no: OwnerQuestionStyle.Answer) -> some View {
+        // The same sides as the swipe.
+        HStack(spacing: 12) {
+            button(no, fill: AlphaTheme.red.opacity(0.14), ink: AlphaTheme.red).accessibilityIdentifier("Answer sheet no")
+            button(yes, fill: .primary, ink: RelaySurface.background).accessibilityIdentifier("Answer sheet yes")
+        }
+    }
+    private func button(_ answer: OwnerQuestionStyle.Answer, fill: Color, ink: Color) -> some View {
+        let enabled = permitted(answer)
+        return Button { send(answer) } label: {
+            Text(verbatim: OwnerApprovalText.visible(answer.label)).font(.body.weight(.medium))
+                .padding(.horizontal, 16).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(ink).background(fill, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .disabled(!enabled).opacity(enabled ? 1 : 0.4)
+    }
+    @ViewBuilder private func field(_ prompt: String) -> some View {
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let answer = OwnerQuestionStyle.Answer(label: typed, text: typed, choiceID: nil)
+        TextField(prompt, text: $text, axis: .vertical).lineLimit(2...8).padding(14)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .accessibilityIdentifier("Owner question answer")
+        Button { send(answer) } label: { Text("Send answer").frame(maxWidth: .infinity, minHeight: 36) }
+            .buttonStyle(.borderedProminent).disabled(!permitted(answer)).accessibilityIdentifier("Queue answer")
+    }
+    private func permitted(_ answer: OwnerQuestionStyle.Answer) -> Bool {
+        inbox.canDecide && item.permits(.answer, answer: answer.text, choiceID: answer.choiceID, now: .now)
+    }
+}
+
+/// The last decision, still unsent: a few seconds to take it back. Gated actions wait here for a review.
+private struct OwnerHeldToast: View {
+    let held: OwnerApprovalInbox.Held
+    let ready: Bool
+    let undo: () -> Void
+    let review: () -> Void
+    private var answer: String? {
+        held.choiceID.flatMap { id in held.item.structuredChoices?.first { $0.id == id }?.label } ?? held.answer
+    }
+    private var negative: Bool {
+        if held.decision == .deny { return true }
+        guard held.decision == .answer, let side = OwnerSwipe(held.item)?.left.answer else { return false }
+        return side.choiceID == held.choiceID && side.text == held.answer
+    }
+    private var outcome: String {
+        if held.needsConfirmation {
+            return held.decision == .answer ? "Answer queued" : negative ? "Denial queued" : "Approval queued"
+        }
+        guard held.decision == .answer else { return negative ? "Denied" : "Approved" }
+        return OwnerSwipe(held.item) == nil ? "Answered" : negative ? "Answered No" : "Answered Yes"
+    }
+    var body: some View {
+        let color = negative ? AlphaTheme.red : AlphaTheme.green
+        HStack(spacing: 10) {
+            Image(systemName: negative ? "xmark.circle.fill" : "checkmark.circle.fill").font(.system(size: 20)).foregroundStyle(color)
+                .accessibilityHidden(true)
+            Text(outcome).font(.system(size: 15, weight: .semibold)).lineLimit(1).layoutPriority(1)
+            Text(verbatim: OwnerSwipe(held.item) == nil ? OwnerApprovalText.visible(answer ?? held.item.title) : held.item.title)
+                .font(.system(size: 15)).foregroundStyle(.secondary).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button(action: undo) { Text("Undo").frame(minHeight: 52).contentShape(Rectangle()) }
+            if held.needsConfirmation {
+                Button(action: review) { Text("Review").frame(minHeight: 52).contentShape(Rectangle()) }
+                    .disabled(!ready).opacity(ready ? 1 : 0.4)
+            }
+        }
+        .buttonStyle(.plain).font(.system(size: 15, weight: .semibold))
+        .padding(.horizontal, 16).frame(height: 52)
+        .background(color.opacity(0.16)).background(RelaySurface.secondary)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(color.opacity(0.32), lineWidth: 0.5))
+        .padding(.horizontal, 16).padding(.bottom, 8)
+        .accessibilityElement(children: .contain).accessibilityIdentifier("Queued decision toast")
+        .onAppear {
+            AccessibilityNotification.Announcement(outcome + (held.needsConfirmation ? ". Review to confirm, or undo." : ". Undo is available.")).post()
+        }
     }
 }
 
@@ -314,7 +551,7 @@ private struct OwnerApprovalDetailView: View {
     @Environment(\.dismiss) private var dismiss
     let requestID: String
     @ObservedObject var inbox: OwnerApprovalInbox
-    let queue: (OwnerApprovalRequest, OwnerApprovalDecision) -> Void
+    let queue: (OwnerApprovalRequest, OwnerApprovalDecision, OwnerQuestionStyle.Answer?) -> Void
     @State private var item: OwnerApprovalRequest?
     @State private var notice: String?
     @State private var loading = false
@@ -336,8 +573,12 @@ private struct OwnerApprovalDetailView: View {
                                     decision("Approve", .approve, item: item, now: timeline.date)
                                 }
                             }
-                            Text("Review and confirm before your decision is sent.")
-                                .font(.caption).foregroundStyle(.secondary)
+                            if item.needsConfirmation {
+                                Text("Review and confirm before your decision is sent.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        } else if item.kind == "question", item.status == "pending", inbox.supportsDecisions {
+                            OwnerAnswerControls(item: item, inbox: inbox) { queue(item, .answer, $0) }
                         }
                         if item.status != "pending" {
                             Text("This request is \(item.status).").font(.subheadline)
@@ -355,7 +596,7 @@ private struct OwnerApprovalDetailView: View {
         .task { await load() }
     }
     private func decision(_ label: String, _ decision: OwnerApprovalDecision, item: OwnerApprovalRequest, now: Date) -> some View {
-        Button { queue(item, decision) } label: {
+        Button { queue(item, decision, nil) } label: {
             HStack(spacing: 6) {
                 if decision == .deny { Image(systemName: "chevron.left") }
                 Text(label)
@@ -363,10 +604,9 @@ private struct OwnerApprovalDetailView: View {
             }.frame(maxWidth: .infinity, minHeight: 52)
         }
         .buttonStyle(.plain).font(.body.weight(.medium))
-        .foregroundStyle(decision == .deny ? Color.red : RelaySurface.background)
-        .background(decision == .deny ? Color.red.opacity(0.14) : Color.primary, in: Capsule())
-        .disabled(loading || inbox.busy || inbox.needsRefresh || !inbox.supportsDecisions || inbox.review != nil ||
-                  !item.permits(decision, answer: nil, now: now))
+        .foregroundStyle(decision == .deny ? AlphaTheme.red : RelaySurface.background)
+        .background(decision == .deny ? AlphaTheme.red.opacity(0.14) : Color.primary, in: Capsule())
+        .disabled(loading || !inbox.canDecide || !item.permits(decision, answer: nil, now: now))
         .accessibilityIdentifier("Queue detail " + decision.rawValue)
     }
     @MainActor private func load() async {

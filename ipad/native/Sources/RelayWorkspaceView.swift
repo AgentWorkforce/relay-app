@@ -521,7 +521,7 @@ struct RelayWorkspaceView: View {
         let chatID = alphaChatID
         return AlphaInboxHost(client: client) { inbox in
             AlphaShell(client: client, page: $alphaPage,
-                       inboxCount: inbox.items.count,
+                       inboxCount: inbox.waiting.count,
                        sessionsCount: client.relayAgents.filter { client.rowModel(for: $0).status == .waiting }.count,
                        recent: client.conversations.filter { !client.hiddenConversationIDs.contains($0.id) },
                        navigate: alphaNavigate, openConversation: alphaOpenConversation,
