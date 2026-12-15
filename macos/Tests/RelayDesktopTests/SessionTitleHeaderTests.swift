@@ -46,6 +46,9 @@ import Vision
         }
         let b = CGRect(x: CGFloat(left + minX) / sx, y: size.height - CGFloat(top + maxY + 1) / sy,
                        width: CGFloat(maxX-minX+1) / sx, height: CGFloat(maxY-minY+1) / sy)
+        // Vision can extend the title box into the adjacent app icon. Its clipped
+        // right edge touches the left boundary of this sample, unlike the first glyph.
+        guard minX > 0 else { continue }
         // Exclude the thin insertion caret and horizontal focus decoration.
         if b.width >= 2 && b.height >= 5 { components.append(b) }
     }
