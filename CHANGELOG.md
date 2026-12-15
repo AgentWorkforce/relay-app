@@ -16,7 +16,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows: Codex joins wait for Cloud to accept the exact chat.** If Cloud skips its identity, Agent Relay asks the chat to retry and checks again soon instead of reporting a successful join.
 
-- **macOS, Linux and Windows: spawned Codex chats can ask their owner for help.** When Agent Relay verifies the spawn and its node ownership, the chat can use Relay's owner questions and send direct messages from its own identity.
+- **macOS, Linux and Windows: spawned Codex identity sync requires spawn-time ownership.** Agent Relay admits a spawned Codex identity only with a verified spawn-time owner binding. Spawns without that binding remain excluded until their provenance is available.
 
 - **macOS: VS Code Copilot chats can join Relay again.** Agent Relay recognizes VS Code's newer bundled Copilot runtime path while verifying the running chat.
 
