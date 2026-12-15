@@ -15,11 +15,6 @@ enum AlphaTheme {
     static let red = Color(red: 240/255, green: 114/255, blue: 127/255)
 }
 
-struct AlphaComposeRequest: Identifiable {
-    let id = UUID()
-    let text: String
-}
-
 enum AlphaPage: String, CaseIterable, Identifiable {
     case orchestrator = "Orchestrator", inbox = "Inbox", sessions = "Sessions", settings = "Settings"
     var id: Self { self }
@@ -45,6 +40,8 @@ struct AlphaShell<Content: View>: View {
     let newChat: () -> Void
     let search: () -> Void
     let sessionHeader: AnyView?
+    /// Set when the page was opened from Skip's thread on Home: the header leads back to it.
+    var back: (() -> Void)? = nil
     @ViewBuilder let content: () -> Content
     @State private var drawerOpen = false
     @State private var wideLayout = false
@@ -86,6 +83,12 @@ struct AlphaShell<Content: View>: View {
             sessionHeader.frame(height: 58).padding(.horizontal, 8).background(AlphaTheme.background)
         } else {
         HStack {
+            if let back {
+                Button(action: back) {
+                    Image(systemName: "chevron.left").font(.system(size: 19, weight: .medium)).frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }.accessibilityLabel("Back to Skip")
+            } else {
             Button(action: toggleDrawer) {
                 Image(systemName: "line.3.horizontal").frame(width: 44, height: 44)
                     .background(page == .settings ? AlphaTheme.ink.opacity(0.12) : .clear, in: Circle())
@@ -95,6 +98,7 @@ struct AlphaShell<Content: View>: View {
                     .contentShape(Rectangle())
             }
                 .accessibilityLabel("Toggle navigation menu")
+            }
             Spacer()
             if page == .settings {
                 Text("Settings").font(.system(size: 17, weight: .semibold)).accessibilityAddTraits(.isHeader)

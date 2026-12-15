@@ -10,19 +10,16 @@ final class AlphaShellUITests: XCTestCase {
         }
         XCTAssertTrue(app.textFields["Ask Relay"].exists)
         attach(app, name: "Orchestrator")
+        // A suggestion asks Skip in place; this fixture has no Skip, so the thread says so.
         app.buttons["Summarize today"].tap()
-        XCTAssertTrue(app.staticTexts["Summarize today's work across my agents."].waitForExistence(timeout: 5))
-        let recipient = app.textFields["Agent name or Relay address"]
-        recipient.tap()
-        recipient.typeText("reviewer")
-        app.buttons["Open conversation"].tap()
-        let composer = app.textFields["Message composer"]
-        XCTAssertTrue(composer.waitForExistence(timeout: 10))
-        XCTAssertEqual(composer.value as? String, "Summarize today's work across my agents.")
-        XCTAssertTrue(app.buttons["Back to Sessions"].exists)
+        XCTAssertTrue(app.staticTexts["What did the agents get done today?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["Skip problem"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.textFields["Agent name or Relay address"].exists)
+        XCTAssertFalse(app.navigationBars["New message"].exists)
+        // Leaving Home and coming back keeps the thread, as in the prototype.
         openDrawer(app)
         app.buttons["Orchestrator"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["What should your agents do?"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["Skip problem"].waitForExistence(timeout: 5))
         openDrawer(app)
         attach(app, name: "Navigation drawer")
         app.buttons["Inbox"].firstMatch.tap()

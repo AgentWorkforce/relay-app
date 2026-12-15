@@ -88,7 +88,10 @@ struct RelayWorkspaceView: View {
     @State private var showAccountDeletion = false
     @State private var page: WorkspacePage = .agents
     @State private var alphaPage: AlphaPage = .orchestrator
-    @State private var alphaComposeRequest: AlphaComposeRequest?
+    /// Home's chat with Skip; kept above the page so the Inbox opened from it comes back to it.
+    @StateObject private var alphaSkip = AlphaSkipThread.forApp()
+    /// The Inbox was opened from Skip's reply, so its header leads back to the thread.
+    @State private var alphaInboxFromSkip = false
     @State private var alphaChatID = UUID()
     @State private var alphaVoicePicker = false
     @State private var selected: RelayAgent?
@@ -177,7 +180,6 @@ struct RelayWorkspaceView: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showCompose) { compose() }
-        .sheet(item: $alphaComposeRequest) { request in compose(request: request.text) }
         .sheet(isPresented: $alphaVoicePicker) { alphaVoiceAgents }
         .sheet(isPresented: $showSpawn) { spawnSheet }
         .sheet(item: $forkSource) { forkSheet($0) }
@@ -284,7 +286,7 @@ struct RelayWorkspaceView: View {
             discardStagedAttachments()
             loadPinnedAgents()
         }
-        .onChange(of: client.cloudWorkspaceID) { _, _ in loadPinnedAgents(); diagnosticAgent = nil }
+        .onChange(of: client.cloudWorkspaceID) { _, _ in loadPinnedAgents(); diagnosticAgent = nil; alphaSkip.reset() }
         .onChange(of: client.canLoadSummaries) { _, _ in client.refreshRowSummaries() }
         .onChange(of: client.sessionGeneration) { _, _ in
             // Drafts, uploads and unsent bubbles belong to the account that
@@ -298,7 +300,8 @@ struct RelayWorkspaceView: View {
             selected = nil
             phonePath = []
             alphaPage = .orchestrator
-            alphaComposeRequest = nil
+            alphaInboxFromSkip = false
+            alphaSkip.reset()
             client.selectConversation(nil)
             // A channel name is only meaningful in the workspace it came from.
             RelayPushState.shared.pendingChannelName = nil
@@ -507,7 +510,8 @@ struct RelayWorkspaceView: View {
                        recent: client.conversations.filter { !client.hiddenConversationIDs.contains($0.id) },
                        navigate: alphaNavigate, openConversation: alphaOpenConversation,
                        newChat: alphaNewChat,
-                       search: { showSummarySearch = true }, sessionHeader: alphaSessionHeader) {
+                       search: { showSummarySearch = true }, sessionHeader: alphaSessionHeader,
+                       back: destination == .inbox && alphaInboxFromSkip && phonePath.isEmpty ? { alphaNavigate(.orchestrator) } : nil) {
                 if destination == .settings {
                     // Settings owns sheets, not conversation pushes. Keeping
                     // its scroll view outside the chat NavigationStack avoids
@@ -558,8 +562,11 @@ struct RelayWorkspaceView: View {
     @ViewBuilder private func alphaRoot(destination: AlphaPage, chatID: UUID, inbox: OwnerApprovalInbox) -> some View {
         switch destination {
         case .orchestrator:
-            AlphaOrchestratorView(client: client, openConversation: alphaOpenConversation,
-                                  ask: alphaAsk, add: openSpawn,
+            AlphaOrchestratorView(client: client, thread: alphaSkip, waitingRequests: inbox.waiting,
+                                  openConversation: alphaOpenConversation,
+                                  ask: { alphaAskSkip($0, inbox: inbox) },
+                                  retry: { alphaRetrySkip($0, inbox: inbox) },
+                                  openInbox: alphaOpenInboxFromSkip, add: openSpawn,
                                   microphone: { alphaVoicePicker = true })
                 .id(chatID)
         case .inbox:
@@ -584,11 +591,12 @@ struct RelayWorkspaceView: View {
     }
     private func alphaNewChat() {
         alphaChatID = UUID()
-        alphaComposeRequest = nil
+        alphaSkip.reset()
         alphaNavigate(.orchestrator)
     }
     private func alphaNavigate(_ destination: AlphaPage) {
         alphaPage = destination
+        alphaInboxFromSkip = false
         switchPage(destination == .sessions ? .messages : .agents)
     }
     private func alphaOpenConversation(_ agent: RelayAgent) {
@@ -597,9 +605,23 @@ struct RelayWorkspaceView: View {
         selectAgent(agent)
         phonePath = [MobileConversationRoute(agent: agent)]
     }
-    private func alphaAsk(_ text: String) {
-        newRecipient = ""
-        alphaComposeRequest = AlphaComposeRequest(text: text)
+    /// Home asks Skip in place; the reply comes into the thread, not a compose sheet.
+    private func alphaAskSkip(_ text: String, inbox: OwnerApprovalInbox) {
+        Task {
+            await alphaSkip.ask(text, lead: AlphaSkip.lead(in: client.relayAgents), transport: client,
+                                waiting: { inbox.waiting }, sessions: client.relayAgents.filter { !$0.isHuman }.count)
+        }
+    }
+    private func alphaRetrySkip(_ entry: AlphaSkipThread.Entry, inbox: OwnerApprovalInbox) {
+        Task {
+            await alphaSkip.retry(entry, lead: AlphaSkip.lead(in: client.relayAgents), transport: client,
+                                  waiting: { inbox.waiting }, sessions: client.relayAgents.filter { !$0.isHuman }.count)
+        }
+    }
+    /// Open Inbox, or a request Skip linked: the Inbox, with Back to the thread.
+    private func alphaOpenInboxFromSkip() {
+        alphaNavigate(.inbox)
+        alphaInboxFromSkip = true
     }
     #endif
 
@@ -2786,12 +2808,11 @@ struct RelayWorkspaceView: View {
                     #if RELAY_STAGING
                     alphaPage = .sessions
                     messageDraft = request
-                    alphaComposeRequest = nil
                     #endif
                 }.disabled(newRecipient.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
             .navigationTitle("New message")
-            .toolbar { Button("Cancel") { showCompose = false; alphaComposeRequest = nil } }
+            .toolbar { Button("Cancel") { showCompose = false } }
             .keyboardDismissToolbar()
         }.frame(minWidth: sheetMinWidth(420), minHeight: 260)
     }

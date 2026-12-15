@@ -182,6 +182,7 @@ schemes:
         - name: AgentRelayUITests
           selectedTests:
             - AlphaShellUITests
+            - AlphaSkipUITests
             - OwnerApprovalUITests
             - AgentSessionLogUITests
             - SessionLogScrollUITests

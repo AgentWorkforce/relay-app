@@ -54,6 +54,7 @@ enum RelayUITestFixture {
         if let handoff = MobileHandoffFixture.response(path, method: method, body: body) { return handoff }
         if let fork = SessionForkFixture.response(path, method: method, body: body) { return fork }
         if let question = QuestionCardFixture.response(path, method: method, body: body) { return question }
+        if let skip = AlphaSkipFixture.response(path, method: method, body: body, me: me) { return skip }
         // The server's read state: a read receipt for the newest incoming
         // message makes its conversation read. An unknown ID gets an empty
         // answer here (the server answers 404).
@@ -74,7 +75,7 @@ enum RelayUITestFixture {
                        text: newer ? "One more thing on the PR" : "Review is done"),
                 thread("dm_builder", peer: "builder", messageID: "m_builder_1", text: "Build passed"),
                 thread("dm_sam", peer: "sam-lee", messageID: "m_sam_1", text: "Lunch at noon?"),
-            ]
+            ] + [AlphaSkipFixture.threadRow(me: me)].compactMap { $0 }
         }
         // Newest first, as Relaycast returns them. The builder's software
         // accepted the person's last message; the reviewer's has not.
@@ -169,6 +170,7 @@ enum RelayUITestFixture {
                 roster[index]["type"] = "agent"
             }
             if OwnerApprovalFixture.enabled { roster.append(OwnerApprovalFixture.planner) }
+            if AlphaSkipFixture.enabled { roster.append(AlphaSkipFixture.lead) }
             if unreadOrder { roster.append(UnreadOrder.tester) }
             return (path == "/agents?status=active" ? roster.filter { $0["status"] as? String == "active" } : roster).map {
                 var row = $0

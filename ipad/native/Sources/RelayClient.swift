@@ -740,7 +740,9 @@ private enum SecureStore {
     private func api(_ path: String, agent: Bool = false, method: String = "GET", body: JSONObject? = nil,
                      idempotencyKey: String? = nil, requiringPerson: String? = nil) async throws -> Any {
         #if DEBUG
-        if OwnerApprovalFixture.enabled, path == "/dm", method == "POST" {
+        // Questions for the Skip fixture's lead go to that fixture, not the Inbox's reply record.
+        if OwnerApprovalFixture.enabled, path == "/dm", method == "POST",
+           !(AlphaSkipFixture.enabled && body?["to"] as? String == AlphaSkip.leadName) {
             return try OwnerApprovalFixture.shared.receive(body, key: idempotencyKey)
         }
         if let fixture = RelayUITestFixture.response(path, method: method, body: body) { return fixture }
