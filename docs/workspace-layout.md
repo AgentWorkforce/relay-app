@@ -1447,10 +1447,9 @@ request once after 1.5s, then keep the chips with "Groups are being updated. Try
 again shortly." A conflict or uncertain outcome re-reads the list instead of
 repeating the write. Sessions that aren't uploaded show no sharing controls.
 This requires relay-control #471, relaygate #56 and the directory-groups admin
-API changes (#478) to be deployed together. The current directory-list endpoint
-in #478 requires a workspace owner/admin; a session owner without that workspace
-role cannot use Add group until the backend permits directory reads for them.
-Older servers continue to show id-only
+API changes (#478) to be deployed together. Current workspace members can list
+active directory groups, so session owners can use Add group. A refused directory
+read, including a 403, omits the picker. Older servers continue to show id-only
 chips and omit the picker when the directory endpoint is unavailable.
 Turning Upload session off uses the
 existing cloud-deletion confirmation. Back to sessions keeps the table’s search,
