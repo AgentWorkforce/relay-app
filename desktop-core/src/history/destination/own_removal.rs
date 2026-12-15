@@ -8,6 +8,34 @@ use std::time::Duration;
 const REFUSED: &str = "Could not remove your Cloud copy. Try again later.";
 const WORKSPACE_HEADER: &str = "X-Relayhistory-Workspace-Id";
 
+/// A bounded service backoff. The probe keeps it across manual requests; no
+/// failure, including this one, is an acknowledgement of removal.
+#[derive(Debug)]
+pub struct RetryAfter(pub Duration);
+impl std::fmt::Display for RetryAfter {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(REFUSED)
+    }
+}
+impl std::error::Error for RetryAfter {}
+
+fn retry_after(value: Option<&str>) -> Option<Duration> {
+    let value = value?.trim();
+    let milliseconds = if value.bytes().all(|byte| byte.is_ascii_digit()) {
+        value.parse::<u64>().ok()?.checked_mul(1000)?
+    } else {
+        let at = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+        u64::try_from(
+            at.signed_duration_since(chrono::Utc::now())
+                .num_milliseconds(),
+        )
+        .ok()?
+    };
+    (1..=300_000)
+        .contains(&milliseconds)
+        .then(|| Duration::from_millis(milliseconds))
+}
+
 fn valid_identity(source: &str, session_id: &str) -> bool {
     !source.trim().is_empty()
         && !session_id.trim().is_empty()
@@ -70,7 +98,12 @@ pub fn remove_own_upload(
                 .send_string(&body)
                 .map_err(Box::new)
         },
-        |_| anyhow::anyhow!(REFUSED),
+        |error| match error {
+            ureq::Error::Status(503, response) => retry_after(response.header("Retry-After"))
+                .map(|delay| anyhow::Error::new(RetryAfter(delay)))
+                .unwrap_or_else(|| anyhow::anyhow!(REFUSED)),
+            _ => anyhow::anyhow!(REFUSED),
+        },
         check,
         Some(&budget),
     )?;
@@ -159,10 +192,38 @@ mod tests {
         assert!(remove_own_upload(&auth, &account, "ws", "codex", "s1").is_err());
         server.join().unwrap();
 
-        let (auth, server) = with_receiver("404 Not Found", "X-Relayhistory-Workspace-Id: ws", r#"{"private":"not-owned"}"#);
+        let (auth, server) = with_receiver(
+            "404 Not Found",
+            "X-Relayhistory-Workspace-Id: ws",
+            r#"{"private":"not-owned"}"#,
+        );
         let error = remove_own_upload(&auth, &account, "ws", "codex", "s1").unwrap_err();
         assert_eq!(error.to_string(), REFUSED);
         server.join().unwrap();
+
+        let (auth, server) = with_receiver(
+            "503 Service Unavailable",
+            "Retry-After: 2",
+            r#"{"private":"busy"}"#,
+        );
+        let error = remove_own_upload(&auth, &account, "ws", "codex", "s1").unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<RetryAfter>().unwrap().0,
+            Duration::from_secs(2)
+        );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn retry_after_accepts_only_bounded_positive_delays() {
+        assert_eq!(retry_after(Some("1")), Some(Duration::from_secs(1)));
+        assert_eq!(retry_after(Some("300")), Some(Duration::from_secs(300)));
+        for value in ["0", "301", "-1", "12x", "99999999999999999999"] {
+            assert!(retry_after(Some(value)).is_none());
+        }
+        assert!(retry_after(None).is_none());
+        let near = (chrono::Utc::now() + chrono::Duration::seconds(60)).to_rfc2822();
+        assert!(retry_after(Some(&near)).is_some());
     }
 
     #[test]

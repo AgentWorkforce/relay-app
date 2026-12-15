@@ -59,6 +59,7 @@ static GROK_SELECTION_DISCOVERED: OnceLock<Mutex<HashMap<PathBuf, HashSet<String
 pub use crate::history::probe::output::{emit, json_mode};
 
 mod session_commands;
+mod own_removal;
 pub use session_commands::SessionCommand;
 pub use session_rows::SessionList;
 #[derive(Args)]
@@ -446,38 +447,7 @@ pub fn sessions(command: SessionCommand) -> Result<()> {
             false,
             true,
         )?,
-        SessionCommand::OwnRemoval(options) => {
-            if !cfg!(feature = "own-upload-removal-preview") {
-                return Err(user_error("Removing your Cloud copy is not available yet."));
-            }
-            let result = (|| {
-                let directory = options.target.directory()?;
-                let config = read_config(&directory)?;
-                ensure!(config.site_url == options.target.site_url
-                    && config.account_id == options.target.account
-                    && config.workspace_id == options.target.workspace,
-                    "install changed");
-                ensure!(config.cloud_history_origin.as_deref() == Some(config.history_url.as_str()),
-                    "workspace does not use its own History");
-                let api_url = super::cloud::cloud_api_url(Some(&format!("{}/cloud", config.site_url)))?;
-                let bearer = super::cloud::renewal_bearer(&api_url)
-                    .ok_or_else(|| anyhow::anyhow!("sign-in required"))?;
-                let who = super::cloud::whoami(&api_url, &bearer)?;
-                ensure!(who.user_id == config.account_id, "account changed");
-                let session = super::cloud::workspace_session(
-                    &api_url, &bearer, &config.workspace_id, "sync", "Own upload removal")?;
-                ensure!(session.base_url == config.history_url
-                    && session.org_id.as_deref() == Some(config.org_id.as_str())
-                    && session.workspace_id.as_deref() == Some(config.workspace_id.as_str()),
-                    "History destination changed");
-                crate::history::destination::remove_own_upload(
-                    &session, &config.delivery_account, &config.workspace_id,
-                    &options.source, &options.session_id)?;
-                Ok::<_, anyhow::Error>(())
-            })();
-            result.map_err(|_| user_error("Could not remove your Cloud copy. Try again later."))?;
-            emit(json!({"updated": true}));
-        }
+        SessionCommand::OwnRemoval(options) => own_removal::run(options)?,
         SessionCommand::Exclude(options) => {
             change(&options.target.directory()?, None, &options.keys, false)?
         }

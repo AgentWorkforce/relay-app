@@ -9,9 +9,11 @@ then sends `POST /v1/delivery/sessions/own-removal` with exactly
 only a 200 JSON `updated: true` with a matching
 `X-Relayhistory-Workspace-Id` header. Errors use one generic message. The
 request does not change local history, upload selection, or Relay registration.
-Both identity fields are limited to 512 UTF-8 bytes. The preview client does
-not interpret `Retry-After` or retry automatically; a caller must retry the
-request after a failure. No Desktop UI is exposed while the capability is off.
+Both identity fields are limited to 512 UTF-8 bytes. A 503 with a positive
+`Retry-After` of at most 300 seconds persists a per-install deadline; a new
+manual request before that deadline is refused without sending. The client
+never retries automatically, and timeout or any other failure remains
+unconfirmed. No Desktop UI is exposed while the capability is off.
 
 The `own-upload-removal-preview` Cargo feature is **off by default**. There is
 no user-facing control or capability advertisement in this change. Keep it off
