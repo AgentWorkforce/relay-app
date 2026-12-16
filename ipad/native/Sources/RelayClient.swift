@@ -2513,7 +2513,8 @@ private enum SecureStore {
             }
             guard session == sessionGeneration, var thread = openThread, thread.id == started.id else { return }
             if !parent.isEmpty {
-                let rootMessage = RelayMessage(parent, index: 0)
+                let rootMessage = DMThreads.normalized([RelayMessage(parent, index: 0)],
+                                                       conversationID: started.conversationID)[0]
                 thread.root = rootMessage
                 var index = threadIndex
                 index.noteRoot(id: rootMessage.id, replyCount: (parent["reply_count"] as? NSNumber)?.intValue,

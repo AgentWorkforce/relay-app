@@ -276,6 +276,15 @@ final class DMThreadsClientTests: XCTestCase {
         XCTAssertNil(client.threadIndex.summary(for: "dm_skip"), "A conversation ID never gets a thread summary")
         client.openThread(for: try message("legacy"), in: skip)
         XCTAssertEqual(client.openThread?.rootID, "legacy", "Its thread is rooted at the message, never the conversation")
+
+        // Loaded from the server, the root is still top level, and a reply to it is sent.
+        await client.loadThread()
+        XCTAssertEqual(client.openThread?.root?.id, "legacy")
+        XCTAssertNil(client.openThread?.root?.thread.threadID)
+        let outcome = await client.sendThreadReply("Starting a thread here")
+        XCTAssertEqual(outcome, .sent(messageID: "sent-1"))
+        XCTAssertEqual(server.posts.last?.body as NSDictionary?,
+                       ["text": "Starting a thread here", "thread_id": "legacy", "reply_to": "legacy"])
     }
 
     func testASentReplyWithNullThreadFieldsInTheAnswerStillShows() async throws {
