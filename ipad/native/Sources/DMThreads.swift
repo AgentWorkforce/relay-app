@@ -107,6 +107,37 @@ enum DMThreads {
     }
 }
 
+/// How a DM's history is read. Relaycast pages mix roots and thread
+/// replies, so a page of new replies alone would push the roots, and their
+/// chips, out of the main list. Older pages are read until the main list
+/// has `minimumTopLevel` messages, the history ends, or `maxPages` pages
+/// have been read; then the root of every loaded reply that is still
+/// missing is read on its own (at most `maxRootReads`), however old it is.
+enum DMHistoryPaging {
+    static let pageSize = 100
+    static let maxPages = 10
+    static let minimumTopLevel = 50
+    static let maxRootReads = 20
+
+    /// `loaded` is every message read so far; `lastPageCount` the size of
+    /// the newest-read (oldest) page.
+    static func needsOlderPage(loaded: [RelayMessage], lastPageCount: Int, pagesRead: Int) -> Bool {
+        guard lastPageCount >= pageSize, pagesRead < maxPages else { return false }
+        return DMThreads.topLevel(loaded).count < minimumTopLevel
+    }
+
+    /// Roots of loaded replies that are not loaded themselves, newest
+    /// reply's root first.
+    static func missingRoots(in loaded: [RelayMessage]) -> [String] {
+        let ids = Set(loaded.map(\.id))
+        var seen = Set<String>()
+        return loaded.reversed().compactMap { message in
+            guard let root = message.thread.threadID, !ids.contains(root), seen.insert(root).inserted else { return nil }
+            return root
+        }
+    }
+}
+
 /// A reply's identity in its root's summary.
 struct DMThreadReplyStamp: Equatable {
     let id: String
