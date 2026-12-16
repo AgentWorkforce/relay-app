@@ -382,7 +382,19 @@ pub fn run(arguments: &[String]) -> i32 {
         Ok(options) => options,
         Err(error) => {
             let code = error.exit_code();
-            let _ = error.print();
+            if arguments.iter().any(|arg| arg == "--json")
+                && !matches!(
+                    error.kind(),
+                    clap::error::ErrorKind::DisplayHelp | clap::error::ErrorKind::DisplayVersion
+                )
+            {
+                println!(
+                    "{}",
+                    json!({"error":{"code":"invalid_request","message":"Invalid Share request."}})
+                );
+            } else {
+                let _ = error.print();
+            }
             return code;
         }
     };
