@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum ShareAction {
     Capabilities,
+    Include,
     Create,
     List,
     Revoke,
@@ -22,6 +23,7 @@ pub struct ShareRequest {
     pub action: ShareAction,
     pub expected_site_url: String,
     pub expected_workspace_id: String,
+    pub expected_user_id: String,
     pub session_id: Option<String>,
     pub source: Option<String>,
     pub expires_in_days: Option<u8>,
@@ -41,6 +43,8 @@ mod tests {
         assert!(serde_json::from_value::<ShareRequest>(request.clone()).is_err());
         request["expectedSiteUrl"] = json!("https://site.example");
         request["expectedWorkspaceId"] = json!("workspace");
+        assert!(serde_json::from_value::<ShareRequest>(request.clone()).is_err());
+        request["expectedUserId"] = json!("person");
         assert!(serde_json::from_value::<ShareRequest>(request).is_ok());
     }
 }
