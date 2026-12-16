@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: a session the server refuses no longer stops your other uploads.** When the upload server refuses a session, for example one recorded before your workspace's capture policy, Agent Relay now sets only that session aside and keeps uploading every other session, including new ones. The refused session's records stay on this computer and are tried again on their own, after about an hour and then less often, up to about once a day, so the server is never asked again and again. The upload status names the refused sessions and the server's reason, and stays *Up to date* or *Uploading…* instead of showing uploads as stopped. A job an earlier version stopped on such a refusal starts again after the update.
+
 - **Windows: Copilot Chat built into VS Code is now detected when VS Code keeps its files in a versioned folder.** Newer VS Code builds keep their resources in a folder named for the build next to `Code.exe`, so Desktop showed *Copilot Chat extension not detected* even though Copilot Chat was installed. Desktop now also looks one folder down, preferring the newest, as Agent Relay already does when verifying the running chat.
 
 - **macOS, Linux and Windows: View on web opens the session's transcript.** The link for an uploaded session now tells Agent Relay Cloud to read it in the workspace it was uploaded to, so the page shows the conversation instead of "No conversation recorded yet".

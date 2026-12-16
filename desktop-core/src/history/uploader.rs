@@ -433,7 +433,7 @@ fn derive_at(status: &Value, now_ms: i64) -> Value {
     let paused = status["paused"].as_bool().unwrap_or(false);
     let replacing = status["collector_replacing"].as_bool().unwrap_or(false);
     let outdated = status["collector_outdated"].as_bool().unwrap_or(false);
-    let pending = delivery["pending_records"].as_i64().unwrap_or(0).max(0);
+    let pending = retrying::sendable(delivery);
     let error_class = cycle["error_class"].as_str().unwrap_or_default();
     let cycle_failed = cycle["ok"] == Value::Bool(false);
     let cycle_message = cycle["message"].as_str().map(str::to_string);

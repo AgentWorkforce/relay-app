@@ -1053,6 +1053,7 @@ fn batches(conn: &Connection, job_id: &str) -> Vec<(String, Option<String>)> {
 }
 
 const DAY_MS: i64 = 86_400_000;
+const HOUR_MS: i64 = 3_600_000;
 
 /// A stored object still pending keeps its batch unacknowledged with the
 /// object's key (and nothing Control handed out); a later pass, in this
@@ -1102,12 +1103,13 @@ fn a_pending_object_is_decided_on_a_later_pass_without_another_put() {
                 let status = delivery::status(&conn, &job_id).unwrap();
                 let settled = batches(&conn, &job_id);
                 if decision == "refused" {
-                    assert_eq!(status.state, "blocked");
-                    assert_eq!(status.failure.as_deref(), Some("receiver_rejected"));
+                    // Its sessions are set aside, kept, and tried again only
+                    // after their wait: a pass before then sends nothing.
+                    assert_ne!(status.state, "blocked");
                     assert_eq!(status.acknowledged_records, 0);
-                    assert_eq!(settled[0].0, "blocked");
-                    // Set aside: a later pass sends nothing at all.
-                    drain_at(&path, &later, 2 * DAY_MS);
+                    assert_eq!(settled.len(), 3);
+                    assert_eq!(delivery::refused::refused_sessions(&conn, &job_id).unwrap().len(), 3);
+                    drain_at(&path, &later, DAY_MS + HOUR_MS / 2);
                 } else {
                     assert_eq!(status.acceptance_level.as_deref(), Some("queued"));
                     assert_eq!(status.acknowledged_records, 3);
@@ -1126,8 +1128,9 @@ fn a_pending_object_is_decided_on_a_later_pass_without_another_put() {
     );
 }
 
-/// Through the worker, a refusal sets the batch aside as receiver_rejected:
-/// a subsequent drain neither posts its records nor puts it again.
+/// Through the worker, a refusal sets the batch's sessions aside, kept and
+/// never posted: a drain before their wait has passed sends nothing, and a
+/// later one asks for each session once.
 #[test]
 fn a_refused_object_sets_its_batch_aside_and_is_never_posted() {
     isolated(
@@ -1144,16 +1147,26 @@ fn a_refused_object_sets_its_batch_aside_and_is_never_posted() {
             auth(home, &fake.base, "org-fixture");
             let receiver = direct(&fake.base);
             drain_at(&path, &receiver, 0);
-            drain_at(&path, &receiver, DAY_MS);
+            drain_at(&path, &receiver, HOUR_MS / 2);
             let status = delivery::status(&conn, &job_id).unwrap();
-            assert_eq!(status.state, "blocked");
-            assert_eq!(status.failure.as_deref(), Some("receiver_rejected"));
+            assert_ne!(status.state, "blocked");
             assert_eq!(status.acknowledged_records, 0);
-            assert_eq!(batches(&conn, &job_id)[0].0, "blocked");
+            let refused = delivery::refused::refused_sessions(&conn, &job_id).unwrap();
+            let sessions = refused
+                .iter()
+                .map(|session| session.session_id.as_str())
+                .collect::<Vec<_>>();
+            assert_eq!(sessions, ["a", "b", "c"]);
+            assert!(refused.iter().all(|session| session.records == 1));
+            assert!(refused.iter().all(|session| session.attempts == 1));
+            drain_at(&path, &receiver, DAY_MS);
+            let refused = delivery::refused::refused_sessions(&conn, &job_id).unwrap();
+            assert_eq!(refused.len(), 3);
+            assert!(refused.iter().all(|session| session.attempts == 2));
             drop(conn);
             let requests = fake.join();
-            assert_eq!(count(&requests, "PUT", "/"), 1);
-            assert_eq!(count(&requests, "GET", "/v1/delivery/admission"), 1);
+            assert_eq!(count(&requests, "PUT", "/"), 4);
+            assert_eq!(count(&requests, "GET", "/v1/delivery/admission"), 4);
             assert_eq!(count(&requests, "POST", "/v1/delivery/batches"), 0);
             assert_nothing_handed_out_is_stored(directory.path());
         },

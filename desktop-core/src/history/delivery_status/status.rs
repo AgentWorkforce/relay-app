@@ -204,9 +204,13 @@ fn store_status_in(
     let oldest_pending_age_ms = job
         .oldest_pending_ms
         .map(|oldest| now().saturating_sub(oldest).max(0));
-    let held_records = job.held_records;
+    // A refused session's records are held for their retry, not ownership.
+    let refused = delivery::refused::refused_sessions(&conn, &config.job_id)?;
+    let held_records =
+        job.held_records - refused.iter().map(|session| session.records).sum::<i64>();
     result["delivery"] = serde_json::to_value(job)?;
     result["delivery"]["oldest_pending_age_ms"] = json!(oldest_pending_age_ms);
+    result["delivery"]["refused_sessions"] = json!(refused);
     // Do not expose job configuration or arbitrary receiver error strings.
     if let Some(delivery) = result["delivery"].as_object_mut() {
         delivery.remove("config");

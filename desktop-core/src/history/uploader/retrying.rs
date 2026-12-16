@@ -19,6 +19,19 @@ pub(super) fn stopped_trying(delivery: &Value, pending: i64, now_ms: i64) -> boo
         )
 }
 
+/// The pending records this computer may send now: a refused session's
+/// records wait for their own retry, and the rest decide the stage.
+pub(super) fn sendable(delivery: &Value) -> i64 {
+    let refused = delivery["refused_sessions"]
+        .as_array()
+        .into_iter()
+        .flatten();
+    let refused = refused
+        .filter_map(|session| session["records"].as_i64())
+        .sum::<i64>();
+    (delivery["pending_records"].as_i64().unwrap_or(0) - refused).max(0)
+}
+
 /// A failure retried on its own: a transient one, or a rate limit, the
 /// receiver pacing uploads at the time it names.
 pub(super) fn retried(failure_code: &str) -> bool {
@@ -37,4 +50,18 @@ pub(super) fn message(delivery: &Value, failure_code: &str, pending: i64) -> Str
         "slow"
     };
     format!("Server is {pace}; retrying. {sent} sent, {pending} queued.")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn a_refused_sessions_records_are_not_sendable() {
+        let delivery = json!({"bootstrap_complete": true, "pending_records": 9, "refused_sessions": [{"records": 4}, {"records": 5}]});
+        assert_eq!(super::sendable(&delivery), 0);
+        assert_eq!(super::sendable(&json!({"pending_records": 3})), 3);
+        let status = json!({"running": true, "delivery": delivery});
+        assert_eq!(super::super::derive(&status)["stage"], "up_to_date");
+    }
 }

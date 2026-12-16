@@ -64,18 +64,25 @@ public struct StatusViewModel: Equatable {
             detail = "Preparing enabled sessions. Upload completion has not been confirmed yet."
         } else {
             headline = Self.headline(for: state)
+            let stageDetail: String?
             if state == .conflict {
-                detail = message ?? "\(quarantined) records quarantined after a receiver conflict. Other records can continue uploading."
+                stageDetail = message ?? "\(quarantined) records quarantined after a receiver conflict. Other records can continue uploading."
             } else if (state == .upToDate || state == .uploading) && skipped > 0 {
                 let skippedDetail = skipped == 1 ? "1 record was skipped during upload." : "\(skipped) records were skipped during upload."
                 if state == .uploading, let message, !message.isEmpty {
-                    detail = "\(message) \(skippedDetail)"
+                    stageDetail = "\(message) \(skippedDetail)"
                 } else {
-                    detail = skippedDetail
+                    stageDetail = skippedDetail
                 }
             } else {
-                detail = Self.detail(for: state, message: message)
+                stageDetail = Self.detail(for: state, message: message)
             }
+            // Refused sessions are named while the rest upload; any other
+            // stage says what matters more.
+            let refused = (state == .upToDate || state == .uploading)
+                ? Self.refusedSessionsDetail(delivery.refusedSessions ?? []) : nil
+            let parts = [stageDetail, refused].compactMap { $0 }
+            detail = parts.isEmpty ? nil : parts.joined(separator: " ")
         }
         acknowledgedRecords = max(0, delivery.acknowledgedRecords)
         pendingRecords = max(0, delivery.pendingRecords)
@@ -118,6 +125,29 @@ public struct StatusViewModel: Equatable {
         case .uploading: return "Uploading…"
         case .upToDate: return "Up to date"
         }
+    }
+
+    /// The sentence naming the sessions the server refused and its reasons;
+    /// Linux words it the same (`refused_sessions_detail`).
+    public static func refusedSessionsDetail(_ sessions: [RefusedUploadSession]) -> String? {
+        guard let first = sessions.first else { return nil }
+        var reasons: [String] = []
+        for session in sessions {
+            let reason = session.reason.replacingOccurrences(of: "_", with: " ")
+            if !reasons.contains(reason) { reasons.append(reason) }
+        }
+        let reasonText = reasons.joined(separator: ", ")
+        let keep = "retried automatically; other sessions keep uploading."
+        func label(_ session: RefusedUploadSession) -> String {
+            let id = String(session.sessionId.prefix(8))
+            return id.isEmpty ? session.source : "\(session.source) \(id)"
+        }
+        if sessions.count == 1 {
+            return "The server refused uploads from \(label(first)) (\(reasonText)). Its records are kept and \(keep)"
+        }
+        var labels = sessions.prefix(3).map(label).joined(separator: ", ")
+        if sessions.count > 3 { labels += " and \(sessions.count - 3) more" }
+        return "The server refused uploads from \(sessions.count) sessions: \(labels) (\(reasonText)). Their records are kept and \(keep)"
     }
 
     static func detail(for state: DisplayState, message: String?) -> String? {

@@ -2,7 +2,7 @@
 //! explicit retry or an update shortens that wait.
 use super::{
     apply_failure, check_lease, job, status, write_transaction, DeliveryFailure, DeliveryLease,
-    DeliveryStatus, LeaseCheck,
+    DeliveryStatus, LeaseCheck, FAILED_IN_WINDOW, UNRESOLVED,
 };
 use anyhow::{ensure, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -553,4 +553,16 @@ mod tests {
             assert_eq!(settle_failure(&blocked), DeliveryFailure::InvalidPayload);
         }
     }
+}
+
+/// Whether an acknowledgment must leave the job's retry state alone: a
+/// failure is recorded in the window, or a batch claimed before the
+/// acknowledged one is still unresolved. Later batches are routinely
+/// acknowledged while the oldest is still in flight; clearing `attempts`
+/// then would let that oldest batch fail again and again from a backoff
+/// that never grows. The comparison is claim order (see [`super::CLAIM_SEQ`]), and
+/// the acknowledged batch's place in it is `(end, place, seq)`: a session
+/// job's backfill batches share a feed end.
+pub(crate) fn backoff_stands(end: &str, batch: &str) -> String {
+    format!("({FAILED_IN_WINDOW} OR EXISTS(SELECT 1 FROM delivery_batches u, delivery_batches a WHERE a.id={batch} AND u.job_id=?1 AND u.state IN {UNRESOLVED} AND u.held_source IS NULL AND (u.journal_end,COALESCE(u.claim_seq,u.seq),u.seq)<({end},COALESCE(a.claim_seq,a.seq),a.seq)))")
 }

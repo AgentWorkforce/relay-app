@@ -66,6 +66,7 @@ mod acceptance;
 pub use acceptance::AcceptanceLevel;
 mod held;
 mod hold;
+pub mod refused;
 pub mod live_lane;
 mod unresolved;
 pub(crate) use held::hold_sessions;
@@ -98,7 +99,7 @@ pub use retry::{
     clamp_retry_wait, record_failure, retry_job, retry_job_for_build, retry_requested,
     StoredUpload, RATE_LIMITED_BACKOFF_CEILING_MS, TRANSIENT_BACKOFF_CEILING_MS,
 };
-pub(crate) use retry::{record_failure_after, FailureWait};
+pub(crate) use retry::{backoff_stands, record_failure_after, FailureWait};
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -1640,17 +1641,6 @@ fn end_claim(conn: &Connection, lease: &DeliveryLease) -> Result<bool> {
 /// clear.
 const FAILED_IN_WINDOW: &str =
     "EXISTS(SELECT 1 FROM delivery_batches WHERE job_id=?1 AND state IN ('retry_wait','blocked'))";
-/// Whether an acknowledgment must leave the job's retry state alone: a
-/// failure is recorded in the window, or a batch claimed before the
-/// acknowledged one is still unresolved. Later batches are routinely
-/// acknowledged while the oldest is still in flight; clearing `attempts`
-/// then would let that oldest batch fail again and again from a backoff
-/// that never grows. The comparison is claim order (see [`CLAIM_SEQ`]), and
-/// the acknowledged batch's place in it is `(end, place, seq)`: a session
-/// job's backfill batches share a feed end.
-fn backoff_stands(end: &str, batch: &str) -> String {
-    format!("({FAILED_IN_WINDOW} OR EXISTS(SELECT 1 FROM delivery_batches u, delivery_batches a WHERE a.id={batch} AND u.job_id=?1 AND u.state IN {UNRESOLVED} AND u.held_source IS NULL AND (u.journal_end,COALESCE(u.claim_seq,u.seq),u.seq)<({end},COALESCE(a.claim_seq,a.seq),a.seq)))")
-}
 
 /// Return a host-interrupted attempt to pending without treating shutdown as a
 /// receiver failure. Keep its immutable payload for idempotent redelivery and

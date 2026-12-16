@@ -34,6 +34,8 @@ pub fn status_report(status: &Value) -> UploaderStatus {
             renewal_failure: serde_json::from_value(delivery["renewal_failure"].clone()).ok(),
             stopped: delivery["state"] == "blocked",
             legacy_schedule_jobs: legacy_schedule_jobs(status),
+            refused_sessions: serde_json::from_value(delivery["refused_sessions"].clone())
+                .unwrap_or_default(),
         },
         sessions: SessionCounts {
             total: count(&sessions["total"]),

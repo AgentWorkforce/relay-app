@@ -60,6 +60,30 @@ final class ViewModelTests: XCTestCase {
         XCTAssertEqual(StatusViewModel(status: none).headline, "Choose sessions to upload")
     }
 
+    /// A refused session is named with the server's reason while uploads
+    /// stay up to date; Linux says the same (`refused_sessions_detail`).
+    func testRefusedSessionsAreNamedWithoutStoppingUploads() {
+        let refused = RefusedUploadSession(nextAttemptMs: 0, reason: "capture_policy_session_predates_policy",
+                                           records: 4, sessionId: "0123456789abcdef", source: "claude")
+        let one = StatusViewModel(status: Fixture.uploaderStatus(refusedSessions: [refused]))
+        XCTAssertEqual(one.headline, "Up to date")
+        XCTAssertEqual(
+            one.detail,
+            "Monitoring for new session activity. The server refused uploads from claude 01234567 (capture policy session predates policy). Its records are kept and retried automatically; other sessions keep uploading."
+        )
+        let other = { (id: String, reason: String) in
+            RefusedUploadSession(nextAttemptMs: 0, reason: reason, records: 1, sessionId: id, source: "codex")
+        }
+        let several = [refused, other("bbbbbbbbbb", "invalid_json"), other("cccccccccc", "receiver_rejected"),
+                       other("dddddddddd", "invalid_json"), other("", "invalid_json")]
+        XCTAssertEqual(
+            StatusViewModel.refusedSessionsDetail(several),
+            "The server refused uploads from 5 sessions: claude 01234567, codex bbbbbbbb, codex cccccccc and 2 more (capture policy session predates policy, invalid json, receiver rejected). Their records are kept and retried automatically; other sessions keep uploading."
+        )
+        XCTAssertEqual(StatusViewModel(status: Fixture.uploaderStatus(stage: .offline, refusedSessions: [refused])).detail,
+                       "Agent Relay will try again shortly.")
+    }
+
     func testRowStatesFollowTheUploaderStage() {
         let row = Fixture.uploadSession(sessionId: "a", included: true, status: .queued)
         XCTAssertEqual(SessionUploadState(session: row, status: status(.uploading)), .queued)

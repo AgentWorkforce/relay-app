@@ -293,6 +293,7 @@ fn declined(error: ureq::Error) -> anyhow::Error {
                 recovery: None,
                 retry_after_ms: None,
                 hold: None,
+                code: None,
             }
             .into()
         }

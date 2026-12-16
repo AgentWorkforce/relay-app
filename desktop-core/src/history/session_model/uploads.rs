@@ -18,6 +18,7 @@ use capture::capture_is_paused;
 pub use capture::{capture_detail, capture_fraction, capture_headline, capture_is_active};
 mod sharing_replay;
 pub use sharing_replay::{SHARING_REPLAY_ACTION, SHARING_REPLAY_DETAIL, SHARING_REPLAY_TITLE};
+mod refused;
 mod sharing_modes;
 pub use sharing_modes::{SharingModeText, SHARING_DISPLAY_ORDER};
 
@@ -133,6 +134,7 @@ impl StatusView {
             } else {
                 stage_detail(stage, message).map(str::to_string)
             };
+            let detail = refused::with_refused(stage, detail, &delivery.refused_sessions);
             (stage_headline(stage).to_string(), detail)
         };
         StatusView {

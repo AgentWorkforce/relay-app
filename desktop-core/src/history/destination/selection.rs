@@ -15,6 +15,7 @@ pub(super) fn selection_error(error: ureq::Error) -> anyhow::Error {
             recovery: None,
             retry_after_ms: None,
             hold: None,
+            code: None,
         }
         .into(),
         other => consent_error("Could not confirm the Cloud upload change. Try again.")(other),

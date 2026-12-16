@@ -745,6 +745,22 @@ fn failure(
 ) -> DeliveryFailure {
     result.unwrap_err().failure
 }
+/// The sessions a refusal sets aside, with the reason it gives them.
+fn refused(
+    result: Result<
+        impl std::fmt::Debug,
+        agent_relay_desktop_core::history::delivery::worker::ReceiverFailure,
+    >,
+) -> Vec<(String, String)> {
+    let failure = result.unwrap_err();
+    assert_eq!(failure.failure, DeliveryFailure::ReceiverRejected);
+    failure
+        .hold
+        .expect("a refusal names its sessions")
+        .into_iter()
+        .map(|held| (held.session_id, held.reason))
+        .collect()
+}
 #[test]
 fn native_fixture_prepares_immutably_and_retry_sends_identical_bytes() {
     isolated(
@@ -854,6 +870,7 @@ fn a_batch_under_a_raised_limit_isolates_past_the_default_cap() {
                     record.record_id = format!("record-{index}");
                     record.revision_id = format!("revision-{index}");
                     record.revision += index as i64;
+                    record.session_id = Some(format!("session-{index}"));
                     record
                 })
                 .collect();
@@ -890,6 +907,7 @@ fn one_rejected_record_is_isolated_only_after_accepted_siblings() {
                     record.record_id = format!("record-{index}");
                     record.revision_id = format!("revision-{index}");
                     record.revision += index as i64;
+                    record.session_id = Some(format!("session-{index}"));
                     record
                 })
                 .collect();
@@ -908,15 +926,12 @@ fn one_rejected_record_is_isolated_only_after_accepted_siblings() {
                 (422, json!({"code":"invalid_json"})),
             ]);
             auth(home, &base, "org-fixture");
-            let ack = receiver(&base)
-                .send(&prepare(batch.clone()).unwrap(), &batch, &context(&batch))
-                .unwrap();
-            assert_eq!(ack.batch_id, batch.batch_id);
-            assert_eq!(ack.accepted_revision_ids.len(), 3);
-            assert!(ack.unsupported_revision_ids.is_empty());
+            // The rejected record is never skipped: its session is refused.
+            let result =
+                receiver(&base).send(&prepare(batch.clone()).unwrap(), &batch, &context(&batch));
             assert_eq!(
-                ack.suppressed_revision_ids,
-                vec![right_right.records[0].revision_id.clone()]
+                refused(result),
+                vec![("session-3".to_owned(), "refused:invalid_json".to_owned())]
             );
             let requests = server.join().unwrap();
             assert_eq!(requests.len(), 5);
@@ -956,6 +971,7 @@ fn receiver_wide_rejection_and_singletons_are_never_suppressed() {
                     record.record_id = format!("record-{index}");
                     record.revision_id = format!("revision-{index}");
                     record.revision += index as i64;
+                    record.session_id = Some(format!("session-{index}"));
                     record
                 })
                 .collect();
@@ -1078,6 +1094,7 @@ fn isolation_persists_candidates_until_an_accepted_sibling_is_found() {
                     record.record_id = format!("record-{index}");
                     record.revision_id = format!("revision-{index}");
                     record.revision += index as i64;
+                    record.session_id = Some(format!("session-{index}"));
                     record
                 })
                 .collect();
@@ -1093,6 +1110,7 @@ fn isolation_persists_candidates_until_an_accepted_sibling_is_found() {
             let mut suppressed = Vec::new();
             let mut candidates = Vec::new();
             let mut frontier: Vec<IsolationTask> = Vec::new();
+            let mut held = Vec::new();
             for _ in 0..10 {
                 let mut pages = isolation_pages_from_state(
                     &batch,
@@ -1115,28 +1133,34 @@ fn isolation_persists_candidates_until_an_accepted_sibling_is_found() {
                     isolation_frontier: &frontier,
                     upload_key: None,
                 };
-                let ack = receiver(&base).send(&prepared, &batch, &context).unwrap();
+                let result = receiver(&base).send(&prepared, &batch, &context);
+                assert!(batch_server.join().unwrap().len() <= 32);
+                if result.is_err() {
+                    held = refused(result);
+                    break;
+                }
+                let ack = result.unwrap();
                 accepted = ack.accepted_revision_ids;
                 suppressed = ack.suppressed_revision_ids;
                 candidates = ack.rejected_revision_ids;
                 frontier = ack.isolation_frontier;
-                assert!(batch_server.join().unwrap().len() <= 32);
-                if accepted.len() + suppressed.len() == batch.records.len() {
-                    break;
-                }
             }
+            // Once the search is done, the rejected records' sessions are
+            // refused, never suppressed.
             assert_eq!(accepted, vec![accepted_id]);
-            assert_eq!(suppressed.len(), 99);
-            assert!(candidates.is_empty());
-            assert!(frontier.is_empty());
+            assert!(suppressed.is_empty());
+            assert_eq!(held.len(), 99);
+            assert!(held
+                .iter()
+                .all(|(_, reason)| reason == "refused:invalid_json"));
         },
     );
 }
 
 #[test]
-fn bad_records_in_both_halves_are_individually_suppressed() {
+fn bad_records_in_both_halves_refuse_only_their_sessions() {
     isolated(
-        "bad_records_in_both_halves_are_individually_suppressed",
+        "bad_records_in_both_halves_refuse_only_their_sessions",
         |home| {
             let mut batch = batch();
             let template = batch.records[0].clone();
@@ -1146,6 +1170,7 @@ fn bad_records_in_both_halves_are_individually_suppressed() {
                     record.record_id = format!("record-{index}");
                     record.revision_id = format!("revision-{index}");
                     record.revision += index as i64;
+                    record.session_id = Some(format!("session-{index}"));
                     record
                 })
                 .collect();
@@ -1159,17 +1184,14 @@ fn bad_records_in_both_halves_are_individually_suppressed() {
             assert!(pages.len() <= 32);
             let (base, server) = server(pages);
             auth(home, &base, "org-fixture");
-            let ack = receiver(&base)
-                .send(&prepare(batch.clone()).unwrap(), &batch, &context(&batch))
-                .unwrap();
-            assert_eq!(ack.accepted_revision_ids.len(), 98);
-            assert_eq!(ack.suppressed_revision_ids.len(), 2);
-            assert!(ack
-                .suppressed_revision_ids
-                .contains(&batch.records[10].revision_id));
-            assert!(ack
-                .suppressed_revision_ids
-                .contains(&batch.records[90].revision_id));
+            let result =
+                receiver(&base).send(&prepare(batch.clone()).unwrap(), &batch, &context(&batch));
+            let mut held = refused(result)
+                .into_iter()
+                .map(|(session, _)| session)
+                .collect::<Vec<_>>();
+            held.sort();
+            assert_eq!(held, vec!["session-10", "session-90"]);
             assert!(server.join().unwrap().len() <= 32);
         },
     );
@@ -1186,6 +1208,7 @@ fn isolation_resumes_after_the_request_cap() {
                 record.record_id = format!("record-{index}");
                 record.revision_id = format!("revision-{index}");
                 record.revision += index as i64;
+                record.session_id = Some(format!("session-{index}"));
                 record
             })
             .collect();
@@ -1228,13 +1251,13 @@ fn isolation_resumes_after_the_request_cap() {
             isolation_frontier: &first.isolation_frontier,
             upload_key: None,
         };
-        let final_ack = receiver(&base).send(&prepared, &batch, &resumed).unwrap();
-        assert_eq!(final_ack.accepted_revision_ids.len(), 97);
-        assert_eq!(final_ack.suppressed_revision_ids.len(), 3);
-        assert_eq!(
-            final_ack.accepted_revision_ids.len() + final_ack.suppressed_revision_ids.len(),
-            100
-        );
+        let held = refused(receiver(&base).send(&prepared, &batch, &resumed));
+        let mut held = held
+            .into_iter()
+            .map(|(session, _)| session)
+            .collect::<Vec<_>>();
+        held.sort();
+        assert_eq!(held, vec!["session-0", "session-50", "session-99"]);
         assert!(second_server.join().unwrap().len() <= 32);
     });
 }
@@ -1252,6 +1275,7 @@ fn isolation_resumes_when_deadline_expires_before_any_leaf_or_acceptance() {
                     record.record_id = format!("record-{index}");
                     record.revision_id = format!("revision-{index}");
                     record.revision += index as i64;
+                    record.session_id = Some(format!("session-{index}"));
                     record
                 })
                 .collect();
@@ -1304,10 +1328,8 @@ fn isolation_resumes_when_deadline_expires_before_any_leaf_or_acceptance() {
                 isolation_frontier: &first.isolation_frontier,
                 upload_key: None,
             };
-            let final_ack = receiver(&base).send(&prepared, &batch, &resumed).unwrap();
-            assert_eq!(final_ack.accepted_revision_ids.len(), 1);
-            assert_eq!(final_ack.suppressed_revision_ids.len(), 7);
-            assert!(final_ack.isolation_frontier.is_empty());
+            let held = refused(receiver(&base).send(&prepared, &batch, &resumed));
+            assert_eq!(held.len(), 7);
             assert!(second_server.join().unwrap().len() <= 32);
         },
     );
@@ -1326,6 +1348,7 @@ fn incomplete_receipt_keeps_the_interrupted_frontier_task() {
                     record.record_id = format!("record-{index}");
                     record.revision_id = format!("revision-{index}");
                     record.revision += index as i64;
+                    record.session_id = Some(format!("session-{index}"));
                     record
                 })
                 .collect();
@@ -1383,6 +1406,7 @@ fn isolation_resumes_after_the_call_budget_expires() {
                 record.record_id = format!("record-{index}");
                 record.revision_id = format!("revision-{index}");
                 record.revision += index as i64;
+                record.session_id = Some(format!("session-{index}"));
                 record
             })
             .collect();
@@ -1437,9 +1461,8 @@ fn isolation_resumes_after_the_call_budget_expires() {
             isolation_frontier: &first.isolation_frontier,
             upload_key: None,
         };
-        let final_ack = receiver(&base).send(&prepared, &batch, &resumed).unwrap();
-        assert_eq!(final_ack.accepted_revision_ids.len(), 3);
-        assert_eq!(final_ack.suppressed_revision_ids.len(), 1);
+        let held = refused(receiver(&base).send(&prepared, &batch, &resumed));
+        assert_eq!(held.len(), 1);
         assert_eq!(second_server.join().unwrap().len(), 3);
     });
 }
@@ -1457,6 +1480,7 @@ fn isolation_persists_rejected_candidates_when_the_budget_expires_before_accepta
                     record.record_id = format!("record-{index}");
                     record.revision_id = format!("revision-{index}");
                     record.revision += index as i64;
+                    record.session_id = Some(format!("session-{index}"));
                     record
                 })
                 .collect();
@@ -1514,10 +1538,8 @@ fn isolation_persists_rejected_candidates_when_the_budget_expires_before_accepta
                 isolation_frontier: &first.isolation_frontier,
                 upload_key: None,
             };
-            let final_ack = receiver(&base).send(&prepared, &batch, &resumed).unwrap();
-            assert_eq!(final_ack.accepted_revision_ids.len(), 1);
-            assert_eq!(final_ack.suppressed_revision_ids.len(), 3);
-            assert!(final_ack.rejected_revision_ids.is_empty());
+            let held = refused(receiver(&base).send(&prepared, &batch, &resumed));
+            assert_eq!(held.len(), 3);
             assert_eq!(second_server.join().unwrap().len(), 2);
         },
     );
@@ -1677,6 +1699,7 @@ fn a_rate_limit_during_isolation_keeps_its_failure_class() {
                     record.record_id = format!("record-{index}");
                     record.revision_id = format!("revision-{index}");
                     record.revision += index as i64;
+                    record.session_id = Some(format!("session-{index}"));
                     record
                 })
                 .collect();

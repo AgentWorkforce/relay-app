@@ -36,6 +36,7 @@ use stage::{SessionCache, Stage};
 mod acquisition_tests;
 use acquisition::{entries_for, presented, validate_request, writer_hold};
 mod capabilities;
+mod refusal;
 mod rejection;
 pub use capabilities::{require_session_deletion, require_session_reset};
 mod reset;
@@ -135,6 +136,8 @@ struct ReceiverRejection {
     retry_after_ms: Option<i64>,
     /// The sessions a writer refused under acquisition: held, not retried.
     hold: Option<Vec<HeldSession>>,
+    /// The receiver's validated machine code, if it gave one.
+    code: Option<String>,
 }
 impl std::fmt::Display for ReceiverRejection {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -423,12 +426,11 @@ fn http_error(error: ureq::Error, submitted_body: &str) -> anyhow::Error {
     match error {
         ureq::Error::Status(status, response) => {
             let retry_after_ms = retry_after::of(status, &response);
-            // Only the typed conflict protocol needs the response body to
-            // classify, and 429 and 503 keep its code for the log so a refusal
-            // can be told apart from a capacity failure. Other statuses are
-            // classified from the status alone, so avoid reading up to 512 KiB
-            // for them.
-            let bytes = if matches!(status, 409 | 429 | 503) {
+            // The typed conflict protocol needs the response body to classify;
+            // 400 and 422 keep its code as the reason a session is refused, and
+            // 429 and 503 keep it for the log. Other statuses are classified
+            // from the status alone, so avoid reading up to 512 KiB for them.
+            let bytes = if matches!(status, 400 | 409 | 422 | 429 | 503) {
                 error_body_bytes(response)
             } else {
                 None
@@ -467,6 +469,7 @@ fn http_error(error: ureq::Error, submitted_body: &str) -> anyhow::Error {
                 recovery,
                 retry_after_ms,
                 hold,
+                code,
             }
             .into()
         }
@@ -810,6 +813,7 @@ fn lift_conflict(
         recovery: conflict::lift(parent, submitted, recovery),
         retry_after_ms: rejection.retry_after_ms,
         hold: rejection.hold.clone(),
+        code: rejection.code.clone(),
     }
     .into()
 }
@@ -825,6 +829,7 @@ struct Isolation<'a> {
     accepted: Vec<String>,
     rejected: Vec<String>,
     frontier: Vec<IsolationTask>,
+    code: Option<String>,
 }
 impl Isolation<'_> {
     fn send(&mut self, batch: &HistoryExportBatch) -> Result<DeliveryAcknowledgment> {
@@ -883,8 +888,9 @@ impl Isolation<'_> {
         while let Some(task) = self.frontier.pop() {
             let batch = Self::batch_for_task(parent, &task)?;
             if task.rejected {
-                if batch.records.len() == 1 {
-                    self.rejected.push(batch.records[0].revision_id.clone());
+                // One session's records are refused together.
+                if refusal::one_session(&batch) {
+                    self.rejected.extend(task.revision_ids);
                     continue;
                 }
                 let middle = batch.records.len() / 2;
@@ -906,10 +912,13 @@ impl Isolation<'_> {
                         return Err(error);
                     }
                 }
-                Err(error) if isolatable(&error) => self.frontier.push(IsolationTask {
-                    revision_ids: task.revision_ids,
-                    rejected: true,
-                }),
+                Err(error) if isolatable(&error) => {
+                    self.code = refusal::rejection_code(&error).or(self.code.take());
+                    self.frontier.push(IsolationTask {
+                        revision_ids: task.revision_ids,
+                        rejected: true,
+                    });
+                }
                 Err(error) => {
                     // Put the interrupted node at the bottom. If siblings are
                     // available, the durable retry tries one of them first.
@@ -1006,21 +1015,15 @@ fn send_with_budget(
         .filter(|record| !known.contains(record.revision_id.as_str()))
         .cloned()
         .collect::<Vec<_>>();
+    // Rejected records are never skipped: their sessions are refused, set
+    // aside and tried again later, while the rest is sent again.
     if unknown.is_empty() && frontier_progress.is_empty() {
-        // Rejected singletons are provisional until at least one sibling has
-        // been accepted. If every revision was rejected, this is a receiver-
-        // wide/schema failure: block without advancing or counting skips.
-        require(
-            !accepted_progress.is_empty(),
-            DeliveryFailure::ReceiverRejected,
-        )?;
-        let mut suppressed = suppressed_progress.to_vec();
-        suppressed.extend_from_slice(rejected_progress);
+        refusal::refuse(&request.batch, rejected_progress, None)?;
         return Ok(DeliveryAcknowledgment {
             batch_id: request.batch.batch_id,
             accepted_revision_ids: accepted_progress.to_vec(),
             unsupported_revision_ids: vec![],
-            suppressed_revision_ids: suppressed,
+            suppressed_revision_ids: suppressed_progress.to_vec(),
             rejected_revision_ids: vec![],
             isolation_frontier: vec![],
             acceptance_level: AcceptanceLevel::Durable,
@@ -1042,6 +1045,7 @@ fn send_with_budget(
         accepted: accepted_progress.to_vec(),
         rejected: rejected_progress.to_vec(),
         frontier: frontier_progress.to_vec(),
+        code: None,
     };
     let initial_accepted = isolation.accepted.len();
     let initial_rejected = isolation.rejected.len();
@@ -1072,27 +1076,23 @@ fn send_with_budget(
             budget,
         ) {
             Ok(ack) => {
+                refusal::refuse(&request.batch, rejected_progress, None)?;
                 let mut accepted = accepted_progress.to_vec();
                 accepted.extend(ack.accepted_revision_ids);
                 let mut suppressed = suppressed_progress.to_vec();
                 suppressed.extend(ack.suppressed_revision_ids);
-                let rejected = if accepted.is_empty() {
-                    rejected_progress.to_vec()
-                } else {
-                    suppressed.extend_from_slice(rejected_progress);
-                    vec![]
-                };
                 return Ok(DeliveryAcknowledgment {
                     batch_id: request.batch.batch_id,
                     accepted_revision_ids: accepted,
                     unsupported_revision_ids: ack.unsupported_revision_ids,
                     suppressed_revision_ids: suppressed,
-                    rejected_revision_ids: rejected,
+                    rejected_revision_ids: vec![],
                     isolation_frontier: vec![],
                     acceptance_level: ack.acceptance_level,
                 });
             }
             Err(error) if isolatable(&error) => {
+                isolation.code = refusal::rejection_code(&error);
                 isolation.frontier.push(IsolationTask {
                     revision_ids: pending
                         .records
@@ -1147,31 +1147,19 @@ fn send_with_budget(
                 && isolation_progress + suppressed_progress.len() == request.batch.records.len(),
             DeliveryFailure::ReceiverRejected,
         )?;
-        require(
-            !isolation.accepted.is_empty(),
-            DeliveryFailure::ReceiverRejected,
+        refusal::refuse(
+            &request.batch,
+            &isolation.rejected,
+            isolation.code.as_deref(),
         )?;
     }
-    if !isolation.accepted.is_empty() && !isolation.rejected.is_empty() {
-        eprintln!(
-            "receiver upload records suppressed batch_ref={} count={}",
-            hash(request.batch.batch_id.as_bytes()),
-            isolation.rejected.len()
-        );
-    }
-    let (suppressed, rejected) = if isolation.accepted.is_empty() {
-        (suppressed_progress.to_vec(), isolation.rejected)
-    } else {
-        let mut suppressed = suppressed_progress.to_vec();
-        suppressed.extend(isolation.rejected);
-        (suppressed, vec![])
-    };
+    // An unfinished search keeps its rejections as progress, unskipped.
     Ok(DeliveryAcknowledgment {
         batch_id: request.batch.batch_id,
         accepted_revision_ids: isolation.accepted,
         unsupported_revision_ids: vec![],
-        suppressed_revision_ids: suppressed,
-        rejected_revision_ids: rejected,
+        suppressed_revision_ids: suppressed_progress.to_vec(),
+        rejected_revision_ids: isolation.rejected,
         isolation_frontier: isolation.frontier,
         acceptance_level: AcceptanceLevel::Durable,
     })
@@ -1505,6 +1493,7 @@ mod tests {
             status: 409,
             retry_after_ms: None,
             hold: None,
+            code: None,
             recovery: Some(ConflictRecovery {
                 // A child-scoped plan that does not bind to the exact child
                 // must never be handed to the durable parent lease.

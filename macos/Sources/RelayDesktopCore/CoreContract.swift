@@ -7561,6 +7561,52 @@ public enum RefusalReason: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 
+/// One session the receiver refused: its records stay queued and are tried
+/// again at `next_attempt_ms`.
+public struct RefusedUploadSession: Codable, Equatable, Hashable, Sendable {
+    public let nextAttemptMs: Int64
+    /// The receiver's reason code, or `receiver_rejected`.
+    public let reason: String
+    public let records: Int
+    /// Empty for the source's records that carry no session.
+    public let sessionId: String
+    public let source: String
+
+    public init(nextAttemptMs: Int64, reason: String, records: Int, sessionId: String, source: String) {
+        self.nextAttemptMs = nextAttemptMs
+        self.reason = reason
+        self.records = records
+        self.sessionId = sessionId
+        self.source = source
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case nextAttemptMs = "next_attempt_ms"
+        case reason
+        case records
+        case sessionId = "session_id"
+        case source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.nextAttemptMs = try c.decode(Int64.self, forKey: .nextAttemptMs)
+        self.reason = try c.decode(String.self, forKey: .reason)
+        self.records = try c.decode(Int.self, forKey: .records)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decode(String.self, forKey: .source)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.nextAttemptMs, forKey: .nextAttemptMs)
+        try c.encode(self.reason, forKey: .reason)
+        try c.encode(self.records, forKey: .records)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.source, forKey: .source)
+    }
+}
+
 public struct RegisterParams: Codable, Equatable, Hashable, Sendable {
     public let description: String?
     /// Without one, the session's suggested name.
@@ -12897,6 +12943,9 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
     public let pendingRecords: Int
     /// Receiver-proven conflicts retained for inspection and repair.
     public let quarantinedRecords: Int
+    /// Sessions the receiver refused, set aside and retried on their own
+    /// while every other session keeps uploading. Left out when empty.
+    public let refusedSessions: [RefusedUploadSession]?
     /// While `failure_code` is `authentication_required`: why renewing the
     /// upload sign-in from Agent Relay's own failed.
     public let renewalFailure: RenewalFailureCode?
@@ -12906,7 +12955,7 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
     public let stopped: Bool
     public let unqueuedChanges: Int
 
-    public init(acknowledgedRecords: Int, bootstrapComplete: Bool, failure: String? = nil, failureCode: DeliveryFailureCode? = nil, lastAcknowledgedMs: Int64? = nil, legacyScheduleJobs: [LegacyScheduleJob]? = nil, pendingRecords: Int, quarantinedRecords: Int, renewalFailure: RenewalFailureCode? = nil, skippedRecords: Int, stopped: Bool = false, unqueuedChanges: Int) {
+    public init(acknowledgedRecords: Int, bootstrapComplete: Bool, failure: String? = nil, failureCode: DeliveryFailureCode? = nil, lastAcknowledgedMs: Int64? = nil, legacyScheduleJobs: [LegacyScheduleJob]? = nil, pendingRecords: Int, quarantinedRecords: Int, refusedSessions: [RefusedUploadSession]? = nil, renewalFailure: RenewalFailureCode? = nil, skippedRecords: Int, stopped: Bool = false, unqueuedChanges: Int) {
         self.acknowledgedRecords = acknowledgedRecords
         self.bootstrapComplete = bootstrapComplete
         self.failure = failure
@@ -12915,6 +12964,7 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
         self.legacyScheduleJobs = legacyScheduleJobs
         self.pendingRecords = pendingRecords
         self.quarantinedRecords = quarantinedRecords
+        self.refusedSessions = refusedSessions
         self.renewalFailure = renewalFailure
         self.skippedRecords = skippedRecords
         self.stopped = stopped
@@ -12930,6 +12980,7 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
         case legacyScheduleJobs = "legacy_schedule_jobs"
         case pendingRecords = "pending_records"
         case quarantinedRecords = "quarantined_records"
+        case refusedSessions = "refused_sessions"
         case renewalFailure = "renewal_failure"
         case skippedRecords = "skipped_records"
         case stopped
@@ -12946,6 +12997,7 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
         self.legacyScheduleJobs = try c.decodeIfPresent([LegacyScheduleJob].self, forKey: .legacyScheduleJobs)
         self.pendingRecords = try c.decode(Int.self, forKey: .pendingRecords)
         self.quarantinedRecords = try c.decode(Int.self, forKey: .quarantinedRecords)
+        self.refusedSessions = try c.decodeIfPresent([RefusedUploadSession].self, forKey: .refusedSessions)
         self.renewalFailure = try c.decodeIfPresent(RenewalFailureCode.self, forKey: .renewalFailure)
         self.skippedRecords = try c.decode(Int.self, forKey: .skippedRecords)
         self.stopped = try c.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
@@ -12962,6 +13014,7 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.legacyScheduleJobs, forKey: .legacyScheduleJobs)
         try c.encode(self.pendingRecords, forKey: .pendingRecords)
         try c.encode(self.quarantinedRecords, forKey: .quarantinedRecords)
+        try c.encodeIfPresent(self.refusedSessions, forKey: .refusedSessions)
         try c.encode(self.renewalFailure, forKey: .renewalFailure)
         try c.encode(self.skippedRecords, forKey: .skippedRecords)
         try c.encode(self.stopped, forKey: .stopped)

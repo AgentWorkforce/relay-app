@@ -46,6 +46,7 @@ impl Worker<'_> {
         if stopping() {
             return Err(transient());
         }
+        self.set_aside(claim)?;
         let freshly_mapped = mapped.is_some();
         if let Some(retained) = mapped {
             store_payload(&self.conn, &claim.lease, retained, self.clock)

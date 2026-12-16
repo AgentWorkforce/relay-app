@@ -80,6 +80,7 @@ pub(super) fn unstored(status: u16, retry_after_ms: Option<i64>) -> anyhow::Erro
         recovery: None,
         retry_after_ms,
         hold: None,
+        code: None,
     }
     .into()
 }

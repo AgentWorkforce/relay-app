@@ -81,6 +81,11 @@ CREATE TABLE IF NOT EXISTS delivery_held_records (
     PRIMARY KEY(job_id,revision_id)
 );
 CREATE INDEX IF NOT EXISTS delivery_held_session ON delivery_held_records(job_id,source,session_id);
+CREATE TABLE IF NOT EXISTS delivery_refused_sessions (
+    job_id TEXT NOT NULL, source TEXT NOT NULL, session_id TEXT NOT NULL, reason TEXT NOT NULL,
+    attempts INTEGER NOT NULL, first_refused_ms INTEGER NOT NULL, next_attempt_ms INTEGER NOT NULL,
+    inflight_batch TEXT, PRIMARY KEY(job_id,source,session_id)
+);
 CREATE TABLE IF NOT EXISTS delivery_origin (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), origin_id TEXT NOT NULL,
     revision_base INTEGER NOT NULL, feed_epoch INTEGER NOT NULL DEFAULT 0,

@@ -2,6 +2,7 @@
 //! but unclaimed, until the session's ownership is settled and the hold is
 //! released.
 
+use super::refused::REFUSED;
 use super::*;
 
 type Recovery<T> = std::result::Result<T, ConflictRecoveryError>;
@@ -33,9 +34,33 @@ pub(crate) fn hold_sessions(
     clock: &dyn Fn() -> i64,
 ) -> Recovery<()> {
     let tx = write_transaction(conn).map_err(|error| storage(error.into()))?;
-    let now_ms = clock();
-    let (parent, end) = leased_parent(&tx, lease, now_ms)?;
-    let progress = batch_progress(&tx, &lease.batch_id).map_err(storage)?;
+    split_sessions(&tx, lease, held, Settled::WithRejected, clock())?;
+    tx.commit().map_err(|error| storage(error.into()))?;
+    Ok(())
+}
+
+/// Which of a parent's revisions [`split_sessions`] leaves out of the held
+/// batches: an acquisition hold also leaves isolation's provisional
+/// rejections out, a refusal holds them, since they are what was refused.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Settled {
+    WithRejected,
+    WithoutRejected,
+}
+
+/// The split [`hold_sessions`] makes, inside the caller's transaction.
+pub(super) fn split_sessions(
+    tx: &Transaction<'_>,
+    lease: &DeliveryLease,
+    held: &[HeldSession],
+    settled: Settled,
+    now_ms: i64,
+) -> Recovery<()> {
+    let (parent, end) = leased_parent(tx, lease, now_ms)?;
+    let mut progress = batch_progress(tx, &lease.batch_id).map_err(storage)?;
+    if settled == Settled::WithoutRejected {
+        progress.rejected.clear();
+    }
     let groups = group_records(&parent, held, &progress);
     if groups.iter().all(|(session, _)| session.is_none()) {
         return Err(ConflictRecoveryError::Rejected(anyhow::anyhow!(
@@ -53,16 +78,15 @@ pub(crate) fn hold_sessions(
             .query_row("SELECT lower(hex(randomblob(16)))", [], |row| row.get(0))
             .map_err(|error| storage(error.into()))?;
         batch.records = records;
-        insert_batch(&tx, &batch, end, now_ms).map_err(storage)?;
-        take_claim_place(&tx, &batch.batch_id, &lease.batch_id).map_err(storage)?;
+        insert_batch(tx, &batch, end, now_ms).map_err(storage)?;
+        take_claim_place(tx, &batch.batch_id, &lease.batch_id).map_err(storage)?;
         match session {
-            Some(session) => mark_held(&tx, &batch.batch_id, session)?,
+            Some(session) => mark_held(tx, &batch.batch_id, session)?,
             // The settled progress the parent made on these records stands.
-            None => carry_progress(&tx, &batch, &progress)?,
+            None => carry_progress(tx, &batch, &progress)?,
         }
     }
-    end_claim(&tx, lease).map_err(storage)?;
-    tx.commit().map_err(|error| storage(error.into()))?;
+    end_claim(tx, lease).map_err(storage)?;
     Ok(())
 }
 
@@ -180,7 +204,7 @@ pub fn release_held(conn: &Connection, source: &str, session_id: &str) -> Result
         return Ok(0);
     }
     Ok(conn.execute(
-        &format!("UPDATE delivery_batches SET held_source=NULL,held_session=NULL,held_reason=NULL WHERE held_source=? AND held_session=? AND state IN {UNRESOLVED}"),
+        &format!("UPDATE delivery_batches SET held_source=NULL,held_session=NULL,held_reason=NULL WHERE held_source=? AND held_session=? AND held_reason NOT LIKE '{REFUSED}%' AND state IN {UNRESOLVED}"),
         params![source, session_id],
     )?)
 }
@@ -197,7 +221,7 @@ pub fn relabel_held(
         return Ok(0);
     }
     Ok(conn.execute(
-        &format!("UPDATE delivery_batches SET held_reason=? WHERE held_source=? AND held_session=? AND state IN {UNRESOLVED}"),
+        &format!("UPDATE delivery_batches SET held_reason=? WHERE held_source=? AND held_session=? AND held_reason NOT LIKE '{REFUSED}%' AND state IN {UNRESOLVED}"),
         params![reason, source, session_id],
     )?)
 }
@@ -210,12 +234,13 @@ pub fn origin_id(conn: &Connection) -> Result<Option<String>> {
     Ok(feed::Origin::read(conn).ok().map(|origin| origin.origin_id))
 }
 
-/// Every session with held records, once each per reason.
+/// Every session with records held for acquisition, once each per reason.
+/// Sessions the receiver refused are [`super::refused::refused_sessions`].
 pub fn held_sessions(conn: &Connection) -> Result<Vec<HeldSession>> {
     if !schema::column_exists(conn, "delivery_batches", "held_source")? {
         return Ok(Vec::new());
     }
-    let mut statement = conn.prepare(&format!("SELECT DISTINCT held_source,held_session,held_reason FROM delivery_batches WHERE held_source IS NOT NULL AND state IN {UNRESOLVED} ORDER BY 1,2,3"))?;
+    let mut statement = conn.prepare(&format!("SELECT DISTINCT held_source,held_session,held_reason FROM delivery_batches WHERE held_source IS NOT NULL AND held_reason NOT LIKE '{REFUSED}%' AND state IN {UNRESOLVED} ORDER BY 1,2,3"))?;
     let rows = statement.query_map([], |row| {
         Ok(HeldSession {
             source: row.get(0)?,

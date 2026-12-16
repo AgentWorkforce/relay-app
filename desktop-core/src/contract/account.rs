@@ -227,6 +227,23 @@ pub struct UploadDelivery {
     /// when empty, so an app reads its absence from an older core as none.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub legacy_schedule_jobs: Vec<LegacyScheduleJob>,
+    /// Sessions the receiver refused, set aside and retried on their own
+    /// while every other session keeps uploading. Left out when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_sessions: Vec<RefusedUploadSession>,
+}
+
+/// One session the receiver refused: its records stay queued and are tried
+/// again at `next_attempt_ms`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RefusedUploadSession {
+    pub source: String,
+    /// Empty for the source's records that carry no session.
+    pub session_id: String,
+    /// The receiver's reason code, or `receiver_rejected`.
+    pub reason: String,
+    pub records: u64,
+    pub next_attempt_ms: i64,
 }
 
 /// The allowlisted classes of a delivery failure.

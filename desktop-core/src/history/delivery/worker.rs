@@ -22,13 +22,16 @@
 //! both merely delays this drain; its result is still discarded when the lease
 //! was lost, and nothing is acknowledged.
 
+mod acknowledgment;
 mod dispatch;
 mod failure;
 mod held;
 mod options;
 mod prepared;
+mod refused;
 pub use failure::ReceiverFailure;
 mod session;
+use acknowledgment::check_acknowledgment;
 pub use options::DrainOptions;
 pub use session::DrainSession;
 
@@ -475,6 +478,7 @@ impl<'a> Worker<'a> {
         if job.state != "active" || job.next_attempt_ms > (self.clock)() {
             return Ok(Step::Idle);
         }
+        self.release_refused(job_id)?;
         let receivers = self.receivers;
         let Some(receiver) =
             receivers.receiver(&job.config.destination_id, &job.config.instance_id)
@@ -716,6 +720,9 @@ impl<'a> Worker<'a> {
         };
         let failed = match verdict {
             Err(failure) => {
+                if let Some(concluded) = self.refuse(claim, &failure)? {
+                    return Ok(concluded);
+                }
                 if let Some(held) = failure.hold.as_deref() {
                     if let Some(concluded) = self.hold(claim, held, failure.retry_after_ms)? {
                         return Ok(concluded);
@@ -769,7 +776,13 @@ impl<'a> Worker<'a> {
                 failure.record(&self.conn, &claim.lease, self.clock)?;
                 true
             }
-            Ok(()) => !settled.is_some_and(|settled: Settled| settled.complete),
+            Ok(()) => {
+                let complete = settled.is_some_and(|settled: Settled| settled.complete);
+                if complete {
+                    self.recovered(claim);
+                }
+                !complete
+            }
         };
         Ok(Concluded { settled, failed })
     }
@@ -1242,46 +1255,6 @@ fn receiver_context<'c>(
         isolation_frontier: &claim.isolation_frontier,
         upload_key: claim.upload_key.as_deref(),
     }
-}
-
-/// Every acknowledged, unsupported, adapter-suppressed, provisionally rejected,
-/// or pending-isolation id must be a distinct revision of this exact batch.
-/// Core rejects a partial acceptance as a retryable hole.
-fn check_acknowledgment(
-    ack: &DeliveryAcknowledgment,
-    batch: &HistoryExportBatch,
-) -> Result<(), ReceiverFailure> {
-    let expected: HashSet<&str> = batch
-        .records
-        .iter()
-        .map(|record| record.revision_id.as_str())
-        .collect();
-    if ack.batch_id != batch.batch_id {
-        return Err(DeliveryFailure::InvalidPayload.into());
-    }
-    let mut seen: HashSet<&str> = HashSet::new();
-    for id in ack
-        .accepted_revision_ids
-        .iter()
-        .chain(ack.unsupported_revision_ids.iter())
-        .chain(ack.suppressed_revision_ids.iter())
-        .chain(ack.rejected_revision_ids.iter())
-    {
-        if !expected.contains(id.as_str()) || !seen.insert(id.as_str()) {
-            return Err(DeliveryFailure::InvalidPayload.into());
-        }
-    }
-    for task in &ack.isolation_frontier {
-        if task.revision_ids.is_empty() {
-            return Err(DeliveryFailure::InvalidPayload.into());
-        }
-        for id in &task.revision_ids {
-            if !expected.contains(id.as_str()) || !seen.insert(id.as_str()) {
-                return Err(DeliveryFailure::InvalidPayload.into());
-            }
-        }
-    }
-    Ok(())
 }
 
 /// Tells the keepalive thread its attempt is over, waking it at once: the
