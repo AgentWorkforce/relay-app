@@ -58,6 +58,10 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows:** Refreshing project names in large session histories uses less CPU by batching updates to the local search index.
 
+- **macOS: share uploaded sessions with directory groups by name.** Shared-group chips show the group’s display name, with its id as a fallback. Choose a directory group from **Add group** and remove an existing grant with the chip’s button. A failed change keeps the current chips and explains why.
+
+- **Linux and Windows: share uploaded sessions with directory groups by name.** Shared-group chips show the group’s display name, with its id as a fallback. Choose a directory group from **Add group** and remove an existing grant with the chip’s button. A failed change keeps the current chips and explains why.
+
 - On macOS, Linux and Windows, choose Ask workspace in Skip to search shared history, open cited sessions and review messages before sending them to agents.
 
 - On macOS, Linux and Windows, Skip offers shortcuts to summarize today, check other machines and find overlaps. Open cited sessions or your Inbox, then return to ask a follow-up.
