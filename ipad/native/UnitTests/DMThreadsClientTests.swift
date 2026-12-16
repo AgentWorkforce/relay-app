@@ -13,6 +13,8 @@ final class DMThreadsClientTests: XCTestCase {
         /// Every message of each DM, oldest first.
         var history: [String: [JSONObject]] = [:]
         var posts: [(path: String, body: JSONObject)] = []
+        /// The POST answer leaves the thread fields null, as a minimal server might.
+        var nullThreadFieldsInAnswer = false
         var threadReads: [String] = []
         var sent = 0
 
@@ -82,6 +84,12 @@ final class DMThreadsClientTests: XCTestCase {
                 var reply = Self.row("sent-\(sent)", from: me, minute: 30 + sent, thread: root, replyTo: parent)
                 reply["text"] = body?["text"]
                 history[conversation]!.append(reply)
+                if nullThreadFieldsInAnswer {
+                    var answer = reply
+                    answer["thread_id"] = NSNull()
+                    answer["reply_to_message_id"] = NSNull()
+                    return answer
+                }
                 return reply
             }
             if path.hasPrefix("/agents?") || path == "/agents" {
@@ -107,6 +115,7 @@ final class DMThreadsClientTests: XCTestCase {
         UserDefaults.standard.set(me, forKey: "relay.mobileName")
         UserDefaults.standard.removeObject(forKey: readKey + ".read")
         UserDefaults.standard.removeObject(forKey: readKey + ".baseline")
+        UserDefaults.standard.removeObject(forKey: readKey + ".evicted")
         server = FakeRelay()
         let server = server
         RelayUITestFixture.unitTestResponder = { server.respond($0, $1, $2) }
@@ -121,6 +130,7 @@ final class DMThreadsClientTests: XCTestCase {
         client = nil
         UserDefaults.standard.removeObject(forKey: readKey + ".read")
         UserDefaults.standard.removeObject(forKey: readKey + ".baseline")
+        UserDefaults.standard.removeObject(forKey: readKey + ".evicted")
         if let savedName { UserDefaults.standard.set(savedName, forKey: "relay.mobileName") }
         else { UserDefaults.standard.removeObject(forKey: "relay.mobileName") }
     }
@@ -251,8 +261,35 @@ final class DMThreadsClientTests: XCTestCase {
         restarted.isAppActive = { true }
         client = restarted
         let again = try await open("skip")
-        XCTAssertFalse(client.threadIsUnread(try message("skip-root"), in: again))
+        let restartedRoot = try message("skip-root")
+        XCTAssertFalse(client.threadIsUnread(restartedRoot, in: again),
+                       "read=\(client.threadReadState.readAt) base=\(client.threadReadState.baselines) summary=\(String(describing: client.threadSummary(for: restartedRoot)))")
         XCTAssertTrue(client.threadIsUnread(try message("skip-root-2"), in: again))
+    }
+
+    func testAThreadIDEqualToTheConversationIDIsTopLevel() async throws {
+        // An older writer used the conversation's identity as its thread ID.
+        server.history["dm_skip"]!.append(FakeRelay.row("legacy", from: "skip", minute: 20, thread: "dm_skip"))
+        let skip = try await open("skip")
+        XCTAssertEqual(client.messages.map(\.id), ["skip-root", "skip-top", "legacy"], "It stays in the main list")
+        XCTAssertNil(try message("legacy").thread.threadID)
+        XCTAssertNil(client.threadIndex.summary(for: "dm_skip"), "A conversation ID never gets a thread summary")
+        client.openThread(for: try message("legacy"), in: skip)
+        XCTAssertEqual(client.openThread?.rootID, "legacy", "Its thread is rooted at the message, never the conversation")
+    }
+
+    func testASentReplyWithNullThreadFieldsInTheAnswerStillShows() async throws {
+        server.nullThreadFieldsInAnswer = true
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        let outcome = await client.sendThreadReply("Answer with nulls")
+        XCTAssertEqual(outcome, .sent(messageID: "sent-1"))
+        let sent = try XCTUnwrap(client.openThread?.replies.last)
+        XCTAssertEqual(sent.id, "sent-1", "Shown at once, before any re-read")
+        XCTAssertEqual(sent.thread.threadID, "skip-root")
+        XCTAssertEqual(sent.thread.replyToMessageID, "skip-root")
+        XCTAssertEqual(client.threadSummary(for: try message("skip-root"))?.replyCount, client.openThread?.replies.count)
     }
 
     func testAThreadReplyFromAnotherConversationIsIgnored() async throws {
