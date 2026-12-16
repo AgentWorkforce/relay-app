@@ -122,6 +122,7 @@ impl App {
         if changed {
             self.inner.in_flight.borrow_mut().clear();
             self.inner.rerun.borrow_mut().clear();
+            self.fail_own_removal_on_disconnect();
         }
         if resumed {
             self.refresh_all();

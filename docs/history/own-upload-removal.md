@@ -21,8 +21,13 @@ unconfirmed.
 The macOS and GTK session details contain a separate **Remove my uploaded
 Cloud copy** control. Both require `uploader.status.workspace_capabilities.
 own_upload_removal` to be explicitly `true`; absent, null, false, or unknown
-capability answers hide it. This branch leaves that capability unset, so the
-control remains hidden. When gated on in tests, it confirms one session
+capability answers hide it. The capability field accepts only a JSON boolean;
+a different JSON type makes the status reply invalid and cannot enable the
+control. This branch leaves the capability unset, so the
+control remains hidden. A capability alone cannot authorize removal: the
+`own-upload-removal-preview` build feature, operator retroactive-delete policy,
+and Control `session_upload_remove_own` permission must also allow the request.
+When gated on in tests, it confirms one session
 request, reports success only for `updated: true`, and shows one generic
 failure for a refusal or error. It does not change the Upload session switch,
 local catalog, or the existing Delete from Cloud action.

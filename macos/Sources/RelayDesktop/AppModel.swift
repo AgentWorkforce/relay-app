@@ -145,6 +145,10 @@ final class AppModel {
     }
     /// Only a fresh, successfully decoded workspace capability can reveal the held control.
     private(set) var ownRemovalCapability = false
+    private(set) var ownRemovalPending: Set<String> = []
+    private(set) var ownRemovalStatuses: [String: String] = [:]
+    @ObservationIgnored private var pendingOwnRemovalConfirmation: (upload: UploadSession, identity: OwnRemovalIdentity)?
+    @ObservationIgnored private var refreshingOwnRemovalStatus = false
     private(set) var sessions: [UploadSession] = [] {
         didSet { if oldValue != sessions { sessionRowsRevision &+= 1 } }
     }
@@ -720,17 +724,60 @@ final class AppModel {
               let workspace = workspaceID, !workspace.isEmpty else { return nil }
         return OwnRemovalIdentity(site: site, person: person, workspace: workspace, revision: requestIdentityRevision)
     }
+    private func sameOwnRemovalAccount(_ identity: OwnRemovalIdentity) -> Bool {
+        account.siteUrl == identity.site && accountID == identity.person
+            && workspaceID == identity.workspace && requestIdentityRevision == identity.revision
+    }
     func removeOwnUpload(source: String, sessionID: String, expected identity: OwnRemovalIdentity) async -> OwnRemovalOutcome {
-        guard ownRemovalCapability, ownRemovalIdentity == identity else { return .accountChanged }
+        guard ownRemovalIdentity == identity else { return .accountChanged }
+        guard ownRemovalCapability, canDeleteFromCloud else { return .failed }
         do {
             let answer = try await client.uploaderSessionsOwnRemoval(
                 OwnRemovalParams(expectedAccountId: identity.person, expectedSiteUrl: identity.site,
                                  expectedWorkspaceId: identity.workspace, sessionId: sessionID, source: source))
-            guard ownRemovalIdentity == identity else { return .accountChanged }
-            return answer.updated ? .removed : .failed
+            guard sameOwnRemovalAccount(identity) else { return .accountChanged }
+            return answer.updated && isCoreConnected ? .removed : .failed
         } catch {
-            return ownRemovalIdentity == identity ? .failed : .accountChanged
+            return sameOwnRemovalAccount(identity) ? .failed : .accountChanged
         }
+    }
+    func requestOwnUpload(_ upload: UploadSession, expected identity: OwnRemovalIdentity) async {
+        guard !ownRemovalPending.contains(upload.id), ownRemovalStatuses[upload.id] != "Your uploaded Cloud copy was removed.",
+              ownRemovalIdentity == identity,
+              ownRemovalCapability, canDeleteFromCloud else { return }
+        ownRemovalPending.insert(upload.id)
+        ownRemovalStatuses.removeValue(forKey: upload.id)
+        let outcome = await removeOwnUpload(source: upload.source, sessionID: upload.sessionId, expected: identity)
+        guard sameOwnRemovalAccount(identity) else { return }
+        ownRemovalPending.remove(upload.id)
+        switch outcome {
+        case .removed: ownRemovalStatuses[upload.id] = "Your uploaded Cloud copy was removed."
+        case .failed: ownRemovalStatuses[upload.id] = "Could not remove your uploaded Cloud copy. Please try again later."
+        case .accountChanged: break
+        }
+    }
+    func prepareOwnUploadRemoval(_ upload: UploadSession) -> Bool {
+        guard ownRemovalCapability, canDeleteFromCloud, let identity = ownRemovalIdentity,
+              uploadState(for: upload) == .uploaded,
+              !ownRemovalPending.contains(upload.id),
+              ownRemovalStatuses[upload.id] != "Your uploaded Cloud copy was removed." else { return false }
+        pendingOwnRemovalConfirmation = (upload, identity)
+        return true
+    }
+    func cancelOwnUploadRemoval(for upload: UploadSession? = nil) {
+        if upload == nil || pendingOwnRemovalConfirmation?.upload.id == upload?.id {
+            pendingOwnRemovalConfirmation = nil
+        }
+    }
+    func confirmOwnUploadRemoval(for upload: UploadSession) -> (upload: UploadSession, identity: OwnRemovalIdentity)? {
+        guard let pending = pendingOwnRemovalConfirmation, pending.upload.id == upload.id else { return nil }
+        pendingOwnRemovalConfirmation = nil
+        guard ownRemovalIdentity == pending.identity else { return nil }
+        guard ownRemovalCapability, canDeleteFromCloud else {
+            ownRemovalStatuses[pending.upload.id] = "Could not remove your uploaded Cloud copy. Please try again later."
+            return nil
+        }
+        return pending
     }
     var workspaceName: String {
         if let name = account.workspaceName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
@@ -1699,6 +1746,9 @@ final class AppModel {
         recordPageView()
         if beforeAccount?.siteUrl != snapshot.account.siteUrl || beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
             ownRemovalCapability = false
+            ownRemovalPending.removeAll()
+            ownRemovalStatuses.removeAll()
+            pendingOwnRemovalConfirmation = nil
             relaycastUpgrade = nil
             lastRelaycastUpgradeAt = nil
             requestIdentityRevision &+= 1
@@ -1965,8 +2015,9 @@ final class AppModel {
     }
 
     func refreshStatus() async {
-        guard phase == .attached || phase == .preparingSessions else { return }
-        ownRemovalCapability = false
+        guard phase == .attached || phase == .preparingSessions, !refreshingOwnRemovalStatus else { return }
+        refreshingOwnRemovalStatus = true
+        defer { refreshingOwnRemovalStatus = false }
         let revision = connectionRevision
         let identityRevision = requestIdentityRevision
         do {
@@ -1987,6 +2038,7 @@ final class AppModel {
             if status != nil { status = nil }
         } catch {
             guard revision == connectionRevision, identityRevision == requestIdentityRevision else { return }
+            ownRemovalCapability = false
             if lastError != error.localizedDescription { lastError = error.localizedDescription }
         }
     }

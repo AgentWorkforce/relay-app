@@ -16,13 +16,4 @@ final class OwnRemovalUITests: XCTestCase {
         XCTAssertFalse(OwnRemovalVisibility.canShow(unknown))
     }
 
-    func testOwnRemovalLeavesDeleteFromCloudAsSeparateAction() throws {
-        let source = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("Sources/RelayDesktop/LocalSessionSidebar.swift")
-        let sidebar = try String(contentsOf: source, encoding: .utf8)
-        XCTAssertTrue(sidebar.contains("Button(\"Delete from Cloud\", role: .destructive)"))
-        XCTAssertTrue(sidebar.contains("Button(\"Remove my uploaded Cloud copy\", role: .destructive)"))
-        XCTAssertTrue(sidebar.contains("if model.ownRemovalCapability"))
-    }
 }

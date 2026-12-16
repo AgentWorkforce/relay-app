@@ -105,7 +105,6 @@ impl App {
             }
             state.uploader_stale = false;
             state.refreshing_uploader = true;
-            state.own_removal_capability = false;
             false
         });
         if deferred {
@@ -132,6 +131,7 @@ impl App {
             match result {
                 Ok(status) => app.upload_status_answered(&status),
                 Err(error) => {
+                    app.update_state(|state| state.own_removal_capability = false);
                     app.refresh_failed(&error);
                     if app.page() == Page::Chat { app.render_transcript_controls(); }
                 }

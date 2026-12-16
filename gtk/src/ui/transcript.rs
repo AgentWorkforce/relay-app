@@ -56,7 +56,8 @@ pub struct TranscriptPage {
     pub save: gtk::Switch,
     own_removal: gtk::Button,
     own_removal_status: gtk::Label,
-    own_removal_pending: Cell<bool>,
+    own_removal_pending: RefCell<std::collections::HashSet<(String, String)>>,
+    own_removal_results: RefCell<std::collections::HashMap<(String, String), &'static str>>,
     pub receive: gtk::Switch,
     pub agent_name: gtk::Entry,
     pub rename: gtk::Button,
@@ -187,6 +188,7 @@ impl TranscriptPage {
         let status = vbox(6, &[]);
         saving.append(&status);
         let own_removal = gtk::Button::with_label("Remove my uploaded Cloud copy");
+        own_removal.add_css_class("session-action");
         own_removal.set_hexpand(true);
         own_removal.set_halign(gtk::Align::Fill);
         widgets::action_cursor(&own_removal);
@@ -207,7 +209,8 @@ impl TranscriptPage {
             save,
             own_removal,
             own_removal_status,
-            own_removal_pending: Cell::new(false),
+            own_removal_pending: RefCell::default(),
+            own_removal_results: RefCell::default(),
             receive,
             agent_name,
             rename,
@@ -335,8 +338,7 @@ impl App {
             return;
         }
         page.generation.set(page.generation.get() + 1);
-        page.own_removal_pending.set(false);
-        page.own_removal_status.set_text("");
+        // Removal requests and outcomes belong to uploads, not the selected page.
         page.join.open_plan.borrow_mut().take();
         page.renaming.set(false);
         page.current_name.borrow_mut().take();
@@ -412,13 +414,7 @@ impl App {
                     && !state.sessions_read_only()
                     && !stopping,
             );
-            let removal_visible = state.own_removal_capability
-                && row.upload.as_ref().is_some_and(|upload|
-                    SessionUploadState::of(upload, state.status.as_ref()) == SessionUploadState::Uploaded)
-                && self.bridge().offers(UploaderSessionsOwnRemoval::NAME);
-            page.own_removal.set_visible(removal_visible);
-            page.own_removal_status.set_visible(removal_visible && !page.own_removal_status.text().is_empty());
-            page.own_removal.set_sensitive(removal_visible && !page.own_removal_pending.get());
+            self.render_own_removal(page, state, &row, stopping);
             self.render_upload_status(page, state, &row, managed, requesting, stopping);
             let presence = row.relay.as_ref().map(|session| state.presence_of(session));
             let on = presence.is_some_and(|presence| presence.is_on());
