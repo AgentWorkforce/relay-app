@@ -15,6 +15,8 @@ final class DMThreadsClientTests: XCTestCase {
         var posts: [(path: String, body: JSONObject)] = []
         /// The POST answer leaves the thread fields null, as a minimal server might.
         var nullThreadFieldsInAnswer = false
+        /// The POST answer's thread_id, overriding the stored one.
+        var answerThreadID: String?
         var threadReads: [String] = []
         var sent = 0
 
@@ -80,10 +82,17 @@ final class DMThreadsClientTests: XCTestCase {
                 guard let conversation = conversation(holding: parent),
                       let parentRow = history[conversation]!.first(where: { $0["id"] as? String == parent }) else { return nil }
                 sent += 1
-                let root = parentRow["thread_id"] as? String ?? parent
+                // A thread ID equal to the conversation is not a thread.
+                let parentThread = parentRow["thread_id"] as? String
+                let root = parentThread == conversation ? parent : parentThread ?? parent
                 var reply = Self.row("sent-\(sent)", from: me, minute: 30 + sent, thread: root, replyTo: parent)
                 reply["text"] = body?["text"]
                 history[conversation]!.append(reply)
+                if let answerThreadID {
+                    var answer = reply
+                    answer["thread_id"] = answerThreadID
+                    return answer
+                }
                 if nullThreadFieldsInAnswer {
                     var answer = reply
                     answer["thread_id"] = NSNull()
@@ -285,6 +294,18 @@ final class DMThreadsClientTests: XCTestCase {
         XCTAssertEqual(outcome, .sent(messageID: "sent-1"))
         XCTAssertEqual(server.posts.last?.body as NSDictionary?,
                        ["text": "Starting a thread here", "thread_id": "legacy", "reply_to": "legacy"])
+        XCTAssertEqual(client.openThread?.replies.map(\.id), ["sent-1"], "The sent reply shows in the thread")
+        XCTAssertEqual(client.threadSummary(for: try message("legacy"))?.replyCount, 1)
+    }
+
+    func testAnAnswerNamingTheConversationAsItsThreadUsesTheRequestedRoot() async throws {
+        server.answerThreadID = "dm_skip"
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        _ = await client.sendThreadReply("Answer with the conversation as thread")
+        XCTAssertEqual(client.openThread?.replies.last?.id, "sent-1")
+        XCTAssertEqual(client.openThread?.replies.last?.thread.threadID, "skip-root")
     }
 
     func testASentReplyWithNullThreadFieldsInTheAnswerStillShows() async throws {
