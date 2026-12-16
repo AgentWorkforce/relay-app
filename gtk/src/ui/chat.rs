@@ -19,6 +19,7 @@ use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 
 mod composer;
+pub(super) mod direct_threads;
 mod controls;
 mod elsewhere;
 mod filters;

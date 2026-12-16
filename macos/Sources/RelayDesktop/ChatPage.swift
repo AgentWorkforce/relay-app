@@ -245,7 +245,7 @@ private struct ChatDirectConversation: View {
                 ScrollView {
                     LazyVStack(spacing: 12) {
                         if let history, !history.messages.isEmpty {
-                            ForEach(history.messages) { DirectMessageBubble(message: $0, markdown: true) }
+                            DirectThreadList(history: history, markdown: true).id(history.identity)
                         } else if relay.isLoadingConversation {
                             ProgressView("Loading conversation…").controlSize(.small)
                         } else if relay.conversationError == nil {

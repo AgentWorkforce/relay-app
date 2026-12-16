@@ -62,6 +62,7 @@ pub struct LastSend {
 pub struct ChatState {
     /// The ids of the messages shown, in order.
     pub shown: Vec<String>,
+    threads: super::chat::direct_threads::DirectThreads,
     loading: bool,
     pending: bool,
     pub sending: bool,
@@ -705,8 +706,13 @@ impl App {
                 &["secondary"],
             ));
         }
-        for message in &history.messages {
-            chat.messages.append(&message_entry(message));
+        {
+            let mut state = chat.state.borrow_mut();
+            state.threads.clear_panes();
+            for message in state.threads.update(history.messages) {
+                chat.messages.append(&message_entry(&message));
+                state.threads.append(&message.id, &chat.messages);
+            }
         }
         // A message the core took is listed now; one still on its way
         // stays at the end.
@@ -718,7 +724,7 @@ impl App {
 
 /// One message of the conversation: who sent it and when, over its text;
 /// yours on the right, a reply indented.
-fn message_entry(message: &DirectMessage) -> gtk::Box {
+pub(super) fn message_entry(message: &DirectMessage) -> gtk::Box {
     let who = if message.mine {
         "You".to_string()
     } else {

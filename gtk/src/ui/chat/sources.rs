@@ -68,6 +68,7 @@ fn read_direct(
     endpoint: String,
     done: impl FnOnce(&App, Result<LocalTranscriptPage, crate::bridge::CoreError>) + 'static,
 ) {
+    let generation = app.with_chat(|page| page.thread.generation.get());
     app.view_call::<method::MessagesHistory>(
         HistoryParams {
             endpoint,
@@ -78,7 +79,20 @@ fn read_direct(
             done(
                 app,
                 result.map(|history| LocalTranscriptPage {
-                    entries: history.messages.iter().map(direct_entry).collect(),
+                    entries: app
+                        .with_chat(|page| {
+                            if Some(page.thread.generation.get()) != generation {
+                                return Vec::new();
+                            }
+                            page.thread
+                                .replies
+                                .borrow_mut()
+                                .update(history.messages)
+                                .iter()
+                                .map(direct_entry)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                     next_cursor: None,
                     follow_cursor: None,
                 }),

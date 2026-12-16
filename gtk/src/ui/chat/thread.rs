@@ -70,7 +70,8 @@ pub struct Thread {
     /// Where following continues, once the whole read ended.
     cursor: RefCell<Option<Option<LocalTranscriptCursor>>>,
     /// Bumped by every new read: answers for an older one are dropped.
-    generation: Cell<u64>,
+    pub(super) generation: Cell<u64>,
+    pub(super) replies: RefCell<super::direct_threads::DirectThreads>,
     /// A follow read in flight, by the connection generation it started
     /// in: a reconnect drops its answer, so an older one no longer holds
     /// following back.
@@ -149,6 +150,7 @@ impl Thread {
             status: RefCell::default(),
             relay_only: Cell::new(false),
             direct: Cell::new(false),
+            replies: RefCell::default(),
             relay_seen: RefCell::default(),
             elsewhere_icon: RefCell::default(),
             skip_lead: Cell::new(false),
@@ -171,6 +173,7 @@ impl Thread {
         clear(&self.messages);
         clear(&self.pending);
         self.ids.borrow_mut().clear();
+        self.replies.replace(Default::default());
         self.relay_seen.borrow_mut().clear();
         self.drawn_texts.borrow_mut().clear();
         self.loading.borrow_mut().clear();
@@ -497,6 +500,9 @@ impl Thread {
             match &turn.relay {
                 Some(marker) => self.messages.append(&relay_turn(&widget, marker)),
                 None => self.messages.append(&widget),
+            }
+            if let Some(id) = turn.entry.id.strip_prefix(DIRECT) {
+                self.replies.borrow_mut().append(id, &self.messages);
             }
             // A pasted screenshot shows under the message it was sent in.
             for path in &turn.images {
