@@ -49,16 +49,31 @@ impl Chat {
         // Control admits 128 KiB, including JSON escaping. Keep the newest
         // question and requested recipients ahead of older context.
         while serde_json::to_vec(&body).is_ok_and(|b| b.len() > 120_000) {
-            if body.as_object_mut().unwrap().remove("projects").is_some() {
-                continue;
-            }
-            let turns = body["messages"].as_array_mut().unwrap();
-            if turns.len() > 1 {
-                turns.drain(..(turns.len() - 1).min(2));
-            } else if body["agents"].as_array_mut().unwrap().pop().is_none() {
+            if !trim_context(&mut body) {
                 break;
             }
         }
         body
     }
+}
+
+/// Drop one optional piece of context, keeping the current question intact.
+fn trim_context(body: &mut Value) -> bool {
+    let Some(fields) = body.as_object_mut() else {
+        return false;
+    };
+    if fields.remove("projects").is_some() {
+        return true;
+    }
+    if let Some(turns) = fields.get_mut("messages").and_then(Value::as_array_mut) {
+        if turns.len() > 1 {
+            turns.drain(..(turns.len() - 1).min(2));
+            return true;
+        }
+    }
+    fields
+        .get_mut("agents")
+        .and_then(Value::as_array_mut)
+        .and_then(Vec::pop)
+        .is_some()
 }

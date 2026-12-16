@@ -64,6 +64,25 @@ impl App {
         root.append(&row);
     }
 
+    fn watch_workspace_window(&self, window: &gtk::Window) {
+        let weak = self.downgrade();
+        let active = window.downgrade();
+        let identity = self.projects_identity();
+        glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+            let Some(dialog) = active.upgrade() else {
+                return glib::ControlFlow::Break;
+            };
+            if !weak
+                .upgrade()
+                .is_some_and(|app| app.skip_enabled() && app.projects_identity() == identity)
+            {
+                dialog.close();
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
     pub(super) fn workspace_skip(&self) {
         if !self.skip_enabled() {
             return;
@@ -101,22 +120,7 @@ impl App {
         let send = gtk::Button::with_label("Ask Skip");
         send.set_sensitive(false);
         root.append(&send);
-        let weak = self.downgrade();
-        let active = window.downgrade();
-        let identity = owner.clone();
-        glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
-            let Some(dialog) = active.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            if !weak
-                .upgrade()
-                .is_some_and(|app| app.skip_enabled() && app.projects_identity() == identity)
-            {
-                dialog.close();
-                return glib::ControlFlow::Break;
-            }
-            glib::ControlFlow::Continue
-        });
+        self.watch_workspace_window(&window);
         let submit = send.downgrade();
         entry.connect_activate(move || {
             if let Some(b) = submit.upgrade().filter(|b| b.is_sensitive()) {
@@ -165,6 +169,17 @@ impl App {
                 },
             );
         });
+        self.load_workspace_turns(initial, ready, initial_status, initial_owner);
+        window.present();
+    }
+
+    fn load_workspace_turns(
+        &self,
+        initial: gtk::Box,
+        ready: gtk::Button,
+        initial_status: gtk::Label,
+        initial_owner: String,
+    ) {
         self.call::<method::ChatConversation>(NoParams {}, move |app, result| {
             if app.projects_identity() != initial_owner || !app.skip_enabled() {
                 return;
@@ -175,7 +190,6 @@ impl App {
                 Err(error) => initial_status.set_text(&error.message),
             }
         });
-        window.present();
     }
 }
 
@@ -215,44 +229,7 @@ fn render(app: &App, container: &gtk::Box, conversation: ChatConversation) {
                 ));
             }
         }
-        for action in turn
-            .actions
-            .into_iter()
-            .filter(|a| a.kind == "send_message")
-        {
-            container.append(&text(&format!("To {}", action.agent_id), &["row-title"]).wrapped());
-            container.append(&text(&action.message, &[]).wrapped().copyable());
-            if let Some(receipt) = action.receipt {
-                container.append(&text(&format!("{:?}", receipt.state), &[]));
-                continue;
-            }
-            let send = gtk::Button::with_label("Send message");
-            let owner = app.projects_identity();
-            let weak = app.downgrade();
-            send.connect_clicked(move |send| {
-                let Some(app) = weak
-                    .upgrade()
-                    .filter(|a| a.projects_identity() == owner && a.skip_enabled())
-                else {
-                    return;
-                };
-                send.set_sensitive(false);
-                send.set_label("Sending…");
-                let send = send.clone();
-                app.call::<method::ChatAct>(
-                    ActParams {
-                        action_id: action.id.clone(),
-                    },
-                    move |_, result| match result {
-                        Ok(response) => send.set_label(&format!("{:?}", response.receipt.state)),
-                        Err(_) => {
-                            send.set_label("Delivery unconfirmed. Check Relay before retrying.")
-                        }
-                    },
-                );
-            });
-            container.append(&send);
-        }
+        render_actions(app, container, turn.actions);
     }
     let weak = container.downgrade();
     glib::idle_add_local_once(move || {
@@ -265,4 +242,39 @@ fn render(app: &App, container: &gtk::Box, conversation: ChatConversation) {
             a.set_value(a.upper() - a.page_size());
         }
     });
+}
+
+fn render_actions(app: &App, container: &gtk::Box, actions: Vec<TurnAction>) {
+    for action in actions.into_iter().filter(|a| a.kind == "send_message") {
+        container.append(&text(&format!("To {}", action.agent_id), &["row-title"]).wrapped());
+        container.append(&text(&action.message, &[]).wrapped().copyable());
+        if let Some(receipt) = action.receipt {
+            container.append(&text(&format!("{:?}", receipt.state), &[]));
+            continue;
+        }
+        let send = gtk::Button::with_label("Send message");
+        let owner = app.projects_identity();
+        let weak = app.downgrade();
+        send.connect_clicked(move |send| {
+            let Some(app) = weak
+                .upgrade()
+                .filter(|a| a.projects_identity() == owner && a.skip_enabled())
+            else {
+                return;
+            };
+            send.set_sensitive(false);
+            send.set_label("Sending…");
+            let send = send.clone();
+            app.call::<method::ChatAct>(
+                ActParams {
+                    action_id: action.id.clone(),
+                },
+                move |_, result| match result {
+                    Ok(response) => send.set_label(&format!("{:?}", response.receipt.state)),
+                    Err(_) => send.set_label("Delivery unconfirmed. Check Relay before retrying."),
+                },
+            );
+        });
+        container.append(&send);
+    }
 }

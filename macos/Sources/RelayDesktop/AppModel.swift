@@ -2663,7 +2663,8 @@ final class AppModel {
                 // exclusion committed but before its reply arrived.
                 guard policyRevision == status?.uploadPolicyRevision else {
                     // A retired hide has no row to show the wait on.
-                    if !isRetiredHide(key) { uploadErrors[key] = "Waiting to stop uploads…" }
+                    if keepRetiredHide(key) { continue }
+                    uploadErrors[key] = "Waiting to stop uploads…"
                     retryHiddenSessions()
                     continue
                 }
