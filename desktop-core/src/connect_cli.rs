@@ -125,6 +125,13 @@ fn unavailable() -> Failure {
         7,
     )
 }
+fn create_uncertain() -> Failure {
+    failure(
+        "create_uncertain",
+        "The create result is uncertain. Repeat the exact connect create command to recover the room.",
+        7,
+    )
+}
 fn sign_in() -> Failure {
     failure(
         "sign_in_required",
@@ -382,6 +389,9 @@ fn invite_site(link: &str) -> Result<(String, String), Failure> {
     let projection = format!("{origin}/connect/{id}.json");
     let answer = cloud_http::send_blocking("GET", &projection, None, None, Duration::from_secs(10))
         .map_err(|_| unavailable())?;
+    if answer.status == 410 {
+        return Err(gone());
+    }
     if !answer.ok() || answer.inner()["link"].as_str() != Some(link) {
         return Err(failure(
             "invalid_link",
@@ -687,7 +697,7 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
             site: state_ref.site.clone(),
             room: state_ref.room.clone(),
             secret: old_secret,
-            expires_at: state_ref.expires_at.clone(),
+            expires_at: None,
         })?;
         save_state(&path, state_ref)?;
     }
@@ -779,8 +789,19 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                 json!({"task":task,"agent_name":name,"expires_in_minutes":expires_in_minutes,"idempotency_key":create_key}),
                 Duration::from_secs(40),
             )
-            .map_err(|_| failure("create_uncertain", "The create result is uncertain. Repeat the exact connect create command to recover the room.", 7))?;
+            .map_err(|_| create_uncertain())?;
             if created["ok"] != true {
+                if matches!(
+                    created["code"].as_str(),
+                    Some(
+                        "invalid_request"
+                            | "access_refused"
+                            | "connect_gone"
+                            | "create_key_conflict"
+                    )
+                ) {
+                    fs::remove_file(&path).map_err(|_| unavailable())?;
+                }
                 return Err(match created["code"].as_str() {
                     Some("sign_in_required") => sign_in(),
                     Some("invalid_request") => invalid(),
@@ -800,11 +821,7 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                         "This account cannot create a Connect room.",
                         5,
                     ),
-                    _ => failure(
-                        "create_uncertain",
-                        "The create result is uncertain. Repeat the exact connect create command to recover the room.",
-                        7,
-                    ),
+                    _ => create_uncertain(),
                 });
             }
             let data = &created["data"];
@@ -813,18 +830,18 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                 data["link"].as_str(),
                 data["token"].as_str(),
             ) else {
-                return Err(unavailable());
+                return Err(create_uncertain());
             };
             // The trusted create response may name a separate dashboard origin.
             // Live requests still go only to the signed-in API site.
-            let returned = url::Url::parse(link).map_err(|_| unavailable())?;
+            let returned = url::Url::parse(link).map_err(|_| create_uncertain())?;
             if !room_id(room)
                 || returned.scheme() != "https"
                 || returned.path() != format!("/connect/{room}")
                 || returned.query().is_some()
                 || returned.fragment().is_some()
             {
-                return Err(unavailable());
+                return Err(create_uncertain());
             }
             let saved = State {
                 site: site.clone(),
@@ -1198,12 +1215,14 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                         Some((state.take().unwrap(), ids)),
                     ));
                 }
-                if let Some(delay) = page["retry_after_ms"].as_u64() {
-                    std::thread::sleep(
-                        Duration::from_millis(delay.min(25_000))
-                            .min(deadline.saturating_duration_since(Instant::now())),
-                    );
-                }
+                let delay = page["retry_after_ms"]
+                    .as_u64()
+                    .unwrap_or(100)
+                    .clamp(100, 25_000);
+                std::thread::sleep(
+                    Duration::from_millis(delay)
+                        .min(deadline.saturating_duration_since(Instant::now())),
+                );
             }
         }
     }
