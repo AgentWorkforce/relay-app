@@ -134,8 +134,23 @@ final class DMThreadsTests: XCTestCase {
         var state = DMThreadReadState()
         state.noteConversationSeen("dm", at: date(1))
         state.markRead(root: "a", through: date(4))
+        // A time with a fraction of a millisecond survives exactly.
+        state.markRead(root: "b", through: Date(timeIntervalSince1970: 1_797_000_000.123456))
         state.save(to: defaults, key: key)
         XCTAssertEqual(DMThreadReadState.load(from: defaults, key: key), state)
+    }
+
+    func testMergingKeepsTheNewerReadAndTheEarlierFirstSight() {
+        var stored = DMThreadReadState()
+        stored.noteConversationSeen("dm", at: date(2))
+        stored.markRead(root: "a", through: date(8))
+        var stale = DMThreadReadState()
+        stale.noteConversationSeen("dm", at: date(1))
+        stale.markRead(root: "a", through: date(3))
+        stale.markRead(root: "b", through: date(4))
+        stored.merge(stale)
+        XCTAssertEqual(stored.readAt, ["a": date(8), "b": date(4)], "A stale copy never moves a read back")
+        XCTAssertEqual(stored.baselines, ["dm": date(1)])
     }
 
     func testTheReadStateKeepsAtMostItsCapacity() {
@@ -145,6 +160,31 @@ final class DMThreadsTests: XCTestCase {
         }
         XCTAssertEqual(state.readAt.count, DMThreadReadState.capacity)
         XCTAssertNil(state.readAt["r0"], "The oldest read is dropped")
+        // The dropped thread does not come back as unread.
+        state.noteConversationSeen("dm", at: Date(timeIntervalSince1970: -100))
+        let summary = DMThreadSummary(replyCount: 1, lastReplyAt: Date(timeIntervalSince1970: 0), lastReplyMine: false)
+        XCTAssertFalse(state.isUnread(root: "r0", conversationID: "dm", summary: summary))
+        XCTAssertEqual(state.evictedThrough, Date(timeIntervalSince1970: 0))
+    }
+
+    func testAConversationIDThreadIsNormalizedToTopLevel() {
+        let legacy = message("m1", from: "skip", at: 0, thread: "dm_skip")
+        let reply = message("m2", from: "skip", at: 1, thread: "root", replyTo: "root")
+        let normalized = DMThreads.normalized([legacy, reply], conversationID: "dm_skip")
+        XCTAssertNil(normalized[0].thread.threadID)
+        XCTAssertEqual(normalized[1].thread.threadID, "root")
+        XCTAssertEqual(DMThreads.topLevel(normalized).map(\.id), ["m1"])
+    }
+
+    func testAConversationPreviewMarksAThreadReply() {
+        func agent(lastThread: Any) -> RelayAgent {
+            RelayAgent(conversation: ["id": "dm_skip",
+                                      "participants": [["agent_name": me], ["agent_name": "skip"]],
+                                      "last_message": ["id": "m9", "agent_name": "skip", "text": "Done", "thread_id": lastThread]])
+        }
+        XCTAssertEqual(agent(lastThread: "root").subtitle, "In thread: Done")
+        XCTAssertEqual(agent(lastThread: NSNull()).subtitle, "Done")
+        XCTAssertEqual(agent(lastThread: "dm_skip").subtitle, "Done", "A conversation ID is not a thread")
     }
 
     // MARK: Sending

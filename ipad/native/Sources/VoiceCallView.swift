@@ -686,9 +686,12 @@ import UIKit
     private func observeSystem() {
         guard observers.isEmpty else { return }
         let center = NotificationCenter.default
-        observers.append(center.addObserver(forName: RelayPushState.messageArrived, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in await self?.checkReplies() }
-        })
+        // A DM thread reply arrives as its own notification; the call reads it too.
+        for name in [RelayPushState.messageArrived, RelayPushState.threadReplyArrived] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in await self?.checkReplies() }
+            })
+        }
         observers.append(center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
             let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt).flatMap { AVAudioSession.InterruptionType(rawValue: $0) }
             let options = AVAudioSession.InterruptionOptions(rawValue: note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0)
