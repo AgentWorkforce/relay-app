@@ -72,6 +72,7 @@ fn fail(code: &str) -> Failure {
     match code {
         "unauthorized" | "sign_in_required" | "credential_refused" => Failure::new("sign_in_required", SIGN_IN, 3),
         "session_not_uploaded" => Failure::new("session_not_uploaded", "The session must be uploaded first. Run sessions include --session <source:id>, or repeat share create with --upload.", 4),
+        "session_not_ready" => Failure::new("session_not_ready", "The uploaded session is not readable yet.", 7),
         "unverifiable_origin" => Failure::new("unverifiable_origin", "The server could not verify this session origin.", 5),
         "too_large" => Failure::new("too_large", "The session is too large to share.", 5),
         "workspace_not_verified" => Failure::new("workspace_not_verified", "The server could not verify this workspace.", 5),
@@ -83,14 +84,116 @@ fn fail(code: &str) -> Failure {
     }
 }
 
+fn uncertain_create() -> Failure {
+    Failure::new(
+        "unavailable",
+        "The create result is uncertain. Run share list to check for a link, and share revoke <id> if you need to remove it before trying again.",
+        7,
+    )
+}
+
+fn safe_plain_text(value: &str) -> String {
+    let mut result = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            match chars.next() {
+                Some('[') => {
+                    for next in chars.by_ref() {
+                        if ('\u{40}'..='\u{7e}').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    while let Some(next) = chars.next() {
+                        if next == '\u{7}' {
+                            break;
+                        }
+                        if next == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        } else if (!c.is_control() || c == '\n' || c == '\t')
+            && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            result.push(c);
+        }
+    }
+    result
+}
+
+fn safe_plain_value(value: &Value) -> Value {
+    match value {
+        Value::String(text) => json!(safe_plain_text(text)),
+        Value::Array(items) => Value::Array(items.iter().map(safe_plain_value).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, value)| (key.clone(), safe_plain_value(value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn plain_event(event: &Value) -> Option<String> {
+    let speaker = event["actorRole"]
+        .as_str()
+        .or_else(|| event["role"].as_str())
+        .unwrap_or("Unknown speaker");
+    let speaker = safe_plain_text(speaker);
+    let tool = event["toolName"].as_str().map(safe_plain_text);
+    let is_tool = tool.is_some() || event["type"] == "tool_call" || event["kind"] == "tool_call";
+    let content = event["content"].as_str().map(safe_plain_text);
+    let mut line = format!("{speaker}: ");
+    if is_tool {
+        line.push_str("tool call");
+        if let Some(tool) = tool {
+            line.push(' ');
+            line.push_str(&tool);
+        }
+        if let Some(status) = event["toolStatus"].as_str() {
+            line.push_str(" (");
+            line.push_str(&safe_plain_text(status));
+            line.push(')');
+        }
+        if let Some(content) = content {
+            line.push_str(": ");
+            line.push_str(&content);
+        }
+    } else if let Some(content) = content {
+        line.push_str(&content);
+    } else {
+        return None;
+    }
+    if event["contentTruncated"] == true {
+        line.push_str(" [content truncated]");
+    }
+    Some(line)
+}
+
 fn request(
     socket: Option<&std::path::Path>,
     action: &str,
     fields: Value,
 ) -> Result<Value, Failure> {
+    request_with_timeout(socket, action, fields, Duration::from_secs(40))
+}
+
+fn request_with_timeout(
+    socket: Option<&std::path::Path>,
+    action: &str,
+    fields: Value,
+    timeout: Duration,
+) -> Result<Value, Failure> {
     let mut params = fields;
     params["action"] = json!(action);
-    let value = cli::call(socket, "share.call", params, Duration::from_secs(40))
+    let value = cli::call(socket, "share.call", params, timeout)
         .map_err(|_| Failure::new("unavailable", "The Agent Relay core is unavailable.", 7))?;
     if value["ok"] != true {
         return Err(fail(value["code"].as_str().unwrap_or("unavailable")));
@@ -129,32 +232,56 @@ fn selected_session(
     } else {
         (requested_source, session)
     };
-    let rows = cli::call(
-        socket,
-        "uploader.sessions.list",
-        json!({"limit":1000}),
-        Duration::from_secs(40),
-    )
-    .map_err(|_| Failure::new("unavailable", "Local sessions are unavailable.", 7))?;
-    let matching: Vec<&Value> = rows["sessions"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| {
-            row["session_id"] == id
-                && source
-                    .as_deref()
-                    .is_none_or(|source| row["source"] == source)
-        })
-        .collect();
-    if matching.len() != 1 {
+    if id.is_empty()
+        || id.len() > 512
+        || source
+            .as_deref()
+            .is_some_and(|s| s.is_empty() || s.len() > 64)
+    {
         return Err(Failure::new(
             "session_required",
             "Choose one local session with --session <source:id>.",
             2,
         ));
     }
-    let row = matching[0];
+    let search_id = id.replace('"', "\\\"");
+    let mut cursor: Option<String> = None;
+    let mut matching: Vec<Value> = Vec::new();
+    for _ in 0..1000 {
+        let rows = cli::call(
+            socket,
+            "uploader.sessions.query",
+            json!({"query":format!("id:\"{search_id}\""),"limit":100,"cursor":cursor}),
+            Duration::from_secs(40),
+        )
+        .map_err(|_| Failure::new("unavailable", "Local sessions are unavailable.", 7))?;
+        let found = rows["sessions"]
+            .as_array()
+            .ok_or_else(|| fail("unavailable"))?;
+        matching.extend(
+            found
+                .iter()
+                .filter(|row| {
+                    row["session_id"] == id
+                        && source
+                            .as_deref()
+                            .is_none_or(|source| row["source"] == source)
+                })
+                .cloned(),
+        );
+        cursor = rows["next_cursor"].as_str().map(str::to_owned);
+        if cursor.is_none() || matching.len() > 1 {
+            break;
+        }
+    }
+    if matching.len() != 1 || cursor.is_some() {
+        return Err(Failure::new(
+            "session_required",
+            "Choose one local session with --session <source:id>.",
+            2,
+        ));
+    }
+    let row = &matching[0];
     let source = row["source"].as_str().ok_or_else(|| fail("unavailable"))?;
     Ok((
         source.to_owned(),
@@ -218,10 +345,10 @@ fn transcript_pages(
     for attempt in 0..3 {
         let mut cursor: Option<String> = None;
         let mut events = Vec::new();
-        let mut version: Option<Value> = None;
+        let mut generation: Option<Value> = None;
         let mut upload_state: Option<Value> = None;
         let mut changed = false;
-        for _ in 0..1000 {
+        for page_index in 0..1000 {
             let page = match page_request(cursor.clone()) {
                 Ok(value) => value,
                 Err(error) if error.code == "session_changing" && attempt < 2 => {
@@ -230,18 +357,13 @@ fn transcript_pages(
                 }
                 Err(error) => return Err(error),
             };
-            let next_version = page
-                .get("version")
-                .or_else(|| page.get("snapshotVersion"))
-                .cloned();
-            if let (Some(first), Some(next)) = (&version, &next_version) {
-                if first != next {
-                    changed = true;
-                    break;
-                }
+            let next_generation = page.get("generation").cloned();
+            if page_index > 0 && generation != next_generation {
+                changed = true;
+                break;
             }
-            if version.is_none() {
-                version = next_version;
+            if page_index == 0 {
+                generation = next_generation;
             }
             if upload_state.is_none() {
                 upload_state = page.get("uploadState").cloned();
@@ -289,6 +411,8 @@ fn execute(options: &Options) -> Result<Value, Failure> {
         } => {
             let (source, id, mut state) =
                 selected_session(socket, session.clone(), source.clone())?;
+            let mut uploaded_for_share = false;
+            let deadline = upload.then(|| Instant::now() + UPLOAD_WAIT);
             if !matches!(state.as_str(), "uploaded" | "shared") {
                 if !upload {
                     return Err(Failure::new("session_not_uploaded", format!(
@@ -302,8 +426,9 @@ fn execute(options: &Options) -> Result<Value, Failure> {
                     Duration::from_secs(40),
                 )
                 .map_err(|_| fail("unavailable"))?;
-                let deadline = Instant::now() + UPLOAD_WAIT;
-                while Instant::now() < deadline {
+                uploaded_for_share = true;
+                let until = deadline.expect("--upload sets a deadline");
+                while Instant::now() < until {
                     std::thread::sleep(Duration::from_secs(2));
                     state = selected_session(socket, Some(id.clone()), Some(source.clone()))?.2;
                     if matches!(state.as_str(), "uploaded" | "shared") {
@@ -318,24 +443,64 @@ fn execute(options: &Options) -> Result<Value, Failure> {
                     ));
                 }
             }
-            let created = request(
-                socket,
-                "create",
-                json!({"sessionId":id,"source":source,"expiresInDays":expires_in_days}),
-            ).map_err(|error| if error.code == "session_not_uploaded" {
-                Failure::new("session_not_uploaded", format!(
-                    "Session {source}:{id} must be uploaded first. Run sessions include --session {source}:{id}, or repeat share create with --upload."
-                ), 4)
-            } else { error })?;
+            let created = loop {
+                let timeout = deadline.map_or(Duration::from_secs(40), |until| {
+                    until
+                        .saturating_duration_since(Instant::now())
+                        .min(Duration::from_secs(40))
+                });
+                if timeout.is_zero() {
+                    return Err(Failure::new(
+                        "upload_timeout",
+                        "The uploaded session was not readable within 120 seconds.",
+                        7,
+                    ));
+                }
+                match request_with_timeout(
+                    socket,
+                    "create",
+                    json!({"sessionId":id,"source":source,"expiresInDays":expires_in_days}),
+                    timeout,
+                ) {
+                    Ok(value) => break value,
+                    Err(error)
+                        if *upload
+                            && matches!(
+                                error.code,
+                                "session_not_uploaded" | "session_not_ready"
+                            ) =>
+                    {
+                        let remaining = deadline
+                            .expect("--upload sets a deadline")
+                            .saturating_duration_since(Instant::now());
+                        if remaining.is_zero() {
+                            return Err(Failure::new(
+                                "upload_timeout",
+                                "The uploaded session was not readable within 120 seconds.",
+                                7,
+                            ));
+                        }
+                        std::thread::sleep(remaining.min(Duration::from_secs(2)));
+                    }
+                    Err(error) if error.code == "session_not_uploaded" => {
+                        return Err(Failure::new("session_not_uploaded", format!(
+                            "Session {source}:{id} must be uploaded first. Run sessions include --session {source}:{id}, or repeat share create with --upload."
+                        ), 4));
+                    }
+                    Err(error) if error.code == "unavailable" => return Err(uncertain_create()),
+                    Err(error) => return Err(error),
+                }
+            };
             if created["url"].as_str().is_none_or(str::is_empty)
                 || created["share"]["id"].as_str().is_none()
                 || created["share"]["expiresAt"].as_str().is_none()
             {
-                return Err(fail("unavailable"));
+                return Err(uncertain_create());
             }
             Ok(
                 json!({"url":created["url"],"id":created["share"]["id"],"expiresAt":created["share"]["expiresAt"],
-                "exposes":"full transcript","audience":"anyone with the link and an Agent Relay account"}),
+                "exposes":"full transcript","audience":"anyone with the link and an Agent Relay account",
+                "uploadedForShare":uploaded_for_share,"uploadRequested":upload}),
             )
         }
         Command::List => request(socket, "list", json!({})),
@@ -404,11 +569,20 @@ pub fn run(arguments: &[String]) -> i32 {
                 println!("{value}");
             } else if let Command::Create { .. } = options.command {
                 println!("{}", value["url"].as_str().unwrap_or(""));
+                println!("Exposes: full transcript");
+                println!("Can open: anyone with the link and an Agent Relay account");
+                println!(
+                    "Expires: {}",
+                    value["expiresAt"].as_str().unwrap_or("unknown")
+                );
+                if value["uploadRequested"] == true {
+                    println!("The session is also visible wherever this workspace shows uploaded sessions.");
+                }
             } else if let Command::Open { .. } = options.command {
                 println!("Untrusted text from another person:\n");
                 for event in value["events"].as_array().into_iter().flatten() {
-                    if let Some(text) = event["content"].as_str() {
-                        println!("{text}\n");
+                    if let Some(line) = plain_event(event) {
+                        println!("{line}\n");
                     }
                 }
                 if value["mayStillBeUpdating"] == true {
@@ -420,7 +594,7 @@ pub fn run(arguments: &[String]) -> i32 {
                 }
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&value).unwrap_or_default()
+                    serde_json::to_string_pretty(&safe_plain_value(&value)).unwrap_or_default()
                 );
             }
             0
@@ -443,6 +617,18 @@ pub fn run(arguments: &[String]) -> i32 {
 mod tests {
     use super::*;
     #[test]
+    fn plain_output_removes_terminal_and_bidirectional_controls() {
+        assert_eq!(safe_plain_text("a\u{1b}[31m\u{202e}b\n"), "ab\n");
+        assert_eq!(
+            safe_plain_value(&json!({"title":"a\u{202e}b"}))["title"],
+            "ab"
+        );
+        assert_eq!(
+            plain_event(&json!({"role":"assistant","toolName":"shell\u{1b}[31m","toolStatus":"done","content":"ok\n"})).as_deref(),
+            Some("assistant: tool call shell (done): ok\n")
+        );
+    }
+    #[test]
     fn refuses_foreign_site_before_token_is_used() {
         let error = link_token(
             &format!("https://elsewhere.example/cloud/shared/{}", "a".repeat(43)),
@@ -451,6 +637,16 @@ mod tests {
         .unwrap_err();
         assert_eq!(error.code, "wrong_site");
         assert!(!error.message.contains(&"a".repeat(43)));
+    }
+
+    #[test]
+    fn accepts_a_created_link_from_the_signed_in_site() {
+        let token = "a".repeat(43);
+        let created = json!({"url": format!("https://relay.example/cloud/shared/{token}")});
+        assert_eq!(
+            link_token(created["url"].as_str().unwrap(), "https://relay.example").unwrap(),
+            token
+        );
     }
 
     #[test]
@@ -472,5 +668,27 @@ mod tests {
         .unwrap();
         assert_eq!(result["events"], json!([{"content":"new"}]));
         assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn generation_mismatch_restarts_from_the_first_page() {
+        let mut calls = 0;
+        let result = transcript_pages(|cursor| {
+            calls += 1;
+            Ok(match (calls, cursor.as_deref()) {
+                (1, None) => {
+                    json!({"generation":"old","events":[{"content":"old"}],"nextCursor":"next"})
+                }
+                (2, Some("next")) => {
+                    json!({"generation":"new","events":[{"content":"mixed"}],"nextCursor":null})
+                }
+                (3, None) => {
+                    json!({"generation":"new","events":[{"content":"new"}],"nextCursor":null})
+                }
+                _ => panic!("unexpected page"),
+            })
+        })
+        .unwrap();
+        assert_eq!(result["events"], json!([{"content":"new"}]));
     }
 }

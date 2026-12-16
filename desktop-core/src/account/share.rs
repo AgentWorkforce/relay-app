@@ -63,7 +63,7 @@ fn route(request: &ShareRequest, workspace: &str) -> Option<(&'static str, Strin
                 segment(request.share_id.as_deref()?)?
             );
             if let Some(cursor) = request.cursor.as_deref() {
-                if cursor.len() > 4096 {
+                if cursor.len() > 8192 {
                     return None;
                 }
                 path.push_str("?cursor=");
@@ -107,10 +107,12 @@ fn map_answer(answer: cloud_http::Answer) -> Value {
         | "too_large"
         | "workspace_not_verified"
         | "session_changing"
+        | "share_generation_changed"
+        | "session_not_ready"
         | "session_not_uploaded" => code,
         _ => "unavailable",
     };
-    if answer.status == 409 && safe == "unavailable" {
+    if safe == "share_generation_changed" || (answer.status == 409 && safe == "unavailable") {
         result_error("session_changing")
     } else {
         result_error(safe)
@@ -192,6 +194,22 @@ mod tests {
         let (_, path, body) = route(&request, "workspace").unwrap();
         assert!(!path.contains(&token));
         assert_eq!(body.unwrap()["token"], token);
+    }
+
+    #[test]
+    fn event_route_accepts_the_contract_cursor_limit() {
+        let mut request = ShareRequest {
+            action: ShareAction::Events,
+            session_id: None,
+            source: None,
+            expires_in_days: None,
+            share_id: Some("00000000-0000-0000-0000-000000000001".into()),
+            token: None,
+            cursor: Some("a".repeat(8192)),
+        };
+        assert!(route(&request, "workspace").is_some());
+        request.cursor = Some("a".repeat(8193));
+        assert!(route(&request, "workspace").is_none());
     }
 
     #[tokio::test]

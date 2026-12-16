@@ -15,7 +15,7 @@ pub enum ShareAction {
     Events,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareRequest {
     pub action: ShareAction,
