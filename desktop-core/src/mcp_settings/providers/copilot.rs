@@ -14,6 +14,9 @@ pub(super) fn managed_legacy(entry: &Value) -> bool {
 
 /// A legacy managed command remains removable after a normal app update.
 /// A marker alone never makes an arbitrary command an owned configuration.
+/// Its arguments are `copilot-mcp --site <s> --workspace <w> --account <a>`,
+/// then optionally `--socket <path>` (a site profile build's) and `--dev`, in
+/// that order.
 pub(super) fn managed_stdio(entry: &Value, endpoint: Option<&str>, helper: Option<&Path>) -> bool {
     if entry["agentRelayManagedBy"] != OWNER
         || entry["type"] != "stdio"
@@ -30,13 +33,19 @@ pub(super) fn managed_stdio(entry: &Value, endpoint: Option<&str>, helper: Optio
     else {
         return false;
     };
-    if !matches!(args.len(), 7 | 8)
+    if args.len() < 7
         || args[0] != "copilot-mcp"
         || args[1] != "--site"
         || args[3] != "--workspace"
         || args[5] != "--account"
-        || (args.len() == 8 && args[7] != "--dev")
     {
+        return false;
+    }
+    let rest = match &args[7..] {
+        ["--socket", socket, rest @ ..] if Path::new(socket).is_absolute() => rest,
+        rest => rest,
+    };
+    if !matches!(rest, [] | ["--dev"]) {
         return false;
     }
     let binding = super::super::Binding {

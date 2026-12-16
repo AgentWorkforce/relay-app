@@ -55,7 +55,15 @@ impl Verifier for Kernel {
     }
 }
 
-pub(crate) fn arguments(binding: &Binding, development: bool) -> Vec<String> {
+/// The helper's arguments after the executable, as Copilot's
+/// `mcp-config.json` names them and Core expects to find them on the calling
+/// process: the binding, a site profile build's session socket, and `--dev`
+/// for the development build.
+pub(crate) fn arguments(
+    binding: &Binding,
+    development: bool,
+    socket: Option<&Path>,
+) -> Vec<String> {
     let mut args = vec![
         "copilot-mcp".into(),
         "--site".into(),
@@ -65,6 +73,10 @@ pub(crate) fn arguments(binding: &Binding, development: bool) -> Vec<String> {
         "--account".into(),
         binding.account_id.clone(),
     ];
+    if let Some(socket) = socket {
+        args.push("--socket".into());
+        args.push(socket.to_string_lossy().into_owned());
+    }
     if development {
         args.push("--dev".into());
     }
@@ -92,7 +104,14 @@ pub(super) fn runtime(
     if !same_helper(&executable, &expected)
         || !table.is_trusted_relay_helper(pid, &executable)
         || actual_args.get(1..)
-            != Some(arguments(binding, installer.copilot_development()).as_slice())
+            != Some(
+                arguments(
+                    binding,
+                    installer.copilot_development(),
+                    installer.copilot_session_socket().as_deref(),
+                )
+                .as_slice(),
+            )
     {
         return Err("native_peer_unavailable");
     }

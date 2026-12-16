@@ -89,6 +89,10 @@ impl Installer {
     pub(crate) fn copilot_development(&self) -> bool {
         self.helper.development_scope()
     }
+    /// The session socket a site profile build's Copilot helper names.
+    pub(crate) fn copilot_session_socket(&self) -> Option<PathBuf> {
+        self.helper.session_socket().map(Path::to_path_buf)
+    }
     pub(crate) fn copilot_native_config(&self) -> CopilotConfig {
         let config = self
             .copilot_native

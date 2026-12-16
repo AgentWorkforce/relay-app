@@ -703,3 +703,86 @@ fn an_own_copy_that_cannot_be_written_does_not_stop_copilot_hook_setup() {
     assert_eq!(app.copilot_helper(), core);
     let _ = fs::remove_dir_all(short("copilot"));
 }
+
+/// The Copilot helper entry a build writes, with the native Copilot grant in
+/// place; `None` where Copilot keeps its HTTP entry (Linux).
+fn copilot_stdio(app: &Installer) -> Option<providers::CopilotStdio> {
+    app.set_provider_credentials(
+        &binding(),
+        BTreeMap::from([("copilot".into(), "copilot-fixture-grant".into())]),
+    );
+    app.hosted("copilot", Some(&binding()))
+        .and_then(|hosted| hosted.copilot_stdio)
+}
+
+/// Copilot's `copilot-mcp` entry names a site profile build's session socket
+/// after the binding and before `--dev`, as Cursor's does; Agent Relay's own
+/// builds write exactly the arguments they did before.
+#[test]
+fn a_profile_builds_copilot_helper_names_its_session_socket() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let (site, session) = profile(home, "copilotsock");
+    let core = home.join("Agent Relay Helper");
+    fs::write(&core, "synthetic core executable").unwrap();
+    private_fs::set_mode(&core, 0o700).unwrap();
+    let b = binding();
+    let plain = [
+        "copilot-mcp",
+        "--site",
+        "https://agentrelay.com",
+        "--workspace",
+        "workspace",
+        "--account",
+        "account",
+    ]
+    .map(String::from)
+    .to_vec();
+
+    let app = profile_installer(home, &site, false).with_copilot_executable(Some(core.clone()));
+    assert_eq!(
+        app.copilot_session_socket().as_deref(),
+        Some(session.as_path())
+    );
+    assert_eq!(app.cursor_session_socket(), app.copilot_session_socket());
+    let args = crate::copilot_dispatch::peer::arguments(
+        &b,
+        app.copilot_development(),
+        app.copilot_session_socket().as_deref(),
+    );
+    let mut expected = plain.clone();
+    expected.extend(["--socket".into(), session.to_string_lossy().into_owned()]);
+    assert_eq!(args, expected);
+    // The same position Cursor's helper names it in.
+    assert_eq!(
+        args[1..],
+        crate::cursor_dispatch::arguments(
+            &b,
+            app.cursor_development(),
+            app.cursor_session_socket().as_deref()
+        )[1..]
+    );
+    let profile_entry = copilot_stdio(&app);
+    if cfg!(any(target_os = "macos", windows)) {
+        let entry = profile_entry.unwrap();
+        assert_eq!(entry.command, core);
+        assert_eq!(entry.args, expected);
+    } else {
+        assert!(profile_entry.is_none());
+    }
+
+    // The default socket: no session socket, byte-identical arguments.
+    let stock = config(home, home.join(PROFILE), paths::default_socket(home));
+    let app = profile_installer(home, &stock, false).with_copilot_executable(Some(core.clone()));
+    assert!(app.copilot_session_socket().is_none());
+    let args = crate::copilot_dispatch::peer::arguments(
+        &b,
+        app.copilot_development(),
+        app.copilot_session_socket().as_deref(),
+    );
+    assert_eq!(args, plain);
+    if cfg!(any(target_os = "macos", windows)) {
+        assert_eq!(copilot_stdio(&app).unwrap().args, plain);
+    }
+    let _ = fs::remove_dir_all(short("copilotsock"));
+}
