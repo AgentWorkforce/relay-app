@@ -6,9 +6,10 @@ import Foundation
 ///
 /// The source is Relaycast's `GET /v1/messages/{id}/deliveries`: the
 /// sender's view of every recipient's durable delivery row. Software
-/// acceptance (`accepted_at`) shows as "Accepted". "Read" means only that
-/// the recipient agent's adapter attested an explicit consume action for
-/// this exact delivery; it is not a statement that a human read anything.
+/// acceptance (`accepted_at`) shows as "Delivered" with its time. "Read"
+/// shows the time the consume was recorded, and means only that the
+/// recipient agent's adapter attested an explicit consume action for this
+/// exact delivery; it is not a statement that a human read anything.
 /// Nothing else in the row stands for either: `state: consumed` is the
 /// recipient's software acking it, `read_at` is a conversation read cursor
 /// (an ack sets it too), `replied` is a linked reply, and `delivered_at` is
@@ -62,33 +63,58 @@ struct OutgoingReceipt: Equatable, Sendable {
     /// (another or no `message_id`, malformed), or whose matched row has an
     /// absent or unrecognised `state`, changes nothing.
     static func applying(_ data: Any, for binding: OutgoingReceiptBinding, kept: OutgoingReceipt?) -> OutgoingReceipt? {
-        let decoded = decode(deliveries: data, for: binding, pinnedDelivery: kept?.deliveryID)
+        applying(data, to: binding.target, kept: kept)
+    }
+
+    static func applying(_ data: Any, to target: OutgoingReceiptTarget, kept: OutgoingReceipt?) -> OutgoingReceipt? {
+        let decoded = decode(deliveries: data, to: target, pinnedDelivery: kept?.deliveryID)
         if decoded.settlement != .unknown { return decoded }
         // The row was matched but its `state` is absent or not one the
         // contract defines (queued, delivered, consumed, replied, failed;
         // or a dead-lettered `status`): it grants nothing and withdraws
         // nothing. Every recognised state decodes to a settlement.
         if decoded.deliveryID != nil { return kept }
-        guard let kept, isAnswer(data, for: binding) else { return kept }
+        guard let kept, isAnswer(data, for: target) else { return kept }
         return OutgoingReceipt(deliveryID: kept.deliveryID)
     }
 
-    /// Whether `data` is a deliveries answer for exactly `binding.message`.
-    static func isAnswer(_ data: Any, for binding: OutgoingReceiptBinding) -> Bool {
+    /// Whether `data` is a deliveries answer for exactly `target.message`.
+    private static func isAnswer(_ data: Any, for target: OutgoingReceiptTarget) -> Bool {
         guard let data = data as? [String: Any] else { return false }
-        return data["message_id"] as? String == binding.message && data["deliveries"] is [[String: Any]]
+        return data["message_id"] as? String == target.message && data["deliveries"] is [[String: Any]]
     }
 
-    /// The wording under the latest outgoing message: "Read" for a proven
-    /// explicit consume on an accepted row, "Accepted" for an accepted row,
-    /// and "Could not deliver" for a failed row. Unknown and pending receipts
-    /// retain the confirmed send state. Never "Delivered".
-    func label(sendState: String) -> String {
+    /// The wording under an outgoing message: "Delivered 14:02" for an
+    /// accepted row, "Delivered 14:02 · Read 14:05" once an explicit consume
+    /// is proven on it, and "Could not deliver" for a failed row. A row not
+    /// accepted yet keeps the confirmed send state. Without evidence the
+    /// send state says so: "Sent · delivery unknown", never "Read".
+    /// A time on another day than `sentAt` carries its date.
+    func label(sendState: String, sentAt: Date? = nil) -> String {
         switch settlement {
-        case .accepted: return explicitConsume == nil ? "Accepted" : "Read"
+        case .accepted(let at):
+            let delivered = "Delivered \(Self.time(at, sentAt: sentAt))"
+            guard let explicitConsume else { return delivered }
+            return "\(delivered) · Read \(Self.time(explicitConsume.consume.recordedAt, sentAt: sentAt))"
         case .failed: return "Could not deliver"
-        case .unknown, .pending: return sendState
+        case .pending: return sendState
+        case .unknown: return "\(sendState) · delivery unknown"
         }
+    }
+
+    /// The hour and minute as the device writes them, after the day when it
+    /// is not the day the message was sent.
+    static func time(_ date: Date, sentAt: Date?) -> String {
+        let time = date.formatted(.dateTime.hour().minute())
+        guard let sentAt, !Calendar.current.isDate(date, inSameDayAs: sentAt) else { return time }
+        return "\(date.formatted(.dateTime.month(.abbreviated).day())) \(time)"
+    }
+
+    /// How long to wait before asking again about a row still on screen: a
+    /// recent message often gains its receipt soon, an old one rarely.
+    static func recheckDelay(sentAt: Date?, now: Date = Date()) -> TimeInterval {
+        guard let sentAt, now.timeIntervalSince(sentAt) < 3600 else { return 300 }
+        return 30
     }
 
     /// Decodes the deliveries answer (`data` of the response) for `binding`.
@@ -106,21 +132,26 @@ struct OutgoingReceipt: Equatable, Sendable {
     /// delivery settlement v1); anything less is simply not a consume.
     static func decode(deliveries data: Any, for binding: OutgoingReceiptBinding,
                        pinnedDelivery: String? = nil) -> OutgoingReceipt {
+        decode(deliveries: data, to: binding.target, pinnedDelivery: pinnedDelivery)
+    }
+
+    static func decode(deliveries data: Any, to target: OutgoingReceiptTarget,
+                       pinnedDelivery: String? = nil) -> OutgoingReceipt {
         guard let data = data as? [String: Any],
-              let messageID = data["message_id"] as? String, messageID == binding.message,
+              let messageID = data["message_id"] as? String, messageID == target.message,
               let rows = data["deliveries"] as? [[String: Any]] else { return .unknown }
-        let recipient = binding.recipient
+        let recipient = target.recipient
         var mine: [[String: Any]] = []
         for row in rows {
             let id = row["agent_id"] as? String ?? ""
-            if id == recipient.agentID { mine.append(row); continue }
+            if !id.isEmpty, id == recipient.agentID { mine.append(row); continue }
             if (row["agent_name"] as? String) == recipient.name { return .unknown }
         }
         // The delivery the send named, or the row an earlier answer was read
         // from, selects exactly one of the recipient's rows. Without either,
         // the recipient must have exactly one row: of two or more (a retried
         // delivery, say) none is picked.
-        let candidates = (binding.delivery ?? pinnedDelivery).map { named in
+        let candidates = (target.delivery ?? pinnedDelivery).map { named in
             mine.filter { ($0["id"] as? String) == named }
         } ?? mine
         // A row without its own non-empty `id` cannot be pinned, so it is not
@@ -142,11 +173,11 @@ struct OutgoingReceipt: Equatable, Sendable {
         }
         // A dead-lettered row is failed whatever its state says.
         if (row["status"] as? String) == "dead_lettered" { receipt.settlement = .failed }
-        if case .accepted = receipt.settlement, binding.recipientIsAgent,
+        if case .accepted = receipt.settlement, target.recipientIsAgent,
            let deliveryID = row["id"] as? String,
            let settlement = RecordedDeliveryEvidence(row["settlement"]),
            let consume = RecordedDeliveryEvidence(row["explicit_consume"]) {
-            receipt.explicitConsume = ExplicitConsume(settlement: settlement, consume: consume, messageID: binding.message,
+            receipt.explicitConsume = ExplicitConsume(settlement: settlement, consume: consume, messageID: target.message,
                                                       recipientAgentID: recipient.agentID, deliveryID: deliveryID)
         }
         return receipt
@@ -264,6 +295,26 @@ struct OutgoingRecipient: Hashable, Sendable {
     }
 }
 
+/// The one message and recipient a deliveries answer is read for.
+struct OutgoingReceiptTarget: Hashable, Sendable {
+    let message: String
+    let recipient: OutgoingRecipient
+    let recipientIsAgent: Bool
+    /// The delivery the send's answer named, when known.
+    var delivery: String?
+
+    /// The target for a message in an agent's session log, which names its
+    /// recipient but not the recipient's ID: the ID is that of the answer's
+    /// rows under the name. Unless those rows all have one ID it is empty,
+    /// which matches no row.
+    static func named(_ name: String, isAgent: Bool, message: String, in data: Any) -> OutgoingReceiptTarget {
+        let rows = (data as? [String: Any])?["deliveries"] as? [[String: Any]] ?? []
+        let ids = Set(rows.filter { ($0["agent_name"] as? String) == name }.map { $0["agent_id"] as? String ?? "" })
+        return OutgoingReceiptTarget(message: message, recipient: OutgoingRecipient(name: name, agentID: ids.count == 1 ? ids.first! : ""),
+                                     recipientIsAgent: isAgent)
+    }
+}
+
 /// The person a message is sent as, by immutable IDs: the person's
 /// Relaycast agent ID (`identity.agentId` of the Cloud credential), the
 /// Cloud workspace ID and the Relaycast server. A name, a token slot or
@@ -329,7 +380,11 @@ struct OutgoingReceiptBinding: Hashable, Sendable {
     /// type, or no record never shows "Read".
     let recipientIsAgent: Bool
 
-    /// The binding for the latest outgoing message in `agent`'s open direct
+    var target: OutgoingReceiptTarget {
+        OutgoingReceiptTarget(message: message, recipient: recipient, recipientIsAgent: recipientIsAgent, delivery: delivery)
+    }
+
+    /// The binding for an outgoing message in `agent`'s open direct
     /// conversation, or nil when it may not be looked up. The message's
     /// original sender must be the signed-in person (`signedIn`), shown by
     /// either the record of its send through this app in this identity

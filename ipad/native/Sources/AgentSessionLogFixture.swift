@@ -27,6 +27,15 @@ enum AgentSessionLogFixture {
             if reads > 1 { rows.insert(message("relay-3", sender: "scout", text: "The latest receipt arrived.", offset: 3), at: 0) }
             return rows
         }
+        // The scout read the builder's message; the builder's software took
+        // the scout's first one. The live third message has no evidence.
+        let sent = { (minutes: Double) in observed.addingTimeInterval(minutes * 60).ISO8601Format() }
+        if path == "/messages/relay-2/deliveries" {
+            return RelayUITestFixture.deliveries("relay-2", to: "scout", agentID: "fixture-scout", accepted: sent(1), consumed: sent(3))
+        }
+        if path == "/messages/relay-1/deliveries" {
+            return RelayUITestFixture.deliveries("relay-1", to: "builder", agentID: "fixture-builder", accepted: sent(1), consumed: nil)
+        }
         if path.hasPrefix("/console/messages?") {
             return [["id": "log-1", "message_id": "relay-channel-1", "agent_id": "fixture-builder",
                      "channel_name": "launch", "delivery_kind": "channel", "text": "Posted the verification summary.",
