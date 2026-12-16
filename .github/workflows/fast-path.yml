@@ -24,10 +24,14 @@
 # restore-only, so an unreviewed ref never seeds a cache CI or Release reads.
 # Desktop CI is unchanged.
 name: fast-path
-run-name: fast-path ${{ inputs.ref }} (${{ inputs.reason }})
+run-name: fast-path ${{ inputs.mac-core-only && 'mac-core-only' || 'full' }} ${{ inputs.ref }} (${{ inputs.reason }})
 on:
   workflow_dispatch:
     inputs:
+      mac-core-only:
+        description: Check only the ARM64 macOS core when the local Mac is busy (partial check)
+        type: boolean
+        default: false
       ref:
         description: Branch, tag or commit to check (a review branch is fine)
         required: true
@@ -70,6 +74,7 @@ jobs:
         run: bash scripts/check-open-source.sh
 
   shellcheck:
+    if: ${{ !inputs.mac-core-only }}
     name: Shell scripts
     needs: source
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -137,6 +142,7 @@ jobs:
           npm --prefix flows run -s check
 
   probe:
+    if: ${{ !inputs.mac-core-only }}
     name: Probe
     needs: source
     # The heaviest Rust lane (two crates' tests plus rust-oleum).
@@ -211,6 +217,7 @@ jobs:
           git diff --exit-code
 
   linux-core:
+    if: ${{ !inputs.mac-core-only }}
     name: Linux core (x64)
     needs: source
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -277,6 +284,7 @@ jobs:
           retention-days: 7
 
   linux-tests:
+    if: ${{ !inputs.mac-core-only }}
     name: Linux tests (x64)
     needs: [source, linux-core]
     # Ubuntu 22.04 ships GTK 4.6, the oldest the app runs on (Desktop CI uses
@@ -394,6 +402,7 @@ jobs:
 
   # Unsigned build check only: the packages are not uploaded.
   linux-package:
+    if: ${{ !inputs.mac-core-only }}
     name: Linux package (x64)
     needs: [source, linux-core]
     runs-on: blacksmith-4vcpu-ubuntu-2204
@@ -445,6 +454,7 @@ jobs:
             --app app-build/agent-relay --probe probe-build/agent-relay-probe --out out
 
   macos-swift-tests:
+    if: ${{ !inputs.mac-core-only }}
     name: macOS Swift tests (arm64)
     needs: source
     runs-on: blacksmith-6vcpu-macos-15
@@ -529,6 +539,7 @@ jobs:
         run: bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --lib
 
   windows-tests:
+    if: ${{ !inputs.mac-core-only }}
     name: Windows tests (x64)
     needs: source
     # Blacksmith Windows is a public beta with x64 only.
@@ -605,10 +616,14 @@ jobs:
           REF: ${{ inputs.ref }}
           SHA: ${{ needs.source.outputs.sha }}
           REASON: ${{ inputs.reason }}
+          MAC_CORE_ONLY: ${{ inputs.mac-core-only }}
           RESULTS: ${{ toJSON(needs) }}
         run: |
           {
             echo "### relay-app fast path"
+            if [[ "$MAC_CORE_ONLY" == true ]]; then
+              echo "**Partial check. Only public source and macOS ARM64 core tests were requested.**"
+            fi
             echo "- ref: \`$REF\` at \`$SHA\`"
             echo "- reason: $REASON"
             echo "- published: nothing (checks only; Desktop Release is the only way to publish)"
@@ -618,4 +633,9 @@ jobs:
             echo "| --- | --- |"
             printf '%s' "$RESULTS" | jq -r 'to_entries[] | "| \(.key) | \(.value.result) |"'
           } >> "$GITHUB_STEP_SUMMARY"
-          printf '%s' "$RESULTS" | jq -e 'all(.[]; .result == "success")' >/dev/null
+          if [[ "$MAC_CORE_ONLY" == true ]]; then
+            jq -e '.source.result == "success" and .["macos-core-tests"].result == "success" and
+              (del(.source, .["macos-core-tests"]) | all(.[]; .result == "skipped"))' <<< "$RESULTS" >/dev/null
+          else
+            jq -e 'all(.[]; .result == "success")' <<< "$RESULTS" >/dev/null
+          fi

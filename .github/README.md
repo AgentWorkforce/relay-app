@@ -1,6 +1,6 @@
 # GitHub Actions: CI, candidate preparation and releases
 
-CI and release builds run on GitHub-hosted runners. Each job picks its runner
+CI and release builds default to GitHub-hosted runners. Each job picks its runner
 from a repository Actions variable and falls back to the GitHub-hosted label
 below when the variable is unset, so moving a lane is a settings change.
 Read-only jobs use `CI_LINUX_*`; release publishing and changelog promotion use
@@ -42,6 +42,39 @@ Set a variable under repository Settings → Secrets and variables → Actions �
 Variables, or with `gh variable set NAME --body VALUE`; delete it to return its
 jobs to the default on the next run. The defaults apply when a variable is
 empty, not when a configured runner is unavailable.
+
+### Disposable snapshot runners
+
+Keep the shared runner variables above on hosted capacity. A separate,
+default-off path can move one unsigned Linux x64 job (tests first, otherwise
+packaging) and one macOS ARM64 core test job per trusted snapshot. Direct
+pushes, pull requests, release calls, Cloud requests, signing and publishing
+stay on their existing paths. A snapshot selected for local work cannot
+supply the evidence used to skip checks on main.
+
+Use this only on a trusted dispatcher with the current GitHub CLI, permission
+to list repository runners and preconfigured SSH access to the Linux
+controller. After the isolated image and controller have passed their
+checks, set the repository variables `CI_SNAPSHOT_LINUX_LABEL` and/or
+`CI_SNAPSHOT_MAC_LABEL` to the dedicated runner labels (`<host>-relay`).
+Set the corresponding `RELAY_CI_LINUX_HOST` and/or `RELAY_CI_MAC_HOST` in
+the dispatcher's environment. Enable `RELAY_SNAPSHOT_FLEET=enabled` there
+and `CI_SNAPSHOT_FLEET=enabled` in the repository. Unset the repository
+switch to disable new admissions. Never use the release runner variables
+for a disposable guest.
+
+The snapshot watcher requests a single Linux guest and checks GitHub for
+one matching online, idle registration per configured host. Missing access,
+a busy host or an observation older than two minutes keeps the affected
+jobs hosted. This check does not reserve the runner. If a local job stays
+queued for three minutes, the watcher checks its dispatch receipt and
+commit again before cancelling its own run and rerunning the entire matrix
+once on hosted capacity. The watcher must remain running for that recovery.
+Without a dispatch receipt, use **Re-run all jobs** after cancellation.
+
+For an urgent ARM64 core check, select `mac-core-only` in the Blacksmith
+fast path. It still requires fast-path environment approval. This partial
+result cannot substitute for Desktop CI.
 
 ## Parallel CI lanes and required checks
 

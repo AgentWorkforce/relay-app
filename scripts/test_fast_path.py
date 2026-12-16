@@ -19,6 +19,15 @@ class FastPathTests(unittest.TestCase):
         self.doc = yaml.safe_load(self.text)
         self.jobs = self.doc['jobs']
 
+    def test_partial_mac_check_is_opt_in_and_keeps_the_approval(self):
+        trigger = self.doc.get("on", self.doc.get(True))["workflow_dispatch"]
+        self.assertIs(trigger["inputs"]["mac-core-only"]["default"], False)
+        for name, job in self.jobs.items():
+            if name in ("source", "macos-core-tests"):
+                self.assertNotIn("if", job)
+            elif name != "summary":
+                self.assertEqual(job["if"], "${{ !inputs.mac-core-only }}", name)
+
     def test_workflow_dispatch_is_the_only_trigger(self):
         # PyYAML reads the bare `on:` key as True.
         triggers = self.doc.get('on', self.doc.get(True))

@@ -53,6 +53,10 @@ on:
         required: false
   workflow_dispatch:
     inputs:
+      idle-fleet:
+        description: 'Trusted snapshot dispatcher only. Idle pool and observation time in seconds.'
+        type: string
+        default: ''
       request-id:
         description: 'Cloud orchestration request ID.'
         required: false
@@ -155,6 +159,8 @@ jobs:
       # Reads earlier Desktop CI runs to find the last commit main passed.
       actions: read
     outputs:
+      local-linux: ${{ steps.fleet.outputs.linux }}
+      local-mac: ${{ steps.fleet.outputs.mac }}
       reused-run: ${{ steps.reuse.outputs.reused-run }}
       shell: ${{ steps.reuse.outputs.shell || steps.changes.outputs.shell }}
       probe: ${{ steps.reuse.outputs.probe || steps.changes.outputs.probe }}
@@ -178,6 +184,29 @@ jobs:
           persist-credentials: false
           # Fetch authenticated history during checkout, before credentials are removed.
           fetch-depth: 0
+
+      # Never accept a runner label from a dispatch. Only a fresh observation
+      # can select either fixed pool, and a rerun always goes back to hosted.
+      - name: Admit trusted snapshot tests
+        id: fleet
+        if: >-
+          vars.CI_SNAPSHOT_FLEET == 'enabled' && inputs.idle-fleet &&
+          github.repository == 'AgentWorkforce/relay-app' &&
+          github.event_name == 'workflow_dispatch' && github.run_attempt == '1' &&
+          github.workflow_ref == format('{0}/.github/workflows/desktop-ci.yml@{1}', github.repository, github.ref) &&
+          inputs.full-matrix && inputs.base-sha && !inputs.request-id &&
+          inputs.probe-version == '0.0.0' && !inputs.release-analytics && !inputs.core-only && !inputs.reuse-linux-core
+        env:
+          OBSERVATION: ${{ inputs.idle-fleet }}
+        shell: bash
+        run: |
+          [[ "$GITHUB_REF" == "refs/heads/ci/${GITHUB_SHA:0:12}" ]] || exit 0
+          [[ "$OBSERVATION" =~ ^(linux|mac|both):([1-9][0-9]{9})$ ]] || exit 0
+          pool=${BASH_REMATCH[1]}
+          age=$(( $(date +%s) - BASH_REMATCH[2] ))
+          (( age >= 0 && age <= 120 )) || exit 0
+          if [[ "$pool" != mac ]]; then echo linux=true >> "$GITHUB_OUTPUT"; fi
+          if [[ "$pool" != linux ]]; then echo mac=true >> "$GITHUB_OUTPUT"; fi
 
       - name: Select native architectures
         id: matrices
@@ -775,7 +804,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos_core == 'true'
     name: macOS core tests (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ needs.changes.outputs.local-mac == 'true' && matrix.arch == 'arm64' && vars.CI_SNAPSHOT_MAC_LABEL || matrix.runner }}
     permissions:
       contents: read
     strategy:
@@ -783,17 +812,31 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.macos-matrix) }}
     steps:
+      - name: Limit disposable guest builds
+        if: runner.environment == 'self-hosted'
+        run: |
+          printf '%s\n' CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 >> "$GITHUB_ENV"
+      - name: Fetch public snapshot without checkout credentials
+        if: runner.environment == 'self-hosted'
+        run: |
+          git init -q .
+          git fetch --no-tags --depth=1 https://github.com/AgentWorkforce/relay-app.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Check out
+        if: runner.environment != 'self-hosted'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install the Rust toolchain
+        if: runner.environment != 'self-hosted'
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: ${{ matrix.rust_target }}
 
       - name: Cache the probe build
+        if: runner.environment != 'self-hosted'
         uses: ./.github/actions/rust-lane-cache
         with:
           legacy-key: probe-${{ matrix.arch }}-macos
@@ -1095,7 +1138,7 @@ jobs:
     name: Linux package (${{ matrix.arch }})
     # Ubuntu 22.04 ships GTK 4.6, the oldest the app runs on: the app is
     # built and tested against it, natively for each architecture.
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ needs.changes.outputs.local-linux == 'true' && matrix.arch == 'x64' && needs.changes.outputs.linux != 'true' && needs.changes.outputs.linux_integration != 'true' && vars.CI_SNAPSHOT_LINUX_LABEL || matrix.runner }}
     permissions:
       contents: read
     strategy:
@@ -1105,22 +1148,37 @@ jobs:
     env:
       GLIBC_FLOOR: "2.34"
     steps:
+      - name: Limit disposable guest builds
+        if: runner.environment == 'self-hosted'
+        run: |
+          printf '%s\n' CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 >> "$GITHUB_ENV"
+      - name: Fetch public snapshot without checkout credentials
+        if: runner.environment == 'self-hosted'
+        run: |
+          git init -q .
+          git fetch --no-tags --depth=1 https://github.com/AgentWorkforce/relay-app.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Check out
+        if: runner.environment != 'self-hosted'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install GTK 4 and Xvfb
+        if: runner.environment != 'self-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libgtk-4-dev librsvg2-common pkg-config xvfb
 
       - name: Install the Rust toolchain
+        if: runner.environment != 'self-hosted'
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: ${{ matrix.rust_target }}
 
       - name: Cache the probe build
+        if: runner.environment != 'self-hosted'
         uses: ./.github/actions/rust-lane-cache
         with:
           legacy-key: linux-gtk4-${{ matrix.arch }}-linux
@@ -1173,7 +1231,7 @@ jobs:
     name: Linux tests (${{ matrix.arch }})
     # Ubuntu 22.04 ships GTK 4.6, the oldest the app runs on: the app is
     # tested against it. Selected GTK and integration checks share one build.
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ needs.changes.outputs.local-linux == 'true' && matrix.arch == 'x64' && vars.CI_SNAPSHOT_LINUX_LABEL || matrix.runner }}
     permissions:
       contents: read
     strategy:
@@ -1183,22 +1241,37 @@ jobs:
     env:
       GLIBC_FLOOR: "2.34"
     steps:
+      - name: Limit disposable guest builds
+        if: runner.environment == 'self-hosted'
+        run: |
+          printf '%s\n' CARGO_BUILD_JOBS=4 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 >> "$GITHUB_ENV"
+      - name: Fetch public snapshot without checkout credentials
+        if: runner.environment == 'self-hosted'
+        run: |
+          git init -q .
+          git fetch --no-tags --depth=1 https://github.com/AgentWorkforce/relay-app.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Check out
+        if: runner.environment != 'self-hosted'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Install GTK 4 and Xvfb
+        if: runner.environment != 'self-hosted'
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends libgtk-4-dev librsvg2-common pkg-config xvfb
 
       - name: Install the Rust toolchain
+        if: runner.environment != 'self-hosted'
         uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           targets: ${{ matrix.rust_target }}
 
       - name: Cache the probe build
+        if: runner.environment != 'self-hosted'
         uses: ./.github/actions/rust-lane-cache
         with:
           legacy-key: linux-gtk4-${{ matrix.arch }}-linux
@@ -1526,6 +1599,7 @@ jobs:
     # Reruns use a separate artifact per attempt; stale attempts never count.
     needs: [changes, open-source, shellcheck, probe, linux-core, macos-package, macos-swift-tests, macos-core-tests, windows-package, windows-tests, linux-package, linux-tests, macos, windows, linux, linux-probe-glibc]
     if: >-
+      needs.changes.outputs.local-linux != 'true' && needs.changes.outputs.local-mac != 'true' &&
       always() && !failure() && !cancelled() &&
       github.event_name == 'workflow_dispatch' && inputs.full-matrix &&
       !inputs.skip-packages && !inputs.core-only && !inputs.reuse-linux-core &&
