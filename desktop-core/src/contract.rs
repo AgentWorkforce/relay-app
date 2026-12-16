@@ -12,6 +12,7 @@ pub mod cursor_cloud;
 pub mod platform;
 pub mod replicas;
 pub mod service_callers;
+pub mod share;
 pub mod skip_panel;
 pub mod tool_integrations;
 pub mod work_groups;
@@ -63,6 +64,7 @@ methods! {
     // Workspace and account.
     AccountStatus = "account.status", NoParams => agent_relay_node::relay::contract::account::SignInReport;
     AccountMcpHeaders = "account.mcp_headers", McpHeadersParams => McpHeaders;
+    ShareCall = "share.call", share::ShareRequest => serde_json::Value;
     AccountFeedHeaders = "account.feed_headers", FeedHeadersParams => FeedHeaders;
     AccountSignIn = "account.sign_in", account::SignInRequest => agent_relay_node::relay::contract::account::SignInReport;
     AccountLoginConfig = "account.login_config", NoParams => account::LoginConfig;
