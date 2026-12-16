@@ -349,9 +349,9 @@ final class OutgoingReceiptClientTests: XCTestCase {
 
         let outcome = await client.send("Invented text", attachments: [], to: agent)
         XCTAssertEqual(outcome, .accepted(messageID: "m_sent"))
-        await waitUntil { client.deliveryLabel(to: agent) == "Accepted" }
+        await waitUntil { client.deliveryWord(to: agent) == "Delivered" }
 
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
         XCTAssertEqual(lookups, [.init(method: "GET", path: "/messages/m_sent/deliveries", token: firstToken)],
                        "one lookup, as the person who sent it")
         XCTAssertTrue(readers.isEmpty)
@@ -368,7 +368,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         await waitUntil { !self.lookups.isEmpty }
         try? await Task.sleep(for: .milliseconds(100))
         XCTAssertFalse(lookups.isEmpty)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
         XCTAssertTrue(client.outgoingReceipts.isEmpty)
     }
 
@@ -392,7 +392,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         await signIn()
         let agent = try await openConversation()
         XCTAssertEqual(lookups.map(\.token), [firstToken])
-        return client.deliveryLabel(to: agent)
+        return client.deliveryWord(to: agent)
     }
 
     func testReadOnlyForARecipientTypedAsAnAgent() async throws {
@@ -404,19 +404,19 @@ final class OutgoingReceiptClientTests: XCTestCase {
     func testReadIsNotShownForAPerson() async throws {
         net.peerType = "human"
         let label = try await labelWithConsumeEvidence()
-        XCTAssertEqual(label, "Accepted")
+        XCTAssertEqual(label, "Delivered")
     }
 
     func testReadIsNotShownWhenTheRosterStatesNoType() async throws {
         net.peerType = nil
         let label = try await labelWithConsumeEvidence()
-        XCTAssertEqual(label, "Accepted")
+        XCTAssertEqual(label, "Delivered")
     }
 
     func testReadIsNotShownWhenTheTypeIsUnrecognised() async throws {
         net.peerType = "service"
         let label = try await labelWithConsumeEvidence()
-        XCTAssertEqual(label, "Accepted")
+        XCTAssertEqual(label, "Delivered")
     }
 
     // MARK: Which row
@@ -447,12 +447,12 @@ final class OutgoingReceiptClientTests: XCTestCase {
         await signIn()
         let agent = try await openConversation()
         XCTAssertEqual(lookups.count, 1)
-        return client.deliveryLabel(to: agent)
+        return client.deliveryWord(to: agent)
     }
 
     func testWithoutANamedDeliveryOneRowIsAccepted() async throws {
         let label = try await historyLabel(rows([("d_one", true)], message: "m_mine"))
-        XCTAssertEqual(label, "Accepted")
+        XCTAssertEqual(label, "Delivered")
     }
 
     func testWithoutANamedDeliveryAnAcceptedAndAQueuedRowAreAmbiguous() async throws {
@@ -475,12 +475,12 @@ final class OutgoingReceiptClientTests: XCTestCase {
         _ = await client.send("Invented text", attachments: [], to: agent)
         await waitUntil { !self.lookups.isEmpty }
         try? await Task.sleep(for: .milliseconds(100))
-        return client.deliveryLabel(to: agent)
+        return client.deliveryWord(to: agent)
     }
 
     func testANamedDeliverySelectsItsAcceptedRow() async throws {
         let label = try await sentLabel(rows([("d_other", false), ("d_sent", true)], message: "m_sent"))
-        XCTAssertEqual(label, "Accepted")
+        XCTAssertEqual(label, "Delivered")
     }
 
     func testANamedDeliveryDecidesEvenWhenAnotherRowIsAccepted() async throws {
@@ -491,7 +491,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
     func testTheRowReadFirstCannotBeReplacedByAnother() async throws {
         net.peerType = "agent"
         let label = try await historyLabel(rows([("d_one", true)], message: "m_mine"))
-        XCTAssertEqual(label, "Accepted")
+        XCTAssertEqual(label, "Delivered")
         let agent = try XCTUnwrap(client.conversations.first { $0.name == ReceiptNetwork.peer })
         // A later answer with a different single row, even one with a
         // proven consume, does not replace the row read first: the pinned
@@ -502,12 +502,12 @@ final class OutgoingReceiptClientTests: XCTestCase {
         let settled = await client.refreshDelivery(for: agent)
         XCTAssertFalse(settled)
         XCTAssertEqual(lookups.count, 2)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
         // The same row with a proven consume does.
         let same = consumeAnswer(delivery: "d_one")
         net.deliveries = { _ in (200, ["ok": true, "data": same]) }
         _ = await client.refreshDelivery(for: agent)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Read")
     }
 
     // MARK: Rows that are never looked up
@@ -528,7 +528,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         var agent = try await openConversation()
         XCTAssertNil(client.outgoingReceiptBinding(for: agent), "same name, another sender agent")
         XCTAssertTrue(lookups.isEmpty)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
 
         // The same row authored by the person's own agent ID is looked up;
         // with no send record, message and recipient decide.
@@ -536,7 +536,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         client.selectConversation(nil)
         agent = try await openConversation()
         XCTAssertEqual(lookups.map(\.token), [firstToken])
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
     }
 
     func testARelaunchWithATokenButNoStoredAgentIDAsksNothing() async throws {
@@ -558,7 +558,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         let agent = try await openConversation()
         XCTAssertNil(client.outgoingReceiptBinding(for: agent))
         XCTAssertTrue(lookups.isEmpty)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
     }
 
     // MARK: Refused, unavailable and offline lookups
@@ -573,7 +573,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
     }
 
     private func assertUnknown(_ agent: RelayAgent, lookups expected: [String], file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent", file: file, line: line)
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent", file: file, line: line)
         XCTAssertTrue(client.outgoingReceipts.isEmpty, "nothing cached", file: file, line: line)
         XCTAssertEqual(lookups.map(\.token), expected, file: file, line: line)
         XCTAssertTrue(workspaceKeyLookups.isEmpty, "never the workspace key", file: file, line: line)
@@ -618,7 +618,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
             token == second ? (200, ["ok": true, "data": row]) : (401, [:])
         }
         XCTAssertEqual(lookups.map(\.token), [firstToken, second], "one logical lookup and one same-person retry")
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
     }
 
     func testARefreshToAnotherPersonIsNotRetriedUnderIt() async throws {
@@ -648,7 +648,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID,
                        "the new credential's ID is not stored beside a token that was not saved")
         XCTAssertEqual(lookups.map(\.token), [firstToken], "nothing is asked under the other credential")
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
     }
 
     func testASignInWhoseIDSaveFailsRestoresThePreviousPair() async throws {
@@ -680,7 +680,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         XCTAssertEqual(readSecure("messagingAgentID"), ReceiptNetwork.personID)
         XCTAssertTrue(net.seen.allSatisfy { $0.token != other })
         XCTAssertEqual(lookups.map(\.token), [firstToken])
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
     }
 
     func testAnIDSaveFailingWithTheOldIDSurvivingOnSignInRestoresThePreviousPair() async throws {
@@ -767,7 +767,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
 
     func testAnAnswerAfterAnIdentitySwitchIsDropped() async throws {
         let agent = try await heldLookup { client.advanceSessionGeneration() }
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
     }
 
     func testAnAnswerAfterAWorkspaceSwitchIsDropped() async throws {
@@ -787,7 +787,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
             UserDefaults.standard.set("device", forKey: "relay.messagingIdentitySource")
             await client.resumePendingSignIn()
         }
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
     }
 
     // MARK: Overlapping and fresh lookups
@@ -808,7 +808,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
     /// then the older one. Returns the label after each.
     private func overlapping(newer: (Int, Any)?, older: (Int, Any)?) async throws -> (String, String) {
         let agent = try await openAgentRow(first: rows([("d_mine", false)], message: "m_mine"))
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
         net.holdDeliveries = true
         let first = Task { await client.refreshDelivery(for: agent) }
         await waitUntil { self.net.heldCount == 1 }
@@ -818,11 +818,11 @@ final class OutgoingReceiptClientTests: XCTestCase {
         net.deliveries = { _ in newer }
         net.releaseNewest()
         _ = await second.value
-        let afterNewer = client.deliveryLabel(to: agent)
+        let afterNewer = client.deliveryWord(to: agent)
         net.deliveries = { _ in older }
         net.releaseOldest()
         _ = await first.value
-        return (afterNewer, client.deliveryLabel(to: agent))
+        return (afterNewer, client.deliveryWord(to: agent))
     }
 
     func testAnOlderAcceptedAnswerArrivingLastDoesNotUndoRead() async throws {
@@ -835,8 +835,8 @@ final class OutgoingReceiptClientTests: XCTestCase {
     func testAnOlderReadAnswerArrivingLastDoesNotReplaceAccepted() async throws {
         let (afterNewer, afterOlder) = try await overlapping(newer: ok(acceptedRow(message: "m_mine", delivery: "d_mine")),
                                                              older: ok(consumeAnswer(delivery: "d_mine")))
-        XCTAssertEqual(afterNewer, "Accepted")
-        XCTAssertEqual(afterOlder, "Accepted")
+        XCTAssertEqual(afterNewer, "Delivered")
+        XCTAssertEqual(afterOlder, "Delivered")
     }
 
     func testAnOlderAcceptedAnswerArrivingLastDoesNotReplaceNotAccepted() async throws {
@@ -855,11 +855,11 @@ final class OutgoingReceiptClientTests: XCTestCase {
 
     func testAFreshAnswerWithoutAcceptedAtWithdrawsAccepted() async throws {
         let agent = try await openAgentRow(first: acceptedRow(message: "m_mine", delivery: "d_mine"))
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
         let queued = ok(rows([("d_mine", false)], message: "m_mine"))
         net.deliveries = { _ in queued }
         _ = await client.refreshDelivery(for: agent)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
     }
 
     func testAFreshAnswerWithRedactedConsumeIsAcceptedNotRead() async throws {
@@ -871,7 +871,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         let answer = ok(redacted)
         net.deliveries = { _ in answer }
         _ = await client.refreshDelivery(for: agent)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
     }
 
     func testAFreshAnswerWithoutThePinnedRowShowsTheSendStateAndKeepsThePin() async throws {
@@ -879,13 +879,13 @@ final class OutgoingReceiptClientTests: XCTestCase {
         let other = ok(acceptedRow(message: "m_mine", delivery: "d_other"))
         net.deliveries = { _ in other }
         _ = await client.refreshDelivery(for: agent)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
         _ = await client.refreshDelivery(for: agent)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent", "the other row never takes over")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent", "the other row never takes over")
         let back = ok(acceptedRow(message: "m_mine", delivery: "d_mine"))
         net.deliveries = { _ in back }
         _ = await client.refreshDelivery(for: agent)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
     }
 
     // MARK: A history load rechecks a final receipt once
@@ -905,11 +905,11 @@ final class OutgoingReceiptClientTests: XCTestCase {
 
     func testReopeningRechecksReadAndARedactedConsumeShowsAccepted() async throws {
         var agent = try await openAgentRow(first: consumeAnswer(delivery: "d_mine"))
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Read")
         let answer = redactedConsume()
         net.deliveries = { _ in answer }
         agent = try await reopen()
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
         XCTAssertEqual(lookups.count, 2)
     }
 
@@ -919,16 +919,16 @@ final class OutgoingReceiptClientTests: XCTestCase {
         net.deliveries = { _ in accepted }
         await signIn()
         var agent = try await openConversation()
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
         let queued = ok(rows([("d_mine", false)], message: "m_mine"))
         net.deliveries = { _ in queued }
         agent = try await reopen()
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Sent")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Sent")
     }
 
     func testOpeningRechecksAFinalRowOnceAndPeriodicLoadsDoNot() async throws {
         var agent = try await openAgentRow(first: consumeAnswer(delivery: "d_mine"))
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Read")
         XCTAssertEqual(lookups.count, 1)
         agent = try await reopen()
         XCTAssertEqual(lookups.count, 2, "opening the conversation rechecks the final row once")
@@ -943,12 +943,12 @@ final class OutgoingReceiptClientTests: XCTestCase {
         client.selectConversation(RelayAgent(conversation: ["participants": [["agent_name": "unit-receipt-elsewhere"]]]))
         agent = try await openConversation()
         XCTAssertEqual(lookups.count, 3)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Read")
     }
 
     func testAnOlderLookupArrivingAfterTheReopenLookupIsDropped() async throws {
         let agent = try await openAgentRow(first: consumeAnswer(delivery: "d_mine"))
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Read")
         net.holdDeliveries = true
         // An opening whose lookup is held, then another opening (newer).
         client.selectConversation(nil)
@@ -964,12 +964,12 @@ final class OutgoingReceiptClientTests: XCTestCase {
         net.deliveries = { _ in redacted }
         net.releaseNewest()
         await newer.value
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
         let read = ok(consumeAnswer(delivery: "d_mine"))
         net.deliveries = { _ in read }
         net.releaseOldest()
         await older.value
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted", "the older answer arriving last is dropped")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered", "the older answer arriving last is dropped")
     }
 
     // MARK: The recheck mark belongs to one opening
@@ -977,7 +977,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
     /// An agent row whose receipt is final (Read), opened once.
     private func finalRow() async throws -> RelayAgent {
         let agent = try await openAgentRow(first: consumeAnswer(delivery: "d_mine"))
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Read")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Read")
         XCTAssertEqual(lookups.count, 1)
         return agent
     }
@@ -1014,7 +1014,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         net.deliveries = { _ in (503, ["error": ["code": "unavailable"]]) }
         agent = try await reopen()
         XCTAssertEqual(lookups.count, 2, "the recheck was issued")
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Read", "and failed: nothing changes")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Read", "and failed: nothing changes")
         await client.loadHistory(for: agent)
         await client.loadHistory(for: agent)
         XCTAssertEqual(lookups.count, 2, "no second try in the same opening")
@@ -1055,7 +1055,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         XCTAssertEqual(client.receiptLookupsInFlight, 0)
         _ = await overlappingAgain(agent, newer: ok(consumeAnswer(delivery: "d_mine")),
                                    older: ok(acceptedRow(message: "m_mine", delivery: "d_mine")))
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Read", "the older answer arriving last is dropped")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Read", "the older answer arriving last is dropped")
         XCTAssertEqual(client.receiptLookupsInFlight, 0)
     }
 
@@ -1069,12 +1069,12 @@ final class OutgoingReceiptClientTests: XCTestCase {
         net.deliveries = { _ in newer }
         net.releaseNewest()
         _ = await second.value
-        let afterNewer = client.deliveryLabel(to: agent)
+        let afterNewer = client.deliveryWord(to: agent)
         net.deliveries = { _ in older }
         net.releaseOldest()
         _ = await first.value
         net.holdDeliveries = false
-        return (afterNewer, client.deliveryLabel(to: agent))
+        return (afterNewer, client.deliveryWord(to: agent))
     }
 
     func testAnOlderLookupFailingKeepsTheNewerOnesEntry() async throws {
@@ -1092,7 +1092,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         net.deliveries = { _ in read }
         net.releaseNewest()
         _ = await newer.value
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Read", "the newer answer still applies")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Read", "the newer answer still applies")
         XCTAssertEqual(client.receiptLookupsInFlight, 0)
     }
 
@@ -1116,7 +1116,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
 
     func testAPinnedRowWithNoStateKeepsAccepted() async throws {
         let agent = try await openAgentRow(first: acceptedRow(message: "m_mine", delivery: "d_mine"))
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
         var stateless = acceptedRow(message: "m_mine", delivery: "d_mine")
         var entries = stateless["deliveries"] as! [[String: Any]]
         entries[0]["state"] = nil
@@ -1125,7 +1125,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         net.deliveries = { _ in answer }
         _ = await client.refreshDelivery(for: agent)
         XCTAssertEqual(lookups.count, 2)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
     }
 
     // MARK: A refused request is never replayed as another person
@@ -1271,7 +1271,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         let unread = client.unreadConversationIDs
         let receipts = client.outgoingReceipts
         let session = client.sessionGeneration
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
 
         let first = firstToken
         net.refuse = { _, _, token in token == first }
@@ -1284,7 +1284,7 @@ final class OutgoingReceiptClientTests: XCTestCase {
         XCTAssertEqual(client.unreadConversationIDs, unread)
         XCTAssertEqual(client.outgoingReceipts, receipts)
         XCTAssertEqual(client.sessionGeneration, session)
-        XCTAssertEqual(client.deliveryLabel(to: agent), "Accepted")
+        XCTAssertEqual(client.deliveryWord(to: agent), "Delivered")
         await client.registerPushToken("unit-push-token")
         XCTAssertEqual(pushRegistrations(), 1, "push registration kept for the first person")
     }

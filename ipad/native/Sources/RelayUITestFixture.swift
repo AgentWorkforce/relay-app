@@ -21,6 +21,30 @@ enum RelayUITestFixture {
     static var personAgentID: String? {
         ProcessInfo.processInfo.arguments.contains("-RelayUITestPersonProof") ? "a_\(me)" : nil
     }
+    /// `-RelayUITestReceiptHistory`: earlier messages to the builder, one
+    /// read, one with no delivery evidence and one not accepted yet.
+    private static var receiptHistory: Bool { ProcessInfo.processInfo.arguments.contains("-RelayUITestReceiptHistory") }
+
+    /// A deliveries answer with one row: accepted at `accepted` (queued when
+    /// nil), with settlement and explicit consume evidence at `consumed`.
+    static func deliveries(_ message: String, to name: String, agentID: String, accepted: String?, consumed: String?) -> JSONObject {
+        var row: JSONObject = ["id": "d_\(message)", "agent_id": agentID, "agent_name": name,
+                               "status": accepted == nil ? "queued" : "acked", "state": accepted == nil ? "queued" : "consumed"]
+        if let accepted {
+            row["accepted_at"] = accepted
+            row["acked_at"] = accepted
+            row["read_at"] = accepted
+        }
+        if let consumed {
+            for (field, kind) in [("settlement", "native_accepted"), ("explicit_consume", "explicit_consume")] {
+                row[field] = ["message_id": message, "evidence_id": "e_\(kind)", "kind": kind, "adapter": "ui-adapter",
+                              "session_id": "session-\(name)", "turn_id": NSNull(), "source_at": NSNull(),
+                              "source_authority": NSNull(), "observed_at": consumed, "delivery_id": "d_\(message)",
+                              "recipient_agent_id": agentID, "recorded_at": consumed] as JSONObject
+            }
+        }
+        return ["message_id": message, "deliveries": [row]]
+    }
     private static var unreadOrder: Bool { ProcessInfo.processInfo.arguments.contains("-RelayUITestUnreadOrder") }
 
     static func prepare() {
@@ -80,27 +104,31 @@ enum RelayUITestFixture {
         // accepted the person's last message; the reviewer's has not.
         if path.hasPrefix("/dm/dm_builder/messages") {
             return [message("m_me_builder", from: me, text: "Ship it"), message("m_builder_1", from: "builder", text: "Build passed")]
+                + (receiptHistory ? [("waiting", "Tag the commit"), ("unproven", "Watch the checks"), ("read", "Start the build")].map {
+                    var row = message("m_me_builder_\($0.0)", from: me, text: $0.1)
+                    row["created_at"] = "2026-10-08T11:40:00.000Z"
+                    return row
+                } : [])
         }
         if path.hasPrefix("/dm/dm_reviewer/messages") {
             let history = [message("m_me_reviewer", from: me, text: "Thanks"), message("m_reviewer_1", from: "reviewer", text: "Review is done")]
             return newer ? [message("m_reviewer_2", from: "reviewer", text: "One more thing on the PR")] + history : history
         }
         if path == "/messages/m_me_builder/deliveries" {
-            var row: JSONObject = ["id": "d_me_builder", "agent_id": "a_builder", "agent_name": "builder", "status": "acked",
-                                   "state": "consumed", "accepted_at": "2026-10-08T12:00:00.000Z",
-                                   "acked_at": "2026-10-08T12:00:00.000Z", "read_at": "2026-10-08T12:00:00.000Z"]
             // `-RelayUITestConsumeEvidence`: the builder's adapter attested an explicit consume.
-            if ProcessInfo.processInfo.arguments.contains("-RelayUITestConsumeEvidence") {
-                for kind in ["native_accepted", "explicit_consume"] {
-                    row[kind == "native_accepted" ? "settlement" : "explicit_consume"] = [
-                        "message_id": "m_me_builder", "evidence_id": "e_\(kind)", "kind": kind, "adapter": "ui-adapter",
-                        "session_id": "session-builder", "turn_id": NSNull(), "source_at": NSNull(),
-                        "source_authority": NSNull(), "observed_at": "2026-10-08T12:00:00.000Z",
-                        "delivery_id": "d_me_builder", "recipient_agent_id": "a_builder",
-                        "recorded_at": "2026-10-08T12:00:00.000Z"] as JSONObject
-                }
+            return deliveries("m_me_builder", to: "builder", agentID: "a_builder", accepted: "2026-10-08T12:01:00.000Z",
+                              consumed: ProcessInfo.processInfo.arguments.contains("-RelayUITestConsumeEvidence")
+                                  ? "2026-10-08T12:04:00.000Z" : nil)
+        }
+        if receiptHistory {
+            switch path {
+            case "/messages/m_me_builder_read/deliveries":
+                return deliveries("m_me_builder_read", to: "builder", agentID: "a_builder",
+                                  accepted: "2026-10-08T11:41:00.000Z", consumed: "2026-10-08T11:43:00.000Z")
+            case "/messages/m_me_builder_waiting/deliveries":
+                return deliveries("m_me_builder_waiting", to: "builder", agentID: "a_builder", accepted: nil, consumed: nil)
+            default: break
             }
-            return ["message_id": "m_me_builder", "deliveries": [row]] as JSONObject
         }
         if path.hasSuffix("/readers") { return [JSONObject]() }
         if path.hasPrefix("/dm/") { return [JSONObject]() }
@@ -167,6 +195,10 @@ enum RelayUITestFixture {
             if ProcessInfo.processInfo.arguments.contains("-RelayUITestTypedAgent"),
                let index = roster.firstIndex(where: { $0["name"] as? String == "builder" }) {
                 roster[index]["type"] = "agent"
+                if AgentSessionLogFixture.enabled {
+                    roster.append(["name": "scout", "type": "agent", "status": "active", "address": "scout@test-mini-456",
+                                   "metadata": ["host": "test-mini", "session_id": "session-scout", "cli": "codex"]])
+                }
             }
             if OwnerApprovalFixture.enabled { roster.append(OwnerApprovalFixture.planner) }
             if unreadOrder { roster.append(UnreadOrder.tester) }
