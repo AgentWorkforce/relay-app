@@ -2882,6 +2882,105 @@ mod tests {
         );
     }
     #[test]
+    fn older_command_dispatch_table_preserves_its_arguments() {
+        // These are the verbs in the pinned older Connect client. The probe
+        // delegates them to that unchanged client when no Control seat is
+        // saved. Wait is new and observer is not an older Connect verb.
+        let old_id = "a".repeat(43);
+        let old_link = format!("https://older.example/connect/{old_id}");
+        let cases = [
+            (
+                "create",
+                vec!["create".into(), "--task".into(), "task".into()],
+            ),
+            (
+                "long create",
+                vec![
+                    "create".into(),
+                    "--task".into(),
+                    "task".into(),
+                    "--expires-in-minutes".into(),
+                    "43200".into(),
+                ],
+            ),
+            ("bare join", vec!["join".into(), old_id.clone()]),
+            ("link join", vec!["join".into(), old_link.clone()]),
+            ("join page", vec!["join".into(), format!("{old_link}/join")]),
+            ("send", vec!["send".into()]),
+            (
+                "send recovery",
+                vec![
+                    "send".into(),
+                    "--idempotency-key".into(),
+                    "saved-key".into(),
+                ],
+            ),
+            ("status", vec!["status".into()]),
+            ("json status", vec!["--json".into(), "status".into()]),
+            ("leave", vec!["leave".into()]),
+            ("end", vec!["end".into()]),
+            (
+                "extend",
+                vec!["extend".into(), "--minutes".into(), "7".into()],
+            ),
+        ];
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir
+            .path()
+            .join("no-core-socket")
+            .to_string_lossy()
+            .to_string();
+        let session = format!("older-dispatch-table-{}", std::process::id());
+        for (name, old_args) in cases {
+            let mut args = vec![
+                "--session".into(),
+                session.clone(),
+                "--socket".into(),
+                socket.clone(),
+            ];
+            args.extend(old_args.clone());
+            assert!(!handles(&args), "{name} must use the older command");
+            assert!(
+                matches!(
+                    route_after_expansion(&args, &args, false),
+                    ProbeConnectRoute::Legacy
+                ),
+                "{name}"
+            );
+            assert_eq!(legacy_arguments(&args), old_args, "{name} arguments");
+        }
+    }
+    #[test]
+    fn create_capability_table_distinguishes_old_off_and_control_sites() {
+        let cases = [
+            ("no core", None, false),
+            ("core timeout", None, false),
+            ("older core", Some(json!({"ok":true,"data":{}})), false),
+            (
+                "signed out",
+                Some(json!({"ok":false,"code":"sign_in_required"})),
+                false,
+            ),
+            (
+                "Control off",
+                Some(json!({"ok":true,"control":true,"enabled":false})),
+                true,
+            ),
+            (
+                "Control on",
+                Some(json!({"ok":true,"control":true,"enabled":true})),
+                true,
+            ),
+        ];
+        for (name, capability, expected) in cases {
+            assert_eq!(
+                capability.as_ref().is_some_and(handles_capability),
+                expected,
+                "{name}"
+            );
+        }
+    }
+    #[test]
     fn an_unstructured_proxy_auth_response_does_not_discard_a_saved_seat() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let site = format!("http://{}", listener.local_addr().unwrap());
