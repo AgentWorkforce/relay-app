@@ -4,7 +4,7 @@ use agent_relay_node::relay::{cf_access, cloud_http, websocket_tls};
 use serde_json::Value;
 use std::{io::Read, time::Duration};
 
-pub const MAX_PROJECTION: usize = 16 * 1024;
+pub const MAX_PROJECTION: usize = 128 * 1024;
 pub const MAX_ROOM: usize = 8 * 1024 * 1024;
 
 pub fn send_blocking(
