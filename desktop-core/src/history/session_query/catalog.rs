@@ -100,7 +100,7 @@ impl CatalogIndex {
             settings: settings_signature(path, home, relay_home),
             links: HashMap::new(),
         };
-        result.seed()?;
+        result.batch_projection(Self::seed)?;
         result.retention_current()?;
         result.refresh()?;
         Ok(result)
@@ -489,6 +489,7 @@ fn read_error(error: anyhow::Error) -> RpcError {
     }
 }
 
+mod batch;
 mod execution;
 mod projects;
 mod retention;

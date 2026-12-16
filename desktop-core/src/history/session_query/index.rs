@@ -80,11 +80,9 @@ impl Index {
 
     pub(super) fn get(&self, key: &str) -> Result<Option<LocalSessionRow>, RpcError> {
         self.db
-            .query_row(
-                "SELECT payload FROM rows WHERE key=? AND valid_to IS NULL",
-                [key],
-                |r| r.get::<_, String>(0),
-            )
+            .prepare_cached("SELECT payload FROM rows WHERE key=? AND valid_to IS NULL")
+            .map_err(|_| failed())?
+            .query_row([key], |r| r.get::<_, String>(0))
             .optional()
             .map_err(|_| failed())?
             .map(|s| serde_json::from_str(&s).map_err(|_| failed()))
@@ -99,10 +97,9 @@ impl Index {
         self.revision += 1;
         self.retired += self
             .db
-            .execute(
-                "UPDATE rows SET valid_to=? WHERE key=? AND valid_to IS NULL",
-                params![self.revision, key],
-            )
+            .prepare_cached("UPDATE rows SET valid_to=? WHERE key=? AND valid_to IS NULL")
+            .map_err(|_| failed())?
+            .execute(params![self.revision, key])
             .map_err(|_| failed())?;
         // Retain recent versions so unrelated incoming changes do not invalidate
         // an open cursor. Expire old cursors explicitly when the bounded history fills.
@@ -136,11 +133,11 @@ impl Index {
     }
     fn put_with_context(&mut self, row: LocalSessionRow, changed: bool) -> Result<(), RpcError> {
         let key = row.key();
-        let payload = serde_json::to_string(&row).map_err(|_| failed())?;
         let previous = self.get(&key)?;
         if !changed && previous.as_ref() == Some(&row) {
             return Ok(());
         }
+        let payload = serde_json::to_string(&row).map_err(|_| failed())?;
         self.adjust_facets(previous.as_ref(), Some(&row))?;
         self.retire(&key)?;
         let normalize = |s: String| (!s.is_empty() && s != "—").then(|| s.to_lowercase());
@@ -225,16 +222,14 @@ impl Index {
         }
         let placeholders = vec!["?"; values.len()].join(",");
         self.db
-            .execute(
-                &format!("INSERT INTO rows VALUES({placeholders})"),
-                rusqlite::params_from_iter(values),
-            )
+            .prepare_cached(&format!("INSERT INTO rows VALUES({placeholders})"))
+            .map_err(|_| failed())?
+            .execute(rusqlite::params_from_iter(values))
             .map_err(|_| failed())?;
         self.db
-            .execute(
-                "INSERT INTO search(rowid,text) VALUES(?,?)",
-                params![self.db.last_insert_rowid(), text],
-            )
+            .prepare_cached("INSERT INTO search(rowid,text) VALUES(?,?)")
+            .map_err(|_| failed())?
+            .execute(params![self.db.last_insert_rowid(), text])
             .map_err(|_| failed())?;
         Ok(())
     }
