@@ -50,8 +50,28 @@ final class DMThreadsClientTests: XCTestCase {
                 var root = row
                 root["reply_count"] = replies.count
                 root["last_reply_at"] = replies.compactMap { $0["created_at"] as? String }.max() ?? NSNull()
+                if let override = summaryOverride[id] {
+                    root["reply_count"] = override.count
+                    root["last_reply_at"] = override.lastAt
+                }
                 return root
             }
+        }
+
+        /// DM history pages read, as their query strings.
+        var historyQueries: [String] = []
+        /// Root summaries the server reports beyond the replies it serves.
+        var summaryOverride: [String: (count: Int, lastAt: String)] = [:]
+
+        /// 2026-11-01T11:00Z plus `seconds`: after the seed messages.
+        static func stamp(_ seconds: Int) -> String {
+            Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+                .format(Date(timeIntervalSince1970: 1_793_530_800 + TimeInterval(seconds)))
+        }
+
+        /// The value of `name` in the path's query, if any.
+        static func query(_ path: String, _ name: String) -> String? {
+            URLComponents(string: "https://fake" + path)?.queryItems?.first { $0.name == name }?.value
         }
 
         func conversation(holding id: String) -> String? {
@@ -66,15 +86,31 @@ final class DMThreadsClientTests: XCTestCase {
                 }
             }
             for id in ["dm_skip", "dm_lead"] where path.hasPrefix("/dm/\(id)/messages") {
-                return Array(summarized(history[id]!).reversed())
+                // Newest first; `before` and `after` are exclusive message IDs.
+                historyQueries.append(URLComponents(string: "https://fake" + path)?.query ?? "")
+                var rows = Array(summarized(history[id]!).reversed())
+                if let before = Self.query(path, "before"), let index = rows.firstIndex(where: { $0["id"] as? String == before }) {
+                    rows = Array(rows[(index + 1)...])
+                }
+                if let after = Self.query(path, "after"), let index = rows.firstIndex(where: { $0["id"] as? String == after }) {
+                    rows = Array(rows[..<index])
+                }
+                let limit = Self.query(path, "limit").flatMap(Int.init) ?? 50
+                return Array(rows.prefix(min(max(limit, 1), 100)))
             }
             if method == "GET", path.hasPrefix("/messages/"), path.contains("/replies") {
                 let root = String(path.dropFirst("/messages/".count).prefix { $0 != "/" })
                 threadReads.append(root)
                 guard let conversation = conversation(holding: root) else { return nil }
                 let rows = history[conversation]!
-                return ["parent": summarized(rows).first { $0["id"] as? String == root }!,
-                        "replies": rows.filter { $0["thread_id"] as? String == root }] as JSONObject
+                let parent = summarized(rows).first { $0["id"] as? String == root }!
+                // Oldest first; `after` is an exclusive message ID.
+                var replies = rows.filter { $0["thread_id"] as? String == root }
+                if let after = Self.query(path, "after"), let index = replies.firstIndex(where: { $0["id"] as? String == after }) {
+                    replies = Array(replies[(index + 1)...])
+                }
+                let limit = Self.query(path, "limit").flatMap(Int.init) ?? 50
+                return ["parent": parent, "replies": Array(replies.prefix(min(max(limit, 1), 100)))] as JSONObject
             }
             if method == "POST", path.hasPrefix("/messages/"), path.hasSuffix("/replies") {
                 let parent = String(path.dropFirst("/messages/".count).dropLast("/replies".count))
@@ -320,6 +356,71 @@ final class DMThreadsClientTests: XCTestCase {
         XCTAssertEqual(sent.thread.threadID, "skip-root")
         XCTAssertEqual(sent.thread.replyToMessageID, "skip-root")
         XCTAssertEqual(client.threadSummary(for: try message("skip-root"))?.replyCount, client.openThread?.replies.count)
+    }
+
+    func testManyNewerRepliesKeepTheRootAndItsChipInTheMainList() async throws {
+        // 150 replies newer than the root: the root is not on the first page.
+        for index in 0..<150 {
+            server.history["dm_skip"]!.append(FakeRelay.row("skip-many-\(index)", from: index.isMultiple(of: 2) ? "skip" : me,
+                                                            minute: 0, thread: "skip-root", replyTo: "skip-root"))
+            server.history["dm_skip"]![server.history["dm_skip"]!.count - 1]["created_at"] = FakeRelay.stamp(index)
+        }
+        _ = try await open("skip")
+        XCTAssertEqual(client.messages.map(\.id), ["skip-root", "skip-top"], "Both top-level messages show")
+        XCTAssertEqual(client.threadSummary(for: try message("skip-root"))?.replyCount, 152)
+        XCTAssertGreaterThan(server.historyQueries.count, 1, "Older pages were read")
+        XCTAssertTrue(server.historyQueries.dropFirst().allSatisfy { $0.contains("before=") })
+    }
+
+    func testARootBeyondThePagesReadIsReadOnItsOwnOncePerOpening() async throws {
+        // 1,050 newer replies: more than the pages read, all in one thread.
+        for index in 0..<1_050 {
+            var row = FakeRelay.row("skip-flood-\(index)", from: "skip", minute: 0, thread: "skip-root", replyTo: "skip-root")
+            row["created_at"] = FakeRelay.stamp(index)
+            server.history["dm_skip"]!.append(row)
+        }
+        let skip = try await open("skip")
+        XCTAssertEqual(server.historyQueries.count, DMHistoryPaging.maxPages)
+        XCTAssertEqual(client.messages.first?.id, "skip-root", "The root shows, oldest first")
+        XCTAssertEqual(client.threadSummary(for: try message("skip-root"))?.replyCount, 1_052)
+        XCTAssertEqual(server.threadReads, ["skip-root"], "Read through the thread endpoint")
+        await client.loadHistory(for: skip)
+        XCTAssertEqual(server.threadReads, ["skip-root"], "Kept for the opening, not read again")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        XCTAssertEqual(client.openThread?.replies.count, 1_052)
+    }
+
+    func testAShortConversationReadsOnePage() async throws {
+        _ = try await open("skip")
+        XCTAssertEqual(server.historyQueries, ["limit=100"], "A history shorter than a page needs no older page")
+    }
+
+    func testALongThreadLoadsEveryReply() async throws {
+        for index in 0..<1_050 {
+            var row = FakeRelay.row("lead-long-\(index)", from: "layered-lead", minute: 0, thread: "lead-root", replyTo: "lead-root")
+            row["created_at"] = FakeRelay.stamp(index)
+            server.history["dm_lead"]!.append(row)
+        }
+        let lead = try await open("layered-lead")
+        client.openThread(for: try message("lead-root"), in: lead)
+        await client.loadThread()
+        XCTAssertEqual(client.openThread?.replies.count, 1_051, "Past 1,000 replies every reply loads")
+        XCTAssertEqual(client.openThread?.replies.last?.id, "lead-long-1049")
+    }
+
+    func testRepliesTheServerCountsButHasNotServedStayUnread() async throws {
+        let skip = try await open("skip")
+        // The server reports a newer reply than any it serves to this read.
+        let newer = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(Date().addingTimeInterval(120))
+        server.summaryOverride["skip-root"] = (3, newer)
+        await client.loadHistory(for: skip)
+        let root = try message("skip-root")
+        XCTAssertTrue(client.threadIsUnread(root, in: skip))
+        client.openThread(for: root, in: skip)
+        await client.loadThread()
+        XCTAssertEqual(client.openThread?.replies.count, 2)
+        XCTAssertTrue(client.threadIsUnread(root, in: skip), "Only the replies that loaded are marked read")
     }
 
     func testAThreadReplyFromAnotherConversationIsIgnored() async throws {
