@@ -16,7 +16,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.
 
-- **macOS, Linux, Windows:** Added terminal commands to create, list, revoke, open, and read session Share links through the signed-in desktop core.
+- **macOS, Linux and Windows: share a session transcript from a terminal.** The new `agent-relay-probe share create`, `list`, `revoke`, `open` and `received` commands work without opening the desktop window; there is no new app screen. `create` makes a seven-day link for one uploaded session. `--upload` explicitly includes one local session for workspace uploads; it stays included after link revoke or timeout until you exclude it, while the general upload choice stays as it was. The link gives anyone holding it and signed in to Agent Relay the full transcript until it expires or is revoked.
 
 - **Windows: Claude Code chats can go on the relay from Git Bash.** Claude Code runs its Bash tool in Git Bash, which rewrote the relay route `/register` into a Windows path such as `C:/Program Files/Git/register`, so registering failed with "Unsupported relay socket request." Agent Relay now takes the route back when the path starts with a Git Bash or MSYS2 installation, and also accepts a route written without its leading slash.
 
