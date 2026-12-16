@@ -657,6 +657,137 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertNil(AppAutoInstall.Attempts.read(defaults))
     }
 
+    func testAutomaticInstallStopsAfterThreeAttemptsTrimmingTheReasonAtBothEnds() {
+        let attempts = AppAutoInstall.Attempts(version: "2026.12.14", count: AppAutoInstall.maxAttempts,
+                                               error: ".the download was cut off.")
+        guard case let .gaveUp(message) = AppAutoInstall.plan(
+            enabled: true, version: "2026.12.14", installed: "2026.12.13", signedFeed: true,
+            restartStopsAgents: nil, attempts: attempts) else { return XCTFail("A fourth attempt must not start") }
+        XCTAssertTrue(message.contains("3 attempts (the download was cut off)"), message)
+    }
+
+    func testManualInstallsReadAsOnGTK() {
+        let why = AppAutoInstall.agentsStopOnQuit
+        XCTAssertEqual(AppAutoInstall.plan(enabled: true, version: "2026.12.14", installed: "2026.12.13", signedFeed: true,
+                                           restartStopsAgents: why, attempts: nil), .manual(why))
+        XCTAssertEqual(AppAutoInstall.manual(version: "2026.12.14", why: "x"),
+                       "Version 2026.12.14 is available and is being downloaded. It is not installed automatically: x.")
+        XCTAssertEqual(AppAutoInstall.ready(version: "2026.12.14", why: "x"),
+                       "Version 2026.12.14 is downloaded and verified. It is not installed automatically: x. Choose Update now to install it.")
+        XCTAssertEqual(AppAutoInstall.readyNotice(version: "2026.12.14"),
+                       "Agent Relay 2026.12.14 is downloaded and verified. Choose Update now to install it.")
+        XCTAssertEqual(AppAutoInstall.notReady(version: "2026.12.14", why: "x", error: "The download was cut off."),
+                       "Version 2026.12.14 is available but could not be downloaded ahead (The download was cut off). It is not installed automatically: x. Choose Update now to try again.")
+        XCTAssertTrue(AppAutoInstall.settingDetail.hasPrefix("Agent Relay checks every 2 hours"))
+        XCTAssertEqual(AppAutoInstall.settingsLink, "agent-relay-desktop-internal:settings/software-updates")
+    }
+
+    private func scheduled(_ version: String) -> (AppAutoInstall.Schedule, Int) {
+        var schedule = AppAutoInstall.Schedule()
+        guard case let .new(generation) = schedule.planInstall(version) else {
+            XCTFail("A first plan must schedule")
+            return (schedule, 0)
+        }
+        return (schedule, generation)
+    }
+
+    func testScheduleAPlanThatTurnsManualMidScheduleCancelsTheInstall() {
+        var (schedule, generation) = scheduled("2026.12.14")
+        XCTAssertEqual(schedule.cancel(), "2026.12.14")
+        XCTAssertFalse(schedule.due(generation, offered: "2026.12.14"))
+        XCTAssertNil(schedule.start(generation, busy: false))
+        XCTAssertNil(schedule.installing)
+    }
+
+    func testScheduleEveryNewScheduleSendsItsNoticeAgain() {
+        var (schedule, first) = scheduled("2026.12.14")
+        XCTAssertEqual(schedule.planInstall("2026.12.14"), .unchanged)
+        schedule.cancel()
+        guard case let .new(second) = schedule.planInstall("2026.12.14") else { return XCTFail("Later must renotify") }
+        XCTAssertNotEqual(first, second)
+        XCTAssertFalse(schedule.due(first, offered: "2026.12.14"))
+        XCTAssertTrue(schedule.due(second, offered: "2026.12.14"))
+    }
+
+    func testScheduleAHoldFoundAfterStagingKeepsTheStagedAppAndWaits() {
+        var (schedule, generation) = scheduled("2026.12.14")
+        let app = URL(fileURLWithPath: "/Applications/.Agent Relay-update-1.app")
+        XCTAssertEqual(schedule.start(generation, busy: false), "2026.12.14")
+        XCTAssertEqual(schedule.staged(generation, version: "2026.12.14", app: app).stands, true)
+        XCTAssertTrue(schedule.held(generation))
+        XCTAssertNil(schedule.installing)
+        XCTAssertEqual(schedule.preparedApp("2026.12.14"), app)
+        // The next attempt takes the staged app: nothing downloads or counts.
+        XCTAssertTrue(schedule.due(generation, offered: "2026.12.14"))
+        XCTAssertEqual(schedule.start(generation, busy: false), "2026.12.14")
+        XCTAssertEqual(schedule.preparedApp("2026.12.14"), app)
+        let finished = schedule.finish()
+        XCTAssertEqual(finished.version, "2026.12.14")
+        XCTAssertEqual(finished.discarded, app)
+        XCTAssertNil(schedule.preparedApp("2026.12.14"))
+    }
+
+    func testScheduleLaterOrUpdateDuringStagingStopsTheInstall() {
+        var (schedule, generation) = scheduled("2026.12.14")
+        let app = URL(fileURLWithPath: "/Applications/.Agent Relay-update-1.app")
+        XCTAssertNotNil(schedule.start(generation, busy: false))
+        schedule.cancel()
+        XCTAssertEqual(schedule.staged(generation, version: "2026.12.14", app: app).stands, false)
+        XCTAssertNil(schedule.installing)
+        XCTAssertEqual(schedule.take("2026.12.14"), app)
+        XCTAssertNil(schedule.preparedApp("2026.12.14"))
+    }
+
+    func testScheduleOnlyOneInstallRunsAtATime() {
+        var (schedule, generation) = scheduled("2026.12.14")
+        XCTAssertNil(schedule.start(generation, busy: true), "an install the person started is running")
+        XCTAssertEqual(schedule.start(generation, busy: false), "2026.12.14")
+        XCTAssertNil(schedule.start(generation, busy: false))
+        XCTAssertEqual(schedule.planInstall("2026.12.15"), .busy)
+    }
+
+    func testScheduleADifferentReleaseOnOfferCancelsTheScheduledOne() {
+        var (schedule, generation) = scheduled("2026.12.14")
+        XCTAssertFalse(schedule.due(generation, offered: "2026.12.15"))
+        XCTAssertNil(schedule.current)
+        var (other, next) = scheduled("2026.12.14")
+        XCTAssertFalse(other.due(next, offered: nil))
+        XCTAssertNil(other.current)
+    }
+
+    func testScheduleTheHandoverAllowanceStartsAgainWheneverNothingIsInFlight() {
+        var (schedule, generation) = scheduled("2026.12.14")
+        let start = Date(timeIntervalSince1970: 1_000_000)
+        XCTAssertEqual(schedule.handoverWaited(generation, inFlight: true, now: start), 0)
+        XCTAssertEqual(schedule.handoverWaited(generation, inFlight: true, now: start + 300), 300)
+        XCTAssertEqual(schedule.handoverWaited(generation, inFlight: false, now: start + 350), 0)
+        XCTAssertEqual(schedule.weigh(generation, windowActive: false, spawning: true, uploading: false, now: start + 400),
+                       .hold(.spawn))
+        XCTAssertEqual(schedule.weigh(generation, windowActive: false, spawning: false, uploading: true,
+                                      now: start + 400 + AppAutoInstall.handoverWait - 1), .hold(.upload))
+        XCTAssertEqual(schedule.weigh(generation, windowActive: false, spawning: true, uploading: false,
+                                      now: start + 400 + AppAutoInstall.handoverWait), .install)
+        XCTAssertEqual(schedule.weigh(generation, windowActive: true, spawning: false, uploading: false, now: start), .hold(.window))
+        schedule.cancel()
+        XCTAssertEqual(schedule.weigh(generation, windowActive: false, spawning: false, uploading: false, now: start), .cancelled)
+    }
+
+    func testScheduleALostRestartKeepsTheStagedAppForUpdateNowOncePerVersion() {
+        var (schedule, generation) = scheduled("2026.12.14")
+        let app = URL(fileURLWithPath: "/Applications/.Agent Relay-update-1.app")
+        XCTAssertNotNil(schedule.start(generation, busy: false))
+        _ = schedule.staged(generation, version: "2026.12.14", app: app)
+        schedule.lost()
+        XCTAssertNil(schedule.installing)
+        XCTAssertNil(schedule.current)
+        XCTAssertEqual(schedule.ready("2026.12.14", app: app).new, true)
+        XCTAssertEqual(schedule.ready("2026.12.14", app: app).new, false)
+        let newer = URL(fileURLWithPath: "/Applications/.Agent Relay-update-2.app")
+        let replaced = schedule.ready("2026.12.15", app: newer)
+        XCTAssertEqual(replaced.new, true)
+        XCTAssertEqual(replaced.replaced, app)
+    }
+
     private func releaseJSON(version: String, omitChecksum: Bool = false, prerelease: Bool = false, draft: Bool = false) -> Data {
         var assets = [
             asset("AgentRelay-\(version)-macOS-arm64.dmg"),

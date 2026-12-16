@@ -21,7 +21,7 @@ fn asset() -> Asset {
 }
 
 /// A release as the signed feed or (`signed: false`) GitHub gives it.
-fn release(version: &str, signed: bool) -> Release {
+pub(super) fn release(version: &str, signed: bool) -> Release {
     Release {
         version: version.into(),
         tarball_url: "https://example.invalid/a.tar.gz".into(),
@@ -120,7 +120,7 @@ fn a_package_or_a_source_build_does_not_install_by_itself() {
             },
         )
     };
-    assert!(matches!(with(InstallKind::Deb), Plan::Manual(_)));
+    assert_eq!(with(InstallKind::Deb), Plan::Manual(SYSTEM_PACKAGE));
     assert_eq!(with(InstallKind::Source), Plan::Off);
 }
 
@@ -138,10 +138,8 @@ fn no_install_where_a_restart_would_stop_agents() {
                 attempts: None,
             },
         );
-        let Plan::Manual(message) = planned else {
-            panic!("{why}: expected Manual, got {planned:?}");
-        };
-        assert!(message.contains(why), "{message}");
+        assert_eq!(planned, Plan::Manual(why));
+        assert!(ready("2026.12.14", why).contains(why));
     }
 }
 
@@ -153,7 +151,7 @@ fn retries_stop_after_three_attempts_per_version() {
         assert_eq!(plan_for(&newer, attempts.as_ref()), Plan::Install);
         let begun = Attempts::begin(attempts.as_ref(), "2026.12.14");
         assert_eq!(begun.count, count);
-        attempts = Some(begun.failed("the download was cut off."));
+        attempts = Some(begun.failed(".the download was cut off."));
     }
     let Plan::GaveUp(message) = plan_for(&newer, attempts.as_ref()) else {
         panic!("a fourth attempt must not start");

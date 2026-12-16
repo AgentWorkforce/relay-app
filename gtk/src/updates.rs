@@ -33,12 +33,16 @@ pub use agent_relay_desktop_core::feed;
 pub use agent_relay_desktop_core::feed::is_newer;
 use agent_relay_desktop_core::feed::release_version as version;
 mod http;
+#[cfg(unix)]
+mod switch;
 mod unit;
 use crate::build_profile::Profile;
 pub use channels::latest_for_channel;
 use channels::{latest_in, parse_release_for_channel};
 pub use cloud::{CloudFeed, FeedRelease};
 pub use http::{fetch, request, FeedRequest, FeedResponse, Request};
+#[cfg(unix)]
+pub use switch::switch_tarball;
 #[cfg(unix)]
 pub use unit::default_unit_path;
 pub use unit::write_unit;
@@ -718,7 +722,7 @@ fn extract(data: &[u8], into: &Path) -> Result<(), UpdateError> {
 /// Installs `release` under `root` (one directory per version) beside the
 /// running version and moves the systemd user unit at `unit_path` to it.
 /// Returns the new `usr/bin/agent-relay-desktop`. The running version stays
-/// on disk, so a failed restart can go back to it.
+/// on disk, so a failed restart goes back to it.
 #[cfg(unix)]
 pub fn install_tarball(
     release: &Release,
@@ -726,6 +730,15 @@ pub fn install_tarball(
     unit_path: &Path,
     host: &Host<'_>,
 ) -> Result<PathBuf, UpdateError> {
+    let tree = stage_tarball(release, root, host)?;
+    switch_tarball(&release.version, &tree, unit_path, host)
+}
+
+/// Downloads and verifies `release` and unpacks it under `root` beside the
+/// running version, which keeps running. Returns the unpacked tree, for
+/// [`switch_tarball`].
+#[cfg(unix)]
+pub fn stage_tarball(release: &Release, root: &Path, host: &Host<'_>) -> Result<PathBuf, UpdateError> {
     let data = cloud::archive_bytes(release, host)?;
     let destination = root.join(&release.version);
     fs::create_dir_all(root).map_err(UpdateError::io(root))?;
@@ -752,43 +765,7 @@ pub fn install_tarball(
     fs::create_dir_all(&destination).map_err(UpdateError::io(&destination))?;
     let tree = destination.join(unpacked_tree.file_name().unwrap_or_default());
     fs::rename(unpacked_tree, &tree).map_err(UpdateError::io(&tree))?;
-    drop(scratch);
-
-    // The launcher entry is a convenience; the update itself stands.
-    let _ = install_launcher(&tree, host);
-
-    let template = tree.join(install::UNIT);
-    if template.exists() {
-        write_unit(&template, &tree, unit_path).map_err(UpdateError::io(unit_path))?;
-        for command in [
-            &["systemctl", "--user", "daemon-reload"][..],
-            // Only a running unit restarts: one the person never enabled or
-            // stopped stays stopped.
-            &["systemctl", "--user", "try-restart", "agent-relay.service"][..],
-        ] {
-            let detail = match (host.run)(command, SYSTEMCTL_TIMEOUT) {
-                Ok(done) if done.code == Some(0) => continue,
-                // Without systemd there is no unit to run the new version.
-                Err(error) if error.kind() == io::ErrorKind::NotFound => break,
-                Ok(done) => [done.stderr, done.stdout]
-                    .into_iter()
-                    .map(|text| text.trim().to_owned())
-                    .find(|text| !text.is_empty())
-                    .unwrap_or_default(),
-                Err(error) => error.to_string(),
-            };
-            let detail = match detail.trim_end_matches('.') {
-                "" => ".".to_owned(),
-                detail => format!(": {detail}."),
-            };
-            return Err(UpdateError(format!(
-                "Version {} is installed, but `{}` failed{detail} Agent Relay was not restarted.",
-                release.version,
-                command.join(" ")
-            )));
-        }
-    }
-    Ok(tree.join(install::APP))
+    Ok(tree)
 }
 
 /// The verified package, saved for the system installer in `directory`,
@@ -1317,8 +1294,10 @@ mod tests {
         assert_eq!(
             fakes.systemctl(),
             [
+                "systemctl --user is-active --quiet agent-relay.service",
                 "systemctl --user daemon-reload",
-                "systemctl --user try-restart agent-relay.service"
+                "systemctl --user try-restart agent-relay.service",
+                "systemctl --user is-active --quiet agent-relay.service"
             ]
         );
         let leftovers: Vec<_> = fs::read_dir(&root)
@@ -1516,8 +1495,9 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "Version 2026.10.9 is installed, but `systemctl --user try-restart agent-relay.service` failed: \
-             Unit not found. Agent Relay was not restarted."
+             Unit not found. The previous version's service was put back and restarted."
         );
+        assert!(!directory.path().join("unit").exists());
         fakes.answer = |_| {
             Err(io::Error::new(
                 io::ErrorKind::TimedOut,
@@ -1537,7 +1517,42 @@ mod tests {
         assert_eq!(
             error.to_string(),
             "Version 2026.10.9 is installed, but `systemctl --user daemon-reload` failed: \
-             systemctl did not answer. Agent Relay was not restarted."
+             systemctl did not answer. The previous version's service was put back, but \
+             `systemctl --user daemon-reload` failed (systemctl did not answer); Agent Relay may not be running."
+        );
+    }
+
+    #[test]
+    fn a_service_that_stops_on_the_new_version_goes_back_to_the_running_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut fakes = Fakes::new(directory.path(), tarball(VERSION, UNIT));
+        let unit = directory.path().join("unit");
+        fs::write(&unit, "previous unit\n").unwrap();
+        // Active before the restart, not after it.
+        fakes.answer = |argv| {
+            thread_local!(static ASKED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+            let asked = argv.contains(&"is-active").then(|| ASKED.with(|asked| asked.replace(asked.get() + 1)));
+            Ok(CommandOutput {
+                code: Some(if asked == Some(1) { 3 } else { 0 }),
+                ..CommandOutput::default()
+            })
+        };
+        let release = parse(&release_json(VERSION), "x64").unwrap();
+        let error = fakes
+            .with(|host| install_tarball(&release, &directory.path().join("lib"), &unit, host))
+            .unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "Version 2026.10.9 is installed, but Agent Relay did not keep running on it. \
+             The previous version's service was put back and restarted."
+        );
+        assert_eq!(fs::read_to_string(&unit).unwrap(), "previous unit\n");
+        assert_eq!(
+            fakes.systemctl()[4..],
+            [
+                "systemctl --user daemon-reload",
+                "systemctl --user restart agent-relay.service"
+            ]
         );
     }
 
@@ -1552,7 +1567,13 @@ mod tests {
             .with(|host| install_tarball(&release, &root, &directory.path().join("unit"), host))
             .unwrap();
         assert!(launcher.exists());
-        assert_eq!(fakes.systemctl(), ["systemctl --user daemon-reload"]);
+        assert_eq!(
+            fakes.systemctl(),
+            [
+                "systemctl --user is-active --quiet agent-relay.service",
+                "systemctl --user daemon-reload"
+            ]
+        );
     }
 
     #[test]

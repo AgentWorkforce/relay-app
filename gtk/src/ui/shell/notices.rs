@@ -34,6 +34,7 @@ impl App {
             false => models::SIGN_IN_AGAIN_ACTION,
         });
         button.set_sensitive(!renewing);
+        self.render_update_banner(&shell.root);
     }
 
     /// Signs in again in the browser while this computer stays connected:

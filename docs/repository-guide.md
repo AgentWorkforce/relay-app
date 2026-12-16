@@ -486,6 +486,13 @@ Opted-in users receive the highest available beta or stable version, including
 the final stable version after a beta cycle. Changing channels clears pending
 update information and checks immediately. Turning beta off keeps the installed
 version until a newer stable release is available; it does not downgrade.
+Builds whose site profile is in the compiled allowlist
+(`AppAutoInstall.profiles` on macOS, `PROFILES` in
+`gtk/src/ui/auto_update/policy.rs`) are the exception: they check their
+site's signed release feed every two hours and, after a 1-minute notice with
+**Later**, install a newer stable release without asking once the app is not
+in use, where a restart keeps the agents running. Elsewhere they download and
+verify it and offer **Update now**.
 The app verifies the architecture-specific disk
 image's published SHA-256 and the replacement app's signature before installing
 and reopening Agent Relay.

@@ -48,6 +48,29 @@ pub(super) fn detail(
 }
 
 impl App {
+    /// "Automatically check for updates": in a build that installs updates
+    /// by itself, on and not the person's to turn off (the Mac's reads the
+    /// same).
+    pub(super) fn automatic_check_row(&self) -> gtk::Box {
+        let automatic = crate::ui::auto_update::enabled();
+        let weak = self.downgrade();
+        toggle_row(
+            "Automatically check for updates",
+            match automatic {
+                true => crate::ui::auto_update::SETTING_DETAIL,
+                false => "Check once a day while Agent Relay is running. You choose when to install an available update.",
+            },
+            "alarm-symbolic",
+            automatic || self.prefs().automatically_checks_for_updates(),
+            !automatic,
+            move |enabled| {
+                if let Some(app) = weak.upgrade() {
+                    app.set_auto_update(enabled);
+                }
+            },
+        )
+    }
+
     pub(super) fn beta_update_row(&self, state: UpdateState) -> gtk::Box {
         let weak = self.downgrade();
         toggle_row(

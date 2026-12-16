@@ -49,7 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
         AppAppearance.stored.apply()
-        if Bundle.main.bundleIdentifier != nil { UNUserNotificationCenter.current().delegate = self }
+        if Bundle.main.bundleIdentifier != nil {
+            UNUserNotificationCenter.current().delegate = self
+            UNUserNotificationCenter.current().setNotificationCategories(Self.updateCategories)
+        }
         logger.info("Agent Relay started")
         Task { await model.bootstrapIfNeeded() }
         automaticUpdateTask = Task { [updater] in await updater.runAutomaticChecks() }
@@ -88,13 +91,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.shutdown()
     }
 
+    /// An automatic update's notification buttons: Later while an install
+    /// is scheduled, and Update now.
+    private static var updateCategories: Set<UNNotificationCategory> {
+        let later = UNNotificationAction(identifier: AppAutoInstall.laterAction, title: "Later")
+        let now = UNNotificationAction(
+            identifier: AppAutoInstall.updateNowAction, title: "Update now", options: [.foreground])
+        return [
+            UNNotificationCategory(identifier: AppAutoInstall.scheduledCategory, actions: [later, now], intentIdentifiers: []),
+            UNNotificationCategory(identifier: AppAutoInstall.category, actions: [now], intentIdentifiers: []),
+        ]
+    }
+
     /// A `notify` event's link (a provider's connect page, say) opens when
-    /// its notification is clicked.
+    /// its notification is clicked; an automatic update's opens Software
+    /// updates in Settings, and its buttons answer as Software updates' do.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let link = response.notification.request.content.userInfo["link"] as? String
+        let action = response.actionIdentifier
         Task { @MainActor in
-            if let link, let url = URL(string: link), ["https", "http"].contains(url.scheme ?? "") {
+            if action == AppAutoInstall.laterAction {
+                updater.automaticInstallLater()
+            } else if link == AppAutoInstall.settingsLink {
+                model.showSettingsWindow(.about)
+                if action == AppAutoInstall.updateNowAction { updater.confirmUpdate() }
+            } else if let link, let url = URL(string: link), ["https", "http"].contains(url.scheme ?? "") {
                 NSWorkspace.shared.open(url)
             }
             completionHandler()

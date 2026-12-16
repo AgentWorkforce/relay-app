@@ -27,18 +27,23 @@ final class AppUpdater {
     /// For an automatic install (`AppAutoInstall`): why updating now would
     /// stop agents, or nil; whether a spawn is in flight and whether an
     /// upload is being handed over; whether the person uses the app; and
-    /// the notice to show.
+    /// the notification to send, with Later when an install is scheduled.
+    /// Each is read again just before the install starts and before it quits.
     @ObservationIgnored var restartStopsAgents: @MainActor () -> String? = { nil }
     @ObservationIgnored var handover: @MainActor () async -> (spawning: Bool, uploading: Bool) = { (false, false) }
     @ObservationIgnored var windowInUse: @MainActor () -> Bool = { NSApp.isActive }
-    @ObservationIgnored var notify: @MainActor (String) -> Void = { _ in }
+    @ObservationIgnored var notify: @MainActor (_ body: String, _ scheduled: Bool) -> Void = { _, _ in }
     /// What the automatic install says under an available update.
     private(set) var automaticInstallMessage: String?
     /// The version an automatic install waits to install, which offers Later.
     private(set) var automaticInstallVersion: String?
+    /// The version downloaded and verified ahead, waiting for Update now.
+    private(set) var readyVersion: String?
+    /// Set by the notification's Update now: Software updates asks to
+    /// confirm the update, as its Update button does.
+    var confirmsUpdate = false
+    @ObservationIgnored private(set) var schedule = AppAutoInstall.Schedule()
     @ObservationIgnored private var automaticInstallTask: Task<Void, Never>?
-    @ObservationIgnored private var installingAutomatically: String?
-    @ObservationIgnored private var notifiedVersion: String?
 
     private(set) var state: AppUpdateState = .idle
     var automaticallyChecksForUpdates: Bool {
@@ -103,6 +108,7 @@ final class AppUpdater {
     private let development: Bool
     /// This build installs a published stable release by itself.
     private let automaticInstall: Bool
+    var installsAutomatically: Bool { automaticInstall }
 
     init(
         defaults: UserDefaults = .standard,
@@ -215,6 +221,7 @@ final class AppUpdater {
             guard let release else {
                 defaults.removeObject(forKey: Self.cachedReleaseKey)
                 state = .upToDate(checkedAt)
+                automaticInstallChecked()
                 return
             }
             if let encodedRelease = try? JSONEncoder().encode(release) {
@@ -223,10 +230,11 @@ final class AppUpdater {
             state = AppUpdateMetadata.isNewer(release.version, than: currentVersion)
                 ? .available(release)
                 : .upToDate(checkedAt)
-            if case .available = state { planAutomaticInstall(release) }
+            automaticInstallChecked()
         } catch {
             guard includeBeta == includeBetaReleases else { return }
             state = .failed(Self.checkMessage(for: error))
+            automaticInstallChecked()
         }
     }
 
@@ -245,18 +253,32 @@ final class AppUpdater {
             architecture: .current, macOSMajorVersion: macOSMajorVersion, session: session)
     }
 
+    /// Update: cancels a scheduled automatic install, and installs from a
+    /// release already downloaded and verified when there is one.
     func downloadAndInstall(_ release: AppRelease) async {
         guard !isBusy else { return }
+        let prepared = schedule.take(release.version)
+            .flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        automaticInstallTask?.cancel()
+        automaticInstallTask = nil
+        readyVersion = nil
+        scheduleChanged()
         state = .downloading(release)
         await recordUpdateTelemetry(TelemetryEvent(operation: .updateInstall, outcome: .started))
         var temporaryURL: URL?
         do {
-            let downloadedURL = try await releaseReader.diskImage(of: release)
-            temporaryURL = downloadedURL
-            state = .installing(release)
-            let staged = try await Task.detached(priority: .userInitiated) {
-                try AppUpdateInstaller.prepare(diskImage: downloadedURL)
-            }.value
+            let staged: URL
+            if let prepared {
+                state = .installing(release)
+                staged = prepared
+            } else {
+                let downloadedURL = try await releaseReader.diskImage(of: release)
+                temporaryURL = downloadedURL
+                state = .installing(release)
+                staged = try await Task.detached(priority: .userInitiated) {
+                    try AppUpdateInstaller.prepare(diskImage: downloadedURL)
+                }.value
+            }
             do {
                 try AppUpdateInstaller.launchReplacement(stagedApp: staged)
             } catch {
@@ -269,7 +291,6 @@ final class AppUpdater {
         } catch {
             if let temporaryURL { try? FileManager.default.removeItem(at: temporaryURL) }
             state = .failed(Self.downloadMessage(for: error))
-            automaticInstallFailed(Self.downloadMessage(for: error))
             await recordUpdateTelemetry(TelemetryEvent(failure: .updateFailed, operation: .updateInstall, outcome: .failed))
         }
     }
@@ -294,96 +315,262 @@ final class AppUpdater {
         }
     }
 
-    /// After a check found `release`: plans its automatic install, in a
-    /// build that installs updates by itself (`AppAutoInstall`).
-    private func planAutomaticInstall(_ release: AppRelease) {
+    /// The banner under the header: the scheduled install's or the prepared
+    /// update's message, and whether it offers Later.
+    var automaticUpdateBanner: (message: String, scheduled: Bool)? {
+        guard automaticInstall, case let .available(release) = state, let message = automaticInstallMessage else { return nil }
+        if automaticInstallVersion == release.version { return (message, true) }
+        if readyVersion == release.version { return (message, false) }
+        return nil
+    }
+
+    /// The notification's Update now: Software updates confirms it.
+    func confirmUpdate() {
+        confirmsUpdate = true
+    }
+
+    /// After a check: plans an automatic install of the release it found, in
+    /// a build that installs updates by itself (`AppAutoInstall`), and
+    /// cancels a scheduled one when it found none.
+    private func automaticInstallChecked() {
         guard automaticInstall else { return }
+        guard case let .available(release) = state else { return cancelAutomaticInstall() }
         let plan = AppAutoInstall.plan(
             enabled: true, version: release.version, installed: currentVersion,
             signedFeed: releaseFeed == AppUpdateMetadata.cloudReleaseFeed,
             restartStopsAgents: restartStopsAgents(), attempts: AppAutoInstall.Attempts.read(defaults))
+        if plan != .install { cancelAutomaticInstall() }
         switch plan {
         case .off:
             automaticInstallMessage = nil
-        case let .refused(message), let .manual(message), let .gaveUp(message):
+        case let .refused(message), let .gaveUp(message):
             automaticInstallMessage = message
+        case let .manual(why):
+            prepareUpdate(release, why: why)
         case .install:
-            scheduleAutomaticInstall(release)
+            scheduleAutomaticInstall(release.version)
         }
     }
 
-    private func scheduleAutomaticInstall(_ release: AppRelease) {
-        let version = release.version
+    private func cancelAutomaticInstall() {
+        automaticInstallTask?.cancel()
+        automaticInstallTask = nil
+        schedule.cancel()
+        scheduleChanged()
+    }
+
+    /// Later is offered while an install is scheduled and not yet running.
+    private func scheduleChanged() {
+        automaticInstallVersion = schedule.installing == nil ? schedule.current?.version : nil
+    }
+
+    private func scheduleAutomaticInstall(_ version: String) {
         let notice = AppAutoInstall.notice(version: version)
-        // A later check found the one already scheduled.
-        if automaticInstallVersion == version || installingAutomatically != nil {
-            if automaticInstallVersion == version { automaticInstallMessage = notice }
+        switch schedule.planInstall(version) {
+        case .busy:
+            return
+        case .unchanged:
+            // A later check cleared the notice of the one already scheduled.
+            automaticInstallMessage = notice
+        case let .new(generation):
+            scheduleChanged()
+            automaticInstallMessage = notice
+            notify(notice, true)
+            scheduleDue(after: AppAutoInstall.noticeSeconds, generation)
+        }
+    }
+
+    private func scheduleDue(after seconds: UInt64, _ generation: Int) {
+        automaticInstallTask?.cancel()
+        automaticInstallTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            guard !Task.isCancelled else { return }
+            await self?.automaticInstallDue(generation)
+        }
+    }
+
+    private var offeredVersion: String? {
+        if case let .available(release) = state { return release.version }
+        return nil
+    }
+
+    /// The notice ended: installs now unless something holds it.
+    private func automaticInstallDue(_ generation: Int) async {
+        guard schedule.due(generation, offered: offeredVersion), let version = schedule.current?.version else {
+            // Update was chosen, or a later check replaced the release.
+            return scheduleChanged()
+        }
+        let windowActive = windowInUse()
+        let (spawning, uploading) = await handover()
+        switch schedule.weigh(generation, windowActive: windowActive, spawning: spawning, uploading: uploading, now: now()) {
+        case .cancelled:
+            scheduleChanged()
+        case .install:
+            startAutomaticInstall(generation)
+        case let .hold(hold):
+            holdAutomaticInstall(version, hold: hold, generation)
+        }
+    }
+
+    private func holdAutomaticInstall(_ version: String, hold: AppAutoInstall.Hold, _ generation: Int) {
+        automaticInstallMessage = AppAutoInstall.held(version: version, hold: hold)
+        scheduleDue(after: AppAutoInstall.recheckSeconds, generation)
+    }
+
+    private func startAutomaticInstall(_ generation: Int) {
+        guard case let .available(release) = state, schedule.start(generation, busy: isBusy) != nil else { return }
+        automaticInstallTask = nil
+        scheduleChanged()
+        // Not the schedule's task, whose cancellation would cut the download.
+        Task { await installAutomatically(release, generation) }
+    }
+
+    /// Downloads and verifies `release` (or takes what an earlier attempt
+    /// staged), then quits into it once nothing holds it. Every way out
+    /// releases the schedule's install.
+    private func installAutomatically(_ release: AppRelease, _ generation: Int) async {
+        let version = release.version
+        if let why = restartStopsAgents() {
+            schedule.lost()
+            scheduleChanged()
+            return prepareUpdate(release, why: why)
+        }
+        let earlier = schedule.preparedApp(version).flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        if earlier == nil {
+            // Counted before installing, so a crash during it counts too.
+            AppAutoInstall.Attempts.begin(AppAutoInstall.Attempts.read(defaults), version: version).save(defaults)
+        }
+        state = .downloading(release)
+        await recordUpdateTelemetry(TelemetryEvent(operation: .updateInstall, outcome: .started))
+        let app: URL
+        if let earlier {
+            app = earlier
+        } else {
+            do {
+                app = try await stage(release)
+            } catch {
+                return await automaticInstallFailed(error)
+            }
+            let (stands, replaced) = schedule.staged(generation, version: version, app: app)
+            remove(replaced)
+            guard stands else {
+                state = .available(release)
+                return scheduleChanged()
+            }
+        }
+        await beforeQuitting(release, generation, app: app)
+    }
+
+    /// Just before quitting into `app`: what holds the install, and whether
+    /// quitting keeps the agents, read again.
+    private func beforeQuitting(_ release: AppRelease, _ generation: Int, app: URL) async {
+        let version = release.version
+        let windowActive = windowInUse()
+        let (spawning, uploading) = await handover()
+        if let why = restartStopsAgents() { return lostAutomaticInstall(release, why: why, app: app) }
+        let waited = schedule.handoverWaited(generation, inFlight: spawning || uploading, now: now())
+        let hold = waited.flatMap {
+            AppAutoInstall.hold(windowActive: windowActive, spawning: spawning, uploading: uploading, waited: $0)
+        }
+        if waited == nil || hold != nil {
+            // Back to the update on offer, the staged app kept.
+            state = .available(release)
+            let waiting = schedule.held(generation)
+            scheduleChanged()
+            if waiting, let hold { holdAutomaticInstall(version, hold: hold, generation) }
             return
         }
-        automaticInstallTask?.cancel()
-        automaticInstallVersion = version
-        automaticInstallMessage = notice
-        if notifiedVersion != version {
-            notifiedVersion = version
-            notify(notice)
+        state = .installing(release)
+        // Once more just before quitting.
+        if let why = restartStopsAgents() { return lostAutomaticInstall(release, why: why, app: app) }
+        do {
+            try AppUpdateInstaller.launchReplacement(stagedApp: app)
+        } catch {
+            return await automaticInstallFailed(error)
         }
-        automaticInstallTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: AppAutoInstall.noticeSeconds * 1_000_000_000)
-            await self?.installWhenNothingHolds(release)
-        }
+        _ = schedule.finish()
+        scheduleChanged()
+        await recordUpdateTelemetry(TelemetryEvent(operation: .updateInstall, outcome: .succeeded))
+        terminate()
     }
 
-    /// Installs `release` once the person leaves the app and no spawn or
-    /// upload handover holds it, looking again every minute.
-    private func installWhenNothingHolds(_ release: AppRelease) async {
-        var handoverSince: Date?
-        while !Task.isCancelled {
-            guard automaticInstallVersion == release.version, case let .available(current) = state,
-                  current.version == release.version else {
-                // Update was chosen, or a later check replaced the release.
-                if automaticInstallVersion == release.version { automaticInstallVersion = nil }
-                return
+    /// Quitting would no longer keep the agents: what was staged waits for
+    /// Update now.
+    private func lostAutomaticInstall(_ release: AppRelease, why: String, app: URL) {
+        schedule.lost()
+        let (new, replaced) = schedule.ready(release.version, app: app)
+        remove(replaced)
+        updateReady(release, why: why, new: new)
+    }
+
+    /// Downloads and verifies `release` into an app staged beside this one.
+    private func stage(_ release: AppRelease) async throws -> URL {
+        let image = try await releaseReader.diskImage(of: release)
+        defer { try? FileManager.default.removeItem(at: image) }
+        return try await Task.detached(priority: .userInitiated) {
+            try AppUpdateInstaller.prepare(diskImage: image)
+        }.value
+    }
+
+    private func remove(_ app: URL?) {
+        if let app { try? FileManager.default.removeItem(at: app) }
+    }
+
+    /// A release this Mac does not install by itself: downloads and
+    /// verifies it, then offers Update now.
+    private func prepareUpdate(_ release: AppRelease, why: String) {
+        let version = release.version
+        if let app = schedule.preparedApp(version), FileManager.default.fileExists(atPath: app.path) {
+            return updateReady(release, why: why, new: false)
+        }
+        automaticInstallMessage = AppAutoInstall.manual(version: version, why: why)
+        // Busy meanwhile, so Update waits for it rather than racing it.
+        state = .downloading(release)
+        Task {
+            do {
+                let app = try await stage(release)
+                let (new, replaced) = schedule.ready(version, app: app)
+                remove(replaced)
+                updateReady(release, why: why, new: new)
+            } catch {
+                state = .available(release)
+                automaticInstallMessage = AppAutoInstall.notReady(
+                    version: version, why: why, error: Self.downloadMessage(for: error))
             }
-            let windowActive = windowInUse()
-            let (spawning, uploading) = await handover()
-            guard !Task.isCancelled, automaticInstallVersion == release.version else { return }
-            let waited = handoverSince.map { now().timeIntervalSince($0) } ?? 0
-            guard let hold = AppAutoInstall.hold(
-                windowActive: windowActive, spawning: spawning, uploading: uploading, waited: waited) else {
-                startAutomaticInstall(release)
-                return
-            }
-            if hold != .window, handoverSince == nil { handoverSince = now() }
-            automaticInstallMessage = AppAutoInstall.held(version: release.version, hold: hold)
-            try? await Task.sleep(nanoseconds: AppAutoInstall.recheckSeconds * 1_000_000_000)
         }
     }
 
-    private func startAutomaticInstall(_ release: AppRelease) {
-        guard case .available = state else { return }
-        // Counted before installing, so a crash during it counts too.
-        AppAutoInstall.Attempts.begin(AppAutoInstall.Attempts.read(defaults), version: release.version).save(defaults)
-        automaticInstallVersion = nil
-        automaticInstallTask = nil
-        installingAutomatically = release.version
-        Task { await downloadAndInstall(release) }
+    /// Offers Update now for `release`, downloaded and verified; notifies
+    /// when the offer is `new`.
+    private func updateReady(_ release: AppRelease, why: String, new: Bool) {
+        state = .available(release)
+        readyVersion = release.version
+        scheduleChanged()
+        automaticInstallMessage = AppAutoInstall.ready(version: release.version, why: why)
+        if new { notify(AppAutoInstall.readyNotice(version: release.version), false) }
     }
 
-    /// Later: no automatic install until the next check.
+    /// Later: no automatic install until the next check, whose new schedule
+    /// sends its notice again.
     func automaticInstallLater() {
-        guard let version = automaticInstallVersion else { return }
+        guard schedule.installing == nil, let version = schedule.cancel() else { return }
         automaticInstallTask?.cancel()
         automaticInstallTask = nil
-        automaticInstallVersion = nil
+        scheduleChanged()
         automaticInstallMessage = AppAutoInstall.later(version: version)
     }
 
-    /// An install failed: an automatic one records why, for the next check.
-    private func automaticInstallFailed(_ message: String) {
-        guard let version = installingAutomatically else { return }
-        installingAutomatically = nil
-        guard let attempts = AppAutoInstall.Attempts.read(defaults), attempts.version == version else { return }
-        attempts.failed(message).save(defaults)
+    /// An automatic install failed: records why, for the next check.
+    private func automaticInstallFailed(_ error: Error) async {
+        let message = Self.downloadMessage(for: error)
+        state = .failed(message)
+        let (version, discarded) = schedule.finish()
+        remove(discarded)
+        scheduleChanged()
+        if let version, let attempts = AppAutoInstall.Attempts.read(defaults), attempts.version == version {
+            attempts.failed(message).save(defaults)
+        }
+        await recordUpdateTelemetry(TelemetryEvent(failure: .updateFailed, operation: .updateInstall, outcome: .failed))
     }
 
     private var cacheWriter: String { "\(currentVersion) macOS \(macOSMajorVersion)" }

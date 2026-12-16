@@ -83,8 +83,10 @@ pub enum Plan {
     Off,
     /// Refused: the release did not come through the signed release feed.
     Refused(String),
-    /// This install cannot update by itself; the person chooses Update.
-    Manual(String),
+    /// This install cannot update by itself, for the reason given: the
+    /// release is downloaded and verified, then the person chooses Update
+    /// now.
+    Manual(&'static str),
     /// Stopped after [`MAX_ATTEMPTS`] failed installs of this version.
     GaveUp(String),
     /// Show the notice, then install when nothing holds it.
@@ -117,9 +119,7 @@ pub fn plan(enabled: bool, candidate: &Candidate<'_>) -> Plan {
     }
     match candidate.kind {
         InstallKind::Tarball => {}
-        InstallKind::Deb => return Plan::Manual(format!(
-            "Version {version} is available. Automatic updates are not available for a system package: installing it needs an administrator, so choose Update to download it."
-        )),
+        InstallKind::Deb => return Plan::Manual(SYSTEM_PACKAGE),
         InstallKind::Source => return Plan::Off,
     }
     if let Some(attempts) = candidate
@@ -130,21 +130,54 @@ pub fn plan(enabled: bool, candidate: &Candidate<'_>) -> Plan {
             let reason = attempts.error.as_deref().unwrap_or("it did not finish");
             return Plan::GaveUp(format!(
                 "Automatic update to {version} stopped after {MAX_ATTEMPTS} attempts ({}). This version keeps running; choose Update to try again.",
-                reason.trim_end_matches('.')
+                reason.trim_matches('.')
             ));
         }
     }
     if let Err(why) = candidate.restart_keeps_agents {
-        return Plan::Manual(format!(
-            "Version {version} is available. Automatic updates are not available here: {why}. Choose Update when your agents are done."
-        ));
+        return Plan::Manual(why);
     }
     Plan::Install
 }
 
 /// Why restarting the core here would stop spawned agents, by platform.
 pub const NO_USER_SERVICE: &str = "Agent Relay is not running as a systemd user service, so restarting it would stop the agents it started";
+#[cfg_attr(not(windows), allow(dead_code))]
 pub const WINDOWS_UNPROVEN: &str = "on Windows, Agent Relay cannot yet confirm that the agents it started keep running while it restarts";
+/// Why a system package is not installed by itself.
+pub const SYSTEM_PACKAGE: &str = "installing a system package needs an administrator";
+
+/// A manual install's release while it downloads.
+pub fn manual(version: &str, why: &str) -> String {
+    format!("Version {version} is available and is being downloaded. It is not installed automatically: {why}.")
+}
+
+/// A manual install's release once it is downloaded and verified.
+pub fn ready(version: &str, why: &str) -> String {
+    format!("Version {version} is downloaded and verified. It is not installed automatically: {why}. Choose Update now to install it.")
+}
+
+/// The notification for [`ready`].
+pub fn ready_notice(version: &str) -> String {
+    format!("Agent Relay {version} is downloaded and verified. Choose Update now to install it.")
+}
+
+/// A manual install's release that could not be downloaded ahead.
+pub fn not_ready(version: &str, why: &str, error: &str) -> String {
+    format!(
+        "Version {version} is available but could not be downloaded ahead ({}). It is not installed automatically: {why}. Choose Update now to try again.",
+        error.trim_matches('.')
+    )
+}
+
+/// After Later.
+pub fn later(version: &str) -> String {
+    format!("Agent Relay will offer to update to {version} again at its next check. Choose Update to install it now.")
+}
+
+/// "Automatically check for updates" in a build that installs updates by
+/// itself: on, and not the person's to turn off. The Mac shows the same.
+pub const SETTING_DETAIL: &str = "Agent Relay checks every 2 hours and installs a new stable version by itself after a 1-minute notice, once you are not using it. Where it cannot restart without stopping your agents, it downloads the update and you choose when to install it.";
 
 /// What the person sees until the install starts.
 pub fn notice(version: &str) -> String {

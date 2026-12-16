@@ -19,6 +19,10 @@ struct WorkspaceShell<Content: View>: View {
                 signInAgainBanner
                 Divider().hidden().overlay(CloudTheme.border)
             }
+            if let banner = updater.automaticUpdateBanner {
+                AutomaticUpdateBanner(updater: updater, message: banner.message, scheduled: banner.scheduled)
+                Divider().hidden().overlay(CloudTheme.border)
+            }
             HStack(spacing: 0) {
                 if model.page.isSettings {
                     sidebar

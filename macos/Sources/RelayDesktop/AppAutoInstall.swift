@@ -55,6 +55,8 @@ enum AppAutoInstall {
     enum Plan: Equatable {
         case off
         case refused(String)
+        /// Updating here would stop the agents, for this reason: the release
+        /// is downloaded and verified, then the person chooses Update now.
         case manual(String)
         case gaveUp(String)
         case install
@@ -73,15 +75,47 @@ enum AppAutoInstall {
             let reason = (attempts.error ?? "it did not finish").trimmingCharacters(in: CharacterSet(charactersIn: "."))
             return .gaveUp("Automatic update to \(version) stopped after \(maxAttempts) attempts (\(reason)). This version keeps running; choose Update to try again.")
         }
-        if let why = restartStopsAgents {
-            return .manual("Version \(version) is available. Automatic updates are not available here: \(why). Choose Update when your agents are done.")
-        }
+        if let why = restartStopsAgents { return .manual(why) }
         return .install
     }
 
     /// Quitting stops the core when the person turned off keeping agents
     /// connected after quitting (`AppModel.shutdown`).
     static let agentsStopOnQuit = "Agent Relay is set to disconnect your agents when it quits, so updating would stop them"
+
+    /// The link the notification carries: the app opens Software updates in
+    /// Settings for it instead of a browser.
+    static let settingsLink = "agent-relay-desktop-internal:settings/software-updates"
+    /// The notification's category and actions.
+    static let category = "automatic-update"
+    static let scheduledCategory = "automatic-update-scheduled"
+    static let laterAction = "later"
+    static let updateNowAction = "update-now"
+
+    /// "Automatically check for updates" in a build that installs updates by
+    /// itself: on, and not the person's to turn off.
+    static let settingDetail = "Agent Relay checks every 2 hours and installs a new stable version by itself after a 1-minute notice, once you are not using it. Where it cannot restart without stopping your agents, it downloads the update and you choose when to install it."
+
+    /// A manual install's release while it downloads.
+    static func manual(version: String, why: String) -> String {
+        "Version \(version) is available and is being downloaded. It is not installed automatically: \(why)."
+    }
+
+    /// A manual install's release once it is downloaded and verified.
+    static func ready(version: String, why: String) -> String {
+        "Version \(version) is downloaded and verified. It is not installed automatically: \(why). Choose Update now to install it."
+    }
+
+    /// The notification for `ready`.
+    static func readyNotice(version: String) -> String {
+        "Agent Relay \(version) is downloaded and verified. Choose Update now to install it."
+    }
+
+    /// A manual install's release that could not be downloaded ahead.
+    static func notReady(version: String, why: String, error: String) -> String {
+        let error = error.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        return "Version \(version) is available but could not be downloaded ahead (\(error)). It is not installed automatically: \(why). Choose Update now to try again."
+    }
 
     static func notice(version: String) -> String {
         "Agent Relay will update to \(version) in 1 minute. Choose Later to wait, or Update to install now."
