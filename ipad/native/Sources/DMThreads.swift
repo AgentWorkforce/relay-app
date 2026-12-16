@@ -77,6 +77,17 @@ enum DMThreads {
         return parentID
     }
 
+    /// A thread ID equal to the DM's own conversation ID (an older writer's
+    /// conversation identity) is not a thread: the message is top level.
+    static func normalized(_ messages: [RelayMessage], conversationID: String) -> [RelayMessage] {
+        messages.map { message in
+            guard message.thread.threadID == conversationID else { return message }
+            var fixed = message
+            fixed.thread.threadID = nil
+            return fixed
+        }
+    }
+
     /// The main list: every message that is not a thread reply.
     static func topLevel(_ messages: [RelayMessage]) -> [RelayMessage] {
         messages.filter { $0.thread.threadID == nil }
@@ -176,10 +187,15 @@ struct DMThreadReadState: Equatable {
     static let capacity = 500
     private(set) var readAt: [String: Date] = [:]
     private(set) var baselines: [String: Date] = [:]
+    /// The newest read dropped to keep within `capacity`: a thread without
+    /// its own read counts as read up to here, so dropping a read never
+    /// brings an unread dot back.
+    private(set) var evictedThrough: Date?
 
-    init(readAt: [String: Date] = [:], baselines: [String: Date] = [:]) {
+    init(readAt: [String: Date] = [:], baselines: [String: Date] = [:], evictedThrough: Date? = nil) {
         self.readAt = readAt
         self.baselines = baselines
+        self.evictedThrough = evictedThrough
     }
 
     /// Records when this device first saw `conversationID`'s threads.
@@ -190,8 +206,10 @@ struct DMThreadReadState: Equatable {
     func isUnread(root: String, conversationID: String, summary: DMThreadSummary?) -> Bool {
         guard let summary, summary.replyCount > 0, !summary.lastReplyMine,
               let lastReplyAt = summary.lastReplyAt else { return false }
-        guard let since = readAt[root] ?? baselines[conversationID] else { return false }
-        return lastReplyAt > since
+        let fallback = [baselines[conversationID], evictedThrough].compactMap { $0 }.max()
+        guard let since = readAt[root] ?? fallback else { return false }
+        // Times from payloads have millisecond precision.
+        return lastReplyAt.timeIntervalSince(since) > 0.001
     }
 
     /// Marks `root` read up to `through` (its newest reply's time).
@@ -199,8 +217,21 @@ struct DMThreadReadState: Equatable {
         let at = through ?? Date()
         if let current = readAt[root], current >= at { return }
         readAt[root] = at
-        if readAt.count > Self.capacity, let oldest = readAt.min(by: { $0.value < $1.value })?.key {
-            readAt.removeValue(forKey: oldest)
+        if readAt.count > Self.capacity, let oldest = readAt.min(by: { $0.value < $1.value }) {
+            readAt.removeValue(forKey: oldest.key)
+            evictedThrough = max(evictedThrough ?? oldest.value, oldest.value)
+        }
+    }
+
+    /// Combines two copies: the newer read of each thread, the earlier
+    /// first sight of each conversation.
+    mutating func merge(_ other: DMThreadReadState) {
+        readAt.merge(other.readAt) { max($0, $1) }
+        baselines.merge(other.baselines) { min($0, $1) }
+        if let evicted = other.evictedThrough { evictedThrough = max(evictedThrough ?? evicted, evicted) }
+        while readAt.count > Self.capacity, let oldest = readAt.min(by: { $0.value < $1.value }) {
+            readAt.removeValue(forKey: oldest.key)
+            evictedThrough = max(evictedThrough ?? oldest.value, oldest.value)
         }
     }
 
@@ -210,17 +241,23 @@ struct DMThreadReadState: Equatable {
         "relay.mobileThreadRead.\(workspace).\(person)"
     }
 
+    /// Stored as seconds since 1970, exactly: a formatted time can lose a
+    /// fraction of a millisecond and make a read thread look unread.
     static func load(from defaults: UserDefaults, key: String) -> DMThreadReadState {
         func dates(_ value: Any?) -> [String: Date] {
-            ((value as? [String: String]) ?? [:]).compactMapValues { DMThreadDates.parse($0) }
+            ((value as? [String: Double]) ?? [:]).mapValues { Date(timeIntervalSince1970: $0) }
         }
+        let evicted = (defaults.object(forKey: key + ".evicted") as? Double).map { Date(timeIntervalSince1970: $0) }
         return DMThreadReadState(readAt: dates(defaults.object(forKey: key + ".read")),
-                                 baselines: dates(defaults.object(forKey: key + ".baseline")))
+                                 baselines: dates(defaults.object(forKey: key + ".baseline")),
+                                 evictedThrough: evicted)
     }
 
     func save(to defaults: UserDefaults, key: String) {
-        defaults.set(readAt.mapValues(DMThreadDates.format), forKey: key + ".read")
-        defaults.set(baselines.mapValues(DMThreadDates.format), forKey: key + ".baseline")
+        defaults.set(readAt.mapValues(\.timeIntervalSince1970), forKey: key + ".read")
+        defaults.set(baselines.mapValues(\.timeIntervalSince1970), forKey: key + ".baseline")
+        if let evictedThrough { defaults.set(evictedThrough.timeIntervalSince1970, forKey: key + ".evicted") }
+        else { defaults.removeObject(forKey: key + ".evicted") }
     }
 }
 

@@ -8,8 +8,8 @@ import SwiftUI
 /// thread replies and a top-level message, shaped like the agreed Relaycast
 /// payloads (relay #2463). Thread reply POSTs are recorded and appear in the
 /// thread. `-RelayUITestThreadRealtime` delivers a new nested reply from
-/// `layered-lead` five seconds after its DM history is first read;
-/// `-RelayUITestThreadRealtimeInThread` delivers it five seconds after its
+/// `layered-lead` eight seconds after its DM history is first read;
+/// `-RelayUITestThreadRealtimeInThread` delivers it eight seconds after its
 /// thread is first read. The delivery goes through the app's push handler.
 /// All text is invented; nothing leaves the simulator.
 enum DMThreadsFixture {
@@ -155,7 +155,7 @@ enum DMThreadsFixture {
     private static func scheduleRealtime() {
         guard !state.realtimeScheduled else { return }
         state.realtimeScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) {
             state.lock.lock()
             let reply = message("l_reply_2", from: "layered-lead", text: realtimeReplyText,
                                 at: Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(Date()),
