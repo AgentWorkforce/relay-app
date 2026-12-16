@@ -15,9 +15,17 @@ pub(super) fn managed_legacy(entry: &Value) -> bool {
 /// A legacy managed command remains removable after a normal app update.
 /// A marker alone never makes an arbitrary command an owned configuration.
 /// Its arguments are `copilot-mcp --site <s> --workspace <w> --account <a>`,
-/// then optionally `--socket <path>` (a site profile build's) and `--dev`, in
-/// that order.
-pub(super) fn managed_stdio(entry: &Value, endpoint: Option<&str>, helper: Option<&Path>) -> bool {
+/// then `--socket <path>` exactly when this build is a site profile build
+/// (`socket`), and optionally `--dev`, in that order. A build installed beside
+/// another (a co-brand profile and the public app) shares Copilot's files, so
+/// an entry naming another build's socket, or none where this build names
+/// one, is that other build's and is never replaced or removed here.
+pub(super) fn managed_stdio(
+    entry: &Value,
+    endpoint: Option<&str>,
+    helper: Option<&Path>,
+    socket: Option<&Path>,
+) -> bool {
     if entry["agentRelayManagedBy"] != OWNER
         || entry["type"] != "stdio"
         || entry.get("headers").is_some()
@@ -41,9 +49,14 @@ pub(super) fn managed_stdio(entry: &Value, endpoint: Option<&str>, helper: Optio
     {
         return false;
     }
-    let rest = match &args[7..] {
-        ["--socket", socket, rest @ ..] if Path::new(socket).is_absolute() => rest,
-        rest => rest,
+    let rest = match (&args[7..], socket) {
+        (["--socket", named, rest @ ..], Some(own))
+            if own.is_absolute() && own.to_str() == Some(*named) =>
+        {
+            rest
+        }
+        (rest, None) => rest,
+        _ => return false,
     };
     if !matches!(rest, [] | ["--dev"]) {
         return false;
@@ -232,6 +245,7 @@ impl CopilotBackup {
                 &self.original,
                 hosted,
                 self.file.helper_for(Some(hosted)),
+                self.file.socket(),
             )?
         };
         if replacement == current {

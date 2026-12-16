@@ -13,8 +13,10 @@ impl Installer {
         self.note_copilot_selection(selected);
         let mut warnings = Vec::new();
         for id in selected.iter().filter(|id| Self::credential_provider(id)) {
-            let result=self.hosted(id,Some(binding)).ok_or_else(||"Agent Relay could not authorize this provider. Check the connection and try again.".to_string())
-                .and_then(|config|self.write_native(id,&config));
+            let result = self
+                .hosted(id, Some(binding))
+                .ok_or_else(|| self.hosted_unavailable(id))
+                .and_then(|config| self.write_native(id, &config));
             if let Err(error) = result {
                 self.failures
                     .lock()
@@ -24,6 +26,20 @@ impl Installer {
             }
         }
         warnings
+    }
+
+    /// Why `hosted` gave no configuration: a Copilot helper that cannot name
+    /// this build's socket says so; anything else is an authorization gap.
+    fn hosted_unavailable(&self, id: &str) -> String {
+        if id == "copilot"
+            && cfg!(any(target_os = "macos", windows))
+            && self
+                .copilot_session_socket()
+                .is_some_and(|socket| socket.to_str().is_none())
+        {
+            return crate::copilot_dispatch::peer::SOCKET_NOT_UTF8.into();
+        }
+        "Agent Relay could not authorize this provider. Check the connection and try again.".into()
     }
 
     /// Complete Antigravity's file setup before an explicit Add or provider

@@ -267,20 +267,26 @@ impl Installer {
                 "{{session_id}}".into(),
             );
         }
+        // A helper entry that cannot name this build's socket is refused, never
+        // replaced by Copilot's HTTP entry or a lossy socket spelling.
+        let copilot_stdio = if id == "copilot" && cfg!(any(target_os = "macos", windows)) {
+            Some(providers::CopilotStdio {
+                command: self.copilot_helper(),
+                args: crate::copilot_dispatch::peer::arguments(
+                    pinned,
+                    self.copilot_development(),
+                    self.copilot_session_socket().as_deref(),
+                )
+                .ok()?,
+            })
+        } else {
+            None
+        };
         Some(HostedConfig {
             bearer_token_file: (id == "grok").then(|| self.grok_credentials_path()),
             endpoint: pinned.endpoint()?,
             headers,
-            copilot_stdio: (id == "copilot" && cfg!(any(target_os = "macos", windows))).then(
-                || providers::CopilotStdio {
-                    command: self.copilot_helper(),
-                    args: crate::copilot_dispatch::peer::arguments(
-                        pinned,
-                        self.copilot_development(),
-                        self.copilot_session_socket().as_deref(),
-                    ),
-                },
-            ),
+            copilot_stdio,
             cursor_stdio: (id == "cursor")
                 .then(|| self.cursor_stdio(pinned))
                 .flatten(),

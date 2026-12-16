@@ -14,7 +14,7 @@ fn config(helper: PathBuf) -> HostedConfig {
         bearer_token_file: None,
         copilot_stdio: Some(CopilotStdio {
             command: helper,
-            args: crate::copilot_dispatch::peer::arguments(&binding, false, None),
+            args: crate::copilot_dispatch::peer::arguments(&binding, false, None).unwrap(),
         }),
         cursor_stdio: None,
         antigravity_stdio: None,
@@ -240,32 +240,55 @@ fn copilot_helper_entries_take_a_profile_socket_only_in_their_exact_shape() {
     };
     let endpoint = binding.endpoint().unwrap();
     let socket = home.path().join("relay.sock");
+    let other = home.path().join("other").join("relay.sock");
     let entry = |args: Vec<String>| {
         let mut entry = config(helper.clone()).entry(Provider::CopilotHarness);
         entry["args"] = json!(args);
         entry
     };
-    let managed = |entry: &Value| managed_stdio(entry, Some(&endpoint), Some(&helper));
-    let arguments = |dev, socket| crate::copilot_dispatch::peer::arguments(&binding, dev, socket);
+    // This build is the site profile build whose session socket is `socket`.
+    let managed =
+        |entry: &Value| managed_stdio(entry, Some(&endpoint), Some(&helper), Some(&socket));
+    // Agent Relay's own build names no socket.
+    let stock = |entry: &Value| managed_stdio(entry, Some(&endpoint), Some(&helper), None);
+    let arguments =
+        |dev, socket| crate::copilot_dispatch::peer::arguments(&binding, dev, socket).unwrap();
     let plain = arguments(false, None);
-    assert!(managed(&entry(plain.clone())));
-    assert!(managed(&entry(arguments(true, None))));
     assert!(managed(&entry(arguments(false, Some(&socket)))));
     assert!(managed(&entry(arguments(true, Some(&socket)))));
+    // Another build's entries: the public app's (no socket) and another
+    // profile's (a different socket) are never this profile's.
+    assert!(!managed(&entry(plain.clone())));
+    assert!(!managed(&entry(arguments(true, None))));
+    assert!(!managed(&entry(arguments(false, Some(&other)))));
+    assert!(!managed(&entry(arguments(true, Some(&other)))));
+    // The public app keeps exactly its previous rule: no socket only.
+    assert!(stock(&entry(plain.clone())));
+    assert!(stock(&entry(arguments(true, None))));
+    assert!(!stock(&entry(arguments(false, Some(&socket)))));
+    assert!(!stock(&entry(arguments(true, Some(&other)))));
     assert!(!managed_stdio(
         &entry(arguments(false, Some(&socket))),
         Some("https://agentrelay.com/elsewhere"),
-        Some(&helper)
+        Some(&helper),
+        Some(&socket)
     ));
     let mut relative = plain.clone();
     relative.extend(["--socket".into(), "relay.sock".into()]);
-    assert!(!managed(&entry(relative)));
+    assert!(!managed(&entry(relative.clone())));
+    assert!(!managed_stdio(
+        &entry(relative),
+        Some(&endpoint),
+        Some(&helper),
+        Some(Path::new("relay.sock"))
+    ));
     let mut repeated = arguments(false, Some(&socket));
     repeated.extend(["--socket".into(), socket.to_string_lossy().into_owned()]);
     assert!(!managed(&entry(repeated)));
     let mut missing = plain.clone();
     missing.push("--socket".into());
-    assert!(!managed(&entry(missing)));
+    assert!(!managed(&entry(missing.clone())));
+    assert!(!stock(&entry(missing)));
     let mut dev_first = arguments(true, None);
     dev_first.extend(["--socket".into(), socket.to_string_lossy().into_owned()]);
     assert!(!managed(&entry(dev_first)), "--socket comes before --dev");
@@ -275,4 +298,143 @@ fn copilot_helper_entries_take_a_profile_socket_only_in_their_exact_shape() {
     let mut cursor = arguments(false, Some(&socket));
     cursor[0] = "cursor-mcp".into();
     assert!(!managed(&entry(cursor)));
+}
+
+/// A Copilot configuration as the build with session socket `socket` (`None`
+/// for Agent Relay's own build) writes it.
+fn profile_config(helper: &Path, socket: Option<&Path>) -> HostedConfig {
+    let mut hosted = config(helper.to_path_buf());
+    let binding = crate::mcp_settings::Binding {
+        site_url: "https://agentrelay.com".into(),
+        workspace_id: "synthetic-workspace".into(),
+        account_id: "synthetic-user".into(),
+    };
+    hosted.copilot_stdio.as_mut().unwrap().args =
+        crate::copilot_dispatch::peer::arguments(&binding, false, socket).unwrap();
+    hosted
+}
+
+fn servers_of(path: &Path) -> Map<String, Value> {
+    let root: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    root["mcpServers"].as_object().unwrap().clone()
+}
+
+/// Two builds installed side by side (a site profile co-brand build and the
+/// public app, or two profiles) share Copilot's `mcp-config.json`. Each sets
+/// up and removes only its own helper entry; the other's stays byte-for-byte.
+#[test]
+fn a_build_never_rewrites_or_removes_another_builds_copilot_helper_entry() {
+    let home = tempfile::tempdir().unwrap();
+    let helper = home.path().join("helper");
+    fs::write(&helper, "synthetic helper").unwrap();
+    let a_socket = home.path().join("a").join("relay.sock");
+    let b_socket = home.path().join("b").join("relay.sock");
+    let path = home.path().join("mcp-config.json");
+    let file = |socket: Option<&Path>| {
+        ProviderFile::new(Provider::CopilotHarness, path.clone())
+            .with_copilot_helper(helper.clone())
+            .with_copilot_socket(socket.map(Path::to_path_buf))
+    };
+    let a = file(Some(&a_socket));
+    let a_hosted = profile_config(&helper, Some(&a_socket));
+    let write = |text: &str| {
+        fs::write(&path, text).unwrap();
+        private_fs::set_mode(&path, 0o600).unwrap();
+    };
+
+    for (b_socket, label) in [
+        (Some(b_socket.as_path()), "profile B"),
+        (None, "public app"),
+    ] {
+        let b_entry = profile_config(&helper, b_socket).entry(Provider::CopilotHarness);
+        let b = file(b_socket);
+        let b_hosted = profile_config(&helper, b_socket);
+
+        // B's entry holds Copilot's `agentrelay` name: A refuses to take it
+        // over and its removal leaves the file byte-for-byte.
+        let original = serde_json::to_string_pretty(&json!({"mcpServers":{
+            COPILOT_MCP_SERVER: b_entry.clone(),
+            "other": {"command": "other"}}}))
+        .unwrap();
+        write(&original);
+        let inspection = a.inspect(Some(&a_hosted)).unwrap();
+        assert!(!inspection.present && !inspection.configured, "{label}");
+        assert!(a.install(&a_hosted).is_err(), "{label}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), original, "{label}");
+        a.remove(Some(&a_hosted.endpoint)).unwrap();
+        a.remove(None).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original, "{label}");
+        // B still owns, updates and removes its own entry.
+        assert!(b.inspect(Some(&b_hosted)).unwrap().configured, "{label}");
+        b.remove(Some(&b_hosted.endpoint)).unwrap();
+        assert!(
+            !servers_of(&path).contains_key(COPILOT_MCP_SERVER),
+            "{label}"
+        );
+
+        // A's own (stale) entry beside B's entry under another name: A
+        // rewrites and later removes only its own; B's is untouched.
+        let mut stale = a_hosted.entry(Provider::CopilotHarness);
+        stale.as_object_mut().unwrap().remove("timeout");
+        let original = serde_json::to_string_pretty(&json!({"mcpServers":{
+            COPILOT_MCP_SERVER: stale,
+            "agentrelay-b": b_entry.clone()}}))
+        .unwrap();
+        write(&original);
+        assert!(a.inspect(Some(&a_hosted)).unwrap().present, "{label}");
+        a.install(&a_hosted).unwrap();
+        let servers = servers_of(&path);
+        assert_eq!(
+            servers[COPILOT_MCP_SERVER],
+            a_hosted.entry(Provider::CopilotHarness),
+            "{label}"
+        );
+        assert_eq!(servers["agentrelay-b"], b_entry, "{label}");
+        assert!(a.inspect(Some(&a_hosted)).unwrap().configured, "{label}");
+        a.remove(Some(&a_hosted.endpoint)).unwrap();
+        let servers = servers_of(&path);
+        assert!(!servers.contains_key(COPILOT_MCP_SERVER), "{label}");
+        assert_eq!(servers["agentrelay-b"], b_entry, "{label}");
+        assert_eq!(servers.len(), 1, "{label}");
+    }
+}
+
+/// Agent Relay's own build (no session socket) keeps its behaviour: it
+/// updates and removes its own entry and leaves a profile build's alone.
+#[test]
+fn the_public_app_still_owns_only_its_own_copilot_helper_entry() {
+    let home = tempfile::tempdir().unwrap();
+    let helper = home.path().join("helper");
+    fs::write(&helper, "synthetic helper").unwrap();
+    let path = home.path().join("mcp-config.json");
+    let public = ProviderFile::new(Provider::CopilotHarness, path.clone())
+        .with_copilot_helper(helper.clone())
+        .with_copilot_socket(None);
+    let hosted = profile_config(&helper, None);
+    assert_eq!(
+        hosted.entry(Provider::CopilotHarness),
+        config(helper.clone()).entry(Provider::CopilotHarness)
+    );
+    let profile_entry = profile_config(&helper, Some(&home.path().join("p").join("relay.sock")))
+        .entry(Provider::CopilotHarness);
+    let mut stale = hosted.entry(Provider::CopilotHarness);
+    stale.as_object_mut().unwrap().remove("timeout");
+    fs::write(
+        &path,
+        json!({"mcpServers":{COPILOT_MCP_SERVER: stale, "profile": profile_entry.clone()}})
+            .to_string(),
+    )
+    .unwrap();
+    private_fs::set_mode(&path, 0o600).unwrap();
+    public.install(&hosted).unwrap();
+    let servers = servers_of(&path);
+    assert_eq!(
+        servers[COPILOT_MCP_SERVER],
+        hosted.entry(Provider::CopilotHarness)
+    );
+    assert_eq!(servers["profile"], profile_entry);
+    public.remove(Some(&hosted.endpoint)).unwrap();
+    let servers = servers_of(&path);
+    assert!(!servers.contains_key(COPILOT_MCP_SERVER));
+    assert_eq!(servers["profile"], profile_entry);
 }

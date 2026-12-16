@@ -73,6 +73,10 @@ pub(crate) struct ProviderFile {
     pub provider: Provider,
     pub path: PathBuf,
     copilot_helper: Option<PathBuf>,
+    /// The session socket this build's Copilot helper entry names, if any.
+    /// Only a `copilot-mcp` entry naming exactly this socket (or, where it is
+    /// `None`, naming none) is this build's own.
+    copilot_socket: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -181,12 +185,22 @@ impl ProviderFile {
             provider,
             path,
             copilot_helper: None,
+            copilot_socket: None,
         }
     }
 
     pub(crate) fn with_copilot_helper(mut self, helper: PathBuf) -> Self {
         self.copilot_helper = Some(helper);
         self
+    }
+
+    pub(crate) fn with_copilot_socket(mut self, socket: Option<PathBuf>) -> Self {
+        self.copilot_socket = socket;
+        self
+    }
+
+    fn socket(&self) -> Option<&Path> {
+        self.copilot_socket.as_deref()
     }
 
     fn helper_for<'a>(&'a self, hosted: Option<&'a HostedConfig>) -> Option<&'a Path> {
@@ -227,10 +241,15 @@ impl ProviderFile {
     pub(crate) fn remove(&self, endpoint: Option<&str>) -> Result<()> {
         self.change(None, endpoint)?;
         let servers = self.servers(&self.read()?)?;
-        if servers
-            .values()
-            .any(|entry| managed_for(self.provider, entry, endpoint, self.helper_for(None)))
-        {
+        if servers.values().any(|entry| {
+            managed_for(
+                self.provider,
+                entry,
+                endpoint,
+                self.helper_for(None),
+                self.socket(),
+            )
+        }) {
             return Err("Provider configuration changed while removing; retry removal".into());
         }
         Ok(())
@@ -243,7 +262,7 @@ impl ProviderFile {
         let helper = self.helper_for(hosted);
         let present = servers
             .values()
-            .any(|entry| managed_for(self.provider, entry, endpoint, helper));
+            .any(|entry| managed_for(self.provider, entry, endpoint, helper, self.socket()));
         let private =
             fs::metadata(&self.path).is_ok_and(|meta| private_fs::private_to_owner(&meta, 0o077));
         let schema_ready = self.provider != Provider::Muse
@@ -267,7 +286,7 @@ impl ProviderFile {
                     })
                     && servers.iter().all(|(key, entry)| {
                         key == self.provider.server_name()
-                            || !managed_for(self.provider, entry, endpoint, helper)
+                            || !managed_for(self.provider, entry, endpoint, helper, self.socket())
                     })
             });
         Ok(Inspection {
@@ -326,6 +345,7 @@ impl ProviderFile {
                 hosted,
                 endpoint,
                 self.helper_for(hosted),
+                self.socket(),
             ),
         }
     }
@@ -371,26 +391,27 @@ fn update_servers(
     endpoint: Option<&str>,
     provider: Provider,
     helper: Option<&Path>,
+    socket: Option<&Path>,
 ) -> Result<()> {
     if provider == Provider::Copilot
         && hosted.is_some()
         && servers
             .get(COPILOT_MCP_SERVER)
-            .is_some_and(|entry| !managed_for(provider, entry, endpoint, helper))
+            .is_some_and(|entry| !managed_for(provider, entry, endpoint, helper, socket))
     {
         return Err("A different VS Code server uses agentrelay and would shadow native Copilot setup; rename that server before connecting".into());
     }
     if hosted.is_some()
         && servers
             .get(provider.server_name())
-            .is_some_and(|entry| !managed_for(provider, entry, endpoint, helper))
+            .is_some_and(|entry| !managed_for(provider, entry, endpoint, helper, socket))
     {
         return Err(format!(
             "A different server already uses the {} name",
             provider.server_name()
         ));
     }
-    servers.retain(|_, entry| !managed_for(provider, entry, endpoint, helper));
+    servers.retain(|_, entry| !managed_for(provider, entry, endpoint, helper, socket));
     if let Some(hosted) = hosted {
         servers.insert(provider.server_name().into(), hosted.entry(provider));
     }
@@ -398,7 +419,7 @@ fn update_servers(
 }
 
 fn managed(entry: &Value, endpoint: Option<&str>) -> bool {
-    managed_with_helper(entry, endpoint, None)
+    managed_with_helper(entry, endpoint, None, None)
 }
 
 fn managed_for(
@@ -406,18 +427,24 @@ fn managed_for(
     entry: &Value,
     endpoint: Option<&str>,
     helper: Option<&Path>,
+    socket: Option<&Path>,
 ) -> bool {
     if provider == Provider::Antigravity {
         copilot::managed_antigravity_stdio(entry, endpoint, helper)
     } else if provider == Provider::Copilot {
         copilot::managed_legacy(entry)
     } else {
-        managed_with_helper(entry, endpoint, helper)
+        managed_with_helper(entry, endpoint, helper, socket)
     }
 }
 
-fn managed_with_helper(entry: &Value, endpoint: Option<&str>, helper: Option<&Path>) -> bool {
-    copilot::managed_stdio(entry, endpoint, helper)
+fn managed_with_helper(
+    entry: &Value,
+    endpoint: Option<&str>,
+    helper: Option<&Path>,
+    socket: Option<&Path>,
+) -> bool {
+    copilot::managed_stdio(entry, endpoint, helper, socket)
         || copilot::managed_cursor_stdio(entry, endpoint, helper)
         || recognized::json(entry, endpoint, None)
         || owned_http(entry)

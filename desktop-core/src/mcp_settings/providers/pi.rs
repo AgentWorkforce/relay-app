@@ -140,7 +140,7 @@ fn clean_native(profile: &Path, endpoint: Option<&str>, installing: bool) -> Res
     {
         return Err("A different Pi MCP server already uses the agent-relay name".into());
     }
-    let next = json_document::render(Provider::Devin, &previous, None, endpoint, None)?;
+    let next = json_document::render(Provider::Devin, &previous, None, endpoint, None, None)?;
     if next != previous {
         write(&path, Some(&previous), &next)?;
     }
