@@ -176,6 +176,7 @@ mod tests {
                     Err(error) => panic!("test receiver accept failed: {error}"),
                 }
             };
+            stream.set_nonblocking(false).unwrap();
             let mut bytes = Vec::new();
             let mut buffer = [0; 4096];
             loop {
