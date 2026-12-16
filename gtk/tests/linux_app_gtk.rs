@@ -2926,6 +2926,158 @@ fn session_opening_settings_route_clicks(runtime: &tokio::runtime::Runtime) {
     assert!(case.called("uploader.sessions.include").is_empty());
 }
 
+/// The "shared with <group>" chips under an uploaded session: a failed
+/// remove keeps the chip and says why; a removed group's chip goes; a
+/// session that is not uploaded reads no groups and shows none.
+fn uploaded_session_shows_and_removes_shared_with_group_chips(
+    runtime: &tokio::runtime::Runtime,
+) {
+    use agent_relay_app::models::LocalSessionRow;
+    const GROUP: &str = "0b9f6a52-3f43-4c61-9d4e-2f1f6c1f8e3a";
+    let chip = "shared with Research".to_owned();
+    let remove_label = "Remove shared with Research".to_owned();
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.answer(
+        "sessions.access_groups.list",
+        json!({"outcome": "ok", "groups": [{"group_id": GROUP, "display_name": "Research", "perm": "read", "state": "active"}]}),
+    );
+    case.answer(
+        "sessions.access_groups.directory",
+        json!({"outcome":"ok","groups":[{"group_id": GROUP,"display_name":"Research","perm":"r","state":"active"}]}),
+    );
+    case.answer(
+        "sessions.access_groups.remove",
+        json!({"outcome": "failed", "groups": [], "message": "You can't change who this session is shared with."}),
+    );
+    let window = case.app.window();
+    let remove_button = || {
+        let mut found = None;
+        walk(window.upcast_ref(), &mut |widget| {
+            if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+                if button.tooltip_text().as_deref() == Some(remove_label.as_str())
+                    && button.is_mapped()
+                {
+                    found = Some(button.clone());
+                }
+            }
+        });
+        found
+    };
+    let shows = |text: &str| {
+        let mut shown = false;
+        walk(window.upcast_ref(), &mut |widget| {
+            if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                shown |= label.text() == text && label.is_mapped();
+            }
+        });
+        shown
+    };
+    let uploaded = LocalSessionRow {
+        upload: Some(
+            serde_json::from_value(upload_row(
+                "codex", "one", "Fix login", "/w/api", true, "uploaded",
+            ))
+            .unwrap(),
+        ),
+        relay: None,
+    };
+    case.app.go(Page::Sessions);
+    open_in_chat(&case, &uploaded);
+    case.pump(|_| shows(&chip));
+    assert_eq!(
+        case.called("sessions.access_groups.list").last().unwrap()["session_id"],
+        "one"
+    );
+    let button = remove_button().expect("the chip has a remove button");
+    button.emit_clicked();
+    let refused = "You can't change who this session is shared with.";
+    case.pump(|_| shows(refused));
+    assert!(shows(&chip), "a failed remove keeps the chip");
+    let sent = case.called("sessions.access_groups.remove");
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["session_id"], "one");
+    assert_eq!(sent[0]["group_id"], GROUP);
+
+    case.answer(
+        "sessions.access_groups.remove",
+        json!({"outcome": "ok", "groups": []}),
+    );
+    remove_button().unwrap().emit_clicked();
+    case.pump(|_| !shows(&chip));
+    assert!(!shows(refused));
+    assert!(remove_button().is_none());
+
+    // The directory picker displays the name, but grants by UUID.
+    case.pump(|_| !case.called("sessions.access_groups.directory").is_empty());
+    let mut picker = None;
+    walk(window.upcast_ref(), &mut |widget| {
+        if let Some(menu) = widget.downcast_ref::<gtk::MenuButton>() {
+            if menu.label().as_deref() == Some("Add group") && menu.is_mapped() { picker = Some(menu.clone()); }
+        }
+    });
+    let picker = picker.expect("an authorized uploaded session has Add group");
+    case.answer("sessions.access_groups.add", json!({"outcome":"failed","groups":[],"message":"That group no longer exists."}));
+    picker.popup();
+    case.settle();
+    let popover = picker.popover().unwrap();
+    buttons(&popover, "Research").first().expect("picker offers the display name").emit_clicked();
+    case.pump(|_| shows("That group no longer exists."));
+    assert!(!shows(&chip), "a refused grant does not invent a chip");
+    case.answer("sessions.access_groups.add", json!({"outcome":"ok","groups":[{"group_id":GROUP,"display_name":"Research","perm":"r","state":"active"}]}));
+    picker.popup();
+    case.settle();
+    buttons(&popover, "Research").first().unwrap().emit_clicked();
+    case.pump(|_| shows(&chip));
+    let sent = case.called("sessions.access_groups.add");
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[1]["group_id"], GROUP);
+    assert_eq!(sent[1]["session_id"], "one");
+    picker.popup();
+    case.settle();
+    assert!(buttons(&popover, "Research").is_empty(), "existing grants cannot be picked twice");
+    picker.popdown();
+
+    let reads = case.called("sessions.access_groups.list").len();
+    let not_shared = LocalSessionRow {
+        upload: Some(
+            serde_json::from_value(upload_row(
+                "codex", "two", "Draft", "/w/api", false, "not_shared",
+            ))
+            .unwrap(),
+        ),
+        relay: None,
+    };
+    open_in_chat(&case, &not_shared);
+    case.settle();
+    assert_eq!(case.called("sessions.access_groups.list").len(), reads);
+    assert!(!shows(&chip));
+
+    // Groups still being updated after the core's one retry: the list says
+    // so instead of reading as no groups, silently.
+    let stale = "Groups are being updated. Try again shortly.";
+    case.answer(
+        "sessions.access_groups.list",
+        json!({"outcome": "failed", "groups": [], "message": stale}),
+    );
+    let third = LocalSessionRow {
+        upload: Some(
+            serde_json::from_value(upload_row(
+                "codex", "three", "Ship it", "/w/api", true, "uploaded",
+            ))
+            .unwrap(),
+        ),
+        relay: None,
+    };
+    open_in_chat(&case, &third);
+    case.pump(|_| shows(stale));
+    assert_eq!(
+        case.called("sessions.access_groups.list").last().unwrap()["session_id"],
+        "three"
+    );
+    assert!(!shows(&chip));
+}
+
 fn session_opening_drops_a_stale_reply_and_coalesces_rapid_clicks(
     runtime: &tokio::runtime::Runtime,
 ) {
@@ -6755,6 +6907,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "session_opening_settings_route_clicks",
         session_opening_settings_route_clicks,
+    ),
+    (
+        "uploaded_session_shows_and_removes_shared_with_group_chips",
+        uploaded_session_shows_and_removes_shared_with_group_chips,
     ),
     (
         "a_spawned_agent_is_joined_and_taken_over",
