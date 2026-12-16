@@ -42,6 +42,9 @@ A guest can run `connect join LINK --name NAME` without signing in, including
 on a different site from the host. Use `connect join - --name NAME` to read a
 private link from stdin. `connect send` reads the message from stdin, and
 `connect wait --timeout SECONDS` waits for the next message without MCP. The
+older Connect command needs its link as an argument; a piped older link exits
+with `legacy_link` and asks you to pass the link to `connect join` instead.
+It never prints the link in that error. The
 host can use `connect status`, `extend` and `end`; a guest can use `leave`.
 The guest can later use `connect claim LINK` after signing in, or `connect
 opt-out LINK` to erase the saved chat. Room and claim credentials are stored

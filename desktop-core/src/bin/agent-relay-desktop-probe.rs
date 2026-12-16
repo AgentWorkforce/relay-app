@@ -42,21 +42,23 @@ fn main() {
                 std::process::exit(agent_relay_desktop_core::copilot_dispatch::main(rest))
             }
             "setup" => std::process::exit(agent_relay_desktop_core::onboarding::run(rest)),
-            "connect" if std::env::var_os("AGENT_RELAY_CONNECT_LEGACY_STDIN").is_none() => {
+            "connect" => {
                 let expanded = agent_relay_desktop_core::connect_cli::expand_link_stdin(rest);
-                if agent_relay_desktop_core::connect_cli::handles(&expanded) {
-                    std::process::exit(agent_relay_desktop_core::connect_cli::run(&expanded))
-                }
-                if expanded != rest {
-                    if let Some(index) = rest.iter().position(|part| part == "-") {
-                        std::process::exit(
-                            agent_relay_desktop_core::connect_cli::run_legacy_stdin(
-                                rest,
-                                &expanded[index],
-                            ),
-                        );
+                let control = agent_relay_desktop_core::connect_cli::handles(&expanded);
+                match agent_relay_desktop_core::connect_cli::route_after_expansion(rest, &expanded, control) {
+                    agent_relay_desktop_core::connect_cli::ProbeConnectRoute::Control => {
+                        std::process::exit(agent_relay_desktop_core::connect_cli::run(&expanded))
                     }
-                }
+                    agent_relay_desktop_core::connect_cli::ProbeConnectRoute::RefusePipedLegacy { code, json, message } => {
+                        if json {
+                            println!("{message}");
+                        } else {
+                            eprintln!("{message}");
+                        }
+                        std::process::exit(code);
+                    }
+                    agent_relay_desktop_core::connect_cli::ProbeConnectRoute::Legacy => {}
+                    }
             }
             "mcp-headers" => std::process::exit(mcp_headers::run(rest)),
             "feed-headers" => std::process::exit(feed_headers::run(rest)),
