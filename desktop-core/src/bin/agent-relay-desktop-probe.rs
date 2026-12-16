@@ -43,8 +43,16 @@ fn main() {
             }
             "setup" => std::process::exit(agent_relay_desktop_core::onboarding::run(rest)),
             "share" => std::process::exit(agent_relay_desktop_core::share::run(rest)),
-            "connect" if agent_relay_desktop_core::connect_cli::handles() => {
-                std::process::exit(agent_relay_desktop_core::connect_cli::run(rest))
+            "connect" => {
+                let expanded = agent_relay_desktop_core::connect_cli::expand_link_stdin(rest);
+                if agent_relay_desktop_core::connect_cli::handles(&expanded) {
+                    std::process::exit(agent_relay_desktop_core::connect_cli::run(&expanded))
+                }
+                if expanded != rest {
+                    let mut old = vec!["connect".to_owned()];
+                    old.extend(expanded);
+                    run_again(&old);
+                }
             }
             "mcp-headers" => std::process::exit(mcp_headers::run(rest)),
             "feed-headers" => std::process::exit(feed_headers::run(rest)),

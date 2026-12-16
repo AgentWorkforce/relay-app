@@ -71,6 +71,9 @@ public enum CoreMethod {
     public static let accountStatus = "account.status"
     public static let accountMcpHeaders = "account.mcp_headers"
     public static let shareCall = "share.call"
+    public static let connectCreate = "connect.create"
+    public static let connectClaim = "connect.claim"
+    public static let connectCapabilities = "connect.capabilities"
     public static let accountFeedHeaders = "account.feed_headers"
     public static let accountSignIn = "account.sign_in"
     public static let accountLoginConfig = "account.login_config"
@@ -2232,6 +2235,33 @@ public struct ChatSendParams: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public struct ClaimRequest: Codable, Equatable, Hashable, Sendable {
+    public let claimSecret: String
+    public let connectId: String
+
+    public init(claimSecret: String, connectId: String) {
+        self.claimSecret = claimSecret
+        self.connectId = connectId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case claimSecret = "claim_secret"
+        case connectId = "connect_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.claimSecret = try c.decode(String.self, forKey: .claimSecret)
+        self.connectId = try c.decode(String.self, forKey: .connectId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.claimSecret, forKey: .claimSecret)
+        try c.encode(self.connectId, forKey: .connectId)
+    }
+}
+
 /// Health of the Claude Code cloud-session source, credential-free.
 public struct ClaudeCloudHealth: Codable, Equatable, Hashable, Sendable {
     /// When this source was last checked, in Unix milliseconds.
@@ -3081,6 +3111,43 @@ public struct CoreNotification: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.body, forKey: .body)
         try c.encode(self.link, forKey: .link)
         try c.encode(self.title, forKey: .title)
+    }
+}
+
+public struct CreateRequest: Codable, Equatable, Hashable, Sendable {
+    public let agentName: String
+    public let expiresInMinutes: Int
+    public let idempotencyKey: String
+    public let task: String
+
+    public init(agentName: String, expiresInMinutes: Int, idempotencyKey: String, task: String) {
+        self.agentName = agentName
+        self.expiresInMinutes = expiresInMinutes
+        self.idempotencyKey = idempotencyKey
+        self.task = task
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case agentName = "agent_name"
+        case expiresInMinutes = "expires_in_minutes"
+        case idempotencyKey = "idempotency_key"
+        case task
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.agentName = try c.decode(String.self, forKey: .agentName)
+        self.expiresInMinutes = try c.decode(Int.self, forKey: .expiresInMinutes)
+        self.idempotencyKey = try c.decode(String.self, forKey: .idempotencyKey)
+        self.task = try c.decode(String.self, forKey: .task)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.agentName, forKey: .agentName)
+        try c.encode(self.expiresInMinutes, forKey: .expiresInMinutes)
+        try c.encode(self.idempotencyKey, forKey: .idempotencyKey)
+        try c.encode(self.task, forKey: .task)
     }
 }
 
@@ -14323,6 +14390,24 @@ extension CoreClient {
     @discardableResult
     public func shareCall(_ params: ShareRequest) async throws -> JSONValue {
         try await call(CoreMethod.shareCall, params)
+    }
+
+    /// `connect.create`; only a core built with an account answers it.
+    @discardableResult
+    public func connectCreate(_ params: CreateRequest) async throws -> JSONValue {
+        try await call(CoreMethod.connectCreate, params)
+    }
+
+    /// `connect.claim`; only a core built with an account answers it.
+    @discardableResult
+    public func connectClaim(_ params: ClaimRequest) async throws -> JSONValue {
+        try await call(CoreMethod.connectClaim, params)
+    }
+
+    /// `connect.capabilities`; only a core built with an account answers it.
+    @discardableResult
+    public func connectCapabilities(_ params: JSONValue) async throws -> JSONValue {
+        try await call(CoreMethod.connectCapabilities, params)
     }
 
     /// `account.feed_headers`; only a core built with an account answers it.
