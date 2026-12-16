@@ -634,7 +634,10 @@ mod tests {
         let chat = r#"{"name":"copilot-chat","publisher":"GitHub","version":"0.72.0"}"#;
 
         // Nested two levels below the install folder: never searched.
-        let deep = dir.join("b0a88f1ae0/inner/resources/app/extensions/copilot");
+        let deep = dir
+            .join("b0a88f1ae0")
+            .join("inner")
+            .join("resources/app/extensions/copilot");
         fs::create_dir_all(&deep).unwrap();
         fs::write(deep.join("package.json"), chat).unwrap();
         let missing = search.detect();
@@ -642,7 +645,11 @@ mod tests {
         assert!(!missing.bundled_checked.contains(&deep));
 
         // One level below, but not GitHub's Copilot Chat.
-        let versioned = dir.join("b0a88f1ae0/resources/app/extensions/copilot");
+        // Built as `bundled::candidates` builds it (`<dir>/<commit>` then the
+        // fixed `resources/app/...` tail), so the string form matches on Windows.
+        let versioned = dir
+            .join("b0a88f1ae0")
+            .join("resources/app/extensions/copilot");
         fs::create_dir_all(&versioned).unwrap();
         let package = versioned.join("package.json");
         fs::write(&package, r#"{"name":"copilot-chat","publisher":"Other"}"#).unwrap();
