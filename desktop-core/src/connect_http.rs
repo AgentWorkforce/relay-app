@@ -131,4 +131,37 @@ mod tests {
                 .all(|entry| !entry.endpoint.contains(&marker))
         );
     }
+
+    #[test]
+    fn accepts_an_invite_projection_with_a_long_non_ascii_task() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://{}/connect/fixture.json",
+            listener.local_addr().unwrap()
+        );
+        let task = "ü".repeat(16_000);
+        let body = serde_json::json!({"protocol":"control-room-v1","task":task}).to_string();
+        assert!(body.len() > 16 * 1024);
+        assert!(body.len() < MAX_PROJECTION);
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let answer = send_blocking(
+            "GET",
+            &url,
+            None,
+            None,
+            Duration::from_secs(2),
+            MAX_PROJECTION,
+        )
+        .unwrap();
+        worker.join().unwrap();
+        assert_eq!(
+            answer.body["task"].as_str().unwrap().chars().count(),
+            16_000
+        );
+    }
 }

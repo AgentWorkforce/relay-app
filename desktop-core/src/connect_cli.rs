@@ -504,38 +504,58 @@ pub fn expand_link_stdin(arguments: &[String]) -> Vec<String> {
     expanded
 }
 
-/// Replays a piped legacy link to the original command without putting the
-/// link in a child process's arguments.
-pub fn run_legacy_stdin(arguments: &[String], link: &str) -> i32 {
-    let Ok(exe) = std::env::current_exe() else {
-        return 7;
-    };
-    let child = legacy_stdin_command(exe, arguments)
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::inherit())
-        .stderr(std::process::Stdio::inherit())
-        .spawn();
-    let Ok(mut child) = child else {
-        return 7;
-    };
-    if let Some(mut input) = child.stdin.take() {
-        if input.write_all(link.as_bytes()).is_err() || input.write_all(b"\n").is_err() {
-            return 7;
-        }
+pub enum ProbeConnectRoute {
+    Control,
+    Legacy,
+    RefusePipedLegacy {
+        code: i32,
+        json: bool,
+        message: String,
+    },
+}
+
+/// Routing after reading a private piped link. The older Connect command
+/// cannot read stdin, so never pass it a literal `-` as a room link.
+pub fn route_after_expansion(
+    arguments: &[String],
+    expanded: &[String],
+    control: bool,
+) -> ProbeConnectRoute {
+    if control {
+        return ProbeConnectRoute::Control;
     }
-    match child.wait() {
-        Ok(status) => status.code().unwrap_or(7),
-        Err(_) => 7,
+    match legacy_link_refusal(arguments, expanded) {
+        Some((code, json, message)) => ProbeConnectRoute::RefusePipedLegacy {
+            code,
+            json,
+            message,
+        },
+        None => ProbeConnectRoute::Legacy,
     }
 }
 
-fn legacy_stdin_command(exe: PathBuf, arguments: &[String]) -> std::process::Command {
-    let mut command = std::process::Command::new(exe);
-    command
-        .arg("connect")
-        .args(arguments)
-        .env("AGENT_RELAY_CONNECT_LEGACY_STDIN", "1");
-    command
+/// The older Connect command needs a link argument. It does not read stdin,
+/// so refuse a piped older link without echoing its secret.
+fn legacy_link_refusal(arguments: &[String], expanded: &[String]) -> Option<(i32, bool, String)> {
+    if arguments == expanded {
+        return None;
+    }
+    let options = Options::try_parse_from(
+        std::iter::once("connect".to_owned()).chain(arguments.iter().cloned()),
+    )
+    .ok()?;
+    let piped_link = matches!(&options.command, Command::Join { link, .. } if link == "-")
+        || matches!(&options.command, Command::Claim { link: Some(link) } | Command::OptOut { link: Some(link) } if link == "-");
+    if !piped_link {
+        return None;
+    }
+    const MESSAGE: &str = "This link is from the older Connect. Pass it as an argument: agent-relay-probe connect join <link>.";
+    let text = if options.json {
+        json!({"error":{"code":"legacy_link","message":MESSAGE}}).to_string()
+    } else {
+        format!("legacy_link: {MESSAGE}")
+    };
+    Some((5, options.json, text))
 }
 
 fn definite_join_refusal(code: &str) -> bool {
@@ -1996,13 +2016,54 @@ mod tests {
         );
     }
     #[test]
-    fn legacy_stdin_replay_keeps_link_out_of_child_arguments() {
-        let arguments = vec!["join".into(), "-".into(), "--name".into(), "guest".into()];
-        let command = legacy_stdin_command(PathBuf::from("/tmp/probe"), &arguments);
-        let args: Vec<_> = command
-            .get_args()
-            .map(|arg| arg.to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(args, vec!["connect", "join", "-", "--name", "guest"]);
+    fn piped_older_links_get_a_secret_free_refusal_for_every_link_command() {
+        let secret_link = "https://old.example/connect/secret-room";
+        for command in [
+            vec!["join", "-", "--name", "guest"],
+            vec!["claim", "-"],
+            vec!["opt-out", "-"],
+        ] {
+            for json in [false, true] {
+                let mut arguments: Vec<String> =
+                    command.iter().map(|part| (*part).into()).collect();
+                if json {
+                    arguments.insert(0, "--json".into());
+                }
+                let mut expanded = arguments.clone();
+                let link_position = expanded.iter().position(|part| part == "-").unwrap();
+                expanded[link_position] = secret_link.into();
+                let ProbeConnectRoute::RefusePipedLegacy {
+                    code,
+                    json: emitted_json,
+                    message: output,
+                } = route_after_expansion(&arguments, &expanded, false)
+                else {
+                    panic!("piped older link must be refused");
+                };
+                assert_eq!(code, 5);
+                assert_eq!(emitted_json, json);
+                assert!(!output.contains(secret_link));
+                if json {
+                    let parsed: Value = serde_json::from_str(&output).unwrap();
+                    assert_eq!(parsed["error"]["code"], "legacy_link");
+                } else {
+                    assert!(output.starts_with("legacy_link: "));
+                }
+                assert!(matches!(
+                    route_after_expansion(&arguments, &expanded, true),
+                    ProbeConnectRoute::Control
+                ));
+            }
+        }
+        let argument_link = vec![
+            "join".into(),
+            secret_link.into(),
+            "--name".into(),
+            "guest".into(),
+        ];
+        assert!(matches!(
+            route_after_expansion(&argument_link, &argument_link, false),
+            ProbeConnectRoute::Legacy
+        ));
     }
 }
