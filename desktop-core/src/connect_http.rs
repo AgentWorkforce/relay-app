@@ -1,7 +1,7 @@
 //! Private Connect transport. Room IDs, seat tokens and recovery keys never enter request diagnostics.
 
 use agent_relay_node::relay::{cf_access, cloud_http, websocket_tls};
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::{io::Read, time::Duration};
 
 pub const MAX_PROJECTION: usize = 128 * 1024;
@@ -43,6 +43,9 @@ pub fn send_blocking(
         Err(ureq::Error::Transport(_)) => return Err(()),
     };
     let status = response.status();
+    let retry_after = response
+        .header("Retry-After")
+        .and_then(|value| value.trim().parse::<u64>().ok());
     let mut bytes = Vec::new();
     response
         .into_reader()
@@ -52,9 +55,17 @@ pub fn send_blocking(
     if bytes.len() > limit {
         return Err(());
     }
-    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    let mut body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if (200..300).contains(&status) && !body.is_object() {
         return Err(());
+    }
+    if matches!(status, 429 | 503) {
+        if let Some(seconds) = retry_after {
+            if !body.is_object() {
+                body = json!({});
+            }
+            body["retry_after_seconds"] = json!(seconds);
+        }
     }
     Ok(cloud_http::Answer { status, body })
 }
@@ -112,24 +123,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(first.status, 302);
-        assert!(
-            send_blocking(
-                "GET",
-                &site,
-                None,
-                None,
-                Duration::from_secs(2),
-                MAX_PROJECTION
-            )
-            .is_err()
-        );
+        assert!(send_blocking(
+            "GET",
+            &site,
+            None,
+            None,
+            Duration::from_secs(2),
+            MAX_PROJECTION
+        )
+        .is_err());
         worker.join().unwrap();
-        assert!(
-            agent_relay_node::relay::request_log::snapshot()
-                .entries
-                .iter()
-                .all(|entry| !entry.endpoint.contains(&marker))
-        );
+        assert!(agent_relay_node::relay::request_log::snapshot()
+            .entries
+            .iter()
+            .all(|entry| !entry.endpoint.contains(&marker)));
     }
 
     #[test]
@@ -163,5 +170,31 @@ mod tests {
             answer.body["task"].as_str().unwrap().chars().count(),
             16_000
         );
+    }
+    #[test]
+    fn preserves_numeric_retry_after_for_room_polling() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://{}/cloud/connect/room/inbox",
+            listener.local_addr().unwrap()
+        );
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            let body = r#"{"error":{"code":"connect_busy"}}"#;
+            write!(stream, "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nRetry-After: 3\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let answer = send_blocking(
+            "GET",
+            &url,
+            None,
+            None,
+            Duration::from_secs(2),
+            MAX_PROJECTION,
+        )
+        .unwrap();
+        worker.join().unwrap();
+        assert_eq!(answer.body["retry_after_seconds"], 3);
     }
 }
