@@ -657,6 +657,13 @@ and auto-activation waits.
 | `sessions.access_groups.directory` | `{"session_id"}` | The same answer shape, containing active directory groups available to the picker; requires both session access-list and workspace directory-read permission | 2a |
 | `sessions.access_groups.add` | `{"session_id","group_id"}` | The current group grants after granting one directory group `r`, preserving other grants; Cloud receives `{groupId}` | 2a |
 | `sessions.access_groups.remove` | `{"session_id","group_id"}` | The current group grants after removing one group; failed/uncertain changes preserve the displayed groups and include a message | 2a |
+| `directory_groups.list` | — | `{"outcome","can_manage","groups"?:[{"group_id","display_name"?,"state","member_count"?}],"message"?}`: the workspace's directory groups (`GET /workspaces/{ws}/directory/groups`), active first, retired (`tombstoned`) last, with member counts. `can_manage` is true only for a workspace owner or admin (from `GET /members`). `outcome` is `ok`, `admin_only` (401/403: show read-only, not an error), `refreshed` (404/409/`directory_stale`: read again, show `message`), `outage` (keep what is shown, show `message`; `groups` absent) or `unavailable` (no attached workspace) | 2a |
+| `directory_groups.create` | `{"display_name"}` | The groups read again after `POST …/directory/groups {"display_name"}`. The name is trimmed and must be 1–80 characters, else `invalid_params`. `409 name_in_use` is `refreshed` with its reason; a change whose outcome is unknown is never resent | 2a |
+| `directory_groups.rename` | `{"group_id","display_name"}` | The groups after `PATCH …/directory/groups/{group_id} {"display_name"}` | 2a |
+| `directory_groups.retire` | `{"group_id"}` | The groups after `DELETE …/directory/groups/{group_id}`; the group is then listed as retired | 2a |
+| `directory_groups.members` | `{"group_id"}` | `{"outcome","can_manage","members"?:[{"user_id","name"}],"candidates":[…],"message"?}`: `GET …/{group_id}/members`, named from the workspace roster; `candidates` are workspace members not in the group, only when `can_manage` | 2a |
+| `directory_groups.members.add` | `{"group_id","user_id"}` | The members after `POST …/{group_id}/members {"user_id"}` | 2a |
+| `directory_groups.members.remove` | `{"group_id","user_id"}` | The members after `DELETE …/{group_id}/members/{user_id}` | 2a |
 | `people.list` | — | `{"people":[{"name","avatar_url","identity_hash","is_self"}]}` | 2a |
 
 `people.list` returns the avatar's https URL rather than a cached file: the

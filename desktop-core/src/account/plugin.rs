@@ -218,6 +218,11 @@ impl MethodExtension for AccountMethods {
             {
                 return Some(answer);
             }
+            if let Some(answer) =
+                crate::directory_groups::call(core, &self.0.uploader, method, raw.clone()).await
+            {
+                return Some(answer);
+            }
             if method.starts_with("skip_panel.") {
                 let panel = crate::skip_panel::for_core(core);
                 if let Some(answer) = crate::skip_panel::call(core, context, self.skip_owner(context), &panel, method, raw.clone()).await {
