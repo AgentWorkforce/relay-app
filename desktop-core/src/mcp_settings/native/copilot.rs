@@ -617,6 +617,99 @@ mod tests {
         }
     }
     #[test]
+    fn windows_bundled_chat_extension_in_a_versioned_folder_is_detected() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let local = home.join("AppData").join("Local");
+        let search = Search::for_platform(
+            Platform::Windows,
+            &home,
+            &|key| (key == "LOCALAPPDATA").then(|| local.display().to_string()),
+            Vec::new(),
+            root.path(),
+        );
+        let install = &search.installs[0];
+        executable(install);
+        let dir = install.parent().unwrap();
+        let chat = r#"{"name":"copilot-chat","publisher":"GitHub","version":"0.72.0"}"#;
+
+        // Nested two levels below the install folder: never searched.
+        let deep = dir.join("b0a88f1ae0/inner/resources/app/extensions/copilot");
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("package.json"), chat).unwrap();
+        let missing = search.detect();
+        assert!(!missing.ready(), "nested too deep");
+        assert!(!missing.bundled_checked.contains(&deep));
+
+        // One level below, but not GitHub's Copilot Chat.
+        let versioned = dir.join("b0a88f1ae0/resources/app/extensions/copilot");
+        fs::create_dir_all(&versioned).unwrap();
+        let package = versioned.join("package.json");
+        fs::write(&package, r#"{"name":"copilot-chat","publisher":"Other"}"#).unwrap();
+        let unrelated = search.detect();
+        assert!(!unrelated.ready(), "unrelated versioned package");
+        assert!(search
+            .detail(&unrelated)
+            .contains(&versioned.display().to_string()));
+
+        fs::write(&package, chat).unwrap();
+        let found = search.detect();
+        assert!(found.ready());
+        assert_eq!(found.extension.as_ref(), Some(&versioned));
+
+        // The unversioned folder beside Code.exe still wins when present.
+        let beside = dir.join("resources/app/extensions/copilot");
+        fs::create_dir_all(&beside).unwrap();
+        fs::write(beside.join("package.json"), chat).unwrap();
+        assert_eq!(search.detect().extension, Some(beside));
+    }
+    #[cfg(unix)]
+    fn set_dir_modified(dir: &Path, time: std::time::SystemTime) {
+        fs::File::open(dir).unwrap().set_modified(time).unwrap();
+    }
+    #[cfg(windows)]
+    fn set_dir_modified(dir: &Path, time: std::time::SystemTime) {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_BACKUP_SEMANTICS, FILE_WRITE_ATTRIBUTES,
+        };
+        fs::OpenOptions::new()
+            .access_mode(FILE_WRITE_ATTRIBUTES)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(dir)
+            .unwrap()
+            .set_modified(time)
+            .unwrap();
+    }
+    #[test]
+    fn versioned_folders_prefer_the_newest() {
+        let root = tempfile::tempdir().unwrap();
+        let install = root.path().join("Microsoft VS Code/Code.exe");
+        executable(&install);
+        let dir = install.parent().unwrap();
+        let chat = r#"{"name":"copilot-chat","publisher":"GitHub"}"#;
+        for name in ["aaaa", "zzzz"] {
+            let bundle = dir.join(name).join("resources/app/extensions/copilot");
+            fs::create_dir_all(&bundle).unwrap();
+            fs::write(bundle.join("package.json"), chat).unwrap();
+        }
+        let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000);
+        set_dir_modified(&dir.join("zzzz"), old);
+        let candidates = bundled::candidates(&install, None);
+        let first = candidates
+            .iter()
+            .find(|path| bundled::is_chat_extension(path))
+            .unwrap();
+        assert_eq!(first, &dir.join("aaaa/resources/app/extensions/copilot"));
+        set_dir_modified(&dir.join("aaaa"), old - std::time::Duration::from_secs(10));
+        let candidates = bundled::candidates(&install, None);
+        let first = candidates
+            .iter()
+            .find(|path| bundled::is_chat_extension(path))
+            .unwrap();
+        assert_eq!(first, &dir.join("zzzz/resources/app/extensions/copilot"));
+    }
+    #[test]
     fn flatpak_exports_are_not_advertised_with_host_profile_paths() {
         let root = tempfile::tempdir().unwrap();
         let home = root.path().join("home");

@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Windows: Copilot Chat built into VS Code is now detected when VS Code keeps its files in a versioned folder.** Newer VS Code builds keep their resources in a folder named for the build next to `Code.exe`, so Desktop showed *Copilot Chat extension not detected* even though Copilot Chat was installed. Desktop now also looks one folder down, preferring the newest, as Agent Relay already does when verifying the running chat.
+
 - **macOS and Windows: Copilot's Agent Relay tools work in site profile builds.** A site profile build such as Agent Relay (E2E) now tells Copilot's `copilot-mcp` helper which Agent Relay to reach, as it already did for Cursor and Antigravity. Before, the helper looked for the standard Agent Relay instead, so Copilot chats reported "Agent Relay is not available." or reached the wrong Agent Relay. Agent Relay's own builds write the same Copilot configuration as before.
 
 - **macOS, Linux and Windows: Desktop repairs missing Relay MCP identities.** If the connected workspace loses a registered chat’s identity, Desktop sends it again on the next sync. After moving a headless host to another workspace, run `agent-relay-probe relink --workspace <uuid>` from the affected chat.
