@@ -50,6 +50,7 @@ pub mod site_build;
 pub mod skip_panel;
 pub mod service_callers;
 pub mod session_access_groups;
+pub mod session_tags;
 pub mod work_groups;
 pub mod sharing_disclosure;
 #[cfg(test)]

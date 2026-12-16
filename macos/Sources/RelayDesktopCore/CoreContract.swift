@@ -125,6 +125,7 @@ public enum CoreMethod {
     public static let sessionsOverviewRequest = "sessions.overview.request"
     public static let sessionsOverviewEvents = "sessions.overview.events"
     public static let sessionsCloudTranscript = "sessions.cloud_transcript"
+    public static let sessionsTags = "sessions.tags"
     public static let sessionsAccessGroupsList = "sessions.access_groups.list"
     public static let sessionsAccessGroupsDirectory = "sessions.access_groups.directory"
     public static let sessionsAccessGroupsAdd = "sessions.access_groups.add"
@@ -10227,6 +10228,61 @@ public struct SessionSpawn: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public struct SessionTagsAnswer: Codable, Equatable, Hashable, Sendable {
+    public let tags: [String]
+
+    public init(tags: [String]) {
+        self.tags = tags
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case tags
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.tags = try c.decode([String].self, forKey: .tags)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.tags, forKey: .tags)
+    }
+}
+
+public struct SessionTagsParams: Codable, Equatable, Hashable, Sendable {
+    public let sessionId: String
+    public let source: String
+    /// Omitted reads, an empty array clears personal tags.
+    public let tags: [String]?
+
+    public init(sessionId: String, source: String, tags: [String]? = nil) {
+        self.sessionId = sessionId
+        self.source = source
+        self.tags = tags
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId = "session_id"
+        case source
+        case tags
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decode(String.self, forKey: .source)
+        self.tags = try c.decodeIfPresent([String].self, forKey: .tags)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.source, forKey: .source)
+        try c.encodeIfPresent(self.tags, forKey: .tags)
+    }
+}
+
 public struct SessionTitleCapability: Codable, Equatable, Hashable, Sendable {
     /// A user-safe explanation when the native harness cannot be renamed.
     public let reason: String?
@@ -15422,6 +15478,12 @@ extension CoreClient {
     @discardableResult
     public func sessionsCloudTranscript(_ params: CloudTranscriptParams) async throws -> CloudTranscriptPage {
         try await call(CoreMethod.sessionsCloudTranscript, params)
+    }
+
+    /// `sessions.tags`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsTags(_ params: SessionTagsParams) async throws -> SessionTagsAnswer {
+        try await call(CoreMethod.sessionsTags, params)
     }
 
     /// `sessions.access_groups.list`; only a core built with an account answers it.

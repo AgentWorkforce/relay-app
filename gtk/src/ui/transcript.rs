@@ -35,6 +35,7 @@ use markdown::append_markdown;
 mod receive_feedback;
 use receive_feedback::sidebar_note;
 mod access_groups;
+mod tags;
 mod controls;
 mod rename;
 mod title;
@@ -84,6 +85,7 @@ pub struct TranscriptPage {
     pub(super) generation: Cell<u64>,
     /// The groups an uploaded session is shared with.
     access_groups: access_groups::AccessGroups,
+    tags: tags::Tags,
 }
 
 impl TranscriptPage {
@@ -216,6 +218,7 @@ impl TranscriptPage {
         uploading.append(&save);
         sharing.append(&uploading);
         let access_groups = access_groups::AccessGroups::build(&sharing);
+        let tags = tags::Tags::build(&sharing);
         sidebar.append(&sharing);
         Self {
             sidebar,
@@ -252,6 +255,7 @@ impl TranscriptPage {
             selected: RefCell::default(),
             generation: Cell::new(0),
             access_groups,
+            tags,
         }
     }
 }
@@ -482,6 +486,7 @@ impl App {
         });
         self.render_spawn_join();
         self.sync_access_groups();
+        self.sync_tags();
     }
 }
 
