@@ -55,6 +55,11 @@ impl Account {
         let Some(account) = CloudAccess::account(self) else {
             return Ok(error("sign_in_required"));
         };
+        if account.site_url != request.expected_site_url
+            || account.workspace_id != request.expected_workspace_id
+        {
+            return Ok(error("account_changed"));
+        }
         if self.status().state != SignInState::SignedIn || self.status().needs_sign_in {
             return Ok(error("sign_in_required"));
         }
@@ -157,6 +162,11 @@ impl Account {
         let Some(account) = CloudAccess::account(self) else {
             return Ok(error("sign_in_required"));
         };
+        if account.site_url != request.expected_site_url
+            || account.workspace_id != request.expected_workspace_id
+        {
+            return Ok(error("account_changed"));
+        }
         if self.status().state != SignInState::SignedIn || self.status().needs_sign_in {
             return Ok(error("sign_in_required"));
         }

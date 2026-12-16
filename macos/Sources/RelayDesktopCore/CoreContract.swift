@@ -1816,6 +1816,11 @@ public struct CallerSummary: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public struct CapabilitiesRequest: Codable, Equatable, Hashable, Sendable {
+    public init() {
+    }
+}
+
 /// Local capture progress while sessions are prepared for upload.
 public struct CaptureProgress: Codable, Equatable, Hashable, Sendable {
     /// `scanning`, `capture_paused`, `watching`, …: the probe's phase.
@@ -2238,27 +2243,37 @@ public struct ChatSendParams: Codable, Equatable, Hashable, Sendable {
 public struct ClaimRequest: Codable, Equatable, Hashable, Sendable {
     public let claimSecret: String
     public let connectId: String
+    public let expectedSiteUrl: String
+    public let expectedWorkspaceId: String
 
-    public init(claimSecret: String, connectId: String) {
+    public init(claimSecret: String, connectId: String, expectedSiteUrl: String, expectedWorkspaceId: String) {
         self.claimSecret = claimSecret
         self.connectId = connectId
+        self.expectedSiteUrl = expectedSiteUrl
+        self.expectedWorkspaceId = expectedWorkspaceId
     }
 
     enum CodingKeys: String, CodingKey {
         case claimSecret = "claim_secret"
         case connectId = "connect_id"
+        case expectedSiteUrl = "expected_site_url"
+        case expectedWorkspaceId = "expected_workspace_id"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.claimSecret = try c.decode(String.self, forKey: .claimSecret)
         self.connectId = try c.decode(String.self, forKey: .connectId)
+        self.expectedSiteUrl = try c.decode(String.self, forKey: .expectedSiteUrl)
+        self.expectedWorkspaceId = try c.decode(String.self, forKey: .expectedWorkspaceId)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.claimSecret, forKey: .claimSecret)
         try c.encode(self.connectId, forKey: .connectId)
+        try c.encode(self.expectedSiteUrl, forKey: .expectedSiteUrl)
+        try c.encode(self.expectedWorkspaceId, forKey: .expectedWorkspaceId)
     }
 }
 
@@ -3116,12 +3131,16 @@ public struct CoreNotification: Codable, Equatable, Hashable, Sendable {
 
 public struct CreateRequest: Codable, Equatable, Hashable, Sendable {
     public let agentName: String
+    public let expectedSiteUrl: String
+    public let expectedWorkspaceId: String
     public let expiresInMinutes: Int
     public let idempotencyKey: String
     public let task: String
 
-    public init(agentName: String, expiresInMinutes: Int, idempotencyKey: String, task: String) {
+    public init(agentName: String, expectedSiteUrl: String, expectedWorkspaceId: String, expiresInMinutes: Int, idempotencyKey: String, task: String) {
         self.agentName = agentName
+        self.expectedSiteUrl = expectedSiteUrl
+        self.expectedWorkspaceId = expectedWorkspaceId
         self.expiresInMinutes = expiresInMinutes
         self.idempotencyKey = idempotencyKey
         self.task = task
@@ -3129,6 +3148,8 @@ public struct CreateRequest: Codable, Equatable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case agentName = "agent_name"
+        case expectedSiteUrl = "expected_site_url"
+        case expectedWorkspaceId = "expected_workspace_id"
         case expiresInMinutes = "expires_in_minutes"
         case idempotencyKey = "idempotency_key"
         case task
@@ -3137,6 +3158,8 @@ public struct CreateRequest: Codable, Equatable, Hashable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.agentName = try c.decode(String.self, forKey: .agentName)
+        self.expectedSiteUrl = try c.decode(String.self, forKey: .expectedSiteUrl)
+        self.expectedWorkspaceId = try c.decode(String.self, forKey: .expectedWorkspaceId)
         self.expiresInMinutes = try c.decode(Int.self, forKey: .expiresInMinutes)
         self.idempotencyKey = try c.decode(String.self, forKey: .idempotencyKey)
         self.task = try c.decode(String.self, forKey: .task)
@@ -3145,6 +3168,8 @@ public struct CreateRequest: Codable, Equatable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.agentName, forKey: .agentName)
+        try c.encode(self.expectedSiteUrl, forKey: .expectedSiteUrl)
+        try c.encode(self.expectedWorkspaceId, forKey: .expectedWorkspaceId)
         try c.encode(self.expiresInMinutes, forKey: .expiresInMinutes)
         try c.encode(self.idempotencyKey, forKey: .idempotencyKey)
         try c.encode(self.task, forKey: .task)
@@ -14406,7 +14431,7 @@ extension CoreClient {
 
     /// `connect.capabilities`; only a core built with an account answers it.
     @discardableResult
-    public func connectCapabilities(_ params: JSONValue) async throws -> JSONValue {
+    public func connectCapabilities(_ params: CapabilitiesRequest) async throws -> JSONValue {
         try await call(CoreMethod.connectCapabilities, params)
     }
 
