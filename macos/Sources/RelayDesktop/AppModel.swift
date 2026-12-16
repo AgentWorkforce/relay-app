@@ -699,8 +699,7 @@ final class AppModel {
                 self?.keepsAgentsConnectedAfterQuit == false ? AppAutoInstall.agentsStopOnQuit : nil
             }
             AppUpdater.shared.handover = { [weak self] in
-                let uploading = await MainActor.run { self?.status?.stage == .uploading }
-                return (AppAutoInstall.spawning(dataDirectory: AppInfo.dataDirectory), uploading)
+                (AppAutoInstall.spawning(dataDirectory: AppInfo.dataDirectory), self?.status?.stage == .uploading)
             }
             AppUpdater.shared.notify = { [weak self] body in
                 self?.show(CoreNotification(body: body, title: "Agent Relay update"))

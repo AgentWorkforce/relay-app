@@ -29,7 +29,7 @@ final class AppUpdater {
     /// upload is being handed over; whether the person uses the app; and
     /// the notice to show.
     @ObservationIgnored var restartStopsAgents: @MainActor () -> String? = { nil }
-    @ObservationIgnored var handover: () async -> (spawning: Bool, uploading: Bool) = { (false, false) }
+    @ObservationIgnored var handover: @MainActor () async -> (spawning: Bool, uploading: Bool) = { (false, false) }
     @ObservationIgnored var windowInUse: @MainActor () -> Bool = { NSApp.isActive }
     @ObservationIgnored var notify: @MainActor (String) -> Void = { _ in }
     /// What the automatic install says under an available update.
