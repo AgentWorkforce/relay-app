@@ -81,9 +81,11 @@ impl Installer {
                 Provider::CopilotHarness,
                 self.native.locations.copilot_harness.clone(),
             )
-            .with_copilot_helper(self.helper.copilot_executable()),
+            .with_copilot_helper(self.helper.copilot_executable())
+            .with_copilot_socket(self.copilot_session_socket()),
             ProviderFile::new(Provider::Copilot, self.native.locations.copilot.clone())
-                .with_copilot_helper(self.helper.copilot_executable()),
+                .with_copilot_helper(self.helper.copilot_executable())
+                .with_copilot_socket(self.copilot_session_socket()),
         ]
     }
     pub(crate) fn copilot_development(&self) -> bool {

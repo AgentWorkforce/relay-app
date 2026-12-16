@@ -31,7 +31,7 @@ pub(super) fn render(
     let mut expected = parse(original)?;
     let mut servers = servers(original)?;
     let before = servers.clone();
-    update_servers(&mut servers, hosted, endpoint, Provider::Hermes, None)?;
+    update_servers(&mut servers, hosted, endpoint, Provider::Hermes, None, None)?;
     if before == servers {
         return Ok(original.into());
     }

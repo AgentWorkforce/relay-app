@@ -749,7 +749,8 @@ fn a_profile_builds_copilot_helper_names_its_session_socket() {
         &b,
         app.copilot_development(),
         app.copilot_session_socket().as_deref(),
-    );
+    )
+    .unwrap();
     let mut expected = plain.clone();
     expected.extend(["--socket".into(), session.to_string_lossy().into_owned()]);
     assert_eq!(args, expected);
@@ -779,10 +780,54 @@ fn a_profile_builds_copilot_helper_names_its_session_socket() {
         &b,
         app.copilot_development(),
         app.copilot_session_socket().as_deref(),
-    );
+    )
+    .unwrap();
     assert_eq!(args, plain);
     if cfg!(any(target_os = "macos", windows)) {
         assert_eq!(copilot_stdio(&app).unwrap().args, plain);
     }
     let _ = fs::remove_dir_all(short("copilotsock"));
+}
+
+/// A site profile build's Copilot files own only the helper entry naming its
+/// session socket: removing Copilot there removes its own entry and leaves the
+/// public app's (no socket) and another profile's byte-for-byte.
+#[test]
+fn a_profile_builds_copilot_removal_leaves_other_builds_entries() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path();
+    let (site, session) = profile(home, "copilotown");
+    let core = home.join("Agent Relay Helper");
+    fs::write(&core, "synthetic core executable").unwrap();
+    private_fs::set_mode(&core, 0o700).unwrap();
+    let app = profile_installer(home, &site, false).with_copilot_executable(Some(core.clone()));
+    let b = binding();
+    let entry = |socket: Option<&Path>| {
+        serde_json::json!({"type":"stdio","command":core,
+            "args":crate::copilot_dispatch::peer::arguments(&b, false, socket).unwrap(),
+            "tools":["*"],"timeout":180_000,"agentRelayManagedBy":"agent-relay-desktop"})
+    };
+    let other = home.join("other-profile").join("relay.sock");
+    let path = app.native.locations.copilot_harness.clone();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let foreign =
+        serde_json::json!({"agentrelay": entry(None), "agentrelay-other": entry(Some(&other))});
+    let own = serde_json::json!({"agentrelay-profile": entry(Some(&session))});
+    let mut servers = foreign.as_object().unwrap().clone();
+    servers.extend(own.as_object().unwrap().clone());
+    fs::write(
+        &path,
+        serde_json::json!({"mcpServers": servers}).to_string(),
+    )
+    .unwrap();
+    private_fs::set_mode(&path, 0o600).unwrap();
+    let harness = app
+        .copilot_files()
+        .into_iter()
+        .find(|file| file.provider == providers::Provider::CopilotHarness)
+        .unwrap();
+    harness.remove(None).unwrap();
+    let after: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(after["mcpServers"], foreign);
+    let _ = fs::remove_dir_all(short("copilotown"));
 }

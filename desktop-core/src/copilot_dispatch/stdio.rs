@@ -362,22 +362,18 @@ mod tests {
         let parse = |args: &[String]| binding_with(&args[1..], true);
         // Agent Relay's own builds: no socket, so the pointer lookup stays.
         let (parsed, dev, socket) =
-            parse(&super::super::peer::arguments(&binding, false, None)).unwrap();
+            parse(&super::super::peer::arguments(&binding, false, None).unwrap()).unwrap();
         assert_eq!(parsed, binding);
         assert!(!dev);
         assert!(socket.is_none());
         // A site profile build names its session socket, in the order the
         // writer emits it.
         let profile = std::path::Path::new("/tmp/p s/relay.sock");
-        let (_, dev, socket) = parse(&super::super::peer::arguments(
-            &binding,
-            true,
-            Some(profile),
-        ))
-        .unwrap();
+        let (_, dev, socket) =
+            parse(&super::super::peer::arguments(&binding, true, Some(profile)).unwrap()).unwrap();
         assert!(dev);
         assert_eq!(socket.as_deref(), Some(profile));
-        let base = super::super::peer::arguments(&binding, false, None);
+        let base = super::super::peer::arguments(&binding, false, None).unwrap();
         let with = |extra: &[&str]| {
             let mut args = base.clone();
             args.extend(extra.iter().map(|a| a.to_string()));

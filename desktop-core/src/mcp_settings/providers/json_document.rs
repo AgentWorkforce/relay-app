@@ -85,12 +85,13 @@ pub(super) fn render(
     hosted: Option<&HostedConfig>,
     endpoint: Option<&str>,
     helper: Option<&Path>,
+    socket: Option<&Path>,
 ) -> Result<String> {
     let mut value = parse(original)?;
     let route = route(provider, &value)?;
     let mut servers = at(&value, &route)?.cloned().unwrap_or_default();
     let before = servers.clone();
-    update_servers(&mut servers, hosted, endpoint, provider, helper)?;
+    update_servers(&mut servers, hosted, endpoint, provider, helper, socket)?;
     if provider == Provider::Muse && route == ["mcp_servers"] && hosted.is_some() {
         let object = servers
             .get_mut(NAME)
@@ -130,6 +131,7 @@ pub(super) fn restore_copilot(
     original: &str,
     hosted: &HostedConfig,
     helper: Option<&Path>,
+    socket: Option<&Path>,
 ) -> Result<String> {
     let mut value = parse(current)?;
     let path = route(provider, &value)?;
@@ -138,7 +140,7 @@ pub(super) fn restore_copilot(
     let expected = hosted.entry(provider);
     servers.retain(|_, entry| entry != &expected);
     for (name, entry) in self::servers(provider, original)? {
-        if managed_for(provider, &entry, Some(&hosted.endpoint), helper) {
+        if managed_for(provider, &entry, Some(&hosted.endpoint), helper, socket) {
             servers.entry(name).or_insert(entry);
         }
     }

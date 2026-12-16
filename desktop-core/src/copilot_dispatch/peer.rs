@@ -58,12 +58,14 @@ impl Verifier for Kernel {
 /// The helper's arguments after the executable, as Copilot's
 /// `mcp-config.json` names them and Core expects to find them on the calling
 /// process: the binding, a site profile build's session socket, and `--dev`
-/// for the development build.
+/// for the development build. A socket path that is not valid UTF-8 cannot
+/// be written to Copilot's JSON configuration as itself, so it is refused
+/// rather than written in a lossy spelling that names a different path.
 pub(crate) fn arguments(
     binding: &Binding,
     development: bool,
     socket: Option<&Path>,
-) -> Vec<String> {
+) -> Result<Vec<String>, &'static str> {
     let mut args = vec![
         "copilot-mcp".into(),
         "--site".into(),
@@ -75,13 +77,17 @@ pub(crate) fn arguments(
     ];
     if let Some(socket) = socket {
         args.push("--socket".into());
-        args.push(socket.to_string_lossy().into_owned());
+        args.push(socket.to_str().ok_or(SOCKET_NOT_UTF8)?.to_owned());
     }
     if development {
         args.push("--dev".into());
     }
-    args
+    Ok(args)
 }
+
+/// Why a build whose session socket path is not valid UTF-8 cannot configure
+/// Copilot's helper.
+pub(crate) const SOCKET_NOT_UTF8: &str = "This Agent Relay profile's session socket path is not valid UTF-8, so Copilot's helper cannot name it. Move the profile to a UTF-8 path and try again.";
 
 pub(super) fn runtime(
     installer: &Installer,
@@ -101,17 +107,15 @@ pub(super) fn runtime(
     let expected =
         std::fs::canonicalize(installer.copilot_helper()).map_err(|_| "native_peer_unavailable")?;
     let actual_args = table.arguments(pid);
+    let expected_args = arguments(
+        binding,
+        installer.copilot_development(),
+        installer.copilot_session_socket().as_deref(),
+    )
+    .map_err(|_| "native_peer_unavailable")?;
     if !same_helper(&executable, &expected)
         || !table.is_trusted_relay_helper(pid, &executable)
-        || actual_args.get(1..)
-            != Some(
-                arguments(
-                    binding,
-                    installer.copilot_development(),
-                    installer.copilot_session_socket().as_deref(),
-                )
-                .as_slice(),
-            )
+        || actual_args.get(1..) != Some(expected_args.as_slice())
     {
         return Err("native_peer_unavailable");
     }
@@ -142,6 +146,31 @@ mod helper_tests {
         assert!(!same_helper(&sessions, &helper));
         std::fs::write(&helper, "synthetic helper").unwrap();
         assert!(!same_helper(&sessions, &helper));
+    }
+
+    /// A socket path that is not UTF-8 is refused, never written lossily.
+    #[cfg(unix)]
+    #[test]
+    fn a_non_utf8_socket_is_refused_rather_than_mangled() {
+        use std::os::unix::ffi::OsStrExt;
+        let binding = Binding {
+            site_url: "https://agentrelay.example".into(),
+            workspace_id: "w".into(),
+            account_id: "a".into(),
+        };
+        let socket = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/p\xff/relay.sock"));
+        assert!(socket.to_str().is_none());
+        assert_eq!(
+            arguments(&binding, false, Some(socket)),
+            Err(SOCKET_NOT_UTF8)
+        );
+        assert_eq!(
+            arguments(&binding, true, Some(socket)),
+            Err(SOCKET_NOT_UTF8)
+        );
+        let utf8 = Path::new("/tmp/p\u{e9}/relay.sock");
+        let args = arguments(&binding, false, Some(utf8)).unwrap();
+        assert_eq!(args[7..], ["--socket", "/tmp/p\u{e9}/relay.sock"]);
     }
 }
 
