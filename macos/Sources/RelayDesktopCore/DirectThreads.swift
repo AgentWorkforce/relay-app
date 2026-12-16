@@ -6,6 +6,12 @@ public struct DirectThreads {
     public let roots: [DirectMessage]
     public let replies: [String: [DirectMessage]]
 
+    // Mixed history cannot prove a contiguous prefix or a scoped read marker.
+    public static func replyLabel(_ count: Int) -> String {
+        let noun = count == 1 ? "reply" : "replies"
+        return "\(count) \(noun) loaded · Unread status unknown"
+    }
+
     public init(_ messages: [DirectMessage]) {
         let known = Set(messages.filter { $0.threadId == nil || $0.threadId == $0.id }.map(\.id))
         var roots = [DirectMessage]()

@@ -1,13 +1,11 @@
 use super::*;
 use agent_relay_node::relay::messaging::DirectMessage;
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 
 #[derive(Default)]
 pub(in crate::ui) struct DirectThreads {
     replies: HashMap<String, Vec<DirectMessage>>,
     panes: HashMap<String, gtk::Expander>,
-    seen: Rc<RefCell<HashSet<String>>>,
 }
 
 fn split(
@@ -49,7 +47,6 @@ impl DirectThreads {
                 populate(
                     pane,
                     replies.get(&root.id).map(Vec::as_slice).unwrap_or_default(),
-                    self.seen.clone(),
                 );
             }
         }
@@ -60,7 +57,7 @@ impl DirectThreads {
         let pane = gtk::Expander::new(None);
         pane.set_visible(false);
         if let Some(replies) = self.replies.get(id) {
-            populate(&pane, replies, self.seen.clone());
+            populate(&pane, replies);
         }
         parent.append(&pane);
         self.panes.insert(id.to_owned(), pane);
@@ -70,48 +67,31 @@ impl DirectThreads {
     }
 }
 
-fn populate(pane: &gtk::Expander, replies: &[DirectMessage], seen: Rc<RefCell<HashSet<String>>>) {
+fn populate(pane: &gtk::Expander, replies: &[DirectMessage]) {
     pane.set_visible(!replies.is_empty());
     let content = vbox(6, &[]);
     for reply in replies {
         content.append(&crate::ui::messages::message_entry(reply));
     }
-    let incoming: Vec<_> = replies
-        .iter()
-        .filter(|m| !m.mine)
-        .map(|m| m.id.clone())
-        .collect();
-    let label = if replies.len() == 1 {
-        "1 reply".to_owned()
-    } else {
-        format!("{} replies", replies.len())
-    };
-    if pane.is_expanded() {
-        seen.borrow_mut().extend(incoming.iter().cloned());
-    }
-    let unread = incoming
-        .iter()
-        .filter(|id| !seen.borrow().contains(*id))
-        .count();
-    let title = if unread == 0 {
-        label.clone()
-    } else {
-        format!("{label} · {unread} unread")
-    };
-    pane.set_label(Some(&title));
-    let weak = pane.downgrade();
-    content.connect_map(move |_| {
-        seen.borrow_mut().extend(incoming.iter().cloned());
-        if let Some(pane) = weak.upgrade() {
-            pane.set_label(Some(&label));
-        }
-    });
+    pane.set_label(Some(&reply_label(replies.len())));
     pane.set_child(Some(&content));
+}
+
+// Mixed history cannot prove a contiguous prefix or a scoped read marker.
+fn reply_label(count: usize) -> String {
+    let noun = if count == 1 { "reply" } else { "replies" };
+    format!("{count} {noun} loaded · Unread status unknown")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn loaded_rows_never_imply_read_state() {
+        assert_eq!(reply_label(1), "1 reply loaded · Unread status unknown");
+        assert_eq!(reply_label(3), "3 replies loaded · Unread status unknown");
+    }
+
     #[test]
     fn only_replies_with_a_present_root_are_collapsed() {
         let message = |id: &str, parent: Option<&str>| DirectMessage {

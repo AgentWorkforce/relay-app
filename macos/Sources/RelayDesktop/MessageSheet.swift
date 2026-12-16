@@ -206,28 +206,12 @@ struct DirectThreadList: View {
         ForEach(threads.roots) { message in
             DirectMessageBubble(message: message, markdown: markdown)
             if let replies = threads.replies[message.id] {
-                DirectReplies(replies: replies, markdown: markdown)
+                DisclosureGroup {
+                    ForEach(replies) { DirectMessageBubble(message: $0, markdown: markdown) }
+                } label: {
+                    Text(DirectThreads.replyLabel(replies.count))
+                }
             }
         }
-    }
-}
-
-private struct DirectReplies: View {
-    let replies: [DirectMessage]
-    let markdown: Bool
-    @State private var expanded = false
-    @State private var seen = Set<String>()
-
-    var body: some View {
-        let incoming = Set(replies.filter { !$0.mine }.map(\.id))
-        let unread = incoming.subtracting(seen).count
-        let label = replies.count == 1 ? "1 reply" : "\(replies.count) replies"
-        DisclosureGroup(isExpanded: $expanded) {
-            ForEach(replies) { DirectMessageBubble(message: $0, markdown: markdown) }
-        } label: {
-            Text(unread > 0 ? "\(label) · \(unread) unread" : label)
-        }
-        .onChange(of: expanded) { _, open in if open { seen = incoming } }
-        .onChange(of: incoming) { _, ids in if expanded { seen = ids } }
     }
 }

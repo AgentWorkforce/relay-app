@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- On macOS, Linux and Windows, expand a direct message to see its loaded replies and an unread count for this view. Replies whose original message is outside the loaded history remain visible.
+- On macOS, Linux and Windows, expand a direct message to see its loaded replies. Unread status is shown as unknown. Replies whose original message is outside the loaded history remain visible.
 
 - **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.
 
