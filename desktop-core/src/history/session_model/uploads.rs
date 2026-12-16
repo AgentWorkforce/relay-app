@@ -497,7 +497,10 @@ pub fn upload_stages(
 /// The Cloud page of an uploaded session; the id is one path segment. The
 /// session's history `source` and the Cloud `workspace` it was uploaded to,
 /// when known, go in the query: without them Cloud reads the session in the
-/// browser's current workspace and has to guess its source.
+/// browser's current workspace and has to guess its source. A link that names
+/// a workspace also carries `readScope=workspace`: Cloud reads a `workspace`
+/// with no read scope through its legacy explicit-workspace behaviour and shows
+/// "No conversation recorded yet". Without a workspace nothing is added.
 pub fn cloud_session_url(
     site_url: &str,
     session_id: &str,
@@ -509,13 +512,16 @@ pub fn cloud_session_url(
     }
     let origin = super::origin(site_url)?;
     let mut url = format!("{origin}/cloud/dashboard/sessions/{}", url_component(session_id));
-    let query: Vec<String> = [("source", source), ("workspace", workspace)]
+    let mut query: Vec<String> = [("source", source), ("workspace", workspace)]
         .into_iter()
         .filter_map(|(name, value)| {
             let value = value.map(str::trim).filter(|value| !value.is_empty())?;
             Some(format!("{name}={}", url_component(value)))
         })
         .collect();
+    if workspace.map(str::trim).is_some_and(|value| !value.is_empty()) {
+        query.push("readScope=workspace".to_string());
+    }
     if !query.is_empty() {
         url.push('?');
         url.push_str(&query.join("&"));
@@ -983,7 +989,8 @@ pub(super) mod tests {
             .as_deref(),
             Some(
                 "https://agentrelay.com/cloud/dashboard/sessions/a%20b\
-                 ?source=cursor&workspace=0f8fad5b-d9cb-469f-a165-70867728950e"
+                 ?source=cursor&workspace=0f8fad5b-d9cb-469f-a165-70867728950e\
+                 &readScope=workspace"
             )
         );
         assert_eq!(
@@ -991,8 +998,12 @@ pub(super) mod tests {
             Some("https://agentrelay.com/cloud/dashboard/sessions/s?source=a%26b%3Dc")
         );
         assert_eq!(
+            cloud_session_url("https://agentrelay.com", "s", Some("cursor"), None).as_deref(),
+            Some("https://agentrelay.com/cloud/dashboard/sessions/s?source=cursor")
+        );
+        assert_eq!(
             cloud_session_url("https://agentrelay.com", "s", None, Some("w")).as_deref(),
-            Some("https://agentrelay.com/cloud/dashboard/sessions/s?workspace=w")
+            Some("https://agentrelay.com/cloud/dashboard/sessions/s?workspace=w&readScope=workspace")
         );
     }
 
@@ -1007,7 +1018,7 @@ pub(super) mod tests {
         let uploaded = row(json!({"session_id": "one", "included": true, "status": "uploaded"}));
         assert_eq!(
             uploaded_session_url("https://agentrelay.com", &uploaded, Some("w")).as_deref(),
-            Some("https://agentrelay.com/cloud/dashboard/sessions/one?source=codex&workspace=w")
+            Some("https://agentrelay.com/cloud/dashboard/sessions/one?source=codex&workspace=w&readScope=workspace")
         );
         let local = row(json!({"session_id": "one"}));
         assert!(uploaded_session_url("https://agentrelay.com", &local, Some("w")).is_none());

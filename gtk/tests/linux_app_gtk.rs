@@ -2980,7 +2980,7 @@ fn session_opening_settings_route_clicks(runtime: &tokio::runtime::Runtime) {
     // The workspace the install uploads to, not the account's current one.
     assert_eq!(
         case.desktop.opened.borrow().last().map(String::as_str),
-        Some("https://agentrelay.com/cloud/dashboard/sessions/one?source=codex&workspace=w-upload")
+        Some("https://agentrelay.com/cloud/dashboard/sessions/one?source=codex&workspace=w-upload&readScope=workspace")
     );
     assert_session_open_action(&page.open, "codex", "Open session");
     let opened_count = case.desktop.opened.borrow().len();

@@ -6,6 +6,10 @@ public enum SessionNavigation {
     /// The session's history `source` and the Cloud `workspaceID` it was
     /// uploaded to, when known, go in the query: without them Cloud reads the
     /// session in the browser's current workspace and has to guess its source.
+    /// A link that names a workspace also carries `readScope=workspace`: Cloud
+    /// reads a `workspace` with no read scope through its legacy
+    /// explicit-workspace behaviour and shows "No conversation recorded yet".
+    /// Without a workspace nothing is added.
     /// desktop-core's `cloud_session_url` matches it.
     public static func cloudURL(siteURL: String, sessionId: String,
                                 source: String? = nil, workspaceID: String? = nil) -> URL? {
@@ -22,6 +26,9 @@ public enum SessionNavigation {
             guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty,
                   let encoded = component(value) else { continue }
             query.append("\(name)=\(encoded)")
+        }
+        if workspaceID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
+            query.append("readScope=workspace")
         }
         components.percentEncodedQuery = query.isEmpty ? nil : query.joined(separator: "&")
         return components.url
