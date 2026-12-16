@@ -31,12 +31,9 @@ struct Options {
     /// Local session name for use outside an agent session.
     #[arg(long, global = true)]
     session: Option<String>,
-    /// Select the saved Control room when this session also has an older room.
-    #[arg(long, global = true, conflicts_with = "legacy")]
-    control: bool,
-    /// Select the older room when this session also has a saved Control room.
-    #[arg(long, global = true, conflicts_with = "control")]
-    legacy: bool,
+    /// Select an exact room when this session has more than one.
+    #[arg(long, global = true)]
+    room: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -192,6 +189,14 @@ fn session_required() -> Failure {
     )
 }
 
+fn unknown_room() -> Failure {
+    failure(
+        "unknown_room",
+        "That room ID does not match a saved open Connect room. Nothing was sent.",
+        5,
+    )
+}
+
 const CONTROL_PROTOCOL: &str = "control-room-v1";
 
 fn is_control_protocol(projection: &Value) -> bool {
@@ -296,10 +301,7 @@ pub fn handles(arguments: &[String]) -> bool {
         std::iter::once("connect".to_owned()).chain(arguments.iter().cloned()),
     );
     if let Ok(options) = parsed {
-        if options.legacy {
-            return false;
-        }
-        if options.control {
+        if options.room.is_some() && !is_room_command(&options.command) {
             return true;
         }
         if let Command::Join { link, .. } = &options.command {
@@ -335,13 +337,34 @@ pub fn handles(arguments: &[String]) -> bool {
         ) {
             return true;
         }
-        if matches!(&options.command, Command::Create { .. }) && saved_state_for(&options).is_some()
-        {
-            return true;
+        if matches!(&options.command, Command::Create { .. }) {
+            match saved_state_result(&options) {
+                Ok(Some(_)) => return true,
+                Err(error) if error.code == "unsafe_state" => return true,
+                _ => {}
+            }
         }
-        if !matches!(&options.command, Command::Create { .. }) {
-            return saved_state_for(&options).is_some()
-                || matches!(&options.command, Command::Wait { .. });
+        if is_room_command(&options.command) {
+            let state = match saved_state_result(&options) {
+                Ok(state) => state,
+                Err(error) if error.code == "unsafe_state" => return true,
+                Err(_) => None,
+            };
+            if state.is_none() && options.room.is_none() {
+                return matches!(&options.command, Command::Wait { .. });
+            }
+            let Ok(session) = calling_session(options.session.as_deref()) else {
+                return true;
+            };
+            let selection = older_room_for_session(&session).and_then(|old| {
+                choose_room(
+                    state.as_ref(),
+                    &old,
+                    options.room.as_deref(),
+                    &room_action(&options),
+                )
+            });
+            return !matches!(selection, Ok(RoomRoute::Legacy));
         }
         let capability = cli::call(
             options.socket.as_deref(),
@@ -357,6 +380,18 @@ pub fn handles(arguments: &[String]) -> bool {
         .any(|part| matches!(part.as_str(), "--help" | "-h"))
 }
 
+fn is_room_command(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Send { .. }
+            | Command::Status
+            | Command::Leave
+            | Command::End { .. }
+            | Command::Extend { .. }
+            | Command::Wait { .. }
+    )
+}
+
 fn handles_link(link: &str) -> bool {
     if legacy_link_or_id(link) {
         return false;
@@ -370,93 +405,235 @@ fn handles_link(link: &str) -> bool {
 }
 
 fn saved_state_for(options: &Options) -> Option<State> {
-    calling_session(options.session.as_deref())
-        .ok()
-        .and_then(|session| state_path(&session).ok())
-        .and_then(|path| read_state(&path).ok().flatten())
+    saved_state_result(options).ok().flatten()
 }
 
-/// Older Connect keeps its own private local room store. Refuse to guess a
-/// destination when the same agent session also has a Control seat.
-fn older_room_in(data_dir: &Path, session: &str) -> Result<bool, Failure> {
+fn saved_state_result(options: &Options) -> Result<Option<State>, Failure> {
+    let session = calling_session(options.session.as_deref())?;
+    let path = state_path(&session)?;
+    read_state(&path)
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct OlderRooms {
+    ids: Vec<String>,
+    pending: bool,
+}
+
+impl OlderRooms {
+    fn add(&mut self, id: &str) {
+        if !self.ids.iter().any(|known| known == id) {
+            self.ids.push(id.to_owned());
+        }
+    }
+    fn merge(&mut self, other: OlderRooms) {
+        for id in other.ids {
+            self.add(&id);
+        }
+        self.pending |= other.pending;
+    }
+    fn is_empty(&self) -> bool {
+        self.ids.is_empty() && !self.pending
+    }
+}
+
+fn old_state_unreadable() -> Failure {
+    failure(
+        "old_room_unreadable",
+        "Could not verify the older Connect room. Nothing was sent; retry after the older room state is available.",
+        5,
+    )
+}
+
+fn old_room_ended(row: &Value, id: &str) -> bool {
+    let site = match row["cloud_site"].as_str() {
+        Some(site) => site,
+        None => agent_relay_node::relay::links::built_in_site_url(),
+    };
+    let Ok(parsed) = url::Url::parse(site) else {
+        return false;
+    };
+    let url = format!(
+        "{}/connect/{id}.json",
+        parsed.origin().ascii_serialization()
+    );
+    let Ok(answer) = connect_http::send_blocking(
+        "GET",
+        &url,
+        None,
+        None,
+        Duration::from_secs(2),
+        connect_http::MAX_PROJECTION,
+    ) else {
+        return false;
+    };
+    answer.status == 410
+        && matches!(
+            answer.body["error"]["code"]
+                .as_str()
+                .or_else(|| answer.body["error"].as_str()),
+            Some("connect_ended" | "connect_expired" | "connect_not_found")
+        )
+}
+
+/// Older Connect keeps its own private local room store. Only this caller's
+/// unexpired memberships and join attempts can affect room selection.
+fn older_room_in(data_dir: &Path, session: &str) -> Result<OlderRooms, Failure> {
     let path = data_dir.join("connect-sessions.json");
     if !path.exists() {
-        return Ok(false);
+        return Ok(OlderRooms::default());
     }
-    let meta = fs::symlink_metadata(&path).map_err(|_| unavailable())?;
+    let meta = fs::symlink_metadata(&path).map_err(|_| old_state_unreadable())?;
     if !meta.is_file()
         || meta.len() > 4 * 1024 * 1024
         || !platform::fs::owned_by_current_user(&meta)
         || !platform::fs::private_to_owner(&meta, 0o077)
     {
-        return Err(failure(
-            "ambiguous_room",
-            "Could not verify the older room state. Pass --control or --legacy to select a room.",
-            5,
-        ));
+        return Err(old_state_unreadable());
     }
-    let value: Value = serde_json::from_slice(&fs::read(path).map_err(|_| unavailable())?)
-        .map_err(|_| {
-            failure(
-                "ambiguous_room",
-                "Could not read the older room state. Pass --control or --legacy to select a room.",
-                5,
-            )
-        })?;
+    let value: Value = serde_json::from_slice(&fs::read(path).map_err(|_| old_state_unreadable())?)
+        .map_err(|_| old_state_unreadable())?;
     if value["version"] != 1 {
-        return Err(failure(
-            "ambiguous_room",
-            "Could not verify the older room state. Pass --control or --legacy to select a room.",
-            5,
-        ));
+        return Err(old_state_unreadable());
     }
-    let rows = value["sessions"].as_array().ok_or_else(|| {
-        failure(
-            "ambiguous_room",
-            "Could not verify the older room state. Pass --control or --legacy to select a room.",
-            5,
-        )
-    })?;
-    let joined = rows.iter().any(|row| row["target"]["id"] == session);
-    let pending = value["join_attempts"].as_object().is_some_and(|rows| {
+    let rows = value["sessions"]
+        .as_array()
+        .ok_or_else(old_state_unreadable)?;
+    let mut found = OlderRooms::default();
+    for row in rows.iter().filter(|row| row["target"]["id"] == session) {
+        let id = row["connect_id"]
+            .as_str()
+            .ok_or_else(old_state_unreadable)?;
+        let expiry = row["expires_at"]
+            .as_str()
+            .ok_or_else(old_state_unreadable)?;
+        let expires =
+            chrono::DateTime::parse_from_rfc3339(expiry).map_err(|_| old_state_unreadable())?;
+        if expires <= chrono::Utc::now() {
+            continue;
+        }
+        if !legacy_id(id) && !room_id(id) {
+            return Err(old_state_unreadable());
+        }
+        if old_room_ended(row, id) {
+            continue;
+        }
+        found.add(id);
+    }
+    found.pending = value["join_attempts"].as_object().is_some_and(|rows| {
         rows.iter().any(|(key, row)| {
-            key.split_once(':').is_some_and(|(id, _)| id == session)
+            key.split_once(':').is_some_and(|(_, id)| id == session)
                 && row["expires_at_ms"]
                     .as_i64()
                     .is_some_and(|expires| expires > chrono::Utc::now().timestamp_millis())
         })
     });
-    Ok(joined || pending)
+    Ok(found)
 }
 
-fn older_room_on_socket(socket: &Path) -> bool {
-    let Ok((200, bytes)) = cli::socket_response_with_headers(
-        socket,
-        "GET",
-        "/connect/local-state",
-        &[],
-        Duration::from_secs(2),
-        &[],
-    ) else {
-        return false;
-    };
-    let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
-        return false;
-    };
-    value["ok"] == true && value["data"]["active"] == true
+fn socket_is_same_session(identity: &Value, session: &str) -> bool {
+    identity["data"]["session_id"].as_str() == Some(session)
 }
 
-fn older_room_for_session(session: &str) -> Result<bool, Failure> {
+#[cfg(not(windows))]
+fn old_socket_absent(socket: &Path) -> bool {
+    !socket.exists()
+}
+
+#[cfg(windows)]
+fn old_socket_absent(socket: &Path) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::{GetLastError, ERROR_FILE_NOT_FOUND};
+    use windows_sys::Win32::System::Pipes::WaitNamedPipeW;
+    let path: Vec<u16> = socket
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let present = unsafe { WaitNamedPipeW(path.as_ptr(), 0) };
+    present == 0 && unsafe { GetLastError() } == ERROR_FILE_NOT_FOUND
+}
+
+fn old_socket_reply(
+    socket: &Path,
+    path: &str,
+    timeout: Duration,
+) -> Result<Option<(u16, Vec<u8>)>, Failure> {
+    match cli::socket_response_with_headers(socket, "GET", path, &[], timeout, &[]) {
+        Ok(answer) => Ok(Some(answer)),
+        Err(_) if old_socket_absent(socket) => Ok(None),
+        Err(_) => Err(old_state_unreadable()),
+    }
+}
+
+fn older_room_on_socket(socket: &Path, session: &str) -> Result<Option<OlderRooms>, Failure> {
+    let Some((200, identity)) = old_socket_reply(socket, "/whoami", Duration::from_secs(2))? else {
+        return Ok(None);
+    };
+    let identity: Value = serde_json::from_slice(&identity).map_err(|_| old_state_unreadable())?;
+    if !socket_is_same_session(&identity, session) {
+        return Ok(None);
+    }
+    let Some((200, bytes)) =
+        old_socket_reply(socket, "/connect/local-state", Duration::from_secs(2))?
+    else {
+        return Ok(None);
+    };
+    let value: Value = serde_json::from_slice(&bytes).map_err(|_| old_state_unreadable())?;
+    if value["ok"] != true {
+        return Ok(None);
+    }
+    if value["data"]["active"] != true {
+        return Ok(Some(OlderRooms::default()));
+    }
+    let mut found = OlderRooms::default();
+    match old_socket_reply(socket, "/connect/status", Duration::from_secs(3))? {
+        Some((200, bytes)) => {
+            let status: Value =
+                serde_json::from_slice(&bytes).map_err(|_| old_state_unreadable())?;
+            let id = status["data"]["connect_id"]
+                .as_str()
+                .ok_or_else(old_state_unreadable)?;
+            if !legacy_id(id) && !room_id(id) {
+                return Err(old_state_unreadable());
+            }
+            let expiry = status["data"]["expires_at"]
+                .as_str()
+                .ok_or_else(old_state_unreadable)?;
+            let expires =
+                chrono::DateTime::parse_from_rfc3339(expiry).map_err(|_| old_state_unreadable())?;
+            if expires > chrono::Utc::now() {
+                found.add(id);
+            }
+        }
+        Some((code, bytes)) if code == 404 || code == 410 => {
+            let status: Value =
+                serde_json::from_slice(&bytes).map_err(|_| old_state_unreadable())?;
+            let error = status["error"]["code"].as_str();
+            if !matches!(
+                error,
+                Some("connect_ended" | "connect_expired" | "connect_not_found")
+            ) {
+                found.pending = true;
+            }
+        }
+        _ => found.pending = true,
+    }
+    Ok(Some(found))
+}
+
+fn older_room_for_session(session: &str) -> Result<OlderRooms, Failure> {
     let home = paths::home().map_err(|_| unavailable())?;
     let env = |key: &str| std::env::var(key).ok();
     // A custom desktop data directory still advertises its current socket.
     // Ask both the desktop and the older private core before looking at the
     // ordinary on-disk locations.
+    let mut found = OlderRooms::default();
     if let Ok(socket) =
         cli::pointed_socket(&home, &agent_relay_node::relay::outbound::Build::Production)
     {
-        if older_room_on_socket(&socket) {
-            return Ok(true);
+        if let Some(rooms) = older_room_on_socket(&socket, session)? {
+            found.merge(rooms);
         }
     }
     let private = home.join(".agentworkforce/connect-cli/com.agentrelay.desktop.connect");
@@ -465,11 +642,126 @@ fn older_room_for_session(session: &str) -> Result<bool, Failure> {
         &private,
         agent_relay_node::relay::peer::current_uid(),
     );
-    if older_room_on_socket(&private_socket) {
-        return Ok(true);
+    if let Some(rooms) = older_room_on_socket(&private_socket, session)? {
+        found.merge(rooms);
     }
     let desktop = agent_relay_node::relay::app_store::default_data_dir(&env, &home);
-    Ok(older_room_in(&desktop, session)? || older_room_in(&private, session)?)
+    found.merge(older_room_in(&desktop, session)?);
+    found.merge(older_room_in(&private, session)?);
+    Ok(found)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum RoomRoute {
+    Control,
+    Legacy,
+}
+
+fn command_arg(value: &str) -> String {
+    let value = safe_plain_text(value);
+    if !value.is_empty()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._/:-".contains(&b))
+    {
+        return value;
+    }
+    #[cfg(windows)]
+    {
+        format!("\"{}\"", value.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+    #[cfg(not(windows))]
+    {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
+fn room_action(options: &Options) -> String {
+    let mut command = String::new();
+    if options.json {
+        command.push_str("--json ");
+    }
+    if let Some(session) = &options.session {
+        command.push_str(&format!("--session {} ", command_arg(session)));
+    }
+    if let Some(socket) = &options.socket {
+        command.push_str(&format!(
+            "--socket {} ",
+            command_arg(&socket.to_string_lossy())
+        ));
+    }
+    match &options.command {
+        Command::Send { to } => {
+            command.push_str("send");
+            if let Some(to) = to {
+                command.push_str(&format!(" --to {}", command_arg(to)));
+            }
+        }
+        Command::Status => command.push_str("status"),
+        Command::Leave => command.push_str("leave"),
+        Command::End { force } => {
+            command.push_str("end");
+            if *force {
+                command.push_str(" --force");
+            }
+        }
+        Command::Extend { minutes } => command.push_str(&format!("extend --minutes {minutes}")),
+        Command::Wait { timeout } => command.push_str(&format!("wait --timeout {timeout}")),
+        _ => command.push_str("status"),
+    }
+    command
+}
+
+fn choose_room(
+    state: Option<&State>,
+    old: &OlderRooms,
+    requested: Option<&str>,
+    action: &str,
+) -> Result<RoomRoute, Failure> {
+    if let Some(requested) = requested {
+        let control_match = state.is_some_and(|state| state.room == requested);
+        let old_match = old.ids.iter().any(|id| id == requested);
+        return match (control_match, old_match) {
+            (true, false) => Ok(RoomRoute::Control),
+            (false, true) if old.ids.len() == 1 && !old.pending => Ok(RoomRoute::Legacy),
+            (false, true) => Err(failure(
+                "old_room_ambiguous",
+                "The older Connect client has more than one possible room or a pending join, so its recipient cannot be verified. Nothing was sent.",
+                5,
+            )),
+            _ => Err(unknown_room()),
+        };
+    }
+    let Some(state) = state else {
+        return Ok(RoomRoute::Legacy);
+    };
+    if old.is_empty() {
+        return Ok(RoomRoute::Control);
+    }
+    let mut message = format!("This session has Control room {}", state.room);
+    for id in &old.ids {
+        message.push_str(&format!(" and older room {id}"));
+    }
+    if old.pending {
+        message.push_str(" and a pending older join");
+    }
+    message.push_str(&format!(
+        ". Nothing was sent. Repeat: agent-relay-probe connect --room {} {action}",
+        state.room
+    ));
+    if old.ids.len() == 1 && !old.pending {
+        message.push_str(&format!(
+            " or agent-relay-probe connect --room {} {action}",
+            old.ids[0]
+        ));
+    }
+    message.push('.');
+    Err(Failure {
+        code: "ambiguous_room",
+        message,
+        exit: 5,
+        retry_after: None,
+    })
 }
 
 fn require_room_selection(
@@ -484,31 +776,36 @@ fn require_room_selection_with(
     options: &Options,
     session: &str,
     state: &Option<State>,
-    older_room: impl FnOnce(&str) -> Result<bool, Failure>,
+    older_room: impl FnOnce(&str) -> Result<OlderRooms, Failure>,
 ) -> Result<(), Failure> {
-    if state.is_none()
-        || options.control
-        || options.legacy
-        || !matches!(
-            &options.command,
-            Command::Send { .. }
-                | Command::Status
-                | Command::Leave
-                | Command::End { .. }
-                | Command::Extend { .. }
-                | Command::Wait { .. }
-        )
-    {
+    if !matches!(
+        &options.command,
+        Command::Send { .. }
+            | Command::Status
+            | Command::Leave
+            | Command::End { .. }
+            | Command::Extend { .. }
+            | Command::Wait { .. }
+    ) {
         return Ok(());
     }
-    if older_room(session)? {
-        return Err(failure(
-            "ambiguous_room",
-            "This session has both an older Connect room and a saved Control room. Pass --control or --legacy to select the recipient.",
-            5,
-        ));
+    if state.is_none() && options.room.is_none() {
+        return Ok(());
     }
-    Ok(())
+    let old = match older_room(session) {
+        Ok(old) => old,
+        Err(_) if matches!(&options.command, Command::Status) => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    match choose_room(
+        state.as_ref(),
+        &old,
+        options.room.as_deref(),
+        &room_action(options),
+    )? {
+        RoomRoute::Control => Ok(()),
+        RoomRoute::Legacy => Err(unknown_room()),
+    }
 }
 
 fn clear_ended_state(options: &Options) {
@@ -524,6 +821,67 @@ fn clear_ended_state_at(path: &Path) -> Result<(), Failure> {
         fs::remove_file(path).map_err(|_| unavailable())?;
     }
     Ok(())
+}
+
+fn seat_could_use_command(command: &Command, role: &str) -> bool {
+    match command {
+        Command::Status | Command::Send { .. } | Command::Wait { .. } => true,
+        Command::Leave => role == "guest",
+        Command::End { .. } | Command::Extend { .. } => role == "host",
+        _ => false,
+    }
+}
+
+fn clear_removed_seat(options: &Options) -> bool {
+    let Ok(session) = calling_session(options.session.as_deref()) else {
+        return false;
+    };
+    let Ok(path) = state_path(&session) else {
+        return false;
+    };
+    let Ok(Some(state)) = read_state(&path) else {
+        return false;
+    };
+    if !seat_could_use_command(&options.command, &state.role) {
+        return false;
+    }
+    clear_ended_state_at(&path).is_ok()
+}
+
+fn status_with_known_room(
+    state: &State,
+    older_unknown: bool,
+    answer: Result<Value, Failure>,
+) -> Result<Value, Failure> {
+    let mut current = match answer {
+        Ok(current) => current,
+        Err(error) if older_unknown && error.code == "connect_unavailable" => {
+            json!({"connectId":state.room,"role":state.role,"expiresAt":state.expires_at,
+                "controlRoomState":"unavailable"})
+        }
+        Err(error) => return Err(error),
+    };
+    if older_unknown {
+        current["olderRoom"] = json!({"state":"unavailable",
+            "message":"The older Connect room could not be checked."});
+    }
+    Ok(current)
+}
+
+fn disclose_other_rooms(value: &mut Value, older: Result<OlderRooms, Failure>) {
+    match older {
+        Ok(old) => {
+            value["otherOpenRooms"] = json!(old
+                .ids
+                .iter()
+                .map(|id| json!({"kind":"older","id":id}))
+                .collect::<Vec<_>>());
+            if old.pending {
+                value["olderJoinPending"] = json!(true);
+            }
+        }
+        Err(_) => value["olderRoomState"] = json!("unavailable"),
+    }
 }
 
 fn status(socket: Option<&Path>) -> Result<(String, String), Failure> {
@@ -778,15 +1136,14 @@ pub fn legacy_arguments(arguments: &[String]) -> Vec<String> {
             result.extend_from_slice(&arguments[index..]);
             break;
         }
-        if part == "--session" || part == "--socket" {
+        if part == "--session" || part == "--socket" || part == "--room" {
             index += 2;
             continue;
         }
-        if part.starts_with("--session=") || part.starts_with("--socket=") {
-            index += 1;
-            continue;
-        }
-        if part == "--legacy" || part == "--control" {
+        if part.starts_with("--session=")
+            || part.starts_with("--socket=")
+            || part.starts_with("--room=")
+        {
             index += 1;
             continue;
         }
@@ -853,7 +1210,11 @@ fn legacy_link_refusal(arguments: &[String], expanded: &[String]) -> Option<(i32
 fn definite_join_refusal(code: &str) -> bool {
     matches!(
         code,
-        "connect_full" | "connect_gone" | "invalid_request" | "access_refused"
+        "connect_full"
+            | "connect_gone"
+            | "invalid_request"
+            | "access_refused"
+            | "seat_unauthorized"
     )
 }
 
@@ -1024,7 +1385,12 @@ fn http(
             5,
         ),
         "connect_invalid_request" => invalid(),
-        "connect_forbidden" | "connect_unauthorized" | "connect_auth_rejected" => failure(
+        "connect_unauthorized" => failure(
+            "seat_unauthorized",
+            "This Connect seat cannot perform that action.",
+            5,
+        ),
+        "connect_forbidden" | "connect_auth_rejected" => failure(
             "access_refused",
             "This Connect seat cannot perform that action.",
             5,
@@ -1089,6 +1455,9 @@ fn active<'a>(state: &'a Option<State>, site: &str) -> Result<(&'a State, &'a st
 }
 
 fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>), Failure> {
+    if options.room.is_some() && !is_room_command(&options.command) {
+        return Err(invalid());
+    }
     let signed_binding = if matches!(
         &options.command,
         Command::Create { .. } | Command::Claim { .. }
@@ -1453,18 +1822,17 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
         }
         Command::Status => {
             let (s, token) = active(&state, &site)?;
-            Ok((
-                http(
-                    &site,
-                    Some(&s.room),
-                    "status",
-                    "GET",
-                    Some(token),
-                    None,
-                    Duration::from_secs(30),
-                )?,
+            let older_unknown = older_room_for_session(&session).is_err();
+            let current = http(
+                &site,
+                Some(&s.room),
+                "status",
+                "GET",
+                Some(token),
                 None,
-            ))
+                Duration::from_secs(30),
+            );
+            Ok((status_with_known_room(s, older_unknown, current)?, None))
         }
         Command::Send { to } => {
             let (s, token) = active(&state, &site)?;
@@ -1782,11 +2150,31 @@ pub fn run(arguments: &[String]) -> i32 {
         }
     };
     match run_command(&options) {
-        Ok((value, ack)) => {
+        Ok((mut value, ack)) => {
+            if matches!(
+                &options.command,
+                Command::Create { .. } | Command::Join { .. }
+            ) {
+                if let Ok(session) = calling_session(options.session.as_deref()) {
+                    disclose_other_rooms(&mut value, older_room_for_session(&session));
+                }
+            }
             if options.json {
                 println!("{value}");
             } else if matches!(options.command, Command::Create { .. }) {
                 println!("{}", value["link"].as_str().unwrap_or(""));
+                for room in value["otherOpenRooms"].as_array().into_iter().flatten() {
+                    println!(
+                        "Also open: older Connect room {}",
+                        room["id"].as_str().unwrap_or("")
+                    );
+                }
+                if value["olderJoinPending"] == true {
+                    println!("An older Connect join is still pending.");
+                }
+                if value["olderRoomState"] == "unavailable" {
+                    println!("The older Connect room could not be checked.");
+                }
                 println!(
                     "This chat is saved by default. Either side can use connect opt-out to erase the saved copy."
                 );
@@ -1856,7 +2244,7 @@ pub fn run(arguments: &[String]) -> i32 {
             }
             0
         }
-        Err(e) => {
+        Err(mut e) => {
             if e.code == "connect_gone"
                 && matches!(
                     &options.command,
@@ -1869,6 +2257,11 @@ pub fn run(arguments: &[String]) -> i32 {
                 )
             {
                 clear_ended_state(&options);
+            }
+            if e.code == "seat_unauthorized" && clear_removed_seat(&options) {
+                e.code = "seat_removed";
+                e.message = "The server removed this Connect seat; its local seat was cleared. Any separate guest claim remains available until it expires.".into();
+                e.exit = 6;
             }
             if options.json {
                 println!("{}", json!({"error":{"code":e.code,"message":e.message}}));
@@ -1889,6 +2282,20 @@ mod tests {
     };
     #[test]
     fn two_saved_room_protocols_require_an_explicit_recipient() {
+        assert!(socket_is_same_session(
+            &json!({"ok":true,"data":{"session_id":"session"}}),
+            "session"
+        ));
+        assert!(!socket_is_same_session(
+            &json!({"ok":true,"data":{"session_id":"another"}}),
+            "session"
+        ));
+        let empty_session = format!("room-selector-test-{}", std::process::id());
+        assert!(!handles(&[
+            "--session".into(),
+            empty_session,
+            "status".into()
+        ]));
         let state = Some(State {
             site: "https://rooms.example".into(),
             room: "00000000-0000-0000-0000-000000000001".into(),
@@ -1901,41 +2308,219 @@ mod tests {
             claim_secret: None,
             expires_at: None,
         });
+        let old_id = "a".repeat(43);
+        let old = OlderRooms {
+            ids: vec![old_id.clone()],
+            pending: false,
+        };
         let ordinary = Options::try_parse_from(["connect", "send"]).unwrap();
+        let error = require_room_selection_with(&ordinary, "session", &state, |_| {
+            Ok(OlderRooms {
+                ids: vec![old_id.clone()],
+                pending: false,
+            })
+        })
+        .unwrap_err();
+        assert_eq!(error.code, "ambiguous_room");
+        assert!(error.message.contains(&state.as_ref().unwrap().room));
+        assert!(error.message.contains(&old_id));
+        assert!(error.message.contains("--room"));
+        let extended =
+            Options::try_parse_from(["connect", "--session", "plain", "extend", "--minutes", "7"])
+                .unwrap();
+        let repeat = choose_room(state.as_ref(), &old, None, &room_action(&extended)).unwrap_err();
+        assert!(repeat.message.contains("agent-relay-probe connect --room 00000000-0000-0000-0000-000000000001 --session plain extend --minutes 7"));
+        require_room_selection_with(&ordinary, "session", &state, |_| Ok(OlderRooms::default()))
+            .unwrap();
+        let control = Options::try_parse_from([
+            "connect",
+            "--room",
+            state.as_ref().unwrap().room.as_str(),
+            "send",
+        ])
+        .unwrap();
+        require_room_selection_with(&control, "session", &state, |_| {
+            Ok(OlderRooms {
+                ids: vec![old_id.clone()],
+                pending: false,
+            })
+        })
+        .unwrap();
         assert_eq!(
-            require_room_selection_with(&ordinary, "session", &state, |_| Ok(true))
+            choose_room(state.as_ref(), &old, Some(&old_id), "send").unwrap(),
+            RoomRoute::Legacy
+        );
+        assert_eq!(
+            choose_room(state.as_ref(), &old, Some("wrong"), "send")
                 .unwrap_err()
                 .code,
-            "ambiguous_room"
+            "unknown_room"
         );
-        require_room_selection_with(&ordinary, "session", &state, |_| Ok(false)).unwrap();
-        let explicit = Options::try_parse_from(["connect", "--control", "send"]).unwrap();
-        require_room_selection_with(&explicit, "session", &state, |_| Ok(true)).unwrap();
-        let old = Options::try_parse_from(["connect", "--legacy", "send"]).unwrap();
-        assert!(!handles(&["--legacy".into(), "send".into()]));
+        let two_old = OlderRooms {
+            ids: vec![old_id.clone(), "b".repeat(43)],
+            pending: false,
+        };
         assert_eq!(
-            legacy_arguments(&["--legacy".into(), "send".into()]),
+            choose_room(state.as_ref(), &two_old, Some(&old_id), "send")
+                .unwrap_err()
+                .code,
+            "old_room_ambiguous"
+        );
+        assert_eq!(
+            choose_room(None, &old, Some(&old_id), "send").unwrap(),
+            RoomRoute::Legacy
+        );
+        assert_eq!(
+            choose_room(None, &old, Some("wrong"), "send")
+                .unwrap_err()
+                .code,
+            "unknown_room"
+        );
+        assert_eq!(
+            legacy_arguments(&["--room".into(), old_id.clone(), "send".into()]),
             ["send"]
         );
-        require_room_selection_with(&old, "session", &state, |_| Ok(true)).unwrap();
+        require_room_selection_with(&ordinary, "session", &None, |_| {
+            panic!("no Control seat must not inspect old state")
+        })
+        .unwrap();
+        assert_eq!(
+            require_room_selection_with(&ordinary, "session", &state, |_| Err(
+                old_state_unreadable()
+            ))
+            .unwrap_err()
+            .code,
+            "old_room_unreadable"
+        );
+        let status = Options::try_parse_from(["connect", "status"]).unwrap();
+        require_room_selection_with(&status, "session", &state, |_| Err(old_state_unreadable()))
+            .unwrap();
+        let known =
+            status_with_known_room(state.as_ref().unwrap(), true, Err(unavailable())).unwrap();
+        assert_eq!(known["connectId"], state.as_ref().unwrap().room);
+        assert_eq!(known["olderRoom"]["state"], "unavailable");
+        let mut created = json!({"link":"https://rooms.example/connect/new"});
+        disclose_other_rooms(
+            &mut created,
+            Ok(OlderRooms {
+                ids: vec![old_id.clone()],
+                pending: false,
+            }),
+        );
+        assert_eq!(created["otherOpenRooms"][0]["id"], old_id);
+        assert!(seat_could_use_command(&Command::Send { to: None }, "guest"));
+        assert!(seat_could_use_command(
+            &Command::End { force: false },
+            "host"
+        ));
+        assert!(!seat_could_use_command(
+            &Command::End { force: false },
+            "guest"
+        ));
+        assert!(!seat_could_use_command(&Command::Leave, "host"));
+        for args in [
+            vec!["connect", "send"],
+            vec!["connect", "leave"],
+            vec!["connect", "end"],
+            vec!["connect", "extend", "--minutes", "1"],
+        ] {
+            let options = Options::try_parse_from(args).unwrap();
+            assert_eq!(
+                require_room_selection_with(&options, "session", &state, |_| Err(
+                    old_state_unreadable()
+                ))
+                .unwrap_err()
+                .code,
+                "old_room_unreadable"
+            );
+        }
     }
 
     #[test]
     fn finds_only_this_sessions_membership_in_the_private_older_store() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("connect-sessions.json");
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://{}", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            let body = "{}";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let id = "a".repeat(43);
         platform::fs::write_private(
             &path,
             &serde_json::to_vec(&json!({
                 "version":1,
-                "sessions":[{"target":{"id":"this-session"}}],
-                "join_attempts":{}
+                "sessions":[{"target":{"id":"this-session"},"connect_id":id,"expires_at":"2099-01-01T00:00:00Z","cloud_site":site},
+                    {"target":{"id":"this-session"},"connect_id":"b".repeat(43),"expires_at":"2000-01-01T00:00:00Z"}],
+                "join_attempts":{"codex:this-session":{"expires_at_ms":chrono::Utc::now().timestamp_millis()+60_000},
+                    "codex:other-session":{"expires_at_ms":0}}
             }))
             .unwrap(),
         )
         .unwrap();
-        assert!(older_room_in(dir.path(), "this-session").unwrap());
-        assert!(!older_room_in(dir.path(), "other-session").unwrap());
+        let found = older_room_in(dir.path(), "this-session").unwrap();
+        assert_eq!(found.ids, vec![id]);
+        assert!(found.pending);
+        assert!(older_room_in(dir.path(), "other-session")
+            .unwrap()
+            .is_empty());
+        worker.join().unwrap();
+    }
+    #[test]
+    fn ended_older_room_is_ignored_and_unreadable_state_is_refused() {
+        let missing = tempfile::tempdir().unwrap();
+        assert!(
+            older_room_on_socket(&missing.path().join("absent.sock"), "session")
+                .unwrap()
+                .is_none()
+        );
+        #[cfg(not(windows))]
+        {
+            let unreadable_socket = missing.path().join("unreadable.sock");
+            fs::write(&unreadable_socket, b"not a socket").unwrap();
+            assert_eq!(
+                older_room_on_socket(&unreadable_socket, "session")
+                    .unwrap_err()
+                    .code,
+                "old_room_unreadable"
+            );
+        }
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://{}", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = stream.read(&mut request).unwrap();
+            let body = r#"{"error":{"code":"connect_ended"}}"#;
+            write!(
+                stream,
+                "HTTP/1.1 410 Gone\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connect-sessions.json");
+        platform::fs::write_private(&path, &serde_json::to_vec(&json!({
+            "version":1,
+            "sessions":[{"target":{"id":"session"},"connect_id":"a".repeat(43),"expires_at":"2099-01-01T00:00:00Z","cloud_site":site}]
+        })).unwrap()).unwrap();
+        assert!(older_room_in(dir.path(), "session").unwrap().is_empty());
+        worker.join().unwrap();
+        platform::fs::write_private(&path, b"not-json").unwrap();
+        assert_eq!(
+            older_room_in(dir.path(), "session").unwrap_err().code,
+            "old_room_unreadable"
+        );
     }
     #[test]
     fn confirmed_ended_room_drops_only_its_seat() {
@@ -2052,6 +2637,30 @@ mod tests {
         worker.join().unwrap();
         assert_eq!(error.code, "connect_unavailable");
         assert!(!definite_join_refusal(error.code));
+    }
+    #[test]
+    fn exact_server_seat_refusal_is_distinct_from_proxy_auth() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://{}", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 2048];
+            let _ = stream.read(&mut request).unwrap();
+            let body = r#"{"error":{"code":"connect_unauthorized"}}"#;
+            write!(stream, "HTTP/1.1 403 Forbidden\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let error = http(
+            &site,
+            Some("00000000-0000-0000-0000-000000000001"),
+            "status",
+            "GET",
+            Some("saved-seat"),
+            None,
+            Duration::from_secs(2),
+        )
+        .unwrap_err();
+        worker.join().unwrap();
+        assert_eq!(error.code, "seat_unauthorized");
     }
     #[test]
     fn a_lost_send_answer_is_reported_as_uncertain() {

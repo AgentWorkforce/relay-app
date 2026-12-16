@@ -83,9 +83,14 @@ with `legacy_link` and asks you to pass the link to `connect join` instead.
 It never prints the link in that error. The
 host can use `connect status`, `extend` and `end`; a guest can use `leave`.
 If one agent session has both an older room and a saved Control room, room
-commands stop with `ambiguous_room` until you pass `--legacy` or `--control`
-to select the intended room. An ended Control room is removed from local
-routing after the server confirms it ended.
+commands stop with `ambiguous_room`, name each room, and show the command to
+repeat with `--room ID`. A room ID that matches neither saved room is refused.
+Expired and ended older rooms do not count. An ended Control room is removed
+from local routing after the server confirms it ended.
+If an older room socket exists but cannot answer, `send`, `leave`, `end` and
+`extend` refuse to guess a recipient. `status` shows the saved Control room
+and marks the older room as unavailable. Creating or joining a Control room
+while an older room is open reports both room IDs in its result.
 The guest can later use `connect claim LINK` after signing in, or `connect
 opt-out LINK` to erase the saved chat. Room and claim credentials are stored
 in separate private files. Share links, room links and room IDs are secrets;
