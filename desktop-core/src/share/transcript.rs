@@ -1,18 +1,25 @@
 use super::*;
 
-pub(super) fn link_token(link: &str, origins: &[String]) -> Result<String, Failure> {
+pub(super) fn link_token(
+    link: &str,
+    origins: &[String],
+    own_site: &str,
+) -> Result<String, Failure> {
     let parsed = url::Url::parse(link)
         .map_err(|_| Failure::new("invalid_link", "Pass a full Share link.", 2))?;
-    if !origins.iter().any(|origin| {
-        url::Url::parse(origin).ok().is_some_and(|own| {
-            own.path() == "/"
-                && own.query().is_none()
-                && own.fragment().is_none()
-                && own.username().is_empty()
-                && own.password().is_none()
-                && parsed.origin() == own.origin()
+    let own = url::Url::parse(own_site).map_err(|_| fail("unavailable"))?;
+    if parsed.origin() != own.origin()
+        || !origins.iter().any(|origin| {
+            url::Url::parse(origin).ok().is_some_and(|own| {
+                own.path() == "/"
+                    && own.query().is_none()
+                    && own.fragment().is_none()
+                    && own.username().is_empty()
+                    && own.password().is_none()
+                    && parsed.origin() == own.origin()
+            })
         })
-    }) {
+    {
         return Err(Failure::new(
             "wrong_site",
             format!(
@@ -39,6 +46,14 @@ pub(super) fn link_token(link: &str, origins: &[String]) -> Result<String, Failu
     Ok(token.to_owned())
 }
 
+fn first_incomplete(current: Option<Value>, page: &Value) -> Option<Value> {
+    current.or_else(|| {
+        page.get("incomplete")
+            .filter(|value| value["reason"].as_str().is_some())
+            .cloned()
+    })
+}
+
 pub(super) fn transcript_pages(
     mut page_request: impl FnMut(Option<String>) -> Result<Value, Failure>,
 ) -> Result<Value, Failure> {
@@ -60,20 +75,20 @@ pub(super) fn transcript_pages(
             if upload_state.is_none() {
                 upload_state = page.get("uploadState").cloned();
             }
-            if incomplete.is_none() {
-                incomplete = page.get("incomplete").cloned();
-            }
+            incomplete = first_incomplete(incomplete, &page);
             let Some(rows) = page["events"].as_array() else {
                 return Err(fail("unavailable"));
             };
             events.extend(rows.iter().cloned());
             cursor = page["nextCursor"].as_str().map(str::to_owned);
             if cursor.is_none() {
-                return Ok(
-                    json!({"untrusted":true,"label":"Untrusted text from another person", "events":events,
-                    "uploadState":upload_state,"incomplete":incomplete,
-                    "mayStillBeUpdating":upload_state.as_ref().is_none_or(|s| s == "unknown")}),
-                );
+                let mut result = json!({"untrusted":true,"label":"Untrusted text from another person", "events":events,
+                    "uploadState":upload_state,
+                    "mayStillBeUpdating":upload_state.as_ref().is_none_or(|s| s == "unknown")});
+                if let Some(incomplete) = incomplete {
+                    result["incomplete"] = incomplete;
+                }
+                return Ok(result);
             }
         }
         if !changed {
@@ -93,7 +108,7 @@ pub(super) fn transcript_pages(
 
 pub(super) fn transcript(
     socket: Option<&std::path::Path>,
-    binding: &(String, String),
+    binding: &ShareBinding,
     id: &str,
 ) -> Result<Value, Failure> {
     transcript_pages(|cursor| {

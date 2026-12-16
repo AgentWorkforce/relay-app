@@ -5,6 +5,7 @@ pub(super) fn selected_session(
     socket: Option<&std::path::Path>,
     requested: Option<String>,
     requested_source: Option<String>,
+    lookup_deadline: Instant,
 ) -> Result<(String, String, String), Failure> {
     let session = requested.or_else(calling_session).ok_or_else(|| {
         Failure::new(
@@ -14,12 +15,7 @@ pub(super) fn selected_session(
         )
     })?;
     let (source, id) = session_parts(session, requested_source)?;
-    if id.is_empty()
-        || id.len() > 512
-        || source
-            .as_deref()
-            .is_some_and(|s| s.is_empty() || s.len() > 64)
-    {
+    if id.is_empty() || id.len() > 512 || source.as_deref().is_some_and(|s| !share_source(s)) {
         return Err(Failure::new(
             "session_required",
             "Choose one local session with --session <source:id>.",
@@ -29,7 +25,6 @@ pub(super) fn selected_session(
     let search_id = id.replace('"', "\\\"");
     let mut cursor: Option<String> = None;
     let mut matching: Vec<Value> = Vec::new();
-    let lookup_deadline = Instant::now() + Duration::from_secs(120);
     for _ in 0..1000 {
         let remaining = lookup_deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
@@ -74,6 +69,13 @@ pub(super) fn selected_session(
     }
     let row = &matching[0];
     let source = row["source"].as_str().ok_or_else(|| fail("unavailable"))?;
+    if !share_source(source) {
+        return Err(Failure::new(
+            "invalid_source",
+            "This session source cannot be shared.",
+            5,
+        ));
+    }
     Ok((
         source.to_owned(),
         id,
@@ -81,21 +83,24 @@ pub(super) fn selected_session(
     ))
 }
 
+fn share_source(source: &str) -> bool {
+    !source.is_empty()
+        && source.len() <= 64
+        && source
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+}
+
 pub(super) fn session_parts(
     session: String,
     requested_source: Option<String>,
 ) -> Result<(Option<String>, String), Failure> {
-    if session.contains(':') && requested_source.is_some() {
-        return Err(Failure::new(
-            "session_required",
-            "Pass either --session <source:id> or --session <id> with --source, not both source forms.",
-            2,
-        ));
-    }
-    let (source, id) = if let Some((source, id)) = session.split_once(':') {
-        (Some(source.to_owned()), id.to_owned())
-    } else {
-        (requested_source, session)
+    let (source, id) = match requested_source {
+        Some(source) => (Some(source), session),
+        None => match session.split_once(':') {
+            Some((source, id)) => (Some(source.to_owned()), id.to_owned()),
+            None => (None, session),
+        },
     };
     Ok((source, id))
 }

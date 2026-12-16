@@ -9,6 +9,17 @@ fn result_error(code: &str) -> Value {
     json!({"ok":false,"code":code})
 }
 
+fn binding_matches(
+    request: &ShareRequest,
+    site: &str,
+    workspace: Option<&str>,
+    user: Option<&str>,
+) -> bool {
+    site == request.expected_site_url
+        && workspace == Some(request.expected_workspace_id.as_str())
+        && user == Some(request.expected_user_id.as_str())
+}
+
 fn segment(value: &str) -> Option<&str> {
     (value.len() == 36 && value.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
         .then_some(value)
@@ -37,6 +48,9 @@ fn create_route(
         || session.len() > 512
         || source.is_empty()
         || source.len() > 64
+        || !source
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
         || !(1..=30).contains(&days)
     {
         return None;
@@ -52,6 +66,7 @@ fn route(request: &ShareRequest, workspace: &str) -> Option<(&'static str, Strin
     let base = format!("/workspaces/{workspace}/session-shares");
     match request.action {
         ShareAction::Capabilities => Some(("GET", "/capabilities".into(), None)),
+        ShareAction::Include => None,
         ShareAction::Create => create_route(request, base),
         ShareAction::List => Some(("GET", list_path(&base, request.cursor.as_deref())?, None)),
         ShareAction::Revoke => Some((
@@ -148,13 +163,56 @@ impl Account {
         let Some(account) = CloudAccess::account(self) else {
             return Ok(result_error("sign_in_required"));
         };
-        if account.site_url != request.expected_site_url
-            || account.workspace_id != request.expected_workspace_id
-        {
+        if !binding_matches(
+            &request,
+            &account.site_url,
+            Some(&account.workspace_id),
+            account.user_id.as_deref(),
+        ) {
             return Ok(result_error("account_changed"));
         }
         if self.status().state != SignInState::SignedIn || self.status().needs_sign_in {
             return Ok(result_error("sign_in_required"));
+        }
+        if matches!(&request.action, ShareAction::Include) {
+            let Some(source) = request.source.as_deref() else {
+                return Ok(result_error("invalid_request"));
+            };
+            let Some(session) = request.session_id.as_deref() else {
+                return Ok(result_error("invalid_request"));
+            };
+            if source.is_empty()
+                || source.len() > 64
+                || !source
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                || session.is_empty()
+                || session.len() > 512
+            {
+                return Ok(result_error("invalid_request"));
+            }
+            let Some(install) = self.uploader.install() else {
+                return Ok(result_error("unavailable"));
+            };
+            if !binding_matches(
+                &request,
+                &install.target.site_url,
+                install.target.workspace_id.as_deref(),
+                install.target.account_id.as_deref(),
+            ) {
+                return Ok(result_error("account_changed"));
+            }
+            let key = format!("{source}:{session}");
+            return Ok(
+                match self
+                    .uploader
+                    .sessions_change_for(&install.target, true, &[key])
+                    .await
+                {
+                    Ok(data) => json!({"ok":true,"data":data}),
+                    Err(_) => result_error("unavailable"),
+                },
+            );
         }
         let Some((method, path, body)) = route(&request, &account.workspace_id) else {
             return Ok(result_error("invalid_request"));
@@ -162,6 +220,20 @@ impl Account {
         let Some(session) = self.session_for(&account.site_url, FRESH_MARGIN).await else {
             return Ok(result_error("sign_in_required"));
         };
+        let binding_still_matches = || {
+            CloudAccess::account(self).is_some_and(|current| {
+                binding_matches(
+                    &request,
+                    &current.site_url,
+                    Some(&current.workspace_id),
+                    current.user_id.as_deref(),
+                )
+            }) && self.status().state == SignInState::SignedIn
+                && !self.status().needs_sign_in
+        };
+        if !binding_still_matches() {
+            return Ok(result_error("account_changed"));
+        }
         let url = format!("{}{path}", cloud_session::api_base(&account.site_url));
         let send = |bearer: &Secret, body: Option<Value>| {
             cloud_http::send(
@@ -176,7 +248,8 @@ impl Account {
         let answer = match first {
             Ok(first) if first.status == 401 => {
                 match self.renew(&account.site_url, &session.access_token).await {
-                    Ok(fresh) => send(&fresh.access_token, body).await,
+                    Ok(fresh) if binding_still_matches() => send(&fresh.access_token, body).await,
+                    Ok(_) => return Ok(result_error("account_changed")),
                     Err(_) => return Ok(result_error("sign_in_required")),
                 }
             }
@@ -201,6 +274,7 @@ mod tests {
             action: ShareAction::Capabilities,
             expected_site_url: "https://api.example".into(),
             expected_workspace_id: "workspace".into(),
+            expected_user_id: "person".into(),
             session_id: None,
             source: None,
             expires_in_days: None,
@@ -219,6 +293,56 @@ mod tests {
     }
 
     #[test]
+    fn include_and_cloud_calls_reject_a_changed_site_workspace_or_user() {
+        let request = ShareRequest {
+            action: ShareAction::Include,
+            expected_site_url: "https://api.example".into(),
+            expected_workspace_id: "workspace".into(),
+            expected_user_id: "person".into(),
+            session_id: Some("session".into()),
+            source: Some("codex".into()),
+            expires_in_days: None,
+            share_id: None,
+            token: None,
+            cursor: None,
+        };
+        assert!(binding_matches(
+            &request,
+            "https://api.example",
+            Some("workspace"),
+            Some("person")
+        ));
+        assert!(!binding_matches(
+            &request,
+            "https://other.example",
+            Some("workspace"),
+            Some("person")
+        ));
+        assert!(!binding_matches(
+            &request,
+            "https://api.example",
+            Some("other-workspace"),
+            Some("person")
+        ));
+        assert!(!binding_matches(
+            &request,
+            "https://api.example",
+            Some("workspace"),
+            Some("other-person")
+        ));
+        assert!(!binding_matches(
+            &request,
+            "https://api.example",
+            Some("workspace"),
+            None
+        ));
+        assert!(
+            route(&request, "workspace").is_none(),
+            "include cannot reach an HTTP route"
+        );
+    }
+
+    #[test]
     fn lists_accept_a_bounded_opaque_next_cursor() {
         let cursor = "page+/=?";
         for action in [ShareAction::List, ShareAction::Received] {
@@ -226,6 +350,7 @@ mod tests {
                 action,
                 expected_site_url: "https://api.example".into(),
                 expected_workspace_id: "workspace".into(),
+                expected_user_id: "person".into(),
                 session_id: None,
                 source: None,
                 expires_in_days: None,
@@ -293,6 +418,7 @@ mod tests {
             action: ShareAction::Claim,
             expected_site_url: "https://api.example".into(),
             expected_workspace_id: "workspace".into(),
+            expected_user_id: "person".into(),
             session_id: None,
             source: None,
             expires_in_days: None,
@@ -311,6 +437,7 @@ mod tests {
             action: ShareAction::Events,
             expected_site_url: "https://api.example".into(),
             expected_workspace_id: "workspace".into(),
+            expected_user_id: "person".into(),
             session_id: None,
             source: None,
             expires_in_days: None,
@@ -350,15 +477,11 @@ mod tests {
                 }
             }
             let request = String::from_utf8_lossy(&bytes);
-            assert!(
-                request
-                    .starts_with("POST /cloud/api/v1/workspaces/workspace/session-shares HTTP/1.1")
-            );
-            assert!(
-                request
-                    .to_ascii_lowercase()
-                    .contains("authorization: bearer fixture-only")
-            );
+            assert!(request
+                .starts_with("POST /cloud/api/v1/workspaces/workspace/session-shares HTTP/1.1"));
+            assert!(request
+                .to_ascii_lowercase()
+                .contains("authorization: bearer fixture-only"));
             let body = r#"{"share":{"id":"00000000-0000-0000-0000-000000000001","expiresAt":"2026-12-23T00:00:00Z"},"url":"http://127.0.0.1/cloud/shared/redacted"}"#;
             write!(stream, "HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body).unwrap();
         });
@@ -366,6 +489,7 @@ mod tests {
             action: ShareAction::Create,
             expected_site_url: site.clone(),
             expected_workspace_id: "workspace".into(),
+            expected_user_id: "person".into(),
             session_id: Some("session".into()),
             source: Some("codex".into()),
             expires_in_days: Some(7),

@@ -14,12 +14,31 @@ use serde_json::{json, Value};
 use session::selected_session;
 #[cfg(test)]
 use session::{session_from_whoami, session_parts};
-use std::{path::PathBuf, time::Duration};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 #[cfg(test)]
 use transcript::transcript_pages;
 use transcript::{link_token, transcript};
 
 const SIGN_IN: &str = "Sign in with: agent-relay-probe setup --json --wait";
+type ShareBinding = (String, String, String);
+
+fn time_left(deadline: Option<Instant>, limit: Duration) -> Result<Duration, Failure> {
+    let Some(deadline) = deadline else {
+        return Ok(limit);
+    };
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(Failure::new(
+            "share_timeout",
+            "The 120-second upload deadline expired before a link was made.",
+            7,
+        ));
+    }
+    Ok(remaining.min(limit))
+}
 
 #[derive(Parser)]
 #[command(
@@ -37,7 +56,7 @@ struct Options {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run only when your person asked to share this session. The link grants the full transcript to anyone with the link and an Agent Relay account.
+    /// Run only when your person asked to share this session. The link grants the full transcript to anyone with the link and an Agent Relay account. With --upload, a started create may finish up to 120 seconds after the upload deadline.
     Create {
         #[arg(long)]
         session: Option<String>,
@@ -160,7 +179,7 @@ fn uncertain_create() -> Failure {
 
 fn request(
     socket: Option<&std::path::Path>,
-    binding: &(String, String),
+    binding: &ShareBinding,
     action: &str,
     fields: Value,
 ) -> Result<Value, Failure> {
@@ -169,7 +188,7 @@ fn request(
 
 fn request_with_timeout(
     socket: Option<&std::path::Path>,
-    binding: &(String, String),
+    binding: &ShareBinding,
     action: &str,
     fields: Value,
     timeout: Duration,
@@ -178,6 +197,7 @@ fn request_with_timeout(
     params["action"] = json!(action);
     params["expectedSiteUrl"] = json!(binding.0);
     params["expectedWorkspaceId"] = json!(binding.1);
+    params["expectedUserId"] = json!(binding.2);
     let value = cli::call(socket, "share.call", params, timeout)
         .map_err(|_| Failure::new("unavailable", "The Agent Relay core is unavailable.", 7))?;
     if value["ok"] != true {
@@ -198,30 +218,50 @@ fn request_failure(action: &str, value: &Value) -> Failure {
     }
 }
 
-fn status(socket: Option<&std::path::Path>) -> Result<(String, String), Failure> {
-    let value = cli::call(socket, "account.status", json!({}), Duration::from_secs(40))
-        .map_err(|_| Failure::new("unavailable", "The Agent Relay core is unavailable.", 7))?;
+fn status(
+    socket: Option<&std::path::Path>,
+    deadline: Option<Instant>,
+) -> Result<ShareBinding, Failure> {
+    let value = cli::call(
+        socket,
+        "account.status",
+        json!({}),
+        time_left(deadline, Duration::from_secs(40))?,
+    )
+    .map_err(|_| Failure::new("unavailable", "The Agent Relay core is unavailable.", 7))?;
     if value["state"] != "signed_in" || value["needs_sign_in"] == true {
         return Err(Failure::new("sign_in_required", SIGN_IN, 3));
     }
-    let (Some(site), Some(workspace)) =
-        (value["site_url"].as_str(), value["workspace_id"].as_str())
-    else {
+    let (Some(site), Some(workspace), Some(user)) = (
+        value["site_url"].as_str(),
+        value["workspace_id"].as_str(),
+        value["person"]["id"].as_str(),
+    ) else {
         return Err(Failure::new("sign_in_required", SIGN_IN, 3));
     };
-    Ok((site.to_owned(), workspace.to_owned()))
+    Ok((site.to_owned(), workspace.to_owned(), user.to_owned()))
 }
 
 fn execute(options: &Options) -> Result<Value, Failure> {
     let socket = options.socket.as_deref();
-    let binding = status(socket)?;
+    let deadline = matches!(&options.command, Command::Create { upload: true, .. })
+        .then(|| Instant::now() + create::UPLOAD_WAIT);
+    let binding = status(socket, deadline)?;
     match &options.command {
         Command::Create {
             session,
             source,
             expires_in_days,
             upload,
-        } => create::create(socket, &binding, session, source, *expires_in_days, *upload),
+        } => create::create(
+            socket,
+            &binding,
+            session,
+            source,
+            *expires_in_days,
+            *upload,
+            deadline,
+        ),
         Command::List { cursor } => request(socket, &binding, "list", json!({"cursor":cursor})),
         Command::Revoke { id } => {
             request(socket, &binding, "revoke", json!({"shareId":id}))?;

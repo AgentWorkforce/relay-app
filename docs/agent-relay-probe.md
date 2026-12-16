@@ -41,7 +41,10 @@ Relay account can open. The default is the calling session and seven days;
 unuploaded session needs `--upload` to include and upload that one session
 explicitly. Inclusion remains after a link is revoked or an upload times out
 until you run `sessions exclude` for that session; the general upload choice
-does not change. A signed-out command says to run
+does not change. With `--upload`, session lookup and upload polling share a
+120-second deadline. A create request started before that deadline may finish
+up to 120 seconds afterward; the core bounds each server send to 30 seconds.
+A signed-out command says to run
 `agent-relay-probe setup --json --wait` and complete its one approval.
 
 Use `share list` to see links you made and `share revoke ID` to remove one.

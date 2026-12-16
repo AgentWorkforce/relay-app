@@ -10715,6 +10715,7 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
 
 public enum ShareAction: String, Codable, CaseIterable, Hashable, Sendable {
     case capabilities
+    case include
     case create
     case list
     case revoke
@@ -10727,6 +10728,7 @@ public struct ShareRequest: Codable, Equatable, Hashable, Sendable {
     public let action: ShareAction
     public let cursor: String?
     public let expectedsiteurl: String
+    public let expecteduserid: String
     public let expectedworkspaceid: String
     public let expiresindays: Int?
     public let sessionid: String?
@@ -10734,10 +10736,11 @@ public struct ShareRequest: Codable, Equatable, Hashable, Sendable {
     public let source: String?
     public let token: String?
 
-    public init(action: ShareAction, cursor: String? = nil, expectedsiteurl: String, expectedworkspaceid: String, expiresindays: Int? = nil, sessionid: String? = nil, shareid: String? = nil, source: String? = nil, token: String? = nil) {
+    public init(action: ShareAction, cursor: String? = nil, expectedsiteurl: String, expecteduserid: String, expectedworkspaceid: String, expiresindays: Int? = nil, sessionid: String? = nil, shareid: String? = nil, source: String? = nil, token: String? = nil) {
         self.action = action
         self.cursor = cursor
         self.expectedsiteurl = expectedsiteurl
+        self.expecteduserid = expecteduserid
         self.expectedworkspaceid = expectedworkspaceid
         self.expiresindays = expiresindays
         self.sessionid = sessionid
@@ -10750,6 +10753,7 @@ public struct ShareRequest: Codable, Equatable, Hashable, Sendable {
         case action
         case cursor
         case expectedsiteurl = "expectedSiteUrl"
+        case expecteduserid = "expectedUserId"
         case expectedworkspaceid = "expectedWorkspaceId"
         case expiresindays = "expiresInDays"
         case sessionid = "sessionId"
@@ -10763,6 +10767,7 @@ public struct ShareRequest: Codable, Equatable, Hashable, Sendable {
         self.action = try c.decode(ShareAction.self, forKey: .action)
         self.cursor = try c.decodeIfPresent(String.self, forKey: .cursor)
         self.expectedsiteurl = try c.decode(String.self, forKey: .expectedsiteurl)
+        self.expecteduserid = try c.decode(String.self, forKey: .expecteduserid)
         self.expectedworkspaceid = try c.decode(String.self, forKey: .expectedworkspaceid)
         self.expiresindays = try c.decodeIfPresent(Int.self, forKey: .expiresindays)
         self.sessionid = try c.decodeIfPresent(String.self, forKey: .sessionid)
@@ -10776,6 +10781,7 @@ public struct ShareRequest: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.action, forKey: .action)
         try c.encodeIfPresent(self.cursor, forKey: .cursor)
         try c.encode(self.expectedsiteurl, forKey: .expectedsiteurl)
+        try c.encode(self.expecteduserid, forKey: .expecteduserid)
         try c.encode(self.expectedworkspaceid, forKey: .expectedworkspaceid)
         try c.encodeIfPresent(self.expiresindays, forKey: .expiresindays)
         try c.encodeIfPresent(self.sessionid, forKey: .sessionid)

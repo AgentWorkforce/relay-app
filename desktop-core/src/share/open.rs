@@ -3,7 +3,7 @@ use std::io::{self, Read};
 
 pub(super) fn open(
     socket: Option<&std::path::Path>,
-    binding: &(String, String),
+    binding: &ShareBinding,
     link: &str,
 ) -> Result<Value, Failure> {
     let link = if link == "-" {
@@ -23,7 +23,7 @@ pub(super) fn open(
         .iter()
         .filter_map(|value| value.as_str().map(str::to_owned))
         .collect();
-    let token = link_token(&link, &origins)?;
+    let token = link_token(&link, &origins, &binding.0)?;
     let claimed = request(socket, &binding, "claim", json!({"token":token}))?;
     let id = claimed["received"]["id"]
         .as_str()
