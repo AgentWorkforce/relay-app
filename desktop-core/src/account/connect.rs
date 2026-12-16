@@ -71,6 +71,16 @@ impl Account {
                 .agent_name
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            || !request
+                .agent_name
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_alphanumeric)
+            || !request
+                .agent_name
+                .as_bytes()
+                .last()
+                .is_some_and(u8::is_ascii_alphanumeric)
         {
             return Ok(error("invalid_request"));
         }
