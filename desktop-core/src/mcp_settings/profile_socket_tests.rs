@@ -538,13 +538,14 @@ fn a_coexisting_profiles_entry_on_the_shared_copy_moves_to_its_own() {
     assert_eq!(groups[0], stock_hook, "{settings}");
     let hook = app.claude_hook_command().unwrap();
     assert!(hook.starts_with(&format!("{} ", word(&own))), "{hook}");
-    let profile_hooks: Vec<&str> = groups
+    // Read in either form: Windows writes the hook in exec form.
+    let profile_hooks: Vec<String> = groups
         .iter()
         .flat_map(|group| group["hooks"].as_array().into_iter().flatten())
-        .filter_map(|hook| hook["command"].as_str())
+        .filter_map(crate::claude_attestation::hook_command_text)
         .filter(|command| command.contains(" --socket "))
         .collect();
-    assert_eq!(profile_hooks, [hook.as_str()], "{settings}");
+    assert_eq!(profile_hooks, [hook.clone()], "{settings}");
     assert!(
         claude_hook::current_for(&settings, &hook, &app.helper.hook_build().unwrap()),
         "{settings}"
