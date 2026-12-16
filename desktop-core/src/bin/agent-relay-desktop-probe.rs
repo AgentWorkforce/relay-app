@@ -57,7 +57,14 @@ fn main() {
                         }
                         std::process::exit(code);
                     }
-                    agent_relay_desktop_core::connect_cli::ProbeConnectRoute::Legacy => {}
+                    agent_relay_desktop_core::connect_cli::ProbeConnectRoute::Legacy => {
+                        let legacy = agent_relay_desktop_core::connect_cli::legacy_arguments(rest);
+                        if legacy != rest {
+                            let mut forwarded = vec!["connect".to_owned()];
+                            forwarded.extend(legacy);
+                            run_again(&forwarded);
+                        }
+                    }
                     }
             }
             "mcp-headers" => std::process::exit(mcp_headers::run(rest)),

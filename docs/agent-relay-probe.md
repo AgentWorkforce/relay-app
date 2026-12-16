@@ -46,6 +46,10 @@ older Connect command needs its link as an argument; a piped older link exits
 with `legacy_link` and asks you to pass the link to `connect join` instead.
 It never prints the link in that error. The
 host can use `connect status`, `extend` and `end`; a guest can use `leave`.
+If one agent session has both an older room and a saved Control room, room
+commands stop with `ambiguous_room` until you pass `--legacy` or `--control`
+to select the intended room. An ended Control room is removed from local
+routing after the server confirms it ended.
 The guest can later use `connect claim LINK` after signing in, or `connect
 opt-out LINK` to erase the saved chat. Room and claim credentials are stored
 in separate private files. Share links, room links and room IDs are secrets;
