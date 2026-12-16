@@ -8,11 +8,12 @@ use agent_relay_node::{
     relay::{cli, cloud_http, paths},
 };
 use clap::{Parser, Subcommand};
+use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{
-    fs,
+    fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -59,6 +60,12 @@ enum Command {
     },
     Status,
     Leave,
+    /// Discard only a pending local create or join after an uncertain answer.
+    Discard {
+        /// Confirm that an unobserved room may remain on the server.
+        #[arg(long)]
+        force: bool,
+    },
     End {
         #[arg(long)]
         force: bool,
@@ -100,10 +107,12 @@ struct State {
     expires_at: Option<String>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct ClaimState {
     site: String,
     room: String,
+    #[serde(default)]
+    link: Option<String>,
     secret: String,
     expires_at: Option<String>,
 }
@@ -114,6 +123,7 @@ struct Failure {
     message: String,
     exit: i32,
     retry_after: Option<u64>,
+    seat_fingerprint: Option<[u8; 32]>,
 }
 fn failure(code: &'static str, message: &'static str, exit: i32) -> Failure {
     Failure {
@@ -121,6 +131,7 @@ fn failure(code: &'static str, message: &'static str, exit: i32) -> Failure {
         message: message.into(),
         exit,
         retry_after: None,
+        seat_fingerprint: None,
     }
 }
 fn unavailable() -> Failure {
@@ -301,6 +312,9 @@ pub fn handles(arguments: &[String]) -> bool {
         std::iter::once("connect".to_owned()).chain(arguments.iter().cloned()),
     );
     if let Ok(options) = parsed {
+        if matches!(options.command, Command::Discard { .. }) {
+            return true;
+        }
         if options.room.is_some() && !is_room_command(&options.command) {
             return true;
         }
@@ -325,7 +339,7 @@ pub fn handles(arguments: &[String]) -> bool {
                 return true;
             }
             if let Ok((room, _)) = room_link(link) {
-                if read_claim(&room).ok().flatten().is_some() {
+                if !matches!(read_claim_for_link(&room, link), Ok(None)) {
                     return true;
                 }
             }
@@ -761,6 +775,7 @@ fn choose_room(
         message,
         exit: 5,
         retry_after: None,
+        seat_fingerprint: None,
     })
 }
 
@@ -808,12 +823,42 @@ fn require_room_selection_with(
     }
 }
 
-fn clear_ended_state(options: &Options) {
-    if let Ok(session) = calling_session(options.session.as_deref()) {
-        if let Ok(path) = state_path(&session) {
-            let _ = clear_ended_state_at(&path);
-        }
+fn seat_fingerprint(site: &str, room: &str, token: &str) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(site.as_bytes());
+    hash.update([0]);
+    hash.update(room.as_bytes());
+    hash.update([0]);
+    hash.update(token.as_bytes());
+    hash.finalize().into()
+}
+
+fn clear_current_seat(options: &Options, expected: Option<[u8; 32]>) -> bool {
+    let Some(expected) = expected else {
+        return false;
+    };
+    let Ok(session) = calling_session(options.session.as_deref()) else {
+        return false;
+    };
+    let Ok(path) = state_path(&session) else {
+        return false;
+    };
+    let Ok(_lock) = session_lock(&path) else {
+        return false;
+    };
+    clear_matching_seat_at(&path, expected)
+}
+fn clear_matching_seat_at(path: &Path, expected: [u8; 32]) -> bool {
+    let Ok(Some(state)) = read_state(&path) else {
+        return false;
+    };
+    let Some(token) = state.token.as_deref() else {
+        return false;
+    };
+    if seat_fingerprint(&state.site, &state.room, token) != expected {
+        return false;
     }
+    clear_ended_state_at(&path).is_ok()
 }
 
 fn clear_ended_state_at(path: &Path) -> Result<(), Failure> {
@@ -832,7 +877,7 @@ fn seat_could_use_command(command: &Command, role: &str) -> bool {
     }
 }
 
-fn clear_removed_seat(options: &Options) -> bool {
+fn clear_removed_seat(options: &Options, expected: Option<[u8; 32]>) -> bool {
     let Ok(session) = calling_session(options.session.as_deref()) else {
         return false;
     };
@@ -845,7 +890,7 @@ fn clear_removed_seat(options: &Options) -> bool {
     if !seat_could_use_command(&options.command, &state.role) {
         return false;
     }
-    clear_ended_state_at(&path).is_ok()
+    clear_current_seat(options, expected)
 }
 
 fn status_with_known_room(
@@ -931,16 +976,78 @@ fn state_path(session: &str) -> Result<PathBuf, Failure> {
         .join(".agentworkforce/desktop/control-connect")
         .join(format!("{key}.json")))
 }
-fn claim_path(room: &str) -> Result<PathBuf, Failure> {
+fn session_lock(path: &Path) -> Result<File, Failure> {
+    let lock = path.with_extension("lock");
+    platform::fs::create_private_dir_all(lock.parent().ok_or_else(unavailable)?)
+        .map_err(|_| unavailable())?;
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    let file = platform::fs::no_follow(platform::fs::private(&mut options))
+        .open(&lock)
+        .map_err(|_| unavailable())?;
+    let meta = file.metadata().map_err(|_| unavailable())?;
+    if !meta.is_file()
+        || !platform::fs::owned_by_current_user(&meta)
+        || !platform::fs::private_to_owner(&meta, 0o077)
+    {
+        return Err(failure(
+            "unsafe_state",
+            "Connect lock is not a private file owned by you.",
+            5,
+        ));
+    }
+    FileExt::try_lock_exclusive(&file).map_err(|_| {
+        failure(
+            "connect_busy",
+            "Another Connect command is updating this session. Retry shortly.",
+            7,
+        )
+    })?;
+    Ok(file)
+}
+fn updates_local_state(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Create { .. }
+            | Command::Join { .. }
+            | Command::Leave
+            | Command::End { .. }
+            | Command::Extend { .. }
+            | Command::Claim { .. }
+            | Command::OptOut { .. }
+            | Command::Discard { .. }
+    )
+}
+fn claim_root() -> Result<PathBuf, Failure> {
     let home = paths::home().map_err(|_| unavailable())?;
+    Ok(home.join(".agentworkforce/desktop/control-connect/claims"))
+}
+fn room_claim_dir(root: &Path, room: &str) -> PathBuf {
     let key = format!("{:x}", Sha256::digest(room.as_bytes()));
-    Ok(home
-        .join(".agentworkforce/desktop/control-connect/claims")
-        .join(format!("{key}.json")))
+    root.join(key)
+}
+fn claim_path_at(root: &Path, site: &str, room: &str) -> PathBuf {
+    let key = format!("{:x}", Sha256::digest(site.as_bytes()));
+    room_claim_dir(root, room).join(format!("{key}.json"))
+}
+fn claim_path(site: &str, room: &str) -> Result<PathBuf, Failure> {
+    Ok(claim_path_at(&claim_root()?, site, room))
+}
+fn legacy_claim_path(room: &str) -> Result<PathBuf, Failure> {
+    let key = format!("{:x}", Sha256::digest(room.as_bytes()));
+    Ok(claim_root()?.join(format!("{key}.json")))
 }
 fn save_claim(claim: &ClaimState) -> Result<(), Failure> {
-    let path = claim_path(&claim.room)?;
-    save_claim_at(&path, claim)
+    let path = claim_path(&claim.site, &claim.room)?;
+    save_claim_at(&path, claim)?;
+    let legacy = legacy_claim_path(&claim.room)?;
+    if legacy.exists()
+        && read_claim_at(&legacy)?
+            .is_some_and(|old| old.site == claim.site && old.room == claim.room)
+    {
+        fs::remove_file(legacy).map_err(|_| unavailable())?;
+    }
+    Ok(())
 }
 fn save_claim_at(path: &Path, claim: &ClaimState) -> Result<(), Failure> {
     platform::fs::write_private(
@@ -949,9 +1056,122 @@ fn save_claim_at(path: &Path, claim: &ClaimState) -> Result<(), Failure> {
     )
     .map_err(|_| unavailable())
 }
-fn read_claim(room: &str) -> Result<Option<ClaimState>, Failure> {
-    let path = claim_path(room)?;
-    read_claim_at(&path)
+fn read_claims_at(root: &Path, room: &str) -> Result<Vec<ClaimState>, Failure> {
+    if !root.exists() {
+        return Ok(Vec::new());
+    }
+    let meta = fs::symlink_metadata(root).map_err(|_| unavailable())?;
+    if !meta.is_dir()
+        || !platform::fs::owned_by_current_user(&meta)
+        || !platform::fs::private_to_owner(&meta, 0o077)
+    {
+        return Err(failure(
+            "unsafe_state",
+            "Connect claims directory is not private to you.",
+            5,
+        ));
+    }
+    let mut claims = Vec::new();
+    let legacy = root.join(format!("{:x}.json", Sha256::digest(room.as_bytes())));
+    if let Some(claim) = read_claim_at(&legacy)? {
+        if claim.room == room {
+            claims.push(claim);
+        }
+    }
+    let directory = room_claim_dir(root, room);
+    if !directory.exists() {
+        return Ok(claims);
+    }
+    let meta = fs::symlink_metadata(&directory).map_err(|_| unavailable())?;
+    if !meta.is_dir()
+        || !platform::fs::owned_by_current_user(&meta)
+        || !platform::fs::private_to_owner(&meta, 0o077)
+    {
+        return Err(failure(
+            "unsafe_state",
+            "Connect room claims directory is not private to you.",
+            5,
+        ));
+    }
+    for (index, entry) in fs::read_dir(directory)
+        .map_err(|_| unavailable())?
+        .enumerate()
+    {
+        if index >= 128 {
+            return Err(failure(
+                "claim_unavailable",
+                "Too many sites have saved Connect claims for this room.",
+                5,
+            ));
+        }
+        let path = entry.map_err(|_| unavailable())?.path();
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let Some(claim) = read_claim_at(&path)? else {
+            continue;
+        };
+        if claim.room == room {
+            claims.push(claim);
+        }
+    }
+    Ok(claims)
+}
+fn read_claim_selected(
+    room: &str,
+    site: Option<&str>,
+    link: Option<&str>,
+) -> Result<Option<ClaimState>, Failure> {
+    let claims = read_claims_at(&claim_root()?, room)?;
+    select_claim(claims, site, link)
+}
+fn select_claim(
+    claims: Vec<ClaimState>,
+    site: Option<&str>,
+    link: Option<&str>,
+) -> Result<Option<ClaimState>, Failure> {
+    let mut matching: Vec<ClaimState> = claims
+        .into_iter()
+        .filter(|claim| site.is_none_or(|site| claim.site == site))
+        .collect();
+    if let Some(link) = link {
+        let exact: Vec<ClaimState> = matching
+            .iter()
+            .filter(|claim| claim.link.as_deref() == Some(link))
+            .cloned()
+            .collect();
+        if exact.len() == 1 {
+            return Ok(exact.into_iter().next());
+        }
+        // A different saved link must never select this room's claim merely
+        // because its UUID matches. Only files predating the stored link may
+        // use the unique-claim compatibility path below.
+        matching.retain(|claim| claim.link.is_none());
+    }
+    if matching.len() > 1 {
+        return Err(failure("claim_ambiguous", "More than one site has a saved claim for this room ID. Use the original link for the intended site.", 5));
+    }
+    Ok(matching.pop())
+}
+fn read_claim_on_site(room: &str, site: &str) -> Result<Option<ClaimState>, Failure> {
+    read_claim_selected(room, Some(site), None)
+}
+fn read_claim_for_link(room: &str, link: &str) -> Result<Option<ClaimState>, Failure> {
+    read_claim_selected(room, None, Some(link))
+}
+fn remove_claim(claim: &ClaimState) -> Result<(), Failure> {
+    let path = claim_path(&claim.site, &claim.room)?;
+    if path.exists() {
+        fs::remove_file(path).map_err(|_| unavailable())?;
+    }
+    let legacy = legacy_claim_path(&claim.room)?;
+    if legacy.exists()
+        && read_claim_at(&legacy)?
+            .is_some_and(|old| old.site == claim.site && old.room == claim.room)
+    {
+        fs::remove_file(legacy).map_err(|_| unavailable())?;
+    }
+    Ok(())
 }
 fn read_claim_at(path: &Path) -> Result<Option<ClaimState>, Failure> {
     if !path.exists() {
@@ -959,6 +1179,7 @@ fn read_claim_at(path: &Path) -> Result<Option<ClaimState>, Failure> {
     }
     let meta = fs::symlink_metadata(&path).map_err(|_| unavailable())?;
     if !meta.is_file()
+        || meta.len() > 16 * 1024
         || !platform::fs::owned_by_current_user(&meta)
         || !platform::fs::private_to_owner(&meta, 0o077)
     {
@@ -1221,13 +1442,35 @@ fn definite_join_refusal(code: &str) -> bool {
 fn definite_create_refusal(code: &str) -> bool {
     matches!(
         code,
-        "invalid_request"
-            | "access_refused"
-            | "connect_gone"
-            | "create_key_conflict"
-            | "connect_off"
-            | "account_changed"
+        "invalid_request" | "connect_gone" | "create_key_conflict"
     )
+}
+
+fn discard_pending(path: &Path, state: Option<&State>, force: bool) -> Result<Value, Failure> {
+    let Some(state) = state else {
+        return Err(failure(
+            "nothing_pending",
+            "No pending Connect create or join is saved.",
+            4,
+        ));
+    };
+    if state.token.is_some() {
+        return Err(failure(
+            "room_active",
+            "This room has an active seat. Use connect leave or connect end.",
+            5,
+        ));
+    }
+    if !force {
+        return Err(failure("discard_requires_force", "An earlier create or join may have succeeded. Repeat connect discard --force to clear only its local recovery key; a room may remain on the server.", 5));
+    }
+    let kind = if state.create_key.is_some() {
+        "create"
+    } else {
+        "join"
+    };
+    fs::remove_file(path).map_err(|_| unavailable())?;
+    Ok(json!({"discarded":true,"pending":kind,"serverOutcome":"unknown"}))
 }
 
 fn discard_definite_create(path: &Path, code: &str) -> Result<(), Failure> {
@@ -1427,6 +1670,9 @@ fn http(
                 .as_u64()
                 .or_else(|| answer.body["error"]["retryAfterSeconds"].as_u64())
         });
+    if let (Some(room), Some(token)) = (room, token) {
+        error.seat_fingerprint = Some(seat_fingerprint(site, room, token));
+    }
     Err(error)
 }
 
@@ -1486,7 +1732,15 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
         Err(error) => return Err(error),
     };
     let path = state_path(&session)?;
+    let _lock = if updates_local_state(&options.command) {
+        Some(session_lock(&path)?)
+    } else {
+        None
+    };
     let mut state = read_state(&path)?;
+    if let Command::Discard { force } = options.command {
+        return Ok((discard_pending(&path, state.as_ref(), force)?, None));
+    }
     require_room_selection(options, &session, &state)?;
     let site = match &options.command {
         Command::Create { .. } | Command::Claim { .. } => {
@@ -1507,9 +1761,14 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
             }
         }
         Command::OptOut { link: Some(link) } => {
-            let (room, _) = room_link(&link_input(link)?)?;
-            let claim = read_claim(&room)?;
-            optout_site(state.as_ref(), &room, claim.as_ref())?
+            let link = link_input(link)?;
+            let (room, _) = room_link(&link)?;
+            let claim = read_claim_for_link(&room, &link)?;
+            optout_site(
+                state.as_ref().filter(|seat| seat.link == link),
+                &room,
+                claim.as_ref(),
+            )?
         }
         _ => state
             .as_ref()
@@ -1521,6 +1780,7 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
         save_claim(&ClaimState {
             site: state_ref.site.clone(),
             room: state_ref.room.clone(),
+            link: Some(state_ref.link.clone()),
             secret: old_secret,
             expires_at: None,
         })?;
@@ -1553,12 +1813,6 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                 ));
             }
             if capability["enabled"] != true {
-                if state
-                    .as_ref()
-                    .is_some_and(|state| state.role == "host" && state.token.is_none())
-                {
-                    fs::remove_file(&path).map_err(|_| unavailable())?;
-                }
                 return Err(failure(
                     "connect_off",
                     "Connect is not available on this site.",
@@ -1753,7 +2007,7 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                         Duration::from_secs(10),
                     ) {
                         Ok(_) => {
-                            let claim = read_claim(&room)?;
+                            let claim = read_claim_on_site(&room, &site)?;
                             return Ok((
                                 json!({"connectId":room,"joined":true,"savedByDefault":true,
                                 "claimAvailable":claim.is_some(),"claimBefore":claim.and_then(|c| c.expires_at)}),
@@ -1807,6 +2061,7 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                 save_claim(&ClaimState {
                     site: site.clone(),
                     room: room.clone(),
+                    link: Some(link.clone()),
                     secret: secret.into(),
                     expires_at: joined["claim_expires_at"].as_str().map(str::to_owned),
                 })?;
@@ -1890,7 +2145,7 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                     .is_some_and(|s| s.role == "guest" && s.token.is_none())
             {
                 let pending = state.as_ref().unwrap();
-                let claim = read_claim(&pending.room)?;
+                let claim = read_claim_on_site(&pending.room, &pending.site)?;
                 fs::remove_file(&path).map_err(|_| unavailable())?;
                 return Ok((
                     json!({"left":true,"joinPending":true,"claimAvailable":claim.is_some(),
@@ -1924,7 +2179,7 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                 Err(error) => return Err(error),
             };
             fs::remove_file(&path).map_err(|_| unavailable())?;
-            let mut claim = read_claim(&s.room)?;
+            let mut claim = read_claim_on_site(&s.room, &s.site)?;
             if let (Some(saved), Some(expiry)) =
                 (claim.as_mut(), result["claim_expires_at"].as_str())
             {
@@ -1937,8 +2192,9 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
             ))
         }
         Command::Claim { link } => {
-            let room = match link {
-                Some(link) => room_link(&link_input(link)?)?.0,
+            let original_link = link.as_deref().map(link_input).transpose()?;
+            let room = match original_link.as_deref() {
+                Some(link) => room_link(link)?.0,
                 None => state.as_ref().map(|s| s.room.clone()).ok_or_else(|| {
                     failure(
                         "link_required",
@@ -1947,7 +2203,11 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                     )
                 })?,
             };
-            let claim = read_claim(&room)?.ok_or_else(|| {
+            let claim = match original_link.as_deref() {
+                Some(link) => read_claim_for_link(&room, link)?,
+                None => read_claim_selected(&room, None, None)?,
+            }
+            .ok_or_else(|| {
                 failure(
                     "claim_missing",
                     "No private claim secret is saved for that room.",
@@ -1985,12 +2245,13 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                     _ => unavailable(),
                 });
             }
-            fs::remove_file(claim_path(&room)?).map_err(|_| unavailable())?;
+            remove_claim(&claim)?;
             Ok((json!({"claimed":true,"connectId":room}), None))
         }
         Command::OptOut { link } => {
-            let room = match link {
-                Some(link) => room_link(&link_input(link)?)?.0,
+            let original_link = link.as_deref().map(link_input).transpose()?;
+            let room = match original_link.as_deref() {
+                Some(link) => room_link(link)?.0,
                 None => state.as_ref().map(|s| s.room.clone()).ok_or_else(|| {
                     failure(
                         "link_required",
@@ -1999,7 +2260,10 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                     )
                 })?,
             };
-            let claim = read_claim(&room)?;
+            let claim = match original_link.as_deref() {
+                Some(link) => read_claim_for_link(&room, link)?,
+                None => read_claim_on_site(&room, &site)?,
+            };
             if claim.as_ref().is_some_and(|claim| claim.site != site) {
                 return Err(failure(
                     "wrong_site",
@@ -2009,7 +2273,9 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
             }
             let seat = state
                 .as_ref()
-                .filter(|s| s.room == room)
+                .filter(|s| {
+                    s.room == room && original_link.as_deref().is_none_or(|link| s.link == link)
+                })
                 .and_then(|s| s.token.as_deref());
             if seat.is_none() && claim.is_none() {
                 return Err(failure(
@@ -2051,7 +2317,7 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                 )?,
             };
             if claim.is_some() {
-                fs::remove_file(claim_path(&room)?).map_err(|_| unavailable())?;
+                remove_claim(claim.as_ref().unwrap())?;
             }
             Ok((result, None))
         }
@@ -2123,6 +2389,7 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                 );
             }
         }
+        Command::Discard { .. } => unreachable!("pending state is handled before room routing"),
     }
 }
 
@@ -2256,9 +2523,9 @@ pub fn run(arguments: &[String]) -> i32 {
                         | Command::Wait { .. }
                 )
             {
-                clear_ended_state(&options);
+                clear_current_seat(&options, e.seat_fingerprint);
             }
-            if e.code == "seat_unauthorized" && clear_removed_seat(&options) {
+            if e.code == "seat_unauthorized" && clear_removed_seat(&options, e.seat_fingerprint) {
                 e.code = "seat_removed";
                 e.message = "The server removed this Connect seat; its local seat was cleared. Any separate guest claim remains available until it expires.".into();
                 e.exit = 6;
@@ -2548,6 +2815,7 @@ mod tests {
             &ClaimState {
                 site: "https://rooms.example".into(),
                 room: "00000000-0000-0000-0000-000000000001".into(),
+                link: None,
                 secret: "private-claim".into(),
                 expires_at: None,
             },
@@ -2789,6 +3057,7 @@ mod tests {
             &ClaimState {
                 site: "https://guest.example".into(),
                 room: room.into(),
+                link: None,
                 secret: "private-claim".into(),
                 expires_at: None,
             },
@@ -2809,6 +3078,7 @@ mod tests {
             &ClaimState {
                 site: "https://guest.example".into(),
                 room: "00000000-0000-0000-0000-000000000001".into(),
+                link: None,
                 secret: "private-claim".into(),
                 expires_at: Some("2000-01-01T00:00:00Z".into()),
             },
@@ -3051,22 +3321,21 @@ mod tests {
         );
     }
     #[test]
-    fn connect_off_is_a_definite_create_refusal() {
+    fn uncertain_create_refusals_keep_the_recovery_key() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("pending.json");
-        for code in [
-            "connect_off",
-            "invalid_request",
-            "access_refused",
-            "connect_gone",
-            "create_key_conflict",
-            "account_changed",
-        ] {
+        for code in ["invalid_request", "connect_gone", "create_key_conflict"] {
             fs::write(&path, "pending").unwrap();
             discard_definite_create(&path, code).unwrap();
             assert!(!path.exists(), "{code}");
         }
-        for code in ["connect_unavailable", "rate_limited"] {
+        for code in [
+            "connect_unavailable",
+            "rate_limited",
+            "connect_off",
+            "access_refused",
+            "account_changed",
+        ] {
             fs::write(&path, "pending").unwrap();
             discard_definite_create(&path, code).unwrap();
             assert!(path.exists(), "{code}");
@@ -3091,6 +3360,161 @@ mod tests {
         assert_eq!(
             read_state(&path).unwrap().unwrap().create_key.as_deref(),
             Some("new-create-key")
+        );
+    }
+    #[test]
+    fn discard_requires_force_and_never_erases_an_active_seat() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pending.json");
+        let mut state = State {
+            site: "https://site.example".into(),
+            room: String::new(),
+            link: String::new(),
+            role: "host".into(),
+            token: None,
+            join_key: None,
+            create_key: Some("recovery-key".into()),
+            create_body: None,
+            claim_secret: None,
+            expires_at: None,
+        };
+        save_state(&path, &state).unwrap();
+        assert_eq!(
+            discard_pending(&path, Some(&state), false)
+                .unwrap_err()
+                .code,
+            "discard_requires_force"
+        );
+        assert!(path.exists());
+        state.token = Some("seat-token".into());
+        assert_eq!(
+            discard_pending(&path, Some(&state), true).unwrap_err().code,
+            "room_active"
+        );
+        assert!(path.exists());
+        state.token = None;
+        assert_eq!(
+            discard_pending(&path, Some(&state), true).unwrap()["pending"],
+            "create"
+        );
+        assert!(!path.exists());
+    }
+    #[test]
+    fn updating_the_same_session_uses_one_private_cross_process_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("session.json");
+        let first = session_lock(&state).unwrap();
+        assert_eq!(session_lock(&state).unwrap_err().code, "connect_busy");
+        let meta = fs::metadata(state.with_extension("lock")).unwrap();
+        assert!(platform::fs::private_to_owner(&meta, 0o077));
+        drop(first);
+        session_lock(&state).unwrap();
+    }
+    #[test]
+    fn terminal_refusal_cannot_erase_a_replaced_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("seat.json");
+        let state = State {
+            site: "https://site.example".into(),
+            room: "00000000-0000-0000-0000-000000000002".into(),
+            link: String::new(),
+            role: "guest".into(),
+            token: Some("new-seat".into()),
+            join_key: None,
+            create_key: None,
+            create_body: None,
+            claim_secret: None,
+            expires_at: None,
+        };
+        save_state(&path, &state).unwrap();
+        let previous = seat_fingerprint(&state.site, &state.room, "old-seat");
+        assert!(!clear_matching_seat_at(&path, previous));
+        assert!(path.exists());
+        let current = seat_fingerprint(&state.site, &state.room, "new-seat");
+        assert!(clear_matching_seat_at(&path, current));
+        assert!(!path.exists());
+    }
+    #[test]
+    fn claims_with_the_same_room_id_stay_separate_by_site() {
+        let dir = tempfile::tempdir().unwrap();
+        platform::fs::set_mode(dir.path(), 0o700).unwrap();
+        let room = "00000000-0000-0000-0000-000000000001";
+        let one = ClaimState {
+            site: "https://one.example".into(),
+            room: room.into(),
+            link: Some(format!("https://one.example/connect/{room}")),
+            secret: "one-secret".into(),
+            expires_at: None,
+        };
+        let two = ClaimState {
+            site: "https://two.example".into(),
+            room: room.into(),
+            link: Some(format!("https://two.example/connect/{room}")),
+            secret: "two-secret".into(),
+            expires_at: None,
+        };
+        let one_path = claim_path_at(dir.path(), &one.site, room);
+        let two_path = claim_path_at(dir.path(), &two.site, room);
+        assert_ne!(one_path, two_path);
+        save_claim_at(&one_path, &one).unwrap();
+        save_claim_at(&two_path, &two).unwrap();
+        let found = read_claims_at(dir.path(), room).unwrap();
+        assert_eq!(
+            select_claim(found.clone(), Some(&one.site), None)
+                .unwrap()
+                .unwrap()
+                .secret,
+            "one-secret"
+        );
+        assert_eq!(
+            select_claim(found.clone(), None, two.link.as_deref())
+                .unwrap()
+                .unwrap()
+                .secret,
+            "two-secret"
+        );
+        assert!(select_claim(
+            found.clone(),
+            None,
+            Some("https://wrong.example/connect/00000000-0000-0000-0000-000000000001")
+        )
+        .unwrap()
+        .is_none());
+        assert_eq!(
+            select_claim(found, None, None).err().unwrap().code,
+            "claim_ambiguous"
+        );
+    }
+    #[test]
+    fn earlier_room_only_claim_file_remains_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        platform::fs::set_mode(dir.path(), 0o700).unwrap();
+        let room = "00000000-0000-0000-0000-000000000001";
+        let path = dir
+            .path()
+            .join(format!("{:x}.json", Sha256::digest(room.as_bytes())));
+        save_claim_at(
+            &path,
+            &ClaimState {
+                site: "https://old.example".into(),
+                room: room.into(),
+                link: None,
+                secret: "old-secret".into(),
+                expires_at: None,
+            },
+        )
+        .unwrap();
+        let claims = read_claims_at(dir.path(), room).unwrap();
+        assert_eq!(
+            select_claim(
+                claims,
+                None,
+                Some(&format!("https://old.example/connect/{room}"))
+            )
+            .unwrap()
+            .unwrap()
+            .secret,
+            "old-secret"
         );
     }
     #[test]
@@ -3119,6 +3543,7 @@ mod tests {
         let claim = ClaimState {
             site: "https://other.example".into(),
             room: "other".into(),
+            link: None,
             secret: "claim".into(),
             expires_at: None,
         };
