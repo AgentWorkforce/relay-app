@@ -77,7 +77,7 @@ final class MobileHandoffUITests: XCTestCase {
         }
         XCTAssertTrue(outgoing.waitForExistence(timeout: 10),
                       "The submitted message must appear after the draft is consumed")
-        let queued = NSPredicate(format: "label == 'Queued'")
+        let queued = NSPredicate(format: "label BEGINSWITH 'Queued'")
         expectation(for: queued, evaluatedWith: app.staticTexts["Delivery status"])
         waitForExpectations(timeout: 10)
     }

@@ -11,6 +11,13 @@ struct AgentRelayLog: Equatable {
         let text: String
         let date: Date?
 
+        /// Whose receipt this message has: the one other party of a direct
+        /// message. Nil for a channel post or group message, which has several.
+        func recipient(of agent: String) -> String? {
+            guard !counterpart.isEmpty, !counterpart.hasPrefix("#") else { return nil }
+            return incoming ? agent : counterpart
+        }
+
         var row: SessionEventRow {
             let event = SessionEvent(key: .init(source: "relaycast", machineID: "", kind: "relay_message", eventID: id),
                                      ts: date, kind: "message", actorRole: incoming ? "user" : "assistant", content: text)

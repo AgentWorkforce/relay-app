@@ -1,13 +1,26 @@
 import XCTest
 
+/// Receipts under outgoing messages. In the Alpha scheme an agent opens as
+/// its session log from Sessions; otherwise it opens as a direct message
+/// from Messages. Both show the same states.
 final class MessageDeliveryUITests: XCTestCase {
+    override func setUp() { continueAfterFailure = false }
+
     /// `proof`: the fixture keeps the person's agent ID, as a Cloud
     /// credential answer would.
-    private func open(_ name: String, proof: Bool = false, extra: [String] = []) -> XCUIApplication {
+    private func open(_ name: String, proof: Bool = false, extra: [String] = [], alphaOnly: Bool = false) throws -> XCUIApplication {
         let app = XCUIApplication()
         app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset"] + (proof ? ["-RelayUITestPersonProof"] : []) + extra
         app.launch()
-        if app.buttons["Messages"].waitForExistence(timeout: 15) { app.buttons["Messages"].firstMatch.tap() }
+        if app.buttons["Toggle navigation menu"].waitForExistence(timeout: 15) {
+            // The drawer starts open at iPad width.
+            if !app.buttons["Sessions"].firstMatch.exists { app.buttons["Toggle navigation menu"].tap() }
+            app.buttons["Sessions"].firstMatch.tap()
+        } else if alphaOnly {
+            throw XCTSkip("Requires the Alpha scheme")
+        } else if app.buttons["Messages"].waitForExistence(timeout: 15) {
+            app.buttons["Messages"].firstMatch.tap()
+        }
         let row = app.staticTexts[name].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 15))
         row.tap()
@@ -21,68 +34,72 @@ final class MessageDeliveryUITests: XCTestCase {
         add(attachment)
     }
 
+    private func statuses(_ app: XCUIApplication, _ format: String) -> XCUIElementQuery {
+        app.staticTexts.matching(identifier: "Delivery status").matching(NSPredicate(format: format))
+    }
+
+    private let delivered = "label BEGINSWITH 'Delivered ' AND NOT label CONTAINS 'Read'"
+    private let read = "label BEGINSWITH 'Delivered ' AND label CONTAINS ' · Read '"
+    private let unknown = "label == 'Sent · delivery unknown'"
+
     /// The fixture serves an accepted delivery row for the builder's exact
     /// agent ID, and the person's last message carries the person's agent ID.
-    func testAcceptedRowForThePersonsMessageShowsAccepted() throws {
-        let app = open("builder", proof: true)
-        XCTAssertTrue(app.staticTexts["Ship it"].waitForExistence(timeout: 10))
-        let status = app.staticTexts["Delivery status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 10))
-        let accepted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Accepted'"), object: status)
-        XCTAssertEqual(XCTWaiter.wait(for: [accepted], timeout: 10), .completed, "the status reads \(status.label)")
-        for wording in ["Delivered", "Read"] {
-            XCTAssertFalse(app.staticTexts[wording].exists, wording)
-        }
-        attach(app, "accepted")
+    func testAcceptedRowForThePersonsMessageShowsDelivered() throws {
+        let app = try open("builder", proof: true)
+        XCTAssertTrue(statuses(app, delivered).firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(statuses(app, read).firstMatch.exists)
+        attach(app, "delivered")
     }
 
     /// The builder's adapter attested an explicit consume, and its roster
-    /// record states it is an agent: the row reads "Read".
+    /// record states it is an agent.
     func testExplicitConsumeForATypedAgentShowsRead() throws {
-        let app = open("builder", proof: true, extra: ["-RelayUITestConsumeEvidence", "-RelayUITestTypedAgent"])
-        let status = app.staticTexts["Delivery status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 10))
-        let read = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Read'"), object: status)
-        XCTAssertEqual(XCTWaiter.wait(for: [read], timeout: 10), .completed, "the status reads \(status.label)")
+        let app = try open("builder", proof: true, extra: ["-RelayUITestConsumeEvidence", "-RelayUITestTypedAgent"])
+        XCTAssertTrue(statuses(app, read).firstMatch.waitForExistence(timeout: 15))
         attach(app, "read")
     }
 
     /// The same evidence while the builder's record states no type: not
-    /// known to be an agent, so at most "Accepted".
-    func testExplicitConsumeWithoutAnAgentTypeShowsAccepted() throws {
-        let app = open("builder", proof: true, extra: ["-RelayUITestConsumeEvidence"])
-        let status = app.staticTexts["Delivery status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 10))
-        let accepted = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Accepted'"), object: status)
-        XCTAssertEqual(XCTWaiter.wait(for: [accepted], timeout: 10), .completed, "the status reads \(status.label)")
-        let read = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == 'Read'"), object: status)
-        XCTAssertEqual(XCTWaiter.wait(for: [read], timeout: 4), .timedOut)
-        attach(app, "accepted-untyped")
+    /// known to be an agent, so at most Delivered.
+    func testExplicitConsumeWithoutAnAgentTypeShowsDelivered() throws {
+        let app = try open("builder", proof: true, extra: ["-RelayUITestConsumeEvidence"])
+        XCTAssertTrue(statuses(app, delivered).firstMatch.waitForExistence(timeout: 15))
+        XCTAssertFalse(statuses(app, read).firstMatch.waitForExistence(timeout: 4))
+        attach(app, "delivered-untyped")
     }
 
-    /// The same row with no proof of the person who sent it is not looked
-    /// up: it keeps the confirmed send state.
-    func testAcceptedRowWithoutPersonProofStillShowsSent() throws {
-        let app = open("builder")
-        XCTAssertTrue(app.staticTexts["Ship it"].waitForExistence(timeout: 10))
-        let status = app.staticTexts["Delivery status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 10))
-        XCTAssertEqual(status.label, "Sent")
+    /// The same row with no proof of the person who sent it is not looked up.
+    func testAcceptedRowWithoutPersonProofShowsUnknown() throws {
+        let app = try open("builder")
+        XCTAssertTrue(statuses(app, unknown).firstMatch.waitForExistence(timeout: 15))
         // Give any lookup after the history load time to land.
-        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != 'Sent'"), object: status)
-        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 6), .timedOut, "the status changed to \(status.label)")
-        for wording in ["Delivered", "Read", "Accepted"] {
-            XCTAssertFalse(app.staticTexts[wording].exists, wording)
-        }
-        attach(app, "sent-without-person-proof")
+        XCTAssertFalse(statuses(app, "NOT (\(unknown))").firstMatch.waitForExistence(timeout: 6))
+        attach(app, "unknown-without-person-proof")
     }
 
-    func testUnreadMessageShowsSent() throws {
-        let app = open("reviewer")
-        XCTAssertTrue(app.staticTexts["Thanks"].waitForExistence(timeout: 10))
-        let status = app.staticTexts["Delivery status"]
-        XCTAssertTrue(status.waitForExistence(timeout: 10))
-        XCTAssertEqual(status.label, "Sent")
-        attach(app, "sent")
+    func testMessageWithoutEvidenceShowsUnknown() throws {
+        let app = try open("reviewer", proof: true)
+        XCTAssertTrue(statuses(app, unknown).firstMatch.waitForExistence(timeout: 15))
+        attach(app, "unknown")
+    }
+
+    /// Every message the person sent has its own receipt, not only the last.
+    func testEarlierMessagesKeepTheirOwnReceipts() throws {
+        let app = try open("builder", proof: true, extra: ["-RelayUITestReceiptHistory", "-RelayUITestTypedAgent"])
+        for state in [delivered, read, unknown, "label == 'Sent'"] {
+            XCTAssertTrue(statuses(app, state).firstMatch.waitForExistence(timeout: 15), state)
+            XCTAssertEqual(statuses(app, state).count, 1, state)
+        }
+        attach(app, "each-message")
+    }
+
+    /// Messages between agents in a session log, which the person did not send.
+    func testAgentMessagesInASessionLogShowReceipts() throws {
+        let app = try open("builder", extra: ["-RelayUITestAgentLog", "-RelayUITestAgentLogUnshared", "-RelayUITestTypedAgent"],
+                           alphaOnly: true)
+        XCTAssertTrue(statuses(app, read).firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(statuses(app, delivered).firstMatch.waitForExistence(timeout: 15))
+        XCTAssertTrue(statuses(app, unknown).firstMatch.waitForExistence(timeout: 20))
+        attach(app, "session-log")
     }
 }
