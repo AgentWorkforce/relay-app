@@ -14,6 +14,14 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Windows: Claude Code's session hooks run without Git Bash.** When Git Bash is not installed, Claude Code runs hooks in PowerShell, which could not parse Agent Relay's SessionStart, Stop and question hooks, so they failed. Agent Relay now writes those hooks in a form Claude Code runs directly, and replaces the older form when it refreshes them.
+
+- **macOS, Linux and Windows: agents you spawn no longer ask you to approve each command.** A session started by one of your agents without interactive approvals sends its permission requests to the agent that spawned it, not also to you. You still get them when you turned off approvals from the spawning agent, or when that agent is gone or cannot be found. Choices, forms and questions still come to you.
+
+- **macOS, Linux and Windows: Codex chats open in Orca keep receiving messages while idle.** A Codex terminal you opened in Orca no longer drops off the relay after 40 newer chats, and its queued messages are delivered even when the Codex that Agent Relay runs in the background cannot use the queue.
+
+- **macOS, Linux and Windows: approvals you grant reach the agent.** An approval you give another agent for a task now stays in the message Agent Relay hands to a Desktop chat, so the chat can use it. An agent can also stop another agent once you have approved that exact stop.
+
 - **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.
 
 - **Windows: Claude Code chats can go on the relay from Git Bash.** Claude Code runs its Bash tool in Git Bash, which rewrote the relay route `/register` into a Windows path such as `C:/Program Files/Git/register`, so registering failed with "Unsupported relay socket request." Agent Relay now takes the route back when the path starts with a Git Bash or MSYS2 installation, and also accepts a route written without its leading slash.
