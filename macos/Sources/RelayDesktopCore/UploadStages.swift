@@ -106,13 +106,13 @@ public enum UploadStages {
                 uploadDetail = summary?.detail ?? "Delivery conflicts need review"
             case .uploading:
                 uploadState = .active
-                uploadDetail = "\((status?.pendingRecords ?? 0).formatted()) records waiting to send"
+                uploadDetail = withRefused("\((status?.pendingRecords ?? 0).formatted()) records waiting to send", status)
             case .upToDate where max(enabledSessions, status?.sharedSessions ?? 0) > 0 && collecting.state != .complete:
                 uploadState = .waiting
-                uploadDetail = "Waiting for prepared session content"
+                uploadDetail = withRefused("Waiting for prepared session content", status)
             case .upToDate where max(enabledSessions, status?.sharedSessions ?? 0) > 0:
                 uploadState = .complete
-                uploadDetail = "Enabled sessions are up to date"
+                uploadDetail = withRefused("Enabled sessions are up to date", status)
             case .preparing:
                 uploadState = .waiting
                 uploadDetail = "Waiting for prepared session content"
@@ -133,5 +133,12 @@ public enum UploadStages {
                                     state: .active, fraction: nil)
         }
         return [reading, collecting, uploading]
+    }
+
+    /// `detail` with the refused sessions' sentence after it: the other
+    /// sessions keep uploading, so the stage does not read as stopped.
+    private static func withRefused(_ detail: String, _ status: StatusViewModel?) -> String {
+        guard let refused = status?.refusedSessions else { return detail }
+        return "\(detail) \(refused)"
     }
 }

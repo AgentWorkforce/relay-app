@@ -32,6 +32,9 @@ public struct StatusViewModel: Equatable {
     /// is what the person can do about it. A sign-in failure is fixed by
     /// signing in, not by retrying.
     public let canRetryUploads: Bool
+    /// The sentence naming the sessions the server refused, while the other
+    /// sessions keep uploading.
+    public let refusedSessions: String?
 
     public init(status: UploaderStatus) {
         let delivery = status.delivery
@@ -92,6 +95,7 @@ public struct StatusViewModel: Equatable {
         lastUpload = BridgeTime.date(milliseconds: delivery.lastAcknowledgedMs)
         isPaused = status.paused
         isJournalFull = status.journalFull
+        refusedSessions = Self.refusedSessionsDetail(delivery.refusedSessions ?? [])
         // A stop, a transient failure that has lasted, or an older ai-hist
         // uploader's hold: Retry tries again at once instead of after the
         // backoff. A rate limit waits as the receiver asked, and a sign-in
@@ -128,7 +132,7 @@ public struct StatusViewModel: Equatable {
     }
 
     /// The sentence naming the sessions the server refused and its reasons;
-    /// Linux words it the same (`refused_sessions_detail`).
+    /// Linux words it the same (desktop-core `refused_sessions_detail`).
     public static func refusedSessionsDetail(_ sessions: [RefusedUploadSession]) -> String? {
         guard let first = sessions.first else { return nil }
         var reasons: [String] = []

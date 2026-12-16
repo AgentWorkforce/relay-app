@@ -2,8 +2,12 @@
 //! person just asked for (retry, compact) shown as under way until the
 //! uploader's next status.
 
-use super::StatusView;
+use super::capture::capture_is_paused;
+use super::{
+    capture_detail, capture_fraction, capture_is_active, grouped, StatusView, UploadSummary,
+};
 use crate::contract::account::Stage;
+use agent_relay_node::relay::state::CaptureProgress;
 
 impl StatusView {
     /// Records sent plus records waiting.
@@ -77,6 +81,162 @@ pub(super) fn show_pending(
     stages
 }
 
+/// Reading, collecting and uploading as independent stages: local capture
+/// can continue while enabled sessions upload.
+pub fn upload_stages(
+    catalog_ready: bool,
+    loaded_sessions: usize,
+    enabled_sessions: usize,
+    preparing_history: bool,
+    capture: Option<&CaptureProgress>,
+    status: Option<&StatusView>,
+    summary: Option<&UploadSummary>,
+    pending: Option<StageAction>,
+) -> [UploadStage; 3] {
+    let journal_full = journal_full(status, pending);
+    // Stopped uploads wait for the person, so their stage offers the retry.
+    let retry = status.is_some_and(|status| status.can_retry);
+    let ready = |yes: StageState, no: StageState| if catalog_ready { yes } else { no };
+    let reading = UploadStage {
+        title: "Reading sessions",
+        detail: if catalog_ready {
+            format!("{} sessions loaded", grouped(loaded_sessions as u64))
+        } else {
+            "Finding local sessions…".to_string()
+        },
+        state: ready(StageState::Complete, StageState::Active),
+        fraction: catalog_ready.then_some(1.0),
+        action: None,
+    };
+
+    let collecting = |detail: String, state: StageState, fraction: Option<f64>| UploadStage {
+        title: "Collecting transcripts",
+        detail,
+        state,
+        fraction,
+        action: None,
+    };
+    let summary_stage = summary.map(|summary| summary.stage);
+    let collecting = match capture {
+        _ if journal_full => collecting(
+            "Paused · Upload journal full".to_string(),
+            StageState::Blocked,
+            None,
+        ),
+        Some(capture) if capture_is_active(capture) => {
+            let paused = capture_is_paused(capture);
+            collecting(
+                format!(
+                    "{}{}",
+                    if paused { "Retrying · " } else { "" },
+                    capture_detail(capture)
+                ),
+                if paused {
+                    StageState::Blocked
+                } else {
+                    StageState::Active
+                },
+                capture_fraction(capture),
+            )
+        }
+        _ if preparing_history || summary_stage == Some(Stage::Preparing) => collecting(
+            "Preparing session content for upload…".to_string(),
+            StageState::Active,
+            None,
+        ),
+        _ => collecting(
+            if catalog_ready {
+                "Local history is ready"
+            } else {
+                "Waiting for local history"
+            }
+            .to_string(),
+            ready(StageState::Complete, StageState::Waiting),
+            catalog_ready.then_some(1.0),
+        ),
+    };
+
+    let enabled = enabled_sessions.max(status.map_or(0, |status| status.shared_sessions as usize));
+    let summary_detail = || summary.map(|summary| summary.detail.clone());
+    let (state, detail, action) = if journal_full {
+        // A full journal stalls capture and delivery; compacting works
+        // whether or not uploads are paused, so it outranks the rest. The
+        // core's attention sentence can be an unrelated delivery failure,
+        // so the stage names the journal itself.
+        (
+            StageState::Blocked,
+            "Upload journal full".to_string(),
+            Some(StageAction::Compact),
+        )
+    } else {
+        let (state, detail) = match summary_stage {
+            Some(Stage::Paused) => (
+                StageState::Paused,
+                "Paused · Resume uploads to continue".to_string(),
+            ),
+            Some(Stage::NotRunning | Stage::Offline | Stage::NeedsAttention) => (
+                StageState::Blocked,
+                summary_detail().unwrap_or_else(|| "Waiting to retry".to_string()),
+            ),
+            Some(Stage::Conflict) => (
+                StageState::Active,
+                summary_detail().unwrap_or_else(|| "Delivery conflicts need review".to_string()),
+            ),
+            Some(Stage::Uploading) => (
+                StageState::Active,
+                with_refused(
+                    format!(
+                        "{} records waiting to send",
+                        grouped(status.map_or(0, |status| status.pending))
+                    ),
+                    status,
+                ),
+            ),
+            Some(Stage::UpToDate) if enabled > 0 && collecting.state != StageState::Complete => (
+                StageState::Waiting,
+                with_refused("Waiting for prepared session content".to_string(), status),
+            ),
+            Some(Stage::UpToDate) if enabled > 0 => (
+                StageState::Complete,
+                with_refused("Enabled sessions are up to date".to_string(), status),
+            ),
+            Some(Stage::Preparing) => (
+                StageState::Waiting,
+                "Waiting for prepared session content".to_string(),
+            ),
+            _ => (
+                StageState::Waiting,
+                if status.is_none() {
+                    "Checking uploader…"
+                } else {
+                    "Select sessions to upload"
+                }
+                .to_string(),
+            ),
+        };
+        (state, detail, retry.then_some(StageAction::Retry))
+    };
+    // Acknowledged records are lifetime totals, not progress for this
+    // upload, so sending stays indeterminate until it completes.
+    let uploading = UploadStage {
+        title: "Uploading to server",
+        detail,
+        state,
+        fraction: (state == StageState::Complete).then_some(1.0),
+        action,
+    };
+    show_pending([reading, collecting, uploading], pending)
+}
+
+/// `detail` with the refused sessions' sentence after it: the other
+/// sessions keep uploading, so the stage does not read as stopped.
+fn with_refused(detail: String, status: Option<&StatusView>) -> String {
+    match status.and_then(|status| status.refused.as_deref()) {
+        Some(refused) => format!("{detail} {refused}"),
+        None => detail,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::tests::{row, view};
@@ -138,6 +298,81 @@ mod tests {
 
     /// A stopped job never retries on its own, so rows say so and the upload
     /// stage offers the retry instead of claiming one is coming.
+    fn refused(source: &str, id: &str) -> serde_json::Value {
+        json!({"source": source, "session_id": id, "reason": "receiver_rejected",
+               "records": 4, "next_attempt_ms": 0})
+    }
+
+    /// The upload stage's detail for a status in `stage` with `refused`.
+    fn upload_detail(stage: &str, refused: Vec<serde_json::Value>) -> String {
+        let full = stage == "journal_full";
+        let stage = if full { "uploading" } else { stage };
+        let status = view(json!({"stage": stage, "journal_full": full,
+            "delivery": {"pending_records": 7, "refused_sessions": refused}}));
+        let summary = UploadSummary::new(&status, &[], 0);
+        let stages = upload_stages(true, 3, 1, false, None, Some(&status), Some(&summary), None);
+        stages[2].detail.clone()
+    }
+
+    #[test]
+    fn the_upload_stage_names_one_refused_session() {
+        assert_eq!(
+            upload_detail("uploading", vec![refused("claude", "0123456789abcdef")]),
+            "7 records waiting to send The server refused uploads from claude 01234567 \
+             (receiver rejected). Its records are kept and retried automatically; other \
+             sessions keep uploading."
+        );
+        assert_eq!(
+            upload_detail("up_to_date", vec![refused("claude", "0123456789abcdef")]),
+            "Enabled sessions are up to date The server refused uploads from claude 01234567 \
+             (receiver rejected). Its records are kept and retried automatically; other \
+             sessions keep uploading."
+        );
+    }
+
+    #[test]
+    fn the_upload_stage_counts_refused_sessions_past_three() {
+        let sessions = ["aaaaaaaa1", "bbbbbbbb2", "cccccccc3", "dddddddd4"]
+            .map(|id| refused("codex", id))
+            .to_vec();
+        assert_eq!(
+            upload_detail("uploading", sessions),
+            "7 records waiting to send The server refused uploads from 4 sessions: codex \
+             aaaaaaaa, codex bbbbbbbb, codex cccccccc and 1 more (receiver rejected). Their \
+             records are kept and retried automatically; other sessions keep uploading."
+        );
+    }
+
+    #[test]
+    fn a_refused_session_without_an_id_is_named_by_its_source() {
+        assert_eq!(
+            upload_detail("up_to_date", vec![refused("cursor", "")]),
+            "Enabled sessions are up to date The server refused uploads from cursor \
+             (receiver rejected). Its records are kept and retried automatically; other \
+             sessions keep uploading."
+        );
+    }
+
+    #[test]
+    fn other_upload_stages_leave_refused_sessions_unsaid() {
+        for stage in [
+            "paused",
+            "offline",
+            "not_running",
+            "needs_attention",
+            "preparing",
+        ] {
+            let detail = upload_detail(stage, vec![refused("claude", "0123456789abcdef")]);
+            assert!(!detail.contains("refused"), "{stage}: {detail}");
+        }
+        let full = upload_detail("journal_full", vec![refused("claude", "0123456789abcdef")]);
+        assert_eq!(full, "Upload journal full");
+        assert_eq!(
+            upload_detail("uploading", vec![]),
+            "7 records waiting to send"
+        );
+    }
+
     #[test]
     fn stopped_uploads_offer_a_retry() {
         let stopped = view(json!({"stage": "needs_attention",

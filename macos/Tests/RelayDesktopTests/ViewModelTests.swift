@@ -84,6 +84,56 @@ final class ViewModelTests: XCTestCase {
                        "Agent Relay will try again shortly.")
     }
 
+    /// The upload stage's detail; Linux checks the same in desktop-core
+    /// `upload_stages` tests.
+    private func uploadDetail(_ stage: Stage, journalFull: Bool = false, _ refused: [RefusedUploadSession]) -> String {
+        let view = StatusViewModel(status: Fixture.uploaderStatus(stage: stage, shared: 1, journalFull: journalFull,
+                                                                  refusedSessions: refused))
+        return UploadStages.make(catalogReady: true, loadedSessions: 3, enabledSessions: 1, preparingHistory: false,
+                                 capture: nil, status: view,
+                                 summary: SessionUploadSummary(status: view, sessions: [], requesting: []))[2].detail
+    }
+
+    private func refused(_ source: String, _ id: String) -> RefusedUploadSession {
+        RefusedUploadSession(nextAttemptMs: 0, reason: "receiver_rejected", records: 4, sessionId: id, source: source)
+    }
+
+    func testTheUploadStageNamesOneRefusedSession() {
+        XCTAssertEqual(
+            uploadDetail(.uploading, [refused("claude", "0123456789abcdef")]),
+            "0 records waiting to send The server refused uploads from claude 01234567 (receiver rejected). Its records are kept and retried automatically; other sessions keep uploading."
+        )
+        XCTAssertEqual(
+            uploadDetail(.upToDate, [refused("claude", "0123456789abcdef")]),
+            "Enabled sessions are up to date The server refused uploads from claude 01234567 (receiver rejected). Its records are kept and retried automatically; other sessions keep uploading."
+        )
+    }
+
+    func testTheUploadStageCountsRefusedSessionsPastThree() {
+        let sessions = ["aaaaaaaa1", "bbbbbbbb2", "cccccccc3", "dddddddd4"].map { refused("codex", $0) }
+        XCTAssertEqual(
+            uploadDetail(.uploading, sessions),
+            "0 records waiting to send The server refused uploads from 4 sessions: codex aaaaaaaa, codex bbbbbbbb, codex cccccccc and 1 more (receiver rejected). Their records are kept and retried automatically; other sessions keep uploading."
+        )
+    }
+
+    func testARefusedSessionWithoutAnIdIsNamedByItsSource() {
+        XCTAssertEqual(
+            uploadDetail(.upToDate, [refused("cursor", "")]),
+            "Enabled sessions are up to date The server refused uploads from cursor (receiver rejected). Its records are kept and retried automatically; other sessions keep uploading."
+        )
+    }
+
+    func testOtherUploadStagesLeaveRefusedSessionsUnsaid() {
+        for stage in [Stage.paused, .offline, .notRunning, .needsAttention, .preparing] {
+            let detail = uploadDetail(stage, [refused("claude", "0123456789abcdef")])
+            XCTAssertFalse(detail.contains("refused"), "\(stage): \(detail)")
+        }
+        XCTAssertEqual(uploadDetail(.uploading, journalFull: true, [refused("claude", "0123456789abcdef")]),
+                       "Upload journal full")
+        XCTAssertEqual(uploadDetail(.uploading, []), "0 records waiting to send")
+    }
+
     func testRowStatesFollowTheUploaderStage() {
         let row = Fixture.uploadSession(sessionId: "a", included: true, status: .queued)
         XCTAssertEqual(SessionUploadState(session: row, status: status(.uploading)), .queued)

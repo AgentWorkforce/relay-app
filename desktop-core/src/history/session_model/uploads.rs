@@ -4,17 +4,15 @@
 
 use super::{capitalized, grouped, search_matches, session_project, sessions_noun};
 use crate::contract::account::{ClaudeCloudHealth, UploadSession, UploadShareStatus, UploaderStatus};
-use agent_relay_node::relay::state::CaptureProgress;
 use crate::contract::account::{SharingMode, Stage};
 use crate::history::operator_policy::{delete_allowed_in, uploads_operator_run_in};
 
 mod stages;
-pub use stages::{stage_headline, StageAction, StageState, UploadStage};
+pub use stages::{stage_headline, upload_stages, StageAction, StageState, UploadStage};
 use stages::stage_detail;
 mod session_state;
 pub use session_state::{upload_label, uploads_in, SessionUploadState};
 mod capture;
-use capture::capture_is_paused;
 pub use capture::{capture_detail, capture_fraction, capture_headline, capture_is_active};
 mod sharing_replay;
 pub use sharing_replay::{SHARING_REPLAY_ACTION, SHARING_REPLAY_DETAIL, SHARING_REPLAY_TITLE};
@@ -68,6 +66,9 @@ pub struct StatusView {
     /// themselves (an upgraded install not yet chosen); `None` from a core
     /// where it always did.
     pub auto_connect_follows_upload_policy: Option<bool>,
+    /// The sentence naming the sessions the receiver refused, while the
+    /// other sessions keep uploading.
+    pub refused: Option<String>,
 }
 
 impl StatusView {
@@ -164,6 +165,7 @@ impl StatusView {
             suggested_sharing: status.suggested_sharing_mode,
             upload_workspace: status.workspace_id.clone(),
             auto_connect_follows_upload_policy: status.auto_connect.map(|a| a.follows_upload_policy),
+            refused: refused::refused_sessions_detail(&delivery.refused_sessions),
         }
     }
 }
@@ -352,150 +354,6 @@ impl UploadSummary {
     }
 }
 
-/// Reading, collecting and uploading as independent stages: local capture
-/// can continue while enabled sessions upload.
-pub fn upload_stages(
-    catalog_ready: bool,
-    loaded_sessions: usize,
-    enabled_sessions: usize,
-    preparing_history: bool,
-    capture: Option<&CaptureProgress>,
-    status: Option<&StatusView>,
-    summary: Option<&UploadSummary>,
-    pending: Option<StageAction>,
-) -> [UploadStage; 3] {
-    let journal_full = stages::journal_full(status, pending);
-    // Stopped uploads wait for the person, so their stage offers the retry.
-    let retry = status.is_some_and(|status| status.can_retry);
-    let ready = |yes: StageState, no: StageState| if catalog_ready { yes } else { no };
-    let reading = UploadStage {
-        title: "Reading sessions",
-        detail: if catalog_ready {
-            format!("{} sessions loaded", grouped(loaded_sessions as u64))
-        } else {
-            "Finding local sessions…".to_string()
-        },
-        state: ready(StageState::Complete, StageState::Active),
-        fraction: catalog_ready.then_some(1.0),
-        action: None,
-    };
-
-    let collecting = |detail: String, state: StageState, fraction: Option<f64>| UploadStage {
-        title: "Collecting transcripts",
-        detail,
-        state,
-        fraction,
-        action: None,
-    };
-    let summary_stage = summary.map(|summary| summary.stage);
-    let collecting = match capture {
-        _ if journal_full => collecting(
-            "Paused · Upload journal full".to_string(),
-            StageState::Blocked,
-            None,
-        ),
-        Some(capture) if capture_is_active(capture) => {
-            let paused = capture_is_paused(capture);
-            collecting(
-                format!(
-                    "{}{}",
-                    if paused { "Retrying · " } else { "" },
-                    capture_detail(capture)
-                ),
-                if paused {
-                    StageState::Blocked
-                } else {
-                    StageState::Active
-                },
-                capture_fraction(capture),
-            )
-        }
-        _ if preparing_history || summary_stage == Some(Stage::Preparing) => collecting(
-            "Preparing session content for upload…".to_string(),
-            StageState::Active,
-            None,
-        ),
-        _ => collecting(
-            if catalog_ready {
-                "Local history is ready"
-            } else {
-                "Waiting for local history"
-            }
-            .to_string(),
-            ready(StageState::Complete, StageState::Waiting),
-            catalog_ready.then_some(1.0),
-        ),
-    };
-
-    let enabled = enabled_sessions.max(status.map_or(0, |status| status.shared_sessions as usize));
-    let summary_detail = || summary.map(|summary| summary.detail.clone());
-    let (state, detail, action) = if journal_full {
-        // A full journal stalls capture and delivery; compacting works
-        // whether or not uploads are paused, so it outranks the rest. The
-        // core's attention sentence can be an unrelated delivery failure,
-        // so the stage names the journal itself.
-        (
-            StageState::Blocked,
-            "Upload journal full".to_string(),
-            Some(StageAction::Compact),
-        )
-    } else {
-        let (state, detail) = match summary_stage {
-            Some(Stage::Paused) => (
-                StageState::Paused,
-                "Paused · Resume uploads to continue".to_string(),
-            ),
-            Some(Stage::NotRunning | Stage::Offline | Stage::NeedsAttention) => (
-                StageState::Blocked,
-                summary_detail().unwrap_or_else(|| "Waiting to retry".to_string()),
-            ),
-            Some(Stage::Conflict) => (
-                StageState::Active,
-                summary_detail().unwrap_or_else(|| "Delivery conflicts need review".to_string()),
-            ),
-            Some(Stage::Uploading) => (
-                StageState::Active,
-                format!(
-                    "{} records waiting to send",
-                    grouped(status.map_or(0, |status| status.pending))
-                ),
-            ),
-            Some(Stage::UpToDate) if enabled > 0 && collecting.state != StageState::Complete => (
-                StageState::Waiting,
-                "Waiting for prepared session content".to_string(),
-            ),
-            Some(Stage::UpToDate) if enabled > 0 => (
-                StageState::Complete,
-                "Enabled sessions are up to date".to_string(),
-            ),
-            Some(Stage::Preparing) => (
-                StageState::Waiting,
-                "Waiting for prepared session content".to_string(),
-            ),
-            _ => (
-                StageState::Waiting,
-                if status.is_none() {
-                    "Checking uploader…"
-                } else {
-                    "Select sessions to upload"
-                }
-                .to_string(),
-            ),
-        };
-        (state, detail, retry.then_some(StageAction::Retry))
-    };
-    // Acknowledged records are lifetime totals, not progress for this
-    // upload, so sending stays indeterminate until it completes.
-    let uploading = UploadStage {
-        title: "Uploading to server",
-        detail,
-        state,
-        fraction: (state == StageState::Complete).then_some(1.0),
-        action,
-    };
-    stages::show_pending([reading, collecting, uploading], pending)
-}
-
 /// The Cloud page of an uploaded session; the id is one path segment. The
 /// session's history `source` and the Cloud `workspace` it was uploaded to,
 /// when known, go in the query: without them Cloud reads the session in the
@@ -561,6 +419,7 @@ pub fn uploaded_session_url(
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use agent_relay_node::relay::state::CaptureProgress;
     use serde_json::{json, Value};
 
     /// An `uploader.status` answer: an idle uploader with nothing queued,
