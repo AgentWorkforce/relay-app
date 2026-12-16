@@ -172,6 +172,10 @@ struct RelayWorkspaceView: View {
         .sheet(isPresented: $showCompose) { compose }
         .sheet(isPresented: $showSpawn) { spawnSheet }
         .sheet(item: $forkSource) { forkSheet($0) }
+        .sheet(item: Binding(get: { client.openThread }, set: { if $0 == nil { client.closeThread() } })) { thread in
+            let peer = client.conversations.first { $0.id == thread.agentID } ?? selected
+            DMThreadView(client: client, peerName: peer.map { client.displayName(for: $0) } ?? "the agent", accent: accent)
+        }
         .sheet(isPresented: $showScreenHistory) { screenHistoryView }
         .sheet(isPresented: $voiceCalls.screenPresented, onDismiss: { voiceCalls.screenClosed() }) {
             if let call = voiceCalls.current { VoiceCallView(call: call) }
@@ -235,6 +239,7 @@ struct RelayWorkspaceView: View {
                 // presence refresh never re-reads it.
                 if let selected, selected.source != .channel, client.attachedID == nil {
                     await client.loadHistory(for: selected)
+                    if let id = client.conversationID(for: selected) { await client.refreshOpenThread(inConversation: id) }
                 }
                 if let selected, client.summaries[selected.sessionID]?.pending == true {
                     await client.loadSummary(for: selected)
@@ -367,6 +372,14 @@ struct RelayWorkspaceView: View {
         .onReceive(NotificationCenter.default.publisher(for: RelayPushState.messageArrived)) { event in
             if let id = event.object as? String { Task { await refreshForPush(conversationID: id) } }
         }
+        .onReceive(NotificationCenter.default.publisher(for: RelayPushState.threadReplyArrived)) { event in
+            guard let reply = event.object as? DMThreadEvent else { return }
+            Task {
+                await client.pollMessages()
+                guard client.attachedID == nil else { return }
+                await client.applyThreadEvent(reply, in: selected)
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: RelayPushState.openChannel)) { event in
             if event.object is String { consumePendingChannelNotification() }
         }
@@ -441,6 +454,7 @@ struct RelayWorkspaceView: View {
               client.attachedID == nil,
               client.agent(forConversationID: conversationID)?.id == selected.id else { return }
         await client.loadHistory(for: selected)
+        await client.refreshOpenThread(inConversation: conversationID)
     }
 
     private var workspace: some View {
@@ -1595,7 +1609,23 @@ struct RelayWorkspaceView: View {
                         .lineLimit(1)
                 }
                 .padding(12).background(message.mine ? accent.opacity(0.12) : Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 12))
+                .contextMenu {
+                    if agent.source != .channel, message.hasServerID {
+                        Button("Reply in thread", systemImage: "bubble.left.and.bubble.right") {
+                            client.openThread(for: message, in: agent)
+                        }
+                    }
+                }
                 if !message.mine { Spacer(minLength: 45) }
+            }
+            if agent.source != .channel, let summary = client.threadSummary(for: message) {
+                HStack {
+                    if message.mine { Spacer(minLength: 45) }
+                    DMThreadChip(summary: summary, unread: client.threadIsUnread(message, in: agent), accent: accent) {
+                        client.openThread(for: message, in: agent)
+                    }
+                    if !message.mine { Spacer(minLength: 45) }
+                }
             }
             // Part of the row so it scrolls into view and
             // slides with the bubble when times are revealed.
