@@ -464,6 +464,10 @@ private enum SecureStore {
     @Published var openThread: DMOpenThread?
     @Published private(set) var threadReadState = DMThreadReadState()
     private var threadReadKey: String?
+    /// Thread roots read on their own because no history page held them,
+    /// for the open DM.
+    private var threadRoots: [String: JSONObject] = [:]
+    private var threadRootsConversation: String?
     @Published var summaryCredentialReady = SecureStore.read("cloudRefreshToken") != nil
     @Published var cloudWorkspaceID = UserDefaults.standard.string(forKey: "relay.workspaceID") {
         didSet {
@@ -2348,6 +2352,8 @@ private enum SecureStore {
         historyMessages = []
         threadIndex = DMThreadIndex()
         openThread = nil
+        threadRoots = [:]
+        threadRootsConversation = nil
         loadedHistoryConversation = nil
         historyCheckedConversation = nil
         refreshNotice = nil
@@ -2385,7 +2391,46 @@ private enum SecureStore {
             }
             let result = try await api(path, agent: true)
             guard selectedConversation == agent.id else { return }
-            var page = objects(result).reversed().enumerated().map { RelayMessage($0.element, index: $0.offset) }
+            // Newest first, as Relaycast returns them.
+            var rows = objects(result)
+            if let conversationID {
+                // Read older pages while replies crowd the roots out (see DMHistoryPaging).
+                var pagesRead = 1, lastPageCount = rows.count
+                func loaded() -> [RelayMessage] {
+                    DMThreads.normalized(rows.reversed().enumerated().map { RelayMessage($0.element, index: $0.offset) },
+                                         conversationID: conversationID)
+                }
+                while DMHistoryPaging.needsOlderPage(loaded: loaded(), lastPageCount: lastPageCount, pagesRead: pagesRead),
+                      let oldest = rows.last.map({ string($0["id"]) }), !oldest.isEmpty {
+                    let cursor = oldest.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? oldest
+                    let older = objects(try await api(path + "&before=\(cursor)", agent: true))
+                    guard selectedConversation == agent.id else { return }
+                    rows += older
+                    pagesRead += 1
+                    lastPageCount = older.count
+                }
+                // Roots older than the pages read, each read once per opening.
+                if threadRootsConversation != conversationID {
+                    threadRootsConversation = conversationID
+                    threadRoots = [:]
+                }
+                let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+                var roots: [JSONObject] = []
+                for root in DMHistoryPaging.missingRoots(in: loaded()).prefix(DMHistoryPaging.maxRootReads) {
+                    if threadRoots[root] == nil {
+                        let encoded = root.addingPercentEncoding(withAllowedCharacters: allowed) ?? root
+                        guard let answer = try? await api("/messages/\(encoded)/replies?limit=1", agent: true) else { continue }
+                        guard selectedConversation == agent.id else { return }
+                        let parent = object(object(answer)["parent"])
+                        guard string(parent["id"]) == root else { continue }
+                        threadRoots[root] = parent
+                    }
+                    if let parent = threadRoots[root] { roots.append(parent) }
+                }
+                // A missing root is older than every page read: newest first, after them.
+                rows += roots.sorted { SnowflakeOrder.precedes(string($1["id"]), string($0["id"])) }
+            }
+            var page = rows.reversed().enumerated().map { RelayMessage($0.element, index: $0.offset) }
             if let conversationID {
                 page = DMThreads.normalized(page, conversationID: conversationID)
                 historyMessages = page
@@ -2501,8 +2546,9 @@ private enum SecureStore {
             var parent: JSONObject = [:]
             var replies: [RelayMessage] = []
             var after: String?
-            // Pages of 100, oldest first, up to 1,000 replies.
-            for _ in 0..<10 {
+            // Pages of 100, oldest first, to the end of the thread (a bound
+            // of 100 pages only guards against a server that never ends).
+            for _ in 0..<100 {
                 let query = after.map { "&after=\($0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0)" } ?? ""
                 let page = object(try await api("/messages/\(root)/replies?limit=100\(query)", agent: true))
                 if parent.isEmpty { parent = object(page["parent"]) }
@@ -2537,10 +2583,11 @@ private enum SecureStore {
         }
     }
 
-    /// Marks the open thread read up to its newest reply, while the app is active.
+    /// Marks the open thread read up to the newest reply it has loaded,
+    /// while the app is active. A reply the server counts but that has not
+    /// loaded stays unread.
     private func markOpenThreadRead() {
-        guard let thread = openThread, isAppActive() else { return }
-        let through = [thread.newestReplyAt, threadIndex.summary(for: thread.rootID)?.lastReplyAt].compactMap { $0 }.max()
+        guard let thread = openThread, isAppActive(), let through = thread.newestReplyAt else { return }
         updateThreadReadState { $0.markRead(root: thread.rootID, through: through) }
     }
 
