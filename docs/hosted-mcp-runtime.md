@@ -72,6 +72,23 @@ entry in each shared Claude login's `settings.json`:
  "hooks": [{"type": "command", "command": "<probe> claude-attestation-hook", "timeout": 5}]}
 ```
 
+On Windows the hook is written in exec form instead: `command` is the probe
+alone and `args` holds its words, so Claude Code runs it without a shell. With
+no Git for Windows, Claude Code runs a one-line hook in PowerShell, which
+cannot parse a quoted program followed by arguments. An existing one-line hook
+no longer counts as current, so repair replaces it with the exec form.
+
+```json
+{"matcher": "…",
+ "hooks": [{"type": "command", "command": "<probe>", "args": ["claude-attestation-hook"], "timeout": 5, "onFailure": "block"}]}
+```
+
+`args` needs Claude Code 2.1.139 or later, and `onFailure` 2.1.295 or later.
+`onFailure: block` changes what happens on Windows, with or without Git Bash:
+by default Claude Code lets a call go ahead when its hook times out or cannot
+be started, but with `block` every call the matcher covers is denied in those
+cases.
+
 The matcher covers the user-scope `agent-relay` server, the same server
 bundled in a plugin, and cloud Agent Relay connectors/web-plugin servers
 (`mcp__claude_ai_Agent_Relay__*`, `mcp__agent-relay-sessions__*`, and
@@ -83,7 +100,9 @@ uses its verified desktop identity; identity-free tools (such as
 `open_shared_sessions` and shared-session reads) remain allowed. A site
 profile build's hook names its own session socket and server
 (`<probe> claude-attestation-hook --server agent-relay-<profile id> --socket
-<path>`); its matcher covers that server (`mcp__agent-relay-<profile id>__*`)
+<path>`, or on Windows `"command": "<probe>", "args":
+["claude-attestation-hook", "--server", "agent-relay-<profile id>", "--socket",
+"<path>"]`); its matcher covers that server (`mcp__agent-relay-<profile id>__*`)
 and the same cloud connector and web-plugin forms, and it redirects them to
 `mcp__agent-relay-<profile id>__*`. The hook never redirects in a Claude Code
 on the web session, which it recognizes by `CLAUDE_CODE_REMOTE` (any value but

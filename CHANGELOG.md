@@ -22,6 +22,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows: Desktop repairs missing Relay MCP identities.** If the connected workspace loses a registered chat’s identity, Desktop sends it again on the next sync. After moving a headless host to another workspace, run `agent-relay-probe relink --workspace <uuid>` from the affected chat.
 
+- **Windows: Claude Code chats can use hosted Agent Relay tools without Git Bash.** When Git for Windows is not installed, Claude Code runs hooks in PowerShell, which could not run Agent Relay's chat identity hook, so every hosted Agent Relay tool call was blocked. The hook is now written so Claude Code runs it directly, in any shell. Existing hooks are updated automatically. The registration command Agent Relay gives a Claude Code chat now works from Claude Code's Bash tool in Git Bash, and Windows chats also get a form of it for PowerShell. Git Bash no longer turns its route into a Windows path, so registration no longer fails with *Unsupported relay socket request*.
+
 - **macOS: VS Code Copilot chats can join Relay again.** Agent Relay recognizes VS Code's newer bundled Copilot runtime path while verifying the running chat.
 
 - **Message status no longer implies receipt when delivery is uncertain.** On macOS, Linux and Windows, a message that is no longer queued now says *No longer queued — delivery unconfirmed* because that state can also follow a refusal.
