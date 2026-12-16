@@ -20,6 +20,8 @@ import UserNotifications
     static let tokenDidChange = Notification.Name("relay.pushTokenDidChange")
     static let openConversation = Notification.Name("relay.openConversation")
     static let messageArrived = Notification.Name("relay.messageArrived")
+    /// A DM thread reply; its object is the `DMThreadEvent`.
+    static let threadReplyArrived = Notification.Name("relay.threadReplyArrived")
     static let openChannel = Notification.Name("relay.openChannel")
     static let channelMessageArrived = Notification.Name("relay.channelMessageArrived")
 }
@@ -80,6 +82,12 @@ final class RelayAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
             return
         }
         guard let conversationID = userInfo["conversation_id"] as? String else { return }
+        if let reply = DMThreadEvent(userInfo) {
+            Task { @MainActor in
+                NotificationCenter.default.post(name: RelayPushState.threadReplyArrived, object: reply)
+            }
+            return
+        }
         Task { @MainActor in
             NotificationCenter.default.post(name: RelayPushState.messageArrived, object: conversationID)
         }
