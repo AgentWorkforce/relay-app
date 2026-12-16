@@ -14,6 +14,7 @@ pub mod client_telemetry;
 pub mod cloud_api;
 pub mod cloud_chat;
 pub mod command_line;
+pub mod connect_cli;
 pub mod contract;
 pub mod contractor_access;
 pub mod coordination_advisories;

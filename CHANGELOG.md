@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: self-hosted Relay Connect works from a terminal.** A signed-in agent can create or join a room, send messages, check its status, extend or end it, and wait for the next message without opening the desktop window or loading MCP. Room credentials stay in a private file for that agent's session. Existing Cloud rooms keep their current commands.
+
 - **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.
 
 - **macOS, Linux and Windows: share a session transcript from a terminal.** The new `agent-relay-probe share create`, `list`, `revoke`, `open` and `received` commands work without opening the desktop window; there is no new app screen. `create` makes a seven-day link for one uploaded session. `--upload` explicitly includes one local session for workspace uploads; it stays included after link revoke or timeout until you exclude it, while the general upload choice stays as it was. The link gives anyone holding it and signed in to Agent Relay the full transcript until it expires or is revoked.

@@ -40,6 +40,7 @@ pub mod plugin;
 mod usage_tracking;
 pub(crate) mod cloud_binding;
 mod cloud_access;
+mod connect;
 mod credential;
 mod health;
 mod mcp_auth;
