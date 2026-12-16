@@ -60,6 +60,10 @@ final class DMThreadsClientTests: XCTestCase {
 
         /// DM history pages read, as their query strings.
         var historyQueries: [String] = []
+        /// Older DM history pages fail, as an outage or rate limit would.
+        var olderPagesFail = false
+        /// Thread reads of these roots fail.
+        var failingThreadReads: Set<String> = []
         /// Root summaries the server reports beyond the replies it serves.
         var summaryOverride: [String: (count: Int, lastAt: String)] = [:]
 
@@ -88,6 +92,8 @@ final class DMThreadsClientTests: XCTestCase {
             for id in ["dm_skip", "dm_lead"] where path.hasPrefix("/dm/\(id)/messages") {
                 // Newest first; `before` and `after` are exclusive message IDs.
                 historyQueries.append(URLComponents(string: "https://fake" + path)?.query ?? "")
+                // Not an array: the app treats it as a failed read.
+                if olderPagesFail, Self.query(path, "before") != nil { return "unavailable" }
                 var rows = Array(summarized(history[id]!).reversed())
                 if let before = Self.query(path, "before"), let index = rows.firstIndex(where: { $0["id"] as? String == before }) {
                     rows = Array(rows[(index + 1)...])
@@ -101,6 +107,7 @@ final class DMThreadsClientTests: XCTestCase {
             if method == "GET", path.hasPrefix("/messages/"), path.contains("/replies") {
                 let root = String(path.dropFirst("/messages/".count).prefix { $0 != "/" })
                 threadReads.append(root)
+                if failingThreadReads.contains(root) { return "unavailable" }
                 guard let conversation = conversation(holding: root) else { return nil }
                 let rows = history[conversation]!
                 let parent = summarized(rows).first { $0["id"] as? String == root }!
@@ -389,6 +396,34 @@ final class DMThreadsClientTests: XCTestCase {
         client.openThread(for: try message("skip-root"), in: skip)
         await client.loadThread()
         XCTAssertEqual(client.openThread?.replies.count, 1_052)
+    }
+
+    func testAFailedOlderPageKeepsTheRowsAlreadyRead() async throws {
+        for index in 0..<150 {
+            var row = FakeRelay.row("skip-many-\(index)", from: "skip", minute: 0, thread: "skip-root", replyTo: "skip-root")
+            row["created_at"] = FakeRelay.stamp(index)
+            server.history["dm_skip"]!.append(row)
+        }
+        server.olderPagesFail = true
+        server.failingThreadReads = ["skip-root"]
+        let skip = try await open("skip")
+        XCTAssertTrue(client.historyLoaded(for: skip), "The first page still loads the conversation")
+        XCTAssertEqual(client.historyMessages.count, 100)
+        XCTAssertEqual(client.messages.map(\.id), [], "Every row read is a reply; none leaks into the main list")
+        XCTAssertEqual(server.threadReads, ["skip-root"])
+
+        // A root that could not be read is not asked for again this opening.
+        await client.loadHistory(for: skip)
+        XCTAssertEqual(server.threadReads, ["skip-root"])
+
+        // Once the server recovers, a new opening reads it all.
+        server.olderPagesFail = false
+        server.failingThreadReads = []
+        client.selectConversation(nil)
+        let again = try await open("skip")
+        XCTAssertEqual(client.messages.map(\.id), ["skip-root", "skip-top"])
+        XCTAssertNotNil(client.threadSummary(for: try message("skip-root")))
+        _ = again
     }
 
     func testAShortConversationReadsOnePage() async throws {
