@@ -359,6 +359,12 @@ async fn account_actions(
 ) -> Option<Result<Value, RpcError>> {
     let uploader = &account.uploader;
     Some(match method {
+        crate::contract::method::ConnectCreate::NAME => {
+            answer::<crate::contract::method::ConnectCreate, _>(raw, |request| {
+                account.connect_create(request)
+            })
+            .await
+        }
         crate::contract::method::AccountMcpHeaders::NAME => {
             answer::<crate::contract::method::AccountMcpHeaders, _>(raw, |request| account.mcp_headers(request))
                 .await
