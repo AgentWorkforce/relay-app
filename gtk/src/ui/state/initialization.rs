@@ -12,6 +12,7 @@ impl State {
             checking_account_health: false,
             account_health_error: None,
             caller_requests: Default::default(),
+            directory_groups: Default::default(),
             view: None,
             view_key: ViewKey::None,
             launch_recorded: false,

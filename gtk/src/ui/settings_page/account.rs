@@ -1,7 +1,8 @@
-//! Settings › Account: who is signed in, the workspace and its plan, and
-//! logging out.
+//! Settings › Account: who is signed in, the workspace and its plan,
+//! logging out, and the workspace's groups.
 
 mod caller_requests;
+mod groups;
 
 use crate::models::{plan_manage_url, plan_summary, plan_title, PLAN_MANAGE_ACTION};
 use crate::ui::app::App;
@@ -73,6 +74,7 @@ impl App {
             group.append(&row);
         }
         column.append(&section);
+        self.directory_groups_section(column);
     }
 
     /// Manage plan / Upgrade plan: the plan's own link, else Cloud Billing.

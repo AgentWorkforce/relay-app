@@ -2188,6 +2188,7 @@ private struct AccountSettingsSection: View {
         } message: {
             Text("Uploads stop and you will need to sign in again to reconnect.")
         }
+        DirectoryGroupsSection()
     }
 }
 

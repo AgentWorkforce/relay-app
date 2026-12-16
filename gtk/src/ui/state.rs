@@ -199,6 +199,32 @@ pub struct CallerRequests {
     pub error: Option<String>,
 }
 
+/// Settings › Account › Groups: the workspace's directory groups, the
+/// group opened and the drafts typed, as on the Mac.
+#[derive(Clone, Debug, Default)]
+pub struct DirectoryGroupsUi {
+    /// The account identity (`request_identity_revision`) these are for;
+    /// `None` until first read.
+    pub identity: Option<u64>,
+    /// The last answer, for whether the groups may be changed.
+    pub answer: Option<agent_relay_desktop_core::contract::directory_groups::DirectoryGroupsAnswer>,
+    /// The groups shown; `None` until read.
+    pub groups: Option<Vec<agent_relay_desktop_core::contract::directory_groups::DirectoryGroup>>,
+    pub message: Option<String>,
+    pub loading: bool,
+    /// A change is being saved.
+    pub busy: bool,
+    pub new_name: String,
+    /// The group opened, its rename draft and its members.
+    pub selected: Option<String>,
+    pub rename: String,
+    pub members: Option<Vec<agent_relay_desktop_core::contract::directory_groups::DirectoryGroupMember>>,
+    pub candidates: Vec<agent_relay_desktop_core::contract::directory_groups::DirectoryGroupMember>,
+    pub choice: Option<String>,
+    pub members_message: Option<String>,
+    pub confirming_retire: bool,
+}
+
 /// Everything the window draws from.
 pub struct State {
     pub snapshot: Option<Status>,
@@ -212,6 +238,7 @@ pub struct State {
     pub account_health_error: Option<String>,
     /// Service-caller requests waiting for the person's decision.
     pub caller_requests: CallerRequests,
+    pub directory_groups: DirectoryGroupsUi,
     /// The screen shown and what it was drawn from; `None` before the first.
     pub view: Option<View>,
     pub view_key: ViewKey,
