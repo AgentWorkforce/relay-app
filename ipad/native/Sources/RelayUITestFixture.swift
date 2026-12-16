@@ -34,6 +34,9 @@ enum RelayUITestFixture {
             for suffix in ["hidden", "seen", "baseline", "carryOverFailures"] {
                 UserDefaults.standard.removeObject(forKey: "relay.mobileUnread.ui-test-workspace.\(me).\(suffix)")
             }
+            let threadRead = DMThreadReadState.storageKey(workspace: "ui-test-workspace", person: me)
+            UserDefaults.standard.removeObject(forKey: threadRead + ".read")
+            UserDefaults.standard.removeObject(forKey: threadRead + ".baseline")
         }
         if ProcessInfo.processInfo.arguments.contains("-RelayUITestOldSeenCursor") {
             UserDefaults.standard.set(["dm_reviewer": "m_reviewer_2"], forKey: "relay.mobileUnread.ui-test-workspace.\(me).seen")
@@ -48,6 +51,7 @@ enum RelayUITestFixture {
     static func response(_ path: String, method: String = "GET", body: JSONObject? = nil) -> Any? {
         if let unitTestResponder { return unitTestResponder(path, method, body) }
         guard enabled else { return nil }
+        if let threads = DMThreadsFixture.response(path, method: method, body: body) { return threads }
         if let handoff = MobileHandoffFixture.response(path, method: method, body: body) { return handoff }
         if let fork = SessionForkFixture.response(path, method: method, body: body) { return fork }
         if let question = QuestionCardFixture.response(path, method: method, body: body) { return question }

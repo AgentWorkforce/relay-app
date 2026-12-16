@@ -1,0 +1,268 @@
+import XCTest
+@testable import AgentRelayiPad
+
+private let me = "unit-thread-person"
+private let workspace = "unit-thread-workspace"
+
+/// Drives RelayClient's DM threads against an in-memory Relaycast with two
+/// persistent agents: `skip` and `layered-lead`. No account, token or network.
+@MainActor
+final class DMThreadsClientTests: XCTestCase {
+
+    private final class FakeRelay {
+        /// Every message of each DM, oldest first.
+        var history: [String: [JSONObject]] = [:]
+        var posts: [(path: String, body: JSONObject)] = []
+        var threadReads: [String] = []
+        var sent = 0
+
+        static func row(_ id: String, from sender: String, minute: Int, thread: String? = nil,
+                        replyTo: String? = nil) -> JSONObject {
+            ["id": id, "agent_name": sender, "agent_id": "a_\(sender)", "text": "Invented \(id)",
+             "created_at": String(format: "2026-11-01T10:%02d:00.000Z", minute),
+             "thread_id": thread ?? NSNull(), "reply_to_message_id": replyTo ?? NSNull()]
+        }
+
+        init() {
+            history = [
+                "dm_skip": [
+                    Self.row("skip-root", from: "skip", minute: 0),
+                    Self.row("skip-r1", from: me, minute: 1, thread: "skip-root", replyTo: "skip-root"),
+                    Self.row("skip-r2", from: "skip", minute: 2, thread: "skip-root", replyTo: "skip-r1"),
+                    Self.row("skip-top", from: me, minute: 3),
+                ],
+                "dm_lead": [
+                    Self.row("lead-root", from: "layered-lead", minute: 4),
+                    Self.row("lead-r1", from: "layered-lead", minute: 5, thread: "lead-root", replyTo: "lead-root"),
+                    Self.row("lead-top", from: me, minute: 6),
+                ],
+            ]
+        }
+
+        func summarized(_ rows: [JSONObject]) -> [JSONObject] {
+            rows.map { row in
+                guard row["thread_id"] is NSNull, let id = row["id"] as? String else { return row }
+                let replies = rows.filter { $0["thread_id"] as? String == id }
+                var root = row
+                root["reply_count"] = replies.count
+                root["last_reply_at"] = replies.compactMap { $0["created_at"] as? String }.max() ?? NSNull()
+                return root
+            }
+        }
+
+        func conversation(holding id: String) -> String? {
+            history.first { $0.value.contains { $0["id"] as? String == id } }?.key
+        }
+
+        func respond(_ path: String, _ method: String, _ body: JSONObject?) -> Any? {
+            if path == "/dm/conversations" {
+                return [("dm_skip", "skip"), ("dm_lead", "layered-lead")].map { id, peer in
+                    ["id": id, "participants": [["agent_name": me, "agent_id": "a_me"], ["agent_name": peer, "agent_id": "a_\(peer)"]],
+                     "last_message": history[id]!.last!] as JSONObject
+                }
+            }
+            for id in ["dm_skip", "dm_lead"] where path.hasPrefix("/dm/\(id)/messages") {
+                return Array(summarized(history[id]!).reversed())
+            }
+            if method == "GET", path.hasPrefix("/messages/"), path.contains("/replies") {
+                let root = String(path.dropFirst("/messages/".count).prefix { $0 != "/" })
+                threadReads.append(root)
+                guard let conversation = conversation(holding: root) else { return nil }
+                let rows = history[conversation]!
+                return ["parent": summarized(rows).first { $0["id"] as? String == root }!,
+                        "replies": rows.filter { $0["thread_id"] as? String == root }] as JSONObject
+            }
+            if method == "POST", path.hasPrefix("/messages/"), path.hasSuffix("/replies") {
+                let parent = String(path.dropFirst("/messages/".count).dropLast("/replies".count))
+                posts.append((path, body ?? [:]))
+                guard let conversation = conversation(holding: parent),
+                      let parentRow = history[conversation]!.first(where: { $0["id"] as? String == parent }) else { return nil }
+                sent += 1
+                let root = parentRow["thread_id"] as? String ?? parent
+                var reply = Self.row("sent-\(sent)", from: me, minute: 30 + sent, thread: root, replyTo: parent)
+                reply["text"] = body?["text"]
+                history[conversation]!.append(reply)
+                return reply
+            }
+            if path.hasPrefix("/agents?") || path == "/agents" {
+                let now = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(Date())
+                return ["skip", "layered-lead"].map { ["name": $0, "status": "active", "last_seen": now] as JSONObject }
+            }
+            if path == "/inbox" {
+                return ["unread_channels": [JSONObject](), "mentions": [JSONObject](), "unread_dms": [JSONObject](),
+                        "recent_reactions": [JSONObject]()] as JSONObject
+            }
+            if path == "/nodes" || path == "/channels" || path.hasSuffix("/readers") { return [JSONObject]() }
+            return JSONObject()
+        }
+    }
+
+    private var server = FakeRelay()
+    private var savedName: String?
+    private var client: RelayClient!
+    private var readKey: String { DMThreadReadState.storageKey(workspace: workspace, person: me) }
+
+    override func setUp() async throws {
+        savedName = UserDefaults.standard.string(forKey: "relay.mobileName")
+        UserDefaults.standard.set(me, forKey: "relay.mobileName")
+        UserDefaults.standard.removeObject(forKey: readKey + ".read")
+        UserDefaults.standard.removeObject(forKey: readKey + ".baseline")
+        server = FakeRelay()
+        let server = server
+        RelayUITestFixture.unitTestResponder = { server.respond($0, $1, $2) }
+        client = RelayClient()
+        client.paired = true
+        client.cloudWorkspaceID = workspace
+        client.isAppActive = { true }
+    }
+
+    override func tearDown() async throws {
+        RelayUITestFixture.unitTestResponder = nil
+        client = nil
+        UserDefaults.standard.removeObject(forKey: readKey + ".read")
+        UserDefaults.standard.removeObject(forKey: readKey + ".baseline")
+        if let savedName { UserDefaults.standard.set(savedName, forKey: "relay.mobileName") }
+        else { UserDefaults.standard.removeObject(forKey: "relay.mobileName") }
+    }
+
+    private func open(_ peer: String) async throws -> RelayAgent {
+        await client.refresh()
+        let agent = try XCTUnwrap(client.conversations.first { $0.name == peer }, "No conversation with \(peer)")
+        client.selectConversation(agent)
+        await client.loadHistory(for: agent)
+        return agent
+    }
+
+    private func message(_ id: String) throws -> RelayMessage {
+        try XCTUnwrap(client.messages.first { $0.id == id } ?? client.historyMessages.first { $0.id == id })
+    }
+
+    func testASkipAuthoredRootShowsItsSummaryAndTheMainListStaysClean() async throws {
+        let skip = try await open("skip")
+        XCTAssertEqual(client.messages.map(\.id), ["skip-root", "skip-top"], "Thread replies stay out of the main list")
+        XCTAssertEqual(client.historyMessages.count, 4)
+        let root = try message("skip-root")
+        XCTAssertEqual(root.sender, "skip")
+        let summary = try XCTUnwrap(client.threadSummary(for: root))
+        XCTAssertEqual(summary.replyCount, 2)
+        XCTAssertEqual(summary.lastReplyAt, DMThreadDates.parse("2026-11-01T10:02:00.000Z"))
+        XCTAssertNil(client.threadSummary(for: try message("skip-top")))
+        XCTAssertFalse(client.threadIsUnread(root, in: skip), "Replies older than the first sight are read")
+    }
+
+    func testALayeredLeadRootOpensWithItsRepliesInOrder() async throws {
+        let lead = try await open("layered-lead")
+        XCTAssertEqual(client.messages.map(\.id), ["lead-root", "lead-top"])
+        client.openThread(for: try message("lead-root"), in: lead)
+        await client.loadThread()
+        let thread = try XCTUnwrap(client.openThread)
+        XCTAssertEqual(thread.root?.id, "lead-root")
+        XCTAssertEqual(thread.root?.sender, "layered-lead")
+        XCTAssertEqual(thread.replies.map(\.id), ["lead-r1"])
+        XCTAssertTrue(thread.loaded)
+        XCTAssertTrue(server.threadReads.contains("lead-root"))
+    }
+
+    func testANestedReplyKeepsTheRootAndNamesItsParent() async throws {
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        let parent = try XCTUnwrap(client.openThread?.replies.first { $0.id == "skip-r2" })
+        client.setThreadReplyTarget(parent)
+
+        let outcome = await client.sendThreadReply("Ship the delivery fix first")
+        XCTAssertEqual(outcome, .sent(messageID: "sent-1"))
+        let post = try XCTUnwrap(server.posts.last)
+        XCTAssertEqual(post.path, "/messages/skip-r2/replies")
+        XCTAssertEqual(post.body as NSDictionary,
+                       ["text": "Ship the delivery fix first", "thread_id": "skip-root", "reply_to": "skip-r2"])
+        let thread = try XCTUnwrap(client.openThread)
+        XCTAssertEqual(thread.replies.map(\.id), ["skip-r1", "skip-r2", "sent-1"])
+        XCTAssertEqual(thread.replies.last?.thread.threadID, "skip-root")
+        XCTAssertEqual(thread.replies.last?.thread.replyToMessageID, "skip-r2")
+        XCTAssertNil(thread.replyTargetID, "After a send the composer answers the root again")
+        XCTAssertEqual(client.threadSummary(for: try message("skip-root"))?.replyCount, 3, "The root summary counts it")
+
+        // A reply to the root names the root twice.
+        _ = await client.sendThreadReply("And a note for everyone")
+        XCTAssertEqual(server.posts.last?.body as NSDictionary?,
+                       ["text": "And a note for everyone", "thread_id": "skip-root", "reply_to": "skip-root"])
+
+        // The next history read keeps the replies out of the main list.
+        await client.loadHistory(for: skip)
+        XCTAssertEqual(client.messages.map(\.id), ["skip-root", "skip-top"])
+        XCTAssertEqual(client.threadSummary(for: try message("skip-root"))?.replyCount, 4)
+    }
+
+    func testOpeningAReplyOpensItsRootWithTheReplyAsTarget() async throws {
+        let skip = try await open("skip")
+        let reply = try XCTUnwrap(client.historyMessages.first { $0.id == "skip-r1" })
+        client.openThread(for: reply, in: skip)
+        XCTAssertEqual(client.openThread?.rootID, "skip-root")
+        XCTAssertEqual(client.openThread?.replyTargetID, "skip-r1")
+    }
+
+    func testARealtimeReplyUpdatesTheOpenThreadAndTheRootSummary() async throws {
+        let lead = try await open("layered-lead")
+        client.openThread(for: try message("lead-root"), in: lead)
+        await client.loadThread()
+        XCTAssertEqual(client.threadSummary(for: try message("lead-root"))?.replyCount, 1)
+
+        // The agent answers in the thread; the push names the root and parent.
+        server.history["dm_lead"]!.append(FakeRelay.row("lead-r2", from: "layered-lead", minute: 50,
+                                                        thread: "lead-root", replyTo: "lead-r1"))
+        let event = try XCTUnwrap(DMThreadEvent(["conversation_id": "dm_lead", "thread_id": "lead-root",
+                                                 "message_id": "lead-r2", "reply_to_message_id": "lead-r1"]))
+        await client.applyThreadEvent(event, in: lead)
+
+        XCTAssertEqual(client.openThread?.replies.map(\.id), ["lead-r1", "lead-r2"])
+        let summary = try XCTUnwrap(client.threadSummary(for: try message("lead-root")))
+        XCTAssertEqual(summary.replyCount, 2)
+        XCTAssertEqual(summary.lastReplyAt, DMThreadDates.parse("2026-11-01T10:50:00.000Z"))
+        XCTAssertEqual(client.messages.map(\.id), ["lead-root", "lead-top"], "The reply stays out of the main list")
+    }
+
+    func testUnreadIsTrackedPerThread() async throws {
+        let skip = try await open("skip")
+        // Two new agent replies after this device first saw the DM, in two threads.
+        let now = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(Date().addingTimeInterval(60))
+        var top = FakeRelay.row("skip-root-2", from: "skip", minute: 40)
+        top["created_at"] = now
+        var inFirst = FakeRelay.row("skip-r3", from: "skip", minute: 41, thread: "skip-root", replyTo: "skip-r2")
+        inFirst["created_at"] = now
+        var inSecond = FakeRelay.row("skip-root-2-r1", from: "skip", minute: 42, thread: "skip-root-2", replyTo: "skip-root-2")
+        inSecond["created_at"] = now
+        server.history["dm_skip"]! += [top, inFirst, inSecond]
+        await client.loadHistory(for: skip)
+        let first = try message("skip-root"), second = try message("skip-root-2")
+        XCTAssertTrue(client.threadIsUnread(first, in: skip))
+        XCTAssertTrue(client.threadIsUnread(second, in: skip))
+
+        client.openThread(for: first, in: skip)
+        await client.loadThread()
+        XCTAssertFalse(client.threadIsUnread(first, in: skip), "Reading a thread clears its own unread state")
+        XCTAssertTrue(client.threadIsUnread(second, in: skip), "Another thread stays unread")
+
+        // The state survives a new client (an app restart).
+        client.closeThread()
+        let restarted = RelayClient()
+        restarted.paired = true
+        restarted.cloudWorkspaceID = workspace
+        restarted.isAppActive = { true }
+        client = restarted
+        let again = try await open("skip")
+        XCTAssertFalse(client.threadIsUnread(try message("skip-root"), in: again))
+        XCTAssertTrue(client.threadIsUnread(try message("skip-root-2"), in: again))
+    }
+
+    func testAThreadReplyFromAnotherConversationIsIgnored() async throws {
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        let reads = server.threadReads.count
+        let event = DMThreadEvent(conversationID: "dm_lead", messageID: "x", threadID: "lead-root", replyToMessageID: nil)
+        await client.applyThreadEvent(event, in: skip)
+        XCTAssertEqual(server.threadReads.count, reads, "Another DM's reply does not reload this thread")
+        XCTAssertEqual(client.openThread?.rootID, "skip-root")
+    }
+}

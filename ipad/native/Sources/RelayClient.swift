@@ -224,7 +224,9 @@ struct RelayAgent: Identifiable, Hashable, Sendable {
         cli = isHuman ? "" : agentCLI(structured: [string(peer?["cli"]), string(data["cli"])], name: name)
         // `data["cli"]` is copied from a roster entry and may be a guess.
         statedCLI = isHuman ? "" : harnessStated(in: [string(peer?["cli"])])
-        subtitle = string(object(data["last_message"])["text"])
+        // A thread reply is not in the DM's main list: its preview says so.
+        let last = object(data["last_message"])
+        subtitle = DMThreadFields(last).threadID == nil ? string(last["text"]) : "In thread: \(string(last["text"]))"
         status = string(data["status"])
         attachable = false
     }
@@ -260,6 +262,8 @@ struct RelayMessage: Identifiable {
     /// False when Relaycast sent no id and the row index stands in for one.
     let hasServerID: Bool
     let attachments: [RelayAttachment]
+    /// Its thread root, parent and, on a root, its reply summary.
+    let thread: DMThreadFields
     init(_ data: JSONObject, index: Int) {
         hasServerID = !string(data["id"]).isEmpty
         id = hasServerID ? string(data["id"]) : String(index)
@@ -271,6 +275,7 @@ struct RelayMessage: Identifiable {
         createdAt = (try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(timestamp))
             ?? (try? Date.ISO8601FormatStyle().parse(timestamp))
         attachments = objects(data["attachments"]).map { RelayAttachment($0) }
+        thread = DMThreadFields(data)
     }
 }
 
@@ -447,7 +452,17 @@ private enum SecureStore {
     @Published var channels: [RelayAgent] = []
     @Published var unreadConversationIDs: Set<String> = []
     @Published var hiddenConversationIDs: Set<String> = []
+    /// The open conversation's main list. In a DM, thread replies are left
+    /// out; they show in the thread view.
     @Published var messages: [RelayMessage] = []
+    /// The open DM's whole history page, thread replies included.
+    @Published private(set) var historyMessages: [RelayMessage] = []
+    /// Reply summaries of the open DM's roots.
+    @Published private(set) var threadIndex = DMThreadIndex()
+    /// The thread shown over the open DM, if any.
+    @Published var openThread: DMOpenThread?
+    @Published private(set) var threadReadState = DMThreadReadState()
+    private var threadReadKey: String?
     @Published var summaryCredentialReady = SecureStore.read("cloudRefreshToken") != nil
     @Published var cloudWorkspaceID = UserDefaults.standard.string(forKey: "relay.workspaceID") {
         didSet {
@@ -1244,6 +1259,11 @@ private enum SecureStore {
             channelSenderRetryAfter = [:]
             recentJoins = [:]
             messages = []
+            historyMessages = []
+            threadIndex = DMThreadIndex()
+            openThread = nil
+            threadReadKey = nil
+            threadReadState = DMThreadReadState()
             loadedHistoryConversation = nil
             unreadConversationIDs = []
             hiddenConversationIDs = []
@@ -1317,6 +1337,11 @@ private enum SecureStore {
         unreadConversationIDs = []
         hiddenConversationIDs = []
         messages = []
+        historyMessages = []
+        threadIndex = DMThreadIndex()
+        openThread = nil
+        threadReadKey = nil
+        threadReadState = DMThreadReadState()
         loadedHistoryConversation = nil
         selectedConversation = nil
         latestMessageIDs = [:]
@@ -1856,7 +1881,9 @@ private enum SecureStore {
                                                 isOpen: selectedConversation == agent.id,
                                                 historyLoaded: loadedHistoryConversation == agent.id,
                                                 appActive: isAppActive()) else { return }
-        let page = messages.map { (id: $0.hasServerID ? $0.id : "", mine: $0.mine) }
+        // The whole page, thread replies included: the conversation's
+        // newest incoming message may be a reply.
+        let page = historyMessages.map { (id: $0.hasServerID ? $0.id : "", mine: $0.mine) }
         guard let messageID = ConversationReadState.messageToMarkRead(
                 page: page, latestIncomingID: latestIncomingMessageIDs[conversationID]),
               readState.beginRead(conversationID: conversationID, messageID: messageID) else { return }
@@ -2317,6 +2344,9 @@ private enum SecureStore {
         opening += 1
         finalRecheckOpening = id == nil ? nil : opening
         messages = []
+        historyMessages = []
+        threadIndex = DMThreadIndex()
+        openThread = nil
         loadedHistoryConversation = nil
         historyCheckedConversation = nil
         refreshNotice = nil
@@ -2354,7 +2384,15 @@ private enum SecureStore {
             }
             let result = try await api(path, agent: true)
             guard selectedConversation == agent.id else { return }
-            messages = objects(result).reversed().enumerated().map { RelayMessage($0.element, index: $0.offset) }
+            let page = objects(result).reversed().enumerated().map { RelayMessage($0.element, index: $0.offset) }
+            if let conversationID {
+                historyMessages = page
+                messages = DMThreads.topLevel(page)
+                ingestThreadHistory(page, conversationID: conversationID)
+            } else {
+                historyMessages = []
+                messages = page
+            }
             loadedHistoryConversation = agent.id
             if agent.source == .channel { await loadChannelSenders(in: messages) }
             error = nil
@@ -2370,6 +2408,196 @@ private enum SecureStore {
         // opening (see `refreshDelivery`); the periodic reloads after that
         // recheck do not.
         await refreshDelivery(for: agent, recheckingIn: startedIn)
+    }
+
+    // MARK: DM threads (relay #2463)
+
+    /// The open DM's conversation ID, if the open conversation is a DM.
+    func conversationID(for agent: RelayAgent) -> String? {
+        guard agent.source != .channel, let id = conversationIDs[agent.name], !id.isEmpty else { return nil }
+        return id
+    }
+
+    func threadSummary(for message: RelayMessage) -> DMThreadSummary? {
+        guard message.thread.threadID == nil else { return nil }
+        return threadIndex.summary(for: message.id)
+    }
+
+    /// Read during view updates: it never changes published state. The
+    /// stored read state is loaded when the DM's history is.
+    func threadIsUnread(_ message: RelayMessage, in agent: RelayAgent) -> Bool {
+        guard let conversationID = conversationID(for: agent),
+              threadReadKey == DMThreadReadState.storageKey(workspace: cloudWorkspaceID ?? "", person: messagingHandle)
+        else { return false }
+        return threadReadState.isUnread(root: message.id, conversationID: conversationID,
+                                        summary: threadSummary(for: message))
+    }
+
+    private func loadThreadReadStateIfNeeded() {
+        let key = DMThreadReadState.storageKey(workspace: cloudWorkspaceID ?? "", person: messagingHandle)
+        guard threadReadKey != key else { return }
+        threadReadKey = key
+        threadReadState = DMThreadReadState.load(from: .standard, key: key)
+    }
+
+    private func updateThreadReadState(_ change: (inout DMThreadReadState) -> Void) {
+        loadThreadReadStateIfNeeded()
+        var state = threadReadState
+        change(&state)
+        guard state != threadReadState else { return }
+        threadReadState = state
+        if let threadReadKey { state.save(to: .standard, key: threadReadKey) }
+    }
+
+    private func ingestThreadHistory(_ page: [RelayMessage], conversationID: String) {
+        var index = threadIndex
+        index.ingest(page)
+        // Replies of the open thread seen in history land there too.
+        if var thread = openThread, thread.conversationID == conversationID {
+            thread.merge(page)
+            for reply in thread.replies { index.note(reply: reply, root: thread.rootID) }
+            openThread = thread
+        }
+        threadIndex = index
+        updateThreadReadState { $0.noteConversationSeen(conversationID) }
+        markOpenThreadRead()
+    }
+
+    /// Opens `root`'s thread over the open DM. A thread reply opens its root.
+    func openThread(for message: RelayMessage, in agent: RelayAgent) {
+        guard let conversationID = conversationID(for: agent) else { return }
+        let rootID = message.thread.threadID ?? message.id
+        let root = rootID == message.id ? message : historyMessages.first { $0.id == rootID }
+        var thread = DMOpenThread(conversationID: conversationID, agentID: agent.id, rootID: rootID, root: root)
+        thread.merge(historyMessages)
+        if message.id != rootID { thread.replyTargetID = message.id }
+        openThread = thread
+        Task { await loadThread() }
+    }
+
+    func closeThread() { openThread = nil }
+
+    /// Picks the message the thread composer answers: the root or one of its
+    /// replies. The root stays the same.
+    func setThreadReplyTarget(_ message: RelayMessage?) {
+        guard var thread = openThread else { return }
+        thread.replyTargetID = message.flatMap { $0.id == thread.rootID ? nil : $0.id }
+        openThread = thread
+    }
+
+    /// Reads the open thread: its root and every reply, oldest first.
+    func loadThread() async {
+        guard let started = openThread else { return }
+        let session = sessionGeneration
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        let root = started.rootID.addingPercentEncoding(withAllowedCharacters: allowed) ?? started.rootID
+        do {
+            var parent: JSONObject = [:]
+            var replies: [RelayMessage] = []
+            var after: String?
+            // Pages of 100, oldest first, up to 1,000 replies.
+            for _ in 0..<10 {
+                let query = after.map { "&after=\($0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0)" } ?? ""
+                let page = object(try await api("/messages/\(root)/replies?limit=100\(query)", agent: true))
+                if parent.isEmpty { parent = object(page["parent"]) }
+                let rows = objects(page["replies"])
+                replies += rows.enumerated().map { RelayMessage($0.element, index: replies.count + $0.offset) }
+                guard rows.count == 100, let last = replies.last?.id else { break }
+                after = last
+            }
+            guard session == sessionGeneration, var thread = openThread, thread.id == started.id else { return }
+            if !parent.isEmpty {
+                let rootMessage = RelayMessage(parent, index: 0)
+                thread.root = rootMessage
+                var index = threadIndex
+                index.noteRoot(id: rootMessage.id, replyCount: (parent["reply_count"] as? NSNumber)?.intValue,
+                               lastReplyAt: rootMessage.thread.lastReplyAt)
+                threadIndex = index
+            }
+            thread.merge(replies)
+            thread.loaded = true
+            thread.failed = false
+            var index = threadIndex
+            for reply in thread.replies { index.note(reply: reply, root: thread.rootID) }
+            threadIndex = index
+            openThread = thread
+            markOpenThreadRead()
+        } catch {
+            guard session == sessionGeneration, var thread = openThread, thread.id == started.id else { return }
+            thread.failed = true
+            openThread = thread
+        }
+    }
+
+    /// Marks the open thread read up to its newest reply, while the app is active.
+    private func markOpenThreadRead() {
+        guard let thread = openThread, isAppActive() else { return }
+        let through = [thread.newestReplyAt, threadIndex.summary(for: thread.rootID)?.lastReplyAt].compactMap { $0 }.max()
+        updateThreadReadState { $0.markRead(root: thread.rootID, through: through) }
+    }
+
+    enum ThreadReplyOutcome: Equatable {
+        case sent(messageID: String?)
+        case rejected(DMThreadReplyRequest.Problem)
+        case failed(String)
+    }
+
+    /// Sends `text` in the open thread, answering its reply target. The
+    /// request names the canonical root and the immediate parent.
+    func sendThreadReply(_ text: String, idempotencyKey: String = UUID().uuidString) async -> ThreadReplyOutcome {
+        guard let thread = openThread, let parent = thread.replyTarget else {
+            return .failed("The thread is not loaded yet.")
+        }
+        let request: DMThreadReplyRequest
+        switch DMThreadReplyRequest.make(text: text, root: thread.rootID, parent: parent.id,
+                                         parentThreadID: parent.thread.threadID) {
+        case .success(let made): request = made
+        case .failure(let problem): return .rejected(problem)
+        }
+        let session = sessionGeneration
+        do {
+            let response = object(try await api(request.path, agent: true, method: "POST", body: request.body,
+                                                idempotencyKey: idempotencyKey))
+            guard session == sessionGeneration else { return .failed("Signed out.") }
+            var sent = response
+            // The answer may omit what the request named.
+            if sent["thread_id"] == nil { sent["thread_id"] = request.root }
+            if sent["reply_to_message_id"] == nil { sent["reply_to_message_id"] = request.parent }
+            if sent["agent_name"] == nil { sent["agent_name"] = messagingHandle }
+            if sent["text"] == nil { sent["text"] = request.text }
+            if sent["created_at"] == nil { sent["created_at"] = DMThreadDates.format(Date()) }
+            let reply = RelayMessage(sent, index: 0)
+            if var open = openThread, open.id == thread.id {
+                if reply.hasServerID { open.merge([reply]) }
+                open.replyTargetID = nil
+                openThread = open
+            }
+            if reply.hasServerID {
+                var index = threadIndex
+                index.note(reply: reply, root: request.root)
+                threadIndex = index
+            }
+            markOpenThreadRead()
+            return .sent(messageID: reply.hasServerID ? reply.id : nil)
+        } catch {
+            reportFailure(error)
+            return .failed(UserFacingError.message(for: error) ?? "The reply could not be sent.")
+        }
+    }
+
+    /// A realtime thread reply: refreshes the DM's root summaries and, when
+    /// that thread is open, the thread.
+    func applyThreadEvent(_ event: DMThreadEvent, in agent: RelayAgent?) async {
+        guard let agent, conversationID(for: agent) == event.conversationID,
+              selectedConversation == agent.id else { return }
+        await loadHistory(for: agent, reportsErrors: false)
+        await refreshOpenThread(inConversation: event.conversationID)
+    }
+
+    /// Re-reads the open thread if it belongs to `conversationID`.
+    func refreshOpenThread(inConversation conversationID: String) async {
+        guard openThread?.conversationID == conversationID else { return }
+        await loadThread()
     }
     /// What a read of an agent's DM history found.
     enum DirectHistory {
