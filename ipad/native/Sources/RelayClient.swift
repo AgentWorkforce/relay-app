@@ -3285,11 +3285,7 @@ extension RelayClient {
             messages.append(["role": "assistant", "content": String(turn.text.prefix(2400))])
         }
         messages.append(["role": "user", "content": question])
-        var seen = Set<String>()
-        let hidden = hiddenConversationIDs
-        let roster = Array(relayAgents.lazy.filter {
-            $0.isListed && !$0.isHuman && !hidden.contains($0.id) && !$0.id.isEmpty && !$0.name.isEmpty && $0.id.utf8.count <= 512 && $0.name.utf8.count <= 512 && seen.insert($0.id).inserted
-        }.prefix(100))
+        let roster = AlphaSkip.chatRoster(relayAgents, hidden: hiddenConversationIDs)
         var agents = roster.map { agent -> [String: String] in
             let row = rowModel(for: agent)
             var entry = ["id": agent.id, "name": agent.name, "status": row.status?.label ?? "Unknown"]

@@ -22,6 +22,22 @@ enum AlphaSkip {
         }
     }
 
+    // Deduplicate in one pass. A lazy filter can evaluate the same index
+    // twice while slicing, so mutating a captured Set there can trap.
+    static func chatRoster(_ agents: [RelayAgent], hidden: Set<String>) -> [RelayAgent] {
+        var seen = Set<String>()
+        var roster = [RelayAgent]()
+        for agent in agents {
+            guard agent.isListed, !agent.isHuman, !hidden.contains(agent.id),
+                  !agent.id.isEmpty, !agent.name.isEmpty,
+                  agent.id.utf8.count <= 512, agent.name.utf8.count <= 512,
+                  seen.insert(agent.id).inserted else { continue }
+            roster.append(agent)
+            if roster.count == 100 { break }
+        }
+        return roster
+    }
+
     /// The prototype's suggestions: a short label, and the full question sent on a tap.
     struct Suggestion: Equatable {
         let label: String

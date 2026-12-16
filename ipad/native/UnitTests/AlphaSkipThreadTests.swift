@@ -65,6 +65,18 @@ import XCTest
 
     // MARK: Who Skip is
 
+    func testChatRosterUsesFirstVisibleOccurrenceAndStopsAtOneHundred() {
+        let agents = (0..<120).map { agent("agent-\($0)", address: "agent-\($0)@cloud") }
+        let human = agent("person", address: "person@cloud", type: "human")
+        let roster = AlphaSkip.chatRoster([human, agents[0], agents[1]] + agents, hidden: [agents[0].id])
+        XCTAssertEqual(roster.map(\.id), agents[1...100].map(\.id))
+    }
+
+    func testChatRosterHandlesEmptyAndSingleAgentLists() {
+        XCTAssertTrue(AlphaSkip.chatRoster([], hidden: []).isEmpty)
+        XCTAssertEqual(AlphaSkip.chatRoster([lead], hidden: []).map(\.id), [lead.id])
+    }
+
     func testTheLeadIsTheCloudAgentNamedSkip() {
         let cloud = agent("skip", address: "skip@cloud-1234567890")
         XCTAssertEqual(AlphaSkip.lead(in: [agent("builder", address: "builder@mini-1"), cloud])?.id, cloud.id)
