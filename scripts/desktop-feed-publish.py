@@ -3,7 +3,9 @@
 
 A thin CLI over desktop_feed.py, which follows the proposed Cloud contract
 (relay-control docs/desktop-feed.md). The publisher token is read
-from DESKTOP_FEED_PUBLISHER_TOKEN only and is never printed.
+from DESKTOP_FEED_PUBLISHER_TOKEN only and is never printed. A site behind
+Cloudflare Access also needs DESKTOP_FEED_CF_ACCESS_CLIENT_ID and
+DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET (both or neither), redacted the same way.
 
 Only a profile whose RELEASE_FEED is cloud reaches this script; a github:
 feed publishes to its repository and is refused here.
@@ -130,7 +132,9 @@ def run(args, environ, open_url, out):
     feed.check_feed(args.feed)
     token = environ.get(feed.TOKEN_ENV, "")
     client = feed.Client(args.site, args.profile, token, open_url=open_url, out=out,
-                         summary=step_summary(environ))
+                         summary=step_summary(environ),
+                         cf_access_id=environ.get(feed.CF_ACCESS_ID_ENV, ""),
+                         cf_access_secret=environ.get(feed.CF_ACCESS_SECRET_ENV, ""))
     if args.command == "list":
         query = "include_drafts=true" + (f"&channel={args.channel}" if args.channel else "")
         if args.dry_run:
@@ -218,17 +222,18 @@ def main(argv=None, environ=None, open_url=None):
     args = parse(sys.argv[1:] if argv is None else argv)
     environ = os.environ if environ is None else environ
     token = environ.get(feed.TOKEN_ENV, "")
+    secrets = (token, environ.get(feed.CF_ACCESS_ID_ENV, ""), environ.get(feed.CF_ACCESS_SECRET_ENV, ""))
 
     def out(text):
-        print(feed.redact(text, token), flush=True)
+        print(feed.redact(text, secrets), flush=True)
 
     try:
         return run(args, environ, open_url or feed.default_open, out)
     except feed.FeedError as error:
-        print(f"desktop-feed-publish: {feed.redact(error, token)}", file=sys.stderr)
+        print(f"desktop-feed-publish: {feed.redact(error, secrets)}", file=sys.stderr)
         return 2 if isinstance(error, feed.Refusal) else 1
     except Exception as error:  # never a traceback: it could carry the token
-        print(f"desktop-feed-publish: {type(error).__name__}: {feed.redact(error, token)}", file=sys.stderr)
+        print(f"desktop-feed-publish: {type(error).__name__}: {feed.redact(error, secrets)}", file=sys.stderr)
         return 1
 
 

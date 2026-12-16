@@ -470,6 +470,7 @@ The profile's release feed is fixed in the apps when they are built
 | `RELEASES_REPOSITORY` | required, not the default's | must be unset |
 | `DESKTOP_FEED_PUBLIC_KEY` | must be unset | required; a 32-byte Ed25519 key, base64 |
 | `DESKTOP_FEED_PUBLISHER_TOKEN` | must be unset | required; only whether it is set reaches the action |
+| `DESKTOP_FEED_CF_ACCESS_CLIENT_ID`/`_SECRET` | not used | optional, environment only: a site behind Cloudflare Access; the feed steps refuse them unless the variable `DESKTOP_FEED_CF_ACCESS_ALLOWED` is the profile's id |
 | `PULL_RELEASES_REPOSITORY` | must be unset | optional; `owner/name`, not the default's releases repository |
 | `AGENT_RELAY_SITE_URL` | not the default's | not the default's |
 

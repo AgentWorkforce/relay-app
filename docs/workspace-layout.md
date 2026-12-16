@@ -1006,6 +1006,15 @@ fine, while a commit that only exists in a fork, which GitHub would
 otherwise serve under the relay URL, is refused. Push it to a branch in
 `AgentWorkforce/relay` first.
 
+The Cloudflare Access service token of a `cloud` feed behind Cloudflare
+Access follows the same rule: the secrets
+`DESKTOP_FEED_CF_ACCESS_CLIENT_ID` and `DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET`
+are set on the profile's `desktop-<id>` environment only, never at
+repository or organization level, and each feed step refuses them unless
+the environment's variable `DESKTOP_FEED_CF_ACCESS_ALLOWED` is that
+profile's id
+([enterprise distribution](enterprise-distribution.md#publisher-api-and-credential)).
+
 `scripts/apply-crate-overrides.sh` rewrites the pin in both `Cargo.toml`
 files, runs `cargo update` on both lockfiles, checks that they agree and
 writes the resolved crates as JSON; with no input or with the pinned values

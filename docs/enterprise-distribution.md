@@ -282,6 +282,23 @@ the `.private == false` check for `cloud` profiles. A draft is invisible to
 the read API; publishing is the only step that signs, and it fails unless
 every asset the draft declared has been uploaded.
 
+A profile whose feed host sits behind Cloudflare Access also needs a
+Cloudflare Access service token, or CI cannot list or publish its feed: the
+`desktop-<id>` environment secrets `DESKTOP_FEED_CF_ACCESS_CLIENT_ID` and
+`DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET`, plus the environment variable
+`DESKTOP_FEED_CF_ACCESS_ALLOWED` set to that profile's id (for `epw8jpjqq9`,
+the value `epw8jpjqq9`). The token belongs to one customer, so it is set on
+that profile's environment only, never as a repository or organization
+secret, which would reach every `cloud` profile's feed steps. Because `secrets`
+and `vars` fall back to repository and organization values, each feed step
+refuses the two secrets unless the variable names the profile being built.
+With both secrets set, `scripts/desktop-feed-publish.py` sends
+`CF-Access-Client-Id` and `CF-Access-Client-Secret` on every request to the
+site's origin and never elsewhere (redirects are refused), masks them in a
+printed plan and redacts them from its output. Exactly one set is refused;
+neither set sends nothing extra. A site without Cloudflare Access leaves
+all three unset.
+
 ### Workspace isolation
 
 Cloud must keep a profile registry:
@@ -485,6 +502,7 @@ The site-profile action validates:
 | `DESKTOP_RELEASES_USE_ORG_PUSHER` | optional; `true` (compared case-insensitively, as GitHub expressions do) lets Desktop Promote use the organisation's pusher App (`GH_APP_PUSHER_ID`/`_PRIVATE_KEY`, installed on the releases repository) when the profile's own pair is unset | optional; the same, for `PULL_RELEASES_REPOSITORY` |
 | `DESKTOP_FEED_PUBLIC_KEY` | must be unset | required; a 32-byte Ed25519 public key, base64 |
 | `DESKTOP_FEED_PUBLISHER_TOKEN` | must be unset | required to publish or prepare |
+| `DESKTOP_FEED_CF_ACCESS_CLIENT_ID`/`_SECRET`, variable `DESKTOP_FEED_CF_ACCESS_ALLOWED` | not used | only when the site is behind Cloudflare Access: both secrets, environment only, and the variable set to the profile's id ([Publisher API and credential](#publisher-api-and-credential)) |
 | `DESKTOP_SUPPORT_URL`, branding | as today | as today |
 | `DESKTOP_POSTHOG_API_KEY` | not read: a profile build reports only to its site's analytics gateway, and the core's build refuses a PostHog host or key | not read |
 | `DESKTOP_POLICY_DEFAULTS` | optional; a JSON object with any of `sharing_mode`, `upload_control`, `oops_window_seconds`, `user_retroactive_delete`, applied from first launch and offline until the site's `access/me` policy is read, always overridden by the fetched policy; unset keeps uploads withheld until the policy is read | same |

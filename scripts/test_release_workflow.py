@@ -1297,6 +1297,69 @@ esac
             self.assertEqual(text.replace(handed, '').count('DESKTOP_FEED_PUBLISHER_TOKEN'), uses)
             self.assertNotRegex(text, r'echo[^\n]*\$\{\{ *secrets\.DESKTOP_FEED_PUBLISHER_TOKEN')
 
+    def test_cloudflare_access_secrets_reach_only_the_feed_steps_behind_the_profile_guard(self):
+        # The Cloudflare Access service token belongs to one profile's
+        # environment. `secrets` and `vars` fall back to repository and
+        # organization values, so each feed step refuses the secrets unless
+        # the environment's DESKTOP_FEED_CF_ACCESS_ALLOWED names the profile.
+        handed = 'DESKTOP_FEED_PUBLISHER_TOKEN: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN }}'
+        env = {'DESKTOP_FEED_CF_ACCESS_CLIENT_ID': '${{ secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_ID }}',
+               'DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET': '${{ secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET }}',
+               'DESKTOP_FEED_CF_ACCESS_ALLOWED': '${{ vars.DESKTOP_FEED_CF_ACCESS_ALLOWED }}',
+               'PROFILE_ID': '${{ inputs.profile }}'}
+        guards = []
+        for path, text in ((WORKFLOW, self.workflow), (PROMOTE, self.promote)):
+            feed_steps = [step for job in yaml.safe_load(text)['jobs'].values() for step in job.get('steps', [])
+                          if step.get('env', {}).get('DESKTOP_FEED_PUBLISHER_TOKEN')]
+            self.assertEqual(len(feed_steps), 2 if path == WORKFLOW else 1)
+            self.assertEqual(text.count('secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_ID'), len(feed_steps))
+            self.assertEqual(text.count('secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET'), len(feed_steps))
+            self.assertEqual(text.count(handed), len(feed_steps))
+            self.assertNotRegex(text, r'echo[^\n]*\$\{\{ *secrets\.DESKTOP_FEED_CF_ACCESS')
+            for step in feed_steps:
+                with self.subTest(path=path.name, step=step['name']):
+                    for key, value in env.items():
+                        self.assertEqual(step['env'][key], value)
+                    run = step['run']
+                    start = run.index('if [ -n "${DESKTOP_FEED_CF_ACCESS_CLIENT_ID:-}')
+                    end = run.index('\nfi\n', start) + 4
+                    # The guard runs before the feed client does.
+                    self.assertLess(end, run.index('python3 scripts/desktop-feed-publish.py'))
+                    guards.append(run[start:end])
+        self.assertEqual(len(set(guards)), 1)
+        guard = 'set -euo pipefail\n' + guards[0] + 'echo passed\n'
+        cf_id, cf_secret = 'cfid-' + 'a' * 20, 'cfsecret-' + 'b' * 40
+
+        def run(client_id, client_secret, allowed, profile):
+            return subprocess.run(['bash', '-c', guard], env=dict(
+                os.environ, DESKTOP_FEED_CF_ACCESS_CLIENT_ID=client_id,
+                DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET=client_secret, DESKTOP_FEED_CF_ACCESS_ALLOWED=allowed,
+                PROFILE_ID=profile), capture_output=True, text=True)
+        for case, args, passes in (
+                ('no secrets', ('', '', '', 'epw8jpjqq9'), True),
+                ('no secrets, default profile', ('', '', '', ''), True),
+                ('no secrets, a stray variable', ('', '', 'epw8jpjqq9', 'epw8jpjqq9'), True),
+                ('allowed for this profile', (cf_id, cf_secret, 'epw8jpjqq9', 'epw8jpjqq9'), True),
+                ('variable unset', (cf_id, cf_secret, '', 'epw8jpjqq9'), False),
+                ('variable names another profile', (cf_id, cf_secret, 'q7m2k9', 'epw8jpjqq9'), False),
+                ('variable is true, not the id', (cf_id, cf_secret, 'true', 'epw8jpjqq9'), False),
+                ('default profile, nothing allowed', (cf_id, cf_secret, '', ''), False),
+                ('only the id', (cf_id, '', 'q7m2k9', 'epw8jpjqq9'), False),
+                ('only the secret', ('', cf_secret, '', 'epw8jpjqq9'), False)):
+            with self.subTest(case=case):
+                result = run(*args)
+                output = result.stdout + result.stderr
+                self.assertNotIn(cf_id, output)
+                self.assertNotIn(cf_secret, output)
+                if passes:
+                    self.assertEqual(result.returncode, 0, output)
+                    self.assertIn('passed', result.stdout)
+                else:
+                    self.assertEqual(result.returncode, 1, output)
+                    self.assertNotIn('passed', result.stdout)
+                    self.assertIn('::error::The Cloudflare Access secrets', result.stdout)
+                    self.assertIn('DESKTOP_FEED_CF_ACCESS_ALLOWED', result.stdout)
+
     def test_site_profile_outputs_reach_the_build_steps(self):
         # Every profile build passes the exported feed, and the repository and
         # key only when the feed has them.

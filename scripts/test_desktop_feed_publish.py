@@ -97,6 +97,9 @@ class Feed:
         self.fail_upload = set()
         self.forget = set()
         self.leak = False
+        # (client id, client secret) the site's Cloudflare Access demands, or
+        # None for a site without Access.
+        self.cf_access = None
         self.page_size = 50
         self.redirect = False
         self.limited = 0
@@ -122,6 +125,8 @@ class Feed:
 
     def error(self, status, code, **extra):
         message = f"refused {self.token}" if self.leak else "refused"
+        if self.leak and self.cf_access:
+            message += " " + " ".join(self.cf_access)
         return status, {"error": code, "message": message, **extra}, {}
 
     def handle(self, method, path, headers, body):
@@ -130,6 +135,9 @@ class Feed:
             return 302, {}, {"Location": "http://127.0.0.2/elsewhere"}
         if self.answer:
             return self.error(*self.answer)
+        if self.cf_access and (headers.get("CF-Access-Client-Id"),
+                               headers.get("CF-Access-Client-Secret")) != self.cf_access:
+            return 403, {"error": "cloudflare_access_denied"}, {}
         if self.limited:
             self.limited -= 1
             return 429, {"error": "rate_limited", "retry_after_seconds": 1}, {"Retry-After": "1"}
@@ -301,9 +309,9 @@ class FeedHarness(unittest.TestCase):
         (self.temp / "notes.md").write_text("What's new\n")
         return directory
 
-    def run_cli(self, *argv, token=None, summary=None):
+    def run_cli(self, *argv, token=None, summary=None, environ=None):
         stdout, stderr = io.StringIO(), io.StringIO()
-        environ = {feed.TOKEN_ENV: self.token if token is None else token}
+        environ = {feed.TOKEN_ENV: self.token if token is None else token, **(environ or {})}
         if summary is not None:
             environ["GITHUB_STEP_SUMMARY"] = str(summary)
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
@@ -312,13 +320,14 @@ class FeedHarness(unittest.TestCase):
         self.assertNotIn(self.token, output)
         return status, stdout.getvalue(), stderr.getvalue()
 
-    def publish(self, version, channel, *extra, token=None, summary=None):
+    def publish(self, version, channel, *extra, token=None, summary=None, environ=None):
         if not (self.temp / version).exists():
             self.stage(version)
         return self.run_cli("publish", "--site", SITE, "--profile", PROFILE, "--feed", "cloud",
                             "--asset-prefix", PREFIX, "--version", version, "--channel", channel,
                             "--notes", str(self.temp / "notes.md"), "--directory", str(self.temp / version),
-                            "--assets", str(self.temp / f"{version}.txt"), *extra, token=token, summary=summary)
+                            "--assets", str(self.temp / f"{version}.txt"), *extra, token=token, summary=summary,
+                            environ=environ)
 
 
 class FeedTest(FeedHarness):
@@ -776,6 +785,139 @@ class FeedTest(FeedHarness):
         self.assertEqual(result.returncode, 2)
         self.assertIn("unrecognized arguments", result.stderr)
 
+
+
+class CloudflareAccessTests(FeedHarness):
+    """The optional Cloudflare Access service token in front of the site."""
+
+    def setUp(self):
+        super().setUp()
+        self.cf_id = "cfid" + secrets.token_hex(16) + ".access"
+        self.cf_secret = "cfsecret" + secrets.token_hex(32)
+        self.cf_env = {feed.CF_ACCESS_ID_ENV: self.cf_id, feed.CF_ACCESS_SECRET_ENV: self.cf_secret}
+
+    def assertHidden(self, text):
+        self.assertNotIn(self.cf_id, text)
+        self.assertNotIn(self.cf_secret, text)
+
+    def test_both_set_sends_both_headers_on_every_request_to_the_site(self):
+        self.feed.cf_access = (self.cf_id, self.cf_secret)
+        status, out, err = self.publish(STABLE, "stable", environ=self.cf_env)
+        self.assertEqual(status, 0, err)
+        self.assertHidden(out + err)
+        methods = {method for method, _, _ in self.feed.requests}
+        self.assertEqual(methods, {"GET", "POST", "PUT"})
+        for _, _, headers in self.feed.requests:
+            headers = {key.lower(): value for key, value in headers.items()}
+            self.assertEqual(headers.get("cf-access-client-id"), self.cf_id)
+            self.assertEqual(headers.get("cf-access-client-secret"), self.cf_secret)
+
+    def test_a_site_behind_access_refuses_a_publisher_without_the_token(self):
+        self.feed.cf_access = (self.cf_id, self.cf_secret)
+        status, _, err = self.run_cli("list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud")
+        self.assertEqual(status, 1)
+        self.assertIn("HTTP 403 cloudflare_access_denied", err)
+
+    def test_neither_set_sends_exactly_what_it_sent_before(self):
+        client = feed.Client(SITE, PROFILE, self.token)
+        self.assertEqual(client.headers(), {"Authorization": "Bearer " + self.token, "X-Agent-Relay-Profile": PROFILE})
+        self.assertEqual(client.headers(masked=True), {"Authorization": "Bearer ***", "X-Agent-Relay-Profile": PROFILE})
+        self.assertEqual(client.secrets, (self.token,))
+        status, _, err = self.publish(STABLE, "stable", environ={feed.CF_ACCESS_ID_ENV: "", feed.CF_ACCESS_SECRET_ENV: ""})
+        self.assertEqual(status, 0, err)
+        self.assertTrue(self.feed.requests)
+        for _, _, headers in self.feed.requests:
+            self.assertFalse({key.lower() for key in headers} & {"cf-access-client-id", "cf-access-client-secret"})
+
+    def test_exactly_one_set_fails_closed_naming_the_missing_variable(self):
+        for present, missing in ((feed.CF_ACCESS_ID_ENV, feed.CF_ACCESS_SECRET_ENV),
+                                 (feed.CF_ACCESS_SECRET_ENV, feed.CF_ACCESS_ID_ENV)):
+            for argv in (("list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud"),
+                         ("list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud", "--dry-run")):
+                with self.subTest(present=present, argv=argv):
+                    status, out, err = self.run_cli(*argv, environ={present: self.cf_env[present]})
+                    self.assertEqual(status, 2, err)
+                    self.assertIn(f"{missing} is not set but {present} is", err)
+                    self.assertHidden(out + err)
+                    self.assertEqual(self.feed.requests, [])
+        with self.assertRaises(feed.Refusal):
+            feed.Client(SITE, PROFILE, self.token, cf_access_id=self.cf_id)
+        with self.assertRaises(feed.Refusal):
+            feed.Client(SITE, PROFILE, self.token, cf_access_id="has space", cf_access_secret=self.cf_secret)
+
+    def test_the_headers_never_go_to_another_origin(self):
+        client = feed.Client(SITE, PROFILE, self.token, cf_access_id=self.cf_id, cf_access_secret=self.cf_secret)
+        self.assertEqual(client.headers_for(SITE + BASE + "/releases")["CF-Access-Client-Secret"], self.cf_secret)
+        self.assertEqual(client.headers_for("https://FEED.invalid:443/x")["CF-Access-Client-Id"], self.cf_id)
+        for url in ("https://uploads.r2.cloudflarestorage.com/bucket/key?X-Amz-Signature=abc",
+                    "https://bucket.s3.amazonaws.com/key", "http://feed.invalid/x", "https://feed.invalid:8443/x",
+                    "https://feed.invalid.evil.invalid/x", "https://feed.invalid@evil.invalid/x"):
+            with self.subTest(url):
+                with self.assertRaises(feed.FeedError) as caught:
+                    client.headers_for(url)
+                self.assertHidden(str(caught.exception))
+        # Every request the client builds, uploads included, is on the site.
+        sent = []
+
+        def capture(request, timeout):
+            sent.append((request.full_url, dict(request.header_items())))
+            return self.open_url(request, timeout)
+        self.feed.cf_access = (self.cf_id, self.cf_secret)
+        directory = self.stage(STABLE)
+        client = feed.Client(SITE, PROFILE, self.token, open_url=capture, out=lambda _: None,
+                             cf_access_id=self.cf_id, cf_access_secret=self.cf_secret)
+        assets = feed.expected_assets(directory, package_names(STABLE), PREFIX, STABLE)
+        feed.publish(client, directory, STABLE, "stable", "notes\n", assets, False, None)
+        self.assertTrue(any("/assets/" in url for url, _ in sent))
+        for url, _ in sent:
+            self.assertEqual(feed.origin(url), feed.origin(SITE))
+
+    def test_a_redirect_to_another_host_is_never_followed_with_the_headers(self):
+        self.feed.cf_access = (self.cf_id, self.cf_secret)
+        self.feed.redirect = True
+        status, out, err = self.run_cli("list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud",
+                                        environ=self.cf_env)
+        self.assertEqual(status, 1)
+        self.assertIn("redirect, which is never followed", err)
+        self.assertEqual(len(self.feed.requests), 1)
+        self.assertHidden(out + err)
+
+    def test_masked_output_and_errors_never_show_the_values(self):
+        status, out, err = self.publish(STABLE, "stable", "--dry-run", environ=self.cf_env)
+        self.assertEqual(status, 0, err)
+        self.assertIn("CF-Access-Client-Id: ***", out)
+        self.assertIn("CF-Access-Client-Secret: ***", out)
+        self.assertHidden(out + err)
+        # The feed echoes both values in its error message.
+        self.feed.cf_access = (self.cf_id, self.cf_secret)
+        self.feed.leak = True
+        self.feed.entitled = False
+        status, out, err = self.publish(STABLE, "stable", environ=self.cf_env)
+        self.assertEqual(status, 1)
+        self.assertIn("refused *** *** ***", err)
+        self.assertHidden(out + err)
+
+        # A transport error carrying the headers.
+        def broken(request, timeout):
+            raise OSError(f"reset sending {request.get_header('Cf-access-client-id')}"
+                          f" {request.get_header('Cf-access-client-secret')}")
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            status = cli.main(["list", "--site", SITE, "--profile", PROFILE, "--feed", "cloud"],
+                              {feed.TOKEN_ENV: self.token, **self.cf_env}, broken)
+        self.assertEqual(status, 1)
+        self.assertIn("reset sending *** ***", stderr.getvalue())
+        self.assertHidden(stdout.getvalue() + stderr.getvalue())
+        self.assertNotIn("Traceback", stderr.getvalue())
+        # The summary a run writes is redacted too.
+        lines = []
+        client = feed.Client(SITE, PROFILE, self.token, out=lines.append, summary=lines.append,
+                             cf_access_id=self.cf_id, cf_access_secret=self.cf_secret)
+        client.report("t", f"{self.cf_id} {self.cf_secret} {self.token}")
+        self.assertTrue(lines)
+        for line in lines:
+            self.assertNotIn(self.token, line)
+            self.assertHidden(line)
 
 
 FIXTURES = SCRIPTS.parent / "desktop-core" / "tests" / "fixtures" / "desktop-feed"

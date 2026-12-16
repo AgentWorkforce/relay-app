@@ -320,8 +320,21 @@ jobs:
         env:
           SOURCE_SHA: ${{ steps.verify.outputs.source-sha }}
           DESKTOP_FEED_PUBLISHER_TOKEN: ${{ secrets.DESKTOP_FEED_PUBLISHER_TOKEN }}
+          DESKTOP_FEED_CF_ACCESS_CLIENT_ID: ${{ secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_ID }}
+          DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET: ${{ secrets.DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET }}
+          DESKTOP_FEED_CF_ACCESS_ALLOWED: ${{ vars.DESKTOP_FEED_CF_ACCESS_ALLOWED }}
+          PROFILE_ID: ${{ inputs.profile }}
         run: |
           set -euo pipefail
+          # Cloudflare Access secrets belong to one profile's environment:
+          # `secrets` and `vars` fall back to repository and organization
+          # values, so they are used only when that environment's variable
+          # DESKTOP_FEED_CF_ACCESS_ALLOWED names this very profile.
+          if [ -n "${DESKTOP_FEED_CF_ACCESS_CLIENT_ID:-}${DESKTOP_FEED_CF_ACCESS_CLIENT_SECRET:-}" ] \
+            && { [ -z "${PROFILE_ID:-}" ] || [ "${DESKTOP_FEED_CF_ACCESS_ALLOWED:-}" != "$PROFILE_ID" ]; }; then
+            echo "::error::The Cloudflare Access secrets DESKTOP_FEED_CF_ACCESS_CLIENT_ID/_SECRET are set, but the profile's environment does not set DESKTOP_FEED_CF_ACCESS_ALLOWED to the profile id ${PROFILE_ID:-(none: the default profile never uses them)}. Set all three on the desktop-<profile id> environment only, never at repository or organization level."
+            exit 1
+          fi
           python3 scripts/release-candidate.py cloud-assets --directory candidate --feed cloud \
             --source-sha "$SOURCE_SHA" --version "$VERSION" --channel "$CHANNEL" \
             --repository "$GITHUB_REPOSITORY" --run-id "$CANDIDATE_RUN_ID" --profile "$PROFILE" \
