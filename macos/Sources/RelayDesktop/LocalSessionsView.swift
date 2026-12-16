@@ -325,40 +325,37 @@ struct LocalSessionsView: View {
     private func groupHeader(_ title: String, rows: [LocalSessionRow], first: Bool) -> some View {
         let key = results.appliedGrouping.rawValue + ":" + title
         let collapsed = collapsedGroups.contains(key)
-        return HStack(spacing: 0) {
-            SessionGroupSelectionCheckbox(title: title, ids: rows.map(\.id), selection: $selection)
-                .zoomFrame(width: 44)
-            Button {
-                if collapsed { collapsedGroups.remove(key) } else { collapsedGroups.insert(key) }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: collapsed ? "chevron.right" : "chevron.down")
-                        .zoomFont(size: 10, weight: .semibold).zoomFrame(width: 12)
-                    if results.appliedGrouping == .harness, let row = rows.first {
-                        AgentIconView(source: row.iconSource, size: 24, host: row.relay?.host ?? row.upload?.host)
-                    } else {
-                        Image(systemName: results.appliedGrouping == .week ? "calendar" : results.appliedGrouping == .project ? "folder" : "circle.dotted")
-                            .zoomFont(size: 21).foregroundStyle(CloudTheme.secondary)
+        return WorkspaceListSectionFrame(first: first) {
+            HStack(spacing: 0) {
+                SessionGroupSelectionCheckbox(title: title, ids: rows.map(\.id), selection: $selection)
+                    .zoomFrame(width: 44)
+                Button {
+                    if collapsed { collapsedGroups.remove(key) } else { collapsedGroups.insert(key) }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: collapsed ? "chevron.right" : "chevron.down")
+                            .zoomFont(size: 10, weight: .semibold).zoomFrame(width: 12)
+                        if results.appliedGrouping == .harness, let row = rows.first {
+                            AgentIconView(source: row.iconSource, size: 24, host: row.relay?.host ?? row.upload?.host)
+                        } else {
+                            Image(systemName: results.appliedGrouping == .week ? "calendar" : results.appliedGrouping == .project ? "folder" : "circle.dotted")
+                                .zoomFont(size: 21).foregroundStyle(CloudTheme.secondary)
+                        }
+                        Text(title).zoomFont(size: 14, weight: .semibold).foregroundStyle(CloudTheme.foreground)
+                        Spacer()
+                        Text("\(rows.count) \(rows.count == 1 ? "session" : "sessions")")
+                            .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary).zoomPadding(.horizontal, 8).zoomPadding(.vertical, 4)
+                            .background(CloudTheme.background, in: RoundedRectangle(cornerRadius: 5))
+                            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(CloudTheme.border))
                     }
-                    Text(title).zoomFont(size: 14, weight: .semibold).foregroundStyle(CloudTheme.foreground)
-                    Spacer()
-                    Text("\(rows.count) \(rows.count == 1 ? "session" : "sessions")")
-                        .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary).zoomPadding(.horizontal, 8).zoomPadding(.vertical, 4)
-                        .background(CloudTheme.background, in: RoundedRectangle(cornerRadius: 5))
-                        .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(CloudTheme.border))
+                    .zoomPadding(.trailing, 16).zoomFrame(height: 52)
                 }
-                .zoomPadding(.trailing, 16).zoomFrame(height: 52)
+                .buttonStyle(NavButtonStyle(kind: .sidebar))
+                .help(collapsed ? "Expand \(title)" : "Collapse \(title)")
+                .accessibilityLabel("\(title), \(rows.count) sessions")
+                .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
             }
-            .buttonStyle(NavButtonStyle(kind: .sidebar))
-            .help(collapsed ? "Expand \(title)" : "Collapse \(title)")
-            .accessibilityLabel("\(title), \(rows.count) sessions")
-            .accessibilityValue(collapsed ? "Collapsed" : "Expanded")
         }
-        .background(CloudTheme.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(CloudTheme.border))
-        .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 2).fill(CloudTheme.primary.opacity(0.55)).zoomFrame(width: 3) }
-        .zoomPadding(.top, first ? 4 : 22)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 

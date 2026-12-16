@@ -105,7 +105,12 @@ struct WorkspaceShell<Content: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Sessions")
-            if model.page == .chat || (model.page == .sessions && model.selectedLocalSession == nil) {
+            Button { model.selectedLocalSession = nil; model.page = .tasks } label: {
+                Label("Tasks", systemImage: "checklist").zoomPadding(.horizontal, 8).zoomFrame(height: 44)
+            }
+            .buttonStyle(NavButtonStyle(kind: .tab, isSelected: model.page == .tasks))
+            .accessibilityAddTraits(model.page == .tasks ? .isSelected : [])
+            if model.page == .tasks || model.page == .chat || (model.page == .sessions && model.selectedLocalSession == nil) {
                 Button { model.showChat() } label: {
                     Label("Chat", systemImage: "bubble.left.and.bubble.right")
                         .zoomPadding(.horizontal, 8).zoomFrame(height: 44)
@@ -113,7 +118,7 @@ struct WorkspaceShell<Content: View>: View {
                 .buttonStyle(NavButtonStyle(kind: .tab, isSelected: model.page == .chat))
                 .accessibilityAddTraits(model.page == .chat ? .isSelected : [])
             }
-            if model.page == .chat {
+            if model.page == .chat || model.page == .tasks {
                 Button("Sessions") { model.showLocalSessions() }
                     .buttonStyle(CloudControlStyle(flat: true, height: 32))
                 Spacer(minLength: 0)
@@ -196,9 +201,7 @@ struct WorkspaceShell<Content: View>: View {
     }
 
     private func sectionTitle(_ title: String) -> some View {
-        Text(title).zoomFont(size: 11, weight: .medium)
-            .foregroundStyle(CloudTheme.secondary).zoomPadding(.horizontal, 10).zoomPadding(.top, 6).zoomPadding(.bottom, 4)
-            .accessibilityAddTraits(.isHeader)
+        WorkspaceSectionTitle(title: title)
     }
 
     private func sidebarRow(_ title: String, symbol: String? = nil, icon: AnyView? = nil, selected: Bool = false,
@@ -483,5 +486,29 @@ struct AccountHealthPresentation {
         let reason = error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if reason.isEmpty { return "This computer couldn’t join your Agent Relay workspace." }
         return "This computer couldn’t join your Agent Relay workspace: \(reason)"
+    }
+}
+
+/// Shared section heading used by workspace navigation and Tasks.
+struct WorkspaceSectionTitle: View {
+    let title: String
+    var body: some View {
+        Text(title).zoomFont(size: 11, weight: .medium)
+            .foregroundStyle(CloudTheme.secondary).zoomPadding(.horizontal, 10).zoomPadding(.top, 6).zoomPadding(.bottom, 4)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// The Sessions list's section frame, also used for the two Tasks sections.
+struct WorkspaceListSectionFrame<Content: View>: View {
+    var first: Bool
+    @ViewBuilder let content: () -> Content
+    var body: some View {
+        content()
+            .background(CloudTheme.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(CloudTheme.border))
+            .overlay(alignment: .leading) { RoundedRectangle(cornerRadius: 2).fill(CloudTheme.primary.opacity(0.55)).zoomFrame(width: 3) }
+            .zoomPadding(.top, first ? 4 : 22)
+            .accessibilityAddTraits(.isHeader)
     }
 }

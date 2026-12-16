@@ -6,6 +6,7 @@ mod capy;
 mod cloud_transcript;
 mod cursor_cloud;
 mod replicas;
+mod tasks;
 
 use crate::contract::method;
 use agent_relay_node::relay::cloud_session::{segment, CloudError};
@@ -122,6 +123,9 @@ mod overview_tests {
 
 /// Answers `method`, or `None` when this module has no such method.
 pub async fn call(core: &Arc<Core>, method: &str, raw: &Value) -> Option<Result<Value, RpcError>> {
+    if let Some(result) = tasks::call(core, method, raw).await {
+        return Some(result);
+    }
     if let Some(result) = cursor_cloud::call(core, method, raw).await {
         return Some(result);
     }

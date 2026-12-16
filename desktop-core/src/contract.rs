@@ -13,6 +13,7 @@ pub mod platform;
 pub mod replicas;
 pub mod service_callers;
 pub mod skip_panel;
+pub mod tasks;
 pub mod tool_integrations;
 pub mod work_groups;
 
@@ -32,6 +33,7 @@ use platform::*;
 use replicas::*;
 use service_callers::*;
 use skip_panel::*;
+use tasks::*;
 use tool_integrations::*;
 
 macro_rules! methods {
@@ -124,6 +126,7 @@ methods! {
     CapyProjectsList = "capy.projects.list", CapyProjectsParams => CapyProjects;
     CapyThreadsSpawn = "capy.threads.spawn", CapyThreadSpawnParams => CapyThreadSpawn;
     CapyThreadsGet = "capy.threads.get", CapyThreadSpawnGetParams => CapyThreadSpawn;
+    TasksRequest = "tasks.request", TasksRequestParams => serde_json::Value;
     SessionsOverviewGet = "sessions.overview.get", SessionOverviewParams => serde_json::Value;
     SessionsOverviewRequest = "sessions.overview.request", SessionOverviewParams => serde_json::Value;
     SessionsOverviewEvents = "sessions.overview.events", SessionOverviewParams => serde_json::Value;

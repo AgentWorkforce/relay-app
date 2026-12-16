@@ -61,6 +61,7 @@ struct MainWindowView: View {
     private var skipPage: SkipPageSnapshot? {
         guard model.skipPanel.isEnabled else { return nil }
         switch model.page {
+        case .tasks: return nil
         case .chat:
             return SkipPageDescriber.chatPage(
                 selected: model.selectedChatAgent, rows: model.chatSessionRows, transcript: model.skipPanel.transcript
@@ -96,6 +97,7 @@ struct MainWindowView: View {
             ) {
                 VStack(alignment: .leading, spacing: 0) {
                     switch model.page {
+                    case .tasks: TasksPage()
                     case .chat: ChatPage(relay: model.relay).id(model.relay.sendAccountToken)
                     case .sessions: LocalSessionsView(relay: model.relay)
                     case .settings(let pane): SettingsPaneView(pane: pane)

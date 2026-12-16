@@ -121,6 +121,7 @@ public enum CoreMethod {
     public static let capyProjectsList = "capy.projects.list"
     public static let capyThreadsSpawn = "capy.threads.spawn"
     public static let capyThreadsGet = "capy.threads.get"
+    public static let tasksRequest = "tasks.request"
     public static let sessionsOverviewGet = "sessions.overview.get"
     public static let sessionsOverviewRequest = "sessions.overview.request"
     public static let sessionsOverviewEvents = "sessions.overview.events"
@@ -12181,6 +12182,49 @@ public struct Target: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+public struct TasksRequestParams: Codable, Equatable, Hashable, Sendable {
+    public let body: JSONValue?
+    public let operation: String
+    public let taskId: String?
+    public let timezone: String?
+    /// The workspace shown by the UI when the operation began.
+    public let workspaceId: String
+
+    public init(body: JSONValue? = nil, operation: String, taskId: String? = nil, timezone: String? = nil, workspaceId: String) {
+        self.body = body
+        self.operation = operation
+        self.taskId = taskId
+        self.timezone = timezone
+        self.workspaceId = workspaceId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case body
+        case operation
+        case taskId = "task_id"
+        case timezone
+        case workspaceId = "workspace_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.body = try c.decodeIfPresent(JSONValue.self, forKey: .body)
+        self.operation = try c.decode(String.self, forKey: .operation)
+        self.taskId = try c.decodeIfPresent(String.self, forKey: .taskId)
+        self.timezone = try c.decodeIfPresent(String.self, forKey: .timezone)
+        self.workspaceId = try c.decode(String.self, forKey: .workspaceId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.body, forKey: .body)
+        try c.encode(self.operation, forKey: .operation)
+        try c.encodeIfPresent(self.taskId, forKey: .taskId)
+        try c.encodeIfPresent(self.timezone, forKey: .timezone)
+        try c.encode(self.workspaceId, forKey: .workspaceId)
+    }
+}
+
 /// One operation to record: `telemetry.record`'s parameters. Only these
 /// codes and numbers are ever sent.
 public struct TelemetryEvent: Codable, Equatable, Hashable, Sendable {
@@ -14550,6 +14594,12 @@ extension CoreClient {
     @discardableResult
     public func capyThreadsGet(_ params: CapyThreadSpawnGetParams) async throws -> CapyThreadSpawn {
         try await call(CoreMethod.capyThreadsGet, params)
+    }
+
+    /// `tasks.request`; only a core built with an account answers it.
+    @discardableResult
+    public func tasksRequest(_ params: TasksRequestParams) async throws -> JSONValue {
+        try await call(CoreMethod.tasksRequest, params)
     }
 
     /// `sessions.overview.get`; only a core built with an account answers it.

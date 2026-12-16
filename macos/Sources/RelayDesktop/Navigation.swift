@@ -7,7 +7,7 @@ enum DesktopPage: Hashable {
     var telemetrySurface: TelemetrySurface {
         switch self {
         case .chat: return .messages
-        case .sessions: return .sessions
+        case .sessions, .tasks: return .sessions
         case .settings(let pane):
             switch pane {
             case .general: return .settingsGeneral
@@ -24,6 +24,7 @@ enum DesktopPage: Hashable {
 
     case chat
     case sessions
+    case tasks
     case settings(SettingsPane)
 
     var isSettings: Bool {
@@ -35,6 +36,7 @@ enum DesktopPage: Hashable {
         switch self {
         case .chat: return "Chat"
         case .sessions: return "Sessions"
+        case .tasks: return "Tasks"
         case .settings(let pane): return pane.title
         }
     }
@@ -43,6 +45,7 @@ enum DesktopPage: Hashable {
         switch self {
         case .chat: return ""
         case .sessions: return "This machine"
+        case .tasks: return "Workspace tasks"
         case .settings(let pane): return pane.subtitle
         }
     }
