@@ -26,28 +26,33 @@ fn list_path(base: &str, cursor: Option<&str>) -> Option<String> {
     Some(path)
 }
 
+fn create_route(
+    request: &ShareRequest,
+    base: String,
+) -> Option<(&'static str, String, Option<Value>)> {
+    let session = request.session_id.as_deref()?.trim();
+    let source = request.source.as_deref()?.trim();
+    let days = request.expires_in_days.unwrap_or(7);
+    if session.is_empty()
+        || session.len() > 512
+        || source.is_empty()
+        || source.len() > 64
+        || !(1..=30).contains(&days)
+    {
+        return None;
+    }
+    Some((
+        "POST",
+        base,
+        Some(json!({"sessionId":session,"source":source,"expiresInDays":days})),
+    ))
+}
+
 fn route(request: &ShareRequest, workspace: &str) -> Option<(&'static str, String, Option<Value>)> {
     let base = format!("/workspaces/{workspace}/session-shares");
     match request.action {
         ShareAction::Capabilities => Some(("GET", "/capabilities".into(), None)),
-        ShareAction::Create => {
-            let session = request.session_id.as_deref()?.trim();
-            let source = request.source.as_deref()?.trim();
-            let days = request.expires_in_days.unwrap_or(7);
-            if session.is_empty()
-                || session.len() > 512
-                || source.is_empty()
-                || source.len() > 64
-                || !(1..=30).contains(&days)
-            {
-                return None;
-            }
-            Some((
-                "POST",
-                base,
-                Some(json!({"sessionId":session,"source":source,"expiresInDays":days})),
-            ))
-        }
+        ShareAction::Create => create_route(request, base),
         ShareAction::List => Some(("GET", list_path(&base, request.cursor.as_deref())?, None)),
         ShareAction::Revoke => Some((
             "DELETE",
