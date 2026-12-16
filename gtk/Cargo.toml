@@ -94,7 +94,7 @@ gtk = ["dep:gtk4", "dep:ksni"]
 # through mise is found) and b8c5243: #2251 (stricter session caller
 # attribution and verified-note integrity).
 # Move it in desktop-core and gtk together.
-agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "0eb92cc72340de75548153f2a036c578cd6085df", default-features = false }
+agent-relay-node = { git = "https://github.com/AgentWorkforce/relay", rev = "845a9217fff5f3542ebf2c39f11a7d9f772df7b0", default-features = false }
 # Session history's view models (`history::session_model`).
 agent-relay-desktop-core = { path = "../desktop-core" }
 # The session-body scrub engine behind history::scrub. An exact version:
