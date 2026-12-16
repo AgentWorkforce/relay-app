@@ -299,7 +299,7 @@ impl App {
             self.on(App::update_action),
         );
         action.set_sensitive(!state.busy());
-        accessory.append(&action);
+        self.append_update_actions(&accessory, &action);
         let icon_name = match state {
             UpdateState::UpToDate => "emblem-ok-symbolic",
             UpdateState::Available | UpdateState::Downloading => {

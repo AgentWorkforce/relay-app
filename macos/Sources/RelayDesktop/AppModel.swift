@@ -693,6 +693,18 @@ final class AppModel {
                     accountId: account, profileId: AppInfo.profileID, siteUrl: site, workspaceId: workspace)
                 return try? await self.client.accountFeedHeaders(params).headers
             }
+            // Quitting to update stops the core unless agents stay
+            // connected after quitting (`shutdown`).
+            AppUpdater.shared.restartStopsAgents = { [weak self] in
+                self?.keepsAgentsConnectedAfterQuit == false ? AppAutoInstall.agentsStopOnQuit : nil
+            }
+            AppUpdater.shared.handover = { [weak self] in
+                let uploading = await MainActor.run { self?.status?.stage == .uploading }
+                return (AppAutoInstall.spawning(dataDirectory: AppInfo.dataDirectory), uploading)
+            }
+            AppUpdater.shared.notify = { [weak self] body in
+                self?.show(CoreNotification(body: body, title: "Agent Relay update"))
+            }
         }
         relay.model = self
         savedSessionViews = SavedSessionViews(data: defaults.data(forKey: SavedSessionViews.preferenceKey))

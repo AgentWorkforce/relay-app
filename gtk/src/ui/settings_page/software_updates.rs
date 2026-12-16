@@ -38,7 +38,7 @@ pub(super) fn detail(
             "You’re running version {version}. No newer release is available. Checked {}.",
             checked.as_deref().unwrap_or("just now")
         ),
-        UpdateState::Available => update_detail(kind).into(),
+        UpdateState::Available => message.unwrap_or_else(|| update_detail(kind).into()),
         UpdateState::Downloading => "Downloading and verifying the update…".into(),
         UpdateState::Installing => {
             "Installing the update. Agent Relay will reopen when it finishes.".into()

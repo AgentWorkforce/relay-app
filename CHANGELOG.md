@@ -14,6 +14,12 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS: builds made for a site that turns it on install a published stable update by themselves.** Such a build checks its site's signed release feed every two hours and, when a newer stable release is there, says *Agent Relay will update to <version> in 1 minute* with **Later** and **Update**. The install waits while you use the Agent Relay window, and for up to 10 minutes while an agent is being started or an upload is being handed over. Agents stay connected as with **Update**. If *Keep agents connected after quitting* is off, the build only offers the update and says why. Releases from outside the signed feed, betas and older versions are never installed this way, and a version that fails three times is left for you to install, keeping the version that runs. Every other build is unchanged.
+
+- **Linux: builds made for a site that turns it on install a published stable update by themselves.** The behaviour matches macOS when Agent Relay runs as its systemd user service, which keeps your agents running while it restarts. Without that service, or with the `.deb` package, the build checks and verifies the update and shows the notice, and you choose **Update**. Every other build is unchanged.
+
+- **Windows: builds made for a site that turns it on show a published stable update with a notice, and you choose Update.** Automatic installs are not available on Windows yet, because Agent Relay cannot yet confirm that the agents it started keep running while it restarts. The notice says so. Every other build is unchanged.
+
 - **Windows: Copilot Chat built into VS Code is now detected when VS Code keeps its files in a versioned folder.** Newer VS Code builds keep their resources in a folder named for the build next to `Code.exe`, so Desktop showed *Copilot Chat extension not detected* even though Copilot Chat was installed. Desktop now also looks one folder down, preferring the newest, as Agent Relay already does when verifying the running chat.
 
 - **macOS, Linux and Windows: View on web opens the session's transcript.** The link for an uploaded session now tells Agent Relay Cloud to read it in the workspace it was uploaded to, so the page shows the conversation instead of "No conversation recorded yet".

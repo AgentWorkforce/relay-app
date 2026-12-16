@@ -24,6 +24,21 @@ final class AppUpdater {
     /// the given site (`account.feed_headers`); nil when signed out or the
     /// core cannot supply them, which asks the user to sign in.
     @ObservationIgnored var feedHeaders: (String) async -> [String: String]? = { _ in nil }
+    /// For an automatic install (`AppAutoInstall`): why updating now would
+    /// stop agents, or nil; whether a spawn is in flight and whether an
+    /// upload is being handed over; whether the person uses the app; and
+    /// the notice to show.
+    @ObservationIgnored var restartStopsAgents: @MainActor () -> String? = { nil }
+    @ObservationIgnored var handover: () async -> (spawning: Bool, uploading: Bool) = { (false, false) }
+    @ObservationIgnored var windowInUse: @MainActor () -> Bool = { NSApp.isActive }
+    @ObservationIgnored var notify: @MainActor (String) -> Void = { _ in }
+    /// What the automatic install says under an available update.
+    private(set) var automaticInstallMessage: String?
+    /// The version an automatic install waits to install, which offers Later.
+    private(set) var automaticInstallVersion: String?
+    @ObservationIgnored private var automaticInstallTask: Task<Void, Never>?
+    @ObservationIgnored private var installingAutomatically: String?
+    @ObservationIgnored private var notifiedVersion: String?
 
     private(set) var state: AppUpdateState = .idle
     var automaticallyChecksForUpdates: Bool {
@@ -86,6 +101,8 @@ final class AppUpdater {
     /// installs updates: it has no releases of its own, and production's
     /// could not install over it.
     private let development: Bool
+    /// This build installs a published stable release by itself.
+    private let automaticInstall: Bool
 
     init(
         defaults: UserDefaults = .standard,
@@ -99,12 +116,14 @@ final class AppUpdater {
         productName: String = AppInfo.displayName,
         macOSMajorVersion: Int = AppUpdateMetadata.currentMacOSMajorVersion,
         development: Bool = AppInfo.isDevelopment,
+        automaticInstall: Bool = AppAutoInstall.enabled(profileID: AppInfo.profileID),
         now: @escaping () -> Date = Date.init,
         terminate: @escaping @MainActor () -> Void = { NSApp.terminate(nil) }
     ) {
         self.defaults = defaults
         self.session = session
         self.development = development
+        self.automaticInstall = automaticInstall
         self.currentVersion = currentVersion
         self.releasesRepository = releasesRepository
         self.releaseFeed = releaseFeed
@@ -150,19 +169,26 @@ final class AppUpdater {
     /// check, or the retry interval when none succeeded or it is overdue.
     /// With automatic checks off, it looks again a day later.
     func nextAutomaticCheck() -> TimeInterval {
-        guard automaticallyChecksForUpdates else { return Self.automaticCheckInterval }
+        guard checksAutomatically else { return Self.automaticCheckInterval }
         guard let lastCheck = defaults.object(forKey: Self.lastCheckKey) as? Date else { return Self.automaticCheckRetryInterval }
-        let due = Self.automaticCheckInterval - now().timeIntervalSince(lastCheck)
-        guard due > 0, due <= Self.automaticCheckInterval else { return Self.automaticCheckRetryInterval }
+        let due = checkInterval - now().timeIntervalSince(lastCheck)
+        guard due > 0, due <= checkInterval else { return Self.automaticCheckRetryInterval }
         return due
     }
 
+    /// A build that installs updates by itself checks every two hours,
+    /// whatever the person chose.
+    private var checksAutomatically: Bool { automaticallyChecksForUpdates || automaticInstall }
+    private var checkInterval: TimeInterval {
+        automaticInstall ? AppAutoInstall.checkInterval : Self.automaticCheckInterval
+    }
+
     func checkAutomaticallyIfNeeded() async {
-        guard automaticallyChecksForUpdates, !development,
+        guard checksAutomatically, !development,
               currentVersion != "development build" else { return }
         if let lastCheck = defaults.object(forKey: Self.lastCheckKey) as? Date {
             let elapsed = now().timeIntervalSince(lastCheck)
-            if elapsed >= 0, elapsed < Self.automaticCheckInterval { return }
+            if elapsed >= 0, elapsed < checkInterval { return }
         }
         await checkForUpdates()
     }
@@ -197,6 +223,7 @@ final class AppUpdater {
             state = AppUpdateMetadata.isNewer(release.version, than: currentVersion)
                 ? .available(release)
                 : .upToDate(checkedAt)
+            if case .available = state { planAutomaticInstall(release) }
         } catch {
             guard includeBeta == includeBetaReleases else { return }
             state = .failed(Self.checkMessage(for: error))
@@ -242,6 +269,7 @@ final class AppUpdater {
         } catch {
             if let temporaryURL { try? FileManager.default.removeItem(at: temporaryURL) }
             state = .failed(Self.downloadMessage(for: error))
+            automaticInstallFailed(Self.downloadMessage(for: error))
             await recordUpdateTelemetry(TelemetryEvent(failure: .updateFailed, operation: .updateInstall, outcome: .failed))
         }
     }
@@ -264,6 +292,98 @@ final class AppUpdater {
             }
             completion.tasks = [recording, deadline]
         }
+    }
+
+    /// After a check found `release`: plans its automatic install, in a
+    /// build that installs updates by itself (`AppAutoInstall`).
+    private func planAutomaticInstall(_ release: AppRelease) {
+        guard automaticInstall else { return }
+        let plan = AppAutoInstall.plan(
+            enabled: true, version: release.version, installed: currentVersion,
+            signedFeed: releaseFeed == AppUpdateMetadata.cloudReleaseFeed,
+            restartStopsAgents: restartStopsAgents(), attempts: AppAutoInstall.Attempts.read(defaults))
+        switch plan {
+        case .off:
+            automaticInstallMessage = nil
+        case let .refused(message), let .manual(message), let .gaveUp(message):
+            automaticInstallMessage = message
+        case .install:
+            scheduleAutomaticInstall(release)
+        }
+    }
+
+    private func scheduleAutomaticInstall(_ release: AppRelease) {
+        let version = release.version
+        let notice = AppAutoInstall.notice(version: version)
+        // A later check found the one already scheduled.
+        if automaticInstallVersion == version || installingAutomatically != nil {
+            if automaticInstallVersion == version { automaticInstallMessage = notice }
+            return
+        }
+        automaticInstallTask?.cancel()
+        automaticInstallVersion = version
+        automaticInstallMessage = notice
+        if notifiedVersion != version {
+            notifiedVersion = version
+            notify(notice)
+        }
+        automaticInstallTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: AppAutoInstall.noticeSeconds * 1_000_000_000)
+            await self?.installWhenNothingHolds(release)
+        }
+    }
+
+    /// Installs `release` once the person leaves the app and no spawn or
+    /// upload handover holds it, looking again every minute.
+    private func installWhenNothingHolds(_ release: AppRelease) async {
+        var handoverSince: Date?
+        while !Task.isCancelled {
+            guard automaticInstallVersion == release.version, case let .available(current) = state,
+                  current.version == release.version else {
+                // Update was chosen, or a later check replaced the release.
+                if automaticInstallVersion == release.version { automaticInstallVersion = nil }
+                return
+            }
+            let windowActive = windowInUse()
+            let (spawning, uploading) = await handover()
+            guard !Task.isCancelled, automaticInstallVersion == release.version else { return }
+            let waited = handoverSince.map { now().timeIntervalSince($0) } ?? 0
+            guard let hold = AppAutoInstall.hold(
+                windowActive: windowActive, spawning: spawning, uploading: uploading, waited: waited) else {
+                startAutomaticInstall(release)
+                return
+            }
+            if hold != .window, handoverSince == nil { handoverSince = now() }
+            automaticInstallMessage = AppAutoInstall.held(version: release.version, hold: hold)
+            try? await Task.sleep(nanoseconds: AppAutoInstall.recheckSeconds * 1_000_000_000)
+        }
+    }
+
+    private func startAutomaticInstall(_ release: AppRelease) {
+        guard case .available = state else { return }
+        // Counted before installing, so a crash during it counts too.
+        AppAutoInstall.Attempts.begin(AppAutoInstall.Attempts.read(defaults), version: release.version).save(defaults)
+        automaticInstallVersion = nil
+        automaticInstallTask = nil
+        installingAutomatically = release.version
+        Task { await downloadAndInstall(release) }
+    }
+
+    /// Later: no automatic install until the next check.
+    func automaticInstallLater() {
+        guard let version = automaticInstallVersion else { return }
+        automaticInstallTask?.cancel()
+        automaticInstallTask = nil
+        automaticInstallVersion = nil
+        automaticInstallMessage = AppAutoInstall.later(version: version)
+    }
+
+    /// An install failed: an automatic one records why, for the next check.
+    private func automaticInstallFailed(_ message: String) {
+        guard let version = installingAutomatically else { return }
+        installingAutomatically = nil
+        guard let attempts = AppAutoInstall.Attempts.read(defaults), attempts.version == version else { return }
+        attempts.failed(message).save(defaults)
     }
 
     private var cacheWriter: String { "\(currentVersion) macOS \(macOSMajorVersion)" }

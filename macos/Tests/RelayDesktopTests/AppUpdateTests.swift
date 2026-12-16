@@ -555,6 +555,108 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertNoThrow(try AppUpdateInstaller.verifySignature(of: installed))
     }
 
+    func testOnlyTheListedProfileInstallsUpdatesByItself() {
+        XCTAssertTrue(AppAutoInstall.enabled(profileID: "m5lxqm2osk"))
+        XCTAssertFalse(AppAutoInstall.enabled(profileID: ""))
+        XCTAssertFalse(AppAutoInstall.enabled(profileID: "daivmdnbbc"))
+    }
+
+    func testAutomaticInstallPlansOnlyANewerStableSignedRelease() {
+        func plan(_ version: String, enabled: Bool = true, signed: Bool = true, stops: String? = nil,
+                  attempts: AppAutoInstall.Attempts? = nil) -> AppAutoInstall.Plan {
+            AppAutoInstall.plan(enabled: enabled, version: version, installed: "2026.12.13", signedFeed: signed,
+                                restartStopsAgents: stops, attempts: attempts)
+        }
+        XCTAssertEqual(plan("2026.12.14"), .install)
+        XCTAssertEqual(plan("2026.12.14", enabled: false), .off)
+        for version in ["2026.12.13", "2026.12.12", "2026.12.14-beta.1"] {
+            XCTAssertEqual(plan(version), .off, version)
+            XCTAssertEqual(plan(version, signed: false), .off, version)
+        }
+        guard case let .refused(refused) = plan("2026.12.14", signed: false) else { return XCTFail("Unsigned must be refused") }
+        XCTAssertTrue(refused.contains("signed release feed"), refused)
+        guard case let .manual(manual) = plan("2026.12.14", stops: AppAutoInstall.agentsStopOnQuit) else {
+            return XCTFail("Must not quit when quitting stops agents")
+        }
+        XCTAssertTrue(manual.contains(AppAutoInstall.agentsStopOnQuit), manual)
+    }
+
+    func testAutomaticInstallStopsAfterThreeAttemptsKeptInDefaults() throws {
+        let suite = "app-auto-install-test-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        XCTAssertNil(AppAutoInstall.Attempts.read(defaults))
+        for count in 1...AppAutoInstall.maxAttempts {
+            let previous = AppAutoInstall.Attempts.read(defaults)
+            XCTAssertEqual(AppAutoInstall.plan(enabled: true, version: "2026.12.14", installed: "2026.12.13", signedFeed: true,
+                                               restartStopsAgents: nil, attempts: previous), .install)
+            let begun = AppAutoInstall.Attempts.begin(previous, version: "2026.12.14")
+            XCTAssertEqual(begun.count, count)
+            begun.failed("The download was cut off.").save(defaults)
+        }
+        let saved = AppAutoInstall.Attempts.read(defaults)
+        guard case let .gaveUp(message) = AppAutoInstall.plan(
+            enabled: true, version: "2026.12.14", installed: "2026.12.13", signedFeed: true,
+            restartStopsAgents: nil, attempts: saved) else { return XCTFail("A fourth attempt must not start") }
+        XCTAssertTrue(message.contains("3 attempts (The download was cut off)"), message)
+        XCTAssertEqual(AppAutoInstall.plan(enabled: true, version: "2026.12.15", installed: "2026.12.13", signedFeed: true,
+                                           restartStopsAgents: nil, attempts: saved), .install)
+        XCTAssertEqual(AppAutoInstall.Attempts.begin(saved, version: "2026.12.15").count, 1)
+    }
+
+    func testAutomaticInstallWaitsForTheWindowASpawnAndAnUpload() throws {
+        let limit = AppAutoInstall.handoverWait
+        XCTAssertNil(AppAutoInstall.hold(windowActive: false, spawning: false, uploading: false, waited: 0))
+        XCTAssertEqual(AppAutoInstall.hold(windowActive: true, spawning: false, uploading: false, waited: limit * 10), .window)
+        XCTAssertEqual(AppAutoInstall.hold(windowActive: false, spawning: true, uploading: true, waited: 0), .spawn)
+        XCTAssertEqual(AppAutoInstall.hold(windowActive: false, spawning: false, uploading: true, waited: limit - 1), .upload)
+        XCTAssertNil(AppAutoInstall.hold(windowActive: false, spawning: true, uploading: true, waited: limit))
+        XCTAssertEqual(AppAutoInstall.notice(version: "2026.12.14"),
+                       "Agent Relay will update to 2026.12.14 in 1 minute. Choose Later to wait, or Update to install now.")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("auto-install-\(UUID())")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        XCTAssertFalse(AppAutoInstall.spawning(dataDirectory: directory))
+        let intents = directory.appendingPathComponent("spawn-intents.json")
+        try Data("[]".utf8).write(to: intents)
+        XCTAssertFalse(AppAutoInstall.spawning(dataDirectory: directory))
+        try Data(#"[{"name":"a"}]"#.utf8).write(to: intents)
+        XCTAssertTrue(AppAutoInstall.spawning(dataDirectory: directory))
+    }
+
+    func testOtherBuildsKeepTheDailyOptionalCheckAndAnUnsignedReleaseIsNeverInstalled() async throws {
+        UpdateURLProtocol.reset(with: releaseJSON(version: "2026.10.1"))
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [UpdateURLProtocol.self]
+        let session = URLSession(configuration: configuration)
+        defer { session.invalidateAndCancel() }
+        let suite = "app-auto-install-test-\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let other = AppUpdater(defaults: defaults, session: session, currentVersion: "2026.09.3",
+                               releaseFeed: "github:AgentWorkforce/relay-app", automaticInstall: false)
+        other.automaticallyChecksForUpdates = false
+        XCTAssertEqual(other.nextAutomaticCheck(), 24 * 60 * 60)
+        await other.checkAutomaticallyIfNeeded()
+        XCTAssertEqual(UpdateURLProtocol.requestCount, 0)
+        await other.checkForUpdates()
+        guard case .available = other.state else { return XCTFail("Expected an available update") }
+        XCTAssertNil(other.automaticInstallMessage)
+        XCTAssertNil(other.automaticInstallVersion)
+
+        defaults.removeObject(forKey: "lastAppUpdateCheck")
+        let automatic = AppUpdater(defaults: defaults, session: session, currentVersion: "2026.09.3",
+                                   releaseFeed: "github:AgentWorkforce/relay-app", automaticInstall: true)
+        automatic.automaticallyChecksForUpdates = false
+        await automatic.checkAutomaticallyIfNeeded()
+        guard case .available = automatic.state else { return XCTFail("Expected an available update") }
+        XCTAssertEqual(UpdateURLProtocol.requestCount, 2)
+        XCTAssertNil(automatic.automaticInstallVersion)
+        XCTAssertTrue(automatic.automaticInstallMessage?.contains("signed release feed") == true)
+        XCTAssertEqual(automatic.nextAutomaticCheck(), AppAutoInstall.checkInterval, accuracy: 5)
+        XCTAssertNil(AppAutoInstall.Attempts.read(defaults))
+    }
+
     private func releaseJSON(version: String, omitChecksum: Bool = false, prerelease: Bool = false, draft: Bool = false) -> Data {
         var assets = [
             asset("AgentRelay-\(version)-macOS-arm64.dmg"),

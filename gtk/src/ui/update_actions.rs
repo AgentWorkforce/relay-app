@@ -99,7 +99,12 @@ impl App {
         if self.with_state(|state| state.update_state.busy()) {
             return;
         }
-        if !user && !self.prefs().automatically_checks_for_updates() {
+        // A build that installs updates by itself checks whatever the
+        // preference says; see `auto_update`.
+        if !user
+            && !self.prefs().automatically_checks_for_updates()
+            && !super::auto_update::enabled()
+        {
             return;
         }
         self.update_state(|state| state.update_state = UpdateState::Checking);
@@ -147,6 +152,7 @@ impl App {
                     app.render_chrome();
                     app.render_settings();
                 }
+                app.automatic_update_checked();
             },
         );
     }
@@ -194,7 +200,7 @@ impl App {
         }
     }
 
-    fn install_update(&self, release: Release, kind: InstallKind) {
+    pub(super) fn install_update(&self, release: Release, kind: InstallKind) {
         self.record(
             TelemetryOperation::UpdateInstall,
             TelemetryOutcome::Started,
@@ -228,6 +234,7 @@ impl App {
                     TelemetryOutcome::Failed,
                     Some(TelemetryFailure::UpdateFailed),
                 );
+                self.automatic_update_failed(&error.to_string());
                 self.update_state(|state| {
                     state.update_state = UpdateState::Failed;
                     state.update_message = Some(error.to_string());
@@ -299,6 +306,7 @@ impl App {
         let Err(error) = self.relaunch_into(&launcher, &background) else {
             return;
         };
+        self.automatic_update_failed(&error.to_string());
         self.update_state(|state| {
             state.update_state = UpdateState::Failed;
             state.update_message = Some(format!(
