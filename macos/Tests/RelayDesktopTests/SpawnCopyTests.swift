@@ -35,9 +35,9 @@ final class SpawnCopyTests: XCTestCase {
     private static let coreDescriptors = """
     [
       {"id": "codex", "label": "Codex", "billing": true,
-       "full_access": {"detail": "Full access lets spawned Codex run outside the sandbox and use tools without approval prompts. Off uses the workspace sandbox and allows remote approvals.", "default_on": true}},
+       "full_access": {"detail": "Full access lets spawned Codex run outside the sandbox and use shell commands and MCP tools without approval prompts. Off uses the workspace sandbox, and its approval prompts go to the agent that spawned it, or to you if that agent cannot answer them.", "default_on": true}},
       {"id": "claude", "label": "Claude", "billing": true,
-       "full_access": {"detail": "Spawned Claude runs with --dangerously-skip-permissions. Off lets it edit files; anything else that would ask can be answered remotely.", "default_on": true}},
+       "full_access": {"detail": "Spawned Claude runs with --dangerously-skip-permissions. Off lets it edit files; anything else that would ask goes to the agent that spawned it, or to you if that agent cannot answer it.", "default_on": true}},
       {"id": "muse", "label": "Muse Code", "billing": true,
        "full_access": {"detail": "Spawned Muse Code runs with --yolo. Off keeps Muse Code's sandbox and refuses actions that would ask for approval.", "default_on": false}},
       {"id": "devin", "label": "Devin", "billing": true,
@@ -74,12 +74,12 @@ final class SpawnCopyTests: XCTestCase {
         XCTAssertEqual(SpawnCopy.fullAccessTitle(try descriptor("codex")), "Codex: full access")
         XCTAssertEqual(
             SpawnCopy.fullAccessDetail(try descriptor("codex")),
-            "Full access lets spawned Codex run outside the sandbox and use tools without approval prompts. Off uses the workspace sandbox and allows remote approvals."
+            "Full access lets spawned Codex run outside the sandbox and use shell commands and MCP tools without approval prompts. Off uses the workspace sandbox, and its approval prompts go to the agent that spawned it, or to you if that agent cannot answer them."
         )
         XCTAssertEqual(SpawnCopy.fullAccessTitle(try descriptor("claude")), "Claude: full access")
         XCTAssertEqual(
             SpawnCopy.fullAccessDetail(try descriptor("claude")),
-            "Spawned Claude runs with --dangerously-skip-permissions. Off lets it edit files; anything else that would ask can be answered remotely."
+            "Spawned Claude runs with --dangerously-skip-permissions. Off lets it edit files; anything else that would ask goes to the agent that spawned it, or to you if that agent cannot answer it."
         )
         XCTAssertFalse(SpawnCopy.description.contains("Codex"))
         XCTAssertEqual(SpawnCopy.maxAgentsTitle, "Max spawned agents")
