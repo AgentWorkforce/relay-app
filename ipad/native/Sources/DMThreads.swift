@@ -184,7 +184,11 @@ struct DMThreadIndex: Equatable {
 /// never read here counts from the first time this device saw its
 /// conversation, so existing threads do not all show as unread at once.
 struct DMThreadReadState: Equatable {
-    static let capacity = 500
+    /// Reads kept. Past this the oldest is dropped and `evictedThrough`
+    /// rises: a thread with no read of its own counts as read up to there.
+    /// That can hide an old unread thread, never show a read one as unread;
+    /// at this size it only happens after thousands of thread reads.
+    static let capacity = 2_000
     private(set) var readAt: [String: Date] = [:]
     private(set) var baselines: [String: Date] = [:]
     /// The newest read dropped to keep within `capacity`: a thread without
