@@ -9,6 +9,7 @@ pub mod cloud_transcript;
 pub mod contractors;
 pub mod coordination;
 pub mod cursor_cloud;
+pub mod directory_groups;
 pub mod owner_inbox;
 pub mod platform;
 pub mod replicas;
@@ -30,6 +31,7 @@ use cloud_transcript::*;
 use contractors::*;
 use coordination::*;
 use cursor_cloud::*;
+use directory_groups::*;
 use owner_inbox::*;
 use platform::*;
 use replicas::*;
@@ -151,6 +153,15 @@ methods! {
     SessionAccessGroupsDirectory = "sessions.access_groups.directory", SessionAccessGroupsParams => SessionAccessGroupsAnswer;
     SessionAccessGroupsAdd = "sessions.access_groups.add", SessionAccessGroupAddParams => SessionAccessGroupsAnswer;
     SessionAccessGroupsRemove = "sessions.access_groups.remove", SessionAccessGroupRemoveParams => SessionAccessGroupsAnswer;
+
+    // Settings › Account › Groups: the workspace's directory groups.
+    DirectoryGroupsList = "directory_groups.list", NoParams => DirectoryGroupsAnswer;
+    DirectoryGroupsCreate = "directory_groups.create", DirectoryGroupCreateParams => DirectoryGroupsAnswer;
+    DirectoryGroupsRename = "directory_groups.rename", DirectoryGroupRenameParams => DirectoryGroupsAnswer;
+    DirectoryGroupsRetire = "directory_groups.retire", DirectoryGroupParams => DirectoryGroupsAnswer;
+    DirectoryGroupsMembers = "directory_groups.members", DirectoryGroupParams => DirectoryGroupMembersAnswer;
+    DirectoryGroupsMembersAdd = "directory_groups.members.add", DirectoryGroupMemberParams => DirectoryGroupMembersAnswer;
+    DirectoryGroupsMembersRemove = "directory_groups.members.remove", DirectoryGroupMemberParams => DirectoryGroupMembersAnswer;
 
     // Launch at login.
     LoginItemSet = "login_item.set", LoginItemParams => Done;

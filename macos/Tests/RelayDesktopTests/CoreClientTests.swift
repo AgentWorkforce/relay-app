@@ -180,6 +180,12 @@ final class CoreClientTests: XCTestCase {
         XCTAssertEqual(CoreClient.timeout(for: CoreMethod.sessionsAccessGroupsDirectory), 30)
         XCTAssertFalse(CoreClient.isRead(CoreMethod.sessionsAccessGroupsAdd))
         XCTAssertFalse(CoreClient.isRead(CoreMethod.sessionsAccessGroupsRemove))
+        XCTAssertTrue(CoreClient.isRead(CoreMethod.directoryGroupsList))
+        XCTAssertTrue(CoreClient.isRead(CoreMethod.directoryGroupsMembers))
+        for write in [CoreMethod.directoryGroupsCreate, CoreMethod.directoryGroupsRename, CoreMethod.directoryGroupsRetire,
+                      CoreMethod.directoryGroupsMembersAdd, CoreMethod.directoryGroupsMembersRemove] {
+            XCTAssertFalse(CoreClient.isRead(write), write)
+        }
         XCTAssertFalse(CoreClient.isRead("agents.test_message"))
         XCTAssertFalse(CoreClient.isRead("future.status"))
     }
