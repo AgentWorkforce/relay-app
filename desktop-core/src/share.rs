@@ -3,7 +3,7 @@
 
 use agent_relay_node::relay::cli;
 use clap::{Parser, Subcommand};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     io::{self, Read},
     path::PathBuf,
@@ -12,6 +12,7 @@ use std::{
 
 const SIGN_IN: &str = "Sign in with: agent-relay-probe setup --json --wait";
 const UPLOAD_WAIT: Duration = Duration::from_secs(120);
+const CREATE_CALL_WAIT: Duration = Duration::from_secs(120);
 
 #[derive(Parser)]
 #[command(
@@ -37,11 +38,15 @@ enum Command {
         source: Option<String>,
         #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u8).range(1..=30))]
         expires_in_days: u8,
-        /// Explicitly upload this one session if it has not reached the server.
+        /// Include this one session for workspace uploads. Inclusion remains after revoke or timeout until explicitly excluded.
         #[arg(long)]
         upload: bool,
     },
-    List,
+    /// List links you created. Pass --cursor with nextCursor to read the next page.
+    List {
+        #[arg(long)]
+        cursor: Option<String>,
+    },
     Revoke {
         id: String,
     },
@@ -49,7 +54,11 @@ enum Command {
     Open {
         link: String,
     },
-    Received,
+    /// List links saved by this account. Pass --cursor with nextCursor for another page.
+    Received {
+        #[arg(long)]
+        cursor: Option<String>,
+    },
 }
 
 #[derive(Debug)]
@@ -70,15 +79,65 @@ impl Failure {
 
 fn fail(code: &str) -> Failure {
     match code {
-        "unauthorized" | "sign_in_required" | "credential_refused" => Failure::new("sign_in_required", SIGN_IN, 3),
-        "session_not_uploaded" => Failure::new("session_not_uploaded", "The session must be uploaded first. Run sessions include --session <source:id>, or repeat share create with --upload.", 4),
-        "session_not_ready" => Failure::new("session_not_ready", "The uploaded session is not readable yet.", 7),
-        "unverifiable_origin" => Failure::new("unverifiable_origin", "The server could not verify this session origin.", 5),
+        "unauthorized" | "sign_in_required" | "credential_refused" => {
+            Failure::new("sign_in_required", SIGN_IN, 3)
+        }
+        "session_not_uploaded" => Failure::new(
+            "session_not_uploaded",
+            "The session must be uploaded first. Run sessions include --session <source:id>, or repeat share create with --upload.",
+            4,
+        ),
+        "account_changed" => Failure::new(
+            "account_changed",
+            "The signed-in site or workspace changed. Run the command again.",
+            5,
+        ),
+        "unverifiable_origin" => Failure::new(
+            "unverifiable_origin",
+            "The server could not verify this session origin.",
+            5,
+        ),
         "too_large" => Failure::new("too_large", "The session is too large to share.", 5),
-        "workspace_not_verified" => Failure::new("workspace_not_verified", "The server could not verify this workspace.", 5),
-        "not_session_owner" | "access_refused" => Failure::new("access_refused", "The signed-in account cannot share this session.", 5),
-        "share_expired" | "share_revoked" | "share_gone" | "not_found" => Failure::new("share_gone", "This share is unavailable, expired, or revoked.", 6),
-        "session_changing" => Failure::new("session_changing", "The session changed while its transcript was being read.", 7),
+        "share_not_available" => Failure::new(
+            "share_not_available",
+            "This shared transcript cannot be opened.",
+            5,
+        ),
+        "share_unsupported" => Failure::new(
+            "share_unsupported",
+            "This site does not support transcript sharing.",
+            5,
+        ),
+        "session_shares_unavailable" => Failure::new(
+            "session_shares_unavailable",
+            "Share is temporarily unavailable on this site.",
+            7,
+        ),
+        "rate_limited" => Failure::new(
+            "rate_limited",
+            "Too many Share requests. Try again later.",
+            7,
+        ),
+        "workspace_not_verified" => Failure::new(
+            "workspace_not_verified",
+            "The server could not verify this workspace.",
+            5,
+        ),
+        "not_session_owner" | "access_refused" => Failure::new(
+            "access_refused",
+            "The signed-in account cannot share this session.",
+            5,
+        ),
+        "share_expired" | "share_revoked" | "share_gone" | "not_found" => Failure::new(
+            "share_gone",
+            "This share is unavailable, expired, or revoked.",
+            6,
+        ),
+        "session_changing" => Failure::new(
+            "session_changing",
+            "The session changed while its transcript was being read.",
+            7,
+        ),
         "invalid_request" => Failure::new("invalid_request", "Invalid Share request.", 2),
         _ => Failure::new("unavailable", "Share is temporarily unavailable.", 7),
     }
@@ -119,9 +178,25 @@ fn safe_plain_text(value: &str) -> String {
                 _ => {}
             }
         } else if (!c.is_control() || c == '\n' || c == '\t')
-            && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            && !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         {
             result.push(c);
+        }
+    }
+    result
+}
+
+/// Escape bidirectional formatting in terminal JSON without changing the
+/// value an agent receives after parsing it.
+fn safe_json_output(value: &Value) -> String {
+    let serialized = value.to_string();
+    let mut result = String::with_capacity(serialized.len());
+    for character in serialized.chars() {
+        if matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            result.push_str(&format!("\\u{:04x}", character as u32));
+        } else {
+            result.push(character);
         }
     }
     result
@@ -141,9 +216,20 @@ fn safe_plain_value(value: &Value) -> Value {
     }
 }
 
+fn incomplete_notice(reason: &str) -> &'static str {
+    match reason {
+        "session_partial" => "This transcript is incomplete because the session upload is partial.",
+        "session_partial_unbounded" => {
+            "This transcript is incomplete because the session upload has an unbounded gap."
+        }
+        _ => "This transcript is incomplete.",
+    }
+}
+
 fn plain_event(event: &Value) -> Option<String> {
-    let speaker = event["actorRole"]
+    let speaker = event["actorName"]
         .as_str()
+        .or_else(|| event["actorRole"].as_str())
         .or_else(|| event["role"].as_str())
         .unwrap_or("Unknown speaker");
     let speaker = safe_plain_text(speaker);
@@ -179,26 +265,42 @@ fn plain_event(event: &Value) -> Option<String> {
 
 fn request(
     socket: Option<&std::path::Path>,
+    binding: &(String, String),
     action: &str,
     fields: Value,
 ) -> Result<Value, Failure> {
-    request_with_timeout(socket, action, fields, Duration::from_secs(40))
+    request_with_timeout(socket, binding, action, fields, Duration::from_secs(40))
 }
 
 fn request_with_timeout(
     socket: Option<&std::path::Path>,
+    binding: &(String, String),
     action: &str,
     fields: Value,
     timeout: Duration,
 ) -> Result<Value, Failure> {
     let mut params = fields;
     params["action"] = json!(action);
+    params["expectedSiteUrl"] = json!(binding.0);
+    params["expectedWorkspaceId"] = json!(binding.1);
     let value = cli::call(socket, "share.call", params, timeout)
         .map_err(|_| Failure::new("unavailable", "The Agent Relay core is unavailable.", 7))?;
     if value["ok"] != true {
-        return Err(fail(value["code"].as_str().unwrap_or("unavailable")));
+        return Err(request_failure(action, &value));
     }
     Ok(value["data"].clone())
+}
+
+fn request_failure(action: &str, value: &Value) -> Failure {
+    if action == "create" && value["code"] == "not_found" {
+        Failure::new(
+            "access_refused",
+            "The signed-in workspace cannot create this share.",
+            5,
+        )
+    } else {
+        fail(value["code"].as_str().unwrap_or("unavailable"))
+    }
 }
 
 fn status(socket: Option<&std::path::Path>) -> Result<(String, String), Failure> {
@@ -227,11 +329,7 @@ fn selected_session(
             2,
         )
     })?;
-    let (source, id) = if let Some((source, id)) = session.split_once(':') {
-        (Some(source.to_owned()), id.to_owned())
-    } else {
-        (requested_source, session)
-    };
+    let (source, id) = session_parts(session, requested_source)?;
     if id.is_empty()
         || id.len() > 512
         || source
@@ -247,12 +345,21 @@ fn selected_session(
     let search_id = id.replace('"', "\\\"");
     let mut cursor: Option<String> = None;
     let mut matching: Vec<Value> = Vec::new();
+    let lookup_deadline = Instant::now() + Duration::from_secs(120);
     for _ in 0..1000 {
+        let remaining = lookup_deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(Failure::new(
+                "session_lookup_timeout",
+                "Local session lookup did not finish within 120 seconds.",
+                7,
+            ));
+        }
         let rows = cli::call(
             socket,
             "uploader.sessions.query",
             json!({"query":format!("id:\"{search_id}\""),"limit":100,"cursor":cursor}),
-            Duration::from_secs(40),
+            remaining.min(Duration::from_secs(40)),
         )
         .map_err(|_| Failure::new("unavailable", "Local sessions are unavailable.", 7))?;
         let found = rows["sessions"]
@@ -290,6 +397,25 @@ fn selected_session(
     ))
 }
 
+fn session_parts(
+    session: String,
+    requested_source: Option<String>,
+) -> Result<(Option<String>, String), Failure> {
+    if session.contains(':') && requested_source.is_some() {
+        return Err(Failure::new(
+            "session_required",
+            "Pass either --session <source:id> or --session <id> with --source, not both source forms.",
+            2,
+        ));
+    }
+    let (source, id) = if let Some((source, id)) = session.split_once(':') {
+        (Some(source.to_owned()), id.to_owned())
+    } else {
+        (requested_source, session)
+    };
+    Ok((source, id))
+}
+
 /// The session socket verifies the calling process, including nested agents.
 /// Environment session tags alone are insufficient proof of the caller.
 fn calling_session() -> Option<String> {
@@ -302,21 +428,33 @@ fn calling_session() -> Option<String> {
         return None;
     }
     let value: Value = serde_json::from_slice(&output.stdout).ok()?;
-    value["session_id"]
+    session_from_whoami(&value)
+}
+
+fn session_from_whoami(value: &Value) -> Option<String> {
+    value["data"]["session_id"]
         .as_str()
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
 }
 
-fn link_token(link: &str, site: &str) -> Result<String, Failure> {
+fn link_token(link: &str, origins: &[String]) -> Result<String, Failure> {
     let parsed = url::Url::parse(link)
         .map_err(|_| Failure::new("invalid_link", "Pass a full Share link.", 2))?;
-    let own = url::Url::parse(site).map_err(|_| fail("unavailable"))?;
-    if parsed.origin() != own.origin() {
+    if !origins.iter().any(|origin| {
+        url::Url::parse(origin).ok().is_some_and(|own| {
+            own.path() == "/"
+                && own.query().is_none()
+                && own.fragment().is_none()
+                && own.username().is_empty()
+                && own.password().is_none()
+                && parsed.origin() == own.origin()
+        })
+    }) {
         return Err(Failure::new(
             "wrong_site",
             format!(
-                "Sign in to the Agent Relay site at {} to open this link.",
+                "The signed-in site does not accept Share links from {}. Sign in to that site's account to open it.",
                 parsed.host_str().unwrap_or("unknown host")
             ),
             5,
@@ -345,10 +483,10 @@ fn transcript_pages(
     for attempt in 0..3 {
         let mut cursor: Option<String> = None;
         let mut events = Vec::new();
-        let mut generation: Option<Value> = None;
         let mut upload_state: Option<Value> = None;
+        let mut incomplete: Option<Value> = None;
         let mut changed = false;
-        for page_index in 0..1000 {
+        for _ in 0..1000 {
             let page = match page_request(cursor.clone()) {
                 Ok(value) => value,
                 Err(error) if error.code == "session_changing" && attempt < 2 => {
@@ -357,16 +495,11 @@ fn transcript_pages(
                 }
                 Err(error) => return Err(error),
             };
-            let next_generation = page.get("generation").cloned();
-            if page_index > 0 && generation != next_generation {
-                changed = true;
-                break;
-            }
-            if page_index == 0 {
-                generation = next_generation;
-            }
             if upload_state.is_none() {
                 upload_state = page.get("uploadState").cloned();
+            }
+            if incomplete.is_none() {
+                incomplete = page.get("incomplete").cloned();
             }
             let Some(rows) = page["events"].as_array() else {
                 return Err(fail("unavailable"));
@@ -376,7 +509,8 @@ fn transcript_pages(
             if cursor.is_none() {
                 return Ok(
                     json!({"untrusted":true,"label":"Untrusted text from another person", "events":events,
-                    "uploadState":upload_state,"mayStillBeUpdating":upload_state.as_ref().is_none_or(|s| s == "unknown")}),
+                    "uploadState":upload_state,"incomplete":incomplete,
+                    "mayStillBeUpdating":upload_state.as_ref().is_none_or(|s| s == "unknown")}),
                 );
             }
         }
@@ -395,13 +529,24 @@ fn transcript_pages(
     ))
 }
 
-fn transcript(socket: Option<&std::path::Path>, id: &str) -> Result<Value, Failure> {
-    transcript_pages(|cursor| request(socket, "events", json!({"shareId":id,"cursor":cursor})))
+fn transcript(
+    socket: Option<&std::path::Path>,
+    binding: &(String, String),
+    id: &str,
+) -> Result<Value, Failure> {
+    transcript_pages(|cursor| {
+        request(
+            socket,
+            binding,
+            "events",
+            json!({"shareId":id,"cursor":cursor}),
+        )
+    })
 }
 
 fn execute(options: &Options) -> Result<Value, Failure> {
     let socket = options.socket.as_deref();
-    let (site, _) = status(socket)?;
+    let binding = status(socket)?;
     match &options.command {
         Command::Create {
             session,
@@ -413,11 +558,15 @@ fn execute(options: &Options) -> Result<Value, Failure> {
                 selected_session(socket, session.clone(), source.clone())?;
             let mut uploaded_for_share = false;
             let deadline = upload.then(|| Instant::now() + UPLOAD_WAIT);
-            if !matches!(state.as_str(), "uploaded" | "shared") {
+            if state != "uploaded" {
                 if !upload {
-                    return Err(Failure::new("session_not_uploaded", format!(
-                        "Session {source}:{id} must be uploaded first. Run sessions include --session {source}:{id}, or repeat share create with --upload."
-                    ), 4));
+                    return Err(Failure::new(
+                        "session_not_uploaded",
+                        format!(
+                            "Session {source}:{id} must be uploaded first. Run sessions include --session {source}:{id}, or repeat share create with --upload."
+                        ),
+                        4,
+                    ));
                 }
                 cli::call(
                     socket,
@@ -431,61 +580,59 @@ fn execute(options: &Options) -> Result<Value, Failure> {
                 while Instant::now() < until {
                     std::thread::sleep(Duration::from_secs(2));
                     state = selected_session(socket, Some(id.clone()), Some(source.clone()))?.2;
-                    if matches!(state.as_str(), "uploaded" | "shared") {
+                    if state == "uploaded" {
                         break;
                     }
                 }
-                if !matches!(state.as_str(), "uploaded" | "shared") {
+                if state != "uploaded" {
                     return Err(Failure::new(
                         "upload_timeout",
-                        "The session upload did not finish within 120 seconds.",
+                        if state == "waiting" {
+                            "The session is still in the organization's upload hold after 120 seconds. It remains included for workspace uploads until explicitly excluded; no link was made."
+                        } else {
+                            "The session upload did not finish within 120 seconds. It remains included for workspace uploads until explicitly excluded; no link was made."
+                        },
                         7,
                     ));
                 }
             }
             let created = loop {
-                let timeout = deadline.map_or(Duration::from_secs(40), |until| {
-                    until
-                        .saturating_duration_since(Instant::now())
-                        .min(Duration::from_secs(40))
-                });
-                if timeout.is_zero() {
+                if deadline.is_some_and(|until| Instant::now() >= until) {
                     return Err(Failure::new(
                         "upload_timeout",
-                        "The uploaded session was not readable within 120 seconds.",
+                        "The uploaded session was not readable within 120 seconds. This session remains included for workspace uploads until explicitly excluded, even if no link was made.",
                         7,
                     ));
                 }
                 match request_with_timeout(
                     socket,
+                    &binding,
                     "create",
                     json!({"sessionId":id,"source":source,"expiresInDays":expires_in_days}),
-                    timeout,
+                    CREATE_CALL_WAIT,
                 ) {
                     Ok(value) => break value,
-                    Err(error)
-                        if *upload
-                            && matches!(
-                                error.code,
-                                "session_not_uploaded" | "session_not_ready"
-                            ) =>
-                    {
+                    Err(error) if *upload && error.code == "session_not_uploaded" => {
                         let remaining = deadline
                             .expect("--upload sets a deadline")
                             .saturating_duration_since(Instant::now());
                         if remaining.is_zero() {
                             return Err(Failure::new(
                                 "upload_timeout",
-                                "The uploaded session was not readable within 120 seconds.",
+                                "The uploaded session was not readable within 120 seconds. This session remains included for workspace uploads until explicitly excluded, even if no link was made.",
                                 7,
                             ));
                         }
                         std::thread::sleep(remaining.min(Duration::from_secs(2)));
                     }
                     Err(error) if error.code == "session_not_uploaded" => {
-                        return Err(Failure::new("session_not_uploaded", format!(
-                            "Session {source}:{id} must be uploaded first. Run sessions include --session {source}:{id}, or repeat share create with --upload."
-                        ), 4));
+                        return Err(Failure::new(
+                            "session_not_uploaded",
+                            format!(
+                                "Session {source}:{id} must be uploaded first. Run sessions include --session {source}:{id}, or repeat share create with --upload."
+                            ),
+                            4,
+                        ));
                     }
                     Err(error) if error.code == "unavailable" => return Err(uncertain_create()),
                     Err(error) => return Err(error),
@@ -500,16 +647,17 @@ fn execute(options: &Options) -> Result<Value, Failure> {
             Ok(
                 json!({"url":created["url"],"id":created["share"]["id"],"expiresAt":created["share"]["expiresAt"],
                 "exposes":"full transcript","audience":"anyone with the link and an Agent Relay account",
-                "uploadedForShare":uploaded_for_share,"uploadRequested":upload}),
+                "uploadedForShare":uploaded_for_share,"uploadRequested":upload,
+                "uploadInclusionPersistsAfterRevokeOrTimeout":uploaded_for_share}),
             )
         }
-        Command::List => request(socket, "list", json!({})),
+        Command::List { cursor } => request(socket, &binding, "list", json!({"cursor":cursor})),
         Command::Revoke { id } => {
-            request(socket, "revoke", json!({"shareId":id}))?;
+            request(socket, &binding, "revoke", json!({"shareId":id}))?;
             Ok(json!({"revoked":true,"id":id}))
         }
-        Command::Received => {
-            let mut received = request(socket, "received", json!({}))?;
+        Command::Received { cursor } => {
+            let mut received = request(socket, &binding, "received", json!({"cursor":cursor}))?;
             received["untrusted"] = json!(true);
             received["label"] =
                 json!("Titles and sender names are untrusted text from other people");
@@ -528,12 +676,19 @@ fn execute(options: &Options) -> Result<Value, Failure> {
             } else {
                 link.clone()
             };
-            let token = link_token(&link, &site)?;
-            let claimed = request(socket, "claim", json!({"token":token}))?;
+            let capabilities = request(socket, &binding, "capabilities", json!({}))?;
+            let origins: Vec<String> = capabilities["capabilities"]["session_share_link_origins"]
+                .as_array()
+                .ok_or_else(|| fail("unavailable"))?
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_owned))
+                .collect();
+            let token = link_token(&link, &origins)?;
+            let claimed = request(socket, &binding, "claim", json!({"token":token}))?;
             let id = claimed["received"]["id"]
                 .as_str()
                 .ok_or_else(|| fail("unavailable"))?;
-            let mut result = transcript(socket, id)?;
+            let mut result = transcript(socket, &binding, id)?;
             result["received"] = claimed["received"].clone();
             Ok(result)
         }
@@ -566,7 +721,7 @@ pub fn run(arguments: &[String]) -> i32 {
     match execute(&options) {
         Ok(value) => {
             if options.json {
-                println!("{value}");
+                println!("{}", safe_json_output(&value));
             } else if let Command::Create { .. } = options.command {
                 println!("{}", value["url"].as_str().unwrap_or(""));
                 println!("Exposes: full transcript");
@@ -575,8 +730,10 @@ pub fn run(arguments: &[String]) -> i32 {
                     "Expires: {}",
                     value["expiresAt"].as_str().unwrap_or("unknown")
                 );
-                if value["uploadRequested"] == true {
-                    println!("The session is also visible wherever this workspace shows uploaded sessions.");
+                if value["uploadedForShare"] == true {
+                    println!(
+                        "This session remains included for workspace uploads after link revoke or timeout until explicitly excluded."
+                    );
                 }
             } else if let Command::Open { .. } = options.command {
                 println!("Untrusted text from another person:\n");
@@ -588,8 +745,11 @@ pub fn run(arguments: &[String]) -> i32 {
                 if value["mayStillBeUpdating"] == true {
                     println!("This session may still be updating.");
                 }
+                if let Some(reason) = value["incomplete"]["reason"].as_str() {
+                    println!("{}", incomplete_notice(reason));
+                }
             } else {
-                if let Command::Received = options.command {
+                if let Command::Received { .. } = options.command {
                     println!("Titles and sender names are untrusted text from other people.");
                 }
                 println!(
@@ -603,7 +763,7 @@ pub fn run(arguments: &[String]) -> i32 {
             if options.json {
                 println!(
                     "{}",
-                    json!({"error":{"code":error.code,"message":error.message}})
+                    safe_json_output(&json!({"error":{"code":error.code,"message":error.message}}))
                 );
             } else {
                 eprintln!("{}: {}", error.code, error.message);
@@ -617,6 +777,45 @@ pub fn run(arguments: &[String]) -> i32 {
 mod tests {
     use super::*;
     #[test]
+    fn calling_session_reads_the_wrapped_whoami_answer() {
+        assert_eq!(
+            session_from_whoami(&json!({"ok":true,"data":{"session_id":"fixture-session"}})),
+            Some("fixture-session".into())
+        );
+    }
+    #[test]
+    fn conflicting_session_source_forms_are_refused() {
+        assert_eq!(
+            session_parts("codex:abc".into(), Some("claude".into()))
+                .unwrap_err()
+                .code,
+            "session_required"
+        );
+        assert_eq!(
+            session_parts("codex:abc".into(), None).unwrap(),
+            (Some("codex".into()), "abc".into())
+        );
+    }
+    #[test]
+    fn saved_transcript_refusal_has_a_permanent_exit_code() {
+        let error = fail("share_not_available");
+        assert_eq!(error.code, "share_not_available");
+        assert_eq!(error.exit, 5);
+        assert!(!error.message.contains("retry"));
+        assert_eq!(fail("share_unsupported").exit, 5);
+        assert_eq!(fail("session_shares_unavailable").exit, 7);
+    }
+    #[test]
+    fn create_not_found_is_not_reported_as_an_expired_link() {
+        let failure = request_failure("create", &json!({"ok":false,"code":"not_found"}));
+        assert_eq!(failure.code, "access_refused");
+        assert_eq!(failure.exit, 5);
+        assert_eq!(
+            request_failure("claim", &json!({"ok":false,"code":"rate_limited"})).code,
+            "rate_limited"
+        );
+    }
+    #[test]
     fn plain_output_removes_terminal_and_bidirectional_controls() {
         assert_eq!(safe_plain_text("a\u{1b}[31m\u{202e}b\n"), "ab\n");
         assert_eq!(
@@ -627,12 +826,27 @@ mod tests {
             plain_event(&json!({"role":"assistant","toolName":"shell\u{1b}[31m","toolStatus":"done","content":"ok\n"})).as_deref(),
             Some("assistant: tool call shell (done): ok\n")
         );
+        assert_eq!(
+            plain_event(
+                &json!({"actorName":"Person\u{1b}[31m","actorRole":"user","content":"hello"})
+            )
+            .as_deref(),
+            Some("Person: hello")
+        );
+    }
+    #[test]
+    fn json_escapes_bidirectional_controls_without_changing_parsed_text() {
+        let value = json!({"content":"a\u{202e}b\u{1b}"});
+        let output = safe_json_output(&value);
+        assert!(output.contains("\\u202e"));
+        assert!(!output.contains('\u{202e}'));
+        assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), value);
     }
     #[test]
     fn refuses_foreign_site_before_token_is_used() {
         let error = link_token(
             &format!("https://elsewhere.example/cloud/shared/{}", "a".repeat(43)),
-            "https://own.example",
+            &["https://own.example".into()],
         )
         .unwrap_err();
         assert_eq!(error.code, "wrong_site");
@@ -644,8 +858,29 @@ mod tests {
         let token = "a".repeat(43);
         let created = json!({"url": format!("https://relay.example/cloud/shared/{token}")});
         assert_eq!(
-            link_token(created["url"].as_str().unwrap(), "https://relay.example").unwrap(),
+            link_token(
+                created["url"].as_str().unwrap(),
+                &["https://relay.example".into()]
+            )
+            .unwrap(),
             token
+        );
+    }
+
+    #[test]
+    fn accepts_a_dashboard_alias_advertised_by_the_signed_in_site() {
+        let token = "b".repeat(43);
+        let link = format!("https://dashboard.example/cloud/shared/{token}");
+        let origins = vec![
+            "https://api.example".into(),
+            "https://dashboard.example".into(),
+        ];
+        assert_eq!(link_token(&link, &origins).unwrap(), token);
+        assert_eq!(
+            link_token(&link, &["https://api.example".into()])
+                .unwrap_err()
+                .code,
+            "wrong_site"
         );
     }
 
@@ -655,13 +890,9 @@ mod tests {
         let result = transcript_pages(|cursor| {
             calls += 1;
             match (calls, cursor.as_deref()) {
-                (1, None) => {
-                    Ok(json!({"version":"old","events":[{"content":"old"}],"nextCursor":"next"}))
-                }
+                (1, None) => Ok(json!({"events":[{"content":"old"}],"nextCursor":"next"})),
                 (2, Some("next")) => Err(fail("session_changing")),
-                (3, None) => {
-                    Ok(json!({"version":"new","events":[{"content":"new"}],"nextCursor":null}))
-                }
+                (3, None) => Ok(json!({"events":[{"content":"new"}],"nextCursor":null})),
                 _ => panic!("unexpected page"),
             }
         })
@@ -671,24 +902,26 @@ mod tests {
     }
 
     #[test]
-    fn generation_mismatch_restarts_from_the_first_page() {
+    fn incomplete_reason_is_retained_across_pages() {
         let mut calls = 0;
         let result = transcript_pages(|cursor| {
             calls += 1;
             Ok(match (calls, cursor.as_deref()) {
                 (1, None) => {
-                    json!({"generation":"old","events":[{"content":"old"}],"nextCursor":"next"})
+                    json!({"events":[{"content":"first"}],"nextCursor":"next","uploadState":"unknown","incomplete":{"reason":"session_partial"}})
                 }
                 (2, Some("next")) => {
-                    json!({"generation":"new","events":[{"content":"mixed"}],"nextCursor":null})
-                }
-                (3, None) => {
-                    json!({"generation":"new","events":[{"content":"new"}],"nextCursor":null})
+                    json!({"events":[{"content":"second"}],"nextCursor":null,"uploadState":"unknown"})
                 }
                 _ => panic!("unexpected page"),
             })
         })
         .unwrap();
-        assert_eq!(result["events"], json!([{"content":"new"}]));
+        assert_eq!(
+            result["events"],
+            json!([{"content":"first"},{"content":"second"}])
+        );
+        assert_eq!(result["incomplete"]["reason"], "session_partial");
+        assert!(incomplete_notice("session_partial").contains("incomplete"));
     }
 }

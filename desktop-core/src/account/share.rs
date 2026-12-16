@@ -14,9 +14,22 @@ fn segment(value: &str) -> Option<&str> {
         .then_some(value)
 }
 
+fn list_path(base: &str, cursor: Option<&str>) -> Option<String> {
+    let mut path = format!("{base}?limit=100");
+    if let Some(cursor) = cursor {
+        if cursor.is_empty() || cursor.len() > 2048 {
+            return None;
+        }
+        path.push_str("&cursor=");
+        path.push_str(&url::form_urlencoded::byte_serialize(cursor.as_bytes()).collect::<String>());
+    }
+    Some(path)
+}
+
 fn route(request: &ShareRequest, workspace: &str) -> Option<(&'static str, String, Option<Value>)> {
     let base = format!("/workspaces/{workspace}/session-shares");
     match request.action {
+        ShareAction::Capabilities => Some(("GET", "/capabilities".into(), None)),
         ShareAction::Create => {
             let session = request.session_id.as_deref()?.trim();
             let source = request.source.as_deref()?.trim();
@@ -35,7 +48,7 @@ fn route(request: &ShareRequest, workspace: &str) -> Option<(&'static str, Strin
                 Some(json!({"sessionId":session,"source":source,"expiresInDays":days})),
             ))
         }
-        ShareAction::List => Some(("GET", base, None)),
+        ShareAction::List => Some(("GET", list_path(&base, request.cursor.as_deref())?, None)),
         ShareAction::Revoke => Some((
             "DELETE",
             format!("{base}/{}", segment(request.share_id.as_deref()?)?),
@@ -56,7 +69,11 @@ fn route(request: &ShareRequest, workspace: &str) -> Option<(&'static str, Strin
                 Some(json!({"token":token})),
             ))
         }
-        ShareAction::Received => Some(("GET", "/session-shares/received".into(), None)),
+        ShareAction::Received => Some((
+            "GET",
+            list_path("/session-shares/received", request.cursor.as_deref())?,
+            None,
+        )),
         ShareAction::Events => {
             let mut path = format!(
                 "/session-shares/received/{}/events",
@@ -97,10 +114,13 @@ fn map_answer(answer: cloud_http::Answer) -> Value {
         "unauthorized"
         | "sign_in_required"
         | "credential_refused"
+        | "invalid_request"
         | "not_session_owner"
         | "not_found"
         | "share_expired"
         | "share_revoked"
+        | "share_not_available"
+        | "share_unsupported"
         | "rate_limited"
         | "session_shares_unavailable"
         | "unverifiable_origin"
@@ -108,7 +128,6 @@ fn map_answer(answer: cloud_http::Answer) -> Value {
         | "workspace_not_verified"
         | "session_changing"
         | "share_generation_changed"
-        | "session_not_ready"
         | "session_not_uploaded" => code,
         _ => "unavailable",
     };
@@ -124,6 +143,11 @@ impl Account {
         let Some(account) = CloudAccess::account(self) else {
             return Ok(result_error("sign_in_required"));
         };
+        if account.site_url != request.expected_site_url
+            || account.workspace_id != request.expected_workspace_id
+        {
+            return Ok(result_error("account_changed"));
+        }
         if self.status().state != SignInState::SignedIn || self.status().needs_sign_in {
             return Ok(result_error("sign_in_required"));
         }
@@ -167,11 +191,58 @@ mod tests {
     use std::net::TcpListener;
 
     #[test]
+    fn capabilities_use_the_signed_in_sites_api_base() {
+        let request = ShareRequest {
+            action: ShareAction::Capabilities,
+            expected_site_url: "https://api.example".into(),
+            expected_workspace_id: "workspace".into(),
+            session_id: None,
+            source: None,
+            expires_in_days: None,
+            share_id: None,
+            token: None,
+            cursor: None,
+        };
+        let (method, path, body) = route(&request, "workspace").unwrap();
+        assert_eq!(method, "GET");
+        assert_eq!(path, "/capabilities");
+        assert!(body.is_none());
+        assert_eq!(
+            format!("{}{}", cloud_session::api_base("https://api.example"), path),
+            "https://api.example/cloud/api/v1/capabilities"
+        );
+    }
+
+    #[test]
+    fn lists_accept_a_bounded_opaque_next_cursor() {
+        let cursor = "page+/=?";
+        for action in [ShareAction::List, ShareAction::Received] {
+            let mut request = ShareRequest {
+                action,
+                expected_site_url: "https://api.example".into(),
+                expected_workspace_id: "workspace".into(),
+                session_id: None,
+                source: None,
+                expires_in_days: None,
+                share_id: None,
+                token: None,
+                cursor: Some(cursor.into()),
+            };
+            let (method, path, body) = route(&request, "workspace").unwrap();
+            assert_eq!(method, "GET");
+            assert!(path.contains("?limit=100&cursor=page%2B%2F%3D%3F"));
+            assert!(body.is_none());
+            request.cursor = Some("x".repeat(2049));
+            assert!(route(&request, "workspace").is_none());
+        }
+    }
+
+    #[test]
     fn maps_permanent_refusals_without_echoing_server_text() {
         for code in ["unverifiable_origin", "too_large", "workspace_not_verified"] {
             assert_eq!(
                 map_answer(cloud_http::Answer {
-                    status: 403,
+                    status: 422,
                     body: json!({"error":{"code":code,"message":"secret"}})
                 }),
                 result_error(code)
@@ -180,10 +251,43 @@ mod tests {
     }
 
     #[test]
+    fn saved_transcript_refusal_is_permanent_and_does_not_echo_text() {
+        let reply = map_answer(cloud_http::Answer {
+            status: 422,
+            body: json!({"error":{"code":"share_not_available","message":"private upstream text"}}),
+        });
+        assert_eq!(reply, result_error("share_not_available"));
+    }
+
+    #[test]
+    fn unsupported_and_temporary_share_failures_remain_distinct() {
+        for code in ["share_unsupported", "session_shares_unavailable"] {
+            let reply = map_answer(cloud_http::Answer {
+                status: 503,
+                body: json!({"error":{"code":code,"message":"private upstream text"}}),
+            });
+            assert_eq!(reply, result_error(code));
+        }
+    }
+
+    #[test]
+    fn rate_limit_and_invalid_request_keep_stable_codes() {
+        for (status, code) in [(429, "rate_limited"), (400, "invalid_request")] {
+            let reply = map_answer(cloud_http::Answer {
+                status,
+                body: json!({"error":{"code":code}}),
+            });
+            assert_eq!(reply, result_error(code));
+        }
+    }
+
+    #[test]
     fn claim_route_never_places_token_in_url() {
         let token = "a".repeat(43);
         let request = ShareRequest {
             action: ShareAction::Claim,
+            expected_site_url: "https://api.example".into(),
+            expected_workspace_id: "workspace".into(),
             session_id: None,
             source: None,
             expires_in_days: None,
@@ -200,6 +304,8 @@ mod tests {
     fn event_route_accepts_the_contract_cursor_limit() {
         let mut request = ShareRequest {
             action: ShareAction::Events,
+            expected_site_url: "https://api.example".into(),
+            expected_workspace_id: "workspace".into(),
             session_id: None,
             source: None,
             expires_in_days: None,
@@ -239,16 +345,22 @@ mod tests {
                 }
             }
             let request = String::from_utf8_lossy(&bytes);
-            assert!(request
-                .starts_with("POST /cloud/api/v1/workspaces/workspace/session-shares HTTP/1.1"));
-            assert!(request
-                .to_ascii_lowercase()
-                .contains("authorization: bearer fixture-only"));
+            assert!(
+                request
+                    .starts_with("POST /cloud/api/v1/workspaces/workspace/session-shares HTTP/1.1")
+            );
+            assert!(
+                request
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer fixture-only")
+            );
             let body = r#"{"share":{"id":"00000000-0000-0000-0000-000000000001","expiresAt":"2026-12-23T00:00:00Z"},"url":"http://127.0.0.1/cloud/shared/redacted"}"#;
             write!(stream, "HTTP/1.1 201 Created\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body).unwrap();
         });
         let route = ShareRequest {
             action: ShareAction::Create,
+            expected_site_url: site.clone(),
+            expected_workspace_id: "workspace".into(),
             session_id: Some("session".into()),
             source: Some("codex".into()),
             expires_in_days: Some(7),
