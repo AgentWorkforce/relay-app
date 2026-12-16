@@ -43,6 +43,9 @@ fn main() {
             }
             "setup" => std::process::exit(agent_relay_desktop_core::onboarding::run(rest)),
             "share" => std::process::exit(agent_relay_desktop_core::share::run(rest)),
+            "connect" if agent_relay_desktop_core::connect_cli::handles() => {
+                std::process::exit(agent_relay_desktop_core::connect_cli::run(rest))
+            }
             "mcp-headers" => std::process::exit(mcp_headers::run(rest)),
             "feed-headers" => std::process::exit(feed_headers::run(rest)),
             "feed" => std::process::exit(feed_verify::run(rest)),

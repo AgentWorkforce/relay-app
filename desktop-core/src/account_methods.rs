@@ -362,6 +362,12 @@ async fn account_actions(
         crate::contract::method::ShareCall::NAME => {
             answer::<crate::contract::method::ShareCall, _>(raw, |request| account.share_call(request)).await
         }
+        crate::contract::method::ConnectCreate::NAME => {
+            answer::<crate::contract::method::ConnectCreate, _>(raw, |request| {
+                account.connect_create(request)
+            })
+            .await
+        }
         crate::contract::method::AccountMcpHeaders::NAME => {
             answer::<crate::contract::method::AccountMcpHeaders, _>(raw, |request| account.mcp_headers(request))
                 .await
