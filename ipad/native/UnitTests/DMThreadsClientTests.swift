@@ -92,8 +92,9 @@ final class DMThreadsClientTests: XCTestCase {
             for id in ["dm_skip", "dm_lead"] where path.hasPrefix("/dm/\(id)/messages") {
                 // Newest first; `before` and `after` are exclusive message IDs.
                 historyQueries.append(URLComponents(string: "https://fake" + path)?.query ?? "")
-                // Not an array: the app treats it as a failed read.
-                if olderPagesFail, Self.query(path, "before") != nil { return "unavailable" }
+                // No answer: the request goes on to the network, which a
+                // client without a messaging token refuses (it throws).
+                if olderPagesFail, Self.query(path, "before") != nil { return nil }
                 var rows = Array(summarized(history[id]!).reversed())
                 if let before = Self.query(path, "before"), let index = rows.firstIndex(where: { $0["id"] as? String == before }) {
                     rows = Array(rows[(index + 1)...])
@@ -107,7 +108,7 @@ final class DMThreadsClientTests: XCTestCase {
             if method == "GET", path.hasPrefix("/messages/"), path.contains("/replies") {
                 let root = String(path.dropFirst("/messages/".count).prefix { $0 != "/" })
                 threadReads.append(root)
-                if failingThreadReads.contains(root) { return "unavailable" }
+                if failingThreadReads.contains(root) { return nil }
                 guard let conversation = conversation(holding: root) else { return nil }
                 let rows = history[conversation]!
                 let parent = summarized(rows).first { $0["id"] as? String == root }!
@@ -407,6 +408,7 @@ final class DMThreadsClientTests: XCTestCase {
         server.olderPagesFail = true
         server.failingThreadReads = ["skip-root"]
         let skip = try await open("skip")
+        XCTAssertTrue(server.historyQueries.last?.contains("before=") ?? false, "An older page was asked for and failed")
         XCTAssertTrue(client.historyLoaded(for: skip), "The first page still loads the conversation")
         XCTAssertEqual(client.historyMessages.count, 100)
         XCTAssertEqual(client.messages.map(\.id), [], "Every row read is a reply; none leaks into the main list")
