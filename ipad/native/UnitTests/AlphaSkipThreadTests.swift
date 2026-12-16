@@ -14,9 +14,9 @@ import XCTest
         var reads = 0
         var chatReply: String?
         var chats: [[String]] = []
-        func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> String? {
+        func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> SkipWorkspaceReply? {
             chats.append(history.flatMap { [$0.question, $0.text] } + [question])
-            return chatReply
+            return chatReply.map { SkipWorkspaceReply(text: $0) }
         }
         func send(_ text: String, to lead: RelayAgent, key: String) async -> Bool {
             sent.append((text, lead.name, key))
@@ -201,6 +201,22 @@ import XCTest
     }
 
     // MARK: When Skip can't be reached
+
+    func testWorkspaceLinksAndProposalsAreBoundToKnownAgentsAndSite() throws {
+        let target = agent("orca", address: "orca@windows")
+        let id = UUID().uuidString
+        let action: JSONObject = ["id": id, "agentId": target.id, "message": "Update?", "type": "send_message"]
+        let ref: JSONObject = ["sessionId": "folder/one", "source": "codex", "url": "https://example.org"]
+        let reply = SkipWorkspaceReply(response: [
+            "message": "Found it", "references": [ref, ref, ["sessionId": "..", "source": "claude"]],
+            "actions": [action, action, ["id": UUID().uuidString, "agentId": "unknown",
+                                        "message": "test", "type": "send_message"]]
+        ], roster: [target], workspace: "my-workspace", owner: "owner")
+        XCTAssertEqual(reply.proposals.map(\.id), [id])
+        XCTAssertEqual(reply.proposals.first?.agent.address, target.address)
+        XCTAssertEqual(reply.links.map(\.absoluteString),
+                       [RelaySite.current.origin + "/cloud/dashboard/sessions/folder%2Fone?source=codex&workspace=my-workspace"])
+    }
 
     func testWorkspaceChatWithoutLeadKeepsFollowupsAndResets() async {
         let stub = Stub()

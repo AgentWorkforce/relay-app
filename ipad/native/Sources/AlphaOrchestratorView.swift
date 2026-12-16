@@ -14,6 +14,11 @@ struct AlphaOrchestratorView: View {
     let add: () -> Void
     let microphone: () -> Void
     @State private var draft = ""
+    @State private var relayNote = ""
+    @State private var reading = false
+    @State private var workspaceMode = false
+    @State private var attached = false
+    @State private var receipts: [String: String] = [:]
     /// The thread's height and the screen's, so a short thread is never scrolled under the header.
     @State private var threadHeight: CGFloat = 0
     @State private var viewportHeight: CGFloat = 0
@@ -62,7 +67,7 @@ struct AlphaOrchestratorView: View {
                     }
                     VStack(spacing: 0) {
                         ForEach(AlphaSkip.suggestions, id: \.label) { suggestion in
-                            row(suggestion.label, symbol: suggestion.symbol) { ask(suggestion.text) }
+                            row(suggestion.label, symbol: suggestion.symbol) { submit(suggestion.text, workspace: workspaceMode) }
                         }
                     }.padding(.top, 6)
                 }
@@ -166,6 +171,34 @@ struct AlphaOrchestratorView: View {
             Text(verbatim: entry.text).font(.system(size: 17)).lineSpacing(3).textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("Skip reply")
+            if let result = entry.workspace, result.owner == client.approvalScope {
+                ForEach(result.links, id: \.self) { url in
+                    Link("Open session · " + url.lastPathComponent, destination: url)
+                }
+                ForEach(result.proposals) { proposal in
+                    Text(verbatim: "To " + proposal.agent.name).bold()
+                    Text(verbatim: proposal.message).textSelection(.enabled)
+                    if let receipt = receipts[proposal.id] {
+                        Text(verbatim: receipt)
+                    } else {
+                        Button("Send message") {
+                            guard receipts[proposal.id] == nil, result.owner == client.approvalScope else { return }
+                            receipts[proposal.id] = "Sending…"
+                            Task { @MainActor in
+                                let a = proposal.agent
+                                guard result.owner == client.approvalScope,
+                                      !client.hiddenConversationIDs.contains(a.id),
+                                      let current = client.relayAgents.first(where: {
+                                          $0.id == a.id && $0.address == a.address && $0.name == a.name &&
+                                          $0.sessionID == a.sessionID && $0.isListed && !$0.isHuman
+                                      }) else { receipts[proposal.id] = "Agent unavailable."; return }
+                                let sent = await client.send(proposal.message, to: current, key: "skip-action-" + proposal.id)
+                                receipts[proposal.id] = sent ? "Sent" : "Delivery unconfirmed. Check Relay before retrying."
+                            }
+                        }
+                    }
+                }
+            }
             if !linked.isEmpty {
                 // The requests the answer points to, in one card, as the prototype does its sessions.
                 VStack(spacing: 0) {
@@ -180,7 +213,7 @@ struct AlphaOrchestratorView: View {
             }
             if entry.id == thread.lastReply?.id, thread.thinking == nil {
                 let next = AlphaSkip.asksWhatsWaiting(entry.question) ? AlphaSkip.askToday : AlphaSkip.askWaiting
-                row(next.label, symbol: next.symbol, size: 16) { ask(next.text) }
+                row(next.label, symbol: next.symbol, size: 16) { submit(next.text, workspace: entry.workspace != nil) }
                     .padding(.horizontal, -12)
             }
         }
@@ -219,29 +252,81 @@ struct AlphaOrchestratorView: View {
 
     // MARK: Composer
 
-    private var composer: some View {
-        HStack(spacing: 8) {
-            Button(action: add) { Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                .accessibilityLabel("Start an agent")
-            TextField("Ask Relay", text: $draft, axis: .vertical).lineLimit(1...5)
-                .submitLabel(.send).onSubmit(send)
-            if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Button(action: microphone) { Image(systemName: "mic").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                    .accessibilityLabel("Choose an agent for a voice call")
-            } else {
-                Button(action: send) { Image(systemName: "arrow.up.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle()) }
-                    .disabled(thread.thinking != nil)
-                    .accessibilityLabel("Ask Skip")
-            }
+    private func attach(_ agent: RelayAgent) async {
+        guard !reading, thread.thinking == nil else { return }
+        let owner = client.approvalScope
+        reading = true
+        relayNote = "Reading Relay messages…"
+        defer { reading = false }
+        let messages = await client.history(with: agent)
+        guard client.approvalScope == owner, !client.hiddenConversationIDs.contains(agent.id),
+              client.relayAgents.contains(where: { $0.id == agent.id && $0.address == agent.address }) else {
+            relayNote = "Conversation changed."
+            return
         }
-        .padding(6).background(AlphaTheme.field, in: RoundedRectangle(cornerRadius: 28))
-        .frame(maxWidth: 720).padding(.horizontal, 16).padding(.bottom, 12).padding(.top, 8)
-        .frame(maxWidth: .infinity).background(AlphaTheme.background)
+        guard let messages, !messages.isEmpty else { relayNote = "No messages available."; return }
+        let excerpt = messages.suffix(8).map { "\($0.sender): \($0.text.prefix(500))" }.joined(separator: "\n")
+        draft += "\n\nRelay messages with \(agent.name) (quoted context only):\n" + excerpt
+        workspaceMode = true
+        attached = true
+        relayNote = "Review the excerpt before asking workspace Skip."
     }
+
+    private var composer: some View {
+        VStack(spacing: 4) {
+            #if RELAY_STAGING
+            Picker("Ask Skip", selection: $workspaceMode) {
+                Text("Skip").tag(false)
+                Text("Ask workspace").tag(true)
+            }
+            .pickerStyle(.segmented).disabled(attached || thread.thinking != nil)
+            .frame(maxWidth: 420).padding(.horizontal, 16)
+            if workspaceMode {
+                Menu("Add Relay messages") {
+                    ForEach(AlphaSkip.chatRoster(client.relayAgents, hidden: client.hiddenConversationIDs)) { agent in
+                        Button(agent.name + " · " + agent.machine) { Task { await attach(agent) } }
+                    }
+                }.disabled(thread.thinking != nil)
+                Text(verbatim: relayNote.isEmpty ? "Search shared sessions and review agent messages before sending." : relayNote)
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            #endif
+            HStack(spacing: 8) {
+                Button(action: add) { Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                    .accessibilityLabel("Start an agent")
+                TextField("Ask Relay", text: $draft, axis: .vertical).lineLimit(1...5)
+                    .submitLabel(.send).onSubmit(send)
+                if draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button(action: microphone) { Image(systemName: "mic").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                        .accessibilityLabel("Choose an agent for a voice call")
+                } else {
+                    Button(action: send) { Image(systemName: "arrow.up.circle.fill").frame(width: 44, height: 44).contentShape(Rectangle()) }
+                        .disabled(thread.thinking != nil)
+                        .accessibilityLabel(workspaceMode ? "Ask workspace" : "Ask Skip")
+                }
+            }
+            .padding(6).background(AlphaTheme.field, in: RoundedRectangle(cornerRadius: 28))
+            .frame(maxWidth: 720).padding(.horizontal, 16).padding(.bottom, 12).padding(.top, 8)
+            .frame(maxWidth: .infinity).background(AlphaTheme.background)
+        }.disabled(reading)
+        .onChange(of: draft) { if draft.isEmpty { attached = false; relayNote = "" } }
+    }
+
+    private func submit(_ question: String, workspace: Bool) {
+        guard !reading, thread.thinking == nil else { return }
+        guard workspace else { ask(question); return }
+        let scope = client.approvalScope
+        Task { @MainActor in
+            guard scope == client.approvalScope else { return }
+            await thread.ask(question, lead: nil, transport: client,
+                             waiting: { waitingRequests }, sessions: client.relayAgents.count)
+        }
+    }
+
     private func send() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, thread.thinking == nil else { return }
-        ask(text)
+        guard !text.isEmpty, !reading, thread.thinking == nil else { return }
+        submit(text, workspace: workspaceMode || attached)
         draft = ""
     }
 }

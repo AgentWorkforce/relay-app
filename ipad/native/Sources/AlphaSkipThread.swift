@@ -108,7 +108,7 @@ enum AlphaSkip {
 
 /// How the thread reaches Skip. `RelayClient` in the app; a stub in unit tests.
 @MainActor protocol AlphaSkipTransport {
-    func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> String?
+    func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> SkipWorkspaceReply?
     /// One POST of the question. `key` lets the relay recognise a send it already applied.
     func send(_ text: String, to lead: RelayAgent, key: String) async -> Bool
     /// The DM history with Skip, oldest first; empty when there is no thread yet, nil when it could not be read.
@@ -117,7 +117,7 @@ enum AlphaSkip {
 
 extension RelayClient: AlphaSkipTransport {
     #if !RELAY_STAGING
-    func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> String? { nil }
+    func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> SkipWorkspaceReply? { nil }
     #endif
     func send(_ text: String, to lead: RelayAgent, key: String) async -> Bool {
         if case .accepted = await send(text, attachments: [], to: lead, idempotencyKey: key, alerts: false) { return true }
@@ -161,6 +161,7 @@ extension RelayClient: AlphaSkipTransport {
         let text: String
         /// For a reply or a problem, the question it answers.
         let question: String
+        var workspace: SkipWorkspaceReply? = nil
     }
 
     @Published private(set) var entries: [Entry] = []
@@ -208,7 +209,7 @@ extension RelayClient: AlphaSkipTransport {
                waiting: @escaping @MainActor () -> [OwnerApprovalRequest], sessions: Int) async {
         guard thinking == nil, case .problem(let problem) = entry.kind, entries.last == entry else { return }
         entries.removeLast()
-        await run(entry.question, lead: lead, transport: transport, waiting: waiting, sessions: sessions,
+        await run(entry.question, lead: problem == .chatFailed ? nil : lead, transport: transport, waiting: waiting, sessions: sessions,
                   resend: problem != .noReply)
     }
 
@@ -227,20 +228,20 @@ extension RelayClient: AlphaSkipTransport {
         let current = { [weak self] in self?.generation == mine }
         thinking = AlphaSkip.checking(question, openRequests: waiting().count, sessions: sessions)
         defer { if current() { thinking = nil } }
-        func answer(_ text: String) {
+        func answer(_ text: String, result: SkipWorkspaceReply? = nil) {
             let linked = AlphaSkip.linked(reply: text, question: question, waiting: waiting())
             append(.reply(linked: linked, offersInbox: !linked.isEmpty || AlphaSkip.asksWhatsWaiting(question)),
-                   text: text, question: question)
+                   text: text, question: question, result: result)
         }
         guard let lead else {
             // A delayed DM may still arrive. Never replay it through chat.
             guard resend else { return problem(.noReply, question) }
-            let history = entries.filter { if case .reply = $0.kind { return true }; return false }
+            let history = entries.filter { $0.workspace != nil }
             do {
                 let reply = try await transport.workspaceChat(question, history: Array(history.suffix(3)))
                 guard current(), !Task.isCancelled else { return }
                 guard let reply else { return problem(.noLead, question) }
-                answer(reply)
+                answer(reply.text, result: reply)
             } catch {
                 if current(), !Task.isCancelled { problem(.chatFailed, question) }
             }
@@ -280,8 +281,8 @@ extension RelayClient: AlphaSkipTransport {
         append(.problem(problem), text: text, question: question)
     }
 
-    private func append(_ kind: Entry.Kind, text: String, question: String) {
+    private func append(_ kind: Entry.Kind, text: String, question: String, result: SkipWorkspaceReply? = nil) {
         counter += 1
-        entries.append(Entry(id: "skip-\(counter)", kind: kind, text: text, question: question))
+        entries.append(Entry(id: "skip-\(counter)", kind: kind, text: text, question: question, workspace: result))
     }
 }

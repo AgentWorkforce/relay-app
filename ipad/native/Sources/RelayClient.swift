@@ -3270,7 +3270,7 @@ extension SessionFork {
 
 #if RELAY_STAGING
 extension RelayClient {
-    func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> String? {
+    func workspaceChat(_ question: String, history: [AlphaSkipThread.Entry]) async throws -> SkipWorkspaceReply? {
         #if DEBUG
         if RelayUITestFixture.enabled || AlphaSkipFixture.enabled { return nil }
         #endif
@@ -3306,13 +3306,12 @@ extension RelayClient {
         }
         try Task.checkCancellation()
         guard approvalScope == owner else { throw CancellationError() }
-        let text = AlphaSkip.visibleReply(response["message"] as? String ?? "")
-        // Proposals are never executed by this read-only chat.
-        if let actions = response["actions"] as? [JSONObject], !actions.isEmpty {
-            return [text, "Skip suggested a message. Nothing was sent."].filter { !$0.isEmpty }.joined(separator: "\n\n")
+        let reply = SkipWorkspaceReply(response: response, roster: Array(roster.prefix(agents.count)),
+                                       workspace: workspace, owner: owner)
+        guard !reply.text.isEmpty || !reply.proposals.isEmpty || !reply.links.isEmpty else {
+            throw RelayAPIError(message: "Empty Skip reply.")
         }
-        guard !text.isEmpty else { throw RelayAPIError(message: "Empty Skip reply.") }
-        return text
+        return reply
     }
 }
 #endif
