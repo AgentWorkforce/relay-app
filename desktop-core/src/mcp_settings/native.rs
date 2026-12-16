@@ -277,6 +277,7 @@ impl Installer {
                     args: crate::copilot_dispatch::peer::arguments(
                         pinned,
                         self.copilot_development(),
+                        self.copilot_session_socket().as_deref(),
                     ),
                 },
             ),

@@ -391,7 +391,11 @@ from a field the hook does not provide.
 Choose **GitHub Copilot** in provider setup and start a new chat
 with the **Copilot** harness. On macOS and Windows the native `~/.copilot/mcp-config.json`
 uses the running app's `copilot-mcp` stdio bridge, pinned to the selected site,
-account and workspace. The legacy VS Code global user configuration retains
+account and workspace (`copilot-mcp --site <origin> --workspace <id> --account
+<id> [--socket <path>] [--dev]`). A site profile build adds `--socket` with its
+own absolute session socket, as it does for `cursor-mcp` and `antigravity-mcp`;
+Agent Relay's own builds omit it and the helper finds its core through the
+build's pointer. The legacy VS Code global user configuration retains
 HTTP for ordinary workspace tools under the distinct `relayhistory` server name.
 VS Code can forward its global MCP configuration into the native harness and
 stores root enablement by name, so using `agentrelay` for both would collide.

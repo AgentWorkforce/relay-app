@@ -14,7 +14,7 @@ fn config(helper: PathBuf) -> HostedConfig {
         bearer_token_file: None,
         copilot_stdio: Some(CopilotStdio {
             command: helper,
-            args: crate::copilot_dispatch::peer::arguments(&binding, false),
+            args: crate::copilot_dispatch::peer::arguments(&binding, false, None),
         }),
         cursor_stdio: None,
         antigravity_stdio: None,
@@ -226,4 +226,53 @@ fn cursor_helper_entries_are_managed_only_in_their_exact_shape() {
     assert!(!managed(
         &json!({"command": "helper", "args": crate::cursor_dispatch::arguments(&binding, false, None)})
     ));
+}
+
+#[test]
+fn copilot_helper_entries_take_a_profile_socket_only_in_their_exact_shape() {
+    let home = tempfile::tempdir().unwrap();
+    let helper = home.path().join("helper");
+    fs::write(&helper, "synthetic helper").unwrap();
+    let binding = crate::mcp_settings::Binding {
+        site_url: "https://agentrelay.com".into(),
+        workspace_id: "synthetic-workspace".into(),
+        account_id: "synthetic-user".into(),
+    };
+    let endpoint = binding.endpoint().unwrap();
+    let socket = home.path().join("relay.sock");
+    let entry = |args: Vec<String>| {
+        let mut entry = config(helper.clone()).entry(Provider::CopilotHarness);
+        entry["args"] = json!(args);
+        entry
+    };
+    let managed = |entry: &Value| managed_stdio(entry, Some(&endpoint), Some(&helper));
+    let arguments = |dev, socket| crate::copilot_dispatch::peer::arguments(&binding, dev, socket);
+    let plain = arguments(false, None);
+    assert!(managed(&entry(plain.clone())));
+    assert!(managed(&entry(arguments(true, None))));
+    assert!(managed(&entry(arguments(false, Some(&socket)))));
+    assert!(managed(&entry(arguments(true, Some(&socket)))));
+    assert!(!managed_stdio(
+        &entry(arguments(false, Some(&socket))),
+        Some("https://agentrelay.com/elsewhere"),
+        Some(&helper)
+    ));
+    let mut relative = plain.clone();
+    relative.extend(["--socket".into(), "relay.sock".into()]);
+    assert!(!managed(&entry(relative)));
+    let mut repeated = arguments(false, Some(&socket));
+    repeated.extend(["--socket".into(), socket.to_string_lossy().into_owned()]);
+    assert!(!managed(&entry(repeated)));
+    let mut missing = plain.clone();
+    missing.push("--socket".into());
+    assert!(!managed(&entry(missing)));
+    let mut dev_first = arguments(true, None);
+    dev_first.extend(["--socket".into(), socket.to_string_lossy().into_owned()]);
+    assert!(!managed(&entry(dev_first)), "--socket comes before --dev");
+    let mut extra = arguments(false, Some(&socket));
+    extra.push("--verbose".into());
+    assert!(!managed(&entry(extra)));
+    let mut cursor = arguments(false, Some(&socket));
+    cursor[0] = "cursor-mcp".into();
+    assert!(!managed(&entry(cursor)));
 }

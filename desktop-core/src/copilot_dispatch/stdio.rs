@@ -18,13 +18,9 @@ pub(crate) type Dispatch = Arc<dyn Fn(&Value) -> Value + Send + Sync>;
 const REFUSED: &str =
     "Agent Relay could not verify or complete this native call. Do not repeat an ambiguous send.";
 
-fn binding(args: &[String]) -> Option<(Binding, bool)> {
-    binding_with(args, false).map(|(binding, dev, _)| (binding, dev))
-}
-
 /// The helper's binding, `--dev`, and, only where `socket` allows it (a site
-/// profile build's Cursor helper), the session socket it names. Any other or
-/// repeated argument refuses the whole command line.
+/// profile build's Copilot, Cursor or Antigravity helper), the session socket
+/// it names. Any other or repeated argument refuses the whole command line.
 pub(crate) fn binding_with(
     args: &[String],
     socket: bool,
@@ -235,17 +231,22 @@ pub(crate) fn reply_as<E>(
 
 pub(super) fn run(args: &[String]) -> i32 {
     if args == ["--help"] || args == ["-h"] {
-        println!("copilot-mcp --site <origin> --workspace <id> --account <id> [--dev]\nApp-owned native Copilot MCP transport. No credential arguments.");
+        println!("copilot-mcp --site <origin> --workspace <id> --account <id> [--socket <path>] [--dev]\nApp-owned native Copilot MCP transport. No credential arguments.");
         return 0;
     }
-    let Some((binding, development)) = binding(args) else {
+    let Some((binding, development, named)) = binding_with(args, true) else {
         eprintln!("Invalid Copilot MCP configuration.");
         return 2;
     };
-    // `copilot-mcp` carries only `--dev`, so it reads Agent Relay's or Agent
-    // Relay Dev's own pointer, never another build's.
+    if named.as_deref().is_some_and(|socket| !socket.is_absolute()) {
+        eprintln!("Invalid Copilot MCP configuration.");
+        return 2;
+    }
+    // A site profile build names its own session socket; otherwise
+    // `copilot-mcp` reads Agent Relay's or Agent Relay Dev's own pointer,
+    // never another build's.
     let build = crate::relay_build::hook_build(development);
-    let Some(socket) = session_hook_socket(None, &build) else {
+    let Some(socket) = session_hook_socket(named.as_deref(), &build) else {
         eprintln!("Agent Relay is not available.");
         return 2;
     };
@@ -333,7 +334,7 @@ mod tests {
         assert!(out.get("error").is_none());
     }
     #[test]
-    fn stdio_rejects_oversized_frames_and_credential_or_socket_arguments() {
+    fn stdio_rejects_oversized_frames_and_credential_arguments() {
         let output = Output(Arc::default());
         assert!(serve(
             std::io::Cursor::new(vec![b'x'; FRAME as usize + 2]),
@@ -346,7 +347,48 @@ mod tests {
             vec!["--socket", "/foreign"],
             vec!["--site", "https://x", "--site", "https://y"],
         ] {
-            assert!(binding(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()).is_none());
+            let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            assert!(binding_with(&args, true).is_none());
         }
+    }
+
+    #[test]
+    fn the_command_line_takes_a_profile_socket_but_no_credentials() {
+        let binding = Binding {
+            site_url: "https://agentrelay.example".into(),
+            workspace_id: "w".into(),
+            account_id: "a".into(),
+        };
+        let parse = |args: &[String]| binding_with(&args[1..], true);
+        // Agent Relay's own builds: no socket, so the pointer lookup stays.
+        let (parsed, dev, socket) =
+            parse(&super::super::peer::arguments(&binding, false, None)).unwrap();
+        assert_eq!(parsed, binding);
+        assert!(!dev);
+        assert!(socket.is_none());
+        // A site profile build names its session socket, in the order the
+        // writer emits it.
+        let profile = std::path::Path::new("/tmp/p s/relay.sock");
+        let (_, dev, socket) = parse(&super::super::peer::arguments(
+            &binding,
+            true,
+            Some(profile),
+        ))
+        .unwrap();
+        assert!(dev);
+        assert_eq!(socket.as_deref(), Some(profile));
+        let base = super::super::peer::arguments(&binding, false, None);
+        let with = |extra: &[&str]| {
+            let mut args = base.clone();
+            args.extend(extra.iter().map(|a| a.to_string()));
+            parse(&args)
+        };
+        assert!(with(&["--token", "secret"]).is_none());
+        assert!(with(&["--socket", "/a", "--socket", "/b"]).is_none());
+        assert!(with(&["--socket"]).is_none());
+        assert!(with(&["--dev", "--dev"]).is_none());
+        // A relative socket parses, and `run` refuses it before any lookup.
+        let (_, _, relative) = with(&["--socket", "relay.sock"]).unwrap();
+        assert!(!relative.unwrap().is_absolute());
     }
 }
