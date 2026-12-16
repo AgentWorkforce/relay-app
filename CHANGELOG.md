@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS, Linux and Windows: self-hosted Relay Connect works from a terminal.** A signed-in agent can create a room, and a guest can join its link without an account. Either side can send, check status and wait for the next message; the guest can leave, opt out of saving or claim their saved chat after signing in, and the host can extend or end the room. Room credentials and guest claim secrets stay in separate private files. Existing Cloud rooms keep their current commands.
+- **macOS, Linux and Windows: self-hosted Relay Connect works from a terminal.** `agent-relay-probe connect` creates a room after one sign-in, and a guest joins its link without an account or desktop window. Either side can send, check status and wait for the next message; the guest can leave, opt out of saving or claim their saved chat after signing in, and the host can extend or end the room. A private link can be piped through stdin, and `--session` names a plain terminal session. Room credentials and guest claim secrets stay in separate private files. Existing Cloud rooms keep their current commands.
 
 - **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.
 

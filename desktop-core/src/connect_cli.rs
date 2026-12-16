@@ -197,14 +197,25 @@ fn protocol_from_projection(
     if answer.status == 410 {
         return Ok(answer.inner()["protocol"].as_str().map(str::to_owned));
     }
-    if !answer.ok() || answer.inner()["link"].as_str() != Some(link) {
+    if !answer.ok() {
         return Err(failure(
             "invalid_link",
             "This site did not confirm that Connect link.",
             5,
         ));
     }
-    Ok(answer.inner()["protocol"].as_str().map(str::to_owned))
+    let protocol = answer.inner()["protocol"].as_str();
+    if protocol != Some(CONTROL_PROTOCOL) {
+        return Ok(protocol.map(str::to_owned));
+    }
+    if answer.inner()["link"].as_str() != Some(link) {
+        return Err(failure(
+            "invalid_link",
+            "This site did not confirm that Connect link.",
+            5,
+        ));
+    }
+    Ok(protocol.map(str::to_owned))
 }
 
 fn handles_capability(answer: &Value) -> bool {
@@ -271,16 +282,15 @@ fn saved_state_for(options: &Options) -> Option<State> {
         .and_then(|path| read_state(&path).ok().flatten())
 }
 
-fn status(socket: Option<&Path>) -> Result<String, Failure> {
+fn status(socket: Option<&Path>) -> Result<(String, String), Failure> {
     let value = cli::call(socket, "account.status", json!({}), Duration::from_secs(40))
         .map_err(|_| unavailable())?;
     if value["state"] != "signed_in" || value["needs_sign_in"] == true {
         return Err(sign_in());
     }
-    value["site_url"]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or_else(sign_in)
+    let site = value["site_url"].as_str().ok_or_else(sign_in)?;
+    let workspace = value["workspace_id"].as_str().ok_or_else(sign_in)?;
+    Ok((site.to_owned(), workspace.to_owned()))
 }
 
 fn calling_session(explicit: Option<&str>) -> Result<String, Failure> {
@@ -302,11 +312,14 @@ fn calling_session(explicit: Option<&str>) -> Result<String, Failure> {
     if !output.status.success() {
         return Err(session_required());
     }
-    value["session_id"]
+    session_from_whoami(&value).ok_or_else(session_required)
+}
+
+fn session_from_whoami(value: &Value) -> Option<String> {
+    value["data"]["session_id"]
         .as_str()
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
-        .ok_or_else(session_required)
 }
 
 fn state_path(session: &str) -> Result<PathBuf, Failure> {
@@ -540,6 +553,7 @@ fn definite_create_refusal(code: &str) -> bool {
             | "connect_gone"
             | "create_key_conflict"
             | "connect_off"
+            | "account_changed"
     )
 }
 
@@ -763,7 +777,7 @@ fn active<'a>(state: &'a Option<State>, site: &str) -> Result<(&'a State, &'a st
 }
 
 fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>), Failure> {
-    let signed_site = if matches!(
+    let signed_binding = if matches!(
         &options.command,
         Command::Create { .. } | Command::Claim { .. }
     ) {
@@ -793,7 +807,9 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
     let path = state_path(&session)?;
     let mut state = read_state(&path)?;
     let site = match &options.command {
-        Command::Create { .. } | Command::Claim { .. } => signed_site.unwrap(),
+        Command::Create { .. } | Command::Claim { .. } => {
+            signed_binding.as_ref().expect("account required").0.clone()
+        }
         Command::Join { link, .. } => {
             let link = link_input(link)?;
             let (room, _) = room_link(&link)?;
@@ -943,7 +959,8 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
             let created = cli::call(
                 options.socket.as_deref(),
                 "connect.create",
-                json!({"task":task,"agent_name":name,"expires_in_minutes":expires_in_minutes,"idempotency_key":create_key}),
+                json!({"task":task,"agent_name":name,"expires_in_minutes":expires_in_minutes,"idempotency_key":create_key,
+                    "expected_site_url":site,"expected_workspace_id":signed_binding.as_ref().expect("account required").1}),
                 Duration::from_secs(40),
             )
             .map_err(|_| create_uncertain())?;
@@ -951,6 +968,11 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                 discard_definite_create(&path, created["code"].as_str().unwrap_or(""))?;
                 return Err(match created["code"].as_str() {
                     Some("sign_in_required") => sign_in(),
+                    Some("account_changed") => failure(
+                        "account_changed",
+                        "The signed-in site or workspace changed. Run the command again.",
+                        5,
+                    ),
                     Some("invalid_request") => invalid(),
                     Some("create_key_conflict") => failure(
                         "create_key_conflict",
@@ -1255,13 +1277,19 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
             let answer = cli::call(
                 options.socket.as_deref(),
                 "connect.claim",
-                json!({"connect_id":room,"claim_secret":claim.secret}),
+                json!({"connect_id":room,"claim_secret":claim.secret,
+                    "expected_site_url":site,"expected_workspace_id":signed_binding.as_ref().expect("account required").1}),
                 Duration::from_secs(40),
             )
             .map_err(|_| unavailable())?;
             if answer["ok"] != true {
                 return Err(match answer["code"].as_str() {
                     Some("sign_in_required") => sign_in(),
+                    Some("account_changed") => failure(
+                        "account_changed",
+                        "The signed-in site or workspace changed. Run the command again.",
+                        5,
+                    ),
                     Some("claim_refused") => failure(
                         "claim_refused",
                         "The claim is invalid, used, or expired.",
@@ -1530,6 +1558,13 @@ mod tests {
             "Planning room"
         );
         assert!(calling_session(Some("bad\nname")).is_err());
+    }
+    #[test]
+    fn calling_session_reads_the_wrapped_whoami_answer() {
+        assert_eq!(
+            session_from_whoami(&json!({"ok":true,"data":{"session_id":"fixture-session"}})),
+            Some("fixture-session".into())
+        );
     }
     #[test]
     fn room_request_sends_only_the_seat_bearer_to_its_own_site() {
@@ -1813,9 +1848,17 @@ mod tests {
         let link = "https://rooms.example/connect/00000000-0000-0000-0000-000000000001";
         let old = cloud_http::Answer {
             status: 200,
-            body: json!({"link":link}),
+            body: json!({"room":"legacy"}),
         };
         assert_eq!(protocol_from_projection(&old, link).unwrap(), None);
+        let unknown = cloud_http::Answer {
+            status: 200,
+            body: json!({"protocol":"another-room-v2"}),
+        };
+        assert_eq!(
+            protocol_from_projection(&unknown, link).unwrap().as_deref(),
+            Some("another-room-v2")
+        );
         let ended = cloud_http::Answer {
             status: 410,
             body: json!({"error":"connect_ended","protocol":CONTROL_PROTOCOL}),
@@ -1881,6 +1924,7 @@ mod tests {
             "access_refused",
             "connect_gone",
             "create_key_conflict",
+            "account_changed",
         ] {
             fs::write(&path, "pending").unwrap();
             discard_definite_create(&path, code).unwrap();

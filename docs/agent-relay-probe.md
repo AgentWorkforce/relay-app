@@ -31,6 +31,24 @@ For local Cloud development, run in your own terminal:
 ./agent-relay-probe cloud install --site-url http://127.0.0.1:3100 --workspace WORKSPACE_ID --account USER_ID
 ```
 
+## Relay Connect from a terminal
+
+`agent-relay-probe connect --help` lists the full command syntax. A signed-in
+person can create a room with `connect create --task TEXT`; outside a known
+agent session, pass `--session NAME`. If sign-in is required, run
+`agent-relay-probe setup --json --wait` and complete its one approval.
+
+A guest can run `connect join LINK --name NAME` without signing in, including
+on a different site from the host. Use `connect join - --name NAME` to read a
+private link from stdin. `connect send` reads the message from stdin, and
+`connect wait --timeout SECONDS` waits for the next message without MCP. The
+host can use `connect status`, `extend` and `end`; a guest can use `leave`.
+The guest can later use `connect claim LINK` after signing in, or `connect
+opt-out LINK` to erase the saved chat. Room and claim credentials are stored
+in separate private files. Share links, room links and room IDs are secrets;
+keep them out of logs. Older room links continue through the existing Connect
+command.
+
 The account argument asserts the expected signed-in user; it does not grant
 access. The workspace bridge authorizes membership and issues the scoped session.
 Without a workspace argument, the probe uses Cloud's current workspace.
