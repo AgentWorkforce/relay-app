@@ -35,17 +35,16 @@ rust_roots = ["src"]
 "src/history/delivery/feed.rs" = 816
 "src/history/delivery/sessions.rs" = 595
 "src/history/delivery/worker.rs" = 1019
-"src/history/destination.rs" = 1122
+"src/history/destination.rs" = 1111
 "src/history/probe.rs" = 603
-"src/history/probe/bridge.rs" = 770
+"src/history/probe/bridge.rs" = 764
 "src/history/probe/collector.rs" = 846
 "src/history/probe/live.rs" = 754
-"src/history/uploader.rs" = 763
+"src/history/uploader.rs" = 747
 "src/telemetry.rs" = 781
 
 [baseline.cyclomatic]
 "src/account.rs::Account::connect" = 46
-"src/account_methods.rs::account_call" = 23
 "src/history/delivery.rs::recover_conflict_classified" = 27
 "src/history/delivery.rs::set_session_excluded_in_transaction" = 41
 "src/history/delivery.rs::settle" = 25
@@ -58,7 +57,6 @@ rust_roots = ["src"]
 "src/history/probe.rs::connect" = 42
 "src/history/probe/bridge.rs::apply_plan_with_cloud" = 32
 "src/history/probe/bridge.rs::change_with_cloud" = 35
-"src/history/probe/bridge.rs::sessions" = 23
 "src/history/probe/flush.rs::prepare_state_directory" = 28
 "src/history/probe/live.rs::poll_members" = 37
 "src/history/probe/session_reset.rs::recover_with" = 25
@@ -208,8 +206,6 @@ rust_roots = ["src"]
 "src/telemetry.rs::Telemetry::record" = 1
 "src/telemetry.rs::Telemetry::set_enabled" = 1
 
-[baseline.allow]
-
 [baseline.bare_panic]
 "src/account.rs::Account::adopt_workspace" = 1
 "src/account.rs::Account::announce" = 1
@@ -267,8 +263,6 @@ rust_roots = ["src"]
 "src/history/uploader.rs::Uploader::sessions_list" = 5
 "src/history/uploader/process_io.rs::Capture::finish" = 1
 "src/history/uploader/process_io.rs::Capture::start" = 1
-
-[baseline.bare_allow]
 
 [baseline.pub_wrapper]
 "src/account.rs::Account::attach" = 1

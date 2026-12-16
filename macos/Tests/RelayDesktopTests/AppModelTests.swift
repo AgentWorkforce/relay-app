@@ -93,6 +93,191 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(AppModel.uploaderSafetyNet, 60_000_000_000)
     }
 
+    func testOwnRemovalNeedsFreshExplicitWorkspaceCapability() async throws {
+        let status = Locked<[String: Any]>([
+            "running": true, "paused": false, "sharing_mode": "new", "directory": "/tmp/install",
+            "collector_replacing": false, "collector_outdated": false,
+            "delivery": ["bootstrap_complete": true, "pending_records": 0, "acknowledged_records": 0,
+                         "quarantined_records": 0, "skipped_records": 0, "unqueued_changes": 0],
+            "sessions": ["total": 1, "shared": 1, "excluded": 0], "stage": "up_to_date",
+            "needs_start": false, "journal_full": false, "upgrading": false, "stalled": false,
+        ])
+        core.on("uploader.status") { _ in status.value }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.phase == .attached && model.status != nil }
+        XCTAssertTrue(ready)
+        XCTAssertFalse(model.ownRemovalCapability)
+        XCTAssertTrue(model.canDeleteFromCloud)
+
+        status.value["workspace_capabilities"] = ["own_upload_removal": true]
+        await model.refreshStatus()
+        XCTAssertTrue(model.ownRemovalCapability)
+        XCTAssertTrue(model.canDeleteFromCloud)
+        status.value["workspace_capabilities"] = ["own_upload_removal": "future"]
+        await model.refreshStatus()
+        XCTAssertFalse(model.ownRemovalCapability)
+        status.value["workspace_capabilities"] = ["own_upload_removal": true]
+        await model.refreshStatus()
+        XCTAssertTrue(model.ownRemovalCapability)
+        let originalIdentity = try XCTUnwrap(model.ownRemovalIdentity)
+        status.value["workspace_capabilities"] = nil
+        var anotherAccount = FakeCore.signedIn
+        anotherAccount["person"] = ["id": "user_2", "name": "Bea", "email": "bea@example.com"]
+        anotherAccount["workspace_id"] = "another-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 3, account: anotherAccount))
+        let changedIdentity = await eventually { model.ownRemovalIdentity?.person == "user_2" }
+        XCTAssertTrue(changedIdentity)
+        XCTAssertNotEqual(model.ownRemovalIdentity, originalIdentity)
+        XCTAssertFalse(model.ownRemovalCapability)
+        XCTAssertTrue(model.canDeleteFromCloud)
+        status.value["workspace_capabilities"] = ["own_upload_removal": true]
+        await model.refreshStatus()
+        XCTAssertTrue(model.ownRemovalCapability)
+        let secondIdentity = try XCTUnwrap(model.ownRemovalIdentity)
+        anotherAccount["workspace_id"] = "third-workspace"
+        core.setStatus(FakeCore.snapshot(revision: 4, account: anotherAccount))
+        let changedWorkspace = await eventually { model.ownRemovalIdentity?.workspace == "third-workspace" }
+        XCTAssertTrue(changedWorkspace)
+        XCTAssertNotEqual(model.ownRemovalIdentity, secondIdentity)
+        XCTAssertFalse(model.ownRemovalCapability)
+
+        status.value["workspace_capabilities"] = ["own_upload_removal": "future"]
+        await model.refreshStatus()
+        XCTAssertFalse(model.ownRemovalCapability)
+        XCTAssertTrue(model.canDeleteFromCloud)
+
+        status.value["workspace_capabilities"] = ["own_upload_removal": false]
+        await model.refreshStatus()
+        XCTAssertFalse(model.ownRemovalCapability)
+    }
+
+    func testOwnRemovalRequestKeepsConfirmedAccountAcrossDispatch() async throws {
+        let status = Locked<[String: Any]>([
+            "running": true, "paused": false, "sharing_mode": "new", "directory": "/tmp/install",
+            "collector_replacing": false, "collector_outdated": false,
+            "delivery": ["bootstrap_complete": true, "pending_records": 0, "acknowledged_records": 0,
+                         "quarantined_records": 0, "skipped_records": 0, "unqueued_changes": 0],
+            "sessions": ["total": 1, "shared": 1, "excluded": 0], "stage": "up_to_date",
+            "needs_start": false, "journal_full": false, "upgrading": false, "stalled": false,
+            "workspace_capabilities": ["own_upload_removal": true],
+        ])
+        core.on("uploader.status") { _ in status.value }
+        let release = DispatchSemaphore(value: 0)
+        defer { release.signal() }
+        core.on("uploader.sessions.own_removal") { _ in
+            release.wait()
+            return ["updated": true]
+        }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.phase == .attached && model.ownRemovalCapability }
+        XCTAssertTrue(ready)
+        let a = try XCTUnwrap(model.ownRemovalIdentity)
+        var bAccount = FakeCore.signedIn
+        bAccount["person"] = ["id": "user_2", "name": "Bea", "email": "bea@example.com"]
+        core.setStatus(FakeCore.snapshot(revision: 3, account: bAccount))
+        let changedToB = await eventually { model.ownRemovalIdentity?.person == "user_2" }
+        XCTAssertTrue(changedToB)
+        let refused = await model.removeOwnUpload(source: "codex", sessionID: "one", expected: a)
+        XCTAssertEqual(refused, .accountChanged)
+        XCTAssertEqual(core.callCount("uploader.sessions.own_removal"), 0)
+
+        await model.refreshStatus()
+        let b = try XCTUnwrap(model.ownRemovalIdentity)
+        let request = Task { await model.removeOwnUpload(source: "codex", sessionID: "one", expected: b) }
+        let dispatched = await eventually { self.core.callCount("uploader.sessions.own_removal") == 1 }
+        XCTAssertTrue(dispatched)
+        let params = try XCTUnwrap(core.lastParams("uploader.sessions.own_removal"))
+        XCTAssertEqual(params["expected_account_id"] as? String, "user_2")
+        XCTAssertEqual(params["expected_workspace_id"] as? String, b.workspace)
+        XCTAssertEqual(params["expected_site_url"] as? String, b.site)
+        core.setStatus(FakeCore.snapshot(revision: 4, account: FakeCore.signedIn))
+        let returnedToA = await eventually { model.ownRemovalIdentity?.person == "user_1" }
+        XCTAssertTrue(returnedToA)
+        release.signal()
+        let outcome = await request.value
+        XCTAssertEqual(outcome, .accountChanged)
+        XCTAssertEqual(core.callCount("uploader.sessions.own_removal"), 1)
+    }
+
+    func testOwnRemovalKeepsCatalogAndReportsOnlyUpdatedTrue() async throws {
+        let status = Locked<[String: Any]>([
+            "running": true, "paused": false, "sharing_mode": "new", "directory": "/tmp/install",
+            "collector_replacing": false, "collector_outdated": false,
+            "delivery": ["bootstrap_complete": true, "pending_records": 0, "acknowledged_records": 0,
+                         "quarantined_records": 0, "skipped_records": 0, "unqueued_changes": 0],
+            "sessions": ["total": 1, "shared": 1, "excluded": 0], "stage": "up_to_date",
+            "needs_start": false, "journal_full": false, "upgrading": false, "stalled": false,
+            "workspace_capabilities": ["own_upload_removal": true],
+        ])
+        let blockStatus = Locked(false)
+        let releaseStatus = DispatchSemaphore(value: 0)
+        defer { releaseStatus.signal() }
+        core.on("uploader.status") { _ in
+            if blockStatus.value { releaseStatus.wait() }
+            return status.value
+        }
+        let reply = Locked<[String: Any]>(["updated": false])
+        core.on("uploader.sessions.own_removal") { _ in reply.value }
+        core.setStatus(FakeCore.snapshot(revision: 2, account: FakeCore.signedIn))
+        let model = model()
+        await model.bootstrapIfNeeded()
+        defer { model.shutdown() }
+        let ready = await eventually { model.phase == .attached && model.ownRemovalCapability }
+        XCTAssertTrue(ready)
+        await model.refreshStatus()
+        let reads = core.callCount("uploader.status")
+        blockStatus.value = true
+        let refresh = Task { await model.refreshStatus() }
+        let started = await eventually { self.core.callCount("uploader.status") > reads }
+        XCTAssertTrue(started)
+        XCTAssertTrue(model.ownRemovalCapability, "an in-flight refresh must keep the last capability")
+        await model.refreshStatus()
+        XCTAssertEqual(core.callCount("uploader.status"), reads + 1, "status refresh is single-flight")
+        blockStatus.value = false
+        releaseStatus.signal()
+        await refresh.value
+        let upload = UploadSession(included: true, isAgent: false, sessionId: "one", source: "codex", status: .uploaded, title: "One")
+        let catalog = model.sessions
+        status.value["enforced_settings"] = ["user_retroactive_delete": "false"]
+        await model.refreshStatus()
+        XCTAssertFalse(model.canDeleteFromCloud)
+        XCTAssertFalse(model.prepareOwnUploadRemoval(upload))
+        status.value["enforced_settings"] = nil
+        await model.refreshStatus()
+        XCTAssertTrue(model.prepareOwnUploadRemoval(upload))
+        let other = UploadSession(included: true, isAgent: false, sessionId: "two", source: "codex", status: .uploaded, title: "Two")
+        XCTAssertNil(model.confirmOwnUploadRemoval(for: other), "another session cannot confirm this request")
+        model.cancelOwnUploadRemoval(for: upload)
+        XCTAssertNil(model.confirmOwnUploadRemoval(for: upload))
+        XCTAssertEqual(core.callCount("uploader.sessions.own_removal"), 0)
+        XCTAssertTrue(model.prepareOwnUploadRemoval(upload))
+        let first = try XCTUnwrap(model.confirmOwnUploadRemoval(for: upload))
+        await model.requestOwnUpload(first.upload, expected: first.identity)
+        XCTAssertEqual(model.ownRemovalStatuses[upload.id], "Could not remove your uploaded Cloud copy. Please try again later.")
+        XCTAssertEqual(core.callCount("uploader.sessions.own_removal"), 1)
+        XCTAssertEqual(model.sessions, catalog)
+        reply.value = ["invalid": true]
+        XCTAssertTrue(model.prepareOwnUploadRemoval(upload))
+        let second = try XCTUnwrap(model.confirmOwnUploadRemoval(for: upload))
+        await model.requestOwnUpload(second.upload, expected: second.identity)
+        XCTAssertEqual(model.ownRemovalStatuses[upload.id], "Could not remove your uploaded Cloud copy. Please try again later.")
+        XCTAssertEqual(core.callCount("uploader.sessions.own_removal"), 2)
+        reply.value = ["updated": true]
+        XCTAssertTrue(model.prepareOwnUploadRemoval(upload))
+        let third = try XCTUnwrap(model.confirmOwnUploadRemoval(for: upload))
+        await model.requestOwnUpload(third.upload, expected: third.identity)
+        XCTAssertEqual(model.ownRemovalStatuses[upload.id], "Your uploaded Cloud copy was removed.")
+        XCTAssertEqual(core.callCount("uploader.sessions.own_removal"), 3)
+        XCTAssertFalse(model.prepareOwnUploadRemoval(upload))
+        XCTAssertEqual(model.sessions, catalog)
+    }
+
     func testEnforcedControlsAreRemovedAndWithheldUploadsLockTheRows() async {
         var answer: [String: Any] = [
             "running": true, "paused": false, "sharing_mode": "all",

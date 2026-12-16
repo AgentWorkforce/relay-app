@@ -230,6 +230,8 @@ pub struct State {
 
     // Uploads.
     pub status: Option<StatusView>,
+    /// Set only by a freshly decoded, explicit workspace capability.
+    pub own_removal_capability: bool,
     pub sessions: Vec<UploadSession>,
     pub session_query: view::SessionQueryState,
     /// When `uploader.sessions.list` last answered, epoch milliseconds.

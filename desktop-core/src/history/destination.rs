@@ -22,7 +22,7 @@ pub mod encoding;
 mod guard;
 mod payload;
 use anyhow::Result;
-use encoding::{published_encoding, ContentEncoding, WireBody};
+use encoding::{hash, published_encoding, ContentEncoding, WireBody};
 pub(crate) use payload::sanitize_payload;
 use payload::storable_body;
 #[cfg(test)]
@@ -36,6 +36,10 @@ use stage::{SessionCache, Stage};
 mod acquisition_tests;
 use acquisition::{entries_for, presented, validate_request, writer_hold};
 mod capabilities;
+mod account;
+use account::check_account;
+mod own_removal;
+pub use own_removal::{remove_own_upload, RetryAfter};
 mod rejection;
 pub use capabilities::{require_session_deletion, require_session_reset};
 mod reset;
@@ -47,7 +51,6 @@ mod retry_after;
 mod transport;
 use rejection::{error_body_bytes, parse_error_body, rejection_log, safe_error_code};
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashSet},
     sync::{Arc, LazyLock, Mutex},
@@ -154,9 +157,6 @@ fn require(condition: bool, kind: DeliveryFailure) -> Result<()> {
         Err(fail(kind))
     }
 }
-fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
-}
 /// An expected-account assertion; server authentication remains authoritative.
 pub fn account_id(org: &str, workspace: Option<&str>) -> String {
     format!(
@@ -166,17 +166,6 @@ pub fn account_id(org: &str, workspace: Option<&str>) -> String {
                 .expect("strings serialize")
                 .as_bytes()
         )
-    )
-}
-fn check_account(auth: &cloud::StoredAuth, expected: &str) -> Result<()> {
-    let org = auth
-        .org_id
-        .as_deref()
-        .filter(|value| !value.is_empty())
-        .ok_or_else(|| fail(DeliveryFailure::AuthenticationRequired))?;
-    require(
-        account_id(org, auth.workspace_id.as_deref()) == expected,
-        DeliveryFailure::PermissionDenied,
     )
 }
 /// Change server consent after the collector has stopped. The server serializes

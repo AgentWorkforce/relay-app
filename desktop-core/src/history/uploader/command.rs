@@ -100,6 +100,14 @@ pub fn sessions_delete(target: &Target, keys: &[String]) -> Vec<String> {
     args
 }
 
+pub fn sessions_own_removal(target: &Target, source: &str, session_id: &str) -> Vec<String> {
+    with(
+        &["sessions", "own-removal"],
+        target,
+        &["--json", "--source", source, "--session-id", session_id],
+    )
+}
+
 pub fn sessions_change(include: bool, target: &Target, keys: &[String]) -> Vec<String> {
     let verb = if include { "include" } else { "exclude" };
     let mut args = with(&["sessions", verb], target, &["--json"]);

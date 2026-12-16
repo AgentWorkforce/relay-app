@@ -94,6 +94,7 @@ public enum CoreMethod {
     public static let uploaderSessionsInclude = "uploader.sessions.include"
     public static let uploaderSessionsReset = "uploader.sessions.reset"
     public static let uploaderSessionsDelete = "uploader.sessions.delete"
+    public static let uploaderSessionsOwnRemoval = "uploader.sessions.own_removal"
     public static let uploaderSessionsExclude = "uploader.sessions.exclude"
     public static let sessionsTranscript = "sessions.transcript"
     public static let toolsStatus = "tools.status"
@@ -6681,6 +6682,72 @@ public struct OrganizationPolicyState: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.locked, forKey: .locked)
         try c.encode(self.managed, forKey: .managed)
         try c.encode(self.mismatched, forKey: .mismatched)
+    }
+}
+
+/// Remove just the signed-in member's uploaded copy. This never changes the
+/// local catalog, upload selection, or any teammate's copy.
+public struct OwnRemovalParams: Codable, Equatable, Hashable, Sendable {
+    public let expectedAccountId: String
+    public let expectedSiteUrl: String
+    public let expectedWorkspaceId: String
+    public let sessionId: String
+    public let source: String
+
+    public init(expectedAccountId: String, expectedSiteUrl: String, expectedWorkspaceId: String, sessionId: String, source: String) {
+        self.expectedAccountId = expectedAccountId
+        self.expectedSiteUrl = expectedSiteUrl
+        self.expectedWorkspaceId = expectedWorkspaceId
+        self.sessionId = sessionId
+        self.source = source
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case expectedAccountId = "expected_account_id"
+        case expectedSiteUrl = "expected_site_url"
+        case expectedWorkspaceId = "expected_workspace_id"
+        case sessionId = "session_id"
+        case source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.expectedAccountId = try c.decode(String.self, forKey: .expectedAccountId)
+        self.expectedSiteUrl = try c.decode(String.self, forKey: .expectedSiteUrl)
+        self.expectedWorkspaceId = try c.decode(String.self, forKey: .expectedWorkspaceId)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decode(String.self, forKey: .source)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.expectedAccountId, forKey: .expectedAccountId)
+        try c.encode(self.expectedSiteUrl, forKey: .expectedSiteUrl)
+        try c.encode(self.expectedWorkspaceId, forKey: .expectedWorkspaceId)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.source, forKey: .source)
+    }
+}
+
+public struct OwnRemovalResult: Codable, Equatable, Hashable, Sendable {
+    public let updated: Bool
+
+    public init(updated: Bool) {
+        self.updated = updated
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case updated
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.updated = try c.decode(Bool.self, forKey: .updated)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.updated, forKey: .updated)
     }
 }
 
@@ -13275,11 +13342,13 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
     /// read: the read at the first sign-in to the workspace failed. The
     /// apps lock the upload policy and say why.
     public let uploadsWithheld: Bool?
+    /// Workspace-scoped preview controls. Absent is an explicit deny.
+    public let workspaceCapabilities: WorkspaceCapabilities?
     /// The Cloud workspace the attached install uploads to, which its
     /// uploaded sessions are in. Absent without an install or a workspace.
     public let workspaceId: String?
 
-    public init(autoConnect: AutoConnect? = nil, claudeCloud: ClaudeCloudHealth? = nil, collectorOutdated: Bool, collectorReplacing: Bool, delivery: UploadDelivery, directory: String? = nil, enforcedSettings: [String: String]? = nil, journalFull: Bool, needsStart: Bool, paused: Bool, running: Bool, sessions: SessionCounts, sharingMode: SharingMode, stage: Stage, stageMessage: String? = nil, stalled: Bool, suggestedSharingMode: SharingMode? = nil, upgrading: Bool, uploadPolicyRevision: Int64? = nil, uploadsWithheld: Bool? = nil, workspaceId: String? = nil) {
+    public init(autoConnect: AutoConnect? = nil, claudeCloud: ClaudeCloudHealth? = nil, collectorOutdated: Bool, collectorReplacing: Bool, delivery: UploadDelivery, directory: String? = nil, enforcedSettings: [String: String]? = nil, journalFull: Bool, needsStart: Bool, paused: Bool, running: Bool, sessions: SessionCounts, sharingMode: SharingMode, stage: Stage, stageMessage: String? = nil, stalled: Bool, suggestedSharingMode: SharingMode? = nil, upgrading: Bool, uploadPolicyRevision: Int64? = nil, uploadsWithheld: Bool? = nil, workspaceCapabilities: WorkspaceCapabilities? = nil, workspaceId: String? = nil) {
         self.autoConnect = autoConnect
         self.claudeCloud = claudeCloud
         self.collectorOutdated = collectorOutdated
@@ -13300,6 +13369,7 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
         self.upgrading = upgrading
         self.uploadPolicyRevision = uploadPolicyRevision
         self.uploadsWithheld = uploadsWithheld
+        self.workspaceCapabilities = workspaceCapabilities
         self.workspaceId = workspaceId
     }
 
@@ -13324,6 +13394,7 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
         case upgrading
         case uploadPolicyRevision = "upload_policy_revision"
         case uploadsWithheld = "uploads_withheld"
+        case workspaceCapabilities = "workspace_capabilities"
         case workspaceId = "workspace_id"
     }
 
@@ -13349,6 +13420,7 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
         self.upgrading = try c.decode(Bool.self, forKey: .upgrading)
         self.uploadPolicyRevision = try c.decodeIfPresent(Int64.self, forKey: .uploadPolicyRevision)
         self.uploadsWithheld = try c.decodeIfPresent(Bool.self, forKey: .uploadsWithheld)
+        self.workspaceCapabilities = try c.decodeIfPresent(WorkspaceCapabilities.self, forKey: .workspaceCapabilities)
         self.workspaceId = try c.decodeIfPresent(String.self, forKey: .workspaceId)
     }
 
@@ -13374,6 +13446,7 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.upgrading, forKey: .upgrading)
         try c.encode(self.uploadPolicyRevision, forKey: .uploadPolicyRevision)
         try c.encodeIfPresent(self.uploadsWithheld, forKey: .uploadsWithheld)
+        try c.encodeIfPresent(self.workspaceCapabilities, forKey: .workspaceCapabilities)
         try c.encodeIfPresent(self.workspaceId, forKey: .workspaceId)
     }
 }
@@ -13619,6 +13692,29 @@ public enum WorkerState: String, Codable, CaseIterable, Hashable, Sendable {
     /// A value this build does not know reads as `unknown`.
     public init(from decoder: Decoder) throws {
         self = WorkerState(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown
+    }
+}
+
+/// Capabilities supplied by the workspace. This build never enables removal.
+public struct WorkspaceCapabilities: Codable, Equatable, Hashable, Sendable {
+    public let ownUploadRemoval: Bool?
+
+    public init(ownUploadRemoval: Bool? = nil) {
+        self.ownUploadRemoval = ownUploadRemoval
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case ownUploadRemoval = "own_upload_removal"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.ownUploadRemoval = try c.decodeIfPresent(Bool.self, forKey: .ownUploadRemoval)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.ownUploadRemoval, forKey: .ownUploadRemoval)
     }
 }
 
@@ -14388,6 +14484,12 @@ extension CoreClient {
     @discardableResult
     public func uploaderSessionsDelete(_ params: SessionKeysParams) async throws -> SessionsUpdated {
         try await call(CoreMethod.uploaderSessionsDelete, params)
+    }
+
+    /// `uploader.sessions.own_removal`; only a core built with an account answers it.
+    @discardableResult
+    public func uploaderSessionsOwnRemoval(_ params: OwnRemovalParams) async throws -> OwnRemovalResult {
+        try await call(CoreMethod.uploaderSessionsOwnRemoval, params)
     }
 
     /// `uploader.sessions.exclude`; only a core built with an account answers it.

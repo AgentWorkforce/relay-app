@@ -210,21 +210,6 @@ pub(crate) async fn account_call(
             })
             .await
         }
-        crate::contract::method::UploaderStatus::NAME => {
-            answer::<crate::contract::method::UploaderStatus, _>(raw, |_| async {
-                let result = uploader.cached_status().await;
-                track_read(account, TelemetryOperation::RefreshStatus, &result);
-                result.map(|status| crate::contract::account::UploaderStatus {
-                    enforced_settings: uploader.enforced_settings(),
-                    uploads_withheld: uploader.uploads_withheld(),
-                    suggested_sharing_mode: uploader.suggested_sharing_mode(),
-                    workspace_id: uploader.workspace_id(),
-                    auto_connect: Some(account.relay_uploads.auto_connect.status()),
-                    ..crate::history::uploader::status_report(&status)
-                })
-            })
-            .await
-        }
         crate::contract::method::UploaderStart::NAME => {
             answer::<crate::contract::method::UploaderStart, _>(raw, |_| {
                 tracked::<UploaderStarted>(
@@ -359,6 +344,20 @@ async fn account_actions(
 ) -> Option<Result<Value, RpcError>> {
     let uploader = &account.uploader;
     Some(match method {
+        crate::contract::method::UploaderStatus::NAME => {
+            answer::<crate::contract::method::UploaderStatus, _>(raw, |_| async {
+                let result = uploader.cached_status().await;
+                track_read(account, TelemetryOperation::RefreshStatus, &result);
+                result.map(|status| crate::contract::account::UploaderStatus {
+                    enforced_settings: uploader.enforced_settings(),
+                    uploads_withheld: uploader.uploads_withheld(),
+                    suggested_sharing_mode: uploader.suggested_sharing_mode(),
+                    workspace_id: uploader.workspace_id(),
+                    auto_connect: Some(account.relay_uploads.auto_connect.status()),
+                    ..crate::history::uploader::status_report(&status)
+                })
+            }).await
+        }
         crate::contract::method::AccountMcpHeaders::NAME => {
             answer::<crate::contract::method::AccountMcpHeaders, _>(raw, |request| account.mcp_headers(request))
                 .await
@@ -383,6 +382,12 @@ async fn account_actions(
             .await
         }
 
+        crate::contract::method::UploaderSessionsOwnRemoval::NAME => {
+            answer::<crate::contract::method::UploaderSessionsOwnRemoval, _>(raw, |request| async move {
+                let value = uploader.sessions_own_removal(&request).await?;
+                read_answer::<crate::contract::account::OwnRemovalResult>(value)
+            }).await
+        }
         crate::contract::method::UploaderSessionsFacets::NAME => {
             answer::<crate::contract::method::UploaderSessionsFacets, _>(raw, |request| {
                 uploader.sessions_facets(request)

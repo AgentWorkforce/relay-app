@@ -5,6 +5,19 @@ import OSLog
 import RelayDesktopCore
 import UserNotifications
 
+struct OwnRemovalIdentity: Equatable {
+    let site: String
+    let person: String
+    let workspace: String
+    let revision: UInt64
+}
+
+enum OwnRemovalOutcome: Equatable {
+    case removed
+    case failed
+    case accountChanged
+}
+
 /// The app's state: a client of the relay core that keeps only what the
 /// windows and the menu bar need. The core owns sign-in, the uploader,
 /// agents, delivery and every Cloud and Relaycast call; this model renders
@@ -123,12 +136,19 @@ final class AppModel {
 
     private(set) var status: UploaderStatus? {
         didSet {
+            if status == nil { ownRemovalCapability = false }
             if oldValue?.sharingMode != status?.sharingMode || oldValue?.uploadPolicyRevision != status?.uploadPolicyRevision { hiddenConfirmed = [] }
             // SessionUploadState reads only the gate; delivery counters
             // reach the footer without rebuilding every search row.
             updateDerivedStatus()
         }
     }
+    /// Only a fresh, successfully decoded workspace capability can reveal the held control.
+    private(set) var ownRemovalCapability = false
+    private(set) var ownRemovalPending: Set<String> = []
+    private(set) var ownRemovalStatuses: [String: String] = [:]
+    @ObservationIgnored private var pendingOwnRemovalConfirmation: (upload: UploadSession, identity: OwnRemovalIdentity)?
+    @ObservationIgnored private var refreshingOwnRemovalStatus = false
     private(set) var sessions: [UploadSession] = [] {
         didSet { if oldValue != sessions { sessionRowsRevision &+= 1 } }
     }
@@ -697,6 +717,68 @@ final class AppModel {
     var workspaceAvatarURL: String? { account.workspaceAvatarUrl }
     var accountAvatarURL: String? { account.person?.avatarUrl }
     var workspaceID: String? { account.workspaceId }
+    var ownRemovalIdentity: OwnRemovalIdentity? {
+        guard phase == .attached,
+              let site = account.siteUrl, !site.isEmpty,
+              let person = accountID, !person.isEmpty,
+              let workspace = workspaceID, !workspace.isEmpty else { return nil }
+        return OwnRemovalIdentity(site: site, person: person, workspace: workspace, revision: requestIdentityRevision)
+    }
+    private func sameOwnRemovalAccount(_ identity: OwnRemovalIdentity) -> Bool {
+        account.siteUrl == identity.site && accountID == identity.person
+            && workspaceID == identity.workspace && requestIdentityRevision == identity.revision
+    }
+    func removeOwnUpload(source: String, sessionID: String, expected identity: OwnRemovalIdentity) async -> OwnRemovalOutcome {
+        guard ownRemovalIdentity == identity else { return .accountChanged }
+        guard ownRemovalCapability, canDeleteFromCloud else { return .failed }
+        do {
+            let answer = try await client.uploaderSessionsOwnRemoval(
+                OwnRemovalParams(expectedAccountId: identity.person, expectedSiteUrl: identity.site,
+                                 expectedWorkspaceId: identity.workspace, sessionId: sessionID, source: source))
+            guard sameOwnRemovalAccount(identity) else { return .accountChanged }
+            return answer.updated && isCoreConnected ? .removed : .failed
+        } catch {
+            return sameOwnRemovalAccount(identity) ? .failed : .accountChanged
+        }
+    }
+    func requestOwnUpload(_ upload: UploadSession, expected identity: OwnRemovalIdentity) async {
+        guard !ownRemovalPending.contains(upload.id), ownRemovalStatuses[upload.id] != "Your uploaded Cloud copy was removed.",
+              ownRemovalIdentity == identity,
+              ownRemovalCapability, canDeleteFromCloud else { return }
+        ownRemovalPending.insert(upload.id)
+        ownRemovalStatuses.removeValue(forKey: upload.id)
+        let outcome = await removeOwnUpload(source: upload.source, sessionID: upload.sessionId, expected: identity)
+        guard sameOwnRemovalAccount(identity) else { return }
+        ownRemovalPending.remove(upload.id)
+        switch outcome {
+        case .removed: ownRemovalStatuses[upload.id] = "Your uploaded Cloud copy was removed."
+        case .failed: ownRemovalStatuses[upload.id] = "Could not remove your uploaded Cloud copy. Please try again later."
+        case .accountChanged: break
+        }
+    }
+    func prepareOwnUploadRemoval(_ upload: UploadSession) -> Bool {
+        guard ownRemovalCapability, canDeleteFromCloud, let identity = ownRemovalIdentity,
+              uploadState(for: upload) == .uploaded,
+              !ownRemovalPending.contains(upload.id),
+              ownRemovalStatuses[upload.id] != "Your uploaded Cloud copy was removed." else { return false }
+        pendingOwnRemovalConfirmation = (upload, identity)
+        return true
+    }
+    func cancelOwnUploadRemoval(for upload: UploadSession? = nil) {
+        if upload == nil || pendingOwnRemovalConfirmation?.upload.id == upload?.id {
+            pendingOwnRemovalConfirmation = nil
+        }
+    }
+    func confirmOwnUploadRemoval(for upload: UploadSession) -> (upload: UploadSession, identity: OwnRemovalIdentity)? {
+        guard let pending = pendingOwnRemovalConfirmation, pending.upload.id == upload.id else { return nil }
+        pendingOwnRemovalConfirmation = nil
+        guard ownRemovalIdentity == pending.identity else { return nil }
+        guard ownRemovalCapability, canDeleteFromCloud else {
+            ownRemovalStatuses[pending.upload.id] = "Could not remove your uploaded Cloud copy. Please try again later."
+            return nil
+        }
+        return pending
+    }
     var workspaceName: String {
         if let name = account.workspaceName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty { return name }
         return "Workspace"
@@ -1662,7 +1744,11 @@ final class AppModel {
         core = snapshot
         let after = phase
         recordPageView()
-        if beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
+        if beforeAccount?.siteUrl != snapshot.account.siteUrl || beforeAccount?.workspaceId != snapshot.account.workspaceId || beforeAccount?.person?.id != snapshot.account.person?.id || (snapshot.account.state == .signedOut && beforeAccount?.state != .signedOut) {
+            ownRemovalCapability = false
+            ownRemovalPending.removeAll()
+            ownRemovalStatuses.removeAll()
+            pendingOwnRemovalConfirmation = nil
             relaycastUpgrade = nil
             lastRelaycastUpgradeAt = nil
             requestIdentityRevision &+= 1
@@ -1929,11 +2015,15 @@ final class AppModel {
     }
 
     func refreshStatus() async {
-        guard phase == .attached || phase == .preparingSessions else { return }
+        guard phase == .attached || phase == .preparingSessions, !refreshingOwnRemovalStatus else { return }
+        refreshingOwnRemovalStatus = true
+        defer { refreshingOwnRemovalStatus = false }
         let revision = connectionRevision
+        let identityRevision = requestIdentityRevision
         do {
             let response = try await client.uploaderStatus()
-            guard revision == connectionRevision else { return }
+            guard revision == connectionRevision, identityRevision == requestIdentityRevision else { return }
+            ownRemovalCapability = OwnRemovalVisibility.canShow(response.workspaceCapabilities)
             if status != response {
                 let policyChanged = status?.sharingMode != response.sharingMode || status?.uploadPolicyRevision != response.uploadPolicyRevision
                 status = response
@@ -1944,10 +2034,11 @@ final class AppModel {
             if lastError != nil { lastError = nil }
             coreAnswered()
         } catch let error as CoreError where error.kind == ErrorKind.notSignedIn.rawValue {
-            guard revision == connectionRevision else { return }
+            guard revision == connectionRevision, identityRevision == requestIdentityRevision else { return }
             if status != nil { status = nil }
         } catch {
-            guard revision == connectionRevision else { return }
+            guard revision == connectionRevision, identityRevision == requestIdentityRevision else { return }
+            ownRemovalCapability = false
             if lastError != error.localizedDescription { lastError = error.localizedDescription }
         }
     }

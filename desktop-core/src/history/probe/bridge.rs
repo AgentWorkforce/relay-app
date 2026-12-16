@@ -59,6 +59,7 @@ static GROK_SELECTION_DISCOVERED: OnceLock<Mutex<HashMap<PathBuf, HashSet<String
 pub use crate::history::probe::output::{emit, json_mode};
 
 mod session_commands;
+mod own_removal;
 pub use session_commands::SessionCommand;
 pub use session_rows::SessionList;
 #[derive(Args)]
@@ -415,15 +416,7 @@ pub fn status(directory: &Path) -> Result<()> {
 }
 pub fn sessions(command: SessionCommand) -> Result<()> {
     if let SessionCommand::Reset(options) = command {
-        return if options.local {
-            super::session_reset::reset_mode(
-                &options.target.directory()?,
-                &options.confirmation,
-                true,
-            )
-        } else {
-            super::session_reset::reset(&options.target.directory()?, &options.confirmation)
-        };
+        return session_commands::reset(options);
     }
     let _reader = command
         .requires_reader()
@@ -446,6 +439,7 @@ pub fn sessions(command: SessionCommand) -> Result<()> {
             false,
             true,
         )?,
+        SessionCommand::OwnRemoval(options) => own_removal::run(options)?,
         SessionCommand::Exclude(options) => {
             change(&options.target.directory()?, None, &options.keys, false)?
         }

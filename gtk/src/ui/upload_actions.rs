@@ -36,6 +36,7 @@ impl App {
             }
             state.session_query.upload_policy_revision = status.upload_policy_revision;
             state.status = Some(crate::models::StatusView::new(status));
+            state.own_removal_capability = state.status.as_ref().is_some_and(|status| status.can_remove_own_upload);
             (policy_changed, state.core_answered())
         });
         // Hidden identities are absent from the visible query. Reconcile

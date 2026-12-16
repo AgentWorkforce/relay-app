@@ -9,6 +9,16 @@ use super::{
 use anyhow::Result;
 use serde::Deserialize;
 
+/// Control advertises the member removal route only after its operator gate
+/// and History dependency have been explicitly enabled. Missing or malformed
+/// capability answers keep the Desktop preview request closed.
+pub(crate) fn own_removal_enabled(api_url: &str, bearer: &str) -> Result<bool> {
+    let (status, answer) = super::cloud_request(
+        "GET", &format!("{api_url}/api/v1/capabilities"), Some(bearer), None,
+    )?;
+    Ok(status == 200 && answer["capabilities"]["session_upload_remove_own"] == true)
+}
+
 /// What Cloud answered a workspace-session request.
 pub(crate) enum Issued {
     /// A well-formed session for the scope asked for, for whichever

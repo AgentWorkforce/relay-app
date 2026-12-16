@@ -98,6 +98,9 @@ pub struct UploaderStatus {
     pub running: bool,
     pub paused: bool,
     pub sharing_mode: SharingMode,
+    /// Workspace-scoped preview controls. Absent is an explicit deny.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_capabilities: Option<WorkspaceCapabilities>,
     /// Saved upload membership/exclusion changes, independent of counts and
     /// delivery progress. Absent while upgrading or with an older probe.
     #[serde(default)]
@@ -153,6 +156,13 @@ pub struct UploaderStatus {
     /// Absent from a core where Upload policy always decided that.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auto_connect: Option<AutoConnect>,
+}
+
+/// Capabilities supplied by the workspace. This build never enables removal.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, JsonSchema, Deserialize)]
+pub struct WorkspaceCapabilities {
+    #[serde(default)]
+    pub own_upload_removal: Option<bool>,
 }
 
 /// Auto-connect: whether sessions join the relay by themselves is the
@@ -454,6 +464,22 @@ pub struct SessionKeysParams {
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct SessionsUpdated {
     pub updated: usize,
+}
+
+/// Remove just the signed-in member's uploaded copy. This never changes the
+/// local catalog, upload selection, or any teammate's copy.
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct OwnRemovalParams {
+    pub expected_site_url: String,
+    pub expected_account_id: String,
+    pub expected_workspace_id: String,
+    pub source: String,
+    pub session_id: String,
+}
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct OwnRemovalResult {
+    pub updated: bool,
 }
 
 /// Exact typed consent is validated by the core, helper, and Cloud service.

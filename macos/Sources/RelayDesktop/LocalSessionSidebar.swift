@@ -14,6 +14,7 @@ struct LocalSessionSidebar: View {
     @State private var newName = ""
     @State private var renaming = false
     @State private var renameStatus: String?
+    @State private var confirmsOwnRemoval = false
 
     private var upload: UploadSession? {
         model.sessions.first { $0.id == row.id } ?? row.upload
@@ -156,6 +157,19 @@ struct LocalSessionSidebar: View {
                             Button("Don't upload") { Task { await model.keepBack(upload) } }
                                 .help("Keep this session from uploading. It stays on this machine.")
                         }
+                        if model.ownRemovalCapability, model.canDeleteFromCloud, model.ownRemovalIdentity != nil, state == .uploaded,
+                           !model.stoppingUploads.contains(upload.id),
+                           model.client.offers(CoreMethod.uploaderSessionsOwnRemoval) {
+                            Button("Remove my uploaded Cloud copy") {
+                                confirmsOwnRemoval = model.prepareOwnUploadRemoval(upload)
+                            }
+                                .frame(maxWidth: .infinity)
+                                .buttonStyle(CloudControlStyle(height: 38, horizontalPadding: 12))
+                                .disabled(model.ownRemovalPending.contains(upload.id) || model.ownRemovalStatuses[upload.id] == "Your uploaded Cloud copy was removed.")
+                            if let ownRemovalStatus = model.ownRemovalStatuses[upload.id] {
+                                Text(ownRemovalStatus).foregroundStyle(CloudTheme.secondary)
+                            }
+                        }
                     } else {
                         Text("Upload session")
                         Label(SessionUploadState.discovering.iconTitle, systemImage: SessionUploadState.discovering.symbol)
@@ -170,12 +184,26 @@ struct LocalSessionSidebar: View {
         .background(CloudTheme.card)
         .onAppear { newName = agent?.displayName ?? "" }
         .onChange(of: agent?.displayName) { newName = $1 ?? "" }
+        .onChange(of: model.ownRemovalIdentity) { _, _ in
+            confirmsOwnRemoval = false
+            model.cancelOwnUploadRemoval(for: upload)
+        }
         .confirmationDialog("Delete this session from Cloud?", isPresented: $confirmsDeletion) {
             Button("Delete from Cloud", role: .destructive) {
                 if let upload { Task { await model.excludeSessions(keys: [upload.id], confirmedAt: deletionRevision) } }
             }
         } message: {
             Text("This removes the uploaded copy of this session and its subagents from Cloud and stops future uploads. Your local history stays on this machine. This session also leaves Agent Relay, including if you put it on the relay yourself. Turn Upload session on again to upload a new copy.")
+        }
+        .confirmationDialog("Remove your uploaded Cloud copy?", isPresented: $confirmsOwnRemoval) {
+            Button("Remove my uploaded Cloud copy", role: .destructive) {
+                if let upload, let request = model.confirmOwnUploadRemoval(for: upload) {
+                    Task { await model.requestOwnUpload(request.upload, expected: request.identity) }
+                }
+            }
+            Button("Cancel", role: .cancel) { model.cancelOwnUploadRemoval(for: upload) }
+        } message: {
+            Text("This requests removal of only your uploaded copy from Cloud. Your local history and Upload session setting stay as they are.")
         }
     }
 

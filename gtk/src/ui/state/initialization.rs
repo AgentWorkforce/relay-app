@@ -37,6 +37,7 @@ impl State {
             restored_default_session_view: false,
             page_error: None,
             status: None,
+            own_removal_capability: false,
             sessions: Vec::new(),
             session_query: super::view::SessionQueryState {
                 limit: 500,

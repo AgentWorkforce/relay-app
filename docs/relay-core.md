@@ -513,9 +513,14 @@ forgets it; a rate limit, timeout or outage keeps it for a later try.
 | `uploader.sessions.facets` | `{"cursor"?,"limit"?}` | `{"harnesses":[…],"projects":[…],"next_cursor","revision"}`; catalog-wide filter suggestions, independent of the visible session page. Each reply contains at most 200 values and 64 KiB including its cursor. Follow `next_cursor` to complete the suggestions; cursors track the catalog epoch and facet membership, so appends that leave both harness and project membership unchanged do not invalidate them. | paged local sessions |
 | `uploader.sessions.preview` | `{"limit"?,"refresh"?}` | `{"sessions":[…]}` | 2c |
 | `uploader.sessions.delete` | `{"session_keys":[…]}` | `{"updated":n}` | 2c |
+| `uploader.sessions.own_removal` | `{"expected_site_url","expected_account_id","expected_workspace_id","source","session_id"}` | `{"updated":true}` only after a member-bound History acknowledgement; preview build only, disabled by default | held member upload removal |
 | `uploader.sessions.reset` | `{"confirmation":"DELETE ALL SESSIONS"}` | `{"reset":true}` | 2c |
 | `uploader.sessions.include` / `.exclude` | `{"session_keys":[…]}` | `{"updated":n}` | 2c |
 | `uploader.sessions.delete` | `{"session_keys":[…]}` | `{"updated":n}`; confirmed deletion of this account’s uploaded copy and delegated subagents, retaining local history. A durable plan reconciles interrupted requests; re-inclusion explicitly clears the server deletion fence. | 2c |
+
+`uploader.status.workspace_capabilities.own_upload_removal` is optional and
+absent in this build. Only an explicit `true` permits the held desktop control;
+an absent, null, false or unknown value keeps it hidden.
 
 `uploader.status` is read in process, from the install directory and a few
 constant-time store reads; nothing in it needs a process of its own, and no

@@ -110,9 +110,14 @@ impl App {
         if deferred {
             return;
         }
+        if self.page() == Page::Chat {
+            self.render_transcript_controls();
+        }
         let generation = self.with_state(|state| state.generation);
+        let identity_revision = self.with_state(|state| state.request_identity_revision);
         let current = move |app: &App| {
-            app.with_state(|state| state.generation == generation && state.connected())
+            app.with_state(|state| state.generation == generation
+                && state.request_identity_revision == identity_revision && state.connected())
         };
         self.call::<agent_relay_desktop_core::contract::method::UploaderStatus>(NoParams {}, move |app, result| {
             if app.with_state(|state| state.generation) != generation {
@@ -120,11 +125,16 @@ impl App {
             }
             app.update_state(|state| state.refreshing_uploader = false);
             if !current(app) {
+                app.refresh_if_stale();
                 return;
             }
             match result {
                 Ok(status) => app.upload_status_answered(&status),
-                Err(error) => app.refresh_failed(&error),
+                Err(error) => {
+                    app.update_state(|state| state.own_removal_capability = false);
+                    app.refresh_failed(&error);
+                    if app.page() == Page::Chat { app.render_transcript_controls(); }
+                }
             }
             app.refresh_if_stale();
         });
@@ -180,6 +190,9 @@ impl App {
             Page::Sessions | Page::Chat => self.render_page(),
             Page::Settings(pane) if !busy => self.render_uploader_settings(pane),
             _ => {}
+        }
+        if self.page() == Page::Chat {
+            self.render_transcript_controls();
         }
         self.render_status_bar();
         if self.page().section() == Section::Mine {

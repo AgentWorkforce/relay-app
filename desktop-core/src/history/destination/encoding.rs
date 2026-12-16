@@ -7,6 +7,11 @@
 //! are. The stored, idempotent body never changes: compression is applied to
 //! the bytes on the wire only.
 use std::io::Write;
+use sha2::{Digest, Sha256};
+
+pub(super) fn hash(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
 
 /// zstd's default level. On real delivery batches it compresses 4.5x at about
 /// 2 ms of CPU per MiB; higher levels add CPU for a few percent of bytes.
