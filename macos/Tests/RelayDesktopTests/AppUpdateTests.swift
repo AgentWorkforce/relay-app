@@ -555,9 +555,13 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertNoThrow(try AppUpdateInstaller.verifySignature(of: installed))
     }
 
-    func testOnlyTheListedProfileInstallsUpdatesByItself() {
+    func testOnlyTheListedProfilesInstallUpdatesByThemselves() {
+        XCTAssertEqual(AppAutoInstall.profiles, ["m5lxqm2osk", "aae2e"])
         XCTAssertTrue(AppAutoInstall.enabled(profileID: "m5lxqm2osk"))
+        XCTAssertTrue(AppAutoInstall.enabled(profileID: "aae2e"))
+        // The stock build's profile id is empty.
         XCTAssertFalse(AppAutoInstall.enabled(profileID: ""))
+        XCTAssertFalse(AppAutoInstall.enabled(profileID: "aae2e-other"))
         XCTAssertFalse(AppAutoInstall.enabled(profileID: "daivmdnbbc"))
     }
 

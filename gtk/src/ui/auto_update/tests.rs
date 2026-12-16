@@ -60,9 +60,14 @@ fn plan_for(release: &Release, attempts: Option<&Attempts>) -> Plan {
 }
 
 #[test]
-fn only_the_listed_profile_installs_by_itself() {
+fn only_the_listed_profiles_install_by_themselves() {
+    assert_eq!(PROFILES, ["m5lxqm2osk", "aae2e"]);
     assert!(enabled_for("m5lxqm2osk"));
+    assert!(enabled_for("aae2e"));
+    // The stock build's profile id is empty.
     assert!(!enabled_for(""));
+    assert!(!enabled_for(crate::build_profile::profile_id()));
+    assert!(!enabled_for("aae2e-other"));
     assert!(!enabled_for("daivmdnbbc"));
     assert!(!enabled_for("f6b9x4unfg"));
 }

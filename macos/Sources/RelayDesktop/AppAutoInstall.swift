@@ -8,7 +8,9 @@ import RelayDesktopCore
 enum AppAutoInstall {
     /// The build profiles that install a published stable release by
     /// themselves, by profile id.
-    static let profiles: Set<String> = ["m5lxqm2osk"]
+    /// The second is its replica, for proving the automatic path on a signed
+    /// test build. GTK's list is identical.
+    static let profiles: Set<String> = ["m5lxqm2osk", "aae2e"]
     /// How often those builds read the release feed, whatever the person
     /// chose for automatic checks.
     static let checkInterval: TimeInterval = 2 * 60 * 60

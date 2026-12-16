@@ -9,7 +9,9 @@ use std::time::Duration;
 
 /// The build profiles that install a published stable release by
 /// themselves, by profile id. Every other build only offers updates.
-pub const PROFILES: &[&str] = &["m5lxqm2osk"];
+/// The second is its replica, for proving the automatic path on a signed
+/// test build. The Mac's list is identical.
+pub const PROFILES: &[&str] = &["m5lxqm2osk", "aae2e"];
 /// How often those builds read the release feed, whatever the person chose
 /// for automatic checks (others read it daily, when the person lets them).
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(2 * 60 * 60);
