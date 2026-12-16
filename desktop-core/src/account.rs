@@ -53,6 +53,7 @@ mod relay_node_credential;
 mod relay_node_token;
 mod service_callers;
 mod session;
+mod share;
 mod sign_out;
 mod site_choices;
 #[cfg(any(test, feature = "test-site"))]

@@ -359,6 +359,9 @@ async fn account_actions(
 ) -> Option<Result<Value, RpcError>> {
     let uploader = &account.uploader;
     Some(match method {
+        crate::contract::method::ShareCall::NAME => {
+            answer::<crate::contract::method::ShareCall, _>(raw, |request| account.share_call(request)).await
+        }
         crate::contract::method::AccountMcpHeaders::NAME => {
             answer::<crate::contract::method::AccountMcpHeaders, _>(raw, |request| account.mcp_headers(request))
                 .await
