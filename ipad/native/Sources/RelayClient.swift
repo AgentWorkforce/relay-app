@@ -467,6 +467,8 @@ private enum SecureStore {
     /// Thread roots read on their own because no history page held them,
     /// for the open DM.
     private var threadRoots: [String: JSONObject] = [:]
+    /// Roots whose own read failed or answered another message, this opening.
+    private var threadRootMisses: Set<String> = []
     private var threadRootsConversation: String?
     @Published var summaryCredentialReady = SecureStore.read("cloudRefreshToken") != nil
     @Published var cloudWorkspaceID = UserDefaults.standard.string(forKey: "relay.workspaceID") {
@@ -1267,6 +1269,9 @@ private enum SecureStore {
             historyMessages = []
             threadIndex = DMThreadIndex()
             openThread = nil
+            threadRoots = [:]
+            threadRootMisses = []
+            threadRootsConversation = nil
             threadReadKey = nil
             threadReadState = DMThreadReadState()
             loadedHistoryConversation = nil
@@ -1345,6 +1350,9 @@ private enum SecureStore {
         historyMessages = []
         threadIndex = DMThreadIndex()
         openThread = nil
+        threadRoots = [:]
+        threadRootMisses = []
+        threadRootsConversation = nil
         threadReadKey = nil
         threadReadState = DMThreadReadState()
         loadedHistoryConversation = nil
@@ -2353,6 +2361,7 @@ private enum SecureStore {
         threadIndex = DMThreadIndex()
         openThread = nil
         threadRoots = [:]
+        threadRootMisses = []
         threadRootsConversation = nil
         loadedHistoryConversation = nil
         historyCheckedConversation = nil
@@ -2403,7 +2412,12 @@ private enum SecureStore {
                 while DMHistoryPaging.needsOlderPage(loaded: loaded(), lastPageCount: lastPageCount, pagesRead: pagesRead),
                       let oldest = rows.last.map({ string($0["id"]) }), !oldest.isEmpty {
                     let cursor = oldest.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? oldest
-                    let older = objects(try await api(path + "&before=\(cursor)", agent: true))
+                    // An older page that fails ends the paging; the rows read so far still show.
+                    guard let answer = try? await api(path + "&before=\(cursor)", agent: true) else {
+                        guard selectedConversation == agent.id else { return }
+                        break
+                    }
+                    let older = objects(answer)
                     guard selectedConversation == agent.id else { return }
                     rows += older
                     pagesRead += 1
@@ -2413,16 +2427,18 @@ private enum SecureStore {
                 if threadRootsConversation != conversationID {
                     threadRootsConversation = conversationID
                     threadRoots = [:]
+                    threadRootMisses = []
                 }
                 let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
                 var roots: [JSONObject] = []
                 for root in DMHistoryPaging.missingRoots(in: loaded()).prefix(DMHistoryPaging.maxRootReads) {
-                    if threadRoots[root] == nil {
+                    if threadRoots[root] == nil, !threadRootMisses.contains(root) {
                         let encoded = root.addingPercentEncoding(withAllowedCharacters: allowed) ?? root
-                        guard let answer = try? await api("/messages/\(encoded)/replies?limit=1", agent: true) else { continue }
+                        let answer = try? await api("/messages/\(encoded)/replies?limit=1", agent: true)
                         guard selectedConversation == agent.id else { return }
                         let parent = object(object(answer)["parent"])
-                        guard string(parent["id"]) == root else { continue }
+                        // A root that cannot be read is not asked for again this opening.
+                        guard string(parent["id"]) == root else { threadRootMisses.insert(root); continue }
                         threadRoots[root] = parent
                     }
                     if let parent = threadRoots[root] { roots.append(parent) }
