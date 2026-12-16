@@ -277,61 +277,33 @@ const agentChanged = (base) => {
   }
 };
 
-// Only a trusted operator's dispatcher has a runner inventory and permission
-// to wake the VM. Neither the hosted workflow nor the guest needs that access.
-export function idlePool(runners, hosts) {
-  const idle = (host, slot) => {
-    if (!/^[a-z0-9][a-z0-9-]+$/.test(host || "")) return false;
-    const pattern = new RegExp("^" + host + "-" + slot + "-[a-z0-9]+$");
-    const label = host + "-relay";
-    const matching = runners.filter(r => r.labels.some(l => l.name === label));
-    return matching.length === 1 && pattern.test(matching[0].name) &&
-      matching[0].status === "online" && matching[0].busy === false;
-  };
-  const linux = idle(hosts.linux, "linux");
-  const mac = idle(hosts.mac, "a");
-  return linux && mac ? "both" : linux ? "linux" : mac ? "mac" : "";
-}
-
-const fleetHosts = { linux: process.env.RELAY_CI_LINUX_HOST, mac: process.env.RELAY_CI_MAC_HOST };
-
-async function fleetInputs() {
+// Only an opted-in operator can wake a guest. The trusted hosted selector
+// independently checks availability and supplies the label at dispatch time.
+function fleetInputs() {
   if (process.env.RELAY_SNAPSHOT_FLEET !== "enabled") return [];
   try {
-    const repo = "AgentWorkforce/relay-app";
-    if (gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner") !== repo ||
+    if (gh("repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner") !== "AgentWorkforce/relay-app" ||
         gh("variable", "get", "CI_SNAPSHOT_FLEET") !== "enabled") return [];
-    const hosts = {};
-    for (const [platform, host] of Object.entries(fleetHosts)) {
-      if (!/^[a-z0-9][a-z0-9-]+$/.test(host || "")) continue;
-      if (gh("variable", "get", "CI_SNAPSHOT_" + platform.toUpperCase() + "_LABEL") === host + "-relay") hosts[platform] = host;
-    }
-    const inventory = () => JSON.parse(gh("api", "repos/" + repo + "/actions/runners?per_page=100")).runners;
-    let runners = inventory();
-    if (hosts.linux && !runners.some(r => r.name.startsWith(hosts.linux + "-linux-"))) {
-      try {
-        execFileSync("ssh", ["-oBatchMode=yes", "-oConnectTimeout=4", hosts.linux,
-          "systemctl --user start relay-ci-linux@relay-app.service"], { timeout: 8000, stdio: "ignore" });
-        for (let i = 0; i < 6; i++) {
-          await sleep(3000);
-          runners = inventory();
-          if (["linux", "both"].includes(idlePool(runners, hosts))) break;
-        }
-      } catch {
-        runners = inventory();
-      }
-    }
-    const pool = idlePool(runners, hosts);
-    if (pool) return ["-f", "idle-fleet=" + pool + ":" + Math.floor(Date.now() / 1000)];
   } catch {
-    console.log("Fleet availability unknown. Using hosted runners.");
+    return [];
   }
-  return [];
+  const host = process.env.RELAY_CI_LINUX_HOST;
+  let pool = "mac";
+  if (/^[a-z0-9][a-z0-9-]+$/.test(host || "")) {
+    try {
+      execFileSync("ssh", ["-oBatchMode=yes", "-oConnectTimeout=4", host,
+        "systemctl --user start relay-ci-linux@relay-app.service"], { timeout: 8000, stdio: "ignore" });
+      pool = "both";
+    } catch {
+      console.log("Linux controller unavailable. Using hosted Linux.");
+    }
+  }
+  return ["-f", "idle-fleet=" + pool + ":" + Math.floor(Date.now() / 1000)];
 }
 
-export function stalledPickup(jobs, queued, now, hosts = fleetHosts) {
+export function stalledPickup(jobs, queued, now) {
   const waiting = jobs.filter(job => job.status === "queued" &&
-    job.labels?.some(label => Object.values(hosts).some(host => host && label === host + "-relay")));
+    job.labels?.some(label => /^[a-z0-9][a-z0-9-]+-relay$/.test(label)));
   for (const id of queued.keys()) if (!waiting.some(j => j.id === id)) queued.delete(id);
   for (const job of waiting) if (!queued.has(job.id)) queued.set(job.id, now);
   return !jobs.some(j => ["failure", "cancelled", "timed_out"].includes(j.conclusion)) &&
@@ -368,7 +340,7 @@ async function watch(base, desktop, mobile, agent) {
     // Generous: runs are matched by the snapshot's own sha, and a local clock
     // running ahead of GitHub's must not hide them.
     const since = new Date(Date.now() - 10 * 60_000).toISOString();
-    const fleet = desktop ? await fleetInputs() : [];
+    const fleet = desktop ? fleetInputs() : [];
     const queued = new Map();
     const dispatch = (...extra) => gh("workflow", "run", "desktop-ci.yml", "--ref", branch,
       "-f", `base-sha=${base}`, "-f", "full-matrix=true", ...extra);

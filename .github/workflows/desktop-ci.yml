@@ -48,13 +48,16 @@ on:
         type: boolean
         default: false
     secrets:
+      CI_RELAY_IDLE_READ:
+        description: Read-only availability for direct snapshot dispatches only. Release callers omit this.
+        required: false
       POSTHOG_API_KEY:
         description: Analytics ingestion key embedded only in release cores
         required: false
   workflow_dispatch:
     inputs:
       idle-fleet:
-        description: 'Trusted snapshot dispatcher only. Idle pool and observation time in seconds.'
+        description: 'Trusted snapshot dispatcher only. Requested pool and dispatch time in seconds.'
         type: string
         default: ''
       request-id:
@@ -178,13 +181,6 @@ jobs:
       windows: ${{ steps.reuse.outputs.windows || steps.changes.outputs.windows }}
       windows_package: ${{ steps.reuse.outputs.windows_package || steps.changes.outputs.windows_package }}
     steps:
-      - name: Check out
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          # Fetch authenticated history during checkout, before credentials are removed.
-          fetch-depth: 0
-
       # Never accept a runner label from a dispatch. Only a fresh observation
       # can select either fixed pool, and a rerun always goes back to hosted.
       - name: Admit trusted snapshot tests
@@ -198,15 +194,31 @@ jobs:
           inputs.probe-version == '0.0.0' && !inputs.release-analytics && !inputs.core-only && !inputs.reuse-linux-core
         env:
           OBSERVATION: ${{ inputs.idle-fleet }}
+          READER: ${{ secrets.CI_RELAY_IDLE_READ }}
         shell: bash
         run: |
           [[ "$GITHUB_REF" == "refs/heads/ci/${GITHUB_SHA:0:12}" ]] || exit 0
-          [[ "$OBSERVATION" =~ ^(linux|mac|both):([1-9][0-9]{9})$ ]] || exit 0
+          [[ -n "$READER" && "$OBSERVATION" =~ ^(linux|mac|both):([1-9][0-9]{9})$ ]] || exit 0
           pool=${BASH_REMATCH[1]}
           age=$(( $(date +%s) - BASH_REMATCH[2] ))
           (( age >= 0 && age <= 120 )) || exit 0
-          if [[ "$pool" != mac ]]; then echo linux=true >> "$GITHUB_OUTPUT"; fi
-          if [[ "$pool" != linux ]]; then echo mac=true >> "$GITHUB_OUTPUT"; fi
+          # No redirects, no request data from the checkout, no credentials in argv.
+          inventory=$(printf 'Authorization: Bearer %s\n' "$READER" |
+            curl -fsS --max-time 10 --header @- https://fleet-runner-jit.agent-workforce.workers.dev/idle/relay-app) || exit 0
+          for os in linux mac; do
+            [[ "$pool" == both || "$pool" == "$os" ]] || continue
+            label=$(jq -er --arg os "$os" '.[$os] | strings' <<< "$inventory") || continue
+            if [[ "$label" =~ ^[a-z0-9][a-z0-9-]+-relay$ ]]; then
+              echo "$os=$label" >> "$GITHUB_OUTPUT"
+            fi
+          done
+
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # Fetch authenticated history during checkout, before credentials are removed.
+          fetch-depth: 0
 
       - name: Select native architectures
         id: matrices
@@ -804,7 +816,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.macos_core == 'true'
     name: macOS core tests (${{ matrix.arch }})
-    runs-on: ${{ needs.changes.outputs.local-mac == 'true' && matrix.arch == 'arm64' && vars.CI_SNAPSHOT_MAC_LABEL || matrix.runner }}
+    runs-on: ${{ matrix.arch == 'arm64' && needs.changes.outputs.local-mac || matrix.runner }}
     permissions:
       contents: read
     strategy:
@@ -1138,7 +1150,7 @@ jobs:
     name: Linux package (${{ matrix.arch }})
     # Ubuntu 22.04 ships GTK 4.6, the oldest the app runs on: the app is
     # built and tested against it, natively for each architecture.
-    runs-on: ${{ needs.changes.outputs.local-linux == 'true' && matrix.arch == 'x64' && needs.changes.outputs.linux != 'true' && needs.changes.outputs.linux_integration != 'true' && vars.CI_SNAPSHOT_LINUX_LABEL || matrix.runner }}
+    runs-on: ${{ matrix.arch == 'x64' && needs.changes.outputs.linux != 'true' && needs.changes.outputs.linux_integration != 'true' && needs.changes.outputs.local-linux || matrix.runner }}
     permissions:
       contents: read
     strategy:
@@ -1231,7 +1243,7 @@ jobs:
     name: Linux tests (${{ matrix.arch }})
     # Ubuntu 22.04 ships GTK 4.6, the oldest the app runs on: the app is
     # tested against it. Selected GTK and integration checks share one build.
-    runs-on: ${{ needs.changes.outputs.local-linux == 'true' && matrix.arch == 'x64' && vars.CI_SNAPSHOT_LINUX_LABEL || matrix.runner }}
+    runs-on: ${{ matrix.arch == 'x64' && needs.changes.outputs.local-linux || matrix.runner }}
     permissions:
       contents: read
     strategy:
@@ -1599,7 +1611,7 @@ jobs:
     # Reruns use a separate artifact per attempt; stale attempts never count.
     needs: [changes, open-source, shellcheck, probe, linux-core, macos-package, macos-swift-tests, macos-core-tests, windows-package, windows-tests, linux-package, linux-tests, macos, windows, linux, linux-probe-glibc]
     if: >-
-      needs.changes.outputs.local-linux != 'true' && needs.changes.outputs.local-mac != 'true' &&
+      !needs.changes.outputs.local-linux && !needs.changes.outputs.local-mac &&
       always() && !failure() && !cancelled() &&
       github.event_name == 'workflow_dispatch' && inputs.full-matrix &&
       !inputs.skip-packages && !inputs.core-only && !inputs.reuse-linux-core &&

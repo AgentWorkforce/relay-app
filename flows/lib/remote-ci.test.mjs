@@ -9,7 +9,7 @@ import { parse } from "yaml";
 
 import {
   AGENT_CI_PREFIXES, DEFERRED_LANES, gateVerdicts, latestRuns, MACOS_COMPLETION, mobilePrefixes, OTHER_COMPLETION, refuseToPublish, settled,
-  idlePool, stalledPickup, snapshot, staleSnapshots, touches, verdict,
+  stalledPickup, snapshot, staleSnapshots, touches, verdict,
 } from "./remote-ci.mjs";
 
 test("Mobile CI's path filter is read from its workflow, so an iOS-only change dispatches it", () => {
@@ -330,31 +330,16 @@ test("Mobile CI waits for the simulator to boot and runs unit and UI tests as se
   assert.ok(upload.with.path.includes("MobileHandoff") && upload.with.path.includes("MobileUnit"), "the upload no longer covers both the MobileHandoff and MobileUnit results");
 });
 
-const exampleHosts = { linux: "builder", mac: "mac-builder" };
-const pool = runners => idlePool(runners, exampleHosts);
-const stalled = (...args) => stalledPickup(...args, exampleHosts);
-
-test("admit only the exact idle repo runners, fail closed on ambiguous labels", () => {
-  const linux = { name: "builder-linux-abc", labels: [{ name: "builder-relay" }], status: "online", busy: false };
-  const mac = { ...linux, name: "mac-builder-a-123", labels: [{ name: "mac-builder-relay" }] };
-  assert.equal(pool([linux, mac]), "both");
-  assert.equal(pool([linux, { ...mac, busy: true }]), "linux");
-  assert.equal(pool([{ ...linux, status: "offline" }, mac]), "mac");
-  assert.equal(pool([linux, linux]), "");
-  assert.equal(pool([{ ...linux, name: "builder-core-x" }]), "");
-  assert.equal(pool([]), "");
-});
-
 test("only continuous local queue time counts, never a failed or hosted job", () => {
   const times = new Map();
   const job = { id: 42, status: "queued", labels: ["builder-relay"] };
-  assert.equal(stalled([job], times, 0), false);
-  assert.equal(stalled([job], times, 179999), false);
-  assert.equal(stalled([job], times, 180000), true);
-  assert.equal(stalled([job, { conclusion: "failure" }], times, 180001), false);
-  assert.equal(stalled([{ ...job, status: "in_progress" }], times, 180002), false);
-  assert.equal(stalled([job], times, 180003), false);
-  assert.equal(stalled([{ ...job, labels: ["ubuntu-latest"] }], times, 400000), false);
+  assert.equal(stalledPickup([job], times, 0), false);
+  assert.equal(stalledPickup([job], times, 179999), false);
+  assert.equal(stalledPickup([job], times, 180000), true);
+  assert.equal(stalledPickup([job, { conclusion: "failure" }], times, 180001), false);
+  assert.equal(stalledPickup([{ ...job, status: "in_progress" }], times, 180002), false);
+  assert.equal(stalledPickup([job], times, 180003), false);
+  assert.equal(stalledPickup([{ ...job, labels: ["ubuntu-latest"] }], times, 400000), false);
 });
 
 test("snapshot fleet admission expires and accepts only matching CI branches", () => {
@@ -362,23 +347,28 @@ test("snapshot fleet admission expires and accepts only matching CI branches", (
   const step = workflow.jobs.changes.steps.find(s => s.id === "fleet");
   const sha = "a".repeat(40);
   const now = Math.floor(Date.now() / 1000);
-  const check = (input, ref = "refs/heads/ci/" + sha.slice(0, 12)) =>
+  const fixture = mkdtempSync(join(tmpdir(), "idle-"));
+  const curl = join(fixture, "curl");
+  writeFileSync(curl, '#!/bin/bash\ncat >/dev/null\necho "$FIXTURE"\n', { mode: 0o755 });
+  const check = (input, ref = "refs/heads/ci/" + sha.slice(0, 12), data = '{"linux":"builder-relay","mac":"mac-builder-relay"}') =>
     execFileSync("bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8", env: {
-      PATH: process.env.PATH, GITHUB_REF: ref, GITHUB_SHA: sha, GITHUB_OUTPUT: "/dev/stdout", OBSERVATION: input,
+      PATH: fixture + ":" + process.env.PATH, FIXTURE: data, READER: "fixture", GITHUB_REF: ref, GITHUB_SHA: sha, GITHUB_OUTPUT: "/dev/stdout", OBSERVATION: input,
     } });
-  assert.equal(check("linux:" + now), "linux=true\n");
-  assert.equal(check("mac:" + now), "mac=true\n");
-  assert.equal(check("both:" + now), "linux=true\nmac=true\n");
+  assert.equal(check("linux:" + now), "linux=builder-relay\n");
+  assert.equal(check("mac:" + now), "mac=mac-builder-relay\n");
+  assert.equal(check("both:" + now), "linux=builder-relay\nmac=mac-builder-relay\n");
   assert.equal(check("both:" + (now - 121)), "");
   assert.equal(check("both:" + (now + 60)), "");
   assert.equal(check("both:" + now, "refs/heads/main"), "");
   assert.equal(check("self-hosted:" + now), "");
+  assert.equal(check("both:" + now, undefined, '{"linux":"invalid\\nmac=wrong-relay","mac":""}'), "");
+  assert.equal(check("both:" + now, undefined, '{}'), "");
   assert.match(step.if, /workflow_dispatch/);
   assert.match(step.if, /github\.workflow_ref/);
   assert.match(workflow.jobs["snapshot-evidence"].if, /local-linux.*local-mac/);
   assert.match(workflow.jobs["linux-package"]["runs-on"], /linux_integration != 'true'/);
   for (const [name, job] of Object.entries(workflow.jobs)) {
     if (["linux-tests", "linux-package", "macos-core-tests"].includes(name)) continue;
-    assert.doesNotMatch(String(job["runs-on"]), /CI_SNAPSHOT_/);
+    assert.doesNotMatch(String(job["runs-on"]), /outputs\.local-/);
   }
 });

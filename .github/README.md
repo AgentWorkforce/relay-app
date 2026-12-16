@@ -52,20 +52,18 @@ pushes, pull requests, release calls, Cloud requests, signing and publishing
 stay on their existing paths. A snapshot selected for local work cannot
 supply the evidence used to skip checks on main.
 
-Use this only on a trusted dispatcher with the current GitHub CLI, permission
-to list repository runners and preconfigured SSH access to the Linux
-controller. After the isolated image and controller have passed their
-checks, set the repository variables `CI_SNAPSHOT_LINUX_LABEL` and/or
-`CI_SNAPSHOT_MAC_LABEL` to the dedicated runner labels (`<host>-relay`).
-Set the corresponding `RELAY_CI_LINUX_HOST` and/or `RELAY_CI_MAC_HOST` in
-the dispatcher's environment. Enable `RELAY_SNAPSHOT_FLEET=enabled` there
-and `CI_SNAPSHOT_FLEET=enabled` in the repository. Unset the repository
-switch to disable new admissions. Never use the release runner variables
-for a disposable guest.
+Use this only on a trusted dispatcher with the current GitHub CLI and
+preconfigured SSH access to the Linux controller. After the guest and
+controller pass their checks, configure the repository secret
+`CI_RELAY_IDLE_READ` for the Relay App availability endpoint. Set
+`RELAY_CI_LINUX_HOST` to the SSH alias and `RELAY_SNAPSHOT_FLEET=enabled`
+in the dispatcher's environment. Set `CI_SNAPSHOT_FLEET=enabled` in the
+repository. Unset the repository switch to disable new admissions.
+Never use the release runner variables for a disposable guest.
 
-The snapshot watcher requests a single Linux guest and checks GitHub for
-one matching online, idle registration per configured host. Missing access,
-a busy host or an observation older than two minutes keeps the affected
+The watcher requests one Linux guest. Before checkout, the hosted selector
+queries the broker for one online, idle runner per requested platform. A
+missing credential, busy host or dispatch older than two minutes keeps the affected
 jobs hosted. This check does not reserve the runner. If a local job stays
 queued for three minutes, the watcher checks its dispatch receipt and
 commit again before cancelling its own run and rerunning the entire matrix
