@@ -54,7 +54,7 @@ fn spawn_wording_matches_the_mac() {
     );
     assert_eq!(
         spawn_full_access_detail(&descriptor("codex")),
-        "Full access lets spawned Codex run outside the sandbox and use tools without approval prompts. Off uses the workspace sandbox and allows remote approvals."
+        "Full access lets spawned Codex run outside the sandbox and use shell commands and MCP tools without approval prompts. Off uses the workspace sandbox, and its approval prompts go to the agent that spawned it, or to you if that agent cannot answer them."
     );
     assert_eq!(
         spawn_full_access_title(&descriptor("claude")),
@@ -62,7 +62,7 @@ fn spawn_wording_matches_the_mac() {
     );
     assert_eq!(
         spawn_full_access_detail(&descriptor("claude")),
-        "Spawned Claude runs with --dangerously-skip-permissions. Off lets it edit files; anything else that would ask can be answered remotely."
+        "Spawned Claude runs with --dangerously-skip-permissions. Off lets it edit files; anything else that would ask goes to the agent that spawned it, or to you if that agent cannot answer it."
     );
     assert!(!SPAWN_DESCRIPTION.contains("Codex"));
     assert_eq!(SPAWN_MAX_AGENTS_TITLE, "Max spawned agents");
