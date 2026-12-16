@@ -26,6 +26,8 @@ fn fixture(home: &Path) -> std::io::Result<(Installer, Binding)> {
 }
 
 mod authority;
+#[cfg(windows)]
+mod legacy_windows_hooks;
 mod namespaces;
 mod owned_helper;
 #[test]
