@@ -435,10 +435,11 @@ pub fn hook_command_text(hook: &Value) -> Option<String> {
 /// as `mcp_settings::quote` writes it) split into its program and words, for
 /// an exec-form entry that runs without a shell. Claude Code runs a one-line
 /// hook in PowerShell when it finds no Git Bash, and PowerShell cannot parse
-/// a quoted program followed by arguments, so on Windows every Agent Relay
-/// hook is written this way (customer-success #8/#4). `None` for anything
-/// else, such as Unix single quotes or a stray quote, which then keeps the
-/// one-line form.
+/// a quoted program followed by arguments, so on Windows the hooks
+/// `mcp_settings` writes (the identity PreToolUse hook) are written this way
+/// (customer-success #8/#4). The core's own SessionStart and AskUserQuestion
+/// hooks are still one-line commands. `None` for anything else, such as Unix
+/// single quotes or a stray quote, which then keeps the one-line form.
 pub fn exec_form(command: &str) -> Option<(String, Vec<String>)> {
     let mut words = Vec::new();
     let mut chars = command.trim().chars().peekable();

@@ -149,6 +149,14 @@ fn entry(command: &str, build: &Build, kind: Kind) -> Value {
 /// parse a quoted program followed by arguments, so the identity hook
 /// failed and every hosted relay tool call was blocked (customer-success
 /// #8/#4). The identity hook keeps failing closed with `onFailure: block`.
+///
+/// `onFailure: block` changes behaviour on Windows, Git Bash installs
+/// included: by default Claude Code lets a call go ahead when its hook times
+/// out or cannot be started, as the one-line hook did under Git Bash. With
+/// `block`, every call the matcher covers is denied in those cases instead.
+///
+/// Claude Code versions: `args` needs 2.1.139 or later and `onFailure`
+/// 2.1.295 or later.
 fn hook(command: &str, kind: Kind, exec: bool) -> Value {
     if exec {
         if let Some((program, args)) = crate::claude_attestation::exec_form(command) {

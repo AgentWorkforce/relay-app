@@ -244,16 +244,53 @@ fn a_named_join_gives_a_quoted_local_command_without_running_it() {
     // `/register` route, so it survives PowerShell 5.1 and Git Bash
     // (customer-success #8/#4, #12).
     assert!(!reason.contains("socket-request") && !reason.contains("--body") && !reason.contains("/register"), "{reason}");
-    for text in [" register --socket ", "--name 'claude-assistant'", "--mcp ", "put & before the quoted program", "normal command permission check", "shares its conversation", "without name or description"] {
+    // `shell_quote` leaves a word of safe characters bare.
+    for text in [" register --socket ", "--name=claude-assistant ", "--mcp ", "normal command permission check", "shares its conversation", "without name or description"] {
         assert!(reason.contains(text), "{reason}");
     }
+    // PowerShell advice only on Windows.
+    assert_eq!(reason.contains("PowerShell"), cfg!(windows), "{reason}");
     let command = hook::registration_command_for(Path::new("/Apps/Agent Relay/helper"), Path::new("/tmp/a'b.sock"), &json!({"name":"claude-assistant", "description":"$(not-executed) ' text"})).unwrap();
     assert!(command.starts_with("'/Apps/Agent Relay/helper' register --socket "), "{command}");
     // relay#2382: an apostrophe is written `'"'"'`, which Codex's sandbox
     // rules can read literally, rather than `'\''`.
     assert!(command.contains(r#"'/tmp/a'"'"'b.sock'"#), "{command}");
     assert!(!command.contains("'\\''"), "{command}");
-    assert!(command.contains("--description '$(not-executed) '\"'\"' text'"), "{command}");
+    assert!(command.contains("'--description=$(not-executed) '\"'\"' text'"), "{command}");
+}
+
+#[test]
+fn the_registration_command_has_a_powershell_form_on_windows_only() {
+    let executable = Path::new("/Apps/Agent Relay/helper");
+    let socket = Path::new("/tmp/a'b.sock");
+    let arguments = json!({"name":"claude-assistant", "description":"it's $(not-executed) \u{2019}x"});
+    let posix = hook::registration_advice(executable, socket, &arguments, false).unwrap();
+    assert!(!posix.contains("PowerShell") && !posix.contains("& '"), "{posix}");
+    assert!(posix.contains(&hook::registration_command_for(executable, socket, &arguments).unwrap()), "{posix}");
+
+    let windows = hook::registration_advice(executable, socket, &arguments, true).unwrap();
+    let powershell = hook::powershell_registration_command_for(executable, socket, &arguments).unwrap();
+    assert!(windows.contains("Git Bash") && windows.contains(&format!("{powershell} if that tool is PowerShell")), "{windows}");
+    // PowerShell's own escape: every apostrophe doubled inside one
+    // single-quoted word, never the POSIX `'"'"'`, which PowerShell splits
+    // into three arguments.
+    assert_eq!(
+        powershell,
+        "& '/Apps/Agent Relay/helper' 'register' '--socket' '/tmp/a''b.sock' '--name=claude-assistant' '--description=it''s $(not-executed) \u{2019}\u{2019}x' '--mcp' 'agent-relay-sessions'",
+    );
+    assert!(!powershell.contains(r#"'"'"'"#), "{powershell}");
+    assert_eq!(hook::powershell_quote(""), "''");
+    assert_eq!(hook::powershell_quote("a'b"), "'a''b'");
+}
+
+#[test]
+fn a_value_starting_with_a_dash_is_joined_to_its_flag() {
+    let arguments = json!({"name":"-x", "description":"-draft"});
+    let posix = hook::registration_command_for(Path::new("/p"), Path::new("/s"), &arguments).unwrap();
+    assert!(posix.contains(" --name=-x ") && posix.contains(" --description=-draft "), "{posix}");
+    assert!(!posix.contains(" --description -draft") && !posix.contains(" --name -x"), "{posix}");
+    let powershell = hook::powershell_registration_command_for(Path::new("/p"), Path::new("/s"), &arguments).unwrap();
+    assert!(powershell.contains(" '--name=-x' ") && powershell.contains(" '--description=-draft' "), "{powershell}");
 }
 
 #[test]

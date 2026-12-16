@@ -275,8 +275,8 @@ fn refused_join(input: &Value, socket: Option<&Path>, response: &Value) -> Optio
         "not_a_relay_session" | "registration_required" => {
             let name = input["tool_input"]["name"].as_str().filter(|name| !name.trim().is_empty());
             if let (Some(socket), Some(name)) = (socket, name) {
-                let command = registration_command_for(&std::env::current_exe().ok()?, socket, &input["tool_input"])?;
-                format!("This Claude chat must register locally under the approved name {name:?} before hosted Relay can verify its identity. Run {command} from this chat's own shell tool (in PowerShell, put & before the quoted program), through the normal command permission check; do not bypass that check. This registers only this chat and shares its conversation with the workspace. After it succeeds, retry join_relay without name or description. Do not run the command from a separate terminal, substitute another chat ID, or use a hosted account identity.")
+                let run = registration_advice(&std::env::current_exe().ok()?, socket, &input["tool_input"], cfg!(windows))?;
+                format!("This Claude chat must register locally under the approved name {name:?} before hosted Relay can verify its identity. {run} through the normal command permission check; do not bypass that check. This registers only this chat and shares its conversation with the workspace. After it succeeds, retry join_relay without name or description. Do not run the command from a separate terminal, substitute another chat ID, or use a hosted account identity.")
             } else {
                 "This Claude chat has not joined Agent Relay Desktop. Ask the person what name to use, then call join_relay with that name to get its local registration command. Do not substitute a hosted account identity.".into()
             }
@@ -288,38 +288,91 @@ fn refused_join(input: &Value, socket: Option<&Path>, response: &Value) -> Optio
     Some(Outcome::Output(denied(reason)))
 }
 
+/// Which command to run, and from where. Claude Code's shell tool on Windows
+/// is Git Bash, or PowerShell when Git for Windows is missing, so `windows`
+/// also gives the PowerShell form; elsewhere it is always a POSIX shell.
+pub(super) fn registration_advice(
+    executable: &Path,
+    socket: &Path,
+    arguments: &Value,
+    windows: bool,
+) -> Option<String> {
+    let command = registration_command_for(executable, socket, arguments)?;
+    if !windows {
+        return Some(format!("Run {command} from this chat's own shell tool,"));
+    }
+    let powershell = powershell_registration_command_for(executable, socket, arguments)?;
+    Some(format!("Run {command} from this chat's own shell tool in Git Bash, or {powershell} if that tool is PowerShell,"))
+}
+
+/// The probe's `register` command as POSIX shell words.
 pub(super) fn registration_command_for(
     executable: &Path,
     socket: &Path,
     arguments: &Value,
 ) -> Option<String> {
-    if !executable.is_absolute() || !socket.is_absolute() {
-        return None;
-    }
-    // The probe's `register` command takes the name and description as plain
-    // words: no JSON body and no `/register` route argument. A JSON body lost
-    // its double quotes in Windows PowerShell 5.1 (`invalid_json`), and Git
-    // Bash rewrote `/register` into a Windows path (customer-success #8/#4,
-    // #12). Single-quoted words read the same in Bash and PowerShell.
-    let mut parts = vec![
-        executable.to_str()?,
-        "register",
-        "--socket",
-        socket.to_str()?,
-        "--name",
-        arguments.get("name")?.as_str()?,
-    ];
-    if let Some(description) = arguments.get("description").and_then(Value::as_str) {
-        parts.extend(["--description", description]);
-    }
-    parts.extend(["--mcp", agent_relay_node::relay::hosted_mcp::SERVER_NAME]);
     Some(
-        parts
+        registration_words(executable, socket, arguments)?
             .iter()
-            .map(|part| agent_relay_node::relay::outbound::shell_quote(part))
+            .map(|word| agent_relay_node::relay::outbound::shell_quote(word))
             .collect::<Vec<_>>()
             .join(" "),
     )
+}
+
+/// The probe's `register` command for PowerShell: `&` runs the quoted
+/// program, and every word is single-quoted with each apostrophe doubled,
+/// PowerShell's own escape. The POSIX `'"'"'` form splits into three
+/// arguments there.
+pub(super) fn powershell_registration_command_for(
+    executable: &Path,
+    socket: &Path,
+    arguments: &Value,
+) -> Option<String> {
+    let words = registration_words(executable, socket, arguments)?;
+    Some(format!(
+        "& {}",
+        words.iter().map(|word| powershell_quote(word)).collect::<Vec<_>>().join(" ")
+    ))
+}
+
+/// One PowerShell single-quoted string. PowerShell also ends a single-quoted
+/// string at the typographic single quotes, so those are doubled too.
+pub(super) fn powershell_quote(word: &str) -> String {
+    let mut quoted = String::from("'");
+    for c in word.chars() {
+        if matches!(c, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            quoted.push(c);
+        }
+        quoted.push(c);
+    }
+    quoted.push('\'');
+    quoted
+}
+
+/// The probe's `register` command, one word each. It takes the name and
+/// description as plain words: no JSON body and no `/register` route
+/// argument. A JSON body lost its double quotes in Windows PowerShell 5.1
+/// (`invalid_json`), and Git Bash rewrote `/register` into a Windows path
+/// (customer-success #8/#4, #12). The name and description are joined to
+/// their flags (`--description=<value>`), so a value starting with `-` is
+/// never read as a flag.
+fn registration_words(executable: &Path, socket: &Path, arguments: &Value) -> Option<Vec<String>> {
+    if !executable.is_absolute() || !socket.is_absolute() {
+        return None;
+    }
+    let mut words = vec![
+        executable.to_str()?.to_string(),
+        "register".into(),
+        "--socket".into(),
+        socket.to_str()?.to_string(),
+        format!("--name={}", arguments.get("name")?.as_str()?),
+    ];
+    if let Some(description) = arguments.get("description").and_then(Value::as_str) {
+        words.push(format!("--description={description}"));
+    }
+    words.extend(["--mcp".into(), agent_relay_node::relay::hosted_mcp::SERVER_NAME.into()]);
+    Some(words)
 }
 
 /// `claude-attestation-hook [--server <name>] [--socket <path>] [--dev]`.

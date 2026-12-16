@@ -22,7 +22,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows: Devin messages are not lost on a retry.** A message stays queued when a managed Devin connection confirms it did not send it, so switching to another app does not discard it, and an earlier delivery attempt can no longer overwrite the result of a later retry.
 
-- **Windows: Claude Code chats can use hosted Agent Relay tools without Git Bash.** When Git for Windows is not installed, Claude Code runs hooks in PowerShell, which could not run Agent Relay's chat identity hook, so every hosted Agent Relay tool call was blocked. The hook is now written so Claude Code runs it directly, in any shell. Existing hooks are updated automatically.
+- **Windows: Claude Code chats can use hosted Agent Relay tools without Git Bash.** When Git for Windows is not installed, Claude Code runs hooks in PowerShell, which could not run Agent Relay's chat identity hook, so every hosted Agent Relay tool call was blocked. The hook is now written so Claude Code runs it directly, in any shell. Existing hooks are updated automatically. The registration command Agent Relay gives a Claude Code chat now works from Claude Code's Bash tool in Git Bash, and Windows chats also get a form of it for PowerShell. Git Bash no longer turns its route into a Windows path, so registration no longer fails with *Unsupported relay socket request*.
 
 - **macOS: VS Code Copilot chats can join Relay again.** Agent Relay recognizes VS Code's newer bundled Copilot runtime path while verifying the running chat.
 
