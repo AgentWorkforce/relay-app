@@ -130,6 +130,13 @@ public enum CoreMethod {
     public static let sessionsAccessGroupsDirectory = "sessions.access_groups.directory"
     public static let sessionsAccessGroupsAdd = "sessions.access_groups.add"
     public static let sessionsAccessGroupsRemove = "sessions.access_groups.remove"
+    public static let directoryGroupsList = "directory_groups.list"
+    public static let directoryGroupsCreate = "directory_groups.create"
+    public static let directoryGroupsRename = "directory_groups.rename"
+    public static let directoryGroupsRetire = "directory_groups.retire"
+    public static let directoryGroupsMembers = "directory_groups.members"
+    public static let directoryGroupsMembersAdd = "directory_groups.members.add"
+    public static let directoryGroupsMembersRemove = "directory_groups.members.remove"
     public static let loginItemSet = "login_item.set"
     public static let loginItemStatus = "login_item.status"
     public static let coordinationAdvisoriesStatus = "coordination_advisories.status"
@@ -4267,6 +4274,294 @@ public struct DirectMessage: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.senderId, forKey: .senderId)
         try c.encode(self.text, forKey: .text)
         try c.encode(self.threadId, forKey: .threadId)
+    }
+}
+
+/// One directory group.
+public struct DirectoryGroup: Codable, Equatable, Hashable, Sendable {
+    /// The group's name; older servers may omit it, and the id is shown.
+    public let displayName: String?
+    public let groupId: String
+    /// How many people are in the group, when known.
+    public let memberCount: Int?
+    /// `active`, or `tombstoned` for a retired group, which is shown apart
+    /// and cannot be changed.
+    public let state: String
+
+    public init(displayName: String? = nil, groupId: String, memberCount: Int? = nil, state: String) {
+        self.displayName = displayName
+        self.groupId = groupId
+        self.memberCount = memberCount
+        self.state = state
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case displayName = "display_name"
+        case groupId = "group_id"
+        case memberCount = "member_count"
+        case state
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        self.groupId = try c.decode(String.self, forKey: .groupId)
+        self.memberCount = try c.decodeIfPresent(Int.self, forKey: .memberCount)
+        self.state = try c.decode(String.self, forKey: .state)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.displayName, forKey: .displayName)
+        try c.encode(self.groupId, forKey: .groupId)
+        try c.encodeIfPresent(self.memberCount, forKey: .memberCount)
+        try c.encode(self.state, forKey: .state)
+    }
+}
+
+/// `directory_groups.create`'s parameters.
+public struct DirectoryGroupCreateParams: Codable, Equatable, Hashable, Sendable {
+    /// Trimmed before it is sent; 1 to 80 characters.
+    public let displayName: String
+
+    public init(displayName: String) {
+        self.displayName = displayName
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case displayName = "display_name"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.displayName = try c.decode(String.self, forKey: .displayName)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.displayName, forKey: .displayName)
+    }
+}
+
+/// A person in, or available to, a group.
+public struct DirectoryGroupMember: Codable, Equatable, Hashable, Sendable {
+    /// The workspace member's name, else email; the user id when the
+    /// person is not among the workspace's members.
+    public let name: String
+    public let userId: String
+
+    public init(name: String, userId: String) {
+        self.name = name
+        self.userId = userId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name
+        case userId = "user_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.name = try c.decode(String.self, forKey: .name)
+        self.userId = try c.decode(String.self, forKey: .userId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.name, forKey: .name)
+        try c.encode(self.userId, forKey: .userId)
+    }
+}
+
+/// `directory_groups.members.add`'s and `.remove`'s parameters.
+public struct DirectoryGroupMemberParams: Codable, Equatable, Hashable, Sendable {
+    public let groupId: String
+    /// The workspace member's user id, as a listed member or candidate named it.
+    public let userId: String
+
+    public init(groupId: String, userId: String) {
+        self.groupId = groupId
+        self.userId = userId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case groupId = "group_id"
+        case userId = "user_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.groupId = try c.decode(String.self, forKey: .groupId)
+        self.userId = try c.decode(String.self, forKey: .userId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.groupId, forKey: .groupId)
+        try c.encode(self.userId, forKey: .userId)
+    }
+}
+
+/// One group's members, and the workspace members who could be added.
+public struct DirectoryGroupMembersAnswer: Codable, Equatable, Hashable, Sendable {
+    public let canManage: Bool
+    /// Workspace members not in the group, sorted by name; empty when they
+    /// could not be read or this person may not add anyone.
+    public let candidates: [DirectoryGroupMember]
+    /// The group's members now, or `None` to keep those shown.
+    public let members: [DirectoryGroupMember]?
+    public let message: String?
+    public let outcome: DirectoryGroupsOutcome
+
+    public init(canManage: Bool, candidates: [DirectoryGroupMember], members: [DirectoryGroupMember]? = nil, message: String? = nil, outcome: DirectoryGroupsOutcome) {
+        self.canManage = canManage
+        self.candidates = candidates
+        self.members = members
+        self.message = message
+        self.outcome = outcome
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case canManage = "can_manage"
+        case candidates
+        case members
+        case message
+        case outcome
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.canManage = try c.decode(Bool.self, forKey: .canManage)
+        self.candidates = try c.decode([DirectoryGroupMember].self, forKey: .candidates)
+        self.members = try c.decodeIfPresent([DirectoryGroupMember].self, forKey: .members)
+        self.message = try c.decodeIfPresent(String.self, forKey: .message)
+        self.outcome = try c.decode(DirectoryGroupsOutcome.self, forKey: .outcome)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.canManage, forKey: .canManage)
+        try c.encode(self.candidates, forKey: .candidates)
+        try c.encodeIfPresent(self.members, forKey: .members)
+        try c.encodeIfPresent(self.message, forKey: .message)
+        try c.encode(self.outcome, forKey: .outcome)
+    }
+}
+
+/// `directory_groups.retire`'s and `directory_groups.members`' parameters.
+public struct DirectoryGroupParams: Codable, Equatable, Hashable, Sendable {
+    /// The group's id (a UUID) as a listed row named it.
+    public let groupId: String
+
+    public init(groupId: String) {
+        self.groupId = groupId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case groupId = "group_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.groupId = try c.decode(String.self, forKey: .groupId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.groupId, forKey: .groupId)
+    }
+}
+
+/// `directory_groups.rename`'s parameters.
+public struct DirectoryGroupRenameParams: Codable, Equatable, Hashable, Sendable {
+    /// Trimmed before it is sent; 1 to 80 characters.
+    public let displayName: String
+    /// The group's id (a UUID) as a listed row named it.
+    public let groupId: String
+
+    public init(displayName: String, groupId: String) {
+        self.displayName = displayName
+        self.groupId = groupId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case displayName = "display_name"
+        case groupId = "group_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.displayName = try c.decode(String.self, forKey: .displayName)
+        self.groupId = try c.decode(String.self, forKey: .groupId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.displayName, forKey: .displayName)
+        try c.encode(self.groupId, forKey: .groupId)
+    }
+}
+
+/// The workspace's groups, or what happened to a change.
+public struct DirectoryGroupsAnswer: Codable, Equatable, Hashable, Sendable {
+    /// Whether this person may create, rename and retire groups and change
+    /// their members. `false` shows the groups read-only.
+    public let canManage: Bool
+    /// The groups as the server has them now, or `None` to keep the groups
+    /// shown (they could not be read).
+    public let groups: [DirectoryGroup]?
+    /// A short line to show above the groups, as is.
+    public let message: String?
+    public let outcome: DirectoryGroupsOutcome
+
+    public init(canManage: Bool, groups: [DirectoryGroup]? = nil, message: String? = nil, outcome: DirectoryGroupsOutcome) {
+        self.canManage = canManage
+        self.groups = groups
+        self.message = message
+        self.outcome = outcome
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case canManage = "can_manage"
+        case groups
+        case message
+        case outcome
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.canManage = try c.decode(Bool.self, forKey: .canManage)
+        self.groups = try c.decodeIfPresent([DirectoryGroup].self, forKey: .groups)
+        self.message = try c.decodeIfPresent(String.self, forKey: .message)
+        self.outcome = try c.decode(DirectoryGroupsOutcome.self, forKey: .outcome)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.canManage, forKey: .canManage)
+        try c.encodeIfPresent(self.groups, forKey: .groups)
+        try c.encodeIfPresent(self.message, forKey: .message)
+        try c.encode(self.outcome, forKey: .outcome)
+    }
+}
+
+/// How a directory-group answer should be shown.
+public enum DirectoryGroupsOutcome: String, Codable, CaseIterable, Hashable, Sendable {
+    /// Current; a change, if any, was made.
+    case ok
+    /// Refused as not an admin (401/403): show read-only, never as an error.
+    case adminOnly = "admin_only"
+    /// The groups changed elsewhere, are being updated, or the target is
+    /// gone (404/409/stale): what is shown was read again; show `message`.
+    case refreshed
+    /// Not reachable or failed: keep what is shown and show `message`.
+    case outage
+    /// No workspace to ask (signed out, or no workspace attached).
+    case unavailable
+
+    /// A value this build does not know reads as `outage`.
+    public init(from decoder: Decoder) throws {
+        self = DirectoryGroupsOutcome(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .outage
     }
 }
 
@@ -15508,6 +15803,48 @@ extension CoreClient {
     @discardableResult
     public func sessionsAccessGroupsRemove(_ params: SessionAccessGroupRemoveParams) async throws -> SessionAccessGroupsAnswer {
         try await call(CoreMethod.sessionsAccessGroupsRemove, params)
+    }
+
+    /// `directory_groups.list`; only a core built with an account answers it.
+    @discardableResult
+    public func directoryGroupsList() async throws -> DirectoryGroupsAnswer {
+        try await call(CoreMethod.directoryGroupsList, NoParams())
+    }
+
+    /// `directory_groups.create`; only a core built with an account answers it.
+    @discardableResult
+    public func directoryGroupsCreate(_ params: DirectoryGroupCreateParams) async throws -> DirectoryGroupsAnswer {
+        try await call(CoreMethod.directoryGroupsCreate, params)
+    }
+
+    /// `directory_groups.rename`; only a core built with an account answers it.
+    @discardableResult
+    public func directoryGroupsRename(_ params: DirectoryGroupRenameParams) async throws -> DirectoryGroupsAnswer {
+        try await call(CoreMethod.directoryGroupsRename, params)
+    }
+
+    /// `directory_groups.retire`; only a core built with an account answers it.
+    @discardableResult
+    public func directoryGroupsRetire(_ params: DirectoryGroupParams) async throws -> DirectoryGroupsAnswer {
+        try await call(CoreMethod.directoryGroupsRetire, params)
+    }
+
+    /// `directory_groups.members`; only a core built with an account answers it.
+    @discardableResult
+    public func directoryGroupsMembers(_ params: DirectoryGroupParams) async throws -> DirectoryGroupMembersAnswer {
+        try await call(CoreMethod.directoryGroupsMembers, params)
+    }
+
+    /// `directory_groups.members.add`; only a core built with an account answers it.
+    @discardableResult
+    public func directoryGroupsMembersAdd(_ params: DirectoryGroupMemberParams) async throws -> DirectoryGroupMembersAnswer {
+        try await call(CoreMethod.directoryGroupsMembersAdd, params)
+    }
+
+    /// `directory_groups.members.remove`; only a core built with an account answers it.
+    @discardableResult
+    public func directoryGroupsMembersRemove(_ params: DirectoryGroupMemberParams) async throws -> DirectoryGroupMembersAnswer {
+        try await call(CoreMethod.directoryGroupsMembersRemove, params)
     }
 
     /// `login_item.set`; only a core built with an account answers it.

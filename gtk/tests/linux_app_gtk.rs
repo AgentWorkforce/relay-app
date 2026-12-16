@@ -5526,6 +5526,137 @@ fn the_account_pane_lists_and_decides_caller_requests(runtime: &tokio::runtime::
         .contains(&"No caller is waiting for a decision.".to_string()));
 }
 
+/// Settings › Account › Groups: the policy is always shown; an admin sees
+/// groups with member counts and retired ones apart, opens one to see its
+/// members, adds a member, creates a group and retires one only after
+/// confirming; a refusal turns the view read-only rather than an error.
+fn the_account_pane_manages_directory_groups(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_desktop_core::contract::method::{
+        DirectoryGroupsCreate, DirectoryGroupsList, DirectoryGroupsMembers,
+        DirectoryGroupsMembersAdd, DirectoryGroupsRetire,
+    };
+    const G1: &str = "6f1c2a7e-0b8d-4c35-9a51-3e2f7d9b4c10";
+    const G2: &str = "a3d9e2f1-7c4b-4e8a-b6d5-0f1e2c3b4a59";
+    let listed = |groups: Value, can_manage: bool| {
+        json!({"outcome": "ok", "can_manage": can_manage, "groups": groups})
+    };
+    let research = json!({"group_id": G1, "display_name": "Research", "state": "active", "member_count": 1});
+    let retired = json!({"group_id": G2, "display_name": "Old team", "state": "tombstoned"});
+    let case = Case::new(runtime);
+    case.answer(
+        "directory_groups.list",
+        check::<DirectoryGroupsList>(listed(json!([research.clone(), retired.clone()]), true)),
+    );
+    case.answer(
+        "directory_groups.members",
+        check::<DirectoryGroupsMembers>(json!({"outcome": "ok", "can_manage": true,
+            "members": [{"user_id": "u-mo", "name": "Mo Member"}],
+            "candidates": [{"user_id": "u-bea", "name": "Bea Third"}]})),
+    );
+    case.sign_in();
+    case.app.go(Page::Settings(Pane::Account));
+    case.pump(|case| case.app.with_state(|state| state.directory_groups.groups.is_some()));
+    case.app.render_settings();
+    let shown = case.settings_labels();
+    for line in [
+        "Groups",
+        "Only the core group sees all sessions.",
+        "New members start private.",
+        "Tags grant no access.",
+        "Research",
+        "1 member",
+        "Old team (retired)",
+    ] {
+        assert!(shown.contains(&line.to_string()), "{line} in {shown:?}");
+    }
+    assert!(!shown.contains(&"Only workspace admins can change groups.".to_string()));
+    let shell = case.app.shell().unwrap();
+    let column: gtk::Widget = shell.settings.column.clone().upcast();
+    assert_eq!(buttons(&column, "Create group").len(), 1);
+
+    // Open Research: its members, Remove for each, and Add member.
+    let mut toggle = None;
+    walk(&column, &mut |widget| {
+        if let Some(button) = widget.downcast_ref::<gtk::Button>() {
+            if button.tooltip_text().as_deref() == Some(G1) {
+                toggle = Some(button.clone());
+            }
+        }
+    });
+    toggle.expect("Research opens").emit_clicked();
+    case.pump(|case| case.app.with_state(|state| state.directory_groups.members.is_some()));
+    case.app.render_settings();
+    assert_eq!(case.called("directory_groups.members")[0], json!({"group_id": G1}));
+    let shown = case.settings_labels();
+    assert!(shown.contains(&"Mo Member".to_string()));
+    let column: gtk::Widget = shell.settings.column.clone().upcast();
+    assert_eq!(buttons(&column, "Remove").len(), 1);
+    case.app.update_state(|state| state.directory_groups.choice = Some("u-bea".into()));
+    case.app.render_settings();
+    case.answer(
+        "directory_groups.members.add",
+        check::<DirectoryGroupsMembersAdd>(json!({"outcome": "ok", "can_manage": true,
+            "members": [{"user_id": "u-bea", "name": "Bea Third"}, {"user_id": "u-mo", "name": "Mo Member"}],
+            "candidates": []})),
+    );
+    let column: gtk::Widget = shell.settings.column.clone().upcast();
+    buttons(&column, "Add member")[0].emit_clicked();
+    case.pump(|case| !case.called("directory_groups.members.add").is_empty()
+        && case.app.with_state(|state| !state.directory_groups.busy));
+    assert_eq!(
+        case.called("directory_groups.members.add")[0],
+        json!({"group_id": G1, "user_id": "u-bea"})
+    );
+    case.app.render_settings();
+    assert!(case.settings_labels().contains(&"2 members".to_string()));
+
+    // Retire asks first; Cancel sends nothing.
+    let column: gtk::Widget = shell.settings.column.clone().upcast();
+    buttons(&column, "Retire group…")[0].emit_clicked();
+    let question = "Retire Research? Members will lose access through this group.";
+    assert!(case.settings_labels().contains(&question.to_string()));
+    let column: gtk::Widget = shell.settings.column.clone().upcast();
+    buttons(&column, "Cancel")[0].emit_clicked();
+    assert!(case.called("directory_groups.retire").is_empty());
+    let retired_now = json!({"group_id": G1, "display_name": "Research", "state": "tombstoned"});
+    case.answer(
+        "directory_groups.retire",
+        check::<DirectoryGroupsRetire>(listed(json!([retired_now, retired.clone()]), true)),
+    );
+    let column: gtk::Widget = shell.settings.column.clone().upcast();
+    buttons(&column, "Retire group…")[0].emit_clicked();
+    let column: gtk::Widget = shell.settings.column.clone().upcast();
+    buttons(&column, "Retire group")[0].emit_clicked();
+    case.pump(|case| !case.called("directory_groups.retire").is_empty()
+        && case.app.with_state(|state| !state.directory_groups.busy));
+    assert_eq!(case.called("directory_groups.retire")[0], json!({"group_id": G1}));
+    case.app.render_settings();
+    assert!(case.settings_labels().contains(&"Research (retired)".to_string()));
+
+    // Create sends the trimmed name; a refusal turns the view read-only.
+    case.app.update_state(|state| state.directory_groups.new_name = "  Platform ".into());
+    case.app.render_settings();
+    case.answer(
+        "directory_groups.create",
+        check::<DirectoryGroupsCreate>(json!({"outcome": "admin_only", "can_manage": false,
+            "groups": [research.clone()], "message": "Only workspace admins can change groups."})),
+    );
+    let column: gtk::Widget = shell.settings.column.clone().upcast();
+    let create = buttons(&column, "Create group");
+    assert!(create[0].is_sensitive());
+    create[0].emit_clicked();
+    case.pump(|case| !case.called("directory_groups.create").is_empty()
+        && case.app.with_state(|state| !state.directory_groups.busy));
+    assert_eq!(case.called("directory_groups.create")[0], json!({"display_name": "Platform"}));
+    case.app.render_settings();
+    let shown = case.settings_labels();
+    assert!(shown.contains(&"Only workspace admins can change groups.".to_string()));
+    assert!(shown.contains(&"Tags grant no access.".to_string()));
+    let column: gtk::Widget = shell.settings.column.clone().upcast();
+    assert!(buttons(&column, "Create group").is_empty(), "read-only for non-admins");
+    assert!(buttons(&column, "Retire group…").is_empty());
+}
+
 fn plan_snapshot(usage: Value) -> Value {
     let mut state = workspace_snapshot();
     state["workspace"]["plan"] = json!({
@@ -6955,6 +7086,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "the_account_pane_lists_and_decides_caller_requests",
         the_account_pane_lists_and_decides_caller_requests,
+    ),
+    (
+        "the_account_pane_manages_directory_groups",
+        the_account_pane_manages_directory_groups,
     ),
     (
         "a_connection_link_signs_in_to_its_workspace",

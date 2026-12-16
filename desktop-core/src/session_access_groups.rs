@@ -379,7 +379,7 @@ fn same_site(a: &str, b: &str) -> bool {
 /// calls use, renewed once if Cloud refuses it. Signed out, or signed in to
 /// another site than the upload's `upload_site`, answers as a 401: the
 /// bearer is never sent elsewhere.
-async fn as_person(
+pub(crate) async fn as_person(
     cloud: &dyn CloudAccess,
     upload_site: &str,
     method: &'static str,
