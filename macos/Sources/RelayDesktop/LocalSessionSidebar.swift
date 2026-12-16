@@ -177,6 +177,7 @@ struct LocalSessionSidebar: View {
                     } else {
                         detail("Upload", SessionUploadState.discovering.iconTitle)
                     }
+                    SessionTagsEditor(source: row.source, sessionID: row.sessionID).id(row.id)
                     if let error = model.uploadErrors[row.id] { Text(error).foregroundStyle(CloudTheme.warning) }
                 }
                 Spacer(minLength: 0)

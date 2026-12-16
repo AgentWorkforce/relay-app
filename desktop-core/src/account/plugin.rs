@@ -211,6 +211,9 @@ impl MethodExtension for AccountMethods {
             if let Some(answer) = crate::cloud_chat::call(core, method, raw.clone()).await {
                 return Some(answer);
             }
+            if method == "sessions.tags" {
+                return Some(crate::session_tags::call(&core.config.app_data_dir, raw).await);
+            }
             if let Some(answer) = crate::work_groups::call(core, method, raw.clone()).await {
                 return Some(answer);
             }

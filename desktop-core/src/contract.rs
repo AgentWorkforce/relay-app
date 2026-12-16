@@ -36,6 +36,7 @@ use platform::*;
 use replicas::*;
 use service_callers::*;
 use session_access_groups::*;
+use crate::session_tags::{SessionTagsParams, SessionTagsAnswer};
 use skip_panel::*;
 use tool_integrations::*;
 
@@ -146,6 +147,7 @@ methods! {
     SessionsOverviewRequest = "sessions.overview.request", SessionOverviewParams => serde_json::Value;
     SessionsOverviewEvents = "sessions.overview.events", SessionOverviewParams => serde_json::Value;
     SessionsCloudTranscript = "sessions.cloud_transcript", CloudTranscriptParams => CloudTranscriptPage;
+    SessionTags = "sessions.tags", SessionTagsParams => SessionTagsAnswer;
     SessionAccessGroupsList = "sessions.access_groups.list", SessionAccessGroupsParams => SessionAccessGroupsAnswer;
     SessionAccessGroupsDirectory = "sessions.access_groups.directory", SessionAccessGroupsParams => SessionAccessGroupsAnswer;
     SessionAccessGroupsAdd = "sessions.access_groups.add", SessionAccessGroupAddParams => SessionAccessGroupsAnswer;
