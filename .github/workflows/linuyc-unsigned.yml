@@ -1,0 +1,32 @@
+name: Unsigned Linux probe check
+on:
+  push:
+    branches: [ci/linuyc-unsigned-1216]
+permissions: {}
+jobs:
+  unsigned:
+    runs-on: linuyc-relay
+    timeout-minutes: 35
+    env:
+      SHA: 53df3bdba9ead20e8b5816fc180d233ec35e9572
+      AGENT_RELAY_PROBE_VERSION: '0.0.0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_BUILD_JOBS: '6'
+    steps:
+      - name: Fetch pinned public source without credentials
+        run: |
+          set -euo pipefail
+          test "$(uname -sm)" = "Linux x86_64"
+          test ! -e "$HOME/.previous-job"
+          touch "$HOME/.previous-job"
+          git init -q .
+          git fetch --no-tags --depth=1 https://github.com/AgentWorkforce/relay-app.git "$SHA"
+          git checkout --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$SHA"
+      - name: Build and verify the unsigned probe
+        run: |
+          set -euo pipefail
+          cargo build --locked --manifest-path desktop-core/Cargo.toml --bin agent-relay-desktop-probe --target-dir /tmp/probe-build
+          /tmp/probe-build/debug/agent-relay-desktop-probe --version
+
