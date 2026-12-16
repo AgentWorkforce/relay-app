@@ -803,10 +803,18 @@ human-readable install/status/stop commands remain available.
 - `sharing cancel <target>`: discard a pending sharing change that Agent
   Relay Cloud has not confirmed, then start uploads again. Nothing local is
   committed before Cloud confirms, so the install keeps exactly the sharing
-  it last confirmed: a chat turned off stays off. The plan is kept as
-  `sharing-change.cancelled.json` for diagnostics and never replayed. A
-  change Cloud already confirmed is finished on this computer instead,
-  without asking Cloud again, so this computer and Cloud agree.
+  it last confirmed. If the cancelled change was turning a chat off, that
+  chat stays shared and keeps uploading; the output's `still_uploading`
+  names it. The plan is kept as `sharing-change.cancelled.json` for
+  diagnostics and never replayed. A change Cloud already confirmed, or one
+  that did not need Cloud (and may already be partly applied), is finished
+  on this computer instead, without asking Cloud, and the output has
+  `completed: true`. With nothing pending it does nothing. The output's
+  `started` says whether it started the collector. While a change waits for
+  Cloud, capture and upload stay stopped; this command and `retry` are the
+  way out. `retry <target>` does not replay the change itself: the desktop's
+  next check, within about a minute, replays it without waiting out its
+  backoff.
 
 Selected mode uses the core's normalized, deny-by-default session membership.
 A subagent or child thread is part of the session that delegated work to it,
@@ -910,10 +918,16 @@ Sharing mutations serialize on `desktop.lock`, stop the collector, and take
 its lock. A durable `sharing-change.json` records the intended change before
 any writes; replay completes it before delivery can restart. A change that
 needs Cloud records Cloud's confirmation in the plan before its local half,
-so a replay never asks Cloud twice. A failed replay is recorded in the plan
+so a replay after a local failure does not ask Cloud again. A response that
+is lost after Cloud applied the change (a timeout, a dropped connection, a
+failed save of the confirmation) leaves the change unconfirmed, and the
+replay sends it again; cancelling it then can leave this computer and
+Cloud disagreeing about that chat. A failed replay is recorded in the plan
 and the desktop's start replays it again only after a backoff of 1, 2, 4 …
 up to 60 minutes; a change the person makes, `retry` and `sharing cancel`
-do not wait. `pause` and `resume` apply to the current job and to the
+do not wait. A recorded wait longer than 60 minutes (a clock that was ahead
+when the failure was recorded) is treated as due. Capture and upload stay
+stopped until the change completes or is cancelled. `pause` and `resume` apply to the current job and to the
 pending plan, so uploads can be paused while a change waits. Selected-mode
 include/exclude operations update only changed membership. Explicit sharing
 mode changes retain generation replacement semantics and preserve pause state.

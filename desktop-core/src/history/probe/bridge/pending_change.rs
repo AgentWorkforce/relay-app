@@ -3,14 +3,16 @@
 //! A change that needs Cloud (deleting a chat's uploads, or restoring a
 //! deleted one) is journaled to `sharing-change.json` and replayed until it
 //! completes. Nothing local is committed before Cloud confirms it, so the
-//! files beside the plan are the last confirmed sharing state. Three things
-//! keep a Cloud outage from holding the install hostage:
+//! files beside such a plan are the last confirmed sharing state. Capture
+//! and upload stay stopped while it waits. Three things keep a Cloud outage
+//! from holding the install hostage:
 //!
 //! - replay backs off (1, 2, 4 … up to 60 minutes) instead of retrying on
 //!   every supervisor tick;
 //! - `sharing cancel` discards a change Cloud never confirmed, leaving the
-//!   last confirmed state exactly as it was, and finishes one Cloud did
-//!   confirm locally without asking Cloud again;
+//!   last confirmed state exactly as it was. A change Cloud did confirm, and
+//!   a change that never needed Cloud (which may already be partly applied
+//!   locally), are finished locally instead, without asking Cloud again;
 //! - pause and resume apply to the current job and to the pending plan, so
 //!   the person can stop uploads while the change waits.
 use super::*;
@@ -20,7 +22,7 @@ pub(in crate::history::probe) const PLAN: &str = "sharing-change.json";
 pub(super) const CANCELLED: &str = "sharing-change.cancelled.json";
 
 fn unreadable() -> anyhow::Error {
-    user_error("A sharing update cannot be read by this version of Agent Relay. Run `agent-relay-probe sharing cancel` to discard it.")
+    user_error("A sharing update cannot be read by this version of Agent Relay. Run `agent-relay-probe sharing cancel --account <account> --workspace <workspace>` to discard it (`agent-relay-probe installs` lists both IDs).")
 }
 
 const FIRST_RETRY_MS: i64 = 60_000;
@@ -57,12 +59,16 @@ pub(super) fn record_failure(directory: &Path, error: &anyhow::Error, now_ms: i6
 
 /// Refuse a supervised replay until the pending change's backoff has passed.
 /// A change the person makes, `retry` and `sharing cancel` do not wait.
+/// A wait longer than the longest backoff can only come from a clock that
+/// was wrong when the failure was recorded; it is treated as due, so a clock
+/// fault cannot stop uploads for longer than one backoff.
 pub(super) fn ensure_due(directory: &Path, now_ms: i64) -> Result<()> {
-    if let Some(plan) = read_plan(directory)? {
+    if let Some(plan) = read_plan(directory).map_err(|_| unreadable())? {
         ensure!(
-            plan.not_before_ms <= now_ms,
+            plan.not_before_ms <= now_ms
+                || plan.not_before_ms > now_ms.saturating_add(MAX_RETRY_MS),
             user_error(
-                "A sharing update is waiting for Agent Relay Cloud and will retry automatically. Run `agent-relay-probe retry` to try now, or `agent-relay-probe sharing cancel` to discard it."
+                "A sharing update is waiting for Agent Relay Cloud; uploads stay stopped until it is confirmed or cancelled, and it retries automatically. Run `agent-relay-probe retry --account <account> --workspace <workspace>` to replay it at the desktop's next check, or `agent-relay-probe sharing cancel --account <account> --workspace <workspace>` to discard it (`agent-relay-probe installs` lists both IDs)."
             )
         );
     }
@@ -111,16 +117,24 @@ pub(super) fn status_fields(directory: &Path) -> Value {
     }
 }
 
+/// Whether a change is pending, without reading it.
+pub(super) fn pending(directory: &Path) -> bool {
+    directory.join(PLAN).exists()
+}
+
 /// `sharing cancel`. The caller holds desktop.lock and collector.lock.
 ///
 /// - No pending change: nothing to do.
-/// - Cloud never confirmed it: the plan is set aside unreplayed. Nothing
-///   local was committed for it, so selection, denials, deleted uploads and
-///   the job's paused state stay exactly as last confirmed.
-/// - Cloud confirmed it: Cloud already shares (or stopped sharing) what it
-///   names, so the last confirmed state includes it. It is finished locally,
-///   without contacting Cloud again, rather than leaving local and Cloud
-///   disagreeing.
+/// - A Cloud step Cloud never confirmed: the plan is set aside unreplayed.
+///   Nothing local was committed for it, so selection, denials, deleted
+///   uploads and the job's paused state stay exactly as last confirmed. A
+///   chat it would have turned off keeps uploading; `still_uploading` names
+///   it.
+/// - Cloud confirmed it, or it never needed Cloud: its local half may have
+///   been partly applied (a membership committed, a job replaced) before a
+///   write failed or the process stopped, so setting it aside could leave a
+///   half-applied state. It is finished locally, without contacting Cloud,
+///   so local matches what was confirmed.
 /// - A plan this build cannot read can never replay; it is set aside too.
 pub(super) fn cancel_locked(directory: &Path) -> Result<Value> {
     let path = directory.join(PLAN);
@@ -128,18 +142,42 @@ pub(super) fn cancel_locked(directory: &Path) -> Result<Value> {
         return Ok(json!({"cancelled": false, "change_pending": false}));
     }
     match read_plan(directory) {
-        Ok(Some(plan)) if plan.cloud_confirmed => {
+        Ok(None) => Ok(json!({"cancelled": false, "change_pending": false})),
+        Ok(Some(plan)) if plan.cloud_selection.is_some() && !plan.cloud_confirmed => {
+            let still_uploading = still_uploading(directory, &plan);
+            fs::rename(&path, directory.join(CANCELLED))?;
+            Ok(
+                json!({"cancelled": true, "change_pending": false, "still_uploading": still_uploading}),
+            )
+        }
+        Ok(Some(plan)) => {
             apply_plan_with_cloud(directory, plan, |_, _, _| {
-                unreachable!("a Cloud-confirmed plan is not sent again")
+                unreachable!("a plan finished by cancel is not sent to Cloud")
             })?;
             Ok(json!({"cancelled": false, "completed": true, "change_pending": false}))
         }
-        Ok(None) => Ok(json!({"cancelled": false, "change_pending": false})),
-        Ok(Some(_)) | Err(_) => {
+        Err(_) => {
             fs::rename(&path, directory.join(CANCELLED))?;
             Ok(json!({"cancelled": true, "change_pending": false}))
         }
     }
+}
+
+/// The chats a cancelled turn-off would have stopped: the ones its Cloud step
+/// newly marks deleted. They stay shared as last confirmed.
+fn still_uploading(directory: &Path, plan: &ChangePlan) -> Vec<String> {
+    let Some(selection) = plan.cloud_selection.as_ref().filter(|s| !s.enabled) else {
+        return Vec::new();
+    };
+    let confirmed = deleted_uploads(directory).unwrap_or_default();
+    let mut keys: Vec<String> = selection
+        .deleted
+        .keys()
+        .filter(|key| !confirmed.contains_key(*key))
+        .cloned()
+        .collect();
+    keys.sort();
+    keys
 }
 
 #[cfg(test)]
@@ -363,6 +401,217 @@ mod tests {
         .unwrap();
         assert_eq!(sends.get(), 1, "Cloud was asked once");
         assert!(!directory.join(PLAN).exists());
+    }
+
+    /// Include `identities` (or exclude them) and commit it, as a confirmed
+    /// earlier change.
+    fn commit(directory: &Path, identities: &[SessionIdentity], include: bool) {
+        let conn = db(directory).unwrap();
+        let plan = make_plan(
+            &conn,
+            directory,
+            read_config(directory).unwrap(),
+            None,
+            identities,
+            include,
+        )
+        .unwrap();
+        save_json(&directory.join(PLAN), &plan).unwrap();
+        apply_plan_with_cloud(directory, plan, |_, _, _| Ok(())).unwrap();
+    }
+
+    /// Apply `plan` with config.json unwritable, as a full disk or a kill
+    /// between the database commit and the file write would leave it, then
+    /// put the old config.json back.
+    fn apply_with_config_write_failing(directory: &Path, plan: ChangePlan) {
+        save_json(&directory.join(PLAN), &plan).unwrap();
+        let config = fs::read(directory.join("config.json")).unwrap();
+        fs::remove_file(directory.join("config.json")).unwrap();
+        fs::create_dir(directory.join("config.json")).unwrap();
+        fs::write(directory.join("config.json").join("occupied"), b"").unwrap();
+        assert!(apply_plan_with_cloud(directory, plan, |_, _, _| {
+            panic!("a local-only change does not ask Cloud")
+        })
+        .is_err());
+        fs::remove_dir_all(directory.join("config.json")).unwrap();
+        fs::write(directory.join("config.json"), config).unwrap();
+        assert!(directory.join(PLAN).exists());
+    }
+
+    /// Review relay-3115726f A1 (a). A chat turned off is included again, and
+    /// the membership commits before config.json fails to save. The include
+    /// never needed Cloud, so cancel finishes it rather than set it aside
+    /// half applied: it reports `completed`, never `cancelled`, and leaves
+    /// one consistent state, the include the person asked for.
+    #[test]
+    fn cancel_finishes_a_half_applied_local_include_instead_of_discarding_it() {
+        let (dir, _) = fixture(SharingMode::Selected);
+        let directory = dir.path();
+        let conn = db(directory).unwrap();
+        let old = parse_key("claude:old").unwrap();
+        commit(directory, &[old.clone()], true);
+        commit(directory, &[old.clone()], false);
+        let before = read_config(directory).unwrap();
+        assert!(delivery::is_explicitly_excluded(&conn, &old).unwrap());
+
+        let plan = make_plan(&conn, directory, before.clone(), None, &[old.clone()], true).unwrap();
+        assert!(plan.cloud_selection.is_none());
+        apply_with_config_write_failing(directory, plan);
+        // Half applied: the membership committed, the plan is still pending.
+        assert!(delivery::job_session_included(&conn, &before.job_id, &old).unwrap());
+
+        let result = cancel_locked(directory).unwrap();
+        assert_eq!(result["cancelled"], false, "never reported as discarded");
+        assert_eq!(result["completed"], true);
+        assert!(!directory.join(PLAN).exists());
+        assert!(!directory.join(CANCELLED).exists());
+        let after = read_config(directory).unwrap();
+        assert_eq!(after.job_id, before.job_id);
+        assert!(selected(directory).unwrap().contains(&old));
+        assert!(delivery::job_session_included(&conn, &after.job_id, &old).unwrap());
+        assert!(!delivery::is_explicitly_excluded(&conn, &old).unwrap());
+        assert_eq!(
+            delivery::status(&conn, &after.job_id).unwrap().state,
+            "active"
+        );
+    }
+
+    /// Review relay-3115726f A1 (b). Selected -> All cancels the old job and
+    /// creates the new one, then config.json fails to save, so it still names
+    /// the cancelled job. Cancel finishes the switch: config.json names a live
+    /// job and pause works.
+    #[test]
+    fn cancel_finishes_a_half_applied_mode_switch_so_config_names_a_live_job() {
+        let (dir, _) = fixture(SharingMode::Selected);
+        let directory = dir.path();
+        let conn = db(directory).unwrap();
+        commit(directory, &[parse_key("codex:recent").unwrap()], true);
+        let before = read_config(directory).unwrap();
+        let plan = make_plan(
+            &conn,
+            directory,
+            before.clone(),
+            Some(SharingMode::All),
+            &[],
+            true,
+        )
+        .unwrap();
+        assert!(plan.cloud_selection.is_none());
+        apply_with_config_write_failing(directory, plan);
+        assert_eq!(
+            delivery::status(&conn, &before.job_id).unwrap().state,
+            "cancelled"
+        );
+
+        let result = cancel_locked(directory).unwrap();
+        assert_eq!(result["cancelled"], false);
+        assert_eq!(result["completed"], true);
+        assert!(!directory.join(PLAN).exists());
+        let after = read_config(directory).unwrap();
+        assert_ne!(after.job_id, before.job_id);
+        assert_eq!(mode(&after), SharingMode::All);
+        assert_eq!(
+            delivery::status(&conn, &after.job_id).unwrap().state,
+            "active"
+        );
+        let paused = crate::history::probe::control::pause(directory, true).unwrap();
+        assert_eq!(paused["paused"], true);
+        assert_eq!(
+            delivery::status(&conn, &after.job_id).unwrap().state,
+            "paused"
+        );
+    }
+
+    /// Review relay-3115726f A3: cancelling a pending turn-off names the chat
+    /// that keeps uploading.
+    #[test]
+    fn cancelling_a_pending_turn_off_names_the_chat_that_keeps_uploading() {
+        let (dir, _) = fixture(SharingMode::Selected);
+        let directory = dir.path();
+        let conn = db(directory).unwrap();
+        let old = parse_key("claude:old").unwrap();
+        commit(directory, &[old.clone()], true);
+        let config = read_config(directory).unwrap();
+        let mut plan = make_plan(
+            &conn,
+            directory,
+            config.clone(),
+            None,
+            &[old.clone()],
+            false,
+        )
+        .unwrap();
+        plan.cloud_selection =
+            cloud_selection(directory, &["claude:old".to_string()], false, true).unwrap();
+        save_json(&directory.join(PLAN), &plan).unwrap();
+        assert!(recover_with(directory, |_, _, _| Err(user_error("unavailable"))).is_err());
+
+        let result = cancel_locked(directory).unwrap();
+        assert_eq!(result["cancelled"], true);
+        assert_eq!(result["still_uploading"], json!(["claude:old"]));
+        assert!(delivery::job_session_included(&conn, &config.job_id, &old).unwrap());
+    }
+
+    /// Review relay-3115726f A4: a failure recorded with the clock far ahead
+    /// cannot hold replay back for longer than one maximum backoff.
+    #[test]
+    fn a_wait_beyond_the_longest_backoff_is_due() {
+        let (dir, config) = fixture(SharingMode::Selected);
+        let directory = dir.path();
+        let conn = db(directory).unwrap();
+        let now = collector::now();
+        let mut plan =
+            make_plan(&conn, directory, config, Some(SharingMode::All), &[], true).unwrap();
+        plan.attempts = 1;
+        plan.not_before_ms = now + MAX_RETRY_MS / 2;
+        save_json(&directory.join(PLAN), &plan).unwrap();
+        assert!(
+            ensure_due(directory, now).is_err(),
+            "a real backoff is kept"
+        );
+        // Recorded a year ahead, then the clock was corrected.
+        plan.not_before_ms = now + 365 * 24 * MAX_RETRY_MS;
+        save_json(&directory.join(PLAN), &plan).unwrap();
+        ensure_due(directory, now).unwrap();
+        plan.not_before_ms = i64::MAX;
+        save_json(&directory.join(PLAN), &plan).unwrap();
+        ensure_due(directory, now).unwrap();
+    }
+
+    /// Review relay-3115726f A6: a new change blocked by an earlier one keeps
+    /// the earlier one's reason.
+    #[test]
+    fn a_change_blocked_by_an_earlier_one_keeps_its_reason() {
+        let reason = |message| super::super::earlier_change_error(user_error(message)).to_string();
+        let sign_in = reason("Sign in to Agent Relay again to finish the Cloud upload change.");
+        assert!(sign_in.contains("earlier sharing update needs you to sign in"));
+        assert!(!sign_in.contains("still waiting"));
+        assert!(reason("This computer is signed in to a different account than the one uploading here, so the Cloud upload change was not made.").contains("different account"));
+        assert!(reason("Agent Relay Cloud could not apply this upload change. Try again later; if it continues, contact support.").contains("could not apply an earlier"));
+        assert!(reason(
+            "Could not confirm the Cloud upload change. Check your connection and try again."
+        )
+        .contains("still waiting for Agent Relay Cloud"));
+        assert_eq!(reason("Something else."), "Something else.");
+    }
+
+    /// Review relay-3115726f A7: cancel with nothing pending is a no-op, even
+    /// while the collector holds its lock.
+    #[test]
+    fn cancel_with_nothing_pending_succeeds_while_the_collector_runs() {
+        let (dir, _) = fixture(SharingMode::Selected);
+        let _collector = lock(dir.path()).unwrap();
+        cancel_change(dir.path()).unwrap();
+    }
+
+    /// Review relay-3115726f A11: start names an unreadable plan and how to
+    /// discard it.
+    #[test]
+    fn an_unreadable_plan_is_named_when_replay_is_checked() {
+        let (dir, _) = fixture(SharingMode::Selected);
+        fs::write(dir.path().join(PLAN), b"{not json").unwrap();
+        let error = ensure_due(dir.path(), collector::now()).unwrap_err();
+        assert!(error.to_string().contains("sharing cancel"));
     }
 
     #[test]

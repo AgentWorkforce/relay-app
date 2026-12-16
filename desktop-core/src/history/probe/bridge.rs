@@ -12,7 +12,7 @@ use sharing_entry::{newer_sharing_entry, sharing_entry};
 mod consent_tests;
 mod session_rows;
 mod cloud_selection_error;
-use cloud_selection_error::cloud_selection_error;
+use cloud_selection_error::{cloud_selection_error, earlier_change_error};
 mod deletion_check;
 use deletion_check::deletion_check_error;
 mod new_baseline;
@@ -95,8 +95,10 @@ pub enum SharingCommand {
     Status(SharingStatus),
     Set(SharingSet),
     /// Discard a sharing update Agent Relay Cloud has not confirmed, keeping
-    /// what was last confirmed, then start uploads again. An update Cloud
-    /// already confirmed is finished on this computer instead.
+    /// what was last confirmed, then start uploads again. A chat the update
+    /// would have turned off keeps uploading; the output names it. An update
+    /// Cloud already confirmed, or one that did not need Cloud, is finished
+    /// on this computer instead.
     Cancel(Target),
 }
 #[derive(Args)]
@@ -626,17 +628,31 @@ pub fn sharing(command: SharingCommand) -> Result<()> {
 
 /// `sharing cancel`: under both locks, set aside or finish the pending
 /// change (see `pending_change::cancel_locked`), then start the collector
-/// the pending change was fencing.
+/// the pending change was fencing. With nothing pending it does nothing, and
+/// so needs neither lock's owner to stop. Its result is reported even when
+/// the start that follows fails; that failure is then returned too.
 fn cancel_change(directory: &Path) -> Result<()> {
     let _control = wait_for_control_lock(directory)?;
-    let guard = lock(directory)?;
-    let value = pending_change::cancel_locked(directory)?;
-    drop(guard);
-    if read_config(directory).is_ok() && !collector::running(directory)? {
-        start_stopped(directory)?;
+    if !pending_change::pending(directory) {
+        emit(json!({"cancelled": false, "change_pending": false}));
+        return Ok(());
     }
+    let guard = lock(directory)?;
+    let mut value = pending_change::cancel_locked(directory)?;
+    drop(guard);
+    let started = (|| -> Result<bool> {
+        if read_config(directory).is_err() || collector::running(directory)? {
+            return Ok(false);
+        }
+        // As `start`: never start this build over a store a live newer
+        // build claims.
+        collector::ensure_no_live_newer_claim(directory)?;
+        start_stopped(directory)?;
+        Ok(true)
+    })();
+    value["started"] = json!(matches!(started, Ok(true)));
     emit(value);
-    Ok(())
+    started.map(|_| ())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -737,14 +753,12 @@ fn change_with_cloud(
         let _guard = lock(directory)?;
         let earlier_pending = directory.join(pending_change::PLAN).exists();
         let config = new_baseline::recovered_config(directory, requested).map_err(|error| {
-            if earlier_pending
-                && directory.join(pending_change::PLAN).exists()
-                && error.downcast_ref::<super::UserError>().is_some()
-            {
-                // An earlier change still waiting for Cloud blocks this one:
-                // say so, rather than let it look like this change failed
-                // on its own and later "come back" (customer-success #12).
-                user_error("An earlier sharing update is still waiting for Agent Relay Cloud, so this change was not made. Try again later, or run `agent-relay-probe sharing cancel` to discard the earlier update first.")
+            if earlier_pending && directory.join(pending_change::PLAN).exists() {
+                // An earlier pending change blocks this one: say so, with
+                // the earlier change's own reason, rather than let it look
+                // like this change failed on its own and later "come back"
+                // (customer-success #12).
+                earlier_change_error(error)
             } else {
                 error
             }
@@ -1119,7 +1133,8 @@ mod tests {
             make_plan(&conn, dir.path(), config.clone(), Some(SharingMode::Selected), &[], true)
                 .unwrap();
         plan.attempts = 3;
-        plan.not_before_ms = i64::MAX;
+        // Within the longest backoff: a wait beyond it reads as a clock fault.
+        plan.not_before_ms = collector::now() + 30 * 60_000;
         save_json(&dir.path().join("sharing-change.json"), &plan).unwrap();
         assert!(pending_change::ensure_due(dir.path(), collector::now()).is_err());
         assert_eq!(retry_value(dir.path()).unwrap()["change_pending"], true);
