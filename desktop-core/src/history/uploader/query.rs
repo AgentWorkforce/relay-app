@@ -280,7 +280,11 @@ impl Uploader {
             let _reader = reader;
             let mut slot = slot.lock().map_err(|_| query_failed())?;
             let index = &mut slot.as_mut().ok_or_else(query_failed)?.2;
-            index.resolve_projects(resolved)?;
+            if let Err(error) = index.resolve_projects(resolved) {
+                // SQL rollback cannot restore the project queue or revisions.
+                *slot = None;
+                return Err(error);
+            }
             index.index.live(
                 local,
                 archived,

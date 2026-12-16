@@ -36,7 +36,7 @@ impl CatalogIndex {
         // during enumeration rejects this disposable projection; no retry loop.
         self.watermark = self.store.head_revision().map_err(|_| failed())?;
         self.retention_generation = generation;
-        self.seed()?;
+        self.batch_projection(Self::seed)?;
         // Retired catalog directories must not keep scheduling name lookups.
         // Preserve surviving names and their original expiry deadlines.
         self.projects.retain(|cwd, _| self.by_cwd.contains_key(cwd));
