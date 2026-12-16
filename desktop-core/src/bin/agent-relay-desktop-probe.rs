@@ -49,9 +49,14 @@ fn main() {
                     std::process::exit(agent_relay_desktop_core::connect_cli::run(&expanded))
                 }
                 if expanded != rest {
-                    let mut old = vec!["connect".to_owned()];
-                    old.extend(expanded);
-                    run_again(&old);
+                    if let Some(index) = rest.iter().position(|part| part == "-") {
+                        std::process::exit(
+                            agent_relay_desktop_core::connect_cli::run_legacy_stdin(
+                                rest,
+                                &expanded[index],
+                            ),
+                        );
+                    }
                 }
             }
             "mcp-headers" => std::process::exit(mcp_headers::run(rest)),

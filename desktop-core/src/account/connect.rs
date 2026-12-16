@@ -2,8 +2,8 @@
 //! The room bearer is returned only to the terminal caller for private storage.
 
 use super::*;
+use crate::connect_http;
 use crate::contract::connect::{ClaimRequest, CreateRequest};
-use agent_relay_node::relay::cloud_http;
 
 fn error(code: &str) -> Value {
     json!({"ok":false,"code":code})
@@ -22,12 +22,13 @@ impl Account {
             account.site_url.trim_end_matches('/')
         );
         let send = |token: &Secret| {
-            cloud_http::send(
+            connect_http::send(
                 "GET",
                 url.clone(),
                 Some(token.expose().to_owned()),
                 None,
                 Duration::from_secs(5),
+                connect_http::MAX_ROOM,
             )
         };
         let first = send(&session.access_token).await;
@@ -91,12 +92,13 @@ impl Account {
         let body = json!({"task":request.task,"agent_name":request.agent_name,
             "expires_in_minutes":request.expires_in_minutes,"idempotency_key":request.idempotency_key});
         let send = |token: &Secret, body: Value| {
-            cloud_http::send(
+            connect_http::send(
                 "POST",
                 url.clone(),
                 Some(token.expose().to_owned()),
                 Some(body),
                 Duration::from_secs(30),
+                connect_http::MAX_ROOM,
             )
         };
         let first = send(&session.access_token, body.clone()).await;
@@ -111,6 +113,7 @@ impl Account {
         };
         Ok(match reply {
             Ok(reply) if reply.ok() => json!({"ok":true,"data":reply.inner()}),
+            Ok(reply) if reply.status == 404 => error("connect_off"),
             Ok(reply) => {
                 let code = reply.body["error"]["code"]
                     .as_str()
@@ -167,12 +170,13 @@ impl Account {
         );
         let body = json!({"claimSecret":request.claim_secret});
         let send = |token: &Secret, body: Value| {
-            cloud_http::send(
+            connect_http::send(
                 "POST",
                 url.clone(),
                 Some(token.expose().to_owned()),
                 Some(body),
                 Duration::from_secs(30),
+                connect_http::MAX_ROOM,
             )
         };
         let first = send(&session.access_token, body.clone()).await;
