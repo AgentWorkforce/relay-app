@@ -556,8 +556,12 @@ async fn chat_sends_bounded_context_and_saves_the_answer() {
         receipts: BTreeMap::new(),
     };
     save(&h.conversation_path(), &saved).unwrap();
+    h.connect_account_workspace();
+    h.add_session(&codex("private"), "/Users/me/local-only");
     for i in 0..120 {
-        h.add_session(&codex(&format!("thread-{i}")), "/Users/me/storefront");
+        let target = codex(&format!("thread-{i}"));
+        h.add_session(&target, "/Users/me/storefront");
+        h.register(&format!("agent-{i}"), &target, CLOUD_KEY);
     }
     h.answer_chat(reply("Ready"));
     let result = h.ok("chat.send", json!({"text": "  Status?  "})).await;
@@ -566,9 +570,10 @@ async fn chat_sends_bounded_context_and_saves_the_answer() {
     assert_eq!(body["timezone"], "Europe/Berlin");
     assert_eq!(body["messages"].as_array().unwrap().len(), 40);
     assert_eq!(body["agents"].as_array().unwrap().len(), 100);
+    assert!(!body.to_string().contains("local-only"));
     assert_eq!(
         body["agents"][0],
-        json!({"id": "codex:thread-0", "name": "Search", "status": "not addressable",
+        json!({"id": "codex:thread-0", "name": "agent-0", "status": "available",
                "project": "storefront", "sessionId": "thread-0", "source": "codex"})
     );
     assert!(body.get("projects").is_none());
@@ -859,6 +864,8 @@ async fn chat_carries_the_project_view_linked_to_the_roster() {
     let h = Harness::new();
     let target = codex("thread-1");
     h.add_session(&target, "/Users/me/storefront");
+    h.connect_account_workspace();
+    h.register("agent-one", &target, CLOUD_KEY);
     h.answer_projects(projects_report("thread-1", "working", None));
     h.ok("chat.projects.refresh", json!({})).await;
     h.answer_chat(reply("Search is moving."));
@@ -1150,5 +1157,26 @@ async fn failed_project_read_after_sign_out_cannot_return_disk_content() {
     assert_eq!(
         reading.await.unwrap().unwrap().unwrap_err().data.kind,
         ErrorKind::NotSignedIn
+    );
+}
+
+#[tokio::test]
+async fn workspace_question_survives_large_escaped_context() {
+    let h = Harness::new();
+    let saved = SavedConversation {
+        messages: (0..40)
+            .map(|_| ChatTurn::new("assistant", "\n".repeat(12000)))
+            .collect(),
+        receipts: BTreeMap::new(),
+    };
+    save(&h.conversation_path(), &saved).unwrap();
+    h.answer_chat(reply("Found it"));
+    h.ok("chat.send", json!({"text":"Find Orca on Windows"}))
+        .await;
+    let body = h.cloud.last_body("POST /workspaces/workspace/skip/chat");
+    assert!(body.to_string().len() <= 120_000);
+    assert_eq!(
+        body["messages"].as_array().unwrap().last().unwrap()["content"],
+        "Find Orca on Windows"
     );
 }
