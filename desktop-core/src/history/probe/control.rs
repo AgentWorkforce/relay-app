@@ -14,6 +14,8 @@ pub(super) enum Control {
     Pause(Target),
     Resume(Target),
     /// Retry uploads stopped by a problem, or waiting out a transient failure.
+    /// A sharing update waiting for Agent Relay Cloud is not replayed now: it
+    /// is replayed at the desktop's next check, within about a minute.
     Retry(Target),
     /// Release settled upload receipts.
     Compact(Target),
