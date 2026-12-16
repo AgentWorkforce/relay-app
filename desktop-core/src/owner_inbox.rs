@@ -512,7 +512,9 @@ impl Inbox {
             | CloudError::Status {
                 status: 401 | 403, ..
             } => (Status::SignInAgain, ROUTE_OFF_BACKOFF),
-            CloudError::GateOnly { .. } => (Status::Unavailable, ROUTE_OFF_BACKOFF),
+            CloudError::AccessBlocked(_) | CloudError::GateOnly { .. } => {
+                (Status::Unavailable, ROUTE_OFF_BACKOFF)
+            }
             CloudError::Status {
                 status: 404 | 501, ..
             } => (Status::Unavailable, ROUTE_OFF_BACKOFF),
@@ -552,6 +554,7 @@ fn kind_of(error: &CloudError) -> String {
     match error {
         CloudError::SignedOut => "signed out".into(),
         CloudError::Rejected => "401".into(),
+        CloudError::AccessBlocked(_) => "access blocked".into(),
         CloudError::GateOnly { .. } => "gate-only".into(),
         CloudError::Status { status, .. } => status.to_string(),
         CloudError::Unreachable => "unreachable".into(),

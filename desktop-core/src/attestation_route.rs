@@ -84,6 +84,7 @@ fn handoff_refused(error: &CloudError) -> Option<OutboundError> {
     let message = match error {
         CloudError::SignedOut => "Agent Relay is signed out, so the hosted service cannot take this chat's proof. Sign in to Agent Relay, then retry.",
         CloudError::Rejected | CloudError::Status { status: 401, .. } => "The hosted service no longer accepts Agent Relay's sign-in. Sign in to Agent Relay again, then retry.",
+        CloudError::AccessBlocked(_) => "Cloudflare Access blocked the request. Check the Cloudflare Access configuration on this computer, then retry.",
         CloudError::GateOnly { .. } => "This workspace is gate-only, so hosted Agent Relay tools are not available to this chat.",
         CloudError::Status { status: 400, .. } => "The hosted service refused this chat's proof as unusable (HTTP 400). Sign out of Agent Relay and sign in again, then retry. Retrying without that will not help.",
         CloudError::Status { status: 403, .. } => "The hosted service does not accept this computer's chat key (HTTP 403). Keep Agent Relay open for about a minute so it syncs the key again, then retry. If it keeps happening, sign out of Agent Relay and sign in again.",
@@ -100,6 +101,7 @@ pub(crate) fn handoff_failure(error: &CloudError) -> String {
         CloudError::SignedOut => "failed: signed out".into(),
         CloudError::Rejected => "failed: sign-in rejected".into(),
         CloudError::Status { status, .. } => format!("failed: HTTP {status}"),
+        CloudError::AccessBlocked(_) => "failed: access blocked".into(),
         CloudError::Unreachable => "failed: Cloud unreachable".into(),
         CloudError::GateOnly { .. } => "failed: gate-only workspace".into(),
     }
@@ -359,7 +361,10 @@ async fn deposit(
                 return Err(handoff_failure(&error).replacen("failed", "refused", 1));
             }
             Ok(Err(
-                error @ (CloudError::Rejected | CloudError::SignedOut | CloudError::GateOnly { .. }),
+                error @ (CloudError::Rejected
+                | CloudError::SignedOut
+                | CloudError::AccessBlocked(_)
+                | CloudError::GateOnly { .. }),
             )) => {
                 return Err(handoff_failure(&error).replacen("failed", "refused", 1));
             }

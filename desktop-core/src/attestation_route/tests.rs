@@ -682,6 +682,7 @@ async fn a_failed_or_slow_handoff_is_an_error_never_a_rewrite() {
         (status(409), "handoff_failed"),
         (status(403), "handoff_refused"),
         (status(400), "handoff_refused"),
+        (CloudError::AccessBlocked("cloud text".into()), "handoff_refused"),
         (CloudError::Rejected, "handoff_refused"),
         (CloudError::SignedOut, "handoff_refused"),
     ] {
