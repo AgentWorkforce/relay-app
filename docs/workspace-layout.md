@@ -1481,7 +1481,7 @@ Cloud enforces session-owner/access-administrator authorization. The picker is
 shown only after both the access list and directory can be read successfully;
 these are workspace directory groups, unrelated to Topics/Reader work groups,
 organization teams, tags or delegation groups.
-A list that fails (including not found or not an access admin) shows no chips,
+Access-list refusals (403 or 404) hide the controls
 silently. Refused changes keep the chips and show a short note. While changing,
 add and remove controls are disabled; answers for a previous session/account are
 dropped. Groups still being updated (`409 directory_stale`) retry the same
@@ -2753,3 +2753,17 @@ history index. The store preserves the first observation and latest host across
 core restarts. Claude desktop identity mapping, structured resume arguments,
 platform capabilities, regression commands and native acceptance procedures are
 specified in [session-navigation.md](session-navigation.md).
+
+### Local session tags
+
+The macOS and GTK session details editors save comma-separated personal tags
+on this computer by source and session ID. Save replaces personal tags and
+Clear writes an empty set. The local revision changes only when the saved set
+changes. Event and agent tags remain owned by History.
+
+The pinned History exporter does not provide a complete scoped snapshot or
+tag-only upserts. Until it does, uploads omit `envelope.tags`. When the feed
+is available, the exporter must advance the owning session observation clock
+on tag-only changes, including clears, and combine the personal tags with
+the complete event and agent snapshot before signing the session upsert.
+Only a known empty combined set can send `[]`.

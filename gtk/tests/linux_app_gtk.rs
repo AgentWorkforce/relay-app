@@ -2938,6 +2938,7 @@ fn uploaded_session_shows_and_removes_shared_with_group_chips(
     let remove_label = "Remove shared with Research".to_owned();
     let case = Case::new(runtime);
     case.sign_in();
+    case.answer("sessions.tags", json!({"tags": ["release"]}));
     case.answer(
         "sessions.access_groups.list",
         json!({"outcome": "ok", "groups": [{"group_id": GROUP, "display_name": "Research", "perm": "read", "state": "active"}]}),
@@ -2984,7 +2985,12 @@ fn uploaded_session_shows_and_removes_shared_with_group_chips(
     };
     case.app.go(Page::Sessions);
     open_in_chat(&case, &uploaded);
-    case.pump(|_| shows(&chip));
+    case.pump(|_| shows(&chip) && shows("Local tags"));
+    let tags = case.called("sessions.tags");
+    let read = tags.last().unwrap();
+    assert_eq!(read["source"], "codex");
+    assert_eq!(read["session_id"], "one");
+    assert!(read["tags"].is_null());
     assert_eq!(
         case.called("sessions.access_groups.list").last().unwrap()["session_id"],
         "one"
