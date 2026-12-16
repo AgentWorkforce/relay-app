@@ -91,6 +91,10 @@ If an older room socket exists but cannot answer, `send`, `leave`, `end` and
 `extend` refuse to guess a recipient. `status` shows the saved Control room
 and marks the older room as unavailable. Creating or joining a Control room
 while an older room is open reports both room IDs in its result.
+If a create or join answer was lost, repeat the same command to recover its
+saved key. `connect discard --force` clears only a pending local key when that
+recovery is no longer wanted; a room may still exist on the server. It refuses
+to clear an active seat.
 The guest can later use `connect claim LINK` after signing in, or `connect
 opt-out LINK` to erase the saved chat. Room and claim credentials are stored
 in separate private files. Share links, room links and room IDs are secrets;
