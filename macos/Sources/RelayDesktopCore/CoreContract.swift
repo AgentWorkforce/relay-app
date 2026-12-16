@@ -125,6 +125,10 @@ public enum CoreMethod {
     public static let sessionsOverviewRequest = "sessions.overview.request"
     public static let sessionsOverviewEvents = "sessions.overview.events"
     public static let sessionsCloudTranscript = "sessions.cloud_transcript"
+    public static let sessionsAccessGroupsList = "sessions.access_groups.list"
+    public static let sessionsAccessGroupsDirectory = "sessions.access_groups.directory"
+    public static let sessionsAccessGroupsAdd = "sessions.access_groups.add"
+    public static let sessionsAccessGroupsRemove = "sessions.access_groups.remove"
     public static let loginItemSet = "login_item.set"
     public static let loginItemStatus = "login_item.status"
     public static let coordinationAdvisoriesStatus = "coordination_advisories.status"
@@ -8979,6 +8983,191 @@ public struct Service: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// One group the session is shared with. Its number on the server (`gid`)
+/// is never kept: it is neither shown nor sent back.
+public struct SessionAccessGroup: Codable, Equatable, Hashable, Sendable {
+    /// Human-readable directory name; older servers may omit it.
+    public let displayName: String?
+    public let groupId: String
+    /// `r`, `w` or `rw`, as the server sent it.
+    public let perm: String
+    /// `active` or `tombstoned`, as the server sent it. A tombstoned group is
+    /// still on the session's access list, so it is shown like any other.
+    public let state: String
+
+    public init(displayName: String? = nil, groupId: String, perm: String, state: String) {
+        self.displayName = displayName
+        self.groupId = groupId
+        self.perm = perm
+        self.state = state
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case displayName = "display_name"
+        case groupId = "group_id"
+        case perm
+        case state
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.displayName = try c.decodeIfPresent(String.self, forKey: .displayName)
+        self.groupId = try c.decode(String.self, forKey: .groupId)
+        self.perm = try c.decode(String.self, forKey: .perm)
+        self.state = try c.decode(String.self, forKey: .state)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.displayName, forKey: .displayName)
+        try c.encode(self.groupId, forKey: .groupId)
+        try c.encode(self.perm, forKey: .perm)
+        try c.encode(self.state, forKey: .state)
+    }
+}
+
+/// `sessions.access_groups.add`'s parameters.
+public struct SessionAccessGroupAddParams: Codable, Equatable, Hashable, Sendable {
+    /// The directory group's UUID, never its display name.
+    public let groupId: String
+    public let sessionId: String
+
+    public init(groupId: String, sessionId: String) {
+        self.groupId = groupId
+        self.sessionId = sessionId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case groupId = "group_id"
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.groupId = try c.decode(String.self, forKey: .groupId)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.groupId, forKey: .groupId)
+        try c.encode(self.sessionId, forKey: .sessionId)
+    }
+}
+
+/// `sessions.access_groups.remove`'s parameters.
+public struct SessionAccessGroupRemoveParams: Codable, Equatable, Hashable, Sendable {
+    /// The group's id (a UUID) as a listed row named it.
+    public let groupId: String
+    public let sessionId: String
+
+    public init(groupId: String, sessionId: String) {
+        self.groupId = groupId
+        self.sessionId = sessionId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case groupId = "group_id"
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.groupId = try c.decode(String.self, forKey: .groupId)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.groupId, forKey: .groupId)
+        try c.encode(self.sessionId, forKey: .sessionId)
+    }
+}
+
+/// Current session groups, or available directory groups for the picker.
+/// `sessions.access_groups.directory` uses the same session-scoped params
+/// to resolve the upload workspace; it reads that workspace's directory.
+public struct SessionAccessGroupsAnswer: Codable, Equatable, Hashable, Sendable {
+    /// The session's groups when the outcome is `ok`; else empty.
+    public let groups: [SessionAccessGroup]
+    /// A short line to show beside the groups: why a remove failed, that it
+    /// was read again instead, or that the groups are being updated.
+    public let message: String?
+    public let outcome: SessionAccessGroupsOutcome
+
+    public init(groups: [SessionAccessGroup], message: String? = nil, outcome: SessionAccessGroupsOutcome) {
+        self.groups = groups
+        self.message = message
+        self.outcome = outcome
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case groups
+        case message
+        case outcome
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.groups = try c.decode([SessionAccessGroup].self, forKey: .groups)
+        self.message = try c.decodeIfPresent(String.self, forKey: .message)
+        self.outcome = try c.decode(SessionAccessGroupsOutcome.self, forKey: .outcome)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.groups, forKey: .groups)
+        try c.encode(self.message, forKey: .message)
+        try c.encode(self.outcome, forKey: .outcome)
+    }
+}
+
+/// Whether `groups` are the session's groups as the server has them now.
+public enum SessionAccessGroupsOutcome: String, Codable, CaseIterable, Hashable, Sendable {
+    /// `groups` are current: show one chip per group.
+    case ok
+    /// Not found, not served, not configured, not allowed for this person
+    /// (which does not mean the session is unshared), or not reachable: show
+    /// no chips, and say nothing.
+    case unavailable
+    /// A remove did not happen or could not be confirmed and the groups could
+    /// not be read again, or the groups are being updated (a list or remove
+    /// still `directory_stale` after one retry): keep the chips shown and
+    /// show `message`.
+    case failed
+
+    /// A value this build does not know reads as `unavailable`.
+    public init(from decoder: Decoder) throws {
+        self = SessionAccessGroupsOutcome(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unavailable
+    }
+}
+
+/// `sessions.access_groups.list`'s parameters.
+public struct SessionAccessGroupsParams: Codable, Equatable, Hashable, Sendable {
+    /// The uploaded session, as the roster names it. It is read in the
+    /// workspace its upload was sent to (the attached history install's);
+    /// while that is unknown, no groups are read.
+    public let sessionId: String
+
+    public init(sessionId: String) {
+        self.sessionId = sessionId
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case sessionId = "session_id"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.sessionId, forKey: .sessionId)
+    }
+}
+
 /// Provider-native profile settings; desktop clients own rendering and motion.
 public struct SessionAvatar: Codable, Equatable, Hashable, Sendable {
     public let color: String?
@@ -15233,6 +15422,30 @@ extension CoreClient {
     @discardableResult
     public func sessionsCloudTranscript(_ params: CloudTranscriptParams) async throws -> CloudTranscriptPage {
         try await call(CoreMethod.sessionsCloudTranscript, params)
+    }
+
+    /// `sessions.access_groups.list`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsAccessGroupsList(_ params: SessionAccessGroupsParams) async throws -> SessionAccessGroupsAnswer {
+        try await call(CoreMethod.sessionsAccessGroupsList, params)
+    }
+
+    /// `sessions.access_groups.directory`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsAccessGroupsDirectory(_ params: SessionAccessGroupsParams) async throws -> SessionAccessGroupsAnswer {
+        try await call(CoreMethod.sessionsAccessGroupsDirectory, params)
+    }
+
+    /// `sessions.access_groups.add`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsAccessGroupsAdd(_ params: SessionAccessGroupAddParams) async throws -> SessionAccessGroupsAnswer {
+        try await call(CoreMethod.sessionsAccessGroupsAdd, params)
+    }
+
+    /// `sessions.access_groups.remove`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsAccessGroupsRemove(_ params: SessionAccessGroupRemoveParams) async throws -> SessionAccessGroupsAnswer {
+        try await call(CoreMethod.sessionsAccessGroupsRemove, params)
     }
 
     /// `login_item.set`; only a core built with an account answers it.
