@@ -9,6 +9,61 @@ fn error(code: &str) -> Value {
     json!({"ok":false,"code":code})
 }
 
+fn valid_create_request(request: &CreateRequest) -> bool {
+    !request.task.trim().is_empty()
+        && request.task.len() <= 16_000
+        && (1..=10080).contains(&request.expires_in_minutes)
+        && (32..=256).contains(&request.idempotency_key.len())
+        && request
+            .idempotency_key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        && (2..=48).contains(&request.agent_name.len())
+        && request
+            .agent_name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && request
+            .agent_name
+            .as_bytes()
+            .first()
+            .is_some_and(u8::is_ascii_alphanumeric)
+        && request
+            .agent_name
+            .as_bytes()
+            .last()
+            .is_some_and(u8::is_ascii_alphanumeric)
+}
+
+fn create_answer(reply: Result<agent_relay_node::relay::cloud_http::Answer, ()>) -> Value {
+    match reply {
+        Ok(reply) if reply.ok() => json!({"ok":true,"data":reply.inner()}),
+        Ok(reply) if reply.status == 404 => error("connect_off"),
+        Ok(reply) => {
+            let code = reply.body["error"]["code"]
+                .as_str()
+                .or_else(|| reply.body["error"].as_str())
+                .unwrap_or(if reply.status == 401 {
+                    "sign_in_required"
+                } else {
+                    "connect_unavailable"
+                });
+            error(match code {
+                "unauthorized" | "sign_in_required" => "sign_in_required",
+                "insufficient_scope" | "connect_forbidden" | "connect_unauthorized" => {
+                    "access_refused"
+                }
+                "connect_invalid_request" => "invalid_request",
+                "connect_create_conflict" => "create_key_conflict",
+                "connect_rate_limited" => "rate_limited",
+                "connect_ended" | "connect_expired" => "connect_gone",
+                _ => "connect_unavailable",
+            })
+        }
+        Err(_) => error("connect_unavailable"),
+    }
+}
+
 impl Account {
     pub async fn connect_capabilities(&self) -> Result<Value, RpcError> {
         let Some(account) = CloudAccess::account(self) else {
@@ -63,31 +118,7 @@ impl Account {
         if self.status().state != SignInState::SignedIn || self.status().needs_sign_in {
             return Ok(error("sign_in_required"));
         }
-        if request.task.trim().is_empty()
-            || request.task.len() > 16_000
-            || !(1..=10080).contains(&request.expires_in_minutes)
-            || !(32..=256).contains(&request.idempotency_key.len())
-            || !request
-                .idempotency_key
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
-            || request.agent_name.len() < 2
-            || request.agent_name.len() > 48
-            || !request
-                .agent_name
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-            || !request
-                .agent_name
-                .as_bytes()
-                .first()
-                .is_some_and(u8::is_ascii_alphanumeric)
-            || !request
-                .agent_name
-                .as_bytes()
-                .last()
-                .is_some_and(u8::is_ascii_alphanumeric)
-        {
+        if !valid_create_request(&request) {
             return Ok(error("invalid_request"));
         }
         let Some(session) = self.session_for(&account.site_url, FRESH_MARGIN).await else {
@@ -116,33 +147,7 @@ impl Account {
             }
             other => other,
         };
-        Ok(match reply {
-            Ok(reply) if reply.ok() => json!({"ok":true,"data":reply.inner()}),
-            Ok(reply) if reply.status == 404 => error("connect_off"),
-            Ok(reply) => {
-                let code = reply.body["error"]["code"]
-                    .as_str()
-                    .or_else(|| reply.body["error"].as_str())
-                    .unwrap_or(if reply.status == 401 {
-                        "sign_in_required"
-                    } else {
-                        "connect_unavailable"
-                    });
-                error(match code {
-                    "unauthorized" | "sign_in_required" => "sign_in_required",
-                    "insufficient_scope" | "connect_forbidden" | "connect_unauthorized" => {
-                        "access_refused"
-                    }
-                    "connect_invalid_request" => "invalid_request",
-                    "connect_create_conflict" => "create_key_conflict",
-                    "connect_rate_limited" => "rate_limited",
-                    "connect_ended" | "connect_expired" => "connect_gone",
-                    "not_found" => "connect_unavailable",
-                    _ => "connect_unavailable",
-                })
-            }
-            Err(_) => error("connect_unavailable"),
-        })
+        Ok(create_answer(reply))
     }
 
     pub async fn connect_claim(&self, request: ClaimRequest) -> Result<Value, RpcError> {
