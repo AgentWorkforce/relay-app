@@ -2447,11 +2447,12 @@ private enum SecureStore {
     private func updateThreadReadState(_ change: (inout DMThreadReadState) -> Void) {
         loadThreadReadStateIfNeeded()
         guard let threadReadKey else { return }
-        var state = DMThreadReadState.load(from: .standard, key: threadReadKey)
+        let stored = DMThreadReadState.load(from: .standard, key: threadReadKey)
+        var state = stored
         state.merge(threadReadState)
         change(&state)
         if state != threadReadState { threadReadState = state }
-        state.save(to: .standard, key: threadReadKey)
+        if state != stored { state.save(to: .standard, key: threadReadKey) }
     }
 
     private func ingestThreadHistory(_ page: [RelayMessage], conversationID: String) {
@@ -2570,7 +2571,9 @@ private enum SecureStore {
             // The answer may omit what the request named.
             // A JSON null or an empty string counts as missing.
             func missing(_ key: String) -> Bool { (sent[key] as? String)?.isEmpty ?? true }
-            if missing("thread_id") { sent["thread_id"] = request.root }
+            // An answer naming the conversation as its thread means the root
+            // this request named.
+            if missing("thread_id") || sent["thread_id"] as? String == thread.conversationID { sent["thread_id"] = request.root }
             if missing("reply_to_message_id") { sent["reply_to_message_id"] = request.parent }
             if missing("agent_name") { sent["agent_name"] = messagingHandle }
             if missing("text") { sent["text"] = request.text }
