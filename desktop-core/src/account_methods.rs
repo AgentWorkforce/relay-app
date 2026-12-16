@@ -365,6 +365,18 @@ async fn account_actions(
             })
             .await
         }
+        crate::contract::method::ConnectClaim::NAME => {
+            answer::<crate::contract::method::ConnectClaim, _>(raw, |request| {
+                account.connect_claim(request)
+            })
+            .await
+        }
+        crate::contract::method::ConnectCapabilities::NAME => {
+            answer::<crate::contract::method::ConnectCapabilities, _>(raw, |_| {
+                account.connect_capabilities()
+            })
+            .await
+        }
         crate::contract::method::AccountMcpHeaders::NAME => {
             answer::<crate::contract::method::AccountMcpHeaders, _>(raw, |request| account.mcp_headers(request))
                 .await

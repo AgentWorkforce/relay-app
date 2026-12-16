@@ -65,6 +65,8 @@ methods! {
     AccountStatus = "account.status", NoParams => agent_relay_node::relay::contract::account::SignInReport;
     AccountMcpHeaders = "account.mcp_headers", McpHeadersParams => McpHeaders;
     ConnectCreate = "connect.create", connect::CreateRequest => serde_json::Value;
+    ConnectClaim = "connect.claim", connect::ClaimRequest => serde_json::Value;
+    ConnectCapabilities = "connect.capabilities", serde_json::Value => serde_json::Value;
     AccountFeedHeaders = "account.feed_headers", FeedHeadersParams => FeedHeaders;
     AccountSignIn = "account.sign_in", account::SignInRequest => agent_relay_node::relay::contract::account::SignInReport;
     AccountLoginConfig = "account.login_config", NoParams => account::LoginConfig;
