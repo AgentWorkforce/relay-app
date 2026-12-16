@@ -541,8 +541,11 @@ private enum SecureStore {
     @Published private(set) var sessionSources: [String: String] = [:]
     /// Session IDs Cloud History has no copy of (a 404 for their analysis).
     @Published var sessionsMissingFromHistory: Set<String> = []
-    /// Sender-side receipts for the latest outgoing message of an open
-    /// direct conversation, under the binding that asked for them. A failed,
+    /// Receipts of the direct messages in agents' session logs, by message
+    /// ID, read with the workspace key that reads the log itself.
+    @Published private(set) var sessionLogReceipts: [String: OutgoingReceipt] = [:]
+    /// Sender-side receipts for the outgoing messages of an open direct
+    /// conversation, under the binding that asked for them. A failed,
     /// unavailable or unmatched lookup stores nothing.
     @Published private(set) var outgoingReceipts: [OutgoingReceiptBinding: OutgoingReceipt] = [:]
     /// Each selection of a conversation is a new opening, the same chat
@@ -637,7 +640,14 @@ private enum SecureStore {
             (RelaySite.current.legacyRelaycastFallback != nil ||
              SecureStore.read("relaycastURL").map(WorkspaceKeyResolution.isRelaycastOrigin) == true)
     }
-    private var relaycast: String { SecureStore.read("relaycastURL") ?? defaultRelaycast }
+    private var relaycast: String {
+        #if DEBUG
+        // Staging has no default server; a signed-in device has the one its
+        // sign-in stored, and the fixture's proven person needs one too.
+        if RelayUITestFixture.enabled, RelayUITestFixture.personAgentID != nil { return "https://relaycast-fixture.invalid" }
+        #endif
+        return SecureStore.read("relaycastURL") ?? defaultRelaycast
+    }
     private var workspaceKey: String? { SecureStore.read("workspaceKey") }
     private var agentToken: String? { SecureStore.read("agentToken") }
     /// The immutable Relaycast agent ID of the person `agentToken` speaks
@@ -2600,6 +2610,7 @@ private enum SecureStore {
     private func resetSessionEvents() {
         agentRelayLogReads = [:]
         agentRelayLogs = [:]
+        sessionLogReceipts = [:]
         sessionEventsGeneration += 1
         sessionEventReads.values.forEach { $0.task.cancel() }
         sessionEventReads = [:]
@@ -2741,10 +2752,11 @@ private enum SecureStore {
         return OutgoingAuthor(personID: personID, workspaceID: workspaceID,
                               server: relaycast.trimmingCharacters(in: CharacterSet(charactersIn: "/")))
     }
-    /// What a receipt lookup for the latest outgoing message to `agent`
-    /// would answer for now, or nil when it may not be looked up.
-    func outgoingReceiptBinding(for agent: RelayAgent) -> OutgoingReceiptBinding? {
-        let message = messages.last(where: \.mine)
+    /// What a receipt lookup for an outgoing message to `agent` (the latest,
+    /// or the one with `id`) would answer for now, or nil when it may not be
+    /// looked up.
+    func outgoingReceiptBinding(for agent: RelayAgent, message id: String? = nil) -> OutgoingReceiptBinding? {
+        let message = messages.last { $0.mine && (id == nil || $0.id == id) }
         let messageID = message?.hasServerID == true ? message?.id : nil
         let thread = conversationIDs[agent.name]
         return OutgoingReceiptBinding.current(
@@ -2756,12 +2768,14 @@ private enum SecureStore {
             recipientIsAgent: OutgoingReceiptBinding.isTypedAgent(conversationAgentMetadata[agent.name]),
             messageID: messageID)
     }
-    /// The receipt for the latest outgoing message to `agent`, as shown now.
-    func outgoingReceipt(for agent: RelayAgent) -> OutgoingReceipt {
-        outgoingReceiptBinding(for: agent).flatMap { outgoingReceipts[$0] } ?? .unknown
+    /// The receipt for the latest outgoing message to `agent`, or the one
+    /// with `id`, as shown now.
+    func outgoingReceipt(for agent: RelayAgent, message id: String? = nil) -> OutgoingReceipt {
+        outgoingReceiptBinding(for: agent, message: id).flatMap { outgoingReceipts[$0] } ?? .unknown
     }
     /// One lookup of the sender-side delivery status of the latest outgoing
-    /// message in the open direct conversation, as the person who sent it.
+    /// message, or the one with `id`, in the open direct conversation, as the
+    /// person who sent it.
     /// Returns true when there is nothing more to ask: the row was consumed,
     /// failed, or accepted by a recipient that cannot show a consume. The
     /// request runs under the person's own messaging credential
@@ -2780,9 +2794,9 @@ private enum SecureStore {
     /// lookup leaves it; a load from an earlier opening neither spends nor
     /// uses it. The post-send poll passes nothing and stops at a final receipt.
     @discardableResult
-    func refreshDelivery(for agent: RelayAgent, recheckingIn loadOpening: Int? = nil) async -> Bool {
+    func refreshDelivery(for agent: RelayAgent, message id: String? = nil, recheckingIn loadOpening: Int? = nil) async -> Bool {
         // Without a proven person, or in a channel, nothing can ever be asked.
-        guard let binding = outgoingReceiptBinding(for: agent) else {
+        guard let binding = outgoingReceiptBinding(for: agent, message: id) else {
             return signedInAuthor == nil || agent.source == .channel
         }
         if outgoingReceipts[binding]?.settled(recipientIsAgent: binding.recipientIsAgent) == true {
@@ -2808,10 +2822,62 @@ private enum SecureStore {
         // answer (see `OutgoingReceipt.applying`).
         guard receiptLookupsIssued[binding] == issued else { return false }
         receiptLookupsIssued[binding] = nil
-        guard OutgoingReceiptBinding.applies(binding, now: outgoingReceiptBinding(for: agent)),
+        guard OutgoingReceiptBinding.applies(binding, now: outgoingReceiptBinding(for: agent, message: id)),
               let receipt = OutgoingReceipt.applying(result, for: binding, kept: outgoingReceipts[binding]) else { return false }
         outgoingReceipts[binding] = receipt
         return receipt.settled(recipientIsAgent: binding.recipientIsAgent)
+    }
+    /// Keeps the receipt of one of the person's own messages current while
+    /// its row is on screen; the row's task cancels it. The latest message
+    /// is left to the history loads and the post-send poll.
+    func followReceipt(for agent: RelayAgent, message: RelayMessage) async {
+        guard message.mine, message.hasServerID, agent.source != .channel else { return }
+        while !Task.isCancelled, selectedConversation == agent.id {
+            if messages.last(where: \.mine)?.id != message.id, await refreshDelivery(for: agent, message: message.id) { return }
+            do { try await Task.sleep(for: .seconds(OutgoingReceipt.recheckDelay(sentAt: message.createdAt))) } catch { return }
+        }
+    }
+    /// The receipt of a direct message in `agent`'s session log; nil for a
+    /// message with more than one recipient, which has no single receipt.
+    func sessionLogReceipt(for message: AgentRelayLog.Message, in agent: RelayAgent) -> OutgoingReceipt? {
+        guard message.recipient(of: agent.name) != nil else { return nil }
+        return sessionLogReceipts[message.id] ?? .unknown
+    }
+    /// Whether the roster states that a session log message's recipient is an agent.
+    func sessionLogRecipientIsAgent(_ message: AgentRelayLog.Message, in agent: RelayAgent) -> Bool {
+        guard let name = message.recipient(of: agent.name) else { return false }
+        return OutgoingReceiptBinding.isTypedAgent(conversationAgentMetadata[name] ?? relayAgents.first { $0.name == name })
+    }
+    /// One lookup of a session log message's delivery. Returns true when
+    /// there is nothing more to ask. An answer for an earlier workspace or
+    /// account is dropped, and a failed one changes nothing.
+    @discardableResult
+    func refreshSessionLogReceipt(for message: AgentRelayLog.Message, in agent: RelayAgent) async -> Bool {
+        guard let name = message.recipient(of: agent.name), usesAgentSessionLog(for: agent), paired, !signingOut else { return true }
+        let isAgent = sessionLogRecipientIsAgent(message, in: agent)
+        if sessionLogReceipts[message.id]?.settled(recipientIsAgent: isAgent) == true { return true }
+        let generation = sessionGeneration, workspace = cloudWorkspaceID, base = relaycast
+        let path = "/messages/\(message.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? message.id)/deliveries"
+        let answer: Any
+        do {
+            #if DEBUG
+            if let fetch = agentRelayLogFetch { answer = try await fetch(path) } else { answer = try await api(path) }
+            #else
+            answer = try await api(path)
+            #endif
+        } catch { return false }
+        guard !Task.isCancelled, !signingOut, paired, sessionGeneration == generation, cloudWorkspaceID == workspace,
+              relaycast == base, let receipt = OutgoingReceipt.applying(
+                  answer, to: .named(name, isAgent: isAgent, message: message.id, in: answer), kept: sessionLogReceipts[message.id]) else { return false }
+        if sessionLogReceipts[message.id] != receipt { sessionLogReceipts[message.id] = receipt }
+        return receipt.settled(recipientIsAgent: isAgent)
+    }
+    /// `followReceipt` for a session log row.
+    func followSessionLogReceipt(for message: AgentRelayLog.Message, in agent: RelayAgent) async {
+        while !Task.isCancelled, selectedConversation == agent.id {
+            if await refreshSessionLogReceipt(for: message, in: agent) { return }
+            do { try await Task.sleep(for: .seconds(OutgoingReceipt.recheckDelay(sentAt: message.date))) } catch { return }
+        }
     }
     /// Only server metadata can describe a handoff; viewing has no side effect.
     func handoffNotice(for agent: RelayAgent) -> MobileHandoffNotice? {
@@ -2838,11 +2904,18 @@ private enum SecureStore {
     func nativeContinuationNotice(for agent: RelayAgent) -> String? {
         (conversationAgentMetadata[agent.name] ?? agent).nativeContinuationNotice
     }
-    /// "Read", "Accepted" or "Could not deliver" for the latest outgoing
-    /// message's proven receipt (see `OutgoingReceipt.label`), otherwise
-    /// its confirmed send state.
-    func deliveryLabel(to agent: RelayAgent) -> String {
-        outgoingReceipt(for: agent).label(sendState: (conversationAgentMetadata[agent.name] ?? agent).sentStateLabel)
+    /// What is confirmed about a send to `agent` before any receipt.
+    func sentStateLabel(to agent: RelayAgent) -> String {
+        (conversationAgentMetadata[agent.name] ?? agent).sentStateLabel
+    }
+    /// The line under one of the person's own messages (see
+    /// `OutgoingReceipt.label`). A channel has no single recipient, so its
+    /// messages keep the send state.
+    func deliveryLabel(for message: RelayMessage, to agent: RelayAgent) -> String {
+        let sendState = sentStateLabel(to: agent)
+        guard agent.source != .channel else { return sendState }
+        let receipt = message.hasServerID ? outgoingReceipt(for: agent, message: message.id) : .unknown
+        return receipt.label(sendState: sendState, sentAt: message.createdAt)
     }
     func send(_ text: String, to agent: RelayAgent) async -> Bool {
         if case .accepted = await send(text, attachments: [], to: agent) { return true }

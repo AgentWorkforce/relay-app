@@ -1718,12 +1718,18 @@ struct RelayWorkspaceView: View {
                                        let question = questionCard(message, at: position, in: agent) {
                                         question
                                     } else {
-                                        messageRow(message, in: agent, showsDelivery: message.mine && message.id == lastMineID)
+                                        messageRow(message, in: agent, showsDelivery: message.mine && (agent.source != .channel || message.id == lastMineID))
                                     }
                                 case .event(let row):
                                     messageTimeRow(at: row.event.ts) {
-                                        SessionEventBubble(row: row, agentName: agent.name, accent: accent,
-                                                           pictures: attachmentPictureContext)
+                                        VStack(alignment: row.mark?.isIncoming == true ? .trailing : .leading, spacing: 3) {
+                                            SessionEventBubble(row: row, agentName: agent.name, accent: accent,
+                                                               pictures: attachmentPictureContext)
+                                            if row.event.key.source == "relaycast",
+                                               let message = relayLog?.messages[row.event.key.eventID] {
+                                                sessionLogDelivery(message, in: agent)
+                                            }
+                                        }
                                     }.id(MobileChatScrollTarget.message(row.id))
                                 case .activity(let group):
                                     SessionActivityGroupView(group: group, agentName: agent.name, accent: accent)
@@ -1946,12 +1952,31 @@ struct RelayWorkspaceView: View {
             // Part of the row so it scrolls into view and
             // slides with the bubble when times are revealed.
             if showsDelivery {
-                Text(client.deliveryLabel(to: agent))
-                    .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("Delivery status")
+                deliveryStatus(client.deliveryLabel(for: message, to: agent))
+                    // Restarts when what a lookup would answer for changes,
+                    // such as the recipient's record arriving.
+                    .task(id: scenePhase == .active ? client.outgoingReceiptBinding(for: agent, message: message.id) : nil) {
+                        guard scenePhase == .active else { return }
+                        await client.followReceipt(for: agent, message: message)
+                    }
             }
             }
         }.id(MobileChatScrollTarget.message(message.id))
+    }
+    @ViewBuilder
+    private func sessionLogDelivery(_ message: AgentRelayLog.Message, in agent: RelayAgent) -> some View {
+        if let receipt = client.sessionLogReceipt(for: message, in: agent) {
+            deliveryStatus(receipt.label(sendState: "Sent", sentAt: message.date))
+                .task(id: scenePhase == .active ? client.sessionLogRecipientIsAgent(message, in: agent) : nil) {
+                    guard scenePhase == .active else { return }
+                    await client.followSessionLogReceipt(for: message, in: agent)
+                }
+        }
+    }
+    private func deliveryStatus(_ label: String) -> some View {
+        Text(label)
+            .font(.system(size: 10, weight: .medium)).foregroundStyle(.secondary)
+            .accessibilityIdentifier("Delivery status")
     }
     /// Reads the next older page. The scroll that keeps the reader's place
     /// is not made here but when the page's rows are in the chat (the
