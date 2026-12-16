@@ -57,6 +57,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows:** Refreshing project names in large session histories uses less CPU by batching updates to the local search index.
 
+- On macOS, Linux and Windows, add, edit or clear comma-separated local tags in session details. These tags stay on this computer.
+
 - **macOS: share uploaded sessions with directory groups by name.** Shared-group chips show the group’s display name, with its id as a fallback. Choose a directory group from **Add group** and remove an existing grant with the chip’s button. A failed change keeps the current chips and explains why.
 
 - **Linux and Windows: share uploaded sessions with directory groups by name.** Shared-group chips show the group’s display name, with its id as a fallback. Choose a directory group from **Add group** and remove an existing grant with the chip’s button. A failed change keeps the current chips and explains why.

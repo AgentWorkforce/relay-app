@@ -11,8 +11,8 @@
 //! is what the session's Uploaded status attests. While that is unknown no
 //! request is made; the account's own workspace is never used instead.
 //!
-//! The route may not be served at all: every refusal or outage of a list
-//! reads as `unavailable`, and the apps show no chips (a `403` says only that
+//! Outages show a short error. Refusals such as 403 and 404 return
+//! `unavailable`, and the apps show no chips (a `403` says only that
 //! this person may not see the list, not that the session is unshared). A
 //! remove that fails keeps the chips shown, with a short message. A
 //! `409 directory_stale` wrote nothing: the same request is sent once more

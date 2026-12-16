@@ -656,6 +656,7 @@ and auto-activation waits.
 | `sessions.overview.request` | `{"session_id"}` | Cloud's accepted summary request; the app reads status with `sessions.overview.get` | 2a |
 | `sessions.cloud_transcript` | `{"session_id","cursor"?,"limit"?}` | `{"entries":[{"id","role","kind","text","timestamp_ms",…}],"next_cursor"?}`: one page of an uploaded session from Cloud, newest first, as transcript entries (`limit` 200 by default, at most 1,000); events with nothing to show are left out | 2a |
 | `sessions.overview.events` | `{"session_id"}` | A bounded excerpt of the first uploaded session events, used to show the original user request when no generated brief exists | 2a |
+| `sessions.tags` | `{"source","session_id","tags"?}` | Read local personal tags or replace them with the supplied array. An empty array clears them. | 2a |
 | `sessions.access_groups.list` | `{"session_id"}` | `{"outcome","groups":[{"group_id","display_name"?,"perm","state"}],"message"?}`: current group grants, read as the signed-in person in the upload workspace; unavailable lists reveal no sharing state | 2a |
 | `sessions.access_groups.directory` | `{"session_id"}` | The same answer shape, containing active directory groups available to the picker; requires both session access-list and workspace directory-read permission | 2a |
 | `sessions.access_groups.add` | `{"session_id","group_id"}` | The current group grants after granting one directory group `r`, preserving other grants; Cloud receives `{groupId}` | 2a |
