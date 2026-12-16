@@ -43,31 +43,7 @@ fn main() {
             }
             "setup" => std::process::exit(agent_relay_desktop_core::onboarding::run(rest)),
             "share" => std::process::exit(agent_relay_desktop_core::share::run(rest)),
-            "connect" => {
-                let expanded = agent_relay_desktop_core::connect_cli::expand_link_stdin(rest);
-                let control = agent_relay_desktop_core::connect_cli::handles(&expanded);
-                match agent_relay_desktop_core::connect_cli::route_after_expansion(rest, &expanded, control) {
-                    agent_relay_desktop_core::connect_cli::ProbeConnectRoute::Control => {
-                        std::process::exit(agent_relay_desktop_core::connect_cli::run(&expanded))
-                    }
-                    agent_relay_desktop_core::connect_cli::ProbeConnectRoute::RefusePipedLegacy { code, json, message } => {
-                        if json {
-                            println!("{message}");
-                        } else {
-                            eprintln!("{message}");
-                        }
-                        std::process::exit(code);
-                    }
-                    agent_relay_desktop_core::connect_cli::ProbeConnectRoute::Legacy => {
-                        let legacy = agent_relay_desktop_core::connect_cli::legacy_arguments(rest);
-                        if legacy != rest {
-                            let mut forwarded = vec!["connect".to_owned()];
-                            forwarded.extend(legacy);
-                            run_again(&forwarded);
-                        }
-                    }
-                    }
-            }
+            "connect" => dispatch_connect(rest),
             "mcp-headers" => std::process::exit(mcp_headers::run(rest)),
             "feed-headers" => std::process::exit(feed_headers::run(rest)),
             "feed" => std::process::exit(feed_verify::run(rest)),
@@ -98,6 +74,36 @@ fn main() {
         history::probe::main();
     } else {
         agent_relay_node::cli::main();
+    }
+}
+
+fn dispatch_connect(rest: &[String]) {
+    let expanded = agent_relay_desktop_core::connect_cli::expand_link_stdin(rest);
+    let control = agent_relay_desktop_core::connect_cli::handles(&expanded);
+    match agent_relay_desktop_core::connect_cli::route_after_expansion(rest, &expanded, control) {
+        agent_relay_desktop_core::connect_cli::ProbeConnectRoute::Control => {
+            std::process::exit(agent_relay_desktop_core::connect_cli::run(&expanded))
+        }
+        agent_relay_desktop_core::connect_cli::ProbeConnectRoute::RefusePipedLegacy {
+            code,
+            json,
+            message,
+        } => {
+            if json {
+                println!("{message}");
+            } else {
+                eprintln!("{message}");
+            }
+            std::process::exit(code);
+        }
+        agent_relay_desktop_core::connect_cli::ProbeConnectRoute::Legacy => {
+            let legacy = agent_relay_desktop_core::connect_cli::legacy_arguments(rest);
+            if legacy != rest {
+                let mut forwarded = vec!["connect".to_owned()];
+                forwarded.extend(legacy);
+                run_again(&forwarded);
+            }
+        }
     }
 }
 
