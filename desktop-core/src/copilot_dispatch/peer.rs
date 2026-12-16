@@ -107,9 +107,12 @@ const REFUSAL_TAGS: [&str; 11] = [
 
 /// Records which runtime check refused a native peer. Only a fixed,
 /// compile-time reason tag is logged, never a value derived from runtime
-/// data. The client still receives only the bare error code.
+/// data. The client still receives only the bare error code. The tag goes to
+/// stderr and to the core's persistent `core.log`.
 fn refuse(reason: &'static str, error: &'static str) -> &'static str {
-    eprintln!("[copilot-dispatch] native peer refused: {reason}");
+    agent_relay_node::relay::diagnostics::write(format_args!(
+        "[copilot-dispatch] native peer refused: {reason}"
+    ));
     error
 }
 
