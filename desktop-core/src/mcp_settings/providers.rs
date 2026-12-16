@@ -75,7 +75,8 @@ pub(crate) struct ProviderFile {
     copilot_helper: Option<PathBuf>,
     /// The session socket this build's Copilot helper entry names, if any.
     /// Only a `copilot-mcp` entry naming exactly this socket (or, where it is
-    /// `None`, naming none) is this build's own.
+    /// `None`, naming none) is this build's own, and an older one naming
+    /// none that this build's own helper wrote (`copilot::managed_stdio`).
     copilot_socket: Option<PathBuf>,
 }
 

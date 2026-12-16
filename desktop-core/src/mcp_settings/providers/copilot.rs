@@ -18,20 +18,25 @@ pub(super) fn managed_legacy(entry: &Value) -> bool {
 /// then `--socket <path>` exactly when this build is a site profile build
 /// (`socket`), and optionally `--dev`, in that order. A build installed beside
 /// another (a co-brand profile and the public app) shares Copilot's files, so
-/// an entry naming another build's socket, or none where this build names
-/// one, is that other build's and is never replaced or removed here.
+/// an entry naming another build's socket is that other build's and is never
+/// replaced or removed here. An entry naming no socket is the public app's,
+/// except where a profile build's own helper wrote it before profile builds
+/// named their socket: its command is exactly this build's helper, at a
+/// location the public app's never takes ([`own_helper`]), so the upgrade
+/// rewrites it with `--socket` and removal removes it.
 pub(super) fn managed_stdio(
     entry: &Value,
     endpoint: Option<&str>,
     helper: Option<&Path>,
     socket: Option<&Path>,
 ) -> bool {
+    let Some(command) = entry["command"].as_str().map(Path::new) else {
+        return false;
+    };
     if entry["agentRelayManagedBy"] != OWNER
         || entry["type"] != "stdio"
         || entry.get("headers").is_some()
-        || !entry["command"]
-            .as_str()
-            .is_some_and(|p| known_helper(Path::new(p), helper))
+        || !known_helper(command, helper)
     {
         return false;
     }
@@ -56,6 +61,8 @@ pub(super) fn managed_stdio(
             rest
         }
         (rest, None) => rest,
+        // A rest starting with another build's `--socket` fails below.
+        (rest, Some(own)) if own.is_absolute() && own_helper(command, helper) => rest,
         _ => return false,
     };
     if !matches!(rest, [] | ["--dev"]) {
@@ -170,20 +177,44 @@ pub(super) fn managed_antigravity_stdio(
 }
 
 fn known_helper(path: &Path, current: Option<&Path>) -> bool {
-    path.is_absolute()
-        && (current == Some(path)
-            || current
-                .is_some_and(|current| same_file::is_same_file(path, current).unwrap_or(false))
-            || [
-                ".local/bin/agent-relay-probe",
-                ".local/bin/agent-relay-probe.exe",
-                ".agentworkforce/desktop/bin/agent-relay-probe",
-                ".agentworkforce/desktop/bin/agent-relay-probe.exe",
-                "Agent Relay.app/Contents/Helpers/Agent Relay Helper",
-                "Agent Relay Dev.app/Contents/Helpers/Agent Relay Helper",
-            ]
-            .iter()
-            .any(|suffix| path.ends_with(suffix)))
+    path.is_absolute() && (current_helper(path, current) || public_helper(path))
+}
+
+/// `path` is `current`, this build's helper, by name or as the same file.
+fn current_helper(path: &Path, current: Option<&Path>) -> bool {
+    current == Some(path)
+        || current.is_some_and(|current| same_file::is_same_file(path, current).unwrap_or(false))
+}
+
+/// Where Agent Relay's own builds keep their helper. A site profile build
+/// named "Agent Relay" has its Mac helper at the public app's path too.
+fn public_helper(path: &Path) -> bool {
+    [
+        ".local/bin/agent-relay-probe",
+        ".local/bin/agent-relay-probe.exe",
+        ".agentworkforce/desktop/bin/agent-relay-probe",
+        ".agentworkforce/desktop/bin/agent-relay-probe.exe",
+        "Agent Relay.app/Contents/Helpers/Agent Relay Helper",
+        "Agent Relay Dev.app/Contents/Helpers/Agent Relay Helper",
+    ]
+    .iter()
+    .any(|suffix| path.ends_with(suffix))
+}
+
+/// `path` is exactly this build's helper, and neither is at a location the
+/// public app's helper takes, where the two builds could not be told apart.
+/// Only a Mac site profile build with its own product name passes: one named
+/// "Agent Relay" never adopts. Linux and Windows builds run every profile's
+/// core on the default socket, so they never have a session socket to adopt
+/// an entry for.
+fn own_helper(path: &Path, current: Option<&Path>) -> bool {
+    current.is_some_and(|current| {
+        path.is_absolute()
+            && current.is_absolute()
+            && !public_helper(path)
+            && !public_helper(current)
+            && current_helper(path, Some(current))
+    })
 }
 
 /// Only the executable spelling may vary; all other managed entry fields

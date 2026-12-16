@@ -801,18 +801,22 @@ fn a_profile_builds_copilot_removal_leaves_other_builds_entries() {
     fs::write(&core, "synthetic core executable").unwrap();
     private_fs::set_mode(&core, 0o700).unwrap();
     let app = profile_installer(home, &site, false).with_copilot_executable(Some(core.clone()));
+    // The public app's entry names its own helper, at the public app's path.
+    let public = home.join("Agent Relay.app/Contents/Helpers/Agent Relay Helper");
+    fs::create_dir_all(public.parent().unwrap()).unwrap();
+    fs::write(&public, "synthetic public core executable").unwrap();
     let b = binding();
-    let entry = |socket: Option<&Path>| {
-        serde_json::json!({"type":"stdio","command":core,
+    let entry = |command: &Path, socket: Option<&Path>| {
+        serde_json::json!({"type":"stdio","command":command,
             "args":crate::copilot_dispatch::peer::arguments(&b, false, socket).unwrap(),
             "tools":["*"],"timeout":180_000,"agentRelayManagedBy":"agent-relay-desktop"})
     };
     let other = home.join("other-profile").join("relay.sock");
     let path = app.native.locations.copilot_harness.clone();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    let foreign =
-        serde_json::json!({"agentrelay": entry(None), "agentrelay-other": entry(Some(&other))});
-    let own = serde_json::json!({"agentrelay-profile": entry(Some(&session))});
+    let foreign = serde_json::json!({"agentrelay": entry(&public, None),
+        "agentrelay-other": entry(&core, Some(&other))});
+    let own = serde_json::json!({"agentrelay-profile": entry(&core, Some(&session))});
     let mut servers = foreign.as_object().unwrap().clone();
     servers.extend(own.as_object().unwrap().clone());
     fs::write(

@@ -256,10 +256,23 @@ fn copilot_helper_entries_take_a_profile_socket_only_in_their_exact_shape() {
     let plain = arguments(false, None);
     assert!(managed(&entry(arguments(false, Some(&socket)))));
     assert!(managed(&entry(arguments(true, Some(&socket)))));
-    // Another build's entries: the public app's (no socket) and another
-    // profile's (a different socket) are never this profile's.
-    assert!(!managed(&entry(plain.clone())));
-    assert!(!managed(&entry(arguments(true, None))));
+    // This build's own helper wrote no socket before profile builds named
+    // theirs: that entry is still this build's, to rewrite or remove.
+    assert!(managed(&entry(plain.clone())));
+    assert!(managed(&entry(arguments(true, None))));
+    // Another build's entries: the public app's (no socket, at the public
+    // app's helper path) and another profile's (a different socket) are
+    // never this profile's.
+    let public = home
+        .path()
+        .join("Agent Relay.app/Contents/Helpers/Agent Relay Helper");
+    let public_entry = |args: Vec<String>| {
+        let mut entry = entry(args);
+        entry["command"] = json!(public.to_str().unwrap());
+        entry
+    };
+    assert!(!managed(&public_entry(plain.clone())));
+    assert!(!managed(&public_entry(arguments(true, None))));
     assert!(!managed(&entry(arguments(false, Some(&other)))));
     assert!(!managed(&entry(arguments(true, Some(&other)))));
     // The public app keeps exactly its previous rule: no socket only.
@@ -341,14 +354,22 @@ fn a_build_never_rewrites_or_removes_another_builds_copilot_helper_entry() {
         fs::write(&path, text).unwrap();
         private_fs::set_mode(&path, 0o600).unwrap();
     };
+    // The public app's helper is its own, at the public app's path.
+    let public = home
+        .path()
+        .join("Agent Relay.app/Contents/Helpers/Agent Relay Helper");
+    fs::create_dir_all(public.parent().unwrap()).unwrap();
+    fs::write(&public, "public helper").unwrap();
 
-    for (b_socket, label) in [
-        (Some(b_socket.as_path()), "profile B"),
-        (None, "public app"),
+    for (b_socket, b_helper, label) in [
+        (Some(b_socket.as_path()), &helper, "profile B"),
+        (None, &public, "public app"),
     ] {
-        let b_entry = profile_config(&helper, b_socket).entry(Provider::CopilotHarness);
-        let b = file(b_socket);
-        let b_hosted = profile_config(&helper, b_socket);
+        let b_entry = profile_config(b_helper, b_socket).entry(Provider::CopilotHarness);
+        let b = ProviderFile::new(Provider::CopilotHarness, path.clone())
+            .with_copilot_helper(b_helper.clone())
+            .with_copilot_socket(b_socket.map(Path::to_path_buf));
+        let b_hosted = profile_config(b_helper, b_socket);
 
         // B's entry holds Copilot's `agentrelay` name: A refuses to take it
         // over and its removal leaves the file byte-for-byte.
@@ -437,4 +458,107 @@ fn the_public_app_still_owns_only_its_own_copilot_helper_entry() {
     let servers = servers_of(&path);
     assert!(!servers.contains_key(COPILOT_MCP_SERVER));
     assert_eq!(servers["profile"], profile_entry);
+}
+
+/// A site profile build released before profile builds named their socket
+/// wrote its helper entry with none. After the upgrade the same build, whose
+/// helper is exactly that entry's command, rewrites it with `--socket`,
+/// removes it, and rolls a failed setup back to it.
+#[test]
+fn a_profile_build_adopts_its_own_entry_written_before_it_named_its_socket() {
+    let home = tempfile::tempdir().unwrap();
+    let helper = home
+        .path()
+        .join("Acme Relay.app/Contents/Helpers/Acme Relay Helper");
+    fs::create_dir_all(helper.parent().unwrap()).unwrap();
+    fs::write(&helper, "profile helper").unwrap();
+    let socket = home.path().join("acme").join("relay.sock");
+    let path = home.path().join("mcp-config.json");
+    let profile = ProviderFile::new(Provider::CopilotHarness, path.clone())
+        .with_copilot_helper(helper.clone())
+        .with_copilot_socket(Some(socket.clone()));
+    let hosted = profile_config(&helper, Some(&socket));
+    let binding = crate::mcp_settings::Binding {
+        site_url: "https://agentrelay.com".into(),
+        workspace_id: "synthetic-workspace".into(),
+        account_id: "synthetic-user".into(),
+    };
+    for dev in [false, true] {
+        let mut old = profile_config(&helper, None).entry(Provider::CopilotHarness);
+        old["args"] = json!(crate::copilot_dispatch::peer::arguments(&binding, dev, None).unwrap());
+        let original = serde_json::to_string_pretty(&json!({"mcpServers":{
+            COPILOT_MCP_SERVER: old.clone(),
+            "other": {"command": "other"}}}))
+        .unwrap();
+        fs::write(&path, &original).unwrap();
+        private_fs::set_mode(&path, 0o600).unwrap();
+        let inspection = profile.inspect(Some(&hosted)).unwrap();
+        assert!(inspection.present && !inspection.configured, "dev {dev}");
+
+        let backup = profile.copilot_backup(&hosted).unwrap();
+        profile.install(&hosted).unwrap();
+        let servers = servers_of(&path);
+        assert_eq!(
+            servers[COPILOT_MCP_SERVER],
+            hosted.entry(Provider::CopilotHarness),
+            "dev {dev}"
+        );
+        assert!(
+            servers[COPILOT_MCP_SERVER]["args"]
+                .as_array()
+                .unwrap()
+                .contains(&json!(socket.to_str().unwrap())),
+            "dev {dev}"
+        );
+        assert_eq!(servers["other"], json!({"command": "other"}), "dev {dev}");
+        assert!(
+            profile.inspect(Some(&hosted)).unwrap().configured,
+            "dev {dev}"
+        );
+        backup.restore(&hosted).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original, "dev {dev}");
+
+        profile.remove(None).unwrap();
+        let servers = servers_of(&path);
+        assert!(!servers.contains_key(COPILOT_MCP_SERVER), "dev {dev}");
+        assert_eq!(servers["other"], json!({"command": "other"}), "dev {dev}");
+    }
+}
+
+/// A profile build never adopts a no-socket entry it cannot tell from the
+/// public app's: one at a public helper path (a profile build named "Agent
+/// Relay" has its Mac helper there), or one naming another build's helper.
+#[test]
+fn a_profile_build_never_adopts_a_no_socket_entry_at_a_public_helper_path() {
+    let home = tempfile::tempdir().unwrap();
+    let public = home
+        .path()
+        .join("Agent Relay.app/Contents/Helpers/Agent Relay Helper");
+    fs::create_dir_all(public.parent().unwrap()).unwrap();
+    fs::write(&public, "public helper").unwrap();
+    let own = home.path().join("Acme Relay Helper");
+    fs::write(&own, "profile helper").unwrap();
+    let socket = home.path().join("acme").join("relay.sock");
+    let path = home.path().join("mcp-config.json");
+    for (current, entry_helper, label) in [
+        (&public, &public, "profile helper at the public app's path"),
+        (&own, &public, "the public app's helper"),
+    ] {
+        let profile = ProviderFile::new(Provider::CopilotHarness, path.clone())
+            .with_copilot_helper(current.clone())
+            .with_copilot_socket(Some(socket.clone()));
+        let hosted = profile_config(current, Some(&socket));
+        let public_entry = profile_config(entry_helper, None).entry(Provider::CopilotHarness);
+        let original = serde_json::to_string_pretty(&json!({"mcpServers":{
+            COPILOT_MCP_SERVER: public_entry}}))
+        .unwrap();
+        fs::write(&path, &original).unwrap();
+        private_fs::set_mode(&path, 0o600).unwrap();
+        let inspection = profile.inspect(Some(&hosted)).unwrap();
+        assert!(!inspection.present && !inspection.configured, "{label}");
+        assert!(profile.install(&hosted).is_err(), "{label}");
+        profile.remove(Some(&hosted.endpoint)).unwrap();
+        profile.remove(None).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), original, "{label}");
+    }
 }
