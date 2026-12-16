@@ -422,7 +422,7 @@ jobs:
       - name: Test held member removal preview
         run: |
           feature="$(sed -n 's/^feature="\(.*\)"$/\1/p' scripts/test-own-removal-guard.sh)"
-          cargo test --manifest-path desktop-core/Cargo.toml --locked --lib --features "$feature" own_removal
+          bash scripts/test-platform-cargo.sh --manifest-path desktop-core/Cargo.toml --locked --lib --features "$feature" own_removal
 
       # The app's view models, packaging and hosting tests need no GTK.
       - name: Test the app without its window

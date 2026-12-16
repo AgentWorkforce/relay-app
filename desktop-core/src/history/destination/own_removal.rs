@@ -127,7 +127,8 @@ pub fn remove_own_upload(
 mod tests {
     use super::*;
     use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::net::{TcpListener, TcpStream};
+    use std::time::Instant;
 
     fn with_receiver(
         status: &str,
@@ -160,11 +161,34 @@ mod tests {
             content_type.to_owned(),
         );
         let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            listener.set_nonblocking(true).unwrap();
+            let (mut stream, _) = loop {
+                match listener.accept() {
+                    Ok(connection) => break connection,
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        assert!(
+                            Instant::now() < deadline,
+                            "client never connected to test receiver"
+                        );
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    Err(error) => panic!("test receiver accept failed: {error}"),
+                }
+            };
             let mut bytes = Vec::new();
             let mut buffer = [0; 4096];
             loop {
-                let n = stream.read(&mut buffer).unwrap();
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                assert!(
+                    !remaining.is_zero(),
+                    "client did not finish the test request"
+                );
+                stream.set_read_timeout(Some(remaining)).unwrap();
+                let n = stream
+                    .read(&mut buffer)
+                    .expect("client did not finish the test request");
+                assert!(n > 0, "client closed before sending the full test request");
                 bytes.extend_from_slice(&buffer[..n]);
                 if let Some(split) = bytes.windows(4).position(|w| w == b"\r\n\r\n") {
                     let headers = String::from_utf8_lossy(&bytes[..split]);
@@ -187,6 +211,47 @@ mod tests {
             String::from_utf8(bytes).unwrap()
         });
         (auth, server)
+    }
+
+    #[test]
+    fn receiver_fails_fast_when_the_client_refuses_before_connecting() {
+        let account = account_id("org", Some("ws"));
+        let (auth, server) = with_receiver(
+            "200 OK",
+            "X-Relayhistory-Workspace-Id: ws",
+            r#"{"updated":true}"#,
+        );
+        let started = Instant::now();
+        // The account assertion fails before the client opens a socket.
+        assert!(
+            remove_own_upload(&auth, &format!("{account}-other"), "ws", "codex", "s1").is_err()
+        );
+        assert!(
+            server.join().is_err(),
+            "receiver unexpectedly accepted a request"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn receiver_fails_fast_when_the_client_closes_mid_request() {
+        let (auth, server) = with_receiver(
+            "200 OK",
+            "X-Relayhistory-Workspace-Id: ws",
+            r#"{"updated":true}"#,
+        );
+        let address = auth.base_url.strip_prefix("http://").unwrap();
+        let mut client = TcpStream::connect(address).unwrap();
+        client
+            .write_all(b"POST /v1/delivery/sessions/own-removal HTTP/1.1\r\n")
+            .unwrap();
+        drop(client);
+        let started = Instant::now();
+        assert!(
+            server.join().is_err(),
+            "receiver unexpectedly accepted an incomplete request"
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     #[test]
