@@ -6,12 +6,12 @@ dates last. The API's overdue and due-today flags are authoritative. Completed
 tasks remain visible and no longer show urgency. The view refreshes every 30
 seconds while open; Refresh is available immediately after an agent reports back.
 
-The editor supports title, notes, optional date/time and ownership from the agent
+The editor supports title, notes, optional calendar date or date/time and ownership from the agent
 roster or the signed-in person (Me). It preserves another person owner when editing an existing task. Complete is a
 single action. Updates include the revision; a conflict keeps the sheet open with
 the server error. Spawn offers only allowed machines and their supported Codex
 or Claude harnesses. Success reloads the server's ownership; a refusal leaves the
-row unchanged. Local sessions open in Desktop; remote sessions use the existing
+row unchanged. Existing launch receipts remain bound and do not offer a second launch. Local sessions open in Desktop; remote sessions use the existing
 Cloud session URL helper. Result links accept HTTP(S) only.
 
 ## API boundary
@@ -25,12 +25,16 @@ does not launch agents locally. The server owns spawn idempotency, target policy
 revision enforcement and ownership transitions. The UI independently filters
 known EC2 node names and disallowed targets.
 
-The task list shape is `{owned: [], unassigned: []}`. Until backend response
-shapes are published, the spawn-target decoder provisionally expects
-`{targets: [{node_id, name, allowed, harnesses}]}`. Editable owner fields use the
-flat names on the task record. These two contracts and the `timezone` query
-parameter must be reconciled with the backend before staging acceptance. API
-errors remain visible; production never substitutes example tasks.
+The client follows the published Tasks REST contract: list returns
+`{owned: [], unassigned: []}`, mutations use nested `owner` values, and target
+entries use `target_node`, `name`, `machine`, `allowed`, and `harnesses`. Lists and
+task reads pass the caller's IANA `timezone`. A task read refreshes each active
+linked launch, so a released or failed launch can move back to Unassigned and a
+newly discovered native session can become a link. Terminal failed receipts are
+shown as errors; a durable launch binding never offers a replacement launch.
+Calendar dates remain `YYYY-MM-DD` when unrelated fields are edited. Owner input
+is sent only on an explicit reassignment, so completion and ordinary edits preserve
+the server's link between a launch and the ownership it assigned.
 
 `FixtureRelayTasksClient` is an explicitly injected, in-memory test/preview
 client. `RelayTasksTests` decodes representative JSON and exercises ownership,
@@ -49,8 +53,9 @@ no change. No GTK or Windows UI is implemented in this macOS-first pass.
 
 ## Acceptance still requiring a backend
 
-Verify list/create/edit/complete/spawn against staging after the backend publishes
-its response shapes. Check a rejected spawn leaves ownership unchanged, a failed
+The response shapes have been reconciled with the published backend contract.
+Verify list/create/edit/complete/spawn against staging once that backend is
+available; no server deployment is part of this work. Check a rejected spawn leaves ownership unchanged, a failed
 linked spawn returns only its own owner to Unassigned, and an agent's reported
 result appears on refresh. No deploy or release is part of this change.
 
@@ -68,3 +73,23 @@ The other captures are [wide light](renders/tasks-light-1100.png) and
 
 Use a full Xcode toolchain with its matching macOS SDK for the Swift test suite;
 the standalone Command Line Tools SDK does not ship XCTest.
+
+## Verification for this review branch
+
+- App compilation and generated bridge contract passed. A real worktree-local
+  `npm ci` ran for `flows`; no dependency directory was borrowed from another checkout.
+- All 11 focused Tasks tests passed with a full Xcode toolchain and matching SDK,
+  including real local socket encoding, nested owners, target discovery, launch
+  failure refresh, revision conflicts, date-only editing and native renders.
+- The focused Rust Tasks route test passed. Public-source, whitespace, targeted
+  Rust formatting and the desktop-core code-quality ratchet passed.
+- The broad Swift suite is **not green** on this host: Ghostty dictionary script
+  checks and session-header Vision OCR assertions failed. It then stalled in
+  `SpawnTakeOverTests.testEndProgressAndFailureStayWithTheirSessionWhenSwitchingSidebars`;
+  sampling showed Vision OCR with the dispatch thread limit reached. Only that
+  task-owned XCTest process was terminated. A focused header rerun still failed
+  its OCR assertion. No unrelated tests or production services were changed.
+- GTK requires its Linux/display test environment and was unavailable here.
+  Linux and Windows UI remain outside this macOS-first pass.
+- Live staging CRUD/completion/spawn acceptance remains unverified against the
+  published API. This branch does not merge, deploy or release the backend.

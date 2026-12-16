@@ -24,6 +24,7 @@ fn route(operation: &str, id: Option<&str>) -> Result<(&'static str, String), Rp
         "list" => ("GET", "/tasks".into()),
         "targets" => ("GET", "/spawn-targets".into()),
         "create" => ("POST", "/tasks".into()),
+        "get" => ("GET", task()?),
         "update" => ("PATCH", task()?),
         "spawn" => ("POST", format!("{}/spawn", task()?)),
         _ => return Err(RpcError::invalid_params("Unknown task operation.")),
@@ -49,7 +50,7 @@ pub(super) async fn call(
             }
             let (verb, suffix) = route(&params.operation, params.task_id.as_deref())?;
             let mut path = format!("/workspaces/{}{}", segment(&account.workspace_id), suffix);
-            if params.operation == "list" {
+            if matches!(params.operation.as_str(), "list" | "get") {
                 if let Some(timezone) = params.timezone {
                     path.push_str(&format!("?timezone={}", segment(&timezone)));
                 }
@@ -68,6 +69,10 @@ mod tests {
     use super::*;
     #[test]
     fn limits_routes_to_workspace_tasks() {
+        assert_eq!(
+            route("get", Some("task-1")).unwrap(),
+            ("GET", "/tasks/task-1".into())
+        );
         assert!(route("delete", Some("example")).is_err());
         assert!(route("update", Some("../other")).is_err());
         assert!(route("spawn", None).is_err());

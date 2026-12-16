@@ -105,11 +105,13 @@ struct WorkspaceShell<Content: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Sessions")
-            Button { model.selectedLocalSession = nil; model.page = .tasks } label: {
-                Label("Tasks", systemImage: "checklist").zoomPadding(.horizontal, 8).zoomFrame(height: 44)
+            if model.page == .tasks || model.page == .chat || (model.page == .sessions && model.selectedLocalSession == nil) {
+                Button { model.selectedLocalSession = nil; model.page = .tasks } label: {
+                    Label("Tasks", systemImage: "checklist").zoomPadding(.horizontal, 8).zoomFrame(height: 44)
+                }
+                .buttonStyle(NavButtonStyle(kind: .tab, isSelected: model.page == .tasks))
+                .accessibilityAddTraits(model.page == .tasks ? .isSelected : [])
             }
-            .buttonStyle(NavButtonStyle(kind: .tab, isSelected: model.page == .tasks))
-            .accessibilityAddTraits(model.page == .tasks ? .isSelected : [])
             if model.page == .tasks || model.page == .chat || (model.page == .sessions && model.selectedLocalSession == nil) {
                 Button { model.showChat() } label: {
                     Label("Chat", systemImage: "bubble.left.and.bubble.right")

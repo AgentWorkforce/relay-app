@@ -36,10 +36,10 @@ final class RelayTasksTests: XCTestCase {
         XCTAssertEqual(list.owned.first { $0.id == task.id }?.status, "done")
     }
     func testTargetPolicyRequiresAllowedAndExcludesEC2() {
-        XCTAssertFalse(RelayTaskTarget(node_id: "blocked", name: "Example", allowed: false, harnesses: ["codex"]).isEligible)
-        XCTAssertFalse(RelayTaskTarget(node_id: "ip-10-example", name: "Example", allowed: true, harnesses: ["codex"]).isEligible)
-        XCTAssertFalse(RelayTaskTarget(node_id: "example", name: "host.ec2.example.test", allowed: true, harnesses: ["codex"]).isEligible)
-        let target = RelayTaskTarget(node_id: "example", name: "Example", allowed: true, harnesses: ["codex", "other", "claude"])
+        XCTAssertFalse(RelayTaskTarget(target_node: "blocked", name: "Example", allowed: false, harnesses: ["codex"]).isEligible)
+        XCTAssertFalse(RelayTaskTarget(target_node: "ip-10-example", name: "Example", allowed: true, harnesses: ["codex"]).isEligible)
+        XCTAssertFalse(RelayTaskTarget(target_node: "example", name: "host.ec2.example.test", allowed: true, harnesses: ["codex"]).isEligible)
+        let target = RelayTaskTarget(target_node: "example", name: "Example", allowed: true, harnesses: ["codex", "other", "claude"])
         XCTAssertTrue(target.isEligible)
         XCTAssertEqual(target.supportedHarnesses, ["codex", "claude"])
     }
@@ -52,11 +52,81 @@ final class RelayTasksTests: XCTestCase {
             let body = params["body"] as? [String: Any]
             XCTAssertEqual(body?["revision"] as? Int, 4)
             XCTAssertNil(body?["overdue"])
+            XCTAssertNil(body?["owner"])
+            XCTAssertNil(body?["owner_kind"])
             return ["ok": true]
         }
         let client = CoreClient(socketPath: fake.path)
         var task = RelayTask(id: "task-example", title: "Example task"); task.revision = 4
         try await CoreRelayTasksClient(core: client, workspaceID: "workspace-example").save(task, creating: false)
+    }
+    func testPublishedOwnerAndTargetShapes() async throws {
+        let fake = FakeCore()
+        fake.on("tasks.request") { params in
+            if params["operation"] as? String == "targets" {
+                return ["targets": [
+                    ["target_node": "node-example", "name": "Example", "machine": "example-machine", "allowed": true, "harnesses": ["codex"]],
+                    ["target_node": "node-denied", "name": "Example", "machine": "ip-10-example", "allowed": true, "harnesses": ["codex"]]
+                ]]
+            }
+            let body = params["body"] as? [String: Any]
+            let owner = body?["owner"] as? [String: Any]
+            XCTAssertEqual(owner?["kind"] as? String, "agent")
+            XCTAssertEqual(owner?["agent_name"] as? String, "example-worker")
+            XCTAssertEqual(owner?["agent_id"] as? String, "agent-example")
+            XCTAssertNil(body?["owner_agent_name"])
+            return ["ok": true]
+        }
+        let client = CoreRelayTasksClient(core: CoreClient(socketPath: fake.path), workspaceID: "workspace-example")
+        let targets = try await client.targets()
+        XCTAssertEqual(targets.map(\.target_node), ["node-example"])
+        var task = RelayTask(title: "Example")
+        task.owner_kind = "agent"; task.owner_agent_name = "example-worker"; task.owner_agent_id = "agent-example"
+        try await client.save(task, creating: true)
+        try await client.save(task, creating: false, ownerChanged: true)
+    }
+    func testLinkedSpawnRefreshRepartitionsFailure() async throws {
+        var linked = RelayTask(id: "task-linked", title: "Example")
+        linked.owner_kind = "agent"; linked.owner_agent_name = "example-worker"
+        linked.spawn_id = "spawn-example"; linked.spawn_state = "accepted"
+        var failed = linked
+        failed.owner_kind = nil; failed.owner_agent_name = nil; failed.spawn_state = "failed"
+        let listObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(RelayTaskList(owned: [linked])))
+        let failedObject = try JSONSerialization.jsonObject(with: JSONEncoder().encode(failed))
+        let fake = FakeCore()
+        fake.on("tasks.request") { params in
+            if params["operation"] as? String == "get" {
+                XCTAssertEqual(params["task_id"] as? String, "task-linked")
+                XCTAssertNotNil(params["timezone"])
+                return ["task": failedObject]
+            }
+            return listObject
+        }
+        let list = try await CoreRelayTasksClient(core: CoreClient(socketPath: fake.path), workspaceID: "workspace-example").list()
+        XCTAssertTrue(list.owned.isEmpty)
+        XCTAssertEqual(list.unassigned.first?.spawn_state, "failed")
+    }
+    func testUnchangedAgentIdentityPreservesLaunchOwnership() {
+        var task = RelayTask(title: "Example")
+        task.owner_kind = "agent"; task.owner_agent_name = "example-worker"; task.owner_agent_id = "agent-example"
+        var selected = task; selected.owner_agent_id = nil
+        XCTAssertTrue(selected.hasSameOwner(as: task))
+        selected.owner_agent_name = "another-example-worker"
+        XCTAssertFalse(selected.hasSameOwner(as: task))
+    }
+    func testCalendarDueDateStaysDateOnly() throws {
+        var task = RelayTask(title: "Example"); task.due_at = "2026-12-18"
+        let date = try XCTUnwrap(task.dueDate)
+        XCTAssertEqual(RelayTaskDueDate.string(date, dateOnly: true), "2026-12-18")
+        XCTAssertTrue(RelayTaskDueDate.string(date, dateOnly: false).contains("T"))
+    }
+    func testFailedReceiptIsSurfaced() async throws {
+        let fake = FakeCore()
+        fake.on("tasks.request") { _ in ["spawn": ["status": "failed", "error": ["message": "Example launch refused"]]] }
+        let client = CoreRelayTasksClient(core: CoreClient(socketPath: fake.path), workspaceID: "workspace-example")
+        let target = RelayTaskTarget(target_node: "example", name: "Example", allowed: true, harnesses: ["codex"])
+        do { try await client.spawn(RelayTask(title: "Example"), target: target, cli: "codex"); XCTFail("A failed receipt must be shown") }
+        catch { XCTAssertEqual(error.localizedDescription, "Example launch refused") }
     }
     @MainActor func testRejectedMutationKeepsOwnershipAndShowsServerError() async throws {
         let fake = FakeCore()

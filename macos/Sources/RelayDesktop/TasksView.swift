@@ -29,7 +29,7 @@ final class TasksModel {
         generation += 1; refreshing = false
         busy = true; defer { busy = false }
         do { try await action(); await refresh(); return true }
-        catch { self.error = error.localizedDescription; return false }
+        catch { let message = error.localizedDescription; await refresh(); self.error = message; return false }
     }
 }
 
@@ -114,6 +114,7 @@ struct TasksView: View {
                     if let due = task.dueDate { Text(due, style: .date) }
                     if task.status != "done" && task.overdue { Label("Overdue", systemImage: "exclamationmark.circle").foregroundStyle(.red) }
                     if task.status != "done" && task.due_today { Text("Due today").foregroundStyle(.orange).padding(.horizontal, 5).padding(.vertical, 2).background(Color.orange.opacity(0.1), in: Capsule()) }
+                    if let state = task.spawn_state { Text("Spawn " + state).help("The state of the linked agent launch") }
                     Text(task.status == "todo" ? "To do" : task.status.replacingOccurrences(of: "_", with: " ").capitalized)
                         .padding(.horizontal, 6).padding(.vertical, 3).background(CloudTheme.muted, in: Capsule())
                     Label(task.ownerLabel, systemImage: task.owner_kind == "agent" ? "terminal" : "person")
@@ -125,7 +126,7 @@ struct TasksView: View {
             }
             Spacer()
             Button("Edit") { creating = false; editing = task }.disabled(model.busy)
-            if !task.owned && task.status != "done" { Button("Spawn agent") { spawning = task }.disabled(model.busy) }
+            if !task.owned && task.status != "done" && task.spawn_id == nil { Button("Spawn agent") { spawning = task }.disabled(model.busy) }
         }
         .zoomPadding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(task.overdue && task.status != "done" ? Color.red.opacity(0.07) : CloudTheme.card,
@@ -142,6 +143,8 @@ private struct TaskEditor: View {
     var model: TasksModel
     @State private var hasDueDate = false
     @State private var dueDate = Date()
+    @State private var dateOnly = true
+    @State private var originalTask: RelayTask?
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(creating ? "New task" : "Edit task").font(.title2)
@@ -149,7 +152,11 @@ private struct TaskEditor: View {
             Text("Notes").font(.caption)
             TextEditor(text: $task.notes).frame(height: 100)
             Toggle("Due date", isOn: $hasDueDate)
-            if hasDueDate { DatePicker("Due", selection: $dueDate, displayedComponents: [.date, .hourAndMinute]) }
+            if hasDueDate {
+                Toggle("Date only", isOn: $dateOnly)
+                if dateOnly { DatePicker("Due", selection: $dueDate, displayedComponents: .date) }
+                else { DatePicker("Due", selection: $dueDate, displayedComponents: [.date, .hourAndMinute]) }
+            }
             Picker("Owner", selection: Binding(get: {
                 if task.owner_kind == "person" { return task.owner_user_id == personID ? "me" : "current" }
                 return task.owner_agent_name.map { "agent:" + $0 } ?? ""
@@ -175,12 +182,12 @@ private struct TaskEditor: View {
                 Spacer(); Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     var saved = task; saved.title = saved.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    saved.due_at = hasDueDate ? ISO8601DateFormatter().string(from: dueDate) : nil
-                    Task { if await model.perform({ try await model.client.save(saved, creating: creating) }) { dismiss() } }
+                    saved.due_at = hasDueDate ? RelayTaskDueDate.string(dueDate, dateOnly: dateOnly) : nil
+                    Task { if await model.perform({ try await model.client.save(saved, creating: creating, ownerChanged: !saved.hasSameOwner(as: originalTask ?? task)) }) { dismiss() } }
                 }.keyboardShortcut(.defaultAction).disabled(model.busy || task.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }.padding(24).frame(width: 500)
-        .onAppear { hasDueDate = task.due_at != nil; dueDate = task.dueDate ?? Date() }
+        .onAppear { originalTask = task; hasDueDate = task.due_at != nil; dateOnly = task.due_at?.count == 10 || task.due_at == nil; dueDate = task.dueDate ?? Date() }
     }
 }
 
