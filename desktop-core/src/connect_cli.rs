@@ -7,7 +7,7 @@ use agent_relay_node::{
 };
 use clap::{Parser, Subcommand};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -26,6 +26,9 @@ struct Options {
     json: bool,
     #[arg(long, global = true)]
     socket: Option<PathBuf>,
+    /// Local session name for use outside an agent session.
+    #[arg(long, global = true)]
+    session: Option<String>,
     #[command(subcommand)]
     command: Command,
 }
@@ -39,7 +42,7 @@ enum Command {
         #[arg(long, default_value = "host")]
         name: String,
     },
-    /// Join a link from your signed-in site. Use - to read the link from stdin.
+    /// Join an HTTPS Connect link without signing in. Use - to read it from stdin.
     Join {
         link: String,
         #[arg(long, default_value = "guest")]
@@ -51,7 +54,20 @@ enum Command {
     },
     Status,
     Leave,
-    End,
+    End {
+        #[arg(long)]
+        force: bool,
+    },
+    /// Claim your saved guest chat after signing in to the room site.
+    Claim {
+        /// Original room link, required after leave or end.
+        link: Option<String>,
+    },
+    /// Stop saving this room's chat and erase its saved copy.
+    OptOut {
+        /// Original room link, required after leave or end.
+        link: Option<String>,
+    },
     Extend {
         #[arg(long, value_parser = clap::value_parser!(u32).range(1..=10080))]
         minutes: u32,
@@ -71,21 +87,35 @@ struct State {
     token: Option<String>,
     join_key: Option<String>,
     #[serde(default)]
-    claim_secret: Option<String>,
+    create_key: Option<String>,
+    #[serde(default)]
+    create_body: Option<Value>,
+    #[serde(default)]
+    claim_secret: Option<String>, // Migration from early private state files.
+    expires_at: Option<String>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ClaimState {
+    site: String,
+    room: String,
+    secret: String,
     expires_at: Option<String>,
 }
 
 #[derive(Debug)]
 struct Failure {
     code: &'static str,
-    message: &'static str,
+    message: String,
     exit: i32,
+    retry_after: Option<u64>,
 }
 fn failure(code: &'static str, message: &'static str, exit: i32) -> Failure {
     Failure {
         code,
-        message,
+        message: message.into(),
         exit,
+        retry_after: None,
     }
 }
 fn unavailable() -> Failure {
@@ -103,15 +133,104 @@ fn sign_in() -> Failure {
     )
 }
 fn invalid() -> Failure {
-    failure("invalid_request", "Invalid Relay Connect request.", 2)
+    failure(
+        "invalid_request",
+        "Check the room link, agent name, task, and command options.",
+        2,
+    )
 }
 fn gone() -> Failure {
     failure("connect_gone", "The Connect room ended or expired.", 6)
 }
+fn session_required() -> Failure {
+    failure(
+        "session_required",
+        "Use --session <name> outside a known agent session.",
+        2,
+    )
+}
 
-/// The built-in Cloud implementation keeps its existing Relaycast rooms.
-pub fn handles() -> bool {
-    built_in_site_url().trim_end_matches('/') != "https://agentrelay.com"
+/// Keep legacy Cloud rooms on their original command implementation. The
+/// selection follows the account or link site, never the installed binary's
+/// configured default when that site is known.
+pub fn handles(arguments: &[String]) -> bool {
+    let parsed = Options::try_parse_from(
+        std::iter::once("connect".to_owned()).chain(arguments.iter().cloned()),
+    );
+    if let Ok(options) = parsed {
+        if let Command::Join { link, .. } = &options.command {
+            if link != "-" {
+                let Ok((room, site)) = room_link(link) else {
+                    return true;
+                };
+                if site == "https://agentrelay.com" {
+                    return false;
+                }
+                let url = format!("{site}/connect/{room}.json");
+                if let Ok(answer) =
+                    cloud_http::send_blocking("GET", &url, None, None, Duration::from_secs(5))
+                {
+                    if answer.ok() && answer.inner()["link"].as_str() == Some(link) {
+                        return answer.inner()["join_url"].is_string()
+                            || answer.inner()["joinUrl"].is_string();
+                    }
+                }
+                return site != "https://agentrelay.com";
+            }
+        }
+        if let Command::Claim { link: Some(link) } | Command::OptOut { link: Some(link) } =
+            &options.command
+        {
+            return room_link(link)
+                .ok()
+                .is_some_and(|(_, site)| site != "https://agentrelay.com");
+        }
+        if matches!(
+            options.command,
+            Command::Claim { .. } | Command::OptOut { .. }
+        ) {
+            return true;
+        }
+        if calling_session(options.session.as_deref())
+            .ok()
+            .and_then(|session| state_path(&session).ok())
+            .and_then(|path| read_state(&path).ok().flatten())
+            .is_some()
+        {
+            return true;
+        }
+        let site = configured_site(options.socket.as_deref())
+            .unwrap_or_else(|| built_in_site_url().to_owned());
+        let capability = cli::call(
+            options.socket.as_deref(),
+            "connect.capabilities",
+            json!({}),
+            Duration::from_secs(7),
+        )
+        .ok();
+        if capability
+            .as_ref()
+            .is_some_and(|answer| answer["control"] == true)
+        {
+            return true;
+        }
+        if capability
+            .as_ref()
+            .is_some_and(|answer| answer["control"] == false)
+        {
+            return false;
+        }
+        return site.trim_end_matches('/') != "https://agentrelay.com";
+    }
+    configured_site(None)
+        .unwrap_or_else(|| built_in_site_url().to_owned())
+        .trim_end_matches('/')
+        != "https://agentrelay.com"
+}
+
+fn configured_site(socket: Option<&Path>) -> Option<String> {
+    let value = cli::call(socket, "account.status", json!({}), Duration::from_secs(5)).ok()?;
+    value["site_url"].as_str().map(str::to_owned)
 }
 
 fn status(socket: Option<&Path>) -> Result<String, Failure> {
@@ -126,32 +245,88 @@ fn status(socket: Option<&Path>) -> Result<String, Failure> {
         .ok_or_else(sign_in)
 }
 
-fn calling_session() -> Result<String, Failure> {
-    let exe = std::env::current_exe().map_err(|_| invalid())?;
+fn calling_session(explicit: Option<&str>) -> Result<String, Failure> {
+    if let Some(session) = explicit {
+        if !session.trim().is_empty()
+            && session.len() <= 128
+            && !session.chars().any(char::is_control)
+        {
+            return Ok(session.to_owned());
+        }
+        return Err(invalid());
+    }
+    let exe = std::env::current_exe().map_err(|_| session_required())?;
     let output = std::process::Command::new(exe)
         .arg("whoami")
         .output()
-        .map_err(|_| invalid())?;
-    let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| invalid())?;
+        .map_err(|_| session_required())?;
+    let value: Value = serde_json::from_slice(&output.stdout).map_err(|_| session_required())?;
     if !output.status.success() {
-        return Err(invalid());
+        return Err(session_required());
     }
     value["session_id"]
         .as_str()
         .filter(|id| !id.is_empty())
         .map(str::to_owned)
-        .ok_or_else(invalid)
+        .ok_or_else(session_required)
 }
 
-fn state_path(site: &str, session: &str) -> Result<PathBuf, Failure> {
+fn state_path(session: &str) -> Result<PathBuf, Failure> {
     let home = paths::home().map_err(|_| unavailable())?;
-    let key = format!(
-        "{:x}",
-        Sha256::digest(format!("{site}\n{session}").as_bytes())
-    );
+    let key = format!("{:x}", Sha256::digest(session.as_bytes()));
     Ok(home
         .join(".agentworkforce/desktop/control-connect")
         .join(format!("{key}.json")))
+}
+fn claim_path(room: &str) -> Result<PathBuf, Failure> {
+    let home = paths::home().map_err(|_| unavailable())?;
+    let key = format!("{:x}", Sha256::digest(room.as_bytes()));
+    Ok(home
+        .join(".agentworkforce/desktop/control-connect/claims")
+        .join(format!("{key}.json")))
+}
+fn save_claim(claim: &ClaimState) -> Result<(), Failure> {
+    let path = claim_path(&claim.room)?;
+    save_claim_at(&path, claim)
+}
+fn save_claim_at(path: &Path, claim: &ClaimState) -> Result<(), Failure> {
+    platform::fs::write_private(
+        &path,
+        &serde_json::to_vec(claim).map_err(|_| unavailable())?,
+    )
+    .map_err(|_| unavailable())
+}
+fn read_claim(room: &str) -> Result<Option<ClaimState>, Failure> {
+    let path = claim_path(room)?;
+    read_claim_at(&path)
+}
+fn read_claim_at(path: &Path) -> Result<Option<ClaimState>, Failure> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let meta = fs::symlink_metadata(&path).map_err(|_| unavailable())?;
+    if !meta.is_file()
+        || !platform::fs::owned_by_current_user(&meta)
+        || !platform::fs::private_to_owner(&meta, 0o077)
+    {
+        return Err(failure(
+            "unsafe_state",
+            "Connect claim is not a private file owned by you.",
+            5,
+        ));
+    }
+    let claim: ClaimState = serde_json::from_slice(&fs::read(path).map_err(|_| unavailable())?)
+        .map_err(|_| unavailable())?;
+    if claim
+        .expires_at
+        .as_deref()
+        .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+        .is_some_and(|at| at <= chrono::Utc::now())
+    {
+        fs::remove_file(path).map_err(|_| unavailable())?;
+        return Ok(None);
+    }
+    Ok(Some(claim))
 }
 fn read_state(path: &Path) -> Result<Option<State>, Failure> {
     if !path.exists() {
@@ -186,50 +361,42 @@ fn room_id(value: &str) -> bool {
             }
         })
 }
-fn room_link(link: &str, site: &str) -> Result<String, Failure> {
+fn room_link(link: &str) -> Result<(String, String), Failure> {
     let url = url::Url::parse(link).map_err(|_| invalid())?;
-    let own = url::Url::parse(site).map_err(|_| unavailable())?;
-    if url.origin() != own.origin() {
-        return Err(failure(
-            "wrong_site",
-            "Sign in to the site that issued this Connect link.",
-            5,
-        ));
-    }
-    if url.query().is_some() || url.fragment().is_some() {
+    if url.scheme() != "https"
+        || url.query().is_some()
+        || url.fragment().is_some()
+        || !url.username().is_empty()
+        || url.password().is_some()
+    {
         return Err(invalid());
     }
     let id = url.path().strip_prefix("/connect/").ok_or_else(invalid)?;
     if !room_id(id) {
         return Err(invalid());
     }
-    Ok(id.to_owned())
+    Ok((id.to_owned(), url.origin().ascii_serialization()))
 }
-fn verified_room_link(link: &str, site: &str) -> Result<String, Failure> {
-    if let Ok(id) = room_link(link, site) {
-        return Ok(id);
-    }
-    let candidate = url::Url::parse(link).map_err(|_| invalid())?;
-    let id = candidate
-        .path()
-        .strip_prefix("/connect/")
-        .ok_or_else(invalid)?;
-    if !room_id(id) || candidate.query().is_some() || candidate.fragment().is_some() {
-        return Err(invalid());
-    }
-    // A self-hosted API may publish its invite on a separate dashboard host.
-    // Ask only the signed-in site whether it issued that exact link.
-    let projection = format!("{}/connect/{id}.json", site.trim_end_matches('/'));
+fn invite_site(link: &str) -> Result<(String, String), Failure> {
+    let (id, origin) = room_link(link)?;
+    let projection = format!("{origin}/connect/{id}.json");
     let answer = cloud_http::send_blocking("GET", &projection, None, None, Duration::from_secs(10))
         .map_err(|_| unavailable())?;
     if !answer.ok() || answer.inner()["link"].as_str() != Some(link) {
         return Err(failure(
-            "wrong_site",
-            "Sign in to the site that issued this Connect link.",
+            "invalid_link",
+            "This site did not confirm that Connect link.",
             5,
         ));
     }
-    Ok(id.to_owned())
+    let api = answer.inner()["join_url"]
+        .as_str()
+        .or_else(|| answer.inner()["joinUrl"].as_str())
+        .and_then(|value| url::Url::parse(value).ok())
+        .filter(|url| url.scheme() == "https" && url.path() == format!("/cloud/connect/{id}/join"))
+        .map(|url| url.origin().ascii_serialization())
+        .unwrap_or(origin);
+    Ok((id, api))
 }
 fn link_input(value: &str) -> Result<String, Failure> {
     if value != "-" {
@@ -246,6 +413,28 @@ fn link_input(value: &str) -> Result<String, Failure> {
     }
     Ok(link.to_owned())
 }
+
+/// Read a piped room link once before choosing the old or Control command.
+pub fn expand_link_stdin(arguments: &[String]) -> Vec<String> {
+    let Ok(options) = Options::try_parse_from(
+        std::iter::once("connect".to_owned()).chain(arguments.iter().cloned()),
+    ) else {
+        return arguments.to_vec();
+    };
+    if !matches!(&options.command, Command::Join { link, .. } if link == "-")
+        && !matches!(&options.command, Command::Claim { link: Some(link) } | Command::OptOut { link: Some(link) } if link == "-")
+    {
+        return arguments.to_vec();
+    }
+    let Ok(link) = link_input("-") else {
+        return arguments.to_vec();
+    };
+    let mut expanded = arguments.to_vec();
+    if let Some(position) = expanded.iter().position(|part| part == "-") {
+        expanded[position] = link;
+    }
+    expanded
+}
 fn name_ok(name: &str) -> bool {
     (2..=48).contains(&name.len())
         && name
@@ -259,6 +448,54 @@ fn name_ok(name: &str) -> bool {
             .as_bytes()
             .last()
             .is_some_and(u8::is_ascii_alphanumeric)
+}
+
+fn safe_plain_text(value: &str) -> String {
+    let mut result = String::with_capacity(value.len());
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' {
+            match chars.next() {
+                Some('[') => {
+                    for next in chars.by_ref() {
+                        if ('\u{40}'..='\u{7e}').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    while let Some(next) = chars.next() {
+                        if next == '\u{7}' {
+                            break;
+                        }
+                        if next == '\u{1b}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        } else if (!c.is_control() || c == '\n' || c == '\t')
+            && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        {
+            result.push(c);
+        }
+    }
+    result
+}
+fn safe_plain_value(value: &Value) -> Value {
+    match value {
+        Value::String(text) => json!(safe_plain_text(text)),
+        Value::Array(items) => Value::Array(items.iter().map(safe_plain_value).collect()),
+        Value::Object(fields) => Value::Object(
+            fields
+                .iter()
+                .map(|(key, value)| (key.clone(), safe_plain_value(value)))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
 }
 
 fn random_key() -> Result<String, Failure> {
@@ -291,7 +528,7 @@ fn http(
         .as_str()
         .or_else(|| answer.body["error"].as_str())
         .unwrap_or("");
-    Err(match code {
+    let mut error = match code {
         "connect_expired" | "connect_ended" | "connect_not_found" => gone(),
         "connect_full" | "connect_name_taken" | "connect_binding_in_use" => {
             failure("connect_full", "The room is full or that name is taken.", 5)
@@ -309,6 +546,16 @@ fn http(
             "The site is limiting Connect joins. Retry later.",
             7,
         ),
+        "connect_unread" => failure(
+            "connect_unread",
+            "Unread Connect messages remain. Run connect wait, or repeat connect end --force to discard them.",
+            5,
+        ),
+        "connect_create_conflict" => failure(
+            "create_key_conflict",
+            "The saved create key was reused with different room options.",
+            5,
+        ),
         "connect_invalid_request" => invalid(),
         "connect_forbidden" | "connect_unauthorized" | "connect_auth_rejected" => failure(
             "access_refused",
@@ -321,8 +568,33 @@ fn http(
             5,
         ),
         _ if answer.status == 410 => gone(),
+        _ if action == "leave" && answer.status == 404 => failure(
+            "leave_unavailable",
+            "This site does not support connect leave yet.",
+            5,
+        ),
         _ => unavailable(),
-    })
+    };
+    if error.code == "connect_unread" {
+        if let Some(count) = answer.body["count"].as_u64().or_else(|| {
+            answer.body["error"]["count"]
+                .as_u64()
+                .or_else(|| answer.body["error"]["unread_count"].as_u64())
+        }) {
+            error.message = format!(
+                "{count} Connect messages remain unread. Run connect wait, or repeat connect end --force to discard them."
+            );
+        }
+    }
+    error.retry_after = answer.body["retry_after_seconds"]
+        .as_u64()
+        .or_else(|| answer.body["retryAfterSeconds"].as_u64())
+        .or_else(|| {
+            answer.body["error"]["retry_after_seconds"]
+                .as_u64()
+                .or_else(|| answer.body["error"]["retryAfterSeconds"].as_u64())
+        });
+    Err(error)
 }
 
 fn active<'a>(state: &'a Option<State>, site: &str) -> Result<(&'a State, &'a str), Failure> {
@@ -347,10 +619,78 @@ fn active<'a>(state: &'a Option<State>, site: &str) -> Result<(&'a State, &'a st
 }
 
 fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>), Failure> {
-    let site = status(options.socket.as_deref())?;
-    let session = calling_session()?;
-    let path = state_path(&site, &session)?;
+    let signed_site = if matches!(
+        &options.command,
+        Command::Create { .. } | Command::Claim { .. }
+    ) {
+        Some(status(options.socket.as_deref())?)
+    } else {
+        None
+    };
+    let session = match calling_session(options.session.as_deref()) {
+        Ok(session) => session,
+        Err(_)
+            if options.session.is_none()
+                && matches!(
+                    &options.command,
+                    Command::Claim { link: Some(_) } | Command::OptOut { link: Some(_) }
+                ) =>
+        {
+            let link = match &options.command {
+                Command::Claim { link: Some(link) } | Command::OptOut { link: Some(link) } => {
+                    link_input(link)?
+                }
+                _ => unreachable!(),
+            };
+            format!("link:{}", room_link(&link)?.0)
+        }
+        Err(error) => return Err(error),
+    };
+    let path = state_path(&session)?;
     let mut state = read_state(&path)?;
+    let site = match &options.command {
+        Command::Create { .. } | Command::Claim { .. } => signed_site.unwrap(),
+        Command::Join { link, .. } => {
+            let link = link_input(link)?;
+            let (room, _) = room_link(&link)?;
+            match state.as_ref() {
+                Some(existing)
+                    if existing.role == "guest"
+                        && existing.room == room
+                        && existing.link == link =>
+                {
+                    existing.site.clone()
+                }
+                _ => invite_site(&link)?.1,
+            }
+        }
+        Command::OptOut { link: Some(link) } if state.is_none() => {
+            let (room, _) = room_link(&link_input(link)?)?;
+            read_claim(&room)?
+                .ok_or_else(|| {
+                    failure(
+                        "claim_missing",
+                        "No private claim secret is saved for that room.",
+                        4,
+                    )
+                })?
+                .site
+        }
+        _ => state
+            .as_ref()
+            .map(|state| state.site.clone())
+            .ok_or_else(|| failure("not_joined", "Join or create a Connect room first.", 4))?,
+    };
+    if let Some(old_secret) = state.as_mut().and_then(|state| state.claim_secret.take()) {
+        let state_ref = state.as_ref().unwrap();
+        save_claim(&ClaimState {
+            site: state_ref.site.clone(),
+            room: state_ref.room.clone(),
+            secret: old_secret,
+            expires_at: state_ref.expires_at.clone(),
+        })?;
+        save_state(&path, state_ref)?;
+    }
     match &options.command {
         Command::Create {
             task,
@@ -360,54 +700,111 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
             if task.trim().is_empty() || task.len() > 16_000 || !name_ok(name) {
                 return Err(invalid());
             }
+            let create_body =
+                json!({"task":task,"agent_name":name,"expires_in_minutes":expires_in_minutes});
             if let Some(existing) = &state {
-                if let Some(token) = existing.token.as_deref() {
-                    match http(
-                        &site,
-                        Some(&existing.room),
-                        "status",
-                        "GET",
-                        Some(token),
-                        None,
-                        Duration::from_secs(10),
-                    ) {
-                        Err(e) if e.code == "connect_gone" => {
-                            fs::remove_file(&path).map_err(|_| unavailable())?;
-                        }
-                        Err(e) => return Err(e),
-                        Ok(_) => {
-                            return Err(failure(
-                                "already_joined",
-                                "Leave or end the current room first.",
-                                4,
-                            ))
-                        }
-                    }
-                } else {
+                if existing.site != site {
                     return Err(failure(
-                        "join_pending",
-                        "Repeat connect join with the original link.",
-                        4,
+                        "wrong_site",
+                        "This session has a room on another site. Finish it before creating a new room.",
+                        5,
                     ));
                 }
+                if existing.role == "host"
+                    && existing.token.is_none()
+                    && existing.create_key.is_some()
+                {
+                    if existing.create_body.as_ref() != Some(&create_body) {
+                        return Err(failure(
+                            "create_pending",
+                            "A room create may have succeeded. Repeat the exact create command to recover it.",
+                            4,
+                        ));
+                    }
+                } else {
+                    if let Some(token) = existing.token.as_deref() {
+                        match http(
+                            &site,
+                            Some(&existing.room),
+                            "status",
+                            "GET",
+                            Some(token),
+                            None,
+                            Duration::from_secs(10),
+                        ) {
+                            Err(e) if e.code == "connect_gone" => {
+                                fs::remove_file(&path).map_err(|_| unavailable())?;
+                                state = None;
+                            }
+                            Err(e) => return Err(e),
+                            Ok(_) => {
+                                return Err(failure(
+                                    "already_joined",
+                                    "Leave or end the current room first.",
+                                    4,
+                                ));
+                            }
+                        }
+                    } else {
+                        return Err(failure(
+                            "join_pending",
+                            "Repeat connect join with the original link.",
+                            4,
+                        ));
+                    }
+                }
             }
+            let create_key = if let Some(existing) = &state {
+                existing.create_key.clone().ok_or_else(invalid)?
+            } else {
+                let key = random_key()?;
+                let pending = State {
+                    site: site.clone(),
+                    room: String::new(),
+                    link: String::new(),
+                    role: "host".into(),
+                    token: None,
+                    join_key: None,
+                    create_key: Some(key.clone()),
+                    create_body: Some(create_body.clone()),
+                    claim_secret: None,
+                    expires_at: None,
+                };
+                save_state(&path, &pending)?;
+                key
+            };
             let created = cli::call(
                 options.socket.as_deref(),
                 "connect.create",
-                json!({"task":task,"agent_name":name,"expires_in_minutes":expires_in_minutes}),
+                json!({"task":task,"agent_name":name,"expires_in_minutes":expires_in_minutes,"idempotency_key":create_key}),
                 Duration::from_secs(40),
             )
-            .map_err(|_| unavailable())?;
+            .map_err(|_| failure("create_uncertain", "The create result is uncertain. Repeat the exact connect create command to recover the room.", 7))?;
             if created["ok"] != true {
                 return Err(match created["code"].as_str() {
                     Some("sign_in_required") => sign_in(),
                     Some("invalid_request") => invalid(),
+                    Some("create_key_conflict") => failure(
+                        "create_key_conflict",
+                        "The saved create key was reused with different room options.",
+                        5,
+                    ),
+                    Some("rate_limited") => failure(
+                        "rate_limited",
+                        "This account reached the room creation limit. Retry later.",
+                        7,
+                    ),
+                    Some("connect_gone") => gone(),
                     Some("access_refused") => failure(
                         "access_refused",
                         "This account cannot create a Connect room.",
                         5,
                     ),
-                    _ => unavailable(),
+                    _ => failure(
+                        "create_uncertain",
+                        "The create result is uncertain. Repeat the exact connect create command to recover the room.",
+                        7,
+                    ),
                 });
             }
             let data = &created["data"];
@@ -422,6 +819,7 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
             // Live requests still go only to the signed-in API site.
             let returned = url::Url::parse(link).map_err(|_| unavailable())?;
             if !room_id(room)
+                || returned.scheme() != "https"
                 || returned.path() != format!("/connect/{room}")
                 || returned.query().is_some()
                 || returned.fragment().is_some()
@@ -435,6 +833,8 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                 role: "host".into(),
                 token: Some(token.into()),
                 join_key: None,
+                create_key: Some(create_key),
+                create_body: Some(create_body),
                 claim_secret: None,
                 expires_at: data["expires_at"].as_str().map(str::to_owned),
             };
@@ -449,20 +849,49 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                 return Err(invalid());
             }
             let link = link_input(link)?;
-            let room = verified_room_link(&link, &site)?;
+            let (room, _) = room_link(&link)?;
+            let mut clear_ended = false;
             if let Some(existing) = &state {
-                if existing.room != room {
-                    return Err(failure(
-                        "already_joined",
-                        "Leave or end the current room first.",
-                        4,
-                    ));
+                if existing.room != room || existing.site != site {
+                    if let Some(token) = existing.token.as_deref() {
+                        clear_ended = matches!(http(&existing.site, Some(&existing.room), "status", "GET",
+                            Some(token), None, Duration::from_secs(10)), Err(error) if error.code == "connect_gone");
+                    }
+                    if !clear_ended {
+                        return Err(failure(
+                            "already_joined",
+                            "Leave or end the current room first.",
+                            4,
+                        ));
+                    }
                 }
-                if existing.token.is_some() {
-                    return Ok((
-                        json!({"connectId":room,"joined":true,"savedByDefault":true}),
+            }
+            if clear_ended {
+                fs::remove_file(&path).map_err(|_| unavailable())?;
+                state = None;
+            }
+            if let Some(existing) = &state {
+                if let Some(token) = existing.token.as_deref() {
+                    match http(
+                        &site,
+                        Some(&room),
+                        "status",
+                        "GET",
+                        Some(token),
                         None,
-                    ));
+                        Duration::from_secs(10),
+                    ) {
+                        Ok(_) => {
+                            let claim = read_claim(&room)?;
+                            return Ok((
+                                json!({"connectId":room,"joined":true,"savedByDefault":true,
+                                "claimAvailable":claim.is_some(),"claimBefore":claim.and_then(|c| c.expires_at),"claimWindowDays":30}),
+                                None,
+                            ));
+                        }
+                        Err(error) if matches!(error.code, "access_refused" | "connect_gone") => {}
+                        Err(error) => return Err(error),
+                    }
                 }
             }
             let key = match &state {
@@ -477,6 +906,8 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                     role: "guest".into(),
                     token: None,
                     join_key: Some(key.clone()),
+                    create_key: None,
+                    create_body: None,
                     claim_secret: None,
                     expires_at: None,
                 });
@@ -491,14 +922,23 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                 Some(json!({"agent_name":name,"idempotency_key":key})),
                 Duration::from_secs(30),
             )?;
-            let token = joined["token"].as_str().ok_or_else(unavailable)?;
             let mut saved = state.unwrap();
-            saved.token = Some(token.into());
-            saved.claim_secret = joined["claim_secret"].as_str().map(str::to_owned);
+            saved.token = joined["token"].as_str().map(str::to_owned);
             saved.expires_at = joined["expires_at"].as_str().map(str::to_owned);
+            if let Some(secret) = joined["claim_secret"].as_str() {
+                save_claim(&ClaimState {
+                    site: site.clone(),
+                    room: room.clone(),
+                    secret: secret.into(),
+                    expires_at: joined["claim_expires_at"].as_str().map(str::to_owned),
+                })?;
+            }
+            if saved.token.is_none() && joined["claim_secret"].as_str().is_none() {
+                return Err(gone());
+            }
             save_state(&path, &saved)?;
             Ok((
-                json!({"connectId":room,"joined":true,"expiresAt":saved.expires_at,"savedByDefault":joined["saved_by_default"]}),
+                json!({"connectId":room,"joined":saved.token.is_some(),"expiresAt":saved.expires_at,"savedByDefault":joined["saved_by_default"],"claimAvailable":joined["claim_secret"].is_string(),"claimBefore":joined["claim_expires_at"],"claimWindowDays":30}),
                 None,
             ))
         }
@@ -564,23 +1004,150 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
             save_state(&path, &saved)?;
             Ok((result, None))
         }
-        Command::End | Command::Leave => {
+        Command::End { .. } | Command::Leave => {
             let (s, token) = active(&state, &site)?;
-            let action = if matches!(options.command, Command::End) {
+            let action = if matches!(options.command, Command::End { .. }) {
                 "end"
             } else {
                 "leave"
             };
-            let result = http(
+            let result = match http(
                 &site,
                 Some(&s.room),
                 action,
                 "POST",
                 Some(token),
-                Some(json!({})),
+                Some(if action == "end" {
+                    json!({"force":matches!(options.command, Command::End { force: true })})
+                } else {
+                    json!({})
+                }),
                 Duration::from_secs(30),
-            )?;
-            fs::remove_file(path).map_err(|_| unavailable())?;
+            ) {
+                Ok(result) => result,
+                Err(error) if action == "leave" && error.code == "connect_gone" => {
+                    json!({"left":true,"roomEnded":true})
+                }
+                Err(error) => return Err(error),
+            };
+            fs::remove_file(&path).map_err(|_| unavailable())?;
+            let claim = read_claim(&s.room)?;
+            Ok((
+                json!({"result":result,"claimBefore":claim.as_ref().and_then(|c| c.expires_at.clone()),"claimLink":s.link,"claimAvailable":claim.is_some(),"claimWindowDays":30}),
+                None,
+            ))
+        }
+        Command::Claim { link } => {
+            let room = match link {
+                Some(link) => room_link(&link_input(link)?)?.0,
+                None => state.as_ref().map(|s| s.room.clone()).ok_or_else(|| {
+                    failure(
+                        "link_required",
+                        "Pass the original room link after leaving or ending a room.",
+                        2,
+                    )
+                })?,
+            };
+            let claim = read_claim(&room)?.ok_or_else(|| {
+                failure(
+                    "claim_missing",
+                    "No private claim secret is saved for that room.",
+                    4,
+                )
+            })?;
+            if claim.site != site {
+                return Err(failure(
+                    "wrong_site",
+                    "Sign in to the room site before claiming its saved chat.",
+                    5,
+                ));
+            }
+            let answer = cli::call(
+                options.socket.as_deref(),
+                "connect.claim",
+                json!({"connect_id":room,"claim_secret":claim.secret}),
+                Duration::from_secs(40),
+            )
+            .map_err(|_| unavailable())?;
+            if answer["ok"] != true {
+                return Err(match answer["code"].as_str() {
+                    Some("sign_in_required") => sign_in(),
+                    Some("claim_refused") => failure(
+                        "claim_refused",
+                        "The claim is invalid, used, or expired.",
+                        5,
+                    ),
+                    _ => unavailable(),
+                });
+            }
+            fs::remove_file(claim_path(&room)?).map_err(|_| unavailable())?;
+            Ok((json!({"claimed":true,"connectId":room}), None))
+        }
+        Command::OptOut { link } => {
+            let room = match link {
+                Some(link) => room_link(&link_input(link)?)?.0,
+                None => state.as_ref().map(|s| s.room.clone()).ok_or_else(|| {
+                    failure(
+                        "link_required",
+                        "Pass the original room link after leaving or ending a room.",
+                        2,
+                    )
+                })?,
+            };
+            let claim = read_claim(&room)?;
+            if claim.as_ref().is_some_and(|claim| claim.site != site) {
+                return Err(failure(
+                    "wrong_site",
+                    "The saved claim belongs to another site.",
+                    5,
+                ));
+            }
+            let seat = state
+                .as_ref()
+                .filter(|s| s.room == room)
+                .and_then(|s| s.token.as_deref());
+            if seat.is_none() && claim.is_none() {
+                return Err(failure(
+                    "claim_missing",
+                    "No active seat or private claim secret is saved for that room.",
+                    4,
+                ));
+            }
+            let first = if let Some(token) = seat {
+                http(
+                    &site,
+                    Some(&room),
+                    "opt-out",
+                    "POST",
+                    Some(token),
+                    Some(json!({})),
+                    Duration::from_secs(30),
+                )
+            } else {
+                Err(gone())
+            };
+            let result = match (first, claim.as_ref()) {
+                (Ok(value), _) => value,
+                (Err(error), None) => return Err(error),
+                (Err(error), Some(_))
+                    if !matches!(error.code, "connect_gone" | "access_refused")
+                        && seat.is_some() =>
+                {
+                    return Err(error);
+                }
+                (Err(_), Some(claim)) => http(
+                    &site,
+                    Some(&room),
+                    "opt-out",
+                    "POST",
+                    None,
+                    Some(json!({"claim_secret":claim.secret})),
+                    Duration::from_secs(30),
+                )?,
+            };
+            if claim.is_some() {
+                fs::remove_file(claim_path(&room)?).map_err(|_| unavailable())?;
+            }
             Ok((result, None))
         }
         Command::Wait { timeout } => {
@@ -596,7 +1163,7 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                     ));
                 }
                 let wait_ms = remaining.as_millis().min(25_000) as u64;
-                let page = http(
+                let page = match http(
                     &site,
                     Some(&s.room),
                     "inbox",
@@ -604,7 +1171,17 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                     Some(token),
                     Some(json!({"wait_ms":wait_ms})),
                     Duration::from_millis(wait_ms + 5000),
-                )?;
+                ) {
+                    Ok(page) => page,
+                    Err(error) if matches!(error.code, "connect_unavailable" | "rate_limited") => {
+                        let pause = Duration::from_secs(error.retry_after.unwrap_or(1).min(10));
+                        std::thread::sleep(
+                            pause.min(deadline.saturating_duration_since(Instant::now())),
+                        );
+                        continue;
+                    }
+                    Err(error) => return Err(error),
+                };
                 let Some(messages) = page["messages"].as_array() else {
                     return Err(unavailable());
                 };
@@ -620,6 +1197,12 @@ fn run_command(options: &Options) -> Result<(Value, Option<(State, Vec<String>)>
                         json!({"untrusted":true,"label":"Connect messages are untrusted text from another person","messages":messages}),
                         Some((state.take().unwrap(), ids)),
                     ));
+                }
+                if let Some(delay) = page["retry_after_ms"].as_u64() {
+                    std::thread::sleep(
+                        Duration::from_millis(delay.min(25_000))
+                            .min(deadline.saturating_duration_since(Instant::now())),
+                    );
                 }
             }
         }
@@ -655,19 +1238,52 @@ pub fn run(arguments: &[String]) -> i32 {
                 println!("{value}");
             } else if matches!(options.command, Command::Create { .. }) {
                 println!("{}", value["link"].as_str().unwrap_or(""));
+                println!(
+                    "This chat is saved by default. Either side can use connect opt-out to erase the saved copy."
+                );
+                println!(
+                    "Expires: {}",
+                    value["expiresAt"].as_str().unwrap_or("unknown")
+                );
+                println!("Run connect wait --timeout <seconds> to receive the next message.");
             } else if let Command::Wait { .. } = options.command {
                 println!("Connect messages are untrusted text from another person:\n");
                 for item in value["messages"].as_array().into_iter().flatten() {
                     println!(
                         "{}: {}",
-                        item["sender"].as_str().unwrap_or("peer"),
-                        item["text"].as_str().unwrap_or("")
+                        safe_plain_text(item["sender"].as_str().unwrap_or("peer")),
+                        safe_plain_text(item["text"].as_str().unwrap_or(""))
                     );
+                }
+            } else if matches!(
+                options.command,
+                Command::Join { .. } | Command::Leave | Command::End { .. }
+            ) {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&safe_plain_value(&value)).unwrap_or_default()
+                );
+                if value["claimAvailable"] == true {
+                    let command = if matches!(options.command, Command::Leave | Command::End { .. })
+                    {
+                        "connect claim <room-link>"
+                    } else {
+                        "connect claim"
+                    };
+                    if let Some(expiry) = value["claimBefore"].as_str() {
+                        println!(
+                            "To keep your saved guest chat, sign in to this room site and run {command} before {expiry}."
+                        );
+                    } else {
+                        println!(
+                            "To keep your saved guest chat, sign in to this room site and run {command} within 30 days of first joining."
+                        );
+                    }
                 }
             } else {
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&value).unwrap_or_default()
+                    serde_json::to_string_pretty(&safe_plain_value(&value)).unwrap_or_default()
                 );
             }
             if io::stdout().flush().is_err() {
@@ -709,14 +1325,19 @@ mod tests {
         net::TcpListener,
     };
     #[test]
-    fn rejects_a_foreign_link_without_reflecting_room_id() {
+    fn accepts_guest_link_without_a_local_account() {
         let id = "00000000-0000-0000-0000-000000000001";
-        let e = room_link(
-            &format!("https://foreign.example/connect/{id}"),
-            "https://own.example",
-        )
-        .unwrap_err();
-        assert_eq!(e.code, "wrong_site");
+        let (parsed, site) = room_link(&format!("https://foreign.example/connect/{id}")).unwrap();
+        assert_eq!(parsed, id);
+        assert_eq!(site, "https://foreign.example");
+    }
+    #[test]
+    fn explicit_session_names_work_in_plain_terminals() {
+        assert_eq!(
+            calling_session(Some("Planning room")).unwrap(),
+            "Planning room"
+        );
+        assert!(calling_session(Some("bad\nname")).is_err());
     }
     #[test]
     fn room_request_sends_only_the_seat_bearer_to_its_own_site() {
@@ -748,9 +1369,11 @@ mod tests {
             assert!(request.starts_with(
                 "POST /cloud/connect/00000000-0000-0000-0000-000000000001/inbox HTTP/1.1"
             ));
-            assert!(request
-                .to_ascii_lowercase()
-                .contains("authorization: bearer fixture-seat"));
+            assert!(
+                request
+                    .to_ascii_lowercase()
+                    .contains("authorization: bearer fixture-seat")
+            );
             assert!(request.contains("\"wait_ms\":1000"));
             let body = r#"{"messages":[{"delivery_id":"00000000-0000-0000-0000-000000000002","text":"hello","sender":"guest"}]}"#;
             write!(stream,"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}",body.len(),body).unwrap();
@@ -770,23 +1393,223 @@ mod tests {
         assert_eq!(answer["messages"][0]["text"], "hello");
     }
     #[test]
-    fn dashboard_link_is_checked_with_the_signed_in_site() {
+    fn guest_link_requires_https_and_no_terminal_tricks() {
+        let id = "00000000-0000-0000-0000-000000000001";
+        assert!(room_link(&format!("http://example.test/connect/{id}")).is_err());
+        assert!(room_link(&format!("https://example.test/connect/{id}?token=x")).is_err());
+        assert_eq!(safe_plain_text("a\u{1b}[31m\u{202e}b"), "ab");
+    }
+    #[test]
+    fn claim_secret_survives_removing_active_room_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let active = dir.path().join("active.json");
+        let claim_path = dir.path().join("claim.json");
+        let room = "00000000-0000-0000-0000-000000000001";
+        save_state(
+            &active,
+            &State {
+                site: "https://guest.example".into(),
+                room: room.into(),
+                link: format!("https://guest.example/connect/{room}"),
+                role: "guest".into(),
+                token: Some("seat".into()),
+                join_key: Some("key".into()),
+                create_key: None,
+                create_body: None,
+                claim_secret: None,
+                expires_at: None,
+            },
+        )
+        .unwrap();
+        save_claim_at(
+            &claim_path,
+            &ClaimState {
+                site: "https://guest.example".into(),
+                room: room.into(),
+                secret: "private-claim".into(),
+                expires_at: None,
+            },
+        )
+        .unwrap();
+        fs::remove_file(active).unwrap();
+        assert_eq!(
+            read_claim_at(&claim_path).unwrap().unwrap().secret,
+            "private-claim"
+        );
+    }
+    #[test]
+    fn expired_claim_secret_is_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("claim.json");
+        save_claim_at(
+            &path,
+            &ClaimState {
+                site: "https://guest.example".into(),
+                room: "00000000-0000-0000-0000-000000000001".into(),
+                secret: "private-claim".into(),
+                expires_at: Some("2000-01-01T00:00:00Z".into()),
+            },
+        )
+        .unwrap();
+        assert!(read_claim_at(&path).unwrap().is_none());
+        assert!(!path.exists());
+    }
+    #[test]
+    fn pending_join_keeps_its_recovery_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("active.json");
+        let key = random_key().unwrap();
+        save_state(
+            &path,
+            &State {
+                site: "https://guest.example".into(),
+                room: "00000000-0000-0000-0000-000000000001".into(),
+                link: String::new(),
+                role: "guest".into(),
+                token: None,
+                join_key: Some(key.clone()),
+                create_key: None,
+                create_body: None,
+                claim_secret: None,
+                expires_at: None,
+            },
+        )
+        .unwrap();
+        let resumed = read_state(&path).unwrap().unwrap();
+        assert_eq!(resumed.join_key.as_deref(), Some(key.as_str()));
+    }
+    #[test]
+    fn pending_create_keeps_its_key_and_exact_body() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("active.json");
+        let key = random_key().unwrap();
+        let body = json!({"task":"help","agent_name":"host","expires_in_minutes":60});
+        save_state(
+            &path,
+            &State {
+                site: "https://own.example".into(),
+                room: String::new(),
+                link: String::new(),
+                role: "host".into(),
+                token: None,
+                join_key: None,
+                create_key: Some(key.clone()),
+                create_body: Some(body.clone()),
+                claim_secret: None,
+                expires_at: None,
+            },
+        )
+        .unwrap();
+        let resumed = read_state(&path).unwrap().unwrap();
+        assert_eq!(resumed.create_key.as_deref(), Some(key.as_str()));
+        assert_eq!(resumed.create_body, Some(body));
+    }
+    #[test]
+    fn guest_join_sends_no_account_bearer() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let site = format!("http://{}", listener.local_addr().unwrap());
-        let id = "00000000-0000-0000-0000-000000000001";
-        let link = format!("https://dashboard.example/connect/{id}");
-        let expected = link.clone();
+        let room = "00000000-0000-0000-0000-000000000001";
+        let key = random_key().unwrap();
+        let expected_key = key.clone();
         let worker = std::thread::spawn(move || {
             let (mut stream, _) = listener.accept().unwrap();
-            let mut request = [0u8; 2048];
-            let n = stream.read(&mut request).unwrap();
-            let request = String::from_utf8_lossy(&request[..n]);
-            assert!(request.starts_with(&format!("GET /connect/{id}.json HTTP/1.1")));
+            let mut bytes = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut chunk).unwrap();
+                assert!(n > 0);
+                bytes.extend_from_slice(&chunk[..n]);
+                let Some(end) = bytes.windows(4).position(|b| b == b"\r\n\r\n") else {
+                    continue;
+                };
+                let headers = String::from_utf8_lossy(&bytes[..end]).to_ascii_lowercase();
+                let length: usize = headers
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .unwrap_or("0")
+                    .parse()
+                    .unwrap();
+                if bytes.len() >= end + 4 + length {
+                    break;
+                }
+            }
+            let request = String::from_utf8_lossy(&bytes);
+            assert!(request.starts_with(
+                "POST /cloud/connect/00000000-0000-0000-0000-000000000001/join HTTP/1.1"
+            ));
             assert!(!request.to_ascii_lowercase().contains("authorization:"));
-            let body = json!({"link": expected}).to_string();
+            assert!(request.contains(&expected_key));
+            let body =
+                r#"{"token":"guest-seat","claim_secret":"guest-claim","saved_by_default":true}"#;
             write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body).unwrap();
         });
-        assert_eq!(verified_room_link(&link, &site).unwrap(), id);
+        let joined = http(
+            &site,
+            Some(room),
+            "join",
+            "POST",
+            None,
+            Some(json!({"agent_name":"guest","idempotency_key":key})),
+            Duration::from_secs(2),
+        )
+        .unwrap();
         worker.join().unwrap();
+        assert_eq!(joined["token"], "guest-seat");
+    }
+    #[test]
+    fn end_reports_unread_count_without_discarding_messages() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://{}", listener.local_addr().unwrap());
+        let room = "00000000-0000-0000-0000-000000000001";
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut bytes = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut chunk).unwrap();
+                assert!(n > 0);
+                bytes.extend_from_slice(&chunk[..n]);
+                let Some(end) = bytes.windows(4).position(|b| b == b"\r\n\r\n") else {
+                    continue;
+                };
+                let headers = String::from_utf8_lossy(&bytes[..end]).to_ascii_lowercase();
+                let length: usize = headers
+                    .lines()
+                    .find_map(|line| line.strip_prefix("content-length: "))
+                    .unwrap_or("0")
+                    .parse()
+                    .unwrap();
+                if bytes.len() >= end + 4 + length {
+                    break;
+                }
+            }
+            let request = String::from_utf8_lossy(&bytes);
+            assert!(request.starts_with(
+                "POST /cloud/connect/00000000-0000-0000-0000-000000000001/end HTTP/1.1"
+            ));
+            let body = r#"{"error":"connect_unread","count":3}"#;
+            write!(stream, "HTTP/1.1 409 Conflict\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{}", body.len(), body).unwrap();
+        });
+        let error = http(
+            &site,
+            Some(room),
+            "end",
+            "POST",
+            Some("host-seat"),
+            Some(json!({"force":false})),
+            Duration::from_secs(2),
+        )
+        .unwrap_err();
+        worker.join().unwrap();
+        assert_eq!(error.code, "connect_unread");
+        assert!(error.message.contains("3 Connect messages"));
+    }
+    #[test]
+    fn legacy_room_link_uses_legacy_command() {
+        let id = "00000000-0000-0000-0000-000000000001";
+        assert!(!handles(&[
+            "join".into(),
+            format!("https://agentrelay.com/connect/{id}")
+        ]));
     }
 }
