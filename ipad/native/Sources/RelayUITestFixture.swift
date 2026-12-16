@@ -37,6 +37,7 @@ enum RelayUITestFixture {
             let threadRead = DMThreadReadState.storageKey(workspace: "ui-test-workspace", person: me)
             UserDefaults.standard.removeObject(forKey: threadRead + ".read")
             UserDefaults.standard.removeObject(forKey: threadRead + ".baseline")
+            UserDefaults.standard.removeObject(forKey: threadRead + ".evicted")
         }
         if ProcessInfo.processInfo.arguments.contains("-RelayUITestOldSeenCursor") {
             UserDefaults.standard.set(["dm_reviewer": "m_reviewer_2"], forKey: "relay.mobileUnread.ui-test-workspace.\(me).seen")

@@ -226,7 +226,8 @@ struct RelayAgent: Identifiable, Hashable, Sendable {
         statedCLI = isHuman ? "" : harnessStated(in: [string(peer?["cli"])])
         // A thread reply is not in the DM's main list: its preview says so.
         let last = object(data["last_message"])
-        subtitle = DMThreadFields(last).threadID == nil ? string(last["text"]) : "In thread: \(string(last["text"]))"
+        let lastRoot = DMThreadFields(last).threadID
+        subtitle = lastRoot == nil || lastRoot == string(data["id"]) ? string(last["text"]) : "In thread: \(string(last["text"]))"
         status = string(data["status"])
         attachable = false
     }
@@ -263,7 +264,7 @@ struct RelayMessage: Identifiable {
     let hasServerID: Bool
     let attachments: [RelayAttachment]
     /// Its thread root, parent and, on a root, its reply summary.
-    let thread: DMThreadFields
+    var thread: DMThreadFields
     init(_ data: JSONObject, index: Int) {
         hasServerID = !string(data["id"]).isEmpty
         id = hasServerID ? string(data["id"]) : String(index)
@@ -2384,8 +2385,9 @@ private enum SecureStore {
             }
             let result = try await api(path, agent: true)
             guard selectedConversation == agent.id else { return }
-            let page = objects(result).reversed().enumerated().map { RelayMessage($0.element, index: $0.offset) }
+            var page = objects(result).reversed().enumerated().map { RelayMessage($0.element, index: $0.offset) }
             if let conversationID {
+                page = DMThreads.normalized(page, conversationID: conversationID)
                 historyMessages = page
                 messages = DMThreads.topLevel(page)
                 ingestThreadHistory(page, conversationID: conversationID)
@@ -2440,13 +2442,16 @@ private enum SecureStore {
         threadReadState = DMThreadReadState.load(from: .standard, key: key)
     }
 
+    /// Applies `change` to the stored read state merged with this client's,
+    /// so a write never drops a read another writer stored meanwhile.
     private func updateThreadReadState(_ change: (inout DMThreadReadState) -> Void) {
         loadThreadReadStateIfNeeded()
-        var state = threadReadState
+        guard let threadReadKey else { return }
+        var state = DMThreadReadState.load(from: .standard, key: threadReadKey)
+        state.merge(threadReadState)
         change(&state)
-        guard state != threadReadState else { return }
-        threadReadState = state
-        if let threadReadKey { state.save(to: .standard, key: threadReadKey) }
+        if state != threadReadState { threadReadState = state }
+        state.save(to: .standard, key: threadReadKey)
     }
 
     private func ingestThreadHistory(_ page: [RelayMessage], conversationID: String) {
@@ -2472,7 +2477,7 @@ private enum SecureStore {
         thread.merge(historyMessages)
         if message.id != rootID { thread.replyTargetID = message.id }
         openThread = thread
-        Task { await loadThread() }
+        Task { [weak self] in await self?.loadThread() }
     }
 
     func closeThread() { openThread = nil }
@@ -2501,7 +2506,8 @@ private enum SecureStore {
                 let page = object(try await api("/messages/\(root)/replies?limit=100\(query)", agent: true))
                 if parent.isEmpty { parent = object(page["parent"]) }
                 let rows = objects(page["replies"])
-                replies += rows.enumerated().map { RelayMessage($0.element, index: replies.count + $0.offset) }
+                replies += DMThreads.normalized(rows.enumerated().map { RelayMessage($0.element, index: replies.count + $0.offset) },
+                                                conversationID: started.conversationID)
                 guard rows.count == 100, let last = replies.last?.id else { break }
                 after = last
             }
@@ -2561,11 +2567,13 @@ private enum SecureStore {
             guard session == sessionGeneration else { return .failed("Signed out.") }
             var sent = response
             // The answer may omit what the request named.
-            if sent["thread_id"] == nil { sent["thread_id"] = request.root }
-            if sent["reply_to_message_id"] == nil { sent["reply_to_message_id"] = request.parent }
-            if sent["agent_name"] == nil { sent["agent_name"] = messagingHandle }
-            if sent["text"] == nil { sent["text"] = request.text }
-            if sent["created_at"] == nil { sent["created_at"] = DMThreadDates.format(Date()) }
+            // A JSON null or an empty string counts as missing.
+            func missing(_ key: String) -> Bool { (sent[key] as? String)?.isEmpty ?? true }
+            if missing("thread_id") { sent["thread_id"] = request.root }
+            if missing("reply_to_message_id") { sent["reply_to_message_id"] = request.parent }
+            if missing("agent_name") { sent["agent_name"] = messagingHandle }
+            if missing("text") { sent["text"] = request.text }
+            if missing("created_at") { sent["created_at"] = DMThreadDates.format(Date()) }
             let reply = RelayMessage(sent, index: 0)
             if var open = openThread, open.id == thread.id {
                 if reply.hasServerID { open.merge([reply]) }

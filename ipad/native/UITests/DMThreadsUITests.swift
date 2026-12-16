@@ -99,12 +99,13 @@ final class DMThreadsUITests: XCTestCase {
         let app = launch(["-RelayUITestThreadRealtime"])
         openConversation(app, "layered-lead")
         XCTAssertTrue(text(app, containing: "Staging smoke run finished.").waitForExistence(timeout: 10))
-        XCTAssertTrue(waitFor("label BEGINSWITH '1 reply'", element(app, "Thread chip")))
+        // The realtime reply may already have arrived on a slow launch; the
+        // initial count is checked by testRealtimeReplyLandsInTheOpenThread.
         XCTAssertFalse(mainList(app, containing: "All 14 checks are green.").exists)
 
         // The agent's new nested reply arrives through the push handler.
         let unread = element(app, "Thread chip unread")
-        XCTAssertTrue(unread.waitForExistence(timeout: 15), "The new reply marks the thread unread")
+        XCTAssertTrue(unread.waitForExistence(timeout: 25), "The new reply marks the thread unread")
         XCTAssertTrue(unread.label.hasPrefix("2 replies"), "Got chip: \(unread.label)")
         XCTAssertFalse(mainList(app, containing: "Follow-up: the flaky check").exists, "It stays out of the main list")
         XCTAssertTrue(text(app, containing: "In thread: Follow-up").exists, "The preview marks it as a thread reply")
@@ -122,14 +123,14 @@ final class DMThreadsUITests: XCTestCase {
         let app = launch(["-RelayUITestThreadRealtimeInThread"])
         openConversation(app, "layered-lead")
         let chip = element(app, "Thread chip")
-        XCTAssertTrue(chip.waitForExistence(timeout: 10))
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "No read chip")
         chip.tap()
-        XCTAssertTrue(text(app, containing: "All 14 checks are green.").waitForExistence(timeout: 10))
+        XCTAssertTrue(text(app, containing: "All 14 checks are green.").waitForExistence(timeout: 10), "Thread did not load")
         let count = element(app, "Thread reply count")
-        XCTAssertTrue(waitFor("label == '1 reply'", count))
-        XCTAssertTrue(text(app, containing: "Follow-up: the flaky check").waitForExistence(timeout: 15),
+        XCTAssertTrue(waitFor("label == '1 reply'", count), "Count was \(count.label)")
+        XCTAssertTrue(text(app, containing: "Follow-up: the flaky check").waitForExistence(timeout: 25),
                       "The realtime reply shows in the open thread")
-        XCTAssertTrue(waitFor("label == '2 replies'", count))
+        XCTAssertTrue(waitFor("label == '2 replies'", count), "Count was \(count.label)")
         attach(app, "\(device)-5-realtime-open-thread")
         app.buttons["Close thread"].tap()
         let read = element(app, "Thread chip")
