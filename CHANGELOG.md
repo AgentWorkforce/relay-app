@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Linux and Windows: Tasks availability is explicit.** The Tasks button explains that viewing and managing workspace tasks is available on macOS while the GTK Tasks view is not yet implemented.
+
 - **macOS: manage workspace tasks.** Tasks groups work into Owned and Unassigned, shows due dates, lets you create, edit and complete tasks, and hands unassigned work to an agent on an allowed machine. Requires a Tasks-enabled server and desktop core.
 
 - **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.

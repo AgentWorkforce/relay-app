@@ -1607,6 +1607,28 @@ fn an_account_without_a_workspace_offers_the_dashboard_and_try_again(
 
 // The shell.
 
+fn tasks_unavailable_is_explicit_without_task_calls(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.app.show_window();
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let tasks = buttons(&shell.header, "Tasks");
+    assert_eq!(tasks.len(), 1);
+    assert!(tasks[0].is_visible());
+    let before = case.desktop.informed.borrow().len();
+    tasks[0].emit_clicked();
+    case.settle();
+    let informed = case.desktop.informed.borrow();
+    assert_eq!(informed.len(), before + 1);
+    let (title, detail) = informed.last().unwrap();
+    assert!(title.contains(if cfg!(windows) { "Windows" } else { "Linux" }));
+    assert!(title.starts_with("Tasks unavailable"));
+    assert!(detail.contains("macOS"));
+    assert_eq!(case.app.page(), Page::Sessions);
+    assert!(case.called("tasks.request").is_empty());
+}
+
 fn signed_in_lands_on_local_sessions(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
@@ -6065,6 +6087,10 @@ fn libtest_arguments_select_cases(_: &tokio::runtime::Runtime) {
 }
 
 const TESTS: &[(&str, Test)] = &[
+    (
+        "tasks_unavailable_is_explicit_without_task_calls",
+        tasks_unavailable_is_explicit_without_task_calls,
+    ),
     (
         "consecutive_sign_in_redraws_keep_the_pending_scroll",
         consecutive_sign_in_redraws_keep_the_pending_scroll,

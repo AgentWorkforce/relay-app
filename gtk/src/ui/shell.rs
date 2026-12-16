@@ -18,6 +18,7 @@ use std::rc::Rc;
 mod notices;
 mod providers;
 mod status_bar;
+mod tasks;
 use status_bar::status_bar;
 mod upgrade_notice;
 
@@ -28,6 +29,7 @@ pub struct Shell {
     /// The workspace: header, pages and status bar.
     pub root: gtk::Box,
     pub sessions_button: gtk::Button,
+    pub tasks_button: gtk::Button,
     pub header: gtk::Box,
     pub header_search: gtk::Box,
     pub settings_back: gtk::Button,
@@ -73,6 +75,8 @@ impl Shell {
         let home = app.on(|app| app.open_section(Section::Mine));
         sessions_button.connect_clicked(move |_| home());
         header.append(&sessions_button);
+        let tasks_button = tasks::button(app);
+        header.append(&tasks_button);
         let header_search = hbox(0, &[]);
         header_search.set_hexpand(true);
         header_search.set_valign(gtk::Align::Center);
@@ -168,6 +172,7 @@ impl Shell {
             frame,
             root,
             sessions_button,
+            tasks_button,
             header,
             header_search,
             settings_back,
@@ -288,6 +293,7 @@ impl App {
             return;
         };
         let page = self.page();
+        shell.tasks_button.set_visible(matches!(page, Page::Sessions | Page::Chat));
         shell.header_search.set_visible(page != Page::Chat); // The table's search.
         shell.topbar.set_visible(!matches!(page, Page::Sessions | Page::Chat));
         shell.topbar_separator.set_visible(!matches!(page, Page::Sessions | Page::Chat));

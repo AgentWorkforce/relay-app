@@ -49,7 +49,10 @@ shared by macOS, GTK and Windows. GTK can use `tasks.request` with the same
 workspace API and its existing `session_columns.rs` section handling. The Swift
 wire model and fixture behavior specify the fields a GTK model should decode.
 The existing `shared/RelaySessionOverview` package is session-specific and needs
-no change. No GTK or Windows UI is implemented in this macOS-first pass.
+no change. Linux and Windows have a Tasks button that explicitly reports the
+view as unavailable on that platform and directs people to macOS. The shared
+GTK path uses a Windows-specific message under `cfg(windows)`; it does not call
+the Tasks API or pretend to manage tasks.
 
 ## Acceptance still requiring a backend
 
@@ -89,7 +92,22 @@ the standalone Command Line Tools SDK does not ship XCTest.
   sampling showed Vision OCR with the dispatch thread limit reached. Only that
   task-owned XCTest process was terminated. A focused header rerun still failed
   its OCR assertion. No unrelated tests or production services were changed.
-- GTK requires its Linux/display test environment and was unavailable here.
-  Linux and Windows UI remain outside this macOS-first pass.
+- The GTK availability and header-layout cases passed using the local
+  GTK/Quartz build. Native Linux and Windows CI verification is still needed;
+  task-management UI remains unavailable on those platforms.
 - Live staging CRUD/completion/spawn acceptance remains unverified against the
   published API. This branch does not merge, deploy or release the backend.
+
+## Maintainer preflight
+
+Linux and Windows now expose a Tasks button with an explicit platform-specific
+unavailable message and an Unreleased changelog note. The Windows title is
+selected with `cfg(windows)`; both platforms use the existing desktop information
+dialog path. The GTK test confirms that this action leaves Sessions selected
+and makes no Tasks API request.
+
+The branch was rebased onto current `origin/main` (`0c0501f`, already an ancestor).
+`scripts/generate-contract.sh` was rerun successfully with no generated contract
+drift. The focused GTK availability case, existing GTK header-layout case, all
+11 Swift Tasks tests, public-source check, formatting checks and GTK code-quality
+ratchet passed. The prior broad-suite and staging limitations above remain open.
