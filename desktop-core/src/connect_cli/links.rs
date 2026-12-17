@@ -152,11 +152,98 @@ pub fn legacy_arguments(arguments: &[String]) -> Vec<String> {
 pub enum ProbeConnectRoute {
     Control,
     Legacy,
-    RefusePipedLegacy {
+    RefuseLegacy {
         code: i32,
         json: bool,
         message: String,
     },
+}
+
+#[derive(Serialize, Deserialize)]
+struct OlderHandoff {
+    session: String,
+    room: String,
+    arguments_hash: String,
+}
+
+fn older_handoff_error(arguments: &[String]) -> (i32, bool, String) {
+    const MESSAGE: &str = "The older Connect room or session changed. Nothing was sent; run the command again with --room <id>.";
+    let json = arguments.iter().any(|part| part == "--json");
+    let text = if json {
+        json!({"error":{"code":"old_room_changed","message":MESSAGE}}).to_string()
+    } else {
+        format!("old_room_changed: {MESSAGE}")
+    };
+    (5, json, text)
+}
+
+fn older_arguments_hash(arguments: &[String]) -> String {
+    let mut hash = Sha256::new();
+    for part in arguments {
+        hash.update(part.len().to_le_bytes());
+        hash.update(part.as_bytes());
+    }
+    format!("{:x}", hash.finalize())
+}
+
+/// Bind the stripped command to the exact older room and calling session
+/// selected by the first pass. The second pass verifies both again.
+pub fn prepare_older_handoff(arguments: &[String]) -> Result<String, (i32, bool, String)> {
+    let refused = || older_handoff_error(arguments);
+    let options = Options::try_parse_from(
+        std::iter::once("connect".to_owned()).chain(arguments.iter().cloned()),
+    )
+    .map_err(|_| refused())?;
+    let room = options.room.as_deref().ok_or_else(refused)?;
+    if options.session.is_some() || options.socket.is_some() {
+        return Err(refused());
+    }
+    let session = calling_session(None).map_err(|_| refused())?;
+    confirm_older_target(&options, &session, room).map_err(|_| refused())?;
+    serde_json::to_string(&OlderHandoff {
+        session,
+        room: room.to_owned(),
+        arguments_hash: older_arguments_hash(&legacy_arguments(arguments)),
+    })
+    .map_err(|_| refused())
+}
+
+/// A hand-set marker has no authority: it must pass the same room selection
+/// check as --room and match the older core's live recipient.
+pub fn verify_older_handoff(marker: &str, arguments: &[String]) -> Result<(), (i32, bool, String)> {
+    let refused = || older_handoff_error(arguments);
+    if marker.len() > 1024 || legacy_arguments(arguments) != arguments {
+        return Err(refused());
+    }
+    let handoff: OlderHandoff = serde_json::from_str(marker).map_err(|_| refused())?;
+    if !legacy_id(&handoff.room)
+        || handoff.session.is_empty()
+        || handoff.session.len() > 128
+        || handoff.arguments_hash != older_arguments_hash(arguments)
+    {
+        return Err(refused());
+    }
+    let session = calling_session(None).map_err(|_| refused())?;
+    if session != handoff.session {
+        return Err(refused());
+    }
+    let options = Options::try_parse_from(
+        std::iter::once("connect".to_owned()).chain(arguments.iter().cloned()),
+    )
+    .map_err(|_| refused())?;
+    confirm_older_target(&options, &session, &handoff.room).map_err(|_| refused())
+}
+
+fn confirm_older_target(options: &Options, session: &str, room: &str) -> Result<(), Failure> {
+    let state = read_state(&state_path(session)?)?;
+    let old = older_room_for_session(session)?;
+    if choose_room(state.as_ref(), &old, Some(room), &room_action(options))? != RoomRoute::Legacy {
+        return Err(unknown_room());
+    }
+    if older_client_target(session)?.as_deref() != Some(room) {
+        return Err(old_state_unreadable());
+    }
+    Ok(())
 }
 
 /// Routing after reading a private piped link. The older Connect command
@@ -169,14 +256,39 @@ pub fn route_after_expansion(
     if control {
         return ProbeConnectRoute::Control;
     }
-    match legacy_link_refusal(arguments, expanded) {
-        Some((code, json, message)) => ProbeConnectRoute::RefusePipedLegacy {
+    match legacy_link_refusal(arguments, expanded).or_else(|| legacy_context_refusal(arguments)) {
+        Some((code, json, message)) => ProbeConnectRoute::RefuseLegacy {
             code,
             json,
             message,
         },
         None => ProbeConnectRoute::Legacy,
     }
+}
+
+/// The older client discovers its own current session and socket. Silently
+/// discarding an explicit selector could send to another session's room.
+fn legacy_context_refusal(arguments: &[String]) -> Option<(i32, bool, String)> {
+    let options = arguments
+        .iter()
+        .take_while(|part| part.as_str() != "--")
+        .collect::<Vec<_>>();
+    let selected = options.iter().any(|part| {
+        matches!(part.as_str(), "--session" | "--socket")
+            || part.starts_with("--session=")
+            || part.starts_with("--socket=")
+    });
+    if !selected {
+        return None;
+    }
+    const MESSAGE: &str = "The older Connect command cannot use --session or --socket to select a room. Run it in that room's own agent terminal. Nothing was sent.";
+    let json = options.iter().any(|part| part.as_str() == "--json");
+    let text = if json {
+        json!({"error":{"code":"not_joined","message":MESSAGE}}).to_string()
+    } else {
+        format!("not_joined: {MESSAGE}")
+    };
+    Some((4, json, text))
 }
 
 /// The older Connect command needs a link argument. It does not read stdin,

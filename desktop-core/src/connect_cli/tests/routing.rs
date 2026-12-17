@@ -76,6 +76,19 @@ fn two_saved_room_protocols_require_an_explicit_recipient() {
             .code,
         "unknown_room"
     );
+    let keyed = Options::try_parse_from([
+        "connect",
+        "send",
+        "--idempotency-key",
+        "relay-connect-request:0123456789abcdef0123456789abcdef0123456789abcdef",
+    ])
+    .unwrap();
+    assert_eq!(
+        require_room_selection_with(&keyed, "session", &state, |_| Ok(old.clone()))
+            .unwrap_err()
+            .code,
+        "ambiguous_room"
+    );
     let two_old = OlderRooms {
         ids: vec![old_id.clone(), "b".repeat(43)],
         pending: false,
@@ -130,7 +143,13 @@ fn two_saved_room_protocols_require_an_explicit_recipient() {
         }),
     );
     assert_eq!(created["otherOpenRooms"][0]["id"], old_id);
-    assert!(seat_could_use_command(&Command::Send { to: None }, "guest"));
+    assert!(seat_could_use_command(
+        &Command::Send {
+            to: None,
+            idempotency_key: None,
+        },
+        "guest"
+    ));
     assert!(seat_could_use_command(
         &Command::End { force: false },
         "host"
@@ -181,8 +200,7 @@ fn finds_only_this_sessions_membership_in_the_private_older_store() {
         &path,
         &serde_json::to_vec(&json!({
             "version":1,
-            "sessions":[{"target":{"id":"this-session"},"connect_id":id,"expires_at":"2099-01-01T00:00:00Z","cloud_site":site},
-                {"target":{"id":"this-session"},"connect_id":"b".repeat(43),"expires_at":"2000-01-01T00:00:00Z"}],
+            "sessions":[{"target":{"id":"this-session"},"connect_id":id,"expires_at":"2099-01-01T00:00:00Z","cloud_site":site}],
             "join_attempts":{"codex:this-session":{"expires_at_ms":chrono::Utc::now().timestamp_millis()+60_000},
                 "codex:other-session":{"expires_at_ms":0}}
         }))
@@ -195,6 +213,38 @@ fn finds_only_this_sessions_membership_in_the_private_older_store() {
     assert!(older_room_in(dir.path(), "other-session")
         .unwrap()
         .is_empty());
+    worker.join().unwrap();
+}
+
+#[test]
+fn extended_older_room_remains_possible_after_its_saved_expiry() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let site = format!("http://{}", listener.local_addr().unwrap());
+    let id = "e".repeat(43);
+    let expected = id.clone();
+    let worker = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut request = [0u8; 1024];
+        let _ = stream.read(&mut request).unwrap();
+        let body = json!({"connect_id":expected,"status":"active"}).to_string();
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    platform::fs::write_private(
+        &dir.path().join("connect-sessions.json"),
+        &serde_json::to_vec(&json!({
+            "version":1,
+            "sessions":[{"target":{"id":"session"},"connect_id":id,"expires_at":"2000-01-01T00:00:00Z","cloud_site":site}]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(older_room_in(dir.path(), "session").unwrap().ids, vec![id]);
     worker.join().unwrap();
 }
 #[test]
@@ -234,7 +284,7 @@ fn ended_older_room_is_ignored_and_unreadable_state_is_refused() {
     let path = dir.path().join("connect-sessions.json");
     platform::fs::write_private(&path, &serde_json::to_vec(&json!({
         "version":1,
-        "sessions":[{"target":{"id":"session"},"connect_id":"a".repeat(43),"expires_at":"2099-01-01T00:00:00Z","cloud_site":site}]
+        "sessions":[{"target":{"id":"session"},"connect_id":"a".repeat(43),"expires_at":"2000-01-01T00:00:00Z","cloud_site":site}]
     })).unwrap()).unwrap();
     assert!(older_room_in(dir.path(), "session").unwrap().is_empty());
     worker.join().unwrap();
@@ -336,6 +386,27 @@ fn old_command_options_and_missing_capability_route_to_the_old_client() {
         vec!["send", "--idempotency-key", "saved-key"]
     );
 }
+
+#[test]
+fn explicit_context_is_never_silently_dropped_on_the_older_path() {
+    for flag in ["--session", "--socket"] {
+        let arguments = vec![flag.into(), "other".into(), "send".into()];
+        let ProbeConnectRoute::RefuseLegacy { code, message, .. } =
+            route_after_expansion(&arguments, &arguments, false)
+        else {
+            panic!("{flag} must refuse the older route");
+        };
+        assert_eq!(code, 4);
+        assert!(message.contains("Nothing was sent"));
+    }
+    let unknown = vec![
+        "--room".into(),
+        "unknown".into(),
+        "send".into(),
+        "--not-a-send-option".into(),
+    ];
+    assert!(handles(&unknown));
+}
 #[test]
 fn older_command_dispatch_table_preserves_its_arguments() {
     // These are the verbs in the pinned older Connect client. The probe
@@ -384,30 +455,15 @@ fn older_command_dispatch_table_preserves_its_arguments() {
             vec!["extend".into(), "--minutes".into(), "7".into()],
         ),
     ];
-    let dir = tempfile::tempdir().unwrap();
-    let socket = dir
-        .path()
-        .join("no-core-socket")
-        .to_string_lossy()
-        .to_string();
-    let session = format!("older-dispatch-table-{}", std::process::id());
     for (name, old_args) in cases {
-        let mut args = vec![
-            "--session".into(),
-            session.clone(),
-            "--socket".into(),
-            socket.clone(),
-        ];
-        args.extend(old_args.clone());
-        assert!(!handles(&args), "{name} must use the older command");
         assert!(
             matches!(
-                route_after_expansion(&args, &args, false),
+                route_after_expansion(&old_args, &old_args, false),
                 ProbeConnectRoute::Legacy
             ),
             "{name}"
         );
-        assert_eq!(legacy_arguments(&args), old_args, "{name} arguments");
+        assert_eq!(legacy_arguments(&old_args), old_args, "{name} arguments");
     }
 }
 #[test]
@@ -439,4 +495,35 @@ fn create_capability_table_distinguishes_old_off_and_control_sites() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn saved_seat_does_not_select_control_create_without_the_capability() {
+    let ended = serde_json::from_value(json!({
+        "site":"https://rooms.example",
+        "room":"00000000-0000-0000-0000-000000000001",
+        "link":"https://rooms.example/connect/00000000-0000-0000-0000-000000000001",
+        "role":"guest",
+        "token":null,
+        "join_key":null,
+        "expires_at":"2000-01-01T00:00:00Z"
+    }))
+    .unwrap();
+    assert!(!create_without_capability(Ok(Some(ended))));
+    assert!(!create_without_capability(Ok(None)));
+    assert!(create_without_capability(Err(failure(
+        "unsafe_state",
+        "State is unsafe.",
+        5
+    ))));
+}
+
+#[test]
+fn unknown_session_cannot_assume_there_are_no_control_seats() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("control-connect");
+    assert!(!control_state_file_at(&root).unwrap());
+    platform::fs::create_private_dir_all(&root).unwrap();
+    platform::fs::write_private(&root.join("seat.json"), b"{}").unwrap();
+    assert!(control_state_file_at(&root).unwrap());
 }

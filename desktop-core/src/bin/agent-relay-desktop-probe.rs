@@ -6,7 +6,11 @@ use agent_relay_desktop_core::{
 };
 use agent_relay_node::relay::daemon::{self, PluginBuilder};
 
+const DIRECT_OLDER_CONNECT: &str = "AGENT_RELAY_PROBE_DIRECT_OLDER_CONNECT";
+
 fn main() {
+    let older_handoff = std::env::var_os(DIRECT_OLDER_CONNECT);
+    std::env::remove_var(DIRECT_OLDER_CONNECT);
     let given: Vec<String> = std::env::args().skip(1).collect();
     let arguments = command_line::without_relay_word(given.clone());
     // Offline maintenance never enters install/profile/account/daemon startup.
@@ -24,6 +28,11 @@ fn main() {
             agent_relay_desktop_core::subscription_usage::install(plugins, config)
         },
     });
+    // The first pass has already checked room selection and removed options
+    // that the older client cannot parse. Do not select a room a second time.
+    if let Some(marker) = older_handoff {
+        dispatch_older_handoff(&marker, &given, &arguments);
+    }
     // Hooks and header helpers earlier versions wrote say `relay <command>`.
     if let Some((text, code)) = command_line::answer(&arguments) {
         if code == 0 {
@@ -68,13 +77,47 @@ fn main() {
     }
     if arguments.len() != given.len() {
         // The core parses the process's own arguments: run it without the word.
-        run_again(&arguments);
+        run_again(&arguments, None);
     }
     if history::probe::surface::handles(&arguments) {
         history::probe::main();
     } else {
         agent_relay_node::cli::main();
     }
+}
+
+fn dispatch_older_handoff(marker: &std::ffi::OsStr, given: &[String], arguments: &[String]) -> ! {
+    if given != arguments {
+        invalid_older_handoff();
+    }
+    let [word, rest @ ..] = arguments else {
+        invalid_older_handoff();
+    };
+    if word != "connect" {
+        invalid_older_handoff();
+    }
+    match agent_relay_desktop_core::connect_cli::verify_older_handoff(
+        marker.to_str().unwrap_or(""),
+        rest,
+    ) {
+        Ok(()) => agent_relay_node::cli::main(),
+        Err(refusal) => print_connect_refusal(refusal),
+    }
+    std::process::exit(0)
+}
+
+fn invalid_older_handoff() -> ! {
+    eprintln!("old_room_changed: Invalid older Connect handoff. Nothing was sent.");
+    std::process::exit(5)
+}
+
+fn print_connect_refusal((code, json, message): (i32, bool, String)) -> ! {
+    if json {
+        println!("{message}");
+    } else {
+        eprintln!("{message}");
+    }
+    std::process::exit(code)
 }
 
 fn dispatch_connect(rest: &[String]) {
@@ -84,24 +127,24 @@ fn dispatch_connect(rest: &[String]) {
         agent_relay_desktop_core::connect_cli::ProbeConnectRoute::Control => {
             std::process::exit(agent_relay_desktop_core::connect_cli::run(&expanded))
         }
-        agent_relay_desktop_core::connect_cli::ProbeConnectRoute::RefusePipedLegacy {
+        agent_relay_desktop_core::connect_cli::ProbeConnectRoute::RefuseLegacy {
             code,
             json,
             message,
         } => {
-            if json {
-                println!("{message}");
-            } else {
-                eprintln!("{message}");
-            }
-            std::process::exit(code);
+            print_connect_refusal((code, json, message));
         }
         agent_relay_desktop_core::connect_cli::ProbeConnectRoute::Legacy => {
             let legacy = agent_relay_desktop_core::connect_cli::legacy_arguments(rest);
             if legacy != rest {
+                let marker =
+                    match agent_relay_desktop_core::connect_cli::prepare_older_handoff(rest) {
+                        Ok(marker) => marker,
+                        Err(refusal) => print_connect_refusal(refusal),
+                    };
                 let mut forwarded = vec!["connect".to_owned()];
                 forwarded.extend(legacy);
-                run_again(&forwarded);
+                run_again(&forwarded, Some(&marker));
             }
         }
     }
@@ -109,12 +152,15 @@ fn dispatch_connect(rest: &[String]) {
 
 /// Runs this binary again with `arguments`, in this process where the
 /// platform can, and exits as it does.
-fn run_again(arguments: &[String]) -> ! {
+fn run_again(arguments: &[String], older_handoff: Option<&str>) -> ! {
     let mut command = std::process::Command::new(
         std::env::current_exe()
             .unwrap_or_else(|_| std::env::args().next().unwrap_or_default().into()),
     );
     command.args(arguments);
+    if let Some(marker) = older_handoff {
+        command.env(DIRECT_OLDER_CONNECT, marker);
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;

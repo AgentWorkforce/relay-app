@@ -102,9 +102,20 @@ pub fn handles(arguments: &[String]) -> bool {
         std::iter::once("connect".to_owned()).chain(arguments.iter().cloned()),
     );
     let Ok(options) = options else {
-        return arguments
-            .iter()
-            .any(|part| matches!(part.as_str(), "--help" | "-h"));
+        if arguments.iter().any(|part| {
+            matches!(part.as_str(), "--help" | "-h" | "--room") || part.starts_with("--room=")
+        }) {
+            return true;
+        }
+        // Invalid Control options on a new room cannot redirect text from
+        // an existing room. Keep the older create/join parser available.
+        if matches!(
+            command_word(arguments),
+            Some("create" | "join" | "observer")
+        ) {
+            return false;
+        }
+        return any_control_state_file().unwrap_or(true);
     };
     if options.room.is_some() && !is_room_command(&options.command) {
         return true;
@@ -120,6 +131,25 @@ pub fn handles(arguments: &[String]) -> bool {
         other if is_room_command(other) => handles_room(&options),
         _ => false,
     }
+}
+
+fn command_word(arguments: &[String]) -> Option<&str> {
+    let mut index = 0;
+    while let Some(part) = arguments.get(index) {
+        match part.as_str() {
+            "--json" => index += 1,
+            "--session" | "--socket" | "--room" => index += 2,
+            part if part.starts_with("--session=")
+                || part.starts_with("--socket=")
+                || part.starts_with("--room=") =>
+            {
+                index += 1;
+            }
+            part if part.starts_with('-') => return None,
+            command => return Some(command),
+        }
+    }
+    None
 }
 
 fn handles_join(options: &Options, link: &str) -> bool {
@@ -147,11 +177,6 @@ fn handles_saved_link(link: &str) -> bool {
 }
 
 fn handles_create(options: &Options) -> bool {
-    match saved_state_result(options) {
-        Ok(Some(_)) => return true,
-        Err(error) if error.code == "unsafe_state" => return true,
-        _ => {}
-    }
     let capability = cli::call(
         options.socket.as_deref(),
         "connect.capabilities",
@@ -159,14 +184,23 @@ fn handles_create(options: &Options) -> bool {
         Duration::from_secs(7),
     )
     .ok();
-    capability.as_ref().is_some_and(handles_capability)
+    if capability.as_ref().is_some_and(handles_capability) {
+        return true;
+    }
+    create_without_capability(saved_state_result(options))
+}
+
+pub(super) fn create_without_capability(saved: Result<Option<State>, Failure>) -> bool {
+    saved.is_err_and(|error| error.code == "unsafe_state")
 }
 
 fn handles_room(options: &Options) -> bool {
     let state = match saved_state_result(options) {
         Ok(state) => state,
-        Err(error) if error.code == "unsafe_state" => return true,
-        Err(_) => None,
+        Err(error) if error.code == "session_required" => {
+            return any_control_state_file().unwrap_or(true);
+        }
+        Err(_) => return true,
     };
     if state.is_none() && options.room.is_none() {
         return false;

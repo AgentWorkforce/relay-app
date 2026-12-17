@@ -1,6 +1,17 @@
 use super::*;
 
-pub(super) fn handle_send(ctx: Context<'_>, to: &Option<String>) -> Outcome {
+pub(super) fn handle_send(
+    ctx: Context<'_>,
+    to: &Option<String>,
+    idempotency_key: &Option<String>,
+) -> Outcome {
+    if idempotency_key.is_some() {
+        return Err(failure(
+            "invalid_request",
+            "This recovery key belongs to an older Connect room. Nothing was sent.",
+            2,
+        ));
+    }
     let Context {
         state, site, _lock, ..
     } = ctx;

@@ -40,7 +40,7 @@ pub(super) fn room_action(options: &Options) -> String {
         ));
     }
     match &options.command {
-        Command::Send { to } => {
+        Command::Send { to, .. } => {
             command.push_str("send");
             if let Some(to) = to {
                 command.push_str(&format!(" --to {}", command_arg(to)));

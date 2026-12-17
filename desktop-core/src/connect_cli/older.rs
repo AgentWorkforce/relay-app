@@ -6,7 +6,7 @@ pub(super) fn saved_state_result(options: &Options) -> Result<Option<State>, Fai
     read_state(&path)
 }
 
-#[derive(Default, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub(super) struct OlderRooms {
     pub(super) ids: Vec<String>,
     pub(super) pending: bool,
@@ -59,7 +59,7 @@ pub(super) fn old_room_ended(row: &Value, id: &str) -> bool {
     ) else {
         return false;
     };
-    answer.status == 410
+    matches!(answer.status, 404 | 410)
         && matches!(
             answer.body["error"]["code"]
                 .as_str()
@@ -68,8 +68,9 @@ pub(super) fn old_room_ended(row: &Value, id: &str) -> bool {
         )
 }
 
-/// Older Connect keeps its own private local room store. Only this caller's
-/// unexpired memberships and join attempts can affect room selection.
+/// Older Connect keeps its own private local room store. A host may extend a
+/// room after this member's saved expiry, so only a confirmed ended response
+/// excludes that membership. An uncertain response remains a possible room.
 pub(super) fn older_room_in(data_dir: &Path, session: &str) -> Result<OlderRooms, Failure> {
     let path = data_dir.join("connect-sessions.json");
     if !path.exists() {
@@ -99,11 +100,8 @@ pub(super) fn older_room_in(data_dir: &Path, session: &str) -> Result<OlderRooms
         let expiry = row["expires_at"]
             .as_str()
             .ok_or_else(old_state_unreadable)?;
-        let expires =
+        let _saved_expiry =
             chrono::DateTime::parse_from_rfc3339(expiry).map_err(|_| old_state_unreadable())?;
-        if expires <= chrono::Utc::now() {
-            continue;
-        }
         if !legacy_id(id) && !room_id(id) {
             return Err(old_state_unreadable());
         }
@@ -240,4 +238,40 @@ pub(super) fn older_room_for_session(session: &str) -> Result<OlderRooms, Failur
     found.merge(older_room_in(&desktop, session)?);
     found.merge(older_room_in(&private, session)?);
     Ok(found)
+}
+
+/// The room the pinned older client would use now. It prefers its private
+/// core, then an older Desktop core. A saved file alone cannot prove where a
+/// send, leave or status request would go.
+pub(super) fn older_client_target(session: &str) -> Result<Option<String>, Failure> {
+    let home = paths::home().map_err(|_| old_state_unreadable())?;
+    let env = |key: &str| std::env::var(key).ok();
+    let private = home.join(".agentworkforce/connect-cli/com.agentrelay.desktop.connect");
+    let private_socket = agent_relay_node::relay::outbound::default_socket(
+        &env,
+        &private,
+        agent_relay_node::relay::peer::current_uid(),
+    );
+    if !old_socket_absent(&private_socket) {
+        match older_room_on_socket(&private_socket, session)? {
+            Some(rooms) if rooms.ids.len() == 1 && !rooms.pending => {
+                return Ok(rooms.ids.into_iter().next());
+            }
+            Some(rooms) if rooms.is_empty() && older_room_in(&private, session)?.is_empty() => {}
+            _ => return Err(old_state_unreadable()),
+        }
+    }
+    let Ok(desktop) =
+        cli::pointed_socket(&home, &agent_relay_node::relay::outbound::Build::Production)
+    else {
+        return Ok(None);
+    };
+    if old_socket_absent(&desktop) {
+        return Ok(None);
+    }
+    match older_room_on_socket(&desktop, session)? {
+        Some(rooms) if rooms.ids.len() == 1 && !rooms.pending => Ok(rooms.ids.into_iter().next()),
+        Some(rooms) if rooms.is_empty() => Ok(None),
+        _ => Err(old_state_unreadable()),
+    }
 }

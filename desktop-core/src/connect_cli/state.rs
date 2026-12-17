@@ -47,6 +47,45 @@ pub(super) fn state_path(session: &str) -> Result<PathBuf, Failure> {
         .join(".agentworkforce/desktop/control-connect")
         .join(format!("{key}.json")))
 }
+
+/// A failed session lookup cannot prove that no other session has a saved
+/// Control seat. Check only for filenames; room tokens are never opened here.
+pub(super) fn any_control_state_file() -> Result<bool, Failure> {
+    let home = paths::home().map_err(|_| unavailable())?;
+    let root = home.join(".agentworkforce/desktop/control-connect");
+    control_state_file_at(&root)
+}
+
+pub(super) fn control_state_file_at(root: &Path) -> Result<bool, Failure> {
+    if !root.exists() {
+        return Ok(false);
+    }
+    let meta = fs::symlink_metadata(root).map_err(|_| unavailable())?;
+    if !meta.is_dir()
+        || !platform::fs::owned_by_current_user(&meta)
+        || !platform::fs::private_to_owner(&meta, 0o077)
+    {
+        return Err(failure(
+            "unsafe_state",
+            "Connect state directory is not private to you.",
+            5,
+        ));
+    }
+    for (index, entry) in fs::read_dir(root).map_err(|_| unavailable())?.enumerate() {
+        if index >= 1024 {
+            return Err(unavailable());
+        }
+        let entry = entry.map_err(|_| unavailable())?;
+        if entry
+            .path()
+            .extension()
+            .is_some_and(|value| value == "json")
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 pub(super) fn session_lock(path: &Path) -> Result<File, Failure> {
     let lock = path.with_extension("lock");
     platform::fs::create_private_dir_all(lock.parent().ok_or_else(unavailable)?)

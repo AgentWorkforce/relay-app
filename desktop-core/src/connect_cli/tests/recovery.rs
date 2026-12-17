@@ -293,7 +293,7 @@ fn piped_older_links_get_a_secret_free_refusal_for_every_link_command() {
             let mut expanded = arguments.clone();
             let link_position = expanded.iter().position(|part| part == "-").unwrap();
             expanded[link_position] = secret_link.into();
-            let ProbeConnectRoute::RefusePipedLegacy {
+            let ProbeConnectRoute::RefuseLegacy {
                 code,
                 json: emitted_json,
                 message: output,

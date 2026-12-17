@@ -104,7 +104,10 @@ fn dispatch(ctx: Context<'_>) -> Outcome {
         } => create::handle_create(ctx, task, expires_in_minutes, name),
         Command::Join { link, name } => join::handle_join(ctx, link, name),
         Command::Status => status::handle_status(ctx),
-        Command::Send { to } => send::handle_send(ctx, to),
+        Command::Send {
+            to,
+            idempotency_key,
+        } => send::handle_send(ctx, to, idempotency_key),
         Command::Extend { minutes } => extend::handle_extend(ctx, minutes),
         Command::End { .. } | Command::Leave => end::handle_end(ctx),
         Command::Claim { link } => claim::handle_claim(ctx, link),

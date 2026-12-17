@@ -57,6 +57,9 @@ enum Command {
     Send {
         #[arg(long)]
         to: Option<String>,
+        /// Recovery key for an older room; Control rooms do not accept it.
+        #[arg(long)]
+        idempotency_key: Option<String>,
     },
     Status,
     Leave,
@@ -230,6 +233,9 @@ use selection::*;
 use state::*;
 use transport::*;
 
-pub use links::{expand_link_stdin, legacy_arguments, route_after_expansion, ProbeConnectRoute};
+pub use links::{
+    expand_link_stdin, legacy_arguments, prepare_older_handoff, route_after_expansion,
+    verify_older_handoff, ProbeConnectRoute,
+};
 pub use output::run;
 pub use routing::handles;
