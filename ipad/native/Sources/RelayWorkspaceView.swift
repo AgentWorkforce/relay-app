@@ -428,7 +428,7 @@ struct RelayWorkspaceView: View {
 
     private func presentPendingNotificationConversation() {
         guard client.paired,
-              let agent = RelayPushState.shared.takePendingConversation(resolve: client.agent(forConversationID:)) else { return }
+              let (agent, thread) = RelayPushState.shared.takePendingNotification(resolve: client.agent(forConversationID:)) else { return }
         page = .messages
         selected = agent
         messageDraft = ""
@@ -436,6 +436,11 @@ struct RelayWorkspaceView: View {
         messageFocused = false
         client.selectConversation(agent)
         phonePath = [MobileConversationRoute(agent: agent)]
+        // A thread reply notification opens its thread over the DM; without
+        // a thread_id the DM alone opens, as before threads.
+        if let thread {
+            client.openThread(rootID: thread.threadID, in: agent)
+        }
         Task { await client.loadHistory(for: agent) }
     }
 

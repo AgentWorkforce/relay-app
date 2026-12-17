@@ -463,6 +463,12 @@ private enum SecureStore {
     /// The thread shown over the open DM, if any.
     @Published var openThread: DMOpenThread?
     @Published private(set) var threadReadState = DMThreadReadState()
+    /// Whether the server keeps a per-thread read cursor; see DMThreadServerRead.
+    private(set) var threadServerRead = DMThreadServerRead.Support.unknown
+    /// Per thread (`conversation|root`): the server's cursor from the last
+    /// thread read, and the last cursor sent.
+    private var threadServerLastRead: [String: String] = [:]
+    private var threadServerReadSent: [String: String] = [:]
     private var threadReadKey: String?
     /// Thread roots read on their own because no history page held them,
     /// for the open DM.
@@ -743,7 +749,11 @@ private enum SecureStore {
     private func api(_ path: String, agent: Bool = false, method: String = "GET", body: JSONObject? = nil,
                      idempotencyKey: String? = nil, requiringPerson: String? = nil) async throws -> Any {
         #if DEBUG
-        if let fixture = RelayUITestFixture.response(path, method: method, body: body) { return fixture }
+        if let fixture = RelayUITestFixture.response(path, method: method, body: body) {
+            // A fixture answers a refusal with the error the server would send.
+            if let refusal = fixture as? RelayAPIError { throw refusal }
+            return fixture
+        }
         #endif
         // Who the request is made as, before anything can change it.
         let issuedSession = sessionGeneration
@@ -1274,6 +1284,9 @@ private enum SecureStore {
             threadRootsConversation = nil
             threadReadKey = nil
             threadReadState = DMThreadReadState()
+            threadServerRead = .unknown
+            threadServerLastRead = [:]
+            threadServerReadSent = [:]
             loadedHistoryConversation = nil
             unreadConversationIDs = []
             hiddenConversationIDs = []
@@ -1355,6 +1368,9 @@ private enum SecureStore {
         threadRootsConversation = nil
         threadReadKey = nil
         threadReadState = DMThreadReadState()
+        threadServerRead = .unknown
+        threadServerLastRead = [:]
+        threadServerReadSent = [:]
         loadedHistoryConversation = nil
         selectedConversation = nil
         latestMessageIDs = [:]
@@ -2532,12 +2548,20 @@ private enum SecureStore {
 
     /// Opens `root`'s thread over the open DM. A thread reply opens its root.
     func openThread(for message: RelayMessage, in agent: RelayAgent) {
-        guard let conversationID = conversationID(for: agent) else { return }
         let rootID = message.thread.threadID ?? message.id
-        let root = rootID == message.id ? message : historyMessages.first { $0.id == rootID }
+        openThread(rootID: rootID, root: rootID == message.id ? message : nil,
+                   replyTarget: message.id == rootID ? nil : message.id, in: agent)
+    }
+
+    /// Opens the thread of `rootID` over `agent`'s DM, as a tapped thread
+    /// reply notification does: the root and replies come from the thread
+    /// read when history has not loaded them.
+    func openThread(rootID: String, root: RelayMessage? = nil, replyTarget: String? = nil, in agent: RelayAgent) {
+        guard let conversationID = conversationID(for: agent), !rootID.isEmpty, rootID != conversationID else { return }
+        let root = root ?? historyMessages.first { $0.id == rootID }
         var thread = DMOpenThread(conversationID: conversationID, agentID: agent.id, rootID: rootID, root: root)
         thread.merge(historyMessages)
-        if message.id != rootID { thread.replyTargetID = message.id }
+        thread.replyTargetID = replyTarget
         openThread = thread
         Task { [weak self] in await self?.loadThread() }
     }
@@ -2575,6 +2599,10 @@ private enum SecureStore {
                 after = last
             }
             guard session == sessionGeneration, var thread = openThread, thread.id == started.id else { return }
+            if !parent.isEmpty, DMThreadServerRead.advertised(by: parent) {
+                if threadServerRead == .unknown { threadServerRead = .supported }
+                threadServerLastRead[started.id] = DMThreadServerRead.lastRead(in: parent)
+            }
             if !parent.isEmpty {
                 let rootMessage = DMThreads.normalized([RelayMessage(parent, index: 0)],
                                                        conversationID: started.conversationID)[0]
@@ -2605,6 +2633,33 @@ private enum SecureStore {
     private func markOpenThreadRead() {
         guard let thread = openThread, isAppActive(), let through = thread.newestReplyAt else { return }
         updateThreadReadState { $0.markRead(root: thread.rootID, through: through) }
+        moveServerThreadCursor(thread)
+    }
+
+    /// Moves the server's read cursor to the newest loaded reply, once the
+    /// server has shown it keeps one. Unread stays on-device; a failure here
+    /// changes nothing on screen.
+    private func moveServerThreadCursor(_ thread: DMOpenThread) {
+        guard threadServerRead == .supported, thread.loaded,
+              let cursor = DMThreadServerRead.cursor(replies: thread.replies,
+                                                     serverLastRead: threadServerLastRead[thread.id],
+                                                     lastSent: threadServerReadSent[thread.id]) else { return }
+        threadServerReadSent[thread.id] = cursor
+        let session = sessionGeneration
+        let path = DMThreadServerRead.path(conversationID: thread.conversationID, rootID: thread.rootID)
+        Task { [weak self] in
+            do {
+                _ = try await self?.api(path, agent: true, method: "POST", body: ["message_id": cursor])
+            } catch {
+                guard let self, session == sessionGeneration else { return }
+                switch DMThreadServerRead.failure(error) {
+                case .unsupported: threadServerRead = .unsupported
+                case .refused: break
+                case .retry:
+                    if threadServerReadSent[thread.id] == cursor { threadServerReadSent[thread.id] = nil }
+                }
+            }
+        }
     }
 
     enum ThreadReplyOutcome: Equatable {
