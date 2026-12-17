@@ -2,7 +2,7 @@
 //! export journal did, so the receiver replaces what it already holds rather
 //! than keeping a second copy: `record_id` is the SHA-256 of SQLite's
 //! `json_array(kind, key columns...)` text, and `payload` is SQLite's
-//! `json_object` of every stored column but `revision`.
+//! `json_object` of every exported column.
 
 use agent_relay_desktop_core::history::delivery::*;
 use rusqlite::{params, types::Value as Sql, Connection};
@@ -51,7 +51,7 @@ fn feed_records_keep_the_journal_record_id_and_payload() {
     for (n, text) in TEXTS.iter().enumerate() {
         let session = format!("session-{n}");
         evidence.execute(
-            "INSERT INTO sessions(source,session_id,cwd,first_prompt,last_activity_ms,models_json) VALUES('claude',?1,'/tmp/x',?2,?3,'[\"m\"]')",
+            "INSERT INTO sessions(source,session_id,cwd,first_prompt,last_activity_ms,models_json,project_key,project_key_method,project_key_origin) VALUES('claude',?1,'/tmp/x',?2,?3,'[\"m\"]','example/project','remote','recorded')",
             params![session, text, 1_700_000_000_000i64 + n as i64],
         )
         .unwrap();
@@ -125,12 +125,19 @@ fn feed_records_keep_the_journal_record_id_and_payload() {
             record.kind
         );
 
-        // `raw_facts_version` is the store's parser bookkeeping, which the
-        // feed leaves out of every record (ai-hist 0.38).
+        // ai-hist's change_feed::schema::LOCAL_COLUMNS excludes parser
+        // bookkeeping and local project provenance. The public project key
+        // and method still participate in the full payload comparison.
+        if table == "sessions" {
+            assert!(record.payload.get("project_key_origin").is_none());
+        }
         let columns: Vec<String> = conn
             .prepare(
                 "SELECT name FROM pragma_table_info(?)
-                 WHERE name NOT IN ('revision','raw_facts_version') ORDER BY cid",
+                 WHERE name != 'revision'
+                   AND NOT (?1 = 'session_events' AND name = 'raw_facts_version')
+                   AND NOT (?1 = 'sessions' AND name = 'project_key_origin')
+                 ORDER BY cid",
             )
             .unwrap()
             .query_map([table], |r| r.get(0))
