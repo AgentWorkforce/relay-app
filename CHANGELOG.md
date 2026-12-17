@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Windows: GitHub Copilot moves to the new version after an update.** After Agent Relay updated itself, Copilot's MCP entry and hooks kept running the previous version's helper, because Agent Relay did not recognize its own earlier install folder and left the files unchanged. Agent Relay now recognizes its helper in any version folder of its own install and moves all of Copilot's Agent Relay files to the current version together, keeping your own Copilot servers and hooks. A helper anywhere else is still left alone.
+
 - **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.
 
 - **Windows: Claude Code chats can go on the relay from Git Bash.** Claude Code runs its Bash tool in Git Bash, which rewrote the relay route `/register` into a Windows path such as `C:/Program Files/Git/register`, so registering failed with "Unsupported relay socket request." Agent Relay now takes the route back when the path starts with a Git Bash or MSYS2 installation, and also accepts a route written without its leading slash.
