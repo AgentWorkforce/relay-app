@@ -13,6 +13,7 @@ pub(super) fn state_color(state: SessionUploadState) -> &'static str {
         SessionUploadState::Paused
         | SessionUploadState::Blocked
         | SessionUploadState::Stopped
+        | SessionUploadState::Refused
         | SessionUploadState::Unknown => "orange",
         SessionUploadState::Discovering
         | SessionUploadState::Local

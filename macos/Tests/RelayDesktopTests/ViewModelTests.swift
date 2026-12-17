@@ -88,7 +88,7 @@ final class ViewModelTests: XCTestCase {
     /// `upload_stages` tests.
     private func uploadDetail(_ stage: Stage, journalFull: Bool = false, _ refused: [RefusedUploadSession]) -> String {
         let view = StatusViewModel(status: Fixture.uploaderStatus(stage: stage, shared: 1, journalFull: journalFull,
-                                                                  refusedSessions: refused))
+                                                                  pendingRecords: 20, refusedSessions: refused))
         return UploadStages.make(catalogReady: true, loadedSessions: 3, enabledSessions: 1, preparingHistory: false,
                                  capture: nil, status: view,
                                  summary: SessionUploadSummary(status: view, sessions: [], requesting: []))[2].detail
@@ -101,11 +101,11 @@ final class ViewModelTests: XCTestCase {
     func testTheUploadStageNamesOneRefusedSession() {
         XCTAssertEqual(
             uploadDetail(.uploading, [refused("claude", "0123456789abcdef")]),
-            "0 records waiting to send The server refused uploads from claude 01234567 (receiver rejected). Its records are kept and retried automatically; other sessions keep uploading."
+            "16 records waiting to send. The server refused uploads from claude 01234567 (receiver rejected). Its records are kept and retried automatically; other sessions keep uploading."
         )
         XCTAssertEqual(
             uploadDetail(.upToDate, [refused("claude", "0123456789abcdef")]),
-            "Enabled sessions are up to date The server refused uploads from claude 01234567 (receiver rejected). Its records are kept and retried automatically; other sessions keep uploading."
+            "Enabled sessions are up to date. The server refused uploads from claude 01234567 (receiver rejected). Its records are kept and retried automatically; other sessions keep uploading."
         )
     }
 
@@ -113,14 +113,14 @@ final class ViewModelTests: XCTestCase {
         let sessions = ["aaaaaaaa1", "bbbbbbbb2", "cccccccc3", "dddddddd4"].map { refused("codex", $0) }
         XCTAssertEqual(
             uploadDetail(.uploading, sessions),
-            "0 records waiting to send The server refused uploads from 4 sessions: codex aaaaaaaa, codex bbbbbbbb, codex cccccccc and 1 more (receiver rejected). Their records are kept and retried automatically; other sessions keep uploading."
+            "4 records waiting to send. The server refused uploads from 4 sessions: codex aaaaaaaa, codex bbbbbbbb, codex cccccccc and 1 more (receiver rejected). Their records are kept and retried automatically; other sessions keep uploading."
         )
     }
 
     func testARefusedSessionWithoutAnIdIsNamedByItsSource() {
         XCTAssertEqual(
             uploadDetail(.upToDate, [refused("cursor", "")]),
-            "Enabled sessions are up to date The server refused uploads from cursor (receiver rejected). Its records are kept and retried automatically; other sessions keep uploading."
+            "Enabled sessions are up to date. The server refused uploads from cursor (receiver rejected). Its records are kept and retried automatically; other sessions keep uploading."
         )
     }
 
@@ -131,7 +131,44 @@ final class ViewModelTests: XCTestCase {
         }
         XCTAssertEqual(uploadDetail(.uploading, journalFull: true, [refused("claude", "0123456789abcdef")]),
                        "Upload journal full")
-        XCTAssertEqual(uploadDetail(.uploading, []), "0 records waiting to send")
+        XCTAssertEqual(uploadDetail(.uploading, []), "20 records waiting to send")
+    }
+
+    /// The refused sessions' records are not waiting to send, and the count
+    /// never goes below none; as desktop-core's `sendable`.
+    func testTheWaitingCountLeavesOutRefusedRecords() {
+        let none = StatusViewModel(status: Fixture.uploaderStatus(stage: .uploading, pendingRecords: 3,
+                                                                  refusedSessions: [refused("claude", "a"), refused("codex", "b")]))
+        XCTAssertEqual(none.sendableRecords, 0)
+        let some = StatusViewModel(status: Fixture.uploaderStatus(stage: .uploading, pendingRecords: 9,
+                                                                  refusedSessions: [refused("claude", "a")]))
+        XCTAssertEqual(some.sendableRecords, 5)
+    }
+
+    /// A refused session's own row says the server refused it and why, and
+    /// does not hold the summary at waiting for confirmation; Linux checks
+    /// the same (`a_refused_session_row_reads_refused_with_the_reason`).
+    func testARefusedSessionRowReadsRefusedWithTheReason() {
+        let status = Fixture.uploaderStatus(refusedSessions: [refused("claude", "a")])
+        let gate = UploaderGate(status: status)
+        let row = Fixture.uploadSession(source: "claude", sessionId: "a", included: true, status: .queued)
+        let other = Fixture.uploadSession(source: "codex", sessionId: "a", included: true, status: .uploaded)
+        let state = SessionUploadState(session: row, gate: gate)
+        XCTAssertEqual(state, .refused)
+        XCTAssertEqual(state.title, "Refused by server")
+        XCTAssertEqual(state.symbol, "exclamationmark.circle")
+        XCTAssertNil(state.pipelineProgress)
+        XCTAssertTrue(state.isPending)
+        XCTAssertEqual(state.label(for: row, gate: gate), "Refused by server (receiver rejected)")
+        XCTAssertEqual(SessionUploadState(session: other, gate: gate), .uploaded)
+        let summary = SessionUploadSummary(status: StatusViewModel(status: status), sessions: [row, other], requesting: [])
+        XCTAssertNotEqual(summary.headline, "Waiting for upload confirmation")
+        XCTAssertEqual(summary.state, .upToDate)
+        // Without the refusal the same row waits for confirmation.
+        let plain = Fixture.uploaderStatus()
+        XCTAssertEqual(SessionUploadState(session: row, status: plain), .queued)
+        XCTAssertEqual(SessionUploadSummary(status: StatusViewModel(status: plain), sessions: [row], requesting: []).headline,
+                       "Waiting for upload confirmation")
     }
 
     func testRowStatesFollowTheUploaderStage() {

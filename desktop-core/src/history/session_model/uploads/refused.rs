@@ -63,9 +63,40 @@ pub fn with_refused(
         _ => None,
     };
     match (detail, refused) {
-        (Some(detail), Some(refused)) => Some(format!("{detail} {refused}")),
+        (Some(detail), Some(refused)) => Some(then(&detail, &refused)),
         (detail, refused) => detail.or(refused),
     }
+}
+
+/// `detail` and then `sentence`, ending `detail` with a full stop first when
+/// it has none. As on the Mac (`StatusViewModel.then`).
+pub fn then(detail: &str, sentence: &str) -> String {
+    if detail.ends_with(['.', '!', '?', '…']) {
+        format!("{detail} {sentence}")
+    } else {
+        format!("{detail}. {sentence}")
+    }
+}
+
+/// The reason the receiver gave for refusing `session`, in words, when the
+/// status lists it among the refused sessions.
+pub fn refused_reason(
+    session: &crate::contract::account::UploadSession,
+    sessions: &[RefusedUploadSession],
+) -> Option<String> {
+    sessions
+        .iter()
+        .find(|refused| {
+            refused.source == session.source && refused.session_id == session.session_id
+        })
+        .map(|refused| refused.reason.replace('_', " "))
+}
+
+/// Records waiting to send, without those of the refused sessions, which
+/// wait for their own retry.
+pub fn sendable(pending: u64, sessions: &[RefusedUploadSession]) -> u64 {
+    let refused: u64 = sessions.iter().map(|session| session.records).sum();
+    pending.saturating_sub(refused)
 }
 
 #[cfg(test)]

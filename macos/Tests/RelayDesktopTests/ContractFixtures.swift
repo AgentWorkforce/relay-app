@@ -5,11 +5,11 @@ enum Fixture {
     static func uploaderStatus(stage: Stage = .upToDate, message: String? = nil, running: Bool = true, paused: Bool = false,
                                sharingMode: SharingMode = .new, total: Int = 0, shared: Int = 0,
                                journalFull: Bool = false, skippedRecords: Int = 0, stopped: Bool = false,
-                               failureCode: DeliveryFailureCode? = nil,
+                               failureCode: DeliveryFailureCode? = nil, pendingRecords: Int = 0,
                                refusedSessions: [RefusedUploadSession]? = nil) -> UploaderStatus {
         UploaderStatus(
             collectorOutdated: false, collectorReplacing: false,
-            delivery: UploadDelivery(acknowledgedRecords: 0, bootstrapComplete: true, failureCode: failureCode, pendingRecords: 0,
+            delivery: UploadDelivery(acknowledgedRecords: 0, bootstrapComplete: true, failureCode: failureCode, pendingRecords: pendingRecords,
                                      quarantinedRecords: 0, refusedSessions: refusedSessions, skippedRecords: skippedRecords, stopped: stopped, unqueuedChanges: 0),
             journalFull: journalFull, needsStart: false, paused: paused, running: running,
             sessions: SessionCounts(excluded: total - shared, shared: shared, total: total),

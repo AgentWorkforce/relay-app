@@ -6,18 +6,31 @@ public struct UploaderGate: Equatable, Sendable {
     public let paused: Bool
     public let stage: Stage?
     public let stopped: Bool
+    /// The server's reason for each refused session, keyed by
+    /// `UploadSession.id` ("source:sessionId").
+    public let refused: [String: String]
 
     public init(status: UploaderStatus?) {
         paused = status?.paused == true
         stage = status?.stage
         stopped = status?.delivery.stopped == true
+        refused = Self.refusedReasons(status?.delivery.refusedSessions ?? [])
+    }
+
+    /// Each refused session's reason, as its row shows it.
+    public static func refusedReasons(_ sessions: [RefusedUploadSession]) -> [String: String] {
+        var reasons: [String: String] = [:]
+        for session in sessions where reasons["\(session.source):\(session.sessionId)"] == nil {
+            reasons["\(session.source):\(session.sessionId)"] = session.reason.replacingOccurrences(of: "_", with: " ")
+        }
+        return reasons
     }
 }
 
 /// A session row's upload state. Delivery is separate from permission to
 /// upload: `shared` only proves permission.
 public enum SessionUploadState: String, CaseIterable {
-    case local, discovering, preparing, waiting, queued, uploading, uploaded, checking, paused, blocked, stopped, unknown
+    case local, discovering, preparing, waiting, queued, uploading, uploaded, checking, paused, blocked, stopped, refused, unknown
 
     public init(session: UploadSession, status: UploaderStatus?) {
         self.init(session: session, gate: UploaderGate(status: status))
@@ -35,6 +48,8 @@ public enum SessionUploadState: String, CaseIterable {
             self = .blocked; return
         default: break
         }
+        // The receiver refused this session; the others keep uploading.
+        if gate.refused[session.id] != nil { self = .refused; return }
         switch session.status {
         case .uploaded: self = .uploaded
         case .uploading: self = .uploading
@@ -59,6 +74,7 @@ public enum SessionUploadState: String, CaseIterable {
         case .paused: return "Paused"
         case .blocked: return "Waiting to retry"
         case .stopped: return "Upload stopped"
+        case .refused: return "Refused by server"
         case .unknown: return "Status unavailable"
         }
     }
@@ -76,7 +92,7 @@ public enum SessionUploadState: String, CaseIterable {
         case .uploaded: return "checkmark.circle.fill"
         case .checking: return "arrow.triangle.2.circlepath"
         case .paused: return "pause.circle"
-        case .blocked, .stopped: return "exclamationmark.circle"
+        case .blocked, .stopped, .refused: return "exclamationmark.circle"
         case .unknown: return "questionmark.circle"
         }
     }
@@ -94,6 +110,7 @@ public enum SessionUploadState: String, CaseIterable {
         case .paused: return "Enabled for upload. Resume uploads to continue."
         case .blocked: return "Enabled for upload, but the uploader is stopped or retrying a problem. See the upload status in the header."
         case .stopped: return "Enabled for upload, but a problem stopped uploads. Queued records are preserved; retry uploads from the upload status in the header."
+        case .refused: return "Enabled for upload, but the server refused this session. Its records are kept and retried automatically; other sessions keep uploading."
         case .unknown: return "Enabled for upload, but delivery status is not available yet."
         }
     }
@@ -108,7 +125,7 @@ public enum SessionUploadState: String, CaseIterable {
         case .queued: return 0.5
         case .uploading: return 0.75
         case .uploaded: return 1
-        case .local, .discovering, .waiting, .checking, .paused, .blocked, .stopped, .unknown: return nil
+        case .local, .discovering, .waiting, .checking, .paused, .blocked, .stopped, .refused, .unknown: return nil
         }
     }
 
@@ -126,6 +143,15 @@ public enum SessionUploadState: String, CaseIterable {
             return Self.uploadsIn(untilMs: until, nowMs: Int64(now.timeIntervalSince1970 * 1000))
         }
         return iconTitle
+    }
+
+    /// The row's label with what it cannot show alone: a refused session
+    /// names the server's reason, "Refused by server (receiver rejected)".
+    public func label(for session: UploadSession?, gate: UploaderGate, now: Date = Date()) -> String {
+        if self == .refused, let id = session?.id, let reason = gate.refused[id] {
+            return "\(title) (\(reason))"
+        }
+        return label(for: session, now: now)
     }
 }
 
@@ -171,7 +197,11 @@ public struct SessionUploadSummary {
             detail = "Uploading starts automatically after preparation. A large history can take a few minutes; you can leave this window open to follow progress."
             return
         }
-        let pending = sessions.filter { $0.included && $0.status != .uploaded && $0.status != .checking }
+        // A refused session waits for its own retry; the others decide.
+        let pending = sessions.filter {
+            $0.included && $0.status != .uploaded && $0.status != .checking
+                && !status.refusedSessionKeys.contains($0.id)
+        }
         let checking = sessions.filter { $0.included && $0.status == .checking }
         if status.state == .upToDate && !pending.isEmpty {
             state = .preparing

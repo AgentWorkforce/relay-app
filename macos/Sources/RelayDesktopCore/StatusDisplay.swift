@@ -35,6 +35,10 @@ public struct StatusViewModel: Equatable {
     /// The sentence naming the sessions the server refused, while the other
     /// sessions keep uploading.
     public let refusedSessions: String?
+    /// The refused sessions, as `UploadSession.id` ("source:sessionId").
+    public let refusedSessionKeys: Set<String>
+    /// Records waiting to send, without the refused sessions' records.
+    public let sendableRecords: Int
 
     public init(status: UploaderStatus) {
         let delivery = status.delivery
@@ -84,8 +88,10 @@ public struct StatusViewModel: Equatable {
             // stage says what matters more.
             let refused = (state == .upToDate || state == .uploading)
                 ? Self.refusedSessionsDetail(delivery.refusedSessions ?? []) : nil
-            let parts = [stageDetail, refused].compactMap { $0 }
-            detail = parts.isEmpty ? nil : parts.joined(separator: " ")
+            switch (stageDetail, refused) {
+            case let (first?, second?): detail = Self.then(first, second)
+            case let (first, second): detail = first ?? second
+            }
         }
         acknowledgedRecords = max(0, delivery.acknowledgedRecords)
         pendingRecords = max(0, delivery.pendingRecords)
@@ -96,6 +102,11 @@ public struct StatusViewModel: Equatable {
         isPaused = status.paused
         isJournalFull = status.journalFull
         refusedSessions = Self.refusedSessionsDetail(delivery.refusedSessions ?? [])
+        refusedSessionKeys = Set((delivery.refusedSessions ?? []).map { "\($0.source):\($0.sessionId)" })
+        let refusedRecords = (delivery.refusedSessions ?? []).reduce(0) { $0 + max(0, $1.records) }
+        // Read from `delivery`: a struct reads none of its own properties
+        // before all are set.
+        sendableRecords = max(0, max(0, delivery.pendingRecords) - refusedRecords)
         // A stop, a transient failure that has lasted, or an older ai-hist
         // uploader's hold: Retry tries again at once instead of after the
         // backoff. A rate limit waits as the receiver asked, and a sign-in
@@ -116,6 +127,13 @@ public struct StatusViewModel: Equatable {
         case .notRunning: return "stop.circle"
         case .uploading: return "arrow.up.circle"
         }
+    }
+
+    /// `detail` and then `sentence`, ending `detail` with a full stop first
+    /// when it has none. Linux joins the same (desktop-core `then`).
+    public static func then(_ detail: String, _ sentence: String) -> String {
+        guard let last = detail.last, ".!?…".contains(last) else { return "\(detail). \(sentence)" }
+        return "\(detail) \(sentence)"
     }
 
     public static func headline(for state: DisplayState) -> String {

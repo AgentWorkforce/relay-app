@@ -2,7 +2,7 @@
 //! "Managed by your organization." line, the status with its
 //! "Uploads in N min" label, and "Don't upload" while it waits.
 use super::*;
-use crate::models::upload_label;
+use crate::models::{session_upload_label, StatusView};
 use crate::ui::state::State;
 use agent_relay_desktop_core::contract::account::UploadSession;
 
@@ -33,8 +33,13 @@ impl App {
             return;
         };
         let status = SessionUploadState::of(upload, state.status.as_ref());
-        page.status
-            .append(&upload_status_line(status, upload, requesting, stopping));
+        page.status.append(&upload_status_line(
+            status,
+            upload,
+            state.status.as_ref(),
+            requesting,
+            stopping,
+        ));
         // Only while the session waits in the organization's upload
         // window, as on the Mac.
         if status == SessionUploadState::Waiting && !stopping && !requesting {
@@ -63,6 +68,7 @@ impl App {
 fn upload_status_line(
     status: SessionUploadState,
     upload: &UploadSession,
+    status_view: Option<&StatusView>,
     requesting: bool,
     stopping: bool,
 ) -> gtk::Box {
@@ -76,7 +82,7 @@ fn upload_status_line(
         } else if requesting {
             "Preparing".to_string()
         } else {
-            upload_label(status, upload, crate::ui::now_ms())
+            session_upload_label(status, upload, status_view, crate::ui::now_ms())
         },
         &["caption"],
     ));

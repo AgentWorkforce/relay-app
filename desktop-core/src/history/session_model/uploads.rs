@@ -11,12 +11,13 @@ mod stages;
 pub use stages::{stage_headline, upload_stages, StageAction, StageState, UploadStage};
 use stages::stage_detail;
 mod session_state;
-pub use session_state::{upload_label, uploads_in, SessionUploadState};
+pub use session_state::{session_upload_label, upload_label, uploads_in, SessionUploadState};
 mod capture;
 pub use capture::{capture_detail, capture_fraction, capture_headline, capture_is_active};
 mod sharing_replay;
 pub use sharing_replay::{SHARING_REPLAY_ACTION, SHARING_REPLAY_DETAIL, SHARING_REPLAY_TITLE};
 mod refused;
+pub use refused::refused_reason;
 mod sharing_modes;
 pub use sharing_modes::{SharingModeText, SHARING_DISPLAY_ORDER};
 
@@ -69,6 +70,10 @@ pub struct StatusView {
     /// The sentence naming the sessions the receiver refused, while the
     /// other sessions keep uploading.
     pub refused: Option<String>,
+    /// The sessions the receiver refused; their rows say so.
+    pub refused_sessions: Vec<crate::contract::account::RefusedUploadSession>,
+    /// Records waiting to send, without the refused sessions' records.
+    pub sendable: u64,
 }
 
 impl StatusView {
@@ -166,6 +171,8 @@ impl StatusView {
             upload_workspace: status.workspace_id.clone(),
             auto_connect_follows_upload_policy: status.auto_connect.map(|a| a.follows_upload_policy),
             refused: refused::refused_sessions_detail(&delivery.refused_sessions),
+            refused_sessions: delivery.refused_sessions.clone(),
+            sendable: refused::sendable(delivery.pending_records, &delivery.refused_sessions),
         }
     }
 }
@@ -306,12 +313,14 @@ impl UploadSummary {
                 "Uploading starts automatically after preparation. A large history can take a few minutes; you can leave this window open to follow progress.".to_string(),
             );
         }
+        // A refused session waits for its own retry; the others decide.
         let pending = sessions.iter().any(|session| {
             session.included
                 && !matches!(
                     session.status,
                     UploadShareStatus::Uploaded | UploadShareStatus::Checking
                 )
+                && refused_reason(session, &status.refused_sessions).is_none()
         });
         let checking = sessions
             .iter()

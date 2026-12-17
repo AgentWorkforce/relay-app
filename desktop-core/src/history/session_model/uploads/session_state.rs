@@ -41,6 +41,9 @@ pub enum SessionUploadState {
     Paused,
     Blocked,
     Stopped,
+    /// The receiver refused this session; its records are retried on their
+    /// own while the other sessions keep uploading.
+    Refused,
     Unknown,
 }
 
@@ -67,6 +70,9 @@ impl SessionUploadState {
                 Stage::NotRunning | Stage::NeedsAttention | Stage::Offline
             ) {
                 return SessionUploadState::Blocked;
+            }
+            if super::refused_reason(session, &status.refused_sessions).is_some() {
+                return SessionUploadState::Refused;
             }
         }
         match session.status {
@@ -95,6 +101,7 @@ impl SessionUploadState {
             SessionUploadState::Paused => "Paused",
             SessionUploadState::Blocked => "Waiting to retry",
             SessionUploadState::Stopped => "Upload stopped",
+            SessionUploadState::Refused => "Refused by server",
             SessionUploadState::Unknown => "Status unavailable",
         }
     }
@@ -121,6 +128,7 @@ impl SessionUploadState {
             SessionUploadState::Paused => "Enabled for upload. Resume uploads to continue.",
             SessionUploadState::Blocked => "Enabled for upload, but the uploader is stopped or retrying a problem. See the upload status in the header.",
             SessionUploadState::Stopped => "Enabled for upload, but a problem stopped uploads. Queued records are preserved; retry uploads from the upload status in the header.",
+            SessionUploadState::Refused => "Enabled for upload, but the server refused this session. Its records are kept and retried automatically; other sessions keep uploading.",
             SessionUploadState::Unknown => "Enabled for upload, but delivery status is not available yet.",
         }
     }
@@ -136,7 +144,9 @@ impl SessionUploadState {
             SessionUploadState::Uploaded => "checkmark.circle.fill",
             SessionUploadState::Checking => "arrow.triangle.2.circlepath",
             SessionUploadState::Paused => "pause.circle",
-            SessionUploadState::Blocked | SessionUploadState::Stopped => "exclamationmark.circle",
+            SessionUploadState::Blocked
+            | SessionUploadState::Stopped
+            | SessionUploadState::Refused => "exclamationmark.circle",
             SessionUploadState::Unknown => "questionmark.circle",
         }
     }
@@ -155,6 +165,7 @@ impl SessionUploadState {
             | SessionUploadState::Paused
             | SessionUploadState::Blocked
             | SessionUploadState::Stopped
+            | SessionUploadState::Refused
             | SessionUploadState::Unknown => None,
         }
     }
@@ -184,5 +195,75 @@ pub fn upload_label(state: SessionUploadState, session: &UploadSession, now_ms: 
     match (state, session.upload_hold_until_ms) {
         (SessionUploadState::Waiting, Some(until)) => uploads_in(until, now_ms),
         _ => state.icon_title().to_string(),
+    }
+}
+
+/// The row's label with what it cannot show alone: a refused session names
+/// the server's reason, "Refused by server (receiver rejected)". As on the Mac.
+pub fn session_upload_label(
+    state: SessionUploadState,
+    session: &UploadSession,
+    status: Option<&StatusView>,
+    now_ms: i64,
+) -> String {
+    let reason = status.and_then(|status| super::refused_reason(session, &status.refused_sessions));
+    match (state, reason) {
+        (SessionUploadState::Refused, Some(reason)) => format!("{} ({reason})", state.title()),
+        _ => upload_label(state, session, now_ms),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{row, view};
+    use super::super::UploadSummary;
+    use super::*;
+    use crate::contract::account::Stage;
+    use serde_json::json;
+
+    /// A refused session's own row says the server refused it and why, and
+    /// does not hold the summary at waiting for confirmation. As on the Mac.
+    #[test]
+    fn a_refused_session_row_reads_refused_with_the_reason() {
+        let status = view(
+            json!({"delivery": {"refused_sessions": [{"source": "claude",
+            "session_id": "a", "reason": "receiver_rejected", "records": 4,
+            "next_attempt_ms": 0}]}}),
+        );
+        let refused = row(
+            json!({"source": "claude", "session_id": "a", "included": true,
+            "status": "queued"}),
+        );
+        let other = row(
+            json!({"source": "codex", "session_id": "a", "included": true,
+            "status": "uploaded"}),
+        );
+        let state = SessionUploadState::of(&refused, Some(&status));
+        assert_eq!(state, SessionUploadState::Refused);
+        assert_eq!(state.title(), "Refused by server");
+        assert_eq!(state.symbol(), "exclamationmark.circle");
+        assert_eq!(state.pipeline_progress(), None);
+        assert!(state.is_pending());
+        assert_eq!(
+            session_upload_label(state, &refused, Some(&status), 0),
+            "Refused by server (receiver rejected)"
+        );
+        assert_eq!(
+            SessionUploadState::of(&other, Some(&status)),
+            SessionUploadState::Uploaded
+        );
+        let summary = UploadSummary::new(&status, &[refused.clone(), other], 0);
+        assert_ne!(summary.headline, "Waiting for upload confirmation");
+        assert_eq!(summary.stage, Stage::UpToDate);
+        // Without the refusal the same row waits for confirmation.
+        let plain = view(json!({}));
+        assert_eq!(
+            SessionUploadState::of(&refused, Some(&plain)),
+            SessionUploadState::Queued
+        );
+        assert_eq!(
+            UploadSummary::new(&plain, &[refused], 0).headline,
+            "Waiting for upload confirmation"
+        );
     }
 }

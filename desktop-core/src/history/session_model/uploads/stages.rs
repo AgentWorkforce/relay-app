@@ -187,7 +187,7 @@ pub fn upload_stages(
                 with_refused(
                     format!(
                         "{} records waiting to send",
-                        grouped(status.map_or(0, |status| status.pending))
+                        grouped(status.map_or(0, |status| status.sendable))
                     ),
                     status,
                 ),
@@ -232,7 +232,7 @@ pub fn upload_stages(
 /// sessions keep uploading, so the stage does not read as stopped.
 fn with_refused(detail: String, status: Option<&StatusView>) -> String {
     match status.and_then(|status| status.refused.as_deref()) {
-        Some(refused) => format!("{detail} {refused}"),
+        Some(refused) => super::refused::then(&detail, refused),
         None => detail,
     }
 }
@@ -296,8 +296,7 @@ mod tests {
         assert_eq!(compacting[2].action, None);
     }
 
-    /// A stopped job never retries on its own, so rows say so and the upload
-    /// stage offers the retry instead of claiming one is coming.
+    /// A refused session with 4 records waiting.
     fn refused(source: &str, id: &str) -> serde_json::Value {
         json!({"source": source, "session_id": id, "reason": "receiver_rejected",
                "records": 4, "next_attempt_ms": 0})
@@ -308,7 +307,7 @@ mod tests {
         let full = stage == "journal_full";
         let stage = if full { "uploading" } else { stage };
         let status = view(json!({"stage": stage, "journal_full": full,
-            "delivery": {"pending_records": 7, "refused_sessions": refused}}));
+            "delivery": {"pending_records": 20, "refused_sessions": refused}}));
         let summary = UploadSummary::new(&status, &[], 0);
         let stages = upload_stages(true, 3, 1, false, None, Some(&status), Some(&summary), None);
         stages[2].detail.clone()
@@ -318,13 +317,13 @@ mod tests {
     fn the_upload_stage_names_one_refused_session() {
         assert_eq!(
             upload_detail("uploading", vec![refused("claude", "0123456789abcdef")]),
-            "7 records waiting to send The server refused uploads from claude 01234567 \
+            "16 records waiting to send. The server refused uploads from claude 01234567 \
              (receiver rejected). Its records are kept and retried automatically; other \
              sessions keep uploading."
         );
         assert_eq!(
             upload_detail("up_to_date", vec![refused("claude", "0123456789abcdef")]),
-            "Enabled sessions are up to date The server refused uploads from claude 01234567 \
+            "Enabled sessions are up to date. The server refused uploads from claude 01234567 \
              (receiver rejected). Its records are kept and retried automatically; other \
              sessions keep uploading."
         );
@@ -337,7 +336,7 @@ mod tests {
             .to_vec();
         assert_eq!(
             upload_detail("uploading", sessions),
-            "7 records waiting to send The server refused uploads from 4 sessions: codex \
+            "4 records waiting to send. The server refused uploads from 4 sessions: codex \
              aaaaaaaa, codex bbbbbbbb, codex cccccccc and 1 more (receiver rejected). Their \
              records are kept and retried automatically; other sessions keep uploading."
         );
@@ -347,7 +346,7 @@ mod tests {
     fn a_refused_session_without_an_id_is_named_by_its_source() {
         assert_eq!(
             upload_detail("up_to_date", vec![refused("cursor", "")]),
-            "Enabled sessions are up to date The server refused uploads from cursor \
+            "Enabled sessions are up to date. The server refused uploads from cursor \
              (receiver rejected). Its records are kept and retried automatically; other \
              sessions keep uploading."
         );
@@ -369,10 +368,28 @@ mod tests {
         assert_eq!(full, "Upload journal full");
         assert_eq!(
             upload_detail("uploading", vec![]),
-            "7 records waiting to send"
+            "20 records waiting to send"
         );
     }
 
+    /// The refused sessions' records are not waiting to send, and the count
+    /// never goes below none.
+    #[test]
+    fn the_waiting_count_leaves_out_refused_records() {
+        let status = view(
+            json!({"stage": "uploading", "delivery": {"pending_records": 3,
+            "refused_sessions": [refused("claude", "a"), refused("codex", "b")]}}),
+        );
+        assert_eq!(status.sendable, 0);
+        let status = view(
+            json!({"stage": "uploading", "delivery": {"pending_records": 9,
+            "refused_sessions": [refused("claude", "a")]}}),
+        );
+        assert_eq!(status.sendable, 5);
+    }
+
+    /// A stopped job never retries on its own, so rows say so and the upload
+    /// stage offers the retry instead of claiming one is coming.
     #[test]
     fn stopped_uploads_offer_a_retry() {
         let stopped = view(json!({"stage": "needs_attention",
