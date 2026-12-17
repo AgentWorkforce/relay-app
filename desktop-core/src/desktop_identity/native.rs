@@ -373,10 +373,21 @@ pub(super) fn identities(
     }
 }
 
+/// A renamed chat sends as its alias, which then owns the native session,
+/// once Cloud accepts that kind's native rows. Codex keeps its own
+/// `codex_sender` pair, and Claude also needs Cloud to bind its proof to
+/// the alias credential.
 fn active_alias(registration: &Registration, support: Support) -> bool {
     match registration.target.kind {
         SessionKind::ClaudeTerminal => support.claude && support.claude_active_alias,
         SessionKind::Copilot => support.copilot,
+        SessionKind::CursorCli => support.cursor,
+        SessionKind::Antigravity => support.antigravity,
+        SessionKind::Pi
+        | SessionKind::Grok
+        | SessionKind::GrokOpen
+        | SessionKind::OpenCode
+        | SessionKind::OpenCodeOpen => support.providers,
         _ => false,
     }
 }
