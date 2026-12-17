@@ -26,6 +26,7 @@ use std::io;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
+pub mod versions;
 #[cfg(windows)]
 pub mod windows;
 

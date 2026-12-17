@@ -28,6 +28,8 @@ fn fixture(home: &Path) -> std::io::Result<(Installer, Binding)> {
 mod authority;
 mod namespaces;
 mod owned_helper;
+#[cfg(windows)]
+mod versioned_helper;
 #[test]
 fn one_choice_installs_both_mcp_formats_hooks_and_revokes_them_together() {
     let home = tempfile::tempdir().unwrap();

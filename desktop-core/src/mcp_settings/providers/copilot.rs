@@ -152,6 +152,8 @@ fn known_helper(path: &Path, current: Option<&Path>) -> bool {
         && (current == Some(path)
             || current
                 .is_some_and(|current| same_file::is_same_file(path, current).unwrap_or(false))
+            || current
+                .is_some_and(|current| crate::install::versions::same_install_core(path, current))
             || [
                 ".local/bin/agent-relay-probe",
                 ".local/bin/agent-relay-probe.exe",
