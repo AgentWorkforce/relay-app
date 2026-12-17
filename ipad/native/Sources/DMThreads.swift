@@ -384,3 +384,83 @@ struct DMOpenThread: Identifiable {
 
     var newestReplyAt: Date? { replies.compactMap(\.createdAt).max() }
 }
+
+/// What a tapped notification opens. A DM push with a usable `thread_id`
+/// (relaycast-cloud sends it on thread replies) opens that thread over its
+/// DM; any other DM push opens the DM, as before threads.
+enum RelayNotificationTarget: Equatable {
+    case thread(DMThreadEvent)
+    case conversation(String)
+    case channel(String)
+
+    init?(_ info: [AnyHashable: Any]) {
+        if let conversation = info["conversation_id"] as? String {
+            self = DMThreadEvent(info).map(Self.thread) ?? .conversation(conversation)
+        } else if let channel = info["channel_name"] as? String {
+            self = .channel(channel)
+        } else {
+            return nil
+        }
+    }
+}
+
+/// The server's per-thread read cursor: `POST /v1/dm/:conversation/threads/:root/read`
+/// with `{ message_id }` (relaycast #772). On-device read state stays the
+/// source of truth for unread; the cursor is only kept moving so other
+/// clients can use it. It is used only after the server shows it: a thread
+/// read whose `parent` carries `unread_reply_count`. A server that answers
+/// the call with 405, 501 or a 404 naming no conversation or thread turns it
+/// off for the session.
+enum DMThreadServerRead {
+    enum Support: Equatable { case unknown, supported, unsupported }
+
+    /// Whether a thread read's `parent` shows the cursor.
+    static func advertised(by parent: JSONObject) -> Bool {
+        parent["unread_reply_count"] is NSNumber
+    }
+
+    /// The cursor the server holds for its caller, from a thread read's `parent`.
+    static func lastRead(in parent: JSONObject) -> String? {
+        guard let id = parent["last_read_reply_id"] as? String, !id.isEmpty else { return nil }
+        return id
+    }
+
+    static func path(conversationID: String, rootID: String) -> String {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        func encoded(_ text: String) -> String { text.addingPercentEncoding(withAllowedCharacters: allowed) ?? text }
+        return "/dm/\(encoded(conversationID))/threads/\(encoded(rootID))/read"
+    }
+
+    /// The reply to move the cursor to: the newest loaded reply, when it is
+    /// past both the server's cursor and the last one sent. Nil when nothing
+    /// would move, so a thread is not recounted for nothing.
+    static func cursor(replies: [RelayMessage], serverLastRead: String?, lastSent: String?) -> String? {
+        guard let newest = replies.filter(\.hasServerID).map(\.id).max(by: SnowflakeOrder.precedes) else { return nil }
+        for known in [serverLastRead, lastSent].compactMap({ $0 }) where !SnowflakeOrder.precedes(known, newest) {
+            return nil
+        }
+        return newest
+    }
+
+    /// What a failed call means for the cursor.
+    enum Failure: Equatable {
+        /// The server has no such route: stop calling it this session.
+        case unsupported
+        /// The server refused this thread or reply: do not resend this cursor.
+        case refused
+        /// A network, rate-limit or server failure: send again next time.
+        case retry
+    }
+
+    static func failure(_ error: Error) -> Failure {
+        guard let failure = error as? RelayAPIError, let status = failure.status else { return .retry }
+        switch status {
+        case 405, 501: return .unsupported
+        // Relaycast names the missing conversation or thread; any other 404
+        // is a route the server does not have.
+        case 404: return ["not_found", "thread_not_found"].contains(failure.code) ? .refused : .unsupported
+        case 400, 403, 409, 422: return .refused
+        default: return .retry
+        }
+    }
+}

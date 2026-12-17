@@ -11,6 +11,12 @@ import SwiftUI
 /// `layered-lead` eight seconds after its DM history is first read;
 /// `-RelayUITestThreadRealtimeInThread` delivers it eight seconds after its
 /// thread is first read. The delivery goes through the app's push handler.
+/// `-RelayUITestThreadPushTap` taps a `layered-lead` thread reply
+/// notification (with `thread_id`) two seconds after the DM list is first
+/// read; `-RelayUITestDMPushTap` taps the same notification without
+/// `thread_id`. Both go through the app's notification tap handler.
+/// `-RelayUITestThreadReadCursor` makes thread reads show the server's read
+/// cursor, and records its POSTs with the reply POSTs as `read>root>message`.
 /// All text is invented; nothing leaves the simulator.
 enum DMThreadsFixture {
     static let me = "ui-test-person"
@@ -27,6 +33,7 @@ enum DMThreadsFixture {
         var posts: [String] = []
         var sent = 0
         var realtimeScheduled = false
+        var tapScheduled = false
     }
     private static let state: State = {
         let state = State()
@@ -39,6 +46,9 @@ enum DMThreadsFixture {
     }
     private static var realtimeOnHistory: Bool { ProcessInfo.processInfo.arguments.contains("-RelayUITestThreadRealtime") }
     private static var realtimeInThread: Bool { ProcessInfo.processInfo.arguments.contains("-RelayUITestThreadRealtimeInThread") }
+    private static var threadPushTap: Bool { ProcessInfo.processInfo.arguments.contains("-RelayUITestThreadPushTap") }
+    private static var dmPushTap: Bool { ProcessInfo.processInfo.arguments.contains("-RelayUITestDMPushTap") }
+    private static var readCursor: Bool { ProcessInfo.processInfo.arguments.contains("-RelayUITestThreadReadCursor") }
 
     private static func message(_ id: String, from sender: String, text: String, at time: String,
                                 thread: String? = nil, replyTo: String? = nil) -> JSONObject {
@@ -112,6 +122,7 @@ enum DMThreadsFixture {
         if path == "/agents/layered-lead" { return agent("layered-lead", cli: "codex") }
         if path == "/inbox" { return RelayUITestReadPosts.inbox([]) }
         if path == "/dm/conversations" {
+            if threadPushTap || dmPushTap { scheduleTap() }
             return [thread(leadConversation, peer: "layered-lead", last: state.history[leadConversation]?.last),
                     thread(skipConversation, peer: "skip", last: state.history[skipConversation]?.last)]
         }
@@ -123,8 +134,12 @@ enum DMThreadsFixture {
         if method == "GET", path.hasPrefix("/messages/"), path.contains("/replies") {
             let root = String(path.dropFirst("/messages/".count).prefix { $0 != "/" })
             guard let (conversation, rows) = state.history.first(where: { $0.value.contains { $0["id"] as? String == root } }),
-                  let parent = withSummaries(rows).first(where: { $0["id"] as? String == root }) else { return nil }
+                  var parent = withSummaries(rows).first(where: { $0["id"] as? String == root }) else { return nil }
             if conversation == leadConversation, root == leadRoot, realtimeInThread { scheduleRealtime() }
+            if readCursor {
+                parent["unread_reply_count"] = 0
+                parent["last_read_reply_id"] = NSNull()
+            }
             return ["parent": parent, "replies": rows.filter { $0["thread_id"] as? String == root }] as JSONObject
         }
         if method == "POST", path.hasPrefix("/messages/"), path.hasSuffix("/replies") {
@@ -144,11 +159,32 @@ enum DMThreadsFixture {
             DispatchQueue.main.async { DMThreadsFixturePosts.shared.update(posts) }
             return answer
         }
+        if method == "POST", readCursor, path.hasPrefix("/dm/"), path.hasSuffix("/read"),
+           let root = path.split(separator: "/").dropLast().last {
+            state.posts.append("read>\(root)>\(body?["message_id"] as? String ?? "-")")
+            DispatchQueue.main.async { DMThreadsFixturePosts.shared.update(posts) }
+            return JSONObject()
+        }
         if method == "POST", let id = RelayUITestReadPosts.messageID(readPath: path) {
             RelayUITestReadPosts.shared.record(id)
             return JSONObject()
         }
         return nil
+    }
+
+    /// Called with the lock held.
+    private static func scheduleTap() {
+        guard !state.tapScheduled else { return }
+        state.tapScheduled = true
+        var info: [AnyHashable: Any] = ["conversation_id": leadConversation, "message_id": "l_reply_1"]
+        if threadPushTap {
+            info["thread_id"] = leadRoot
+            info["reply_to_message_id"] = leadRoot
+        }
+        guard let target = RelayNotificationTarget(info) else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            MainActor.assumeIsolated { RelayPushState.shared.open(target) }
+        }
     }
 
     /// Called with the lock held.
