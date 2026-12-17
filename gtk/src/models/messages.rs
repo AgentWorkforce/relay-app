@@ -3,8 +3,10 @@
 //! id); the recipient's liveness is only a hint shown beside it.
 
 use super::time::relative_ms;
+use agent_relay_node::relay::contract::agents::LocalSession;
 use agent_relay_node::relay::contract::directory::{Recipient, RecipientParams};
 use agent_relay_node::relay::people::{Liveness, MessageState};
+use agent_relay_node::relay::store::SessionKind;
 
 /// How a delivery note reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,6 +41,54 @@ pub fn delivery_note(
             ("Held for approval in Claude Code", DeliveryTone::Waiting)
         }
         Some(MessageState::NoSuchAgent) => ("No such agent", DeliveryTone::Failed),
+    }
+}
+
+/// Why the composer of a session that refuses your messages is off.
+pub const OWNER_INPUT_REFUSED: &str =
+    "GitHub Copilot chats don’t take your messages through Agent Relay. Type in the Copilot chat itself; other agents can still message it.";
+/// The note after a send such a session refused.
+pub const OWNER_INPUT_REFUSED_NOTE: &str =
+    "Refused — GitHub Copilot chats don’t take your messages through Agent Relay";
+
+/// Whether a session of `kind` refuses what you type to it through Agent
+/// Relay. The core gives no per-message or per-session refusal through
+/// the contract: a refused send reads as `picked_up`, like any message
+/// Relaycast no longer holds. A Copilot chat is never spawned by the core,
+/// so it refuses every message of yours (`Native owner input is
+/// unsupported for this session.`); agents still reach it through its
+/// hooks. Every other kind keeps its notes.
+pub fn refuses_owner_input(kind: SessionKind) -> bool {
+    kind == SessionKind::Copilot
+}
+
+/// Whether `endpoint` is the relay address of a session on this computer
+/// that refuses your messages.
+pub fn refuses_owner_input_at(sessions: &[LocalSession], endpoint: &str) -> bool {
+    let endpoint = endpoint.trim();
+    let endpoint = endpoint.strip_prefix('@').unwrap_or(endpoint);
+    sessions.iter().any(|session| {
+        refuses_owner_input(session.target.kind)
+            && session
+                .registration
+                .as_ref()
+                .is_some_and(|registration| registration.address == endpoint)
+    })
+}
+
+/// The note after a send to a session: `delivery_note`, except that a
+/// message Relaycast no longer holds was refused when the session refuses
+/// your messages.
+pub fn session_delivery_note(
+    state: Option<MessageState>,
+    recipient: Option<&Recipient>,
+    refuses_owner_input: bool,
+) -> (&'static str, DeliveryTone) {
+    match state {
+        Some(MessageState::PickedUp) if refuses_owner_input => {
+            (OWNER_INPUT_REFUSED_NOTE, DeliveryTone::Failed)
+        }
+        _ => delivery_note(state, recipient),
     }
 }
 
@@ -172,6 +222,138 @@ mod tests {
         assert_eq!(
             delivery_note(None, Some(&live)),
             ("Sent — delivery unknown", DeliveryTone::Unknown)
+        );
+    }
+
+    fn local(kind: SessionKind, address: Option<&str>) -> LocalSession {
+        use agent_relay_node::relay::contract::agents::SessionRegistration;
+        use agent_relay_node::relay::store::Target;
+        LocalSession {
+            target: Target::new(kind, "s1"),
+            title: "Chat".into(),
+            project: None,
+            directory: None,
+            live: true,
+            running: Some(true),
+            holder: None,
+            updated_at_ms: None,
+            host: None,
+            registration: address.map(|address| SessionRegistration {
+                name: address.split('@').next().unwrap_or_default().into(),
+                address: address.into(),
+                ..SessionRegistration::default()
+            }),
+            delivery_wait: None,
+            suggested_name: "chat".into(),
+        }
+    }
+
+    #[test]
+    fn a_copilot_chat_refuses_what_you_send() {
+        let live = recipient(true, Some("live"), None);
+        assert!(refuses_owner_input(SessionKind::Copilot));
+        assert_eq!(
+            session_delivery_note(Some(MessageState::PickedUp), Some(&live), true),
+            (OWNER_INPUT_REFUSED_NOTE, DeliveryTone::Failed)
+        );
+        assert_eq!(
+            OWNER_INPUT_REFUSED_NOTE,
+            "Refused — GitHub Copilot chats don’t take your messages through Agent Relay"
+        );
+        // Only the state Relaycast no longer holds reads as refused: a
+        // queued or delivered message to it keeps its note.
+        assert_eq!(
+            session_delivery_note(Some(MessageState::Queued), Some(&live), true),
+            (
+                "Queued — not yet handed to the agent",
+                DeliveryTone::Waiting
+            )
+        );
+        assert_eq!(
+            session_delivery_note(Some(MessageState::Delivered), None, true),
+            ("Delivered", DeliveryTone::Delivered)
+        );
+        assert_eq!(
+            session_delivery_note(None, None, true),
+            ("Sent — delivery unknown", DeliveryTone::Unknown)
+        );
+        let sessions = [
+            local(SessionKind::Copilot, Some("copilot-chat@desk")),
+            local(SessionKind::ClaudeTerminal, Some("claude-chat@desk")),
+        ];
+        assert!(refuses_owner_input_at(&sessions, "copilot-chat@desk"));
+        assert!(refuses_owner_input_at(&sessions, " @copilot-chat@desk "));
+        assert!(!refuses_owner_input_at(&sessions, "claude-chat@desk"));
+        assert!(!refuses_owner_input_at(&sessions, "copilot-chat"));
+        assert!(!refuses_owner_input_at(
+            &[local(SessionKind::Copilot, None)],
+            "copilot-chat@desk"
+        ));
+    }
+
+    #[test]
+    fn every_other_session_keeps_its_notes() {
+        // Every kind but Copilot keeps exactly what it said before, with
+        // or without the refusal check.
+        let offline = recipient(true, Some("offline"), None);
+        let live = recipient(true, Some("live"), None);
+        for kind in [
+            SessionKind::Droid,
+            SessionKind::Pi,
+            SessionKind::Omp,
+            SessionKind::Codex,
+            SessionKind::ClaudeTerminal,
+            SessionKind::ClaudeCloud,
+            SessionKind::Grok,
+            SessionKind::GrokOpen,
+            SessionKind::OpenCode,
+            SessionKind::MuseOpen,
+            SessionKind::OpenCodeOpen,
+            SessionKind::Devin,
+            SessionKind::CursorCli,
+            SessionKind::OpenClaw,
+            SessionKind::Hermes,
+            SessionKind::Antigravity,
+        ] {
+            let refuses = refuses_owner_input(kind);
+            assert!(!refuses, "{kind:?}");
+            assert_eq!(
+                session_delivery_note(Some(MessageState::PickedUp), Some(&live), refuses),
+                (
+                    "No longer queued — delivery unconfirmed",
+                    DeliveryTone::Unknown
+                )
+            );
+            assert_eq!(
+                session_delivery_note(Some(MessageState::Queued), Some(&offline), refuses),
+                ("Queued — agent not running", DeliveryTone::Waiting)
+            );
+            assert_eq!(
+                session_delivery_note(Some(MessageState::Queued), Some(&live), refuses),
+                (
+                    "Queued — not yet handed to the agent",
+                    DeliveryTone::Waiting
+                )
+            );
+            for state in [
+                None,
+                Some(MessageState::Delivered),
+                Some(MessageState::HeldForApproval),
+                Some(MessageState::NoSuchAgent),
+            ] {
+                assert_eq!(
+                    session_delivery_note(state, Some(&live), refuses),
+                    delivery_note(state, Some(&live))
+                );
+            }
+        }
+        // `delivery_note` itself never reads a picked-up message as refused.
+        assert_eq!(
+            delivery_note(Some(MessageState::PickedUp), None),
+            (
+                "No longer queued — delivery unconfirmed",
+                DeliveryTone::Unknown
+            )
         );
     }
 

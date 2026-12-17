@@ -2611,6 +2611,53 @@ fn a_send_shows_what_relaycast_holds_and_follows_it(runtime: &tokio::runtime::Ru
     assert!(case.app.open_chats().is_empty());
 }
 
+/// The core refuses what you type to a GitHub Copilot chat: Chat turns
+/// that chat's composer off and says why, a message sent to its address
+/// ends as refused rather than unconfirmed, and other chats keep theirs.
+fn a_copilot_chat_refuses_what_you_type(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::{CHAT_SEND_NOTE, OWNER_INPUT_REFUSED};
+    let case = Case::new(runtime);
+    case.answer(
+        "sessions.list",
+        // `sign_in` waits for three local sessions.
+        json!({"sessions": [
+            local_session("codex", "thread-1", "API work", true, Value::Null),
+            local_session("copilot", "cp-1", "Copilot", true,
+                          json!({"name": "web", "address": "web@desk", "added_by_session": false,
+                                 "push": {"state": "live"}})),
+            local_session("claude-terminal", "c-2", "Other", true,
+                          json!({"name": "other", "address": "other@desk",
+                                 "added_by_session": false, "push": {"state": "live"}})),
+        ]}),
+    );
+    case.sign_in();
+    let shell = case.app.shell().unwrap();
+    let composer = &shell.pages.chat.composer;
+    case.app.show_chat_page(Some("copilot:cp-1"));
+    case.pump(|_| composer.note.text() == OWNER_INPUT_REFUSED);
+    assert!(!composer.send.is_sensitive());
+    assert!(!composer.attach.is_sensitive());
+    assert!(!composer.input.root.is_sensitive());
+    // Another kind of chat keeps its composer.
+    case.app.show_chat_page(Some("claude-terminal:c-2"));
+    case.pump(|_| composer.note.text() == CHAT_SEND_NOTE);
+    assert!(composer.attach.is_sensitive());
+    assert!(composer.input.root.is_sensitive());
+    // Messages: queued reads as before, picked up reads as refused.
+    let chat = case.open_conversation("web@desk");
+    chat.text.buffer().set_text("ship it");
+    case.app.send_chat("web@desk");
+    case.pump(|_| chat.state.borrow().last_send.is_some());
+    assert_eq!(delivery(&chat), "Queued — not yet handed to the agent");
+    case.answer(
+        "roster.get",
+        recipient(Some("live"), Some("picked_up"), true),
+    );
+    let refused = "Refused — GitHub Copilot chats don’t take your messages through Agent Relay";
+    case.pump(|_| delivery(&chat) == refused);
+    assert!(chat.delivery.has_css_class("error"));
+}
+
 fn only_the_shown_conversation_and_unsettled_sends_are_followed(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     case.sign_in();
@@ -3669,6 +3716,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "a_name_no_agent_has_is_said_before_and_after_a_send",
         a_name_no_agent_has_is_said_before_and_after_a_send,
+    ),
+    (
+        "a_copilot_chat_refuses_what_you_type",
+        a_copilot_chat_refuses_what_you_type,
     ),
     (
         "a_send_shows_what_relaycast_holds_and_follows_it",

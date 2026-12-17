@@ -12,9 +12,20 @@ public enum DeliveryTone: Equatable, Sendable {
 /// message's state is what Relaycast holds for it (`roster.get` with its
 /// id); the recipient's liveness is only a hint shown beside it.
 public enum MessageDelivery {
+    /// Why the composer of a session that refuses your messages is off.
+    public static let ownerInputRefused =
+        "GitHub Copilot chats don’t take your messages through Agent Relay. Type in the Copilot chat itself; other agents can still message it."
+    /// The note after a send such a session refused.
+    public static let ownerInputRefusedNote =
+        "Refused — GitHub Copilot chats don’t take your messages through Agent Relay"
+
     /// The note after a send. `recipient` is the latest lookup, for why a
-    /// message is queued.
-    public static func note(_ state: MessageState?, recipient: Recipient?) -> (text: String, tone: DeliveryTone) {
+    /// message is queued. `refusesOwnerInput` is whether the recipient is a
+    /// session that refuses your messages (`SessionKind.refusesOwnerInput`):
+    /// a message Relaycast no longer holds was then refused.
+    public static func note(_ state: MessageState?, recipient: Recipient?,
+                            refusesOwnerInput: Bool = false) -> (text: String, tone: DeliveryTone) {
+        if refusesOwnerInput, state == .pickedUp { return (ownerInputRefusedNote, .failed) }
         switch state {
         case nil: return ("Sent — delivery unknown", .unknown)
         case .queued?:

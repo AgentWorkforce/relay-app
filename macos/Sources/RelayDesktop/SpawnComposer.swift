@@ -9,6 +9,9 @@ struct SpawnComposer: View {
     var localSessionID: String? = nil
     var chatNote: String? = nil
     var isChat = false
+    /// Why the session refuses what you type (a GitHub Copilot chat): the
+    /// box and Send are off and this note says why.
+    var refusal: String? = nil
     @State private var draft = ComposerDraftFlow()
     @State private var localReceipt: MessageState?
     @FocusState private var focused: Bool
@@ -26,10 +29,11 @@ struct SpawnComposer: View {
                     .focused($focused)
                     .zoomPadding(.vertical, 5)
                     .accessibilityLabel(SpawnHandover.composerPlaceholder(name))
-                    .onSubmit { if draft.canSubmitWithReturn { send() } }
+                    .onSubmit { if draft.canSubmitWithReturn, refusal == nil { send() } }
+                    .disabled(refusal != nil)
                 Button(sendLabel, action: send)
                     .buttonStyle(AgentRelayPrimaryButtonStyle())
-                    .disabled(!draft.canSend)
+                    .disabled(!draft.canSend || refusal != nil)
             }
             .zoomPadding(.leading, 14).zoomPadding(.trailing, 6).zoomPadding(.vertical, 6)
             .background(CloudTheme.card, in: AgentRelayButtonShape(radius: 20))
@@ -78,10 +82,14 @@ struct SpawnComposer: View {
         if let error = draft.error {
             Text(error).zoomFont(.caption).foregroundStyle(.red)
         } else if let localReceipt {
-            Text(MessageDelivery.note(localReceipt, recipient: nil).text)
-                .zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+            let note = MessageDelivery.note(localReceipt, recipient: nil, refusesOwnerInput: refusal != nil)
+            Text(note.text).zoomFont(.caption)
+                .foregroundStyle(refusal != nil && note.tone == .failed ? Color.red : CloudTheme.secondary)
         } else if let address, let note = relay.deliveryNote(at: address) {
-            Text(note.text).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
+            Text(note.text).zoomFont(.caption)
+                .foregroundStyle(refusal != nil && note.tone == .failed ? Color.red : CloudTheme.secondary)
+        } else if let refusal {
+            Text(refusal).zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
         } else if let address, isChat, localSessionID == nil,
                   let warning = relay.recipient(at: address).flatMap(MessageDelivery.warning) {
             Text(warning).zoomFont(.caption).foregroundStyle(CloudTheme.warning)
@@ -91,7 +99,7 @@ struct SpawnComposer: View {
     }
 
     private func send() {
-        guard let attempt = draft.begin(to: draftEndpoint, relay: relay) else { return }
+        guard refusal == nil, let attempt = draft.begin(to: draftEndpoint, relay: relay) else { return }
         localReceipt = nil
         Task {
             let result: RelayModel.SendMessageResult

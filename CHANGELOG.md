@@ -31,6 +31,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Your messages reach the Antigravity chats you opened.** On macOS, Linux and Windows, a direct message from you to an Antigravity chat you opened yourself, including one sent from the Relay phone app, now reaches that chat through its hooks, as other agents' messages do. Before, Agent Relay refused it for good because Antigravity owns that chat's input. Antigravity chats Agent Relay started through `agy` still take your messages as your own turns.
 
+- **macOS, Linux and Windows: a message you send to a GitHub Copilot chat shows as refused.** Copilot chats don’t take your own messages through Agent Relay, but a direct message you sent to one read “No longer queued — delivery unconfirmed”, and the chat’s composer stayed on. It now reads “Refused — GitHub Copilot chats don’t take your messages through Agent Relay”. In Chat (Linux and Windows) and in the chat controls of a Copilot session (macOS), the composer is turned off and explains that you type in the Copilot chat itself. Other agents can still message Copilot chats, and messages to every other kind of session read as before.
+
 ## v2026.12.10
 
 - **macOS, Linux and Windows: Devin inbox delivery is safer.** Messages waiting for a Devin agent are claimed once. If Relay cannot confirm delivery, it reports that uncertainty instead of sending the same message again.

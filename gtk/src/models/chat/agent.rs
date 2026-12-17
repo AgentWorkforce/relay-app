@@ -175,8 +175,18 @@ impl ChatAgent {
         }
     }
 
+    /// Whether its session on this computer refuses what you type to it
+    /// (a GitHub Copilot chat): its composer is off, with why.
+    pub fn refuses_owner_input(&self) -> bool {
+        self.local()
+            .is_some_and(|(_, session)| refuses_owner_input(session.target.kind))
+    }
+
     /// The note under the composer before anything is sent.
     pub fn composer_note(&self) -> String {
+        if self.refuses_owner_input() && self.activity != ChatActivity::Ended {
+            return OWNER_INPUT_REFUSED.into();
+        }
         // The core's reason a message would wait (a question the session
         // is asking, a busy turn) comes first: it is why a queue stalls.
         if let Some(wait) = self
@@ -214,7 +224,9 @@ impl ChatAgent {
 
     /// Whether the composer can send to it.
     pub fn can_send(&self) -> bool {
-        self.activity != ChatActivity::Ended && (self.local().is_some() || self.address().is_some())
+        self.activity != ChatActivity::Ended
+            && !self.refuses_owner_input()
+            && (self.local().is_some() || self.address().is_some())
     }
 
     /// Whether it is the cloud Skip lead, which coordinates the team's

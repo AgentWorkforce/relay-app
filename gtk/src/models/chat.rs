@@ -4,8 +4,8 @@
 //! The Mac's `ChatModel` matches this word for word.
 
 use super::{
-    cloud_session_url, session_key, source_name, uploaded_session_url, LocalSessionRow,
-    SpawnHandover,
+    cloud_session_url, refuses_owner_input, session_key, source_name, uploaded_session_url,
+    LocalSessionRow, SpawnHandover, OWNER_INPUT_REFUSED,
 };
 use agent_relay_node::relay::activity::AgentTurn;
 use agent_relay_node::relay::contract::agents::{LocalSession, SessionHolder, SessionRegistration};

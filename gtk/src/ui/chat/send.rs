@@ -6,8 +6,9 @@
 use super::super::app::App;
 use crate::bridge::CoreError;
 use crate::models::{
-    chat_attachment_lines, delivery_note, recipient_params, CHAT_FILES_NEED_CORE, CHAT_JOINING,
-    CHAT_NO_ROUTE, CHAT_SENDING, CHAT_SEND_UNCONFIRMED,
+    chat_attachment_lines, recipient_params, session_delivery_note, DeliveryTone,
+    CHAT_FILES_NEED_CORE, CHAT_JOINING, CHAT_NO_ROUTE, CHAT_SENDING, CHAT_SEND_UNCONFIRMED,
+    OWNER_INPUT_REFUSED,
 };
 use agent_relay_node::relay::contract::agents::RegisterParams;
 use agent_relay_node::relay::contract::directory::{SendParams, SentMessage};
@@ -34,6 +35,12 @@ impl App {
         let Some(agent) = self.chat_agent(&key) else {
             return;
         };
+        // The core refuses what you type to it: nothing is sent, and what
+        // is typed stays.
+        if agent.refuses_owner_input() {
+            self.with_chat(|page| page.composer.note.set_text(OWNER_INPUT_REFUSED));
+            return;
+        }
         // How the message reaches the agent is settled before the box
         // changes: with no way to it, what is typed stays and the box
         // stays usable.
@@ -131,7 +138,15 @@ impl App {
                     app.chat_send_interrupted(&key, &body);
                 }
                 Ok(sent) => {
-                    let (note, _) = delivery_note(sent.recipient.message, Some(&sent.recipient));
+                    let refused = app
+                        .chat_agent(&key)
+                        .is_some_and(|agent| agent.refuses_owner_input());
+                    let (note, tone) = session_delivery_note(
+                        sent.recipient.message,
+                        Some(&sent.recipient),
+                        refused,
+                    );
+                    let failed = refused && tone == DeliveryTone::Failed;
                     let note = if app
                         .with_chat(|page| page.unsent_files.replace(false))
                         .unwrap_or(false)
@@ -146,6 +161,9 @@ impl App {
                         if page.selected.borrow().as_deref() == Some(key.as_str()) {
                             page.thread.set_status(Some(note.to_string()));
                             page.composer.note.set_text(note);
+                            if failed {
+                                page.composer.note.add_css_class("error");
+                            }
                         }
                     });
                     app.render_chat();

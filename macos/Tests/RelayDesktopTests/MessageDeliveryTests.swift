@@ -23,6 +23,48 @@ final class MessageDeliveryTests: XCTestCase {
         XCTAssertEqual(MessageDelivery.note(nil, recipient: live).text, "Sent — delivery unknown")
     }
 
+    func testACopilotChatRefusesWhatYouSend() {
+        let live = Recipient(agent: agent(.live), known: true)
+        XCTAssertTrue(SessionKind.copilot.refusesOwnerInput)
+        let session = LocalSession(live: true, suggestedName: "copilot", target: Target(id: "c", kind: .copilot), title: "Chat")
+        XCTAssertTrue(session.refusesOwnerInput)
+        let refused = MessageDelivery.note(.pickedUp, recipient: live, refusesOwnerInput: true)
+        XCTAssertEqual(refused.text, "Refused — GitHub Copilot chats don’t take your messages through Agent Relay")
+        XCTAssertEqual(refused.tone, .failed)
+        XCTAssertEqual(MessageDelivery.ownerInputRefused,
+                       "GitHub Copilot chats don’t take your messages through Agent Relay. Type in the Copilot chat itself; other agents can still message it.")
+        // Only the state Relaycast no longer holds reads as refused.
+        XCTAssertEqual(MessageDelivery.note(.queued, recipient: live, refusesOwnerInput: true).text,
+                       "Queued — not yet handed to the agent")
+        XCTAssertEqual(MessageDelivery.note(.delivered, recipient: nil, refusesOwnerInput: true).text, "Delivered")
+        XCTAssertEqual(MessageDelivery.note(nil, recipient: nil, refusesOwnerInput: true).text, "Sent — delivery unknown")
+    }
+
+    func testEveryOtherSessionKeepsItsNotes() {
+        let live = Recipient(agent: agent(.live), known: true)
+        let offline = Recipient(agent: agent(.offline), known: true)
+        for kind in SessionKind.allCases where kind != .copilot {
+            let refuses = LocalSession(live: true, suggestedName: "agent", target: Target(id: "k", kind: kind),
+                                       title: "Agent").refusesOwnerInput
+            XCTAssertFalse(refuses, "\(kind)")
+            let pickedUp = MessageDelivery.note(.pickedUp, recipient: live, refusesOwnerInput: refuses)
+            XCTAssertEqual(pickedUp.text, "No longer queued — delivery unconfirmed", "\(kind)")
+            XCTAssertEqual(pickedUp.tone, .unknown, "\(kind)")
+            let queuedOffline = MessageDelivery.note(.queued, recipient: offline, refusesOwnerInput: refuses)
+            XCTAssertEqual(queuedOffline.text, "Queued — agent not running", "\(kind)")
+            XCTAssertEqual(queuedOffline.tone, .waiting, "\(kind)")
+            let queued = MessageDelivery.note(.queued, recipient: live, refusesOwnerInput: refuses)
+            XCTAssertEqual(queued.text, "Queued — not yet handed to the agent", "\(kind)")
+            XCTAssertEqual(queued.tone, .waiting, "\(kind)")
+            for state in [nil, .delivered, .heldForApproval, .noSuchAgent] as [MessageState?] {
+                let checked = MessageDelivery.note(state, recipient: live, refusesOwnerInput: refuses)
+                let before = MessageDelivery.note(state, recipient: live)
+                XCTAssertEqual(checked.text, before.text, "\(kind)")
+                XCTAssertEqual(checked.tone, before.tone, "\(kind)")
+            }
+        }
+    }
+
     func testARecipientThatIsNotRunningIsWarnedAbout() {
         XCTAssertNil(MessageDelivery.warning(for: Recipient(agent: agent(.live), known: true)))
         XCTAssertNil(MessageDelivery.warning(for: Recipient(agent: agent(.idle), known: true)))

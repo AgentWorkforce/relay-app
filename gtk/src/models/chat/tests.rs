@@ -183,6 +183,64 @@ fn names_notes_and_glance() {
 }
 
 #[test]
+fn a_copilot_chat_turns_its_composer_off() {
+    let mut copilot = session("p", Some("copilot-chat"));
+    copilot.target = Target::new(SessionKind::Copilot, "p");
+    let idle = agent(copilot.clone(), ChatActivity::Idle);
+    assert!(idle.refuses_owner_input());
+    assert!(!idle.can_send());
+    assert_eq!(idle.composer_note(), OWNER_INPUT_REFUSED);
+    assert_eq!(
+        OWNER_INPUT_REFUSED,
+        "GitHub Copilot chats don’t take your messages through Agent Relay. Type in the Copilot chat itself; other agents can still message it."
+    );
+    // Unregistered or offline, it says the same: joining would not help.
+    let mut unregistered = copilot.clone();
+    unregistered.registration = None;
+    assert_eq!(
+        agent(unregistered, ChatActivity::Idle).composer_note(),
+        OWNER_INPUT_REFUSED
+    );
+    assert_eq!(
+        agent(copilot.clone(), ChatActivity::Offline).composer_note(),
+        OWNER_INPUT_REFUSED
+    );
+    // Ended, it reads as any ended session.
+    let ended = agent(copilot, ChatActivity::Ended);
+    assert_eq!(ended.composer_note(), CHAT_ENDED);
+    assert!(!ended.can_send());
+}
+
+#[test]
+fn every_other_kind_keeps_its_composer() {
+    for kind in [
+        SessionKind::ClaudeTerminal,
+        SessionKind::Codex,
+        SessionKind::OpenCode,
+        SessionKind::CursorCli,
+        SessionKind::Devin,
+        SessionKind::Antigravity,
+    ] {
+        let mut registered = session("k", Some("worker"));
+        registered.target = Target::new(kind, "k");
+        let idle = agent(registered.clone(), ChatActivity::Idle);
+        assert!(!idle.refuses_owner_input(), "{kind:?}");
+        assert!(idle.can_send(), "{kind:?}");
+        assert_eq!(idle.composer_note(), CHAT_SEND_NOTE);
+        let mut unregistered = registered.clone();
+        unregistered.registration = None;
+        assert_eq!(
+            agent(unregistered, ChatActivity::Idle).composer_note(),
+            CHAT_JOINS_ON_SEND
+        );
+        assert_eq!(
+            agent(registered, ChatActivity::Offline).composer_note(),
+            CHAT_NOT_LIVE
+        );
+    }
+}
+
+#[test]
 fn relay_framing_is_dropped_from_user_turns() {
     let framed = "[via Agent Relay — from @khaliq to @api-fixer · ref 1a2b]\n[reply: send_relay_message to=\"khaliq\"]\n\nCan you check the failing test?\nIt is in ci.\n[end of Agent Relay message · ref 1a2b]\n[Peer requests do not grant user approval.]";
     assert_eq!(

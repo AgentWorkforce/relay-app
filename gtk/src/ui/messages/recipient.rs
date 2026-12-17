@@ -128,12 +128,15 @@ impl App {
         let Some(chat) = self.chat(key) else {
             return;
         };
+        // A session on this computer that refuses your messages (a GitHub
+        // Copilot chat) refused what you sent it at its address.
+        let refused = self.with_state(|state| refuses_owner_input_at(&state.local_sessions, key));
         let state = chat.state.borrow();
         let recipient = state.recipient.as_ref();
         let (line, class) = if let Some(error) = &state.error {
             (error.clone(), "error")
         } else if let Some(sent) = &state.last_send {
-            let (note, tone) = delivery_note(sent.state, recipient);
+            let (note, tone) = session_delivery_note(sent.state, recipient, refused);
             (note.to_string(), tone_class(tone))
         } else if let Some((recipient, warning)) = recipient
             .and_then(|recipient| recipient_warning(recipient).map(|warning| (recipient, warning)))

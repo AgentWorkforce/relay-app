@@ -221,7 +221,8 @@ struct LocalTranscriptView: View {
             if registration != nil || (session.live && relay.workspace != nil) {
                 SpawnComposer(relay: relay, name: registration?.alias ?? registration?.name ?? session.suggestedName,
                               address: registration?.address, localSessionID: session.id,
-                              chatNote: chatNote(session), isChat: true)
+                              chatNote: chatNote(session), isChat: true,
+                              refusal: session.refusesOwnerInput ? MessageDelivery.ownerInputRefused : nil)
             } else {
                 Text(relay.switchHelp(session, presence: relay.presence(of: session)))
                     .zoomFont(.caption).foregroundStyle(CloudTheme.secondary).zoomPadding(12)

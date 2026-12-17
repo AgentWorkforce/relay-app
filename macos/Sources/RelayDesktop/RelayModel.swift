@@ -1113,7 +1113,15 @@ final class RelayModel {
     func deliveryNote(at raw: String) -> (text: String, tone: DeliveryTone)? {
         let endpoint = Self.endpoint(raw)
         guard let lastSend, lastSend.endpoint == endpoint else { return nil }
-        return MessageDelivery.note(lastSend.state, recipient: recipient(at: endpoint))
+        return MessageDelivery.note(lastSend.state, recipient: recipient(at: endpoint),
+                                    refusesOwnerInput: refusesOwnerInput(at: endpoint))
+    }
+
+    /// Whether `raw` is the relay address of a session on this computer
+    /// that refuses your messages (a GitHub Copilot chat).
+    func refusesOwnerInput(at raw: String) -> Bool {
+        let endpoint = Self.endpoint(raw)
+        return sessions.contains { $0.refusesOwnerInput && $0.registration?.address == endpoint }
     }
 
     /// The composer moved on from its last send (a new message is being

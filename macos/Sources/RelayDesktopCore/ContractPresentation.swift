@@ -203,6 +203,21 @@ extension LocalSession {
     /// registered session whose window has closed is not running, and is
     /// hidden like any ended session.
     public var needsOpenCodeRestart: Bool { !live && running != false && target.kind == .opencodeOpen }
+
+    /// Whether the core refuses what you type to this session (see
+    /// `SessionKind.refusesOwnerInput`): its composer is off, with why.
+    public var refusesOwnerInput: Bool { target.kind.refusesOwnerInput }
+}
+
+extension SessionKind {
+    /// Whether a session of this kind refuses what you type to it through
+    /// Agent Relay. The core gives no per-message or per-session refusal
+    /// through the contract: a refused send reads as `pickedUp`, like any
+    /// message Relaycast no longer holds. A Copilot chat is never spawned
+    /// by the core, so it refuses every message of yours ("Native owner
+    /// input is unsupported for this session."); agents still reach it
+    /// through its hooks. Every other kind keeps its notes.
+    public var refusesOwnerInput: Bool { self == .copilot }
 }
 
 extension Target {

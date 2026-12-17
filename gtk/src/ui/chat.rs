@@ -433,6 +433,11 @@ impl App {
         page.composer
             .send
             .set_sensitive(agent.can_send() && !page.sending.get());
+        // A session that refuses what you type (a GitHub Copilot chat) has
+        // its box and paperclip off too; the note says why.
+        let takes_input = !agent.refuses_owner_input();
+        page.composer.input.root.set_sensitive(takes_input);
+        page.composer.attach.set_sensitive(takes_input);
         if !page.sending.get() && page.thread.status().is_none() {
             page.composer.note.set_text(&agent.composer_note());
         }
