@@ -693,6 +693,21 @@ final class AppModel {
                     accountId: account, profileId: AppInfo.profileID, siteUrl: site, workspaceId: workspace)
                 return try? await self.client.accountFeedHeaders(params).headers
             }
+            // Quitting to update stops the core unless agents stay
+            // connected after quitting (`shutdown`).
+            AppUpdater.shared.restartStopsAgents = { [weak self] in
+                self?.keepsAgentsConnectedAfterQuit == false ? AppAutoInstall.agentsStopOnQuit : nil
+            }
+            AppUpdater.shared.handover = { [weak self] in
+                (AppAutoInstall.spawning(dataDirectory: AppInfo.dataDirectory), self?.status?.stage == .uploading)
+            }
+            // Clicking opens Software updates; its buttons are Later (while
+            // an install is scheduled) and Update now.
+            AppUpdater.shared.notify = { [weak self] body, scheduled in
+                self?.show(
+                    CoreNotification(body: body, link: AppAutoInstall.settingsLink, title: "Agent Relay update"),
+                    category: scheduled ? AppAutoInstall.scheduledCategory : AppAutoInstall.category)
+            }
         }
         relay.model = self
         savedSessionViews = SavedSessionViews(data: defaults.data(forKey: SavedSessionViews.preferenceKey))
@@ -1784,11 +1799,12 @@ final class AppModel {
     /// Permission is asked when the first notification arrives, so macOS
     /// prompts with something to show; later calls answer from the
     /// person's saved choice without prompting.
-    private func show(_ notification: CoreNotification) {
+    private func show(_ notification: CoreNotification, category: String? = nil) {
         guard notificationsAvailable else { return }
         let content = UNMutableNotificationContent()
         content.title = notification.title
         content.body = notification.body
+        if let category { content.categoryIdentifier = category }
         if let link = notification.link { content.userInfo = ["link": link] }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { [weak self] granted, _ in

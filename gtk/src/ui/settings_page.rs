@@ -299,7 +299,7 @@ impl App {
             self.on(App::update_action),
         );
         action.set_sensitive(!state.busy());
-        accessory.append(&action);
+        self.append_update_actions(&accessory, &action);
         let icon_name = match state {
             UpdateState::UpToDate => "emblem-ok-symbolic",
             UpdateState::Available | UpdateState::Downloading => {
@@ -323,19 +323,7 @@ impl App {
         );
         group.append(&row);
         settings_divider(&group, 62);
-        let weak = self.downgrade();
-        group.append(&toggle_row(
-            "Automatically check for updates",
-            "Check once a day while Agent Relay is running. You choose when to install an available update.",
-            "alarm-symbolic",
-            self.prefs().automatically_checks_for_updates(),
-            true,
-            move |enabled| {
-                if let Some(app) = weak.upgrade() {
-                    app.set_auto_update(enabled);
-                }
-            },
-        ));
+        group.append(&self.automatic_check_row());
         settings_divider(&group, 62);
         group.append(&self.beta_update_row(state));
         column.append(&section);

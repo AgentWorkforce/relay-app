@@ -713,6 +713,13 @@ private struct SoftwareUpdateSettingsRow: View {
                         .zoomPadding(.top, 7)
                 }
 
+                if updater.state.isAvailable, updater.automaticInstallVersion != nil {
+                    Button("Later") { updater.automaticInstallLater() }
+                        .buttonStyle(SettingsActionStyle(prominent: false))
+                        .controlSize(.regular)
+                        .fixedSize()
+                }
+
                 Button(actionTitle) { performAction() }
                     .disabled(updater.isBusy)
                     .buttonStyle(SettingsActionStyle(prominent: updater.state.isAvailable))
@@ -723,12 +730,23 @@ private struct SoftwareUpdateSettingsRow: View {
 
             SettingsDivider()
 
-            SettingsToggleRow(
-                title: "Automatically check for updates",
-                detail: "Check once a day while Agent Relay is running. You choose when to install an available update.",
-                systemImage: "clock.arrow.circlepath",
-                isOn: $updater.automaticallyChecksForUpdates
-            )
+            // A build that installs updates by itself always checks.
+            if updater.installsAutomatically {
+                SettingsToggleRow(
+                    title: "Automatically check for updates",
+                    detail: AppAutoInstall.settingDetail,
+                    systemImage: "clock.arrow.circlepath",
+                    isOn: .constant(true)
+                )
+                .disabled(true)
+            } else {
+                SettingsToggleRow(
+                    title: "Automatically check for updates",
+                    detail: "Check once a day while Agent Relay is running. You choose when to install an available update.",
+                    systemImage: "clock.arrow.circlepath",
+                    isOn: $updater.automaticallyChecksForUpdates
+                )
+            }
 
             SettingsDivider()
 
@@ -742,6 +760,12 @@ private struct SoftwareUpdateSettingsRow: View {
             .onChange(of: updater.includeBetaReleases) {
                 Task { await updater.checkForUpdates() }
             }
+        }
+        // The notification's Update now asks here, as Update does.
+        .task(id: updater.confirmsUpdate) {
+            guard updater.confirmsUpdate else { return }
+            updater.confirmsUpdate = false
+            performAction()
         }
         .confirmationDialog("Update Agent Relay now?", isPresented: $isConfirmingUpdate) {
             if case let .available(release) = updater.state {
@@ -776,7 +800,7 @@ private struct SoftwareUpdateSettingsRow: View {
         case let .upToDate(date):
             return "You’re running version \(AppInfo.version). No newer release is available. Checked \(date.formatted(date: .omitted, time: .shortened))."
         case .available:
-            return "Install this update and reopen Agent Relay."
+            return updater.automaticInstallMessage ?? "Install this update and reopen Agent Relay."
         case .downloading:
             return "Downloading and verifying the update…"
         case .installing:

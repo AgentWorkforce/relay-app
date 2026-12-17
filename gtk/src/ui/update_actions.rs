@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 /// What finishing an update left.
-enum Updated {
+pub(super) enum Updated {
     /// The new version's launcher, which replaces this process.
     Installed(PathBuf),
     /// The verified package, for the package manager.
@@ -25,7 +25,7 @@ enum Updated {
 
 /// What a cloud feed request needs from the app, taken on the main thread:
 /// the signed-in account's pins and the core that signs for them.
-struct FeedAuth {
+pub(super) struct FeedAuth {
     workspace: Option<String>,
     account: Option<String>,
     bridge: Bridge,
@@ -60,7 +60,7 @@ impl FeedAuth {
 /// Runs `body` with this system's [`updates::Host`]: for a build with a
 /// cloud release feed, with the built-in site's feed (headers from
 /// `auth`); otherwise with none, so GitHub is read.
-fn with_host<T>(
+pub(super) fn with_host<T>(
     auth: &FeedAuth,
     body: impl FnOnce(&updates::Host<'_>) -> Result<T, updates::UpdateError>,
 ) -> Result<T, updates::UpdateError> {
@@ -83,7 +83,7 @@ impl App {
     // Updates.
 
     /// The signed-in account's pins and the core, for [`FeedAuth`].
-    fn feed_auth(&self) -> FeedAuth {
+    pub(super) fn feed_auth(&self) -> FeedAuth {
         let account = self.with_state(|state| state.account());
         FeedAuth {
             workspace: account.workspace_id,
@@ -99,7 +99,12 @@ impl App {
         if self.with_state(|state| state.update_state.busy()) {
             return;
         }
-        if !user && !self.prefs().automatically_checks_for_updates() {
+        // A build that installs updates by itself checks whatever the
+        // preference says; see `auto_update`.
+        if !user
+            && !self.prefs().automatically_checks_for_updates()
+            && !super::auto_update::enabled()
+        {
             return;
         }
         self.update_state(|state| state.update_state = UpdateState::Checking);
@@ -147,6 +152,7 @@ impl App {
                     app.render_chrome();
                     app.render_settings();
                 }
+                app.automatic_update_checked();
             },
         );
     }
@@ -194,7 +200,11 @@ impl App {
         }
     }
 
-    fn install_update(&self, release: Release, kind: InstallKind) {
+    pub(super) fn install_update(&self, release: Release, kind: InstallKind) {
+        // One install at a time: a second would replace the first's files.
+        if self.with_state(|state| state.update_state.busy()) {
+            return;
+        }
         self.record(
             TelemetryOperation::UpdateInstall,
             TelemetryOutcome::Started,
@@ -202,6 +212,11 @@ impl App {
         );
         self.update_state(|state| state.update_state = UpdateState::Downloading);
         self.render_settings();
+        // The person chose Update: no automatic install meanwhile, and one
+        // already downloaded and verified is installed from what it kept.
+        if self.automatic_update_chosen(&release, kind) {
+            return;
+        }
         let auth = self.feed_auth();
         self.blocking(
             move || -> Result<Updated, updates::UpdateError> {
@@ -220,7 +235,7 @@ impl App {
         );
     }
 
-    fn update_finished(&self, result: Result<Updated, updates::UpdateError>) {
+    pub(super) fn update_finished(&self, result: Result<Updated, updates::UpdateError>) {
         match result {
             Err(error) => {
                 self.record(
@@ -228,6 +243,7 @@ impl App {
                     TelemetryOutcome::Failed,
                     Some(TelemetryFailure::UpdateFailed),
                 );
+                self.automatic_update_failed(&error.to_string());
                 self.update_state(|state| {
                     state.update_state = UpdateState::Failed;
                     state.update_message = Some(error.to_string());
@@ -299,6 +315,7 @@ impl App {
         let Err(error) = self.relaunch_into(&launcher, &background) else {
             return;
         };
+        self.automatic_update_failed(&error.to_string());
         self.update_state(|state| {
             state.update_state = UpdateState::Failed;
             state.update_message = Some(format!(

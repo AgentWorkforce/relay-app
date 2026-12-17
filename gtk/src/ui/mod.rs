@@ -10,6 +10,7 @@
 //! | `relay` | The listings every surface shares, and switching sessions on the relay |
 //! | `settings_page` | Every Settings pane and the background service |
 //! | `usage` | Desktop usage events and search debouncing |
+//! | `auto_update` | Automatic installs of stable releases for the build profiles that opt in |
 //! | `update_actions` | Checking, downloading, installing, and reporting software updates |
 //! | `pages` | The pages' roots in the page stack, and what they keep across redraws |
 //! | `sessions_page` | My sessions: upload stages, the sessions list, uploading and stopping |
@@ -91,6 +92,7 @@ mod tools;
 pub mod transcript;
 mod transcript_notes;
 pub mod tray;
+mod auto_update;
 mod update_actions;
 mod upload_actions;
 mod uploader_safety_net;

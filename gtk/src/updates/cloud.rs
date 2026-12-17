@@ -315,6 +315,12 @@ pub(super) fn archive_bytes(release: &Release, host: &Host<'_>) -> Result<Vec<u8
     }
 }
 
+/// Downloads and verifies `release`'s per-user archive without installing
+/// it: Update now downloads it again (Windows stages and switches at once).
+pub fn verify_archive(release: &Release, host: &Host<'_>) -> Result<(), UpdateError> {
+    archive_bytes(release, host).map(|_| ())
+}
+
 /// The verified Debian package of `release` and its file name.
 pub(super) fn package_bytes(
     release: &Release,

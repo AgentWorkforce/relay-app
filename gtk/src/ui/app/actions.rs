@@ -6,7 +6,7 @@ use super::*;
 impl App {
     /// The actions the tray, notifications and keyboard shortcuts reach.
     pub fn install_actions(&self, application: &gtk::Application) {
-        let simple: [(&str, Action); 13] = [
+        let simple: [(&str, Action); 16] = [
             ("show", |app| app.show_window()),
             ("sessions", |app| app.go(Page::Sessions)),
             ("settings", |app| app.go(Page::Settings(Pane::General))),
@@ -18,6 +18,9 @@ impl App {
             ("message", |app| app.show_message_composer("")),
             ("chat", |app| app.show_chat_page(None)),
             ("check-updates", |app| app.check_updates(true)),
+            ("update-now", |app| app.update_action()),
+            ("update-later", |app| app.automatic_update_later()),
+            ("update-settings", |app| app.show_update_settings()),
             ("sign-in", |app| app.sign_in(false, None)),
             ("quit", |app| app.quit()),
         ];
@@ -30,8 +33,11 @@ impl App {
         let open_link = gio::SimpleAction::new("open-link", Some(glib::VariantTy::STRING));
         let weak = self.downgrade();
         open_link.connect_activate(move |_, value| {
-            if let (Some(app), Some(url)) = (weak.upgrade(), value.and_then(|value| value.str())) {
-                app.open_url(url);
+            match (weak.upgrade(), value.and_then(|value| value.str())) {
+                // An update notification on Windows, which carries only a link.
+                (Some(app), Some(super::super::auto_update::SETTINGS_LINK)) => app.show_update_settings(),
+                (Some(app), Some(url)) => app.open_url(url),
+                _ => {}
             }
         });
         application.add_action(&open_link);
