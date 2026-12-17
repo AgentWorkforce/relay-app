@@ -7,8 +7,11 @@ use super::ANNOUNCE_BUDGET;
 use crate::account::Account;
 use crate::claude_attestation::FIELD;
 use crate::copilot_dispatch::{
-    binding_current, classified, forward, protocol::request_valid,
-    protocol::transport_capabilities, refusal_class,
+    binding_current, classified, forward, helper_outdated,
+    peer::{mismatch, HELPER_OUTDATED},
+    protocol::request_valid,
+    protocol::transport_capabilities,
+    refusal_class, CURSOR_RESTART,
 };
 use crate::cursor_guide::IDENTITY_TOOLS;
 use crate::desktop_identity::Identities;
@@ -316,16 +319,18 @@ pub(super) struct Envelope {
 }
 
 /// Whether process `pid` is this build's helper, run as `mcp.json` names
-/// it for `binding`.
+/// it for `binding`. A helper still running from before an update is
+/// refused as [`HELPER_OUTDATED`], any other caller as
+/// `native_peer_unavailable`.
 fn helper_peer(
     installer: &Installer,
     binding: &Binding,
     pid: i32,
     uid: u32,
     table: &dyn ProcessTable,
-) -> bool {
+) -> Result<(), &'static str> {
     let Some(caller) = table.process(pid).filter(|p| p.uid == uid) else {
-        return false;
+        return Err("native_peer_unavailable");
     };
     let expected = super::arguments(
         binding,
@@ -334,9 +339,19 @@ fn helper_peer(
     );
     let same =
         |actual: &Path| same_file::is_same_file(actual, installer.cursor_helper()).unwrap_or(false);
-    table.executable(pid).is_some_and(|actual| same(&actual))
-        && table.arguments(pid).get(1..) == Some(expected.as_slice())
-        && table.process(pid) == Some(caller)
+    if !table.executable(pid).is_some_and(|actual| same(&actual))
+        || table.arguments(pid).get(1..) != Some(expected.as_slice())
+    {
+        return Err(mismatch(
+            table,
+            pid,
+            super::SUBCOMMAND,
+            "native_peer_unavailable",
+        ));
+    }
+    (table.process(pid) == Some(caller))
+        .then_some(())
+        .ok_or("native_peer_unavailable")
 }
 
 /// [`super::ROUTE`]: one MCP request from the `cursor-mcp` helper.
@@ -474,8 +489,16 @@ impl Dispatch {
             .unwrap_or_default()
             .to_owned();
         let (pid, uid) = self.caller;
-        if !helper_peer(&self.installer, &self.envelope.binding, pid, uid, table) {
-            return refusal(&id, "native_peer_unavailable");
+        match helper_peer(&self.installer, &self.envelope.binding, pid, uid, table) {
+            Ok(()) => {}
+            // Still refused; only the chat learns to restart a helper left
+            // running by an update. No class: an older helper would replace
+            // a classified message.
+            Err(HELPER_OUTDATED) => {
+                log_refusal(HELPER_OUTDATED);
+                return helper_outdated(&id, CURSOR_RESTART);
+            }
+            Err(class) => return refusal(&id, class),
         }
         if let Err(class) = self.current() {
             return refusal(&id, class);

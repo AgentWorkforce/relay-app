@@ -110,6 +110,7 @@ pub(crate) const REFUSAL_CLASSES: &[&str] = &[
     // Peer verification.
     "native_platform_unavailable",
     "native_peer_unavailable",
+    "native_helper_outdated",
     "native_chat_unavailable",
     // Approval journal.
     "native_control_unavailable",
@@ -178,6 +179,28 @@ pub(crate) fn classified(mut reply: serde_json::Value, class: &str) -> serde_jso
         reply["error"]["data"] = serde_json::json!({ "class": refusal_class(class) });
     }
     reply
+}
+
+/// How each client restarts its Agent Relay MCP server, for
+/// [`helper_outdated`].
+pub(crate) const COPILOT_RESTART: &str = "in Copilot: MCP: List Servers → Agent Relay → Restart";
+pub(crate) const CURSOR_RESTART: &str =
+    "in Cursor: Cursor Settings → Tools & MCP → turn Agent Relay off and on again";
+pub(crate) const ANTIGRAVITY_RESTART: &str =
+    "in Antigravity: the agent panel's … menu → MCP Servers → Manage MCP Servers → Refresh";
+
+/// The reply to a helper refused as [`peer::HELPER_OUTDATED`]: one still
+/// running from before an update. Core answers with it as a successful
+/// route reply, so every helper version passes it to the chat unchanged.
+/// It names no `data.class`: an older Cursor helper would replace a
+/// classified message with its generic text.
+pub(crate) fn helper_outdated(id: &serde_json::Value, restart: &str) -> serde_json::Value {
+    let message = format!(
+        "Agent Relay was updated while this chat's Agent Relay MCP server kept running the \
+         previous version. Nothing was sent. Restart the Agent Relay MCP server ({restart}), \
+         then retry."
+    );
+    serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":message}})
 }
 
 mod route;

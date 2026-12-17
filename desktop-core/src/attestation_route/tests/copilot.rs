@@ -2,6 +2,10 @@ use super::*;
 mod presence;
 pub(crate) mod rename;
 
+/// A helper the fixture's verifier refuses as still running from before an
+/// update.
+pub(crate) const OUTDATED_HELPER: i32 = IN_REGISTERED + 11;
+
 pub(super) struct NativeFixture;
 impl crate::copilot_dispatch::peer::Verifier for NativeFixture {
     fn runtime(
@@ -11,6 +15,9 @@ impl crate::copilot_dispatch::peer::Verifier for NativeFixture {
         pid: i32,
         uid: u32,
     ) -> Result<agent_relay_node::relay::process::ProcessInfo, &'static str> {
+        if pid == OUTDATED_HELPER {
+            return Err(crate::copilot_dispatch::peer::HELPER_OUTDATED);
+        }
         if pid != IN_REGISTERED + 10 {
             return Err("fixture_peer");
         }

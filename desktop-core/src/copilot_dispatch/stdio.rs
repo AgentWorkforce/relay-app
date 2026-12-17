@@ -333,6 +333,24 @@ mod tests {
         assert!(out.get("error").is_none());
     }
     #[test]
+    fn an_outdated_helper_reply_reaches_the_chat_unchanged() {
+        // Core answers a helper left running by an update with a successful
+        // route reply, which this helper (and every earlier one) returns
+        // as it is.
+        let id = json!(7);
+        let outdated = super::super::helper_outdated(&id, super::super::COPILOT_RESTART);
+        let body = json!({"ok": true, "data": outdated})
+            .to_string()
+            .into_bytes();
+        let out = reply::<()>(&id, Ok((200, body)));
+        assert_eq!(out, outdated);
+        assert!(out["error"].get("data").is_none());
+        assert!(out["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("MCP: List Servers → Agent Relay → Restart"));
+    }
+    #[test]
     fn stdio_rejects_oversized_frames_and_credential_or_socket_arguments() {
         let output = Output(Arc::default());
         assert!(serve(

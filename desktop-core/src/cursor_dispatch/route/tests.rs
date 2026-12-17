@@ -271,12 +271,39 @@ async fn only_this_build_s_helper_with_its_exact_command_line_is_served() {
     let f = fixture().await;
     let table = helper_table(&f);
     let mut other = table.processes.lock().unwrap()[&HELPER_PID].clone();
+    // A `cursor-mcp` helper still running from before an update: its
+    // command line changed, or its file was replaced or removed.
     other.arguments.push("--extra".into());
     table.insert(HELPER_PID + 1, other.clone());
     other.arguments.pop();
     other.executable = Some(std::path::PathBuf::from("/bin/sh"));
-    table.insert(HELPER_PID + 2, other);
-    for pid in [HELPER_PID + 1, HELPER_PID + 2, HELPER_PID + 3] {
+    table.insert(HELPER_PID + 2, other.clone());
+    other.executable = None;
+    table.insert(HELPER_PID + 4, other.clone());
+    let restart = crate::copilot_dispatch::helper_outdated(
+        &json!("synthetic-rpc"),
+        crate::copilot_dispatch::CURSOR_RESTART,
+    );
+    announce(&f, "send_relay_message", &json!({"to":"peer","text":"x"}));
+    for pid in [HELPER_PID + 1, HELPER_PID + 2, HELPER_PID + 4] {
+        let mut d = dispatch(&f, "send_relay_message", json!({"to":"peer","text":"x"}));
+        d.caller.0 = pid;
+        let (reply, posted) = run(d, &table);
+        assert_eq!(reply, restart, "{pid}");
+        assert!(reply["error"].get("data").is_none(), "{pid}");
+        assert!(reply["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Cursor Settings → Tools & MCP"));
+        assert!(posted.is_none());
+    }
+    // Refused before the announced intent was taken.
+    assert_eq!(account(&f).copilot_dispatch.cursor_intents.len(), 1);
+    // Anything else is not a Cursor helper at all.
+    other.executable = Some(f.installer.cursor_helper());
+    other.arguments = vec!["agent-relay-probe".into(), "whoami".into()];
+    table.insert(HELPER_PID + 5, other);
+    for pid in [HELPER_PID + 3, HELPER_PID + 5] {
         let mut d = dispatch(&f, "list_session_summaries", json!({}));
         d.caller.0 = pid;
         let (reply, posted) = run(d, &table);

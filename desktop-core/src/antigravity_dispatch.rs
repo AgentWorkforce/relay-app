@@ -3,7 +3,12 @@
 //! held chat before Core uses a provider grant that never enters MCP config.
 use crate::account::Account;
 use crate::copilot_dispatch::stdio::{binding_with, reply_as, serve_with};
-use crate::copilot_dispatch::{binding_current, classified, forward, protocol::request_valid};
+use crate::copilot_dispatch::{
+    binding_current, classified, forward, helper_outdated,
+    peer::{mismatch, HELPER_OUTDATED},
+    protocol::request_valid,
+    ANTIGRAVITY_RESTART,
+};
 use crate::desktop_identity::Identities;
 use crate::mcp_settings::Binding;
 use agent_relay_node::relay::{
@@ -104,6 +109,45 @@ fn refusal(id: &Value, class: &'static str) -> Value {
     classified(forward::error(id, -32602, REFUSED), class)
 }
 
+/// Whether process `pid` is the configured helper `command`, run with exactly
+/// `expected`. One still running from before an update is refused as
+/// [`HELPER_OUTDATED`], any other caller as `helper_unverified`.
+fn helper_peer(
+    table: &dyn ProcessTable,
+    pid: i32,
+    uid: u32,
+    command: &Path,
+    expected: &[String],
+) -> Result<(), &'static str> {
+    let Some(peer) = table.process(pid) else {
+        return Err("helper_unverified");
+    };
+    if !table
+        .executable(pid)
+        .is_some_and(|actual| same_file::is_same_file(actual, command).unwrap_or(false))
+        || table.arguments(pid).get(1..) != Some(expected)
+    {
+        if peer.uid != uid {
+            return Err("helper_unverified");
+        }
+        return Err(mismatch(table, pid, SUBCOMMAND, "helper_unverified"));
+    }
+    Ok(())
+}
+
+/// The reply to a helper [`helper_peer`] refused: a helper left running by
+/// an update is told to restart, with no class, as every helper version
+/// passes that reply on unchanged.
+fn helper_refusal(id: &Value, class: &'static str) -> Value {
+    if class == HELPER_OUTDATED {
+        agent_relay_node::relay::diagnostics::write(format_args!(
+            "[antigravity-mcp] refused: {class}"
+        ));
+        return helper_outdated(id, ANTIGRAVITY_RESTART);
+    }
+    refusal(id, class)
+}
+
 /// Keep the MCP connection discoverable while Cloud rolls out native chat
 /// identity. Calls that can act on a chat still require that capability.
 fn discovery_request(request: &Value) -> bool {
@@ -188,14 +232,8 @@ pub(crate) async fn route(
         return Ok(refusal(&id, "helper_unverified"));
     };
     let table = SystemProcesses::default();
-    let peer = table.process(pid);
-    if !table
-        .executable(pid)
-        .is_some_and(|actual| same_file::is_same_file(actual, &helper.command).unwrap_or(false))
-        || table.arguments(pid).get(1..) != Some(expected.as_slice())
-        || peer.is_none()
-    {
-        return Ok(refusal(&id, "helper_unverified"));
+    if let Err(class) = helper_peer(&table, pid, uid, &helper.command, &expected) {
+        return Ok(helper_refusal(&id, class));
     }
     let sid = match caller_chat(&outbound.core, pid, uid, &envelope.request, &table) {
         Ok(sid) => sid,
@@ -252,6 +290,71 @@ pub(crate) async fn route(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use agent_relay_node::relay::process::{FakeProcess, FakeProcesses};
+
+    #[test]
+    fn a_helper_left_running_by_an_update_is_told_to_restart_and_others_stay_unverified() {
+        let root = tempfile::tempdir().unwrap();
+        let command = root.path().join("agent-relay-probe");
+        std::fs::write(&command, "synthetic helper").unwrap();
+        let binding = Binding {
+            site_url: "https://agentrelay.com".into(),
+            workspace_id: "w".into(),
+            account_id: "a".into(),
+        };
+        let expected = arguments(&binding, false, None);
+        let uid = agent_relay_node::relay::peer::current_uid();
+        let table = FakeProcesses::default();
+        let process = |executable: Option<std::path::PathBuf>, args: &[String]| FakeProcess {
+            parent: 1,
+            uid,
+            start: 7,
+            executable,
+            arguments: std::iter::once("agent-relay-probe".to_string())
+                .chain(args.iter().cloned())
+                .collect(),
+            ..Default::default()
+        };
+        let check = |pid| helper_peer(&table, pid, uid, &command, &expected);
+        table.insert(1, process(Some(command.clone()), &expected));
+        assert_eq!(check(1), Ok(()));
+        let previous = root.path().join("previous");
+        std::fs::write(&previous, "synthetic helper").unwrap();
+        table.insert(2, process(Some(previous), &expected));
+        table.insert(3, process(None, &expected));
+        let socket = arguments(&binding, false, Some(Path::new("/profile/relay.sock")));
+        table.insert(4, process(Some(command.clone()), &socket));
+        for pid in [2, 3, 4] {
+            assert_eq!(check(pid), Err(HELPER_OUTDATED), "{pid}");
+        }
+        table.insert(5, process(Some(command.clone()), &expected[1..]));
+        let mut foreign = process(Some(command.clone()), &socket);
+        foreign.uid = uid + 1;
+        table.insert(6, foreign);
+        for pid in [5, 6, 7] {
+            assert_eq!(check(pid), Err("helper_unverified"), "{pid}");
+        }
+
+        let id = json!(9);
+        let reply = helper_refusal(&id, HELPER_OUTDATED);
+        assert_eq!(reply, helper_outdated(&id, ANTIGRAVITY_RESTART));
+        assert!(reply["error"].get("data").is_none(), "{reply}");
+        let text = reply["error"]["message"].as_str().unwrap();
+        assert!(
+            text.starts_with("Agent Relay was updated while this chat's"),
+            "{text}"
+        );
+        assert!(text.contains("(in Antigravity: "), "{text}");
+        let other = helper_refusal(&id, "helper_unverified");
+        assert_eq!(other["error"]["message"], REFUSED);
+        assert!(other["error"]["data"]["class"].is_string());
+        // The helper Antigravity is running now passes the reply through.
+        let body = json!({"ok": true, "data": reply}).to_string().into_bytes();
+        assert_eq!(
+            reply_as::<()>(&id, Ok((200, body)), &|_| REFUSED.to_owned()),
+            reply
+        );
+    }
 
     #[test]
     fn discovery_stays_available_without_native_identity() {

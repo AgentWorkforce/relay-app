@@ -190,6 +190,20 @@ mod tests {
     }
 
     #[test]
+    fn an_outdated_helper_reply_is_not_rewritten_by_class() {
+        let probe = Path::new("/opt/relay/agent-relay-probe");
+        let message = |class: &str| message(class, probe, None);
+        let id = json!(7);
+        let outdated =
+            crate::copilot_dispatch::helper_outdated(&id, crate::copilot_dispatch::CURSOR_RESTART);
+        let reply = json!({"ok": true, "data": outdated})
+            .to_string()
+            .into_bytes();
+        let out = with_class(reply_as::<()>(&id, Ok((200, reply)), &message), &message);
+        assert_eq!(out, outdated);
+    }
+
+    #[test]
     fn a_missing_intent_names_the_command_that_puts_the_chat_on_the_relay() {
         let probe = Path::new("/opt/relay/agent-relay-probe");
         let refused = br#"{"ok":false,"error":{"code":"cursor_intent_missing","message":"x"}}"#;

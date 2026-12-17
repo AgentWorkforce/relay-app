@@ -309,6 +309,52 @@ async fn an_authoritative_refresh_still_cancels_a_call_waiting_for_approval() {
 /// A refused call names its reason by a static class, in the route's error
 /// code (which stdio forwards as `error.data.class`) and in the dispatch reply.
 #[tokio::test]
+async fn an_outdated_helper_is_told_to_restart_before_any_intent_or_post() {
+    use crate::attestation_route::tests::copilot::OUTDATED_HELPER;
+    let f = fixture().await;
+    let uid = agent_relay_node::relay::peer::current_uid();
+    let (ticket, call) = pending(&f).await;
+    control(&f, &ticket, &call, true);
+    let mut args = call.args.clone();
+    args[FIELD] = json!(ticket);
+    let envelope = json!({"binding":binding(),"request":{"jsonrpc":"2.0","id":"synthetic-rpc","method":"tools/call","params":{"name":call.tool,"arguments":args}}});
+    let request = Request {
+        method: "POST".into(),
+        body: serde_json::to_vec(&envelope).unwrap(),
+        ..Default::default()
+    };
+    // No HTTP permit may be taken and the ticket stays as it was: the reply
+    // comes before the intent is read, so nothing is posted or consumed.
+    let reply = route(account(&f), &f.outbound, OUTDATED_HELPER, uid, &request)
+        .await
+        .unwrap();
+    assert_eq!(
+        reply,
+        crate::copilot_dispatch::helper_outdated(
+            &json!("synthetic-rpc"),
+            crate::copilot_dispatch::COPILOT_RESTART
+        )
+    );
+    let message = reply["error"]["message"].as_str().unwrap();
+    assert_eq!(
+        message,
+        "Agent Relay was updated while this chat's Agent Relay MCP server kept running the \
+         previous version. Nothing was sent. Restart the Agent Relay MCP server (in Copilot: \
+         MCP: List Servers → Agent Relay → Restart), then retry."
+    );
+    assert_eq!(reply["error"]["code"], -32000);
+    assert!(reply["error"].get("data").is_none(), "{reply}");
+    assert!(!reply.to_string().contains(&ticket));
+    assert!(f.dispatch.call(&ticket, Instant::now()).is_ok());
+    // A helper that is not ours is refused as before.
+    let other = route(account(&f), &f.outbound, IN_REGISTERED + 12, uid, &request)
+        .await
+        .unwrap_err();
+    assert_eq!((other.status, other.code.as_str()), (409, "refused"));
+    assert!(f.dispatch.call(&ticket, Instant::now()).is_ok());
+}
+
+#[tokio::test]
 async fn a_refused_call_carries_a_secret_free_class() {
     let f = fixture().await;
     let uid = agent_relay_node::relay::peer::current_uid();

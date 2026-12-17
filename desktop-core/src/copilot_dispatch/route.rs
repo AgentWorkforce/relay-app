@@ -173,11 +173,17 @@ pub(crate) async fn route(
         .cloned()
         .ok_or_else(|| refused("provider_unconfigured"))?;
     let authority = installer.copilot_epoch();
-    let runtime = account
-        .copilot_dispatch
-        .verifier
-        .runtime(&installer, &envelope.binding, pid, uid)
-        .map_err(refused)?;
+    let verifier = &account.copilot_dispatch.verifier;
+    let runtime = match verifier.runtime(&installer, &envelope.binding, pid, uid) {
+        Ok(runtime) => runtime,
+        // Still refused, before any intent is read; only the chat learns to
+        // restart a helper left running by an update.
+        Err(class) if class == peer::HELPER_OUTDATED => {
+            log_refusal(class);
+            return Ok(super::helper_outdated(&id, super::COPILOT_RESTART));
+        }
+        Err(class) => return Err(refused(class)),
+    };
     let pending = intent(&account, &envelope.request)?;
     if let Some((ticket, call)) = &pending {
         let stale = if call.authority != authority {
