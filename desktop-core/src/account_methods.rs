@@ -215,6 +215,7 @@ pub(crate) async fn account_call(
                 let result = uploader.cached_status().await;
                 track_read(account, TelemetryOperation::RefreshStatus, &result);
                 result.map(|status| crate::contract::account::UploaderStatus {
+                    claude_cowork: Some(crate::history::cowork::enabled(&core.config().home)),
                     enforced_settings: uploader.enforced_settings(),
                     uploads_withheld: uploader.uploads_withheld(),
                     suggested_sharing_mode: uploader.suggested_sharing_mode(),

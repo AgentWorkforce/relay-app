@@ -4019,6 +4019,38 @@ fn relay_redraws_for_claude_cloud_health_only_when_it_changes(runtime: &tokio::r
     assert!(line(&health().unwrap()).contains("choose Always Allow"));
 }
 
+fn cowork_is_an_independent_opt_in(runtime: &tokio::runtime::Runtime) {
+    let case = Case::with(runtime, |core| tools::answers(core, true));
+    case.answer("claude_cowork.set", json!({}));
+    let mut status = uploader();
+    status["claude_cowork"] = json!(false);
+    case.answer(
+        "uploader.status",
+        check::<agent_relay_desktop_core::contract::method::UploaderStatus>(status),
+    );
+    case.sign_in();
+    tools::open_claude(&case);
+    let toggle = || {
+        let mut found = None;
+        walk(
+            case.app.shell().unwrap().settings.column.upcast_ref(),
+            &mut |widget| {
+                if widget.widget_name() == "claude-cowork" {
+                    found = widget.downcast_ref::<gtk::Switch>().cloned();
+                }
+            },
+        );
+        found
+    };
+    case.pump(|_| toggle().is_some());
+    let switch = toggle().unwrap();
+    assert!(!switch.is_active());
+    switch.set_active(true);
+    case.pump(|case| !case.called("claude_cowork.set").is_empty());
+    assert_eq!(case.called("claude_cowork.set"), [json!({"enabled": true})]);
+    assert!(case.called("settings.set").is_empty());
+}
+
 /// "Sign in to Claude Code" comes and goes with the core's offer even when
 /// the health line stays the same, and asks the core to open the sign-in.
 fn claude_code_sign_in_redraws_when_only_its_offer_changes(runtime: &tokio::runtime::Runtime) {
@@ -6460,6 +6492,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "relay_redraws_for_claude_cloud_health_only_when_it_changes",
         relay_redraws_for_claude_cloud_health_only_when_it_changes,
+    ),
+    (
+        "cowork_is_an_independent_opt_in",
+        cowork_is_an_independent_opt_in,
     ),
     (
         "claude_code_sign_in_redraws_when_only_its_offer_changes",

@@ -84,6 +84,7 @@ public enum CoreMethod {
     public static let uploaderResume = "uploader.resume"
     public static let uploaderRetry = "uploader.retry"
     public static let uploaderCompact = "uploader.compact"
+    public static let claudeCoworkSet = "claude_cowork.set"
     public static let claudeCloudSignIn = "claude_cloud.sign_in"
     public static let uploaderDisconnect = "uploader.disconnect"
     public static let uploaderSharingSet = "uploader.sharing.set"
@@ -2365,6 +2366,28 @@ public struct ClaudeConfigDirChange: Codable, Equatable, Hashable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.path, forKey: .path)
         try c.encodeIfPresent(self.shared, forKey: .shared)
+    }
+}
+
+public struct ClaudeCoworkParams: Codable, Equatable, Hashable, Sendable {
+    public let enabled: Bool
+
+    public init(enabled: Bool) {
+        self.enabled = enabled
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case enabled
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.enabled = try c.decode(Bool.self, forKey: .enabled)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.enabled, forKey: .enabled)
     }
 }
 
@@ -13306,6 +13329,8 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
     /// The last Claude Code cloud-session listing. Absent before one has
     /// run or with an older probe.
     public let claudeCloud: ClaudeCloudHealth?
+    /// Local Claude Cowork opt-in. Older cores omit it.
+    public let claudeCowork: Bool?
     /// The running collector is an older build.
     public let collectorOutdated: Bool
     /// A newer collector is replacing the running one.
@@ -13352,9 +13377,10 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
     /// uploaded sessions are in. Absent without an install or a workspace.
     public let workspaceId: String?
 
-    public init(autoConnect: AutoConnect? = nil, claudeCloud: ClaudeCloudHealth? = nil, collectorOutdated: Bool, collectorReplacing: Bool, delivery: UploadDelivery, directory: String? = nil, enforcedSettings: [String: String]? = nil, journalFull: Bool, needsStart: Bool, paused: Bool, running: Bool, sessions: SessionCounts, sharingMode: SharingMode, stage: Stage, stageMessage: String? = nil, stalled: Bool, suggestedSharingMode: SharingMode? = nil, upgrading: Bool, uploadPolicyRevision: Int64? = nil, uploadsWithheld: Bool? = nil, workspaceId: String? = nil) {
+    public init(autoConnect: AutoConnect? = nil, claudeCloud: ClaudeCloudHealth? = nil, claudeCowork: Bool? = nil, collectorOutdated: Bool, collectorReplacing: Bool, delivery: UploadDelivery, directory: String? = nil, enforcedSettings: [String: String]? = nil, journalFull: Bool, needsStart: Bool, paused: Bool, running: Bool, sessions: SessionCounts, sharingMode: SharingMode, stage: Stage, stageMessage: String? = nil, stalled: Bool, suggestedSharingMode: SharingMode? = nil, upgrading: Bool, uploadPolicyRevision: Int64? = nil, uploadsWithheld: Bool? = nil, workspaceId: String? = nil) {
         self.autoConnect = autoConnect
         self.claudeCloud = claudeCloud
+        self.claudeCowork = claudeCowork
         self.collectorOutdated = collectorOutdated
         self.collectorReplacing = collectorReplacing
         self.delivery = delivery
@@ -13379,6 +13405,7 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case autoConnect = "auto_connect"
         case claudeCloud = "claude_cloud"
+        case claudeCowork = "claude_cowork"
         case collectorOutdated = "collector_outdated"
         case collectorReplacing = "collector_replacing"
         case delivery
@@ -13404,6 +13431,7 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.autoConnect = try c.decodeIfPresent(AutoConnect.self, forKey: .autoConnect)
         self.claudeCloud = try c.decodeIfPresent(ClaudeCloudHealth.self, forKey: .claudeCloud)
+        self.claudeCowork = try c.decodeIfPresent(Bool.self, forKey: .claudeCowork)
         self.collectorOutdated = try c.decode(Bool.self, forKey: .collectorOutdated)
         self.collectorReplacing = try c.decode(Bool.self, forKey: .collectorReplacing)
         self.delivery = try c.decode(UploadDelivery.self, forKey: .delivery)
@@ -13429,6 +13457,7 @@ public struct UploaderStatus: Codable, Equatable, Hashable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encodeIfPresent(self.autoConnect, forKey: .autoConnect)
         try c.encodeIfPresent(self.claudeCloud, forKey: .claudeCloud)
+        try c.encodeIfPresent(self.claudeCowork, forKey: .claudeCowork)
         try c.encode(self.collectorOutdated, forKey: .collectorOutdated)
         try c.encode(self.collectorReplacing, forKey: .collectorReplacing)
         try c.encode(self.delivery, forKey: .delivery)
@@ -14401,6 +14430,12 @@ extension CoreClient {
     @discardableResult
     public func uploaderCompact() async throws -> JournalCompacted {
         try await call(CoreMethod.uploaderCompact, NoParams())
+    }
+
+    /// `claude_cowork.set`; only a core built with an account answers it.
+    @discardableResult
+    public func claudeCoworkSet(_ params: ClaudeCoworkParams) async throws -> Done {
+        try await call(CoreMethod.claudeCoworkSet, params)
     }
 
     /// `claude_cloud.sign_in`; only a core built with an account answers it.

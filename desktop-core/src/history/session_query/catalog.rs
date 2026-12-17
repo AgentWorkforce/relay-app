@@ -46,6 +46,10 @@ impl CatalogIndex {
         let mut options = StoreOptions::default();
         options.db_path = Some(path.to_owned());
         options.read_only = true;
+        options.roots = Some(
+            ai_hist::ProviderRoots::from_env(home.into())
+                .with_claude_cowork(crate::history::cowork::enabled(home)),
+        );
         let store = SessionStore::open(options).map_err(|e| read_error(e.into()))?;
         // Fence the seed before enumeration: changes during/after the seed are
         // replayed by identity, so newer catalog rows cannot be lost.
@@ -467,6 +471,7 @@ fn settings_signature(path: &Path, home: &Path, relay_home: &Path) -> String {
         directory.join("selected.json"),
         directory.join("deleted-uploads.json"),
         directory.join("sharing-change.json"),
+        relay_home.join(crate::history::cowork::FILE),
         relay_home.join(agent_relay_node::relay::claude_dirs::FILE),
         home.join(".agentworkforce/session-reset-baseline.json"),
     ]

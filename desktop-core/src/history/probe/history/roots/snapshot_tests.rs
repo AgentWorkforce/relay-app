@@ -202,3 +202,101 @@ fn cached_extra_root_denial_fences_shallow_inventory_and_hot_discovery() {
         "selected-only inventory must stay shallow"
     );
 }
+
+#[test]
+fn cowork_opt_in_controls_capture_and_delivery() {
+    use crate::history::delivery;
+    let Some(home) = isolated_home("history::probe::history::roots::snapshot_tests::cowork_opt_in_controls_capture_and_delivery") else { return };
+    let env = |key: &str| std::env::var(key).ok();
+    ClaudeDirs::from_env(&env, &home, &relay_home(&env, &home))
+        .remember_running(&agent_relay_node::relay::process::FakeProcesses::default());
+    // CLI consent alone must never authorize Desktop uploads.
+    std::env::set_var("AI_HIST_CLAUDE_COWORK", "1");
+    let db = home.join("probe/history.db");
+    let base = if cfg!(target_os = "macos") {
+        "Library/Application Support"
+    } else if cfg!(windows) {
+        "AppData/Roaming"
+    } else {
+        ".config"
+    };
+    let user = home
+        .join(base)
+        .join("Claude/local-agent-mode-sessions/org/user");
+    let path = user.join("local_demo/.claude/projects/-demo/cli-demo.jsonl");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(user.join("local_demo.json"), r#"{"cliSessionId":"cli-demo","sessionId":"local_demo","title":"Synthetic plan","createdAt":1776643200000,"lastActivityAt":1776643800000,"emailAddress":"excluded@example.invalid","accountName":"Excluded"}"#).unwrap();
+    std::fs::write(&path, r#"{"type":"user","uuid":"u1","sessionId":"cli-demo","timestamp":"2026-04-20T00:01:00Z","message":{"role":"user","content":"Suggest a color."}}"#).unwrap();
+
+    let mut store = open(&db).unwrap();
+    let mut settings = RootSettings::default();
+    settings.refresh(&mut store).unwrap();
+    let watched = |s: &SessionStore| {
+        watched_paths_for(s, vec![])
+            .iter()
+            .any(|w| w.source == Source::ClaudeCowork)
+    };
+    let sources = || Some(vec![Source::ClaudeCowork]);
+    assert!(!watched(&store));
+    assert_eq!(discover_sources(&db, None, sources(), || false).unwrap(), 0);
+    let conn = delivery::open_db(&db).unwrap();
+    let id = delivery::SessionIdentity {
+        source: "claude-cowork".into(),
+        session_id: "cli-demo".into(),
+    };
+    assert!(!delivery::is_shareable(&conn, &id).unwrap());
+
+    cowork::set(&home, true).unwrap();
+    assert!(settings.changed(&store));
+    settings.invalidate();
+    assert!(settings.refresh(&mut store).unwrap());
+    assert!(watched(&store));
+    assert_eq!(discover_sources(&db, None, sources(), || false).unwrap(), 1);
+    hydrate(&db, &id.source, &id.session_id, || false).unwrap();
+    sweep_sources_once(&store, true, sources(), || false).unwrap();
+    let rows = catalog(&open_read(&db).unwrap(), SessionScope::Local, 10).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].title.as_deref(), Some("Synthetic plan"));
+    assert_eq!(rows[0].first_prompt.as_deref(), Some("Suggest a color."));
+    assert!(delivery::is_shareable(&conn, &id).unwrap());
+
+    // Prepare a real delivery batch locally. Revocation must fence it even
+    // before the watcher's next refresh, without sending any network request.
+    let config = delivery::DeliveryJobConfig {
+        destination_id: "fixture".into(),
+        instance_id: "cowork".into(),
+        account_id: "fixture-account".into(),
+        mapping_version: "1".into(),
+        selection: delivery::ExportSelection {
+            all_sources: true,
+            kinds: vec!["session_event".into()],
+            ..Default::default()
+        },
+        limits: Default::default(),
+    };
+    let job = delivery::create_job(&conn, &config, 0).unwrap().job_id;
+    delivery::prepare_batch(&conn, &job, 0).unwrap();
+    let claim = delivery::claim_batch(&conn, &job, "worker", 30_000, &|| 1)
+        .unwrap()
+        .unwrap();
+    let body = serde_json::to_string(&claim.batch).unwrap();
+    assert!(body.contains("Suggest a color."));
+    assert!(!body.contains("excluded@example.invalid") && !body.contains("Excluded"));
+    delivery::store_prepared_payload(&conn, &claim.lease, "1", "application/json", &body, &|| 2)
+        .unwrap();
+    delivery::validate_dispatch(&conn, &claim.lease, &|| 3).unwrap();
+
+    cowork::set(&home, false).unwrap();
+    assert!(delivery::validate_dispatch(&conn, &claim.lease, &|| 4)
+        .unwrap_err()
+        .to_string()
+        .contains("now excluded"));
+    assert!(!delivery::is_shareable(&conn, &id).unwrap());
+    assert!(settings.changed(&store));
+    settings.invalidate();
+    assert!(settings.refresh(&mut store).unwrap());
+    assert!(!watched(&store));
+    assert!(!watched(&open_read(&db).unwrap()));
+    std::fs::write(relay_home(&|_| None, &home).join(cowork::FILE), "invalid").unwrap();
+    assert!(!cowork::enabled(&home));
+}

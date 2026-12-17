@@ -30,6 +30,7 @@ struct ClaudeFoldersSection: View {
                 disclosureRow
                 if isExpanded { folderRows }
                 cloudRow
+                coworkRow
                 if let error {
                     SettingsDivider()
                     Label(error, systemImage: "exclamationmark.circle.fill")
@@ -107,6 +108,39 @@ struct ClaudeFoldersSection: View {
                 .help(ClaudeFolders.addHelp)
         }
         .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 10)
+    }
+
+    @State private var savingCowork = false
+
+    @ViewBuilder private var coworkRow: some View {
+        if let enabled = model.status?.claudeCowork {
+            SettingsDivider()
+            HStack(alignment: .top, spacing: 14) {
+                SettingsIcon(systemImage: "desktopcomputer")
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(ClaudeFolders.coworkTitle).zoomFont(.body, weight: .medium)
+                    Text(ClaudeFolders.coworkDetail)
+                        .zoomFont(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 12)
+                Toggle(ClaudeFolders.coworkTitle, isOn: Binding(
+                    get: { enabled },
+                    set: { on in
+                        savingCowork = true
+                        Task {
+                            error = await model.setClaudeCowork(on)
+                            savingCowork = false
+                        }
+                    }
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .actionCursor()
+                .disabled(savingCowork)
+            }
+            .zoomPadding(.horizontal, 16).zoomPadding(.vertical, 12)
+        }
     }
 
     @ViewBuilder private var cloudRow: some View {

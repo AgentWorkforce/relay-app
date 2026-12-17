@@ -27,6 +27,7 @@ pub fn source_name(source: &str) -> String {
     match source.to_lowercase().as_str() {
         "codex" => "Codex",
         "claude" => "Claude",
+        "claude-cowork" => "Claude Cowork",
         "claude-code" | "claude_code" | "claudecode" => "Claude Code",
         "grok" | "xai" => "Grok",
         "grok-bot" => "Grok Bot",

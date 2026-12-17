@@ -11,6 +11,8 @@ public enum ClaudeFolders {
     /// The Linux app's line stops after the first sentence: Claude Code
     /// keeps its login in a file there, with no Keychain to ask.
     public static let cloudDetail = "Also upload your claude.ai cloud sessions, read with the Claude Code login in ~/.claude while that folder is shared. When you turn this on, macOS asks whether Agent Relay may use Claude Code's sign-in from your Keychain: choose Always Allow so uploads continue in the background."
+    public static let coworkTitle = "Claude Cowork"
+    public static let coworkDetail = "Find and upload local Cowork chats from Claude Desktop according to your upload settings. Off by default. Turning this off stops future uploads and leaves previous uploads in place."
     public static let addLabel = "Add Folder…"
     public static let addHelp = "Watch another Claude Code config folder, such as one you set as CLAUDE_CONFIG_DIR"
     public static let removeLabel = "Remove"

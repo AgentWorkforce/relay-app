@@ -14,6 +14,7 @@ pub fn status_report(status: &Value) -> UploaderStatus {
     let delivery = &status["delivery"];
     let sessions = &status["sessions"];
     UploaderStatus {
+        claude_cowork: None,
         running: flag(&status["running"]),
         paused: flag(&status["paused"]),
         sharing_mode: sharing_report::mode(status),

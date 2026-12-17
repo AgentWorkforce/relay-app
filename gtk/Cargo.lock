@@ -153,12 +153,13 @@ dependencies = [
 
 [[package]]
 name = "ai-hist"
-version = "0.63.1"
-source = "git+https://github.com/AgentWorkforce/relayhistory?rev=d37ff6a83bae447004e1c8d61844dc9f0f35829b#d37ff6a83bae447004e1c8d61844dc9f0f35829b"
+version = "0.66.2"
+source = "git+https://github.com/AgentWorkforce/relayhistory?rev=50adfe70866cbf7273d006ae667fd400ce1af687#50adfe70866cbf7273d006ae667fd400ce1af687"
 dependencies = [
  "anyhow",
  "chrono",
  "fs4",
+ "kqueue",
  "notify",
  "rmpv",
  "rusqlite",
@@ -1306,8 +1307,8 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "history-provider-sources"
-version = "0.63.1"
-source = "git+https://github.com/AgentWorkforce/relayhistory?rev=d37ff6a83bae447004e1c8d61844dc9f0f35829b#d37ff6a83bae447004e1c8d61844dc9f0f35829b"
+version = "0.66.2"
+source = "git+https://github.com/AgentWorkforce/relayhistory?rev=50adfe70866cbf7273d006ae667fd400ce1af687#50adfe70866cbf7273d006ae667fd400ce1af687"
 dependencies = [
  "ai-hist",
  "anyhow",
@@ -1317,6 +1318,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "ureq",
+ "url",
 ]
 
 [[package]]

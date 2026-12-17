@@ -97,6 +97,7 @@ final class AgentIconViewTests: XCTestCase {
     }
 
     func testGrokBotUsesItsOwnAppArtwork() throws {
+        XCTAssertEqual(AgentIconView.name(for: "claude-cowork"), "Claude Cowork")
         XCTAssertEqual(AgentIconView.name(for: "grok-bot"), "Grok Bot")
         XCTAssertEqual(AgentIconView.name(for: "Grok-Bot"), "Grok Bot")
         let artwork = try XCTUnwrap(AgentIconView.artwork(for: "grok-bot"))

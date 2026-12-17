@@ -30,6 +30,7 @@ pub use incremental::{discover_paths, sweep_once, sweep_paths_once, sweep_source
 #[cfg(test)]
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use crate::history::cowork;
 use crate::history::delivery::UpgradePending;
 use agent_relay_node::relay::claude_dirs::{self, ClaudeDirs};
 use agent_relay_node::relay::process::SystemProcesses;
@@ -57,26 +58,25 @@ const STOP_POLL: Duration = Duration::from_millis(20);
 pub fn open(db: &Path) -> Result<SessionStore> {
     let mut options = StoreOptions::default();
     options.db_path = Some(db.to_path_buf());
-    options.roots = base_roots(db);
+    options.roots = Some(base_roots(db));
     Ok(SessionStore::open(options)?)
 }
 
 /// The store's own provider roots, as `ai-hist` derives them from the
 /// environment, except that a desktop Claude folder the person stopped
 /// sharing (`relay::claude_dirs`) is replaced by one that never exists: it is
-/// then never swept, discovered, watched or hydrated. `None` keeps the
-/// derived roots.
-fn base_roots(db: &Path) -> Option<ProviderRoots> {
+/// then never swept, discovered, watched or hydrated. Cowork is independent.
+fn base_roots(db: &Path) -> ProviderRoots {
     let env = |key: &str| std::env::var(key).ok();
-    let home = user_home()?;
+    let home = user_home().unwrap_or_else(|| PathBuf::from("."));
     let default = claude_dirs::default_home(&env, &home);
     let dirs = ClaudeDirs::from_env(&env, &home, &relay_home(&env, &home));
-    if dirs.default_shared(&default) {
-        return None;
+    let enabled = cowork::enabled(&home);
+    let mut roots = ProviderRoots::from_env(home).with_claude_cowork(enabled);
+    if !dirs.default_shared(&default) {
+        roots.claude = db.with_extension("claude-not-shared");
     }
-    let mut roots = ProviderRoots::from_env(home);
-    roots.claude = db.with_extension("claude-not-shared");
-    Some(roots)
+    roots
 }
 
 /// The person's home folder: `HOME`, or on Windows, where `HOME` is usually
@@ -95,7 +95,7 @@ fn user_home() -> Option<PathBuf> {
 pub fn open_read(db: &Path) -> Result<SessionStore> {
     let mut options = StoreOptions::default();
     options.db_path = Some(db.to_path_buf());
-    options.roots = base_roots(db);
+    options.roots = Some(base_roots(db));
     options.read_only = true;
     match SessionStore::open(options) {
         Err(error) if error.is_stale_schema() => Err(UpgradePending.into()),

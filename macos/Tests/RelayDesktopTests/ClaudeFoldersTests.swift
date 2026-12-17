@@ -22,6 +22,13 @@ final class ClaudeFoldersTests: XCTestCase {
         XCTAssertNil(without.claudeCloudSessions)
     }
 
+    func testCoworkUsesAnIndependentPersonControl() throws {
+        XCTAssertEqual(ClaudeFolders.coworkTitle, "Claude Cowork")
+        XCTAssertEqual(CoreMethod.claudeCoworkSet, "claude_cowork.set")
+        let change = try JSONEncoder().encode(ClaudeCoworkParams(enabled: true))
+        XCTAssertEqual(String(decoding: change, as: UTF8.self), #"{"enabled":true}"#)
+    }
+
     func testCloudSessionsAreAnOptInSetting() throws {
         let values = try settings(#"{"allow_self_registration":true,"auto_activate":false,"claude_cloud_sessions":false}"#)
         XCTAssertEqual(values.claudeCloudSessions, false)

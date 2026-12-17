@@ -92,9 +92,17 @@ pub struct FeedHeaders {
     pub headers: std::collections::BTreeMap<String, String>,
 }
 
+#[derive(Clone, Debug, Deserialize, JsonSchema, Serialize)]
+pub struct ClaudeCoworkParams {
+    pub enabled: bool,
+}
+
 /// `uploader.status`: the probe's status plus the stage the core derives.
 #[derive(Clone, Debug, PartialEq, Serialize, JsonSchema, Deserialize)]
 pub struct UploaderStatus {
+    /// Local Claude Cowork opt-in. Older cores omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub claude_cowork: Option<bool>,
     pub running: bool,
     pub paused: bool,
     pub sharing_mode: SharingMode,

@@ -626,7 +626,8 @@ fn excluded(
     session: Option<&str>,
 ) -> Result<bool> {
     let Some(session_id) = session else {
-        return Ok(!selection.sessionless);
+        return Ok(!selection.sessionless
+            || (source == "claude-cowork" && !crate::history::cowork::enabled_here()));
     };
     if selection
         .excluded_sessions
@@ -648,6 +649,9 @@ fn excluded(
 /// person stopped sharing (`relay::claude_dirs`) is never uploaded, whatever
 /// the upload policy or selection says.
 fn in_unshared_folder(conn: &Connection, source: &str, session_id: &str) -> Result<bool> {
+    if source == "claude-cowork" {
+        return Ok(!crate::history::cowork::enabled_here());
+    }
     // A claude.ai cloud session has no folder: it follows its login's.
     if source != "claude" || agent_relay_node::relay::claude_dirs::is_cloud_session(session_id) {
         return Ok(source == "claude"

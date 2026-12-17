@@ -80,6 +80,7 @@ methods! {
     UploaderResume = "uploader.resume", NoParams => UploaderPaused;
     UploaderRetry = "uploader.retry", NoParams => UploadsRetried;
     UploaderCompact = "uploader.compact", NoParams => JournalCompacted;
+    ClaudeCoworkSet = "claude_cowork.set", ClaudeCoworkParams => Done;
     // Opens Claude Code's own sign-in (`claude auth login`) where the person
     // can answer it, while `ClaudeCloudHealth::claude_code_sign_in` offers it.
     ClaudeCloudSignIn = "claude_cloud.sign_in", NoParams => Done;

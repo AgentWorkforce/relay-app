@@ -9,6 +9,7 @@ pub struct RootSettings {
     loaded: Option<Option<Vec<u8>>>,
     checked: Option<Instant>,
     unavailable: bool,
+    cowork: bool,
     recorded: Option<claude_dirs::Recorded>,
 }
 impl RootSettings {
@@ -29,7 +30,7 @@ impl RootSettings {
             .recorded
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("capture roots not validated"))?;
-        open_snapshot(store, recorded)
+        open_snapshot(store, recorded, self.cowork)
     }
 
     pub fn last_checked(&self) -> Option<Instant> {
@@ -51,6 +52,7 @@ impl RootSettings {
             Err(_) => return true,
         };
         self.loaded.as_ref() != Some(&current)
+            || self.cowork != cowork::enabled(&store.roots().home)
     }
 
     pub fn refresh(&mut self, store: &mut SessionStore) -> Result<bool> {
@@ -79,7 +81,8 @@ impl RootSettings {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
             Err(error) => return Err(error.into()),
         };
-        if self.loaded.as_ref() == Some(&settings) {
+        let enabled = cowork::enabled(&store.roots().home);
+        if self.loaded.as_ref() == Some(&settings) && self.cowork == enabled {
             self.unavailable = false;
             return Ok(false);
         }
@@ -90,7 +93,8 @@ impl RootSettings {
             .map(serde_json::from_slice::<claude_dirs::Recorded>)
             .transpose()?
             .unwrap_or_default();
-        *store = open_snapshot(store, &recorded)?;
+        *store = open_snapshot(store, &recorded, enabled)?;
+        self.cowork = enabled;
         self.loaded = Some(settings);
         self.recorded = Some(recorded);
         self.unavailable = false;
@@ -98,9 +102,13 @@ impl RootSettings {
     }
 }
 
-fn open_snapshot(store: &SessionStore, recorded: &claude_dirs::Recorded) -> Result<SessionStore> {
+fn open_snapshot(
+    store: &SessionStore,
+    recorded: &claude_dirs::Recorded,
+    cowork: bool,
+) -> Result<SessionStore> {
     let env = |key: &str| std::env::var(key).ok();
-    let mut roots = ProviderRoots::from_env(store.roots().home.clone());
+    let mut roots = ProviderRoots::from_env(store.roots().home.clone()).with_claude_cowork(cowork);
     let default = claude_dirs::default_home(&env, &roots.home);
     if !recorded.choice(&default).shared {
         roots.claude = store.db_path().with_extension("claude-not-shared");
@@ -126,7 +134,7 @@ mod tests {
             .unwrap();
         let validated = dirs.recorded();
         std::fs::write(dirs.file.as_ref().unwrap(), b"{").unwrap();
-        let candidate = open_snapshot(&store, &validated).unwrap();
+        let candidate = open_snapshot(&store, &validated, false).unwrap();
         assert_ne!(
             candidate.roots().claude,
             default,

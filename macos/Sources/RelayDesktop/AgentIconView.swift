@@ -23,6 +23,7 @@ struct AgentIconView: View {
         case "codex": return "Codex"
         case "copilot": return "GitHub Copilot"
         case "claude": return "Claude"
+        case "claude-cowork": return "Claude Cowork"
         case "claude-code", "claude_code", "claudecode": return "Claude Code"
         case "grok", "xai": return "Grok"
         case "grok-bot": return "Grok Bot"
@@ -110,7 +111,7 @@ struct AgentIconView: View {
         switch named {
         case "GitHub Copilot": key = "copilot"
         case "Cursor Cloud": key = "cursor"
-        case "Claude cloud": key = "claude"
+        case "Claude cloud", "Claude Cowork": key = "claude"
         case "Dot": key = "openai"
         case "Muse Code": key = "muse"
         default: key = named.lowercased().replacingOccurrences(of: " ", with: "")

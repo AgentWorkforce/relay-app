@@ -200,7 +200,7 @@ pub fn mark_file(source: &str) -> Option<&'static str> {
         return Some(mark);
     }
     Some(match source.as_str() {
-        "claude" | "claude-cloud" => "claude",
+        "claude" | "claude-cloud" | "claude-cowork" => "claude",
         "claude-code" | "claude_code" | "claudecode" => "claudecode",
         "grok" | "xai" => "grok",
         "grok-bot" => "grokbot",

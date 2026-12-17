@@ -37,7 +37,8 @@ impl<'a> Consent<'a> {
     /// [`excluded`], remembered per session.
     fn excluded(&mut self, source: &str, session: Option<&str>) -> Result<bool> {
         let Some(session_id) = session else {
-            return Ok(!self.selection.sessionless);
+            return Ok(!self.selection.sessionless
+                || (source == "claude-cowork" && !crate::history::cowork::enabled_here()));
         };
         if self
             .selection

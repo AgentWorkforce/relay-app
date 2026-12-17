@@ -16,6 +16,7 @@ pub mod acquisition;
 pub mod auto_connect;
 pub mod claude_web;
 pub mod cloud;
+pub(crate) mod cowork;
 pub mod delivery;
 pub mod delivery_status;
 pub mod destination;

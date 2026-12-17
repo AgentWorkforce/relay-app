@@ -12,9 +12,10 @@ use crate::models::{
     claude_cloud_health_detail, claude_cloud_health_label, claude_code_sign_in_offered,
     claude_folder_detail, claude_folder_display_path, claude_folder_removable,
     claude_folders_adding, claude_folders_removing, CLAUDE_CLOUD_SESSIONS_DETAIL,
-    CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP, CLAUDE_FOLDERS_ADD,
-    CLAUDE_FOLDERS_ADD_HELP, CLAUDE_FOLDERS_DETAIL, CLAUDE_FOLDERS_NOT_SHARED,
-    CLAUDE_FOLDERS_REMOVE, CLAUDE_FOLDERS_SHARE_HELP, CLAUDE_FOLDERS_TITLE,
+    CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP,
+    CLAUDE_COWORK_DETAIL, CLAUDE_COWORK_TITLE, CLAUDE_FOLDERS_ADD, CLAUDE_FOLDERS_ADD_HELP,
+    CLAUDE_FOLDERS_DETAIL, CLAUDE_FOLDERS_NOT_SHARED, CLAUDE_FOLDERS_REMOVE,
+    CLAUDE_FOLDERS_SHARE_HELP, CLAUDE_FOLDERS_TITLE,
 };
 use agent_relay_desktop_core::contract::account::ClaudeCloudHealth;
 use agent_relay_node::relay::contract::agents::{
@@ -96,9 +97,13 @@ impl App {
         let Some(shell) = self.shell() else {
             return;
         };
+        let mut cowork = None;
         let mut line = None;
         let mut sign_in = false;
         widgets::walk(shell.settings.column.upcast_ref(), &mut |widget| {
+            if widget.widget_name() == "claude-cowork" {
+                cowork = widget.downcast_ref::<gtk::Switch>().map(|s| s.is_active());
+            }
             if widget.widget_name() == CLAUDE_CLOUD_HEALTH_NAME {
                 line = widget.tooltip_text().map(|line| line.to_string());
             } else if widget.widget_name() == CLAUDE_CODE_SIGN_IN_NAME {
@@ -106,7 +111,7 @@ impl App {
             }
         });
         let shown = line.map(|line| (line, sign_in));
-        if shown != self.claude_cloud_health_wanted() {
+        if shown != self.claude_cloud_health_wanted() || cowork != self.cowork_enabled() {
             self.render_settings();
         }
     }
@@ -133,6 +138,10 @@ impl App {
         if let Some(cloud) = cloud {
             settings_divider(&group, 62);
             group.append(&self.claude_cloud_row(cloud, health.as_ref()));
+        }
+        if let Some(enabled) = self.cowork_enabled() {
+            settings_divider(&group, 62);
+            group.append(&self.cowork_row(enabled));
         }
         if let Some(error) = error {
             settings_divider(&group, 62);
@@ -285,6 +294,48 @@ impl App {
             "weather-overcast-symbolic",
             Some(switch.upcast_ref()),
             &extra,
+        )
+        .0
+    }
+
+    fn cowork_enabled(&self) -> Option<bool> {
+        self.with_state(|state| state.status.as_ref()?.claude_cowork)
+    }
+
+    fn cowork_row(&self, enabled: bool) -> gtk::Box {
+        use agent_relay_desktop_core::contract::{
+            account::ClaudeCoworkParams, method::ClaudeCoworkSet,
+        };
+        let switch = gtk::Switch::new();
+        switch.set_active(enabled);
+        switch.set_valign(gtk::Align::Center);
+        widgets::name(&switch, CLAUDE_COWORK_TITLE);
+        switch.set_widget_name("claude-cowork");
+        let weak = self.downgrade();
+        switch.connect_active_notify(move |switch| {
+            if let Some(app) = weak.upgrade().filter(|app| !app.inner.updating.get()) {
+                switch.set_sensitive(false);
+                let enabled = switch.is_active();
+                app.call::<ClaudeCoworkSet>(ClaudeCoworkParams { enabled }, move |app, result| {
+                    app.update_state(|state| {
+                        if result.is_ok() {
+                            if let Some(status) = state.status.as_mut() {
+                                status.claude_cowork = Some(enabled);
+                            }
+                        }
+                        state.claude_folders_error = result.err().map(|error| error.message);
+                    });
+                    app.render_settings();
+                    app.refresh_uploader(false);
+                });
+            }
+        });
+        settings_row(
+            CLAUDE_COWORK_TITLE,
+            CLAUDE_COWORK_DETAIL,
+            "computer-symbolic",
+            Some(switch.upcast_ref()),
+            &[],
         )
         .0
     }

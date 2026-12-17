@@ -425,6 +425,9 @@ pub const CLAUDE_FOLDERS_REMOVE: &str = "Remove";
 pub const CLAUDE_FOLDERS_SHARE_HELP: &str =
     "Share this folder's sessions: put them on the relay and upload them";
 pub const CLAUDE_FOLDERS_NOT_SHARED: &str = "Not shared";
+pub const CLAUDE_COWORK_TITLE: &str = "Claude Cowork";
+pub const CLAUDE_COWORK_DETAIL: &str = "Find and upload local Cowork chats from Claude Desktop according to your upload settings. Off by default. Turning this off stops future uploads and leaves previous uploads in place.";
+
 /// The opt-in for claude.ai cloud sessions (`claude_cloud_sessions`).
 pub const CLAUDE_CLOUD_SESSIONS_TITLE: &str = "Claude Code cloud sessions";
 /// The Mac's line goes on to explain its Keychain prompt; Claude Code keeps

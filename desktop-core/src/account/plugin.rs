@@ -223,7 +223,7 @@ impl MethodExtension for AccountMethods {
             if let Some(answer) = contractor_answer {
                 return Some(answer);
             }
-            if let Some(answer) = claude_sign_in_call(core, context, method, raw.clone()).await {
+            if let Some(answer) = claude_control_call(core, context, method, raw.clone()).await {
                 return Some(answer);
             }
             if let Some(answer) = login_item_call(core, method, raw.clone()).await {
@@ -243,17 +243,20 @@ impl MethodExtension for AccountMethods {
     }
 }
 
-/// `claude_cloud.sign_in`: opens Claude Code's own sign-in for the person.
+/// Claude Code sign-in and Cowork sharing are both person controls.
 /// An agent session on this computer is refused, as for the person's other
 /// controls: the person asks for it in Settings.
-async fn claude_sign_in_call(
+async fn claude_control_call(
     core: &Arc<Core>,
     context: &CallContext,
     method: &str,
     raw: Value,
 ) -> Option<Result<Value, RpcError>> {
     use agent_relay_node::relay::protocol::ErrorKind;
-    if method != method::ClaudeCloudSignIn::NAME {
+    if !matches!(
+        method,
+        method::ClaudeCloudSignIn::NAME | method::ClaudeCoworkSet::NAME
+    ) {
         return None;
     }
     if let Err(refused) =
@@ -262,6 +265,23 @@ async fn claude_sign_in_call(
         return Some(Err(refused));
     }
     let home = core.config().home.clone();
+    if method == method::ClaudeCoworkSet::NAME {
+        return Some(
+            answer::<method::ClaudeCoworkSet, _>(raw, |request| async move {
+                tokio::task::spawn_blocking(move || {
+                    crate::history::cowork::set(&home, request.enabled)
+                })
+                .await
+                .ok()
+                .and_then(Result::ok)
+                .map(|()| Done {})
+                .ok_or_else(|| {
+                    RpcError::new(ErrorKind::Refused, "Could not save Claude Cowork sharing.")
+                })
+            })
+            .await,
+        );
+    }
     Some(
         answer::<method::ClaudeCloudSignIn, _>(raw, |_| async move {
             tokio::task::spawn_blocking(move || crate::claude_sign_in::start(&home))
@@ -709,7 +729,18 @@ mod tests {
             peer_pid: Some(4105),
             connection_id: Some(1),
         };
-        let refused = claude_sign_in_call(
+        let denied = claude_control_call(
+            &core,
+            &context,
+            method::ClaudeCoworkSet::NAME,
+            serde_json::json!({"enabled": true}),
+        )
+        .await
+        .unwrap()
+        .unwrap_err();
+        assert_eq!(denied.data.kind, ErrorKind::Refused);
+        assert!(!crate::history::cowork::enabled(&home));
+        let refused = claude_control_call(
             &core,
             &context,
             method::ClaudeCloudSignIn::NAME,
@@ -720,9 +751,11 @@ mod tests {
         .unwrap_err();
         assert_eq!(refused.data.kind, ErrorKind::Refused);
         assert!(refused.message.contains("inside an agent session"));
-        assert!(claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
-            .await
-            .is_none());
+        assert!(
+            claude_control_call(&core, &context, "uploader.status", serde_json::json!({}))
+                .await
+                .is_none()
+        );
     }
 
     /// Only a build built to coexist copies its executable to run as its

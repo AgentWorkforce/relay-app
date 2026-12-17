@@ -2983,6 +2983,16 @@ final class AppModel {
         }
     }
 
+    func setClaudeCowork(_ enabled: Bool) async -> String? {
+        do {
+            try await client.claudeCoworkSet(ClaudeCoworkParams(enabled: enabled))
+            await refreshStatus()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     /// Opens Claude Code's own sign-in (`claude_cloud.sign_in`) in a terminal
     /// window; a refusal is returned as the core worded it.
     func signInToClaudeCode() async -> String? {
