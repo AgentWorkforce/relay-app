@@ -1,5 +1,33 @@
 use super::*;
 
+/// A Claude session whose transcript is in a Claude Code config folder the
+/// person stopped sharing (`relay::claude_dirs`) is never uploaded, whatever
+/// the upload policy or selection says.
+pub(super) fn in_unshared_folder(conn: &Connection, source: &str, session_id: &str) -> Result<bool> {
+    if source == "claude-cowork" {
+        return Ok(!crate::history::cowork::enabled_here());
+    }
+    // A claude.ai cloud session has no folder: it follows its login's.
+    if source != "claude" || agent_relay_node::relay::claude_dirs::is_cloud_session(session_id) {
+        return Ok(source == "claude"
+            && !agent_relay_node::relay::claude_dirs::cloud_sessions_shared_here());
+    }
+    let folders = agent_relay_node::relay::claude_dirs::unshared_folders();
+    if folders.is_empty() {
+        return Ok(false);
+    }
+    let raw_path: Option<String> = conn
+        .prepare_cached("SELECT raw_path FROM sessions WHERE source = 'claude' AND session_id = ?")?
+        .query_row([session_id], |row| row.get(0))
+        .optional()?
+        .flatten();
+    // Fails closed: while any folder is unshared, a Claude session whose
+    // transcript the catalog cannot place is not uploaded either.
+    Ok(raw_path.is_none_or(|path| {
+        agent_relay_node::relay::claude_dirs::in_folders(std::path::Path::new(&path), &folders)
+    }))
+}
+
 /// A persistent user deny, independent of transient folder consent.
 pub fn is_explicitly_excluded(conn: &Connection, identity: &SessionIdentity) -> Result<bool> {
     Ok(conn.query_row(
