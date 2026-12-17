@@ -45,6 +45,7 @@ pub struct StatusView {
     pub shared_sessions: u64,
     pub total_sessions: u64,
     pub last_upload_ms: Option<i64>,
+    pub claude_cowork: Option<bool>,
     pub claude_cloud: Option<ClaudeCloudHealth>,
     /// The upload policy the workspace's operator enforces; the person
     /// cannot change it.
@@ -152,6 +153,7 @@ impl StatusView {
             shared_sessions: status.sessions.shared,
             total_sessions: status.sessions.total,
             last_upload_ms: delivery.last_acknowledged_ms,
+            claude_cowork: status.claude_cowork,
             claude_cloud: status.claude_cloud.clone(),
             enforced_sharing: crate::history::operator_policy::enforced_sharing_in(
                 &status.enforced_settings,
@@ -603,6 +605,14 @@ pub(super) mod tests {
         });
         merge(&mut value, changes);
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn cowork_switch_is_absent_on_older_cores_and_independent_of_cloud() {
+        assert_eq!(view(json!({})).claude_cowork, None);
+        for enabled in [true, false] {
+            assert_eq!(view(json!({"claude_cowork": enabled})).claude_cowork, Some(enabled));
+        }
     }
 
     #[test]
