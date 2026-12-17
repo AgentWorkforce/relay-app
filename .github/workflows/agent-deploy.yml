@@ -325,7 +325,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: AgentWorkforce/layered-agents
-          ref: 125657515dfacb2116fb1b7b7b666570582b42d9 # layered-agents main 2026-11-13: layered-agent 0.1.15, persisted AMI pin adoption (#30)
+          ref: a2dc5807e9213e2f9b30422af50d57ae57186080 # layered-agents main 2026-12-17: layered-agent 0.1.67 (tag v0.1.67)
           token: ${{ steps.kit-token.outputs.token }}
           path: .layered-agents
           persist-credentials: false
