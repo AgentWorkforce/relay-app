@@ -28,6 +28,9 @@ pub(super) struct Capability {
     copilot_attestation: bool,
     cursor_attestation: bool,
     antigravity: bool,
+    /// `native_alias_reply_v1`: Cloud keeps a renamed chat's original
+    /// principal as its authority while the alias owns the native session.
+    native_alias_reply: bool,
 }
 /// Which native session kinds Cloud accepts for this account generation.
 #[derive(Clone, Copy, Default)]
@@ -43,7 +46,30 @@ pub(super) struct Support {
     pub(super) cursor: bool,
     /// Antigravity chats whose calls reach the managed native MCP bridge.
     pub(super) antigravity: bool,
+    /// A renamed Antigravity, Cursor, Pi, Grok or OpenCode chat may send as
+    /// its alias. See [`NATIVE_ALIAS_REPLY_ENABLED`].
+    pub(super) native_alias_reply: bool,
 }
+
+/// Desktop-only capability Cloud must advertise before a renamed
+/// Antigravity, Cursor, Pi, Grok or OpenCode chat's alias row carries its
+/// `native_session`.
+const NATIVE_ALIAS_REPLY_CAPABILITY: &str = "native_alias_reply_v1";
+
+/// Off until Cloud keeps a renamed chat's authority on its original
+/// principal. Desktop cannot guarantee that alone: Cloud's
+/// `linkedDesktop()` resolves the linked identity from whichever synced row
+/// carries `native_session`, and that identity is the owner-approval
+/// requester, the reader of approvals and owner questions, and the Connect
+/// principal, and is what Cloud excludes from self-approval. Moving
+/// `native_session` to the alias row would move all of that to the alias
+/// and drop the original from the exclusions. Desktop computes none of it
+/// itself. So even when Cloud advertises `native_alias_reply_v1` these
+/// kinds keep main's row shape (one row, the original, owning the native
+/// session). Turn this on only together with the Cloud change that keeps
+/// the original principal as the authority (and both names in the
+/// self-approval exclusions) when `native_alias_reply_v1` is advertised.
+const NATIVE_ALIAS_REPLY_ENABLED: bool = false;
 impl DesktopIdentitySync {
     pub(super) fn native_providers_supported(
         &self,
@@ -152,6 +178,20 @@ impl DesktopIdentitySync {
             .as_ref()
             .is_some_and(|c| c.account == *account && c.generation == generation && c.antigravity)
     }
+    /// Cloud advertises `native_alias_reply_v1` for this account generation.
+    pub(super) fn native_alias_reply_supported(
+        &self,
+        account: &CloudAccount,
+        generation: u64,
+    ) -> bool {
+        self.native_capability
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|c| {
+                c.account == *account && c.generation == generation && c.native_alias_reply
+            })
+    }
     pub(super) fn native_supported(&self, account: &CloudAccount, generation: u64) -> bool {
         self.native_capability
             .lock()
@@ -207,6 +247,8 @@ impl DesktopIdentitySync {
                 == Some(1),
             antigravity: response["capabilities"]["antigravity_session_identity"].as_u64()
                 == Some(1),
+            native_alias_reply: response["capabilities"][NATIVE_ALIAS_REPLY_CAPABILITY].as_u64()
+                == Some(1),
         });
         let mut capability = self
             .native_capability
@@ -252,6 +294,8 @@ impl Identities {
             copilot: key.is_some() && copilot,
             cursor: key.is_some() && cursor && self.cursor_transport_attested(),
             antigravity: sync.antigravity_supported(account, generation),
+            native_alias_reply: NATIVE_ALIAS_REPLY_ENABLED
+                && sync.native_alias_reply_supported(account, generation),
         };
         (support, key)
     }
@@ -373,21 +417,26 @@ pub(super) fn identities(
     }
 }
 
-/// A renamed chat sends as its alias, which then owns the native session,
-/// once Cloud accepts that kind's native rows. Codex keeps its own
-/// `codex_sender` pair, and Claude also needs Cloud to bind its proof to
-/// the alias credential.
+/// A renamed chat sends as its alias, which then owns the native session.
+/// Codex keeps its own `codex_sender` pair; Claude needs Cloud to bind its
+/// proof to the alias credential; Copilot needs only its own capability.
+/// The other native kinds also need `native_alias_reply_v1`, which
+/// [`Identities::native_support`] never grants while
+/// [`NATIVE_ALIAS_REPLY_ENABLED`] is off. Without it every sync emits the
+/// shipped shape again, so the original gets its native session back after
+/// a withdrawal.
 fn active_alias(registration: &Registration, support: Support) -> bool {
+    let reply = support.native_alias_reply;
     match registration.target.kind {
         SessionKind::ClaudeTerminal => support.claude && support.claude_active_alias,
         SessionKind::Copilot => support.copilot,
-        SessionKind::CursorCli => support.cursor,
-        SessionKind::Antigravity => support.antigravity,
+        SessionKind::CursorCli => reply && support.cursor,
+        SessionKind::Antigravity => reply && support.antigravity,
         SessionKind::Pi
         | SessionKind::Grok
         | SessionKind::GrokOpen
         | SessionKind::OpenCode
-        | SessionKind::OpenCodeOpen => support.providers,
+        | SessionKind::OpenCodeOpen => reply && support.providers,
         _ => false,
     }
 }
@@ -456,6 +505,7 @@ mod tests {
             copilot: false,
             cursor: false,
             antigravity: false,
+            native_alias_reply: false,
         }
     }
     #[test]
@@ -522,6 +572,41 @@ mod tests {
         assert!(!sync.native_supported(&account, 7));
         assert!(!sync.native_providers_supported(&account, 7));
         assert!(!sync.claude_attestation_supported(&account, 7));
+    }
+
+    #[test]
+    fn native_alias_reply_is_recorded_only_as_one_for_this_generation() {
+        let sync = DesktopIdentitySync::default();
+        let account = CloudAccount {
+            site_url: "https://cloud.test".into(),
+            workspace_id: "workspace".into(),
+            user_id: Some("alice".into()),
+        };
+        for absent in [
+            json!({"capabilities":{"antigravity_session_identity":1}}),
+            json!({"capabilities":{"native_alias_reply_v1":false}}),
+            json!({"capabilities":{"native_alias_reply_v1":0}}),
+            json!({"capabilities":{"native_alias_reply_v1":"1"}}),
+            json!({"identities":[]}),
+        ] {
+            sync.record_native_capability(&account, 7, &absent);
+            assert!(!sync.native_alias_reply_supported(&account, 7), "{absent}");
+        }
+        sync.record_native_capability(
+            &account,
+            7,
+            &json!({"capabilities":{"native_alias_reply_v1":1}}),
+        );
+        assert!(sync.native_alias_reply_supported(&account, 7));
+        assert!(!sync.native_alias_reply_supported(&account, 8));
+        let other = CloudAccount {
+            user_id: Some("bob".into()),
+            ..account.clone()
+        };
+        assert!(!sync.native_alias_reply_supported(&other, 7));
+        // Withdrawn on the next read of the same generation.
+        sync.record_native_capability(&account, 7, &json!({"capabilities":{}}));
+        assert!(!sync.native_alias_reply_supported(&account, 7));
     }
 
     #[test]

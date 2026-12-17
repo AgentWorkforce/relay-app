@@ -1055,76 +1055,147 @@ mod tests {
         );
     }
 
-    /// Every native kind whose rows need no attestation key, through a real
-    /// sync: an un-renamed chat is one row owning its native session; once
-    /// renamed, the alias owns it and the original stays linkable.
-    #[tokio::test]
-    async fn renamed_native_chats_sync_their_alias_as_the_native_sender() {
-        const ANTIGRAVITY: &str = "antigravity_session_identity";
-        const PROVIDERS: &str = "provider_native_session_identity";
-        for (kind, sid, capability, native_kind) in [
-            (
-                SessionKind::Antigravity,
-                UUID_SID,
-                ANTIGRAVITY,
-                "antigravity",
-            ),
-            (SessionKind::Pi, UUID_SID, PROVIDERS, "pi"),
-            (SessionKind::Grok, UUID_SID, PROVIDERS, "grok"),
-            (SessionKind::GrokOpen, UUID_SID, PROVIDERS, "grok"),
-            (SessionKind::OpenCode, OPENCODE_SID, PROVIDERS, "opencode"),
-            (
-                SessionKind::OpenCodeOpen,
-                OPENCODE_SID,
-                PROVIDERS,
-                "opencode",
-            ),
-        ] {
-            let case = format!("{kind:?}");
-            let (_temp, core, cloud) = core();
-            let mut chat = registration("original", "agent-1", KEY);
-            chat.target = Target::new(kind, sid);
-            core.store
-                .update(|store| {
-                    account_cloud(store);
-                    assert!(store.add(chat.clone(), Secret::new("original-fixture")));
-                })
-                .unwrap();
-            *cloud.response.lock().unwrap() = Some(json!({"capabilities": {
-                "native_session_identity": 1, capability: 1
-            }}));
-            core.sync_desktop_identities().await;
-            assert_eq!(
-                cloud.writes().last().unwrap().2.as_ref().unwrap()["identities"],
-                json!([{
-                    "name": "original", "address": "original@test-desk-agent-1",
-                    "agent_id": "agent-1", "token": "original-fixture",
-                    "native_session": { "kind": native_kind, "id": sid }
-                }]),
-                "{case}: an un-renamed chat stays a single row"
-            );
+    /// The rows shipped main syncs for a renamed chat of these kinds: the
+    /// original alone, owning the native session.
+    fn assert_shipped_rows(identities: &Value, kind: &str, id: &str, case: &str) {
+        assert_eq!(
+            *identities,
+            json!([{
+                "name": "original", "address": "original@test-desk-agent-1",
+                "agent_id": "agent-1", "token": "original-fixture",
+                "native_session": { "kind": kind, "id": id }
+            }]),
+            "{case}"
+        );
+    }
 
-            chat.alias = Some(renamed_alias());
-            core.store
-                .update(|store| store.update(chat.clone()))
-                .unwrap();
-            core.sync_desktop_identities().await;
-            assert_alias_owns_native_session(
-                &cloud.writes().last().unwrap().2.as_ref().unwrap()["identities"],
-                native_kind,
-                sid,
-                &case,
-            );
+    /// The kinds that need `native_alias_reply_v1` and no attestation key,
+    /// with the per-kind capability Cloud already advertises.
+    const ALIAS_REPLY_SYNC_KINDS: [(SessionKind, &str, &str, &str); 6] = [
+        (
+            SessionKind::Antigravity,
+            UUID_SID,
+            "antigravity_session_identity",
+            "antigravity",
+        ),
+        (
+            SessionKind::Pi,
+            UUID_SID,
+            "provider_native_session_identity",
+            "pi",
+        ),
+        (
+            SessionKind::Grok,
+            UUID_SID,
+            "provider_native_session_identity",
+            "grok",
+        ),
+        (
+            SessionKind::GrokOpen,
+            UUID_SID,
+            "provider_native_session_identity",
+            "grok",
+        ),
+        (
+            SessionKind::OpenCode,
+            OPENCODE_SID,
+            "provider_native_session_identity",
+            "opencode",
+        ),
+        (
+            SessionKind::OpenCodeOpen,
+            OPENCODE_SID,
+            "provider_native_session_identity",
+            "opencode",
+        ),
+    ];
+
+    /// Through a real sync, a renamed Antigravity, Pi, Grok or OpenCode chat
+    /// keeps main's rows whether `native_alias_reply_v1` is missing, false,
+    /// zero or advertised: the alias path stays off until Cloud keeps the
+    /// original principal as the authority (`NATIVE_ALIAS_REPLY_ENABLED`).
+    #[tokio::test]
+    async fn renamed_native_chats_keep_the_shipped_rows_for_any_alias_reply_capability() {
+        for (kind, sid, capability, native_kind) in ALIAS_REPLY_SYNC_KINDS {
+            for reply in [None, Some(json!(false)), Some(json!(0)), Some(json!(1))] {
+                let case = format!("{kind:?} native_alias_reply_v1={reply:?}");
+                let (_temp, core, cloud) = core();
+                let mut chat = registration("original", "agent-1", KEY);
+                chat.target = Target::new(kind, sid);
+                chat.alias = Some(renamed_alias());
+                core.store
+                    .update(|store| {
+                        account_cloud(store);
+                        assert!(store.add(chat.clone(), Secret::new("original-fixture")));
+                    })
+                    .unwrap();
+                let mut capabilities = json!({"native_session_identity": 1, capability: 1});
+                if let Some(reply) = reply {
+                    capabilities["native_alias_reply_v1"] = reply;
+                }
+                *cloud.response.lock().unwrap() = Some(json!({ "capabilities": capabilities }));
+                core.sync_desktop_identities().await;
+                assert_shipped_rows(
+                    &cloud.writes().last().unwrap().2.as_ref().unwrap()["identities"],
+                    native_kind,
+                    sid,
+                    &case,
+                );
+            }
         }
     }
 
-    /// The rows each native kind syncs, for the support Cloud advertises.
-    /// Claude, Copilot and Cursor rows also need this installation's
-    /// attestation key, so their sync paths are covered by their own tests.
-    #[test]
-    fn every_native_kind_sends_as_its_alias_when_renamed() {
-        use super::native::{identities, Support};
-        let all = Support {
+    /// Cloud advertising `native_alias_reply_v1` grants Desktop nothing while
+    /// the path is off, and a withdrawal within the same generation leaves
+    /// the original owning the native session.
+    #[tokio::test]
+    async fn native_alias_reply_capability_is_recorded_but_not_granted_and_withdraws() {
+        let (_temp, core, cloud) = core();
+        let mut chat = registration("original", "agent-1", KEY);
+        chat.target = Target::new(SessionKind::Antigravity, UUID_SID);
+        chat.alias = Some(renamed_alias());
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("original-fixture")));
+            })
+            .unwrap();
+        let account = core.plugins.cloud.account().unwrap();
+        let generation = core.plugins.cloud.identity_sync_generation();
+        *cloud.response.lock().unwrap() = Some(json!({"capabilities": {
+            "antigravity_session_identity": 1, "native_alias_reply_v1": 1
+        }}));
+        core.sync_desktop_identities().await;
+        assert!(core
+            .state
+            .native_alias_reply_supported(&account, generation));
+        let (support, _) = core.native_support(&account, generation);
+        assert!(support.antigravity);
+        assert!(!support.native_alias_reply, "the path is off pending Cloud");
+        assert_shipped_rows(
+            &cloud.writes().last().unwrap().2.as_ref().unwrap()["identities"],
+            "antigravity",
+            UUID_SID,
+            "advertised",
+        );
+
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"antigravity_session_identity": 1}}));
+        core.refresh_mcp_links().await;
+        assert!(!core
+            .state
+            .native_alias_reply_supported(&account, generation));
+        core.sync_desktop_identities().await;
+        assert_shipped_rows(
+            &cloud.writes().last().unwrap().2.as_ref().unwrap()["identities"],
+            "antigravity",
+            UUID_SID,
+            "withdrawn",
+        );
+    }
+
+    fn all_support() -> super::native::Support {
+        super::native::Support {
             codex: true,
             codex_active_sender: true,
             providers: true,
@@ -1133,33 +1204,81 @@ mod tests {
             copilot: true,
             cursor: true,
             antigravity: true,
-        };
+            native_alias_reply: true,
+        }
+    }
+
+    /// The kinds gated on `native_alias_reply_v1`, Cursor included.
+    const ALIAS_REPLY_KINDS: [(SessionKind, &str, &str); 7] = [
+        (SessionKind::CursorCli, UUID_SID, "cursor"),
+        (SessionKind::Antigravity, UUID_SID, "antigravity"),
+        (SessionKind::Pi, UUID_SID, "pi"),
+        (SessionKind::Grok, UUID_SID, "grok"),
+        (SessionKind::GrokOpen, UUID_SID, "grok"),
+        (SessionKind::OpenCode, OPENCODE_SID, "opencode"),
+        (SessionKind::OpenCodeOpen, OPENCODE_SID, "opencode"),
+    ];
+
+    /// The rows each native kind syncs for a given support, Desktop's alias
+    /// gate simulated open. Claude and Copilot keep main's gates: Copilot
+    /// needs only its own capability and Claude needs
+    /// `claude_active_alias`, neither `native_alias_reply_v1`. The other
+    /// kinds need `native_alias_reply_v1` on top of their own capability.
+    #[test]
+    fn renamed_native_chat_rows_follow_each_kinds_gate() {
+        use super::native::{identities, Support};
+        let all = all_support();
         let token = Secret::new("original-fixture");
-        for (kind, sid, native_kind) in [
+        let kinds = [
             (SessionKind::ClaudeTerminal, UUID_SID, "claude"),
             (SessionKind::Copilot, UUID_SID, "copilot"),
-            (SessionKind::CursorCli, UUID_SID, "cursor"),
-            (SessionKind::Antigravity, UUID_SID, "antigravity"),
-            (SessionKind::Pi, UUID_SID, "pi"),
-            (SessionKind::Grok, UUID_SID, "grok"),
-            (SessionKind::GrokOpen, UUID_SID, "grok"),
-            (SessionKind::OpenCode, OPENCODE_SID, "opencode"),
-            (SessionKind::OpenCodeOpen, OPENCODE_SID, "opencode"),
-        ] {
+        ]
+        .into_iter()
+        .chain(ALIAS_REPLY_KINDS);
+        for (kind, sid, native_kind) in kinds {
             let case = format!("{kind:?}");
             let mut chat = registration("original", "agent-1", KEY);
             chat.target = Target::new(kind, sid);
             let rows = identities(&chat, &token, "test-desk", all);
-            assert_eq!(rows.len(), 1, "{case}: an un-renamed chat is one row");
-            assert_eq!(rows[0]["agent_id"], "agent-1", "{case}");
-            assert_eq!(rows[0]["native_session"]["kind"], native_kind, "{case}");
+            assert_shipped_rows(&json!(rows), native_kind, sid, &case);
 
             chat.alias = Some(renamed_alias());
             let rows = identities(&chat, &token, "test-desk", all);
             assert_alias_owns_native_session(&json!(rows), native_kind, sid, &case);
+
+            // Without `native_alias_reply_v1` only Claude and Copilot alias,
+            // exactly as on main.
+            let no_reply = Support {
+                native_alias_reply: false,
+                ..all
+            };
+            let rows = json!(identities(&chat, &token, "test-desk", no_reply));
+            if matches!(kind, SessionKind::ClaudeTerminal | SessionKind::Copilot) {
+                assert_alias_owns_native_session(&rows, native_kind, sid, &case);
+            } else {
+                assert_shipped_rows(&rows, native_kind, sid, &case);
+            }
+
+            // The reply bit alone never enables a kind Cloud does not accept.
+            let only_reply = Support {
+                codex: false,
+                codex_active_sender: false,
+                providers: false,
+                claude: false,
+                claude_active_alias: false,
+                copilot: false,
+                cursor: false,
+                antigravity: false,
+                native_alias_reply: true,
+            };
+            let rows = identities(&chat, &token, "test-desk", only_reply);
+            assert_eq!(rows.len(), 1, "{case}");
+            assert_eq!(rows[0]["agent_id"], "agent-1", "{case}");
+            assert!(rows[0].get("native_session").is_none(), "{case}");
         }
 
-        // Claude's alias waits for Cloud to bind proofs to it.
+        // Claude's alias waits for Cloud to bind proofs to it, whatever
+        // `native_alias_reply_v1` says.
         let mut claude = registration("original", "agent-1", KEY);
         claude.target = Target::new(SessionKind::ClaudeTerminal, UUID_SID);
         claude.alias = Some(renamed_alias());
@@ -1168,8 +1287,7 @@ mod tests {
             ..all
         };
         let rows = identities(&claude, &token, "test-desk", unbound);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0]["agent_id"], "agent-1");
+        assert_shipped_rows(&json!(rows), "claude", UUID_SID, "Claude unbound");
 
         // Codex keeps native authority on the original and names its alias
         // as the `codex_sender`.
@@ -1185,6 +1303,78 @@ mod tests {
         assert_eq!(rows[1]["agent_id"], "agent-2");
         assert_eq!(rows[1]["name"], "renamed-chat");
         assert_eq!(rows[1]["native_session"]["kind"], "codex_sender");
+    }
+
+    /// Synthetic rollback: a sync with the gate open emitted the alias
+    /// shape; the next sync without `native_alias_reply_v1` emits the
+    /// shipped shape again, and the original holds the native session.
+    #[test]
+    fn withdrawing_native_alias_reply_returns_the_native_session_to_the_original() {
+        use super::native::{identities, Support};
+        let token = Secret::new("original-fixture");
+        let withdrawn = Support {
+            native_alias_reply: false,
+            ..all_support()
+        };
+        for (kind, sid, native_kind) in ALIAS_REPLY_KINDS {
+            let case = format!("{kind:?}");
+            let mut chat = registration("original", "agent-1", KEY);
+            chat.target = Target::new(kind, sid);
+            chat.alias = Some(renamed_alias());
+            let before = json!(identities(&chat, &token, "test-desk", all_support()));
+            assert_alias_owns_native_session(&before, native_kind, sid, &case);
+            assert!(before[0].get("native_session").is_none(), "{case}");
+            let after = json!(identities(&chat, &token, "test-desk", withdrawn));
+            assert_shipped_rows(&after, native_kind, sid, &case);
+        }
+    }
+
+    /// What Desktop controls of a renamed chat's authority, with every
+    /// capability Cloud could advertise: the row Cloud resolves the linked
+    /// identity from (the one carrying `native_session`) is the original
+    /// principal, and no row hands the alias native authority. Desktop
+    /// computes no approval requester, owner-question reader, Connect
+    /// principal or self-approval exclusion itself; those are Cloud's, which
+    /// is why the alias path stays off.
+    #[tokio::test]
+    async fn a_renamed_native_chat_keeps_its_original_principal_as_the_linked_identity() {
+        for (kind, sid, capability, _) in ALIAS_REPLY_SYNC_KINDS {
+            let case = format!("{kind:?}");
+            let (_temp, core, cloud) = core();
+            let mut chat = registration("original", "agent-1", KEY);
+            chat.target = Target::new(kind, sid);
+            chat.alias = Some(renamed_alias());
+            core.store
+                .update(|store| {
+                    account_cloud(store);
+                    assert!(store.add(chat.clone(), Secret::new("original-fixture")));
+                })
+                .unwrap();
+            *cloud.response.lock().unwrap() = Some(json!({"capabilities": {
+                "native_session_identity": 1,
+                "codex_active_sender": 1,
+                "provider_native_session_identity": 1,
+                "antigravity_session_identity": 1,
+                capability: 1,
+                "native_alias_reply_v1": 1
+            }}));
+            core.sync_desktop_identities().await;
+            let identities =
+                cloud.writes().last().unwrap().2.clone().unwrap()["identities"].clone();
+            let native: Vec<_> = identities
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row.get("native_session").is_some())
+                .collect();
+            assert_eq!(native.len(), 1, "{case}");
+            assert_eq!(native[0]["agent_id"], "agent-1", "{case}");
+            assert_eq!(native[0]["name"], "original", "{case}");
+            assert!(
+                !identities.to_string().contains("renamed-fixture"),
+                "{case}: the alias credential is not synced as a sender"
+            );
+        }
     }
 
     #[tokio::test]

@@ -14,10 +14,6 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS: renamed chats reply and send under their new name.** After you rename an Antigravity, Cursor, Pi, Grok or OpenCode chat, its hosted Agent Relay tools now reply to and send messages through Agent Relay under the new name, instead of failing to reply to messages sent to that name or sending as the name it had before. This depends on an Agent Relay Cloud update: replying to messages sent before the rename works only once your Agent Relay Cloud supports it. Renamed Codex and Copilot chats already did. Renamed Claude Code chats still send under the name they had before.
-
-- **Linux and Windows: renamed chats reply and send under their new name.** After you rename an Antigravity, Pi, Grok or OpenCode chat, or a Cursor chat on Linux, its hosted Agent Relay tools now reply to and send messages through Agent Relay under the new name, instead of failing to reply to messages sent to that name or sending as the name it had before. This depends on an Agent Relay Cloud update: replying to messages sent before the rename works only once your Agent Relay Cloud supports it. Renamed Codex chats already did, and so did Copilot chats on Windows; Copilot's native chat verification remains unavailable on Linux. Renamed Claude Code chats still send under the name they had before.
-
 - **macOS, Linux and Windows:** Refreshing project names in large session histories uses less CPU by batching updates to the local search index.
 - **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.
 
