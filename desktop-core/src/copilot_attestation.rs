@@ -26,23 +26,17 @@ pub(crate) fn qualified_tool(qualified: &str) -> Option<&str> {
     (server == crate::mcp_settings::COPILOT_MCP_SERVER && native_tool(name)).then_some(name)
 }
 
+/// Whether a hosted tool from the managed Copilot server acts as the chat,
+/// and so gets a per-call ticket and proof. The rule is Claude's
+/// ([`crate::claude_attestation::needs_proof`]): every tool except the
+/// identity-free ones, so a tool Cloud adds later keeps its chat identity.
+/// The name must stay separator-free so the flattened `agentrelay-<tool>`
+/// form remains unambiguous.
 pub(crate) fn native_tool(name: &str) -> bool {
-    matches!(
-        name,
-        "list_relay_agents"
-            | "send_relay_message"
-            | "preview_relay_sender"
-            | "read_relay_conversation"
-            | "join_relay"
-            | "leave_relay"
-            | "relay_status"
-            | "check_relay_inbox"
-            | "list_relay_channels"
-            | "subscribe_relay_channel"
-            | "unsubscribe_relay_channel"
-            | "post_relay_channel"
-            | "read_relay_channel"
-    )
+    !name.is_empty()
+        && name.len() <= 64
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && crate::claude_attestation::needs_proof(name)
 }
 
 fn trace_gate(phase: &'static str) {
@@ -278,7 +272,11 @@ mod tests {
             tool(&json!({"toolName":"other-preview_relay_sender"})),
             None
         );
-        assert_eq!(tool(&json!({"toolName":"agentrelay-unknown_tool"})), None);
+        // A tool Cloud adds later keeps its chat identity, as on Claude.
+        assert_eq!(
+            tool(&json!({"toolName":"agentrelay-unknown_tool"})),
+            Some("unknown_tool")
+        );
         for name in [
             "join_relay",
             "leave_relay",
@@ -290,15 +288,56 @@ mod tests {
             "post_relay_channel",
             "read_relay_channel",
             "read_relay_conversation",
-            "list_relay_agents",
             "send_relay_message",
             "preview_relay_sender",
+            "get_relay_message_status",
+            "get_relay_spawn_status",
+            "spawn_relay_agent",
+            "release_relay_agent",
+            "list_relay_spawn_targets",
+            "ask_owner_question",
+            "request_owner_approval",
+            "create_connect",
+            "connect_send",
+            "some_future_relay_tool",
         ] {
             assert_eq!(
                 tool(&json!({"toolName":format!("agentrelay-{name}")})),
                 Some(name)
             );
+            assert!(native_tool(name), "{name}");
         }
+    }
+    #[test]
+    fn identity_free_tools_stay_unsigned() {
+        for name in [
+            "list_relay_agents",
+            "get_relay_agent_card",
+            "show_ui",
+            "show_ui_guide",
+            "open_shared_sessions",
+            "search_shared_sessions",
+            "list_team_activity",
+        ] {
+            assert!(!native_tool(name), "{name}");
+            assert_eq!(
+                tool(&json!({"toolName":format!("agentrelay-{name}")})),
+                None
+            );
+        }
+    }
+    #[test]
+    fn only_separator_free_names_are_signed() {
+        for name in [
+            "",
+            "send-relay",
+            "send relay",
+            "send_relay_message\n",
+            &"a".repeat(65),
+        ] {
+            assert!(!native_tool(name), "{name:?}");
+        }
+        assert!(native_tool(&"a".repeat(64)));
     }
     #[test]
     fn proof_carries_exact_call_and_fresh_nonce_without_changing_claude_key_format() {

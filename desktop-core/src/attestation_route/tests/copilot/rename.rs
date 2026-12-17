@@ -44,7 +44,7 @@ async fn copilot_send_without_join_syncs_only_the_current_alias_for_the_native_s
     crate::desktop_identity::Identities::new(f.core.clone())
         .sync_desktop_identities()
         .await;
-    ask(&f, "agentrelay-list_relay_agents", json!({}))
+    ask(&f, "agentrelay-relay_status", json!({}))
         .await
         .unwrap();
     rename(&f);
@@ -134,7 +134,7 @@ async fn copilot_rename_cannot_reuse_an_old_accepted_snapshot_when_cloud_is_offl
     crate::desktop_identity::Identities::new(f.core.clone())
         .sync_desktop_identities()
         .await;
-    ask(&f, "agentrelay-list_relay_agents", json!({}))
+    ask(&f, "agentrelay-relay_status", json!({}))
         .await
         .unwrap();
     rename(&f);

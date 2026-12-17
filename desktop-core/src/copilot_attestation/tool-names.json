@@ -38,7 +38,7 @@
       "server": "agentrelay",
       "tool": "unknown_tool",
       "qualifiedName": "agentrelay-unknown_tool",
-      "acceptedTool": null
+      "acceptedTool": "unknown_tool"
     }
   ]
 }

@@ -377,9 +377,10 @@ and reply IDs, and durable history receipt when it passes.
 
 The hook exposes only a flattened tool name, not a verified MCP server URL.
 The managed Copilot namespace is `agentrelay` (no hyphen), and Desktop signs
-only the thirteen exact underscore-named Relay tools, including
-`preview_relay_sender`. It rejects the ambiguous
-legacy `agent-relay-*` prefix. `desktop-core/src/copilot_attestation/tool-names.json` records
+every separator-free tool name on it except the identity-free ones, the same
+rule as Claude (`claude_attestation::needs_proof`), so status lookups, spawns,
+Connect and owner tools, and a tool Cloud adds later, keep the chat's identity.
+It rejects the ambiguous legacy `agent-relay-*` prefix. `desktop-core/src/copilot_attestation/tool-names.json` records
 synthetic outputs from the installed SDK 1.0.73 native naming function, including
 the legacy collision between server `agent-relay` / tool `send_relay_message`
 and server `agent` / tool `relay-send_relay_message`. This is metadata evidence,

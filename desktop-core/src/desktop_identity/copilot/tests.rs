@@ -74,7 +74,7 @@ async fn unchanged_copilot_senders_survive_failed_and_backed_off_refreshes() {
             for tool in [
                 "agentrelay-send_relay_message",
                 "agentrelay-check_relay_inbox",
-                "agentrelay-list_relay_agents",
+                "agentrelay-relay_status",
                 "agentrelay-join_relay",
             ] {
                 tokio::time::timeout(
@@ -115,7 +115,7 @@ async fn an_unsynced_copilot_sender_times_out_behind_the_global_lock() {
         Duration::from_millis(200),
         ask(
             &f,
-            "agentrelay-list_relay_agents",
+            "agentrelay-relay_status",
             Duration::from_millis(15),
         ),
     )
@@ -136,7 +136,7 @@ async fn a_timed_out_copilot_put_stays_serialized_before_a_newer_sender() {
     // The route computes its remaining budget using std::time::Instant.
     // Allow wall-clock setup, then advance Tokio's timeout with the PUT in flight.
     let budget = Duration::from_secs(30);
-    let hook = ask(&f, "agentrelay-list_relay_agents", budget);
+    let hook = ask(&f, "agentrelay-relay_status", budget);
     tokio::pin!(hook);
     tokio::select! {
         entered = tokio::time::timeout(Duration::from_secs(5), put_started) => {
@@ -178,7 +178,7 @@ async fn a_timed_out_copilot_put_stays_serialized_before_a_newer_sender() {
         .expect("the old PUT must still be in flight");
     let reply = tokio::time::timeout(
         Duration::from_secs(2),
-        ask(&f, "agentrelay-list_relay_agents", Duration::from_secs(1)),
+        ask(&f, "agentrelay-relay_status", Duration::from_secs(1)),
     )
     .await
     .unwrap()

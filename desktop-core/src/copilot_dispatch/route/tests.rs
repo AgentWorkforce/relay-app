@@ -533,7 +533,7 @@ fn catalog_preserves_tool_results_and_other_non_catalog_replies() {
 
 #[test]
 fn model_only_native_catalog_preserves_other_ui_metadata_and_tools() {
-    let mut reply = json!({"result":{"tools":[{"name":"send_relay_message","_meta":{"other":true,"ui":{"resourceUri":"ui://fixture","visibility":["app"]}}},{"name":"get_shared_session","_meta":{"ui":{"visibility":["app"]}}}]}});
+    let mut reply = json!({"result":{"tools":[{"name":"send_relay_message","_meta":{"other":true,"ui":{"resourceUri":"ui://fixture","visibility":["app"]}}},{"name":"get_shared_session","_meta":{"ui":{"visibility":["app"]}}},{"name":"get_relay_message_status"},{"name":"show_ui","_meta":{"ui":{"visibility":["app"]}}}]}});
     catalog(&mut reply);
     assert_eq!(
         reply["result"]["tools"][0]["_meta"]["ui"]["visibility"],
@@ -547,4 +547,35 @@ fn model_only_native_catalog_preserves_other_ui_metadata_and_tools() {
         reply["result"]["tools"][1]["_meta"]["ui"]["visibility"],
         json!(["app"])
     );
+    assert_eq!(
+        reply["result"]["tools"][2]["_meta"]["ui"]["visibility"],
+        json!(["model"])
+    );
+    assert_eq!(
+        reply["result"]["tools"][3]["_meta"]["ui"]["visibility"],
+        json!(["app"])
+    );
+}
+
+#[tokio::test]
+async fn every_chat_tool_needs_a_ticket_and_identity_free_tools_pass_unsigned() {
+    let f = fixture().await;
+    let account = account(&f);
+    let call = |name: &str| {
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call",
+        "params":{"name":name,"arguments":{"message_id":"fixture"}}})
+    };
+    for name in [
+        "get_relay_message_status",
+        "get_relay_spawn_status",
+        "some_future_relay_tool",
+    ] {
+        let Err(error) = intent(&account, &call(name)) else {
+            panic!("{name} must need a ticket");
+        };
+        assert_eq!(error.code, "ticket_missing", "{name}");
+    }
+    for name in ["list_relay_agents", "get_relay_agent_card", "show_ui"] {
+        assert!(intent(&account, &call(name)).unwrap().is_none(), "{name}");
+    }
 }

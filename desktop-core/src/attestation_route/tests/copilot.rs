@@ -342,7 +342,10 @@ async fn non_relay_tools_get_no_proof_and_oversized_args_or_missing_registration
         "agent-relay-send_relay_message",
         "agentrelay-relay-send_relay_message",
         "agentrelay-send_relay_message-extra",
-        "agentrelay-unknown_tool",
+        // Identity-free hosted tools are never signed.
+        "agentrelay-list_relay_agents",
+        "agentrelay-get_relay_agent_card",
+        "agentrelay-show_ui",
     ] {
         let ordinary = hook_request(name, json!({"path":"fixture"}))?;
         assert_eq!(
@@ -374,6 +377,20 @@ async fn non_relay_tools_get_no_proof_and_oversized_args_or_missing_registration
             [attestation::FIELD]
             .is_string()
     );
+    // Every other hosted tool acts as the chat, including ones Cloud adds later.
+    for name in [
+        "agentrelay-get_relay_message_status",
+        "agentrelay-get_relay_spawn_status",
+        "agentrelay-some_future_relay_tool",
+    ] {
+        let request = hook_request(name, json!({"message_id":"fixture"}))?;
+        assert!(
+            f.outbound.handle(IN_REGISTERED, uid, &request).await.unwrap()["modifiedArgs"]
+                [attestation::FIELD]
+                .is_string(),
+            "{name}"
+        );
+    }
     f.core.store.update(|store| {
         for registration in &mut store.registrations {
             if registration.target.kind == SessionKind::Copilot {
