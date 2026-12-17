@@ -99,8 +99,7 @@ impl PassMetrics {
                 .oldest_pending_ms
                 .map(|oldest| now().saturating_sub(oldest).max(0));
             pass.backlog = has_backlog(status);
-            pass.unsent =
-                status.pending_records > status.held_records || status.unqueued_changes > 0;
+            pass.unsent = status.unsent();
         });
     }
     /// What this thread's drains recorded since the last take, if any ran.

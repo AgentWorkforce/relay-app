@@ -620,8 +620,7 @@ mod tests {
                     retry_after_ms: None,
                     local_wait_ms: None,
                     recovery: parse(409, &response(&[conflict]), &sent.batch),
-                    hold: None,
-                    upload: None,
+                    ..DeliveryFailure::DeliveryConflict.into()
                 });
             }
             if call == 1 {
@@ -795,8 +794,7 @@ mod tests {
                 local_wait_ms: None,
                 retry_after_ms: None,
                 recovery: Some(recovery),
-                hold: None,
-                upload: None,
+                ..DeliveryFailure::DeliveryConflict.into()
             })
         }
     }

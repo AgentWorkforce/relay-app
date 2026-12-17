@@ -921,11 +921,13 @@ fn backlog_pending(directory: &Path, config: &Config) -> bool {
         .and_then(|conn| delivery::status(&conn, &config.job_id));
     status.is_ok_and(|status| has_backlog(&status))
 }
-/// [`backlog_pending`] for a status already read.
+/// [`backlog_pending`] for a status already read. Held records, a refused
+/// session's or ones waiting for ownership, are no backlog: a pass cannot
+/// move them ([`delivery::DeliveryStatus::unsent`]).
 fn has_backlog(status: &delivery::DeliveryStatus) -> bool {
     status.state == "active"
         && status.next_attempt_ms <= now()
-        && (status.pending_records > 0 || status.unqueued_changes > 0 || !status.bootstrap_complete)
+        && (status.unsent() || !status.bootstrap_complete)
 }
 /// The gap between two delivery passes: none while a backlog is moving, so
 /// delivery drains it back to back; short while there is backlog the last
@@ -2001,6 +2003,63 @@ mod tests {
             tempfile::tempdir().unwrap().path(),
             &config
         ));
+    }
+
+    /// One refused session and nothing else to do: its held records are no
+    /// backlog and nothing unsent, so passes run twenty seconds apart (never
+    /// back-to-back two-second passes) until its retry is due, and the pass
+    /// leaves the publish floor to apply.
+    #[test]
+    fn a_job_with_only_refused_records_goes_idle_and_keeps_the_publish_floor() {
+        let dir = tempfile::tempdir().unwrap();
+        let conn = crate::history::delivery::open_db(&dir.path().join("history.db")).unwrap();
+        let job = delivery::create_job(&conn, &job_config(true), now()).unwrap();
+        let config = Config {
+            version: 1,
+            site_url: "https://agentrelay.com".into(),
+            account_id: "account".into(),
+            account_email: None,
+            account_name: None,
+            account_avatar_url: None,
+            workspace_name: None,
+            org_id: "org".into(),
+            workspace_id: "workspace".into(),
+            history_url: "https://history.agentrelay.com".into(),
+            cloud_history_origin: None,
+            delivery_account: job.config.account_id,
+            job_id: job.job_id,
+            include_existing: true,
+            sharing_mode: None,
+            acknowledge_uninspected_schedules: false,
+            sharing_unchosen: false,
+        };
+        crate::history::delivery::test_evidence(&conn)
+            .execute(
+                "INSERT INTO sessions(source,session_id) VALUES ('claude','refused')",
+                [],
+            )
+            .unwrap();
+        for _ in 0..3 {
+            delivery::prepare_batch(&conn, &config.job_id, now()).unwrap();
+        }
+        let held = conn
+            .execute(
+                "UPDATE delivery_batches SET held_source='claude', held_session='refused', held_reason='refused:invalid_payload' WHERE job_id=?",
+                [&config.job_id],
+            )
+            .unwrap();
+        assert!(held > 0, "the session queued a batch to hold");
+        let status = delivery::status(&conn, &config.job_id).unwrap();
+        assert!(status.pending_records > 0 && status.pending_records == status.held_records);
+        assert!(!status.unsent());
+        assert!(!backlog_pending(dir.path(), &config));
+        assert_eq!(pass_interval(false, false), IDLE_PASS_INTERVAL);
+        PassMetrics::record(&worker::DrainMetrics::default(), &status);
+        let pass = PassMetrics::take().unwrap();
+        assert!(
+            !pass.backlog && !pass.unsent,
+            "nothing keeps the publish floor off"
+        );
     }
 
     fn saved_cycle(directory: &Path) -> serde_json::Value {

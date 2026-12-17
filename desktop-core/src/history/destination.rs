@@ -829,7 +829,7 @@ struct Isolation<'a> {
     accepted: Vec<String>,
     rejected: Vec<String>,
     frontier: Vec<IsolationTask>,
-    code: Option<String>,
+    refused: refusal::Refused,
 }
 impl Isolation<'_> {
     fn send(&mut self, batch: &HistoryExportBatch) -> Result<DeliveryAcknowledgment> {
@@ -913,7 +913,7 @@ impl Isolation<'_> {
                     }
                 }
                 Err(error) if isolatable(&error) => {
-                    self.code = refusal::rejection_code(&error).or(self.code.take());
+                    self.refused.update(&error);
                     self.frontier.push(IsolationTask {
                         revision_ids: task.revision_ids,
                         rejected: true,
@@ -1018,7 +1018,7 @@ fn send_with_budget(
     // Rejected records are never skipped: their sessions are refused, set
     // aside and tried again later, while the rest is sent again.
     if unknown.is_empty() && frontier_progress.is_empty() {
-        refusal::refuse(&request.batch, rejected_progress, None)?;
+        refusal::refuse(&request.batch, rejected_progress, &Default::default())?;
         return Ok(DeliveryAcknowledgment {
             batch_id: request.batch.batch_id,
             accepted_revision_ids: accepted_progress.to_vec(),
@@ -1045,7 +1045,7 @@ fn send_with_budget(
         accepted: accepted_progress.to_vec(),
         rejected: rejected_progress.to_vec(),
         frontier: frontier_progress.to_vec(),
-        code: None,
+        refused: Default::default(),
     };
     let initial_accepted = isolation.accepted.len();
     let initial_rejected = isolation.rejected.len();
@@ -1076,7 +1076,8 @@ fn send_with_budget(
             budget,
         ) {
             Ok(ack) => {
-                refusal::refuse(&request.batch, rejected_progress, None)?;
+                // What the receiver accepted just now stands with the refusal.
+                refusal::refuse(&request.batch, rejected_progress, &(&ack).into())?;
                 let mut accepted = accepted_progress.to_vec();
                 accepted.extend(ack.accepted_revision_ids);
                 let mut suppressed = suppressed_progress.to_vec();
@@ -1092,7 +1093,7 @@ fn send_with_budget(
                 });
             }
             Err(error) if isolatable(&error) => {
-                isolation.code = refusal::rejection_code(&error);
+                isolation.refused = refusal::Refused::of(&error);
                 isolation.frontier.push(IsolationTask {
                     revision_ids: pending
                         .records
@@ -1150,7 +1151,7 @@ fn send_with_budget(
         refusal::refuse(
             &request.batch,
             &isolation.rejected,
-            isolation.code.as_deref(),
+            &isolation.refused.with(&isolation.accepted),
         )?;
     }
     // An unfinished search keeps its rejections as progress, unskipped.

@@ -1,17 +1,18 @@
 use super::*;
 use crate::history::delivery::refused::{
-    is_refusal, recovered_sessions, refusal_reason, refuse_sessions, release_due,
-    unsettled_sessions, waiting_sessions,
+    is_refusal, recovered_sessions, refuse_sessions, release_due, unsettled_sessions,
+    waiting_sessions,
 };
 
 impl Worker<'_> {
-    /// A receiver's 400 or 422 refuses sessions, not the job: the refused
-    /// sessions' records are set aside, kept and tried again on their own
-    /// schedule, and the rest of the batch goes again at once. A refusal
-    /// that names no session refuses every session of the batch the
-    /// receiver has not settled. Returns how the batch concluded, or `None`
-    /// when the failure is not a refusal or cannot be applied and is
-    /// recorded as usual.
+    /// A History server's 400 or 422 refuses sessions, not the job: the
+    /// refused sessions' records are set aside, kept and tried again on
+    /// their own schedule, and the rest of the batch goes again at once. Only
+    /// a failure that names refused sessions does: an upload inbox's refusal
+    /// names none and is recorded as before. A hold that also names sessions
+    /// waiting for ownership holds those as such. Returns how the batch
+    /// concluded, or `None` when the failure is not a refusal and is recorded
+    /// as usual.
     pub(super) fn refuse(
         &self,
         claim: &ClaimedBatch,
@@ -20,49 +21,69 @@ impl Worker<'_> {
         if failure.failure != DeliveryFailure::ReceiverRejected || failure.recovery.is_some() {
             return Ok(None);
         }
-        let held = match failure.hold.as_deref() {
-            Some(held) if held.iter().all(|session| is_refusal(&session.reason)) => held.to_vec(),
-            // An acquisition hold is not a refusal.
-            Some(_) => return Ok(None),
-            None => unsettled_sessions(claim, &refusal_reason(None)),
-        };
-        if held.is_empty() {
+        let Some(held) = failure.hold.as_deref() else {
             return Ok(None);
-        }
-        match refuse_sessions(
+        };
+        let Some(reason) = held.iter().find(|session| is_refusal(&session.reason)) else {
+            // An acquisition hold alone is not a refusal.
+            return Ok(None);
+        };
+        let attempted = !failure.deferred;
+        let accepted = &failure.settled;
+        let refused = match refuse_sessions(
             self.conn,
             &claim.lease,
-            &held,
-            !failure.deferred,
+            held,
+            accepted,
+            attempted,
             self.clock,
         ) {
-            Ok(()) => Ok(Some(Concluded {
-                settled: None,
-                failed: false,
-            })),
+            // The hold named no record of the batch: refuse every session of
+            // it the receiver has not settled instead, so a refusal never
+            // leaves the job blocked.
             Err(ConflictRecoveryError::Rejected(_)) => {
-                eprintln!("session refusal rejected: no record of the batch was named");
-                Ok(None)
-            }
-            Err(ConflictRecoveryError::Storage(_)) => {
-                eprintln!("session refusal deferred: local storage unavailable");
-                record_failure(
+                eprintln!(
+                    "session refusal named no record of the batch; refusing its unsettled sessions"
+                );
+                let unsettled = unsettled_sessions(claim, accepted, &reason.reason);
+                refuse_sessions(
                     self.conn,
                     &claim.lease,
-                    DeliveryFailure::Transient,
-                    None,
+                    &unsettled,
+                    accepted,
+                    attempted,
                     self.clock,
-                )?;
-                Ok(Some(Concluded {
+                )
+            }
+            refused => refused,
+        };
+        let deferred = match refused {
+            Ok(()) => {
+                return Ok(Some(Concluded {
                     settled: None,
-                    failed: true,
+                    failed: false,
                 }))
             }
+            Err(ConflictRecoveryError::Rejected(_)) => "nothing of the batch is left unsettled",
+            Err(ConflictRecoveryError::Storage(_)) => "local storage unavailable",
             Err(error @ ConflictRecoveryError::Fenced) => {
                 eprintln!("session refusal fenced: lease ownership changed");
-                Err(error.into())
+                return Err(error.into());
             }
-        }
+        };
+        // Retried with the usual backoff, never blocked on the refusal.
+        eprintln!("session refusal deferred: {deferred}");
+        record_failure(
+            self.conn,
+            &claim.lease,
+            DeliveryFailure::Transient,
+            None,
+            self.clock,
+        )?;
+        Ok(Some(Concluded {
+            settled: None,
+            failed: true,
+        }))
     }
 
     /// Before a batch is sent: the records of sessions that still wait out

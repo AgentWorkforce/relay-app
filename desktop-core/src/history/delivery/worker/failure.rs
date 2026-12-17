@@ -18,6 +18,9 @@ pub struct ReceiverFailure {
     /// receiver refused them, or they have no grant to present. The rest of
     /// the batch is sent again under a new batch id.
     pub hold: Option<Vec<HeldSession>>,
+    /// With a refusal: revisions of the batch the receiver accepted before
+    /// it refused the held sessions. They stand, and are not sent again.
+    pub settled: Vec<String>,
     /// An object the receiver stored for this batch whose admission it has
     /// not decided yet: kept on the batch so a later pass, after a restart
     /// too, asks about it instead of storing it again. `None` leaves what
@@ -33,6 +36,7 @@ impl From<DeliveryFailure> for ReceiverFailure {
             local_wait_ms: None,
             recovery: None,
             hold: None,
+            settled: Vec::new(),
             upload: None,
         }
     }

@@ -7,8 +7,12 @@ use crate::contract::account::RefusedUploadSession;
 const NAMED: usize = 3;
 
 /// The sentence naming the refused sessions and the receiver's reasons, or
-/// `None` when there are none.
-pub fn refused_sessions_detail(sessions: &[RefusedUploadSession]) -> Option<String> {
+/// `None` when there are none. While the receiver is `refusing_all`, no
+/// other session uploads either until it accepts one.
+pub fn refused_sessions_detail(
+    sessions: &[RefusedUploadSession],
+    refusing_all: bool,
+) -> Option<String> {
     let first = sessions.first()?;
     let mut reasons: Vec<String> = Vec::new();
     for session in sessions {
@@ -18,7 +22,11 @@ pub fn refused_sessions_detail(sessions: &[RefusedUploadSession]) -> Option<Stri
         }
     }
     let reasons = reasons.join(", ");
-    let keep = "retried automatically; other sessions keep uploading.";
+    let keep = if refusing_all {
+        "retried automatically; nothing new is sent until the server accepts one."
+    } else {
+        "retried automatically; other sessions keep uploading."
+    };
     if sessions.len() == 1 {
         let label = label(first);
         return Some(format!(
@@ -56,10 +64,11 @@ pub fn with_refused(
     stage: crate::contract::account::Stage,
     detail: Option<String>,
     sessions: &[RefusedUploadSession],
+    refusing_all: bool,
 ) -> Option<String> {
     use crate::contract::account::Stage;
     let refused = match stage {
-        Stage::UpToDate | Stage::Uploading => refused_sessions_detail(sessions),
+        Stage::UpToDate | Stage::Uploading => refused_sessions_detail(sessions, refusing_all),
         _ => None,
     };
     match (detail, refused) {
@@ -122,10 +131,10 @@ mod tests {
             "capture_policy_session_predates_policy",
         )];
         assert_eq!(
-            refused_sessions_detail(&sessions).as_deref(),
+            refused_sessions_detail(&sessions, false).as_deref(),
             Some("The server refused uploads from claude 01234567 (capture policy session predates policy). Its records are kept and retried automatically; other sessions keep uploading.")
         );
-        assert_eq!(refused_sessions_detail(&[]), None);
+        assert_eq!(refused_sessions_detail(&[], false), None);
     }
 
     #[test]
@@ -138,7 +147,7 @@ mod tests {
             refused("cursor", "", "receiver_rejected"),
         ];
         assert_eq!(
-            refused_sessions_detail(&sessions).as_deref(),
+            refused_sessions_detail(&sessions, false).as_deref(),
             Some("The server refused uploads from 5 sessions: claude aaaaaaaa, codex bbbbbbbb, claude cccccccc and 2 more (receiver rejected, invalid json). Their records are kept and retried automatically; other sessions keep uploading.")
         );
     }
@@ -161,15 +170,41 @@ mod tests {
     }
 
     #[test]
+    fn a_receiver_refusing_everything_reads_retrying_never_up_to_date() {
+        let status = super::super::tests::status(serde_json::json!({
+            "stage": "uploading",
+            "stage_message": "The server is refusing every upload; retrying automatically. 2 queued.",
+            "delivery": {
+            "bootstrap_complete": true, "pending_records": 9, "refusing_all": "invalid_payload",
+            "refused_sessions": [
+                {"source": "claude", "session_id": "aaaaaaaaaa", "reason": "invalid_payload",
+                    "records": 4, "attempts": 3, "next_attempt_ms": 7},
+                {"source": "codex", "session_id": "bbbbbbbbbb", "reason": "invalid_payload",
+                    "records": 3, "attempts": 1, "next_attempt_ms": 9}],
+        }}));
+        let view = super::super::StatusView::new(&status);
+        assert_eq!(view.headline, "Uploading…");
+        assert!(!view.stopped);
+        assert!(!view.can_retry);
+        assert_eq!(
+            view.detail.as_deref(),
+            Some("The server is refusing every upload; retrying automatically. 2 queued. The server refused uploads from 2 sessions: claude aaaaaaaa, codex bbbbbbbb (invalid payload). Their records are kept and retried automatically; nothing new is sent until the server accepts one.")
+        );
+    }
+
+    #[test]
     fn the_sentence_follows_an_up_to_date_or_uploading_detail_only() {
         let sessions = [refused("claude", "s", "receiver_rejected")];
-        let sentence = refused_sessions_detail(&sessions);
-        assert_eq!(with_refused(Stage::UpToDate, None, &sessions), sentence);
+        let sentence = refused_sessions_detail(&sessions, false);
         assert_eq!(
-            with_refused(Stage::Uploading, Some("Busy.".into()), &sessions),
+            with_refused(Stage::UpToDate, None, &sessions, false),
+            sentence
+        );
+        assert_eq!(
+            with_refused(Stage::Uploading, Some("Busy.".into()), &sessions, false),
             sentence.map(|sentence| format!("Busy. {sentence}"))
         );
-        assert_eq!(with_refused(Stage::Offline, None, &sessions), None);
-        assert_eq!(with_refused(Stage::UpToDate, None, &[]), None);
+        assert_eq!(with_refused(Stage::Offline, None, &sessions, false), None);
+        assert_eq!(with_refused(Stage::UpToDate, None, &[], false), None);
     }
 }

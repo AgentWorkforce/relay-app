@@ -454,7 +454,7 @@ fn derive_at(status: &Value, now_ms: i64) -> Value {
         && retrying::stopped_trying(delivery, pending, now_ms);
     let retrying = retrying::retried(failure_code);
     let sustained_retry = retrying && sustained(delivery, now_ms);
-    let transient_progress = retrying && !stalled && !sustained_retry;
+    let transient_progress = retrying::progress(delivery, retrying && !stalled && !sustained_retry);
     let busy_retry = busy_retry(cycle, error_class, stalled || sustained_retry, now_ms);
     let (stage, message) = if !running {
         (Stage::NotRunning, None)

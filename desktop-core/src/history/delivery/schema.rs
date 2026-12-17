@@ -84,7 +84,7 @@ CREATE INDEX IF NOT EXISTS delivery_held_session ON delivery_held_records(job_id
 CREATE TABLE IF NOT EXISTS delivery_refused_sessions (
     job_id TEXT NOT NULL, source TEXT NOT NULL, session_id TEXT NOT NULL, reason TEXT NOT NULL,
     attempts INTEGER NOT NULL, first_refused_ms INTEGER NOT NULL, next_attempt_ms INTEGER NOT NULL,
-    inflight_batch TEXT, PRIMARY KEY(job_id,source,session_id)
+    inflight_batch TEXT, whole INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(job_id,source,session_id)
 );
 CREATE TABLE IF NOT EXISTS delivery_origin (
     singleton INTEGER PRIMARY KEY CHECK(singleton=1), origin_id TEXT NOT NULL,
@@ -165,6 +165,12 @@ fn add_later_columns(conn: &Connection) -> Result<()> {
     add_user_exclusion_column(conn)?;
     add_attempt_outcome_column(conn)?;
     add_upload_key_column(conn)?;
+    add_column_if_missing(
+        conn,
+        "delivery_refused_sessions",
+        "whole",
+        "ALTER TABLE delivery_refused_sessions ADD COLUMN whole INTEGER NOT NULL DEFAULT 0;",
+    )?;
     live_lane::init(conn)
 }
 

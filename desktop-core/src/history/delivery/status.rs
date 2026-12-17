@@ -46,6 +46,14 @@ pub struct DeliveryStatus {
     #[serde(default)]
     pub held_records: i64,
 }
+impl DeliveryStatus {
+    /// Whether the queue holds work to send, now or after a retry deadline:
+    /// records not held (for ownership or a refused session) or unqueued
+    /// changes. Held records wait on their own schedule.
+    pub fn unsent(&self) -> bool {
+        self.pending_records > self.held_records || self.unqueued_changes > 0
+    }
+}
 
 /// Whether a delete (a tombstone) waits in the feed after `job_id`'s
 /// position, among the first changes `unqueued` would examine; not in a

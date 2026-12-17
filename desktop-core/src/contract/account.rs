@@ -231,6 +231,12 @@ pub struct UploadDelivery {
     /// while every other session keeps uploading. Left out when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub refused_sessions: Vec<RefusedUploadSession>,
+    /// The reason code while the receiver refuses every session: one
+    /// refused session is tried per wait and nothing new is sent until the
+    /// receiver accepts one, after which everything held goes. Uploads are
+    /// retrying, not stopped or up to date. Left out when it is not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusing_all: Option<String>,
 }
 
 /// One session the receiver refused: its records stay queued and are tried

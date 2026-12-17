@@ -221,6 +221,7 @@ impl RelayHistoryReceiver {
                 retry_after_ms: None,
                 recovery: None,
                 hold: Some(hold),
+                settled: Vec::new(),
                 upload: None,
                 deferred: false,
             }),

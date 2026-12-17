@@ -12946,6 +12946,11 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
     /// Sessions the receiver refused, set aside and retried on their own
     /// while every other session keeps uploading. Left out when empty.
     public let refusedSessions: [RefusedUploadSession]?
+    /// The reason code while the receiver refuses every session: one
+    /// refused session is tried per wait and nothing new is sent until the
+    /// receiver accepts one, after which everything held goes. Uploads are
+    /// retrying, not stopped or up to date. Left out when it is not.
+    public let refusingAll: String?
     /// While `failure_code` is `authentication_required`: why renewing the
     /// upload sign-in from Agent Relay's own failed.
     public let renewalFailure: RenewalFailureCode?
@@ -12955,7 +12960,7 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
     public let stopped: Bool
     public let unqueuedChanges: Int
 
-    public init(acknowledgedRecords: Int, bootstrapComplete: Bool, failure: String? = nil, failureCode: DeliveryFailureCode? = nil, lastAcknowledgedMs: Int64? = nil, legacyScheduleJobs: [LegacyScheduleJob]? = nil, pendingRecords: Int, quarantinedRecords: Int, refusedSessions: [RefusedUploadSession]? = nil, renewalFailure: RenewalFailureCode? = nil, skippedRecords: Int, stopped: Bool = false, unqueuedChanges: Int) {
+    public init(acknowledgedRecords: Int, bootstrapComplete: Bool, failure: String? = nil, failureCode: DeliveryFailureCode? = nil, lastAcknowledgedMs: Int64? = nil, legacyScheduleJobs: [LegacyScheduleJob]? = nil, pendingRecords: Int, quarantinedRecords: Int, refusedSessions: [RefusedUploadSession]? = nil, refusingAll: String? = nil, renewalFailure: RenewalFailureCode? = nil, skippedRecords: Int, stopped: Bool = false, unqueuedChanges: Int) {
         self.acknowledgedRecords = acknowledgedRecords
         self.bootstrapComplete = bootstrapComplete
         self.failure = failure
@@ -12965,6 +12970,7 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
         self.pendingRecords = pendingRecords
         self.quarantinedRecords = quarantinedRecords
         self.refusedSessions = refusedSessions
+        self.refusingAll = refusingAll
         self.renewalFailure = renewalFailure
         self.skippedRecords = skippedRecords
         self.stopped = stopped
@@ -12981,6 +12987,7 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
         case pendingRecords = "pending_records"
         case quarantinedRecords = "quarantined_records"
         case refusedSessions = "refused_sessions"
+        case refusingAll = "refusing_all"
         case renewalFailure = "renewal_failure"
         case skippedRecords = "skipped_records"
         case stopped
@@ -12998,6 +13005,7 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
         self.pendingRecords = try c.decode(Int.self, forKey: .pendingRecords)
         self.quarantinedRecords = try c.decode(Int.self, forKey: .quarantinedRecords)
         self.refusedSessions = try c.decodeIfPresent([RefusedUploadSession].self, forKey: .refusedSessions)
+        self.refusingAll = try c.decodeIfPresent(String.self, forKey: .refusingAll)
         self.renewalFailure = try c.decodeIfPresent(RenewalFailureCode.self, forKey: .renewalFailure)
         self.skippedRecords = try c.decode(Int.self, forKey: .skippedRecords)
         self.stopped = try c.decodeIfPresent(Bool.self, forKey: .stopped) ?? false
@@ -13015,6 +13023,7 @@ public struct UploadDelivery: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.pendingRecords, forKey: .pendingRecords)
         try c.encode(self.quarantinedRecords, forKey: .quarantinedRecords)
         try c.encodeIfPresent(self.refusedSessions, forKey: .refusedSessions)
+        try c.encodeIfPresent(self.refusingAll, forKey: .refusingAll)
         try c.encode(self.renewalFailure, forKey: .renewalFailure)
         try c.encode(self.skippedRecords, forKey: .skippedRecords)
         try c.encode(self.stopped, forKey: .stopped)

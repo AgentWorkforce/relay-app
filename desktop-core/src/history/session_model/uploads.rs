@@ -140,7 +140,12 @@ impl StatusView {
             } else {
                 stage_detail(stage, message).map(str::to_string)
             };
-            let detail = refused::with_refused(stage, detail, &delivery.refused_sessions);
+            let detail = refused::with_refused(
+                stage,
+                detail,
+                &delivery.refused_sessions,
+                delivery.refusing_all.is_some(),
+            );
             (stage_headline(stage).to_string(), detail)
         };
         StatusView {
@@ -170,7 +175,10 @@ impl StatusView {
             suggested_sharing: status.suggested_sharing_mode,
             upload_workspace: status.workspace_id.clone(),
             auto_connect_follows_upload_policy: status.auto_connect.map(|a| a.follows_upload_policy),
-            refused: refused::refused_sessions_detail(&delivery.refused_sessions),
+            refused: refused::refused_sessions_detail(
+                &delivery.refused_sessions,
+                delivery.refusing_all.is_some(),
+            ),
             refused_sessions: delivery.refused_sessions.clone(),
             sendable: refused::sendable(delivery.pending_records, &delivery.refused_sessions),
         }

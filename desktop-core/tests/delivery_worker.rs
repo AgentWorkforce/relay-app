@@ -1622,6 +1622,7 @@ fn host_stop_preserves_explicit_receiver_retry_after() {
                     local_wait_ms: None,
                     recovery: None,
                     hold: None,
+                    settled: Vec::new(),
                     upload: None,
                 deferred: false,
                 })
@@ -1657,6 +1658,7 @@ fn a_local_wait_through_the_worker_is_not_a_receiver_wait_and_retry_wakes_it() {
                 local_wait_ms: Some(60_000),
                 recovery: None,
                 hold: None,
+                settled: Vec::new(),
                 upload: None,
                 deferred: false,
             })

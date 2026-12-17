@@ -18,6 +18,7 @@ pub(super) fn configuration_verdict(error: &anyhow::Error) -> Option<ReceiverFai
         local_wait_ms: Some(CONFIGURATION_RETRY_MS),
         recovery: None,
         hold: None,
+        settled: Vec::new(),
         upload: None,
         deferred: false,
     })
@@ -44,6 +45,7 @@ pub(super) fn verdict(error: &anyhow::Error) -> ReceiverFailure {
             local_wait_ms: None,
             recovery: rejection.recovery.clone(),
             hold: rejection.hold.clone(),
+            settled: super::refusal::accepted(error),
             upload: None,
             deferred: false,
         };

@@ -36,6 +36,7 @@ pub fn status_report(status: &Value) -> UploaderStatus {
             legacy_schedule_jobs: legacy_schedule_jobs(status),
             refused_sessions: serde_json::from_value(delivery["refused_sessions"].clone())
                 .unwrap_or_default(),
+            refusing_all: delivery["refusing_all"].as_str().map(str::to_string),
         },
         sessions: SessionCounts {
             total: count(&sessions["total"]),

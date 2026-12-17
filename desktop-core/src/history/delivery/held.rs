@@ -34,7 +34,7 @@ pub(crate) fn hold_sessions(
     clock: &dyn Fn() -> i64,
 ) -> Recovery<()> {
     let tx = write_transaction(conn).map_err(|error| storage(error.into()))?;
-    split_sessions(&tx, lease, held, Settled::WithRejected, clock())?;
+    split_sessions(&tx, lease, held, Settled::WithRejected, &[], clock())?;
     tx.commit().map_err(|error| storage(error.into()))?;
     Ok(())
 }
@@ -49,15 +49,28 @@ pub(super) enum Settled {
 }
 
 /// The split [`hold_sessions`] makes, inside the caller's transaction.
+/// `accepted` are revisions the receiver accepted in the attempt that ends
+/// here, beyond the batch's recorded progress: they stand as well.
 pub(super) fn split_sessions(
     tx: &Transaction<'_>,
     lease: &DeliveryLease,
     held: &[HeldSession],
     settled: Settled,
+    accepted: &[String],
     now_ms: i64,
 ) -> Recovery<()> {
     let (parent, end) = leased_parent(tx, lease, now_ms)?;
     let mut progress = batch_progress(tx, &lease.batch_id).map_err(storage)?;
+    let expected: HashSet<&str> = parent
+        .records
+        .iter()
+        .map(|record| record.revision_id.as_str())
+        .collect();
+    for id in accepted {
+        if expected.contains(id.as_str()) && !progress.accepted.contains(id) {
+            progress.accepted.push(id.clone());
+        }
+    }
     if settled == Settled::WithoutRejected {
         progress.rejected.clear();
     }

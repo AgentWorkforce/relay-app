@@ -87,7 +87,7 @@ public struct StatusViewModel: Equatable {
             // Refused sessions are named while the rest upload; any other
             // stage says what matters more.
             let refused = (state == .upToDate || state == .uploading)
-                ? Self.refusedSessionsDetail(delivery.refusedSessions ?? []) : nil
+                ? Self.refusedSessionsDetail(delivery.refusedSessions ?? [], refusingAll: delivery.refusingAll != nil) : nil
             switch (stageDetail, refused) {
             case let (first?, second?): detail = Self.then(first, second)
             case let (first, second): detail = first ?? second
@@ -101,7 +101,7 @@ public struct StatusViewModel: Equatable {
         lastUpload = BridgeTime.date(milliseconds: delivery.lastAcknowledgedMs)
         isPaused = status.paused
         isJournalFull = status.journalFull
-        refusedSessions = Self.refusedSessionsDetail(delivery.refusedSessions ?? [])
+        refusedSessions = Self.refusedSessionsDetail(delivery.refusedSessions ?? [], refusingAll: delivery.refusingAll != nil)
         refusedSessionKeys = Set((delivery.refusedSessions ?? []).map { "\($0.source):\($0.sessionId)" })
         let refusedRecords = (delivery.refusedSessions ?? []).reduce(0) { $0 + max(0, $1.records) }
         // Read from `delivery`: a struct reads none of its own properties
@@ -151,7 +151,8 @@ public struct StatusViewModel: Equatable {
 
     /// The sentence naming the sessions the server refused and its reasons;
     /// Linux words it the same (desktop-core `refused_sessions_detail`).
-    public static func refusedSessionsDetail(_ sessions: [RefusedUploadSession]) -> String? {
+    /// While the server refuses everything, nothing else uploads either.
+    public static func refusedSessionsDetail(_ sessions: [RefusedUploadSession], refusingAll: Bool = false) -> String? {
         guard let first = sessions.first else { return nil }
         var reasons: [String] = []
         for session in sessions {
@@ -159,7 +160,9 @@ public struct StatusViewModel: Equatable {
             if !reasons.contains(reason) { reasons.append(reason) }
         }
         let reasonText = reasons.joined(separator: ", ")
-        let keep = "retried automatically; other sessions keep uploading."
+        let keep = refusingAll
+            ? "retried automatically; nothing new is sent until the server accepts one."
+            : "retried automatically; other sessions keep uploading."
         func label(_ session: RefusedUploadSession) -> String {
             let id = String(session.sessionId.prefix(8))
             return id.isEmpty ? session.source : "\(session.source) \(id)"

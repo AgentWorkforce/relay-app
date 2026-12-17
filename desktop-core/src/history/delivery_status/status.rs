@@ -211,6 +211,8 @@ fn store_status_in(
     result["delivery"] = serde_json::to_value(job)?;
     result["delivery"]["oldest_pending_age_ms"] = json!(oldest_pending_age_ms);
     result["delivery"]["refused_sessions"] = json!(refused);
+    result["delivery"]["refusing_all"] =
+        json!(delivery::refused::refusing_all(&conn, &config.job_id)?);
     // Do not expose job configuration or arbitrary receiver error strings.
     if let Some(delivery) = result["delivery"].as_object_mut() {
         delivery.remove("config");
