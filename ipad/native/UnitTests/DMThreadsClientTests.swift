@@ -66,6 +66,17 @@ final class DMThreadsClientTests: XCTestCase {
         var failingThreadReads: Set<String> = []
         /// Root summaries the server reports beyond the replies it serves.
         var summaryOverride: [String: (count: Int, lastAt: String)] = [:]
+        /// Thread reads show the server's read cursor (relaycast #772).
+        var cursorAdvertised = false
+        /// The caller's cursor per root, as thread reads report it.
+        var serverLastRead: [String: String] = [:]
+        /// Cursor POSTs, as `conversation/root>message_id`.
+        var cursorPosts: [String] = []
+        /// The answer to cursor POSTs: a refusal, or success when nil.
+        var cursorRefusal: RelayAPIError?
+        /// Sent replies' IDs are this plus a count. IDs order as snowflakes do
+        /// (shorter is older), so a longer prefix makes sends newer than the seed.
+        var sentPrefix = "sent-"
 
         /// 2026-11-01T11:00Z plus `seconds`: after the seed messages.
         static func stamp(_ seconds: Int) -> String {
@@ -111,7 +122,11 @@ final class DMThreadsClientTests: XCTestCase {
                 if failingThreadReads.contains(root) { return nil }
                 guard let conversation = conversation(holding: root) else { return nil }
                 let rows = history[conversation]!
-                let parent = summarized(rows).first { $0["id"] as? String == root }!
+                var parent = summarized(rows).first { $0["id"] as? String == root }!
+                if cursorAdvertised {
+                    parent["unread_reply_count"] = 0
+                    parent["last_read_reply_id"] = serverLastRead[root] ?? NSNull()
+                }
                 // Oldest first; `after` is an exclusive message ID.
                 var replies = rows.filter { $0["thread_id"] as? String == root }
                 if let after = Self.query(path, "after"), let index = replies.firstIndex(where: { $0["id"] as? String == after }) {
@@ -129,7 +144,7 @@ final class DMThreadsClientTests: XCTestCase {
                 // A thread ID equal to the conversation is not a thread.
                 let parentThread = parentRow["thread_id"] as? String
                 let root = parentThread == conversation ? parent : parentThread ?? parent
-                var reply = Self.row("sent-\(sent)", from: me, minute: 30 + sent, thread: root, replyTo: parent)
+                var reply = Self.row("\(sentPrefix)\(sent)", from: me, minute: 30 + sent, thread: root, replyTo: parent)
                 reply["text"] = body?["text"]
                 history[conversation]!.append(reply)
                 if let answerThreadID {
@@ -144,6 +159,13 @@ final class DMThreadsClientTests: XCTestCase {
                     return answer
                 }
                 return reply
+            }
+            if method == "POST", path.hasPrefix("/dm/"), path.hasSuffix("/read"), path.contains("/threads/") {
+                let parts = path.split(separator: "/")
+                cursorPosts.append("\(parts[1])/\(parts[3])>\(body?["message_id"] as? String ?? "-")")
+                if let cursorRefusal { return cursorRefusal }
+                if let id = body?["message_id"] as? String { serverLastRead[String(parts[3])] = id }
+                return JSONObject()
             }
             if path.hasPrefix("/agents?") || path == "/agents" {
                 let now = Date.ISO8601FormatStyle(includingFractionalSeconds: true).format(Date())
@@ -469,5 +491,130 @@ final class DMThreadsClientTests: XCTestCase {
         await client.applyThreadEvent(event, in: skip)
         XCTAssertEqual(server.threadReads.count, reads, "Another DM's reply does not reload this thread")
         XCTAssertEqual(client.openThread?.rootID, "skip-root")
+    }
+
+    // MARK: Opening a thread from a push, and the server read cursor
+
+    /// Lets the cursor POST, sent from a task, reach the fake server.
+    private func settle() async {
+        for _ in 0..<20 {
+            await Task.yield()
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    func testAThreadPushOpensTheThreadByItsRootBeforeHistoryLoads() async throws {
+        await client.refresh()
+        let lead = try XCTUnwrap(client.conversations.first { $0.name == "layered-lead" })
+        client.selectConversation(lead)
+        // As a tapped notification does: the thread opens before DM history is read.
+        client.openThread(rootID: "lead-root", in: lead)
+        XCTAssertEqual(client.openThread?.rootID, "lead-root")
+        XCTAssertNil(client.openThread?.root, "The root comes from the thread read")
+        await client.loadThread()
+        let thread = try XCTUnwrap(client.openThread)
+        XCTAssertEqual(thread.root?.id, "lead-root")
+        XCTAssertEqual(thread.replies.map(\.id), ["lead-r1"])
+        XCTAssertNil(thread.replyTargetID, "The composer answers the root")
+        await client.loadHistory(for: lead)
+        XCTAssertEqual(client.openThread?.rootID, "lead-root", "Loading the DM underneath keeps the thread open")
+    }
+
+    func testAConversationIDIsNeverOpenedAsAThread() async throws {
+        await client.refresh()
+        let lead = try XCTUnwrap(client.conversations.first { $0.name == "layered-lead" })
+        client.selectConversation(lead)
+        client.openThread(rootID: "dm_lead", in: lead)
+        XCTAssertNil(client.openThread)
+        client.openThread(rootID: "", in: lead)
+        XCTAssertNil(client.openThread)
+    }
+
+    func testWithoutTheCursorOnTheServerNoReadIsSent() async throws {
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        await settle()
+        XCTAssertEqual(client.threadServerRead, .unknown)
+        XCTAssertEqual(server.cursorPosts, [])
+        XCTAssertFalse(client.threadIsUnread(try message("skip-root"), in: skip), "Unread stays on the device")
+    }
+
+    func testTheCursorMovesToTheNewestLoadedReplyOnceTheServerShowsIt() async throws {
+        server.cursorAdvertised = true
+        server.sentPrefix = "skip-r9-"
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        await settle()
+        XCTAssertEqual(client.threadServerRead, .supported)
+        XCTAssertEqual(server.cursorPosts, ["dm_skip/skip-root>skip-r2"])
+
+        // Reading again with nothing new sends nothing: the server already holds it.
+        await client.loadThread()
+        await client.loadHistory(for: skip)
+        await settle()
+        XCTAssertEqual(server.cursorPosts.count, 1)
+
+        // A new reply moves it on, once.
+        _ = await client.sendThreadReply("On it")
+        await settle()
+        XCTAssertEqual(server.cursorPosts, ["dm_skip/skip-root>skip-r2", "dm_skip/skip-root>skip-r9-1"])
+        await client.loadThread()
+        await settle()
+        XCTAssertEqual(server.cursorPosts.count, 2)
+    }
+
+    func testACursorTheServerAlreadyHoldsIsNotResent() async throws {
+        server.cursorAdvertised = true
+        server.serverLastRead["skip-root"] = "skip-r2"
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        await settle()
+        XCTAssertEqual(server.cursorPosts, [])
+    }
+
+    func testAServerWithoutTheRouteTurnsTheCursorOffForTheSession() async throws {
+        server.cursorAdvertised = true
+        server.cursorRefusal = RelayAPIError(message: "Not Found", status: 404)
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        await settle()
+        XCTAssertEqual(client.threadServerRead, .unsupported)
+        XCTAssertNil(client.error, "A failed cursor call shows nothing")
+        server.cursorRefusal = nil
+        _ = await client.sendThreadReply("Still here")
+        await settle()
+        XCTAssertEqual(server.cursorPosts.count, 1, "No further cursor calls this session")
+        XCTAssertFalse(client.threadIsUnread(try message("skip-root"), in: skip), "Unread stays on the device")
+    }
+
+    func testAMissingThreadKeepsTheCursorOnButDoesNotResend() async throws {
+        server.cursorAdvertised = true
+        server.cursorRefusal = RelayAPIError(message: "Thread not found", status: 404, code: "thread_not_found")
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        await settle()
+        XCTAssertEqual(client.threadServerRead, .supported)
+        await client.loadThread()
+        await settle()
+        XCTAssertEqual(server.cursorPosts.count, 1, "The refused cursor is not sent again")
+    }
+
+    func testATransientFailureIsSentAgainOnTheNextRead() async throws {
+        server.cursorAdvertised = true
+        server.cursorRefusal = RelayAPIError(message: "Busy", status: 503)
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        await settle()
+        server.cursorRefusal = nil
+        await client.loadThread()
+        await settle()
+        XCTAssertEqual(server.cursorPosts, ["dm_skip/skip-root>skip-r2", "dm_skip/skip-root>skip-r2"])
+        XCTAssertEqual(client.threadServerRead, .supported)
     }
 }
