@@ -9,10 +9,9 @@ impl App {
             return;
         }
         match what {
-            Listing::Uploader => {
-                let sessions = self.page() == Page::Sessions;
-                self.refresh_uploader(sessions);
-            }
+            // Status and sessions, on every page: a session row's upload
+            // status derives from both, as on the Mac.
+            Listing::Uploader => self.refresh_uploader(true),
             Listing::Sessions => self.refresh_local(),
             Listing::Agents => {
                 self.refresh_agents();
