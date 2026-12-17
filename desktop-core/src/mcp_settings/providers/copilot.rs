@@ -177,7 +177,11 @@ pub(super) fn managed_antigravity_stdio(
 }
 
 fn known_helper(path: &Path, current: Option<&Path>) -> bool {
-    path.is_absolute() && (current_helper(path, current) || public_helper(path))
+    path.is_absolute()
+        && (current_helper(path, current)
+            || current
+                .is_some_and(|current| crate::install::versions::same_install_core(path, current))
+            || public_helper(path))
 }
 
 /// `path` is `current`, this build's helper, by name or as the same file.
