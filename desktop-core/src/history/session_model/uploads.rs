@@ -72,6 +72,9 @@ pub struct StatusView {
     pub refused: Option<String>,
     /// The sessions the receiver refused; their rows say so.
     pub refused_sessions: Vec<crate::contract::account::RefusedUploadSession>,
+    /// The receiver refuses everything: nothing new is sent until it takes
+    /// an attempt, so a refused row does not say the others keep uploading.
+    pub refusing_all: bool,
     /// Records waiting to send, without the refused sessions' records.
     pub sendable: u64,
 }
@@ -180,6 +183,7 @@ impl StatusView {
                 delivery.refusing_all.is_some(),
             ),
             refused_sessions: delivery.refused_sessions.clone(),
+            refusing_all: delivery.refusing_all.is_some(),
             sendable: refused::sendable(delivery.pending_records, &delivery.refused_sessions),
         }
     }

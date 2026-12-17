@@ -149,19 +149,37 @@ pub(crate) fn refuse_sessions(
     let now_ms = clock();
     split_sessions(&tx, lease, held, Settled::WithoutRejected, accepted, now_ms)?;
     if attempted {
+        // A send that took anything shows the receiver takes the job: the
+        // evidence it refuses the job as a whole goes.
+        let barren = accepted.is_empty().then_some(lease.batch_id.as_str());
+        if barren.is_none() {
+            tx.execute(
+                "UPDATE delivery_refused_sessions SET barren_batch=NULL,whole=0 WHERE job_id=?",
+                [&lease.job_id],
+            )
+            .map_err(storage)?;
+        }
         for session in held.iter().filter(|session| is_refusal(&session.reason)) {
-            schedule(&tx, &lease.job_id, session, now_ms).map_err(storage)?;
+            schedule(&tx, &lease.job_id, session, barren, now_ms).map_err(storage)?;
         }
         if trip(&tx, &lease.job_id).map_err(storage)? {
-            pause_until_due(&tx, &lease.job_id).map_err(storage)?;
+            pause_until_due(&tx, &lease.job_id, now_ms).map_err(storage)?;
         }
     }
     tx.commit().map_err(storage)?;
     Ok(())
 }
 
-/// Count one refusal of `session` and set when it is tried next.
-fn schedule(tx: &Transaction<'_>, job_id: &str, session: &HeldSession, now_ms: i64) -> Result<()> {
+/// Count one refusal of `session` and set when it is tried next. A session
+/// refused for the first time by a send that took nothing (`barren`) is
+/// evidence the receiver refuses the job as a whole; a retry is not.
+fn schedule(
+    tx: &Transaction<'_>,
+    job_id: &str,
+    session: &HeldSession,
+    barren: Option<&str>,
+    now_ms: i64,
+) -> Result<()> {
     let known: Option<(i64, String)> = tx
         .query_row(
             "SELECT attempts,reason FROM delivery_refused_sessions WHERE job_id=? AND source=? AND session_id=?",
@@ -177,9 +195,9 @@ fn schedule(tx: &Transaction<'_>, job_id: &str, session: &HeldSession, now_ms: i
     };
     let next_ms = now_ms + refusal_wait_ms(attempts, &session.source, &session.session_id);
     tx.execute(
-        "INSERT INTO delivery_refused_sessions(job_id,source,session_id,reason,attempts,first_refused_ms,next_attempt_ms,inflight_batch) VALUES (?1,?2,?3,?4,?5,?6,?7,NULL)
+        "INSERT INTO delivery_refused_sessions(job_id,source,session_id,reason,attempts,first_refused_ms,next_attempt_ms,inflight_batch,barren_batch) VALUES (?1,?2,?3,?4,?5,?6,?7,NULL,?8)
          ON CONFLICT(job_id,source,session_id) DO UPDATE SET reason=?4,attempts=?5,next_attempt_ms=?7,inflight_batch=NULL",
-        params![job_id, session.source, session.session_id, reason, attempts, now_ms, next_ms],
+        params![job_id, session.source, session.session_id, reason, attempts, now_ms, next_ms, barren],
     )?;
     Ok(())
 }
@@ -216,71 +234,176 @@ pub(crate) fn waiting_sessions(
 
 /// Release the next attempt of every refused session of the job whose wait
 /// is over: its oldest held batch, claimed again in its place. A session
-/// with nothing left to try is forgotten. Returns how many batches were
-/// released.
+/// with nothing left to try is forgotten. While the receiver refuses the job
+/// as a whole there is one attempt per wait for the job instead (see
+/// [`release_whole`]). Returns how many batches were released.
 pub fn release_due(conn: &Connection, job_id: &str, now_ms: i64) -> Result<usize> {
     let tx = write_transaction(conn)?;
-    let whole = refusing_all_in(&tx, job_id)?.is_some();
-    let due: Vec<(String, String, i64, Option<String>)> = {
-        let mut statement = tx.prepare(
-            "SELECT source,session_id,attempts,inflight_batch FROM delivery_refused_sessions WHERE job_id=? AND next_attempt_ms<=? ORDER BY next_attempt_ms",
-        )?;
-        let rows = statement.query_map(params![job_id, now_ms], |row| {
-            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
-        })?;
-        rows.collect::<rusqlite::Result<_>>()?
+    let released = match refusing_all_in(&tx, job_id)? {
+        Some(_) => release_whole(&tx, job_id, now_ms)?,
+        None => release_sessions(&tx, job_id, now_ms)?,
     };
-    let mut released = 0;
-    for (source, session_id, attempts, inflight) in due {
-        let next: Option<String> = tx
-            .query_row(
-                &format!("SELECT id FROM delivery_batches WHERE job_id=? AND held_source=? AND held_session=? AND held_reason LIKE '{REFUSED}%' AND state IN {UNRESOLVED} ORDER BY journal_end,{CLAIM_SEQ},seq LIMIT 1"),
-                params![job_id, source, session_id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        let key = params![job_id, source, session_id];
-        let Some(batch_id) = next else {
-            let trying: bool = tx.query_row(
-                &format!("SELECT EXISTS(SELECT 1 FROM delivery_batches WHERE id IS ? AND state IN {UNRESOLVED})"),
-                [&inflight],
-                |row| row.get(0),
-            )?;
-            if !trying {
-                tx.execute(
-                    "DELETE FROM delivery_refused_sessions WHERE job_id=? AND source=? AND session_id=?",
-                    key,
-                )?;
-            }
-            continue;
-        };
-        tx.execute(
-            "UPDATE delivery_batches SET held_source=NULL,held_session=NULL,held_reason=NULL WHERE id=?",
-            [&batch_id],
-        )?;
-        // Until the attempt is answered, the next one waits a whole wait.
-        let next_ms = now_ms + refusal_wait_ms(attempts, &source, &session_id);
-        tx.execute(
-            "UPDATE delivery_refused_sessions SET inflight_batch=?4,next_attempt_ms=?5 WHERE job_id=?1 AND source=?2 AND session_id=?3",
-            params![job_id, source, session_id, batch_id, next_ms],
-        )?;
-        released += 1;
-        if whole {
-            // Refused as a whole: this one session is the job's only
-            // attempt until its wait is over; every other one waits too.
-            tx.execute(
-                "UPDATE delivery_refused_sessions SET next_attempt_ms=MAX(next_attempt_ms,?2) WHERE job_id=?1",
-                params![job_id, next_ms],
-            )?;
-            break;
-        }
-    }
     tx.commit()?;
     Ok(released)
 }
 
-/// The reason the receiver refuses the job as a whole, if it does: two or
-/// more sessions refused for it and nothing accepted since the first.
+fn release_sessions(tx: &Transaction<'_>, job_id: &str, now_ms: i64) -> Result<usize> {
+    let mut released = 0;
+    for (source, session_id, attempts, inflight) in due_rows(tx, job_id, now_ms, "")? {
+        let key = params![job_id, source, session_id];
+        let next_ms = now_ms + refusal_wait_ms(attempts, &source, &session_id);
+        // At most one unresolved attempt per session: a later batch never
+        // replaces one still waiting on a transient failure.
+        if still_trying(tx, key, &inflight, false, next_ms)? {
+            continue;
+        }
+        let Some(batch_id) = oldest_held(tx, job_id, &source, &session_id)? else {
+            tx.execute(
+                "DELETE FROM delivery_refused_sessions WHERE job_id=? AND source=? AND session_id=?",
+                key,
+            )?;
+            continue;
+        };
+        // Until the attempt is answered, the next one waits a whole wait.
+        release(tx, key, &batch_id, next_ms)?;
+        released += 1;
+    }
+    Ok(released)
+}
+
+/// The receiver refuses the job as a whole: once per wait, and never while
+/// an earlier attempt is unanswered, one attempt for the job. Work no
+/// refusal holds is that attempt when there is any, so a receiver that takes
+/// new sessions is found at once; otherwise the oldest held batch of a
+/// session it refused for that reason. A flat wait of about an hour.
+fn release_whole(tx: &Transaction<'_>, job_id: &str, now_ms: i64) -> Result<usize> {
+    let due = due_rows(tx, job_id, now_ms, " AND whole=1")?;
+    if due.is_empty() {
+        return Ok(0);
+    }
+    let next_ms = now_ms + whole_wait_ms(job_id, now_ms);
+    let probing: bool = tx.query_row(
+        &format!("SELECT EXISTS(SELECT 1 FROM delivery_refused_sessions r JOIN delivery_batches b ON b.id=r.inflight_batch WHERE r.job_id=? AND b.state IN {UNRESOLVED})"),
+        [job_id],
+        |row| row.get(0),
+    )?;
+    let fresh = status(tx, job_id).is_ok_and(|status| status.unsent());
+    let mut released = 0;
+    if !probing && !fresh {
+        for (source, session_id, _, _) in due {
+            if let Some(batch_id) = oldest_held(tx, job_id, &source, &session_id)? {
+                release(tx, params![job_id, source, session_id], &batch_id, next_ms)?;
+                released = 1;
+                break;
+            }
+        }
+    }
+    if released == 0 && !probing && !fresh {
+        // Nothing left to try: those refusals are over.
+        tx.execute(
+            &format!("DELETE FROM delivery_refused_sessions WHERE job_id=?1 AND whole=1 AND NOT EXISTS(SELECT 1 FROM delivery_batches b WHERE b.job_id=?1 AND b.held_source=delivery_refused_sessions.source AND b.held_session=delivery_refused_sessions.session_id AND b.held_reason LIKE '{REFUSED}%' AND b.state IN {UNRESOLVED})"),
+            [job_id],
+        )?;
+    }
+    if released > 0 {
+        // The next attempt waits; this one's answer decides. Fresh work, or
+        // an attempt still unanswered, leaves the refusal due: the fresh
+        // work is prepared and sent as the attempt instead. The job stays
+        // due so this pass claims the attempt; a refusal pauses it again.
+        tx.execute(
+            "UPDATE delivery_refused_sessions SET next_attempt_ms=?2 WHERE job_id=?1 AND whole=1",
+            params![job_id, next_ms],
+        )?;
+    }
+    Ok(released)
+}
+
+/// The job's refused sessions due at `now_ms`, with `filter` on their rows.
+fn due_rows(
+    tx: &Transaction<'_>,
+    job_id: &str,
+    now_ms: i64,
+    filter: &str,
+) -> Result<Vec<(String, String, i64, Option<String>)>> {
+    let mut statement = tx.prepare(&format!(
+        "SELECT source,session_id,attempts,inflight_batch FROM delivery_refused_sessions WHERE job_id=? AND next_attempt_ms<=?{filter} ORDER BY next_attempt_ms"
+    ))?;
+    let rows = statement.query_map(params![job_id, now_ms], |row| {
+        Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// The session's oldest batch held for its refusal.
+fn oldest_held(
+    tx: &Transaction<'_>,
+    job_id: &str,
+    source: &str,
+    session_id: &str,
+) -> Result<Option<String>> {
+    Ok(tx
+        .query_row(
+            &format!("SELECT id FROM delivery_batches WHERE job_id=? AND held_source=? AND held_session=? AND held_reason LIKE '{REFUSED}%' AND state IN {UNRESOLVED} ORDER BY journal_end,{CLAIM_SEQ},seq LIMIT 1"),
+            params![job_id, source, session_id],
+            |row| row.get(0),
+        )
+        .optional()?)
+}
+
+/// Claim `batch_id` again as the attempt of the session keyed `key`, whose
+/// next attempt waits until `next_ms`.
+fn release(
+    tx: &Transaction<'_>,
+    key: &[&dyn rusqlite::ToSql],
+    batch_id: &str,
+    next_ms: i64,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE delivery_batches SET held_source=NULL,held_session=NULL,held_reason=NULL WHERE id=?",
+        [batch_id],
+    )?;
+    tx.execute(
+        "UPDATE delivery_refused_sessions SET inflight_batch=?4,next_attempt_ms=?5 WHERE job_id=?1 AND source=?2 AND session_id=?3",
+        params![key[0], key[1], key[2], batch_id, next_ms],
+    )?;
+    Ok(())
+}
+
+/// The flat wait, about an hour, between attempts while the receiver
+/// refuses the job as a whole: a repaired receiver is found within it.
+fn whole_wait_ms(job_id: &str, now_ms: i64) -> i64 {
+    refusal_wait_ms(1, job_id, &now_ms.to_string())
+}
+
+/// Whether the session keyed `key` must wait: its scheduled attempt,
+/// `inflight`, is still unanswered, or `busy` (another session's attempt
+/// stands for the whole job). Its next attempt then waits until `next_ms`.
+fn still_trying(
+    tx: &Transaction<'_>,
+    key: &[&dyn rusqlite::ToSql],
+    inflight: &Option<String>,
+    busy: bool,
+    next_ms: i64,
+) -> Result<bool> {
+    let trying = busy
+        || tx.query_row(
+            &format!(
+            "SELECT EXISTS(SELECT 1 FROM delivery_batches WHERE id IS ? AND state IN {UNRESOLVED})"
+        ),
+            [inflight],
+            |row| row.get(0),
+        )?;
+    if trying {
+        tx.execute(
+            "UPDATE delivery_refused_sessions SET next_attempt_ms=?4 WHERE job_id=?1 AND source=?2 AND session_id=?3",
+            params![key[0], key[1], key[2], next_ms],
+        )?;
+    }
+    Ok(trying)
+}
+
+/// The reason the receiver refuses the job as a whole, if it does: sessions
+/// refused for it by two sends that took nothing, with nothing taken since.
 pub fn refusing_all(conn: &Connection, job_id: &str) -> Result<Option<String>> {
     if !schema::table_exists(conn, "delivery_refused_sessions")? {
         return Ok(None);
@@ -299,15 +422,17 @@ fn refusing_all_in(conn: &Connection, job_id: &str) -> Result<Option<String>> {
         .optional()?)
 }
 
-/// Mark the job refused as a whole when it is: two or more sessions refused
-/// for one reason with nothing accepted since the first of them. A session
-/// refused for that reason later is part of it. Returns whether it is.
+/// Mark the job refused as a whole when it is: sessions refused for one
+/// reason, for the first time, by two distinct sends that took nothing, and
+/// nothing taken since (any taking clears the evidence). Old sessions a
+/// receiver refuses while it takes the rest never trip it. A session refused
+/// for that reason later is part of it. Returns whether it is.
 fn trip(tx: &Transaction<'_>, job_id: &str) -> Result<bool> {
     let reason: Option<String> = tx
         .query_row(
-            "SELECT r.reason FROM delivery_refused_sessions r JOIN delivery_jobs j ON j.id=r.job_id
+            "SELECT r.reason FROM delivery_refused_sessions r
              WHERE r.job_id=?1 GROUP BY r.reason
-             HAVING MAX(r.whole)=1 OR (COUNT(*)>=2 AND COALESCE(MAX(j.last_acknowledged_ms),-1)<MIN(r.first_refused_ms))
+             HAVING MAX(r.whole)=1 OR COUNT(DISTINCT r.barren_batch)>=2
              ORDER BY MAX(r.whole) DESC,COUNT(*) DESC,r.reason LIMIT 1",
             [job_id],
             |row| row.get(0),
@@ -323,12 +448,17 @@ fn trip(tx: &Transaction<'_>, job_id: &str) -> Result<bool> {
     Ok(true)
 }
 
-/// A job refused as a whole sends nothing until its next refused session
-/// is due, new sessions included.
-fn pause_until_due(tx: &Transaction<'_>, job_id: &str) -> Result<()> {
+/// A job refused as a whole sends nothing, new sessions included, until
+/// its next attempt about an hour from now: a flat wait that never grows.
+fn pause_until_due(tx: &Transaction<'_>, job_id: &str, now_ms: i64) -> Result<()> {
+    let next_ms = now_ms + whole_wait_ms(job_id, now_ms);
     tx.execute(
-        "UPDATE delivery_jobs SET next_attempt_ms=MAX(next_attempt_ms,(SELECT MIN(next_attempt_ms) FROM delivery_refused_sessions WHERE job_id=?1)) WHERE id=?1",
-        [job_id],
+        "UPDATE delivery_refused_sessions SET next_attempt_ms=?2 WHERE job_id=?1 AND whole=1",
+        params![job_id, next_ms],
+    )?;
+    tx.execute(
+        "UPDATE delivery_jobs SET next_attempt_ms=MAX(next_attempt_ms,?2) WHERE id=?1",
+        params![job_id, next_ms],
     )?;
     Ok(())
 }
@@ -338,27 +468,21 @@ fn pause_until_due(tx: &Transaction<'_>, job_id: &str) -> Result<()> {
 pub(crate) fn recovered_sessions(conn: &Connection, claim: &ClaimedBatch) -> Result<()> {
     let tx = write_transaction(conn)?;
     let job_id = &claim.lease.job_id;
-    // The receiver refused the job as a whole and accepts again: every
-    // session it refused for that reason goes now, and so does the job.
+    tx.execute(
+        "UPDATE delivery_refused_sessions SET barren_batch=NULL WHERE job_id=?",
+        [job_id],
+    )?;
     if let Some(reason) = refusing_all_in(&tx, job_id)? {
-        tx.execute(
-            &format!("UPDATE delivery_batches SET held_source=NULL,held_session=NULL,held_reason=NULL WHERE job_id=?1 AND held_reason=?2 AND state IN {UNRESOLVED}"),
-            params![job_id, reason],
-        )?;
-        tx.execute(
-            "DELETE FROM delivery_refused_sessions WHERE job_id=? AND reason=?",
-            params![job_id, reason],
-        )?;
-        tx.execute(
-            "UPDATE delivery_jobs SET next_attempt_ms=0 WHERE id=? AND failure IS NULL",
-            [job_id],
-        )?;
+        recovered_whole(&tx, claim, &reason)?;
     }
+    // Only the session's scheduled attempt ends its refusal: a batch claimed
+    // before the refusal, or split from it, may carry records the receiver
+    // takes while it still refuses the rest.
     for session in sessions_of(claim.batch.records.iter(), "") {
         let key = params![claim.lease.job_id, session.source, session.session_id];
         if tx.execute(
-            "DELETE FROM delivery_refused_sessions WHERE job_id=? AND source=? AND session_id=?",
-            key,
+            "DELETE FROM delivery_refused_sessions WHERE job_id=?1 AND source=?2 AND session_id=?3 AND inflight_batch IS ?4",
+            params![claim.lease.job_id, session.source, session.session_id, claim.lease.batch_id],
         )? == 0
         {
             continue;
@@ -369,6 +493,39 @@ pub(crate) fn recovered_sessions(conn: &Connection, claim: &ClaimedBatch) -> Res
         )?;
     }
     tx.commit()?;
+    Ok(())
+}
+
+/// The receiver refused the job as a whole and accepts again. When it took
+/// the attempt of a session it refused, every session it refused for that
+/// reason goes now; when it took other work, the sessions it refused keep
+/// their own schedules. Either way the job goes on at once.
+fn recovered_whole(tx: &Transaction<'_>, claim: &ClaimedBatch, reason: &str) -> Result<()> {
+    let job_id = &claim.lease.job_id;
+    let refused_attempt: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM delivery_refused_sessions WHERE job_id=? AND reason=? AND inflight_batch=?)",
+        params![job_id, reason, claim.lease.batch_id],
+        |row| row.get(0),
+    )?;
+    if refused_attempt {
+        tx.execute(
+            &format!("UPDATE delivery_batches SET held_source=NULL,held_session=NULL,held_reason=NULL WHERE job_id=?1 AND held_reason=?2 AND state IN {UNRESOLVED}"),
+            params![job_id, reason],
+        )?;
+        tx.execute(
+            "DELETE FROM delivery_refused_sessions WHERE job_id=? AND reason=?",
+            params![job_id, reason],
+        )?;
+    } else {
+        tx.execute(
+            "UPDATE delivery_refused_sessions SET whole=0 WHERE job_id=? AND reason=?",
+            params![job_id, reason],
+        )?;
+    }
+    tx.execute(
+        "UPDATE delivery_jobs SET next_attempt_ms=0 WHERE id=? AND failure IS NULL",
+        [job_id],
+    )?;
     Ok(())
 }
 

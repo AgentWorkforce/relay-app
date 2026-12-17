@@ -8,12 +8,14 @@ use agent_relay_desktop_core::history::delivery::worker::*;
 use agent_relay_desktop_core::history::delivery::*;
 use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::SeqCst};
 use std::sync::Mutex;
 
 const HOUR_MS: i64 = 3_600_000;
 const CODE: &str = "capture_policy_session_predates_policy";
 const REFUSED: &str = "both";
+/// A second old session, refused with `also_refused`.
+const REFUSED_TOO: &str = "both-2";
 /// An acquisition hold: the session waits for its ownership to settle.
 const OWNERSHIP: &str = "session_ownership_pending";
 
@@ -81,8 +83,20 @@ struct Refusing {
     settles_all: AtomicBool,
     /// Also holds `remote-only` for ownership in the refusal's hold.
     mixed: AtomicBool,
+    /// Answers a batch of the refused session with a transient failure and
+    /// a Retry-After of three hours.
+    stalls: AtomicBool,
+    /// While a batch of the refused session is in flight, another attempt
+    /// records a refusal of it in this store for `job`.
+    race: Mutex<Option<(PathBuf, String)>>,
+    /// Also refuses `REFUSED_TOO`, as a receiver refusing old sessions does.
+    also_refused: AtomicBool,
+    /// With a refusal, settles the records of the sessions it does not refuse.
+    settles_others: AtomicBool,
     /// The sessions of every batch sent, in order.
     sent: Mutex<Vec<Vec<String>>>,
+    /// The id of every batch of the refused session sent, in order.
+    refused_batches: Mutex<Vec<String>>,
 }
 impl Refusing {
     fn attempts_of_refused(&self) -> usize {
@@ -136,6 +150,24 @@ impl Receiver for Refusing {
         }
         let refused = sessions.iter().any(|session| session == REFUSED);
         self.sent.lock().unwrap().push(sessions.clone());
+        if refused {
+            self.refused_batches
+                .lock()
+                .unwrap()
+                .push(batch.batch_id.clone());
+            if self.stalls.load(SeqCst) {
+                return Err(ReceiverFailure {
+                    retry_after_ms: Some(3 * HOUR_MS),
+                    ..DeliveryFailure::Transient.into()
+                });
+            }
+            if let Some((path, job_id)) = self.race.lock().unwrap().take() {
+                Connection::open(path).unwrap().execute(
+                    "INSERT INTO delivery_refused_sessions(job_id,source,session_id,reason,attempts,first_refused_ms,next_attempt_ms,inflight_batch) VALUES (?1,'claude',?2,?3,1,0,?4,'elsewhere')",
+                    params![job_id, REFUSED, refusal_reason(Some(CODE)), system_clock() + HOUR_MS],
+                ).unwrap();
+            }
+        }
         let held = |session: &str, reason: String| HeldSession {
             source: "claude".into(),
             session_id: session.into(),
@@ -169,6 +201,34 @@ impl Receiver for Refusing {
                 ..DeliveryFailure::ReceiverRejected.into()
             });
         }
+        let refuses = |session: &String| {
+            session == REFUSED || (self.also_refused.load(SeqCst) && session == REFUSED_TOO)
+        };
+        if self.also_refused.load(SeqCst)
+            && sessions.iter().any(refuses)
+            && !self.accept.load(SeqCst)
+        {
+            let settled = batch
+                .records
+                .iter()
+                .filter(|record| {
+                    self.settles_others.load(SeqCst)
+                        && !record.session_id.as_ref().is_some_and(refuses)
+                })
+                .map(|record| record.revision_id.clone())
+                .collect();
+            return Err(ReceiverFailure {
+                hold: Some(
+                    sessions
+                        .iter()
+                        .filter(|session| refuses(session))
+                        .map(|session| held(session, refusal_reason(Some(CODE))))
+                        .collect(),
+                ),
+                settled,
+                ..DeliveryFailure::ReceiverRejected.into()
+            });
+        }
         if refused && !self.accept.load(SeqCst) {
             let mut hold = vec![held(REFUSED, refusal_reason(Some(CODE)))];
             if self.mixed.load(SeqCst) {
@@ -195,10 +255,12 @@ impl Receiver for Refusing {
     }
 }
 
-/// One drain with the clock `ahead_ms` past `start`.
+/// One drain with the clock `ahead_ms` past `start`, a millisecond on with
+/// every read, as a real clock moves during a drain.
 fn drain_at(path: &Path, receiver: &Refusing, start: i64, ahead_ms: i64) {
     let receivers = SingleReceiver::new("fixture", "one", receiver);
-    let clock = move || start + ahead_ms;
+    let tick = AtomicI64::new(0);
+    let clock = move || start + ahead_ms + tick.fetch_add(1, SeqCst);
     drain(
         path,
         &receivers,
@@ -335,11 +397,12 @@ fn a_job_an_older_build_blocked_on_a_refusal_recovers_on_upgrade() {
     assert_eq!(fixture.status().acknowledged_records, 3);
 }
 
-/// A receiver refusing every session with one code trips the whole-receiver
-/// breaker: across the job it is asked at most once per wait (one session
-/// as the probe), nothing new is sent meanwhile, the status names the
-/// refusal instead of being up to date, and once it accepts everything
-/// uploads unattended.
+/// A receiver refusing every session with one code, across two sends that
+/// take nothing, trips the whole-receiver breaker: across the job it is
+/// asked at most once per wait of about an hour that never grows (a new
+/// session as the probe when there is one, else a refused one), the status
+/// names the refusal instead of being up to date, and once it accepts
+/// everything uploads unattended.
 #[test]
 fn a_receiver_refusing_everything_is_asked_at_most_once_per_interval_and_recovers_whole() {
     use agent_relay_desktop_core::history::delivery::refused::refusing_all;
@@ -347,21 +410,23 @@ fn a_receiver_refusing_everything_is_asked_at_most_once_per_interval_and_recover
     let receiver = Refusing::default();
     receiver.all.store(true, SeqCst);
     let start = system_clock();
+    let refusing = || refusing_all(&fixture.conn, &fixture.job_id).unwrap();
     drain_at(&fixture.path(), &receiver, start, 0);
     assert_eq!(receiver.sent.lock().unwrap().len(), 1);
     assert_eq!(fixture.refused().len(), 3, "{:?}", fixture.refused());
-    assert_eq!(
-        refusing_all(&fixture.conn, &fixture.job_id)
-            .unwrap()
-            .as_deref(),
-        Some(CODE)
-    );
-    assert_ne!(fixture.status().state, "blocked");
+    // One send that took nothing is not yet evidence about the receiver.
+    assert_eq!(refusing(), None);
+    // A second send, of a new session, that takes nothing is.
     fixture.add_session("later");
+    drain_at(&fixture.path(), &receiver, start, 5 * 60_000);
+    assert!(receiver.delivered("later"));
+    assert_eq!(refusing().as_deref(), Some(CODE));
+    assert_ne!(fixture.status().state, "blocked");
+    fixture.add_session("later-2");
     // Drain every five minutes for two days: every request, probe or not,
-    // is at least most of a wait after the one before it.
-    let mut ahead = 5 * 60_000;
-    let mut requests = vec![0];
+    // is most of an hour after the one before it, and never much more.
+    let mut ahead = 10 * 60_000;
+    let mut requests = vec![5 * 60_000];
     while ahead <= 48 * HOUR_MS {
         let before = receiver.sent.lock().unwrap().len();
         drain_at(&fixture.path(), &receiver, start, ahead);
@@ -374,37 +439,120 @@ fn a_receiver_refusing_everything_is_asked_at_most_once_per_interval_and_recover
         if after > before {
             requests.push(ahead);
         }
-        assert!(
-            !receiver.delivered("later"),
-            "a new session was sent at {ahead}"
-        );
-        assert!(refusing_all(&fixture.conn, &fixture.job_id)
-            .unwrap()
-            .is_some());
+        assert!(refusing().is_some(), "at {ahead}");
         assert_ne!(fixture.status().state, "blocked");
         ahead += 5 * 60_000;
     }
-    assert!(requests.len() >= 4, "{requests:?}");
+    // The first probe was the new session, not an old refused one.
+    assert_eq!(
+        receiver.sent.lock().unwrap()[2],
+        vec!["later-2".to_string()]
+    );
+    assert!(requests.len() >= 40, "{requests:?}");
     for pair in requests.windows(2) {
-        assert!(pair[1] - pair[0] >= HOUR_MS * 9 / 10, "{requests:?}");
+        let gap = pair[1] - pair[0];
+        assert!(gap >= HOUR_MS * 9 / 10, "{requests:?}");
+        assert!(gap <= HOUR_MS + 5 * 60_000, "{requests:?}");
     }
     assert_eq!(fixture.status().acknowledged_records, 0);
 
     // The receiver accepts again: the next probe is taken and every held
-    // session and the new one upload with no click.
+    // session uploads with no click.
     receiver.accept.store(true, SeqCst);
     let last = *requests.last().unwrap();
-    drain_at(&fixture.path(), &receiver, start, last + 25 * HOUR_MS);
-    drain_at(&fixture.path(), &receiver, start, last + 25 * HOUR_MS + 1);
+    drain_at(&fixture.path(), &receiver, start, last + HOUR_MS + 1);
+    drain_at(&fixture.path(), &receiver, start, last + HOUR_MS + 2);
     assert!(fixture.refused().is_empty(), "{:?}", fixture.refused());
-    assert!(refusing_all(&fixture.conn, &fixture.job_id)
-        .unwrap()
-        .is_none());
-    assert!(receiver.delivered("later"));
+    assert_eq!(refusing(), None);
     let status = fixture.status();
-    assert_eq!(status.acknowledged_records, 4);
+    assert_eq!(status.acknowledged_records, 5);
     assert_eq!(status.held_records, 0);
     assert_ne!(status.state, "blocked");
+}
+
+/// A receiver that refuses old sessions with one code but takes the rest
+/// (as `capture_policy_session_predates_policy` does) is never taken for
+/// one refusing everything: later sessions upload in one pass and the old
+/// ones keep their own schedules.
+#[test]
+fn old_sessions_refused_with_one_code_never_hold_new_ones() {
+    use agent_relay_desktop_core::history::delivery::refused::refusing_all;
+    let fixture = fixture();
+    for session in [REFUSED_TOO, "fifth"] {
+        fixture.add_session(session);
+    }
+    let receiver = Refusing::default();
+    receiver.also_refused.store(true, SeqCst);
+    receiver.settles_others.store(true, SeqCst);
+    let start = system_clock();
+    let refusing = || refusing_all(&fixture.conn, &fixture.job_id).unwrap();
+    let attempts = |fixture: &Fixture| {
+        let mut refused = fixture
+            .refused()
+            .into_iter()
+            .map(|session| (session.session_id, session.attempts))
+            .collect::<Vec<_>>();
+        refused.sort();
+        refused
+    };
+    drain_at(&fixture.path(), &receiver, start, 0);
+    assert_eq!(refusing(), None);
+    assert_eq!(fixture.status().acknowledged_records, 3);
+    assert_eq!(
+        attempts(&fixture),
+        vec![(REFUSED.to_string(), 1), (REFUSED_TOO.to_string(), 1)]
+    );
+    fixture.add_session("later");
+    drain_at(&fixture.path(), &receiver, start, 5 * 60_000);
+    assert!(receiver.delivered("later"));
+    assert_eq!(refusing(), None);
+    // Each old session's own attempt is refused again, alone: a retry is no
+    // evidence the receiver refuses everything.
+    drain_at(&fixture.path(), &receiver, start, HOUR_MS + 60_000);
+    assert_eq!(refusing(), None);
+    assert_eq!(
+        attempts(&fixture),
+        vec![(REFUSED.to_string(), 2), (REFUSED_TOO.to_string(), 2)]
+    );
+    fixture.add_session("later-2");
+    drain_at(&fixture.path(), &receiver, start, HOUR_MS + 2 * 60_000);
+    assert!(receiver.delivered("later-2"));
+    assert_eq!(refusing(), None);
+    assert_eq!(fixture.status().acknowledged_records, 5);
+}
+
+/// Taken for a receiver refusing everything, a job whose receiver takes a
+/// new session at the next attempt goes on at once; the sessions it refused
+/// keep their own schedules.
+#[test]
+fn a_new_session_taken_while_refused_whole_clears_the_refusal() {
+    use agent_relay_desktop_core::history::delivery::refused::refusing_all;
+    let fixture = fixture();
+    let receiver = Refusing::default();
+    receiver.all.store(true, SeqCst);
+    let start = system_clock();
+    let refusing = || refusing_all(&fixture.conn, &fixture.job_id).unwrap();
+    drain_at(&fixture.path(), &receiver, start, 0);
+    fixture.add_session("later");
+    drain_at(&fixture.path(), &receiver, start, 5 * 60_000);
+    assert_eq!(refusing().as_deref(), Some(CODE));
+    // Repaired for new sessions only.
+    receiver.all.store(false, SeqCst);
+    fixture.add_session("later-2");
+    drain_at(&fixture.path(), &receiver, start, 30 * 60_000);
+    assert!(!receiver.delivered("later-2"), "sent before the wait");
+    drain_at(
+        &fixture.path(),
+        &receiver,
+        start,
+        5 * 60_000 + HOUR_MS + 60_000,
+    );
+    assert!(receiver.delivered("later-2"));
+    assert_eq!(refusing(), None);
+    // The others were due on their own schedules too: those the receiver
+    // takes now go, the one it still refuses waits longer.
+    assert_refused_once(&fixture, 2);
+    assert_eq!(fixture.status().acknowledged_records, 4);
 }
 
 /// A refusal whose hold names no session of the batch never blocks the
@@ -488,4 +636,80 @@ fn a_refusal_leaving_nothing_unsettled_retries_and_never_blocks() {
     let status = fixture.status();
     assert_eq!(status.acknowledged_records, 3);
     assert_ne!(status.state, "blocked");
+}
+
+/// Only the session's scheduled attempt ends its refusal. A batch that was
+/// already in flight when another attempt was refused carries records the
+/// receiver takes, yet the refusal stands until its wait is over.
+#[test]
+fn only_the_scheduled_attempt_ends_a_refusal() {
+    let fixture = fixture();
+    let receiver = Refusing::default();
+    receiver.accept.store(true, SeqCst);
+    let store: String = fixture
+        .conn
+        .query_row(
+            "SELECT file FROM pragma_database_list WHERE name='main'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    *receiver.race.lock().unwrap() = Some((store.into(), fixture.job_id.clone()));
+    let start = system_clock();
+    drain_at(&fixture.path(), &receiver, start, 0);
+    assert_eq!(fixture.status().acknowledged_records, 3);
+    assert_refused_once(&fixture, 1);
+    // With nothing of it left to try, it is forgotten once its wait is over.
+    drain_at(&fixture.path(), &receiver, start, 2 * HOUR_MS);
+    assert!(fixture.refused().is_empty());
+}
+
+/// A session's attempt that the receiver answers with a Retry-After longer
+/// than the refusal's wait stays its one attempt: no later batch of the
+/// session replaces it, and it is sent first once the receiver takes it.
+#[test]
+fn an_attempt_waiting_on_retry_after_is_never_replaced() {
+    let fixture = fixture();
+    let receiver = Refusing::default();
+    let start = system_clock();
+    drain_at(&fixture.path(), &receiver, start, 0);
+    assert_refused_once(&fixture, 1);
+    // A later record of the refused session waits in a batch of its own.
+    let evidence = Connection::open(fixture.path()).unwrap();
+    evidence.execute("INSERT INTO session_events(source,session_id,event_uid,ts_ms,role,kind,text) VALUES ('claude',?1,'both-2',43,'user','text','two')", params![REFUSED]).unwrap();
+    drain_at(&fixture.path(), &receiver, start, HOUR_MS / 4);
+    assert_eq!(fixture.refused()[0].records, 2);
+    assert_eq!(receiver.attempts_of_refused(), 1);
+
+    receiver.stalls.store(true, SeqCst);
+    drain_at(&fixture.path(), &receiver, start, 2 * HOUR_MS);
+    assert_eq!(receiver.attempts_of_refused(), 2);
+    let attempt = receiver.refused_batches.lock().unwrap()[1].clone();
+
+    receiver.stalls.store(false, SeqCst);
+    receiver.accept.store(true, SeqCst);
+    drain_at(&fixture.path(), &receiver, start, 5 * HOUR_MS + 60_000);
+    assert_eq!(receiver.refused_batches.lock().unwrap()[2], attempt);
+    assert!(fixture.refused().is_empty());
+    assert_eq!(fixture.status().acknowledged_records, 4);
+}
+
+/// A renumbered feed replays every session from the start: a refusal waited
+/// on batches that are gone, so the replay asks about the session at once.
+#[test]
+fn a_renumbering_asks_about_a_refused_session_again() {
+    let fixture = fixture();
+    let receiver = Refusing::default();
+    let start = system_clock();
+    drain_at(&fixture.path(), &receiver, start, 0);
+    assert_refused_once(&fixture, 1);
+    fixture
+        .conn
+        .execute("UPDATE delivery_origin SET feed_epoch=feed_epoch+7919", [])
+        .unwrap();
+    receiver.accept.store(true, SeqCst);
+    drain_at(&fixture.path(), &receiver, start, HOUR_MS / 4);
+    assert_eq!(receiver.attempts_of_refused(), 2);
+    assert!(fixture.refused().is_empty());
+    assert_ne!(fixture.status().state, "blocked");
 }

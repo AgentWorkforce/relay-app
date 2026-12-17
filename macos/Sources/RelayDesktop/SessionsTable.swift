@@ -6,11 +6,12 @@ import SwiftUI
 struct SessionStatusCell: View {
     let state: SessionUploadState
     let stopping: Bool
+    var gate: UploaderGate? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let title = stopping ? "Deleting…" : state.iconTitle
-        let detail = stopping ? "Deleting the cloud copy and stopping future uploads" : state.detail
+        let detail = stopping ? "Deleting the cloud copy and stopping future uploads" : gate.map { state.detail(gate: $0) } ?? state.detail
         Group {
             if state == .uploading && !stopping {
                 AnimatedUploadActivityGlyph(reduceMotion: reduceMotion)

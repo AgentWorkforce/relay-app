@@ -133,6 +133,17 @@ impl SessionUploadState {
         }
     }
 
+    /// The detail with what the status adds: while the receiver refuses
+    /// everything, a refused row says nothing new is sent, as the stage
+    /// does. The Mac's `detail(gate:)`.
+    pub fn detail_for(self, status: Option<&StatusView>) -> &'static str {
+        if self == SessionUploadState::Refused && status.is_some_and(|status| status.refusing_all) {
+            "Enabled for upload, but the server refused this session. Its records are kept and retried automatically; nothing new is sent until the server accepts one."
+        } else {
+            self.detail()
+        }
+    }
+
     /// The status pill's glyph, named for the Mac's SF Symbol.
     pub fn symbol(self) -> &'static str {
         match self {
@@ -240,6 +251,17 @@ mod tests {
         );
         let state = SessionUploadState::of(&refused, Some(&status));
         assert_eq!(state, SessionUploadState::Refused);
+        assert!(state
+            .detail_for(Some(&status))
+            .ends_with("other sessions keep uploading."));
+        let refusing_all = view(
+            json!({"delivery": {"refusing_all": "receiver_rejected", "refused_sessions": [{"source": "claude",
+            "session_id": "a", "reason": "receiver_rejected", "records": 4,
+            "next_attempt_ms": 0}]}}),
+        );
+        assert!(state
+            .detail_for(Some(&refusing_all))
+            .ends_with("nothing new is sent until the server accepts one."));
         assert_eq!(state.title(), "Refused by server");
         assert_eq!(state.symbol(), "exclamationmark.circle");
         assert_eq!(state.pipeline_progress(), None);

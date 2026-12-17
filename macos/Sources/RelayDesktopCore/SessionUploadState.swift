@@ -9,12 +9,16 @@ public struct UploaderGate: Equatable, Sendable {
     /// The server's reason for each refused session, keyed by
     /// `UploadSession.id` ("source:sessionId").
     public let refused: [String: String]
+    /// The receiver refuses everything: nothing new is sent until it takes
+    /// an attempt.
+    public let refusingAll: Bool
 
     public init(status: UploaderStatus?) {
         paused = status?.paused == true
         stage = status?.stage
         stopped = status?.delivery.stopped == true
         refused = Self.refusedReasons(status?.delivery.refusedSessions ?? [])
+        refusingAll = status?.delivery.refusingAll != nil
     }
 
     /// Each refused session's reason, as its row shows it.
@@ -113,6 +117,13 @@ public enum SessionUploadState: String, CaseIterable {
         case .refused: return "Enabled for upload, but the server refused this session. Its records are kept and retried automatically; other sessions keep uploading."
         case .unknown: return "Enabled for upload, but delivery status is not available yet."
         }
+    }
+
+    /// The detail with what the gate adds: while the receiver refuses
+    /// everything, a refused row says nothing new is sent, as the stage does.
+    public func detail(gate: UploaderGate) -> String {
+        guard self == .refused, gate.refusingAll else { return detail }
+        return "Enabled for upload, but the server refused this session. Its records are kept and retried automatically; nothing new is sent until the server accepts one."
     }
 
     /// Not yet confirmed is not waiting to upload.

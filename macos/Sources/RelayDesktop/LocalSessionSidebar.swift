@@ -148,7 +148,7 @@ struct LocalSessionSidebar: View {
                         if uploading && !model.canDeleteFromCloud { ManagedByOrganizationLine() }
                         let state = model.uploadState(for: upload)
                         HStack(spacing: 6) {
-                            SessionStatusCell(state: state, stopping: model.stoppingUploads.contains(upload.id))
+                            SessionStatusCell(state: state, stopping: model.stoppingUploads.contains(upload.id), gate: model.uploadGate)
                             Text(model.stoppingUploads.contains(upload.id) ? "Deleting…" : state.label(for: upload, gate: model.uploadGate))
                         }.foregroundStyle(CloudTheme.secondary)
                         // Only while the session waits in the organization's upload window.

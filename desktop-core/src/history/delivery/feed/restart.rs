@@ -20,6 +20,8 @@ pub(in crate::history::delivery) fn restart_jobs(conn: &Connection, head: u64) -
         [],
     )?;
     conn.execute("UPDATE delivery_jobs SET attempts=0,next_attempt_ms=0,receiver_retry_after_ms=0 WHERE state<>'cancelled'", [])?;
+    // Refusals waited on batches that are gone: the replay asks afresh.
+    conn.execute("DELETE FROM delivery_refused_sessions", [])?;
     restart_cursors(conn, head)
 }
 
