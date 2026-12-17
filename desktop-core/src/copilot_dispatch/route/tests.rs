@@ -306,8 +306,7 @@ async fn an_authoritative_refresh_still_cancels_a_call_waiting_for_approval() {
     }
 }
 
-/// A refused call names its reason by a static class, in the route's error
-/// code (which stdio forwards as `error.data.class`) and in the dispatch reply.
+/// An outdated helper is told to restart, with no class, before anything is consumed.
 #[tokio::test]
 async fn an_outdated_helper_is_told_to_restart_before_any_intent_or_post() {
     use crate::attestation_route::tests::copilot::OUTDATED_HELPER;
@@ -338,9 +337,11 @@ async fn an_outdated_helper_is_told_to_restart_before_any_intent_or_post() {
     let message = reply["error"]["message"].as_str().unwrap();
     assert_eq!(
         message,
-        "Agent Relay was updated while this chat's Agent Relay MCP server kept running the \
-         previous version. Nothing was sent. Restart the Agent Relay MCP server (in Copilot: \
-         MCP: List Servers → Agent Relay → Restart), then retry."
+        "This chat's Agent Relay MCP server is not the one this version of Agent Relay \
+         installed, most likely one left running from before an update. Nothing was sent. \
+         Restart the Agent Relay MCP server (in VS Code: MCP: List Servers → Agent Relay → \
+         Restart; in the GitHub Copilot app: restart the app), then retry. If this keeps \
+         happening, use Fix in Agent Relay."
     );
     assert_eq!(reply["error"]["code"], -32000);
     assert!(reply["error"].get("data").is_none(), "{reply}");
@@ -354,6 +355,8 @@ async fn an_outdated_helper_is_told_to_restart_before_any_intent_or_post() {
     assert!(f.dispatch.call(&ticket, Instant::now()).is_ok());
 }
 
+/// A refused call names its reason by a static class, in the route's error
+/// code (which stdio forwards as `error.data.class`) and in the dispatch reply.
 #[tokio::test]
 async fn a_refused_call_carries_a_secret_free_class() {
     let f = fixture().await;

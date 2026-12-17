@@ -183,7 +183,7 @@ pub(crate) fn classified(mut reply: serde_json::Value, class: &str) -> serde_jso
 
 /// How each client restarts its Agent Relay MCP server, for
 /// [`helper_outdated`].
-pub(crate) const COPILOT_RESTART: &str = "in Copilot: MCP: List Servers → Agent Relay → Restart";
+pub(crate) const COPILOT_RESTART: &str = "in VS Code: MCP: List Servers → Agent Relay → Restart; in the GitHub Copilot app: restart the app";
 pub(crate) const CURSOR_RESTART: &str =
     "in Cursor: Cursor Settings → Tools & MCP → turn Agent Relay off and on again";
 pub(crate) const ANTIGRAVITY_RESTART: &str =
@@ -196,9 +196,10 @@ pub(crate) const ANTIGRAVITY_RESTART: &str =
 /// classified message with its generic text.
 pub(crate) fn helper_outdated(id: &serde_json::Value, restart: &str) -> serde_json::Value {
     let message = format!(
-        "Agent Relay was updated while this chat's Agent Relay MCP server kept running the \
-         previous version. Nothing was sent. Restart the Agent Relay MCP server ({restart}), \
-         then retry."
+        "This chat's Agent Relay MCP server is not the one this version of Agent Relay \
+         installed, most likely one left running from before an update. Nothing was sent. \
+         Restart the Agent Relay MCP server ({restart}), then retry. If this keeps happening, \
+         use Fix in Agent Relay."
     );
     serde_json::json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":message}})
 }

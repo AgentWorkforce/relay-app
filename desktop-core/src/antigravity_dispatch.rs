@@ -140,6 +140,7 @@ fn helper_peer(
 /// passes that reply on unchanged.
 fn helper_refusal(id: &Value, class: &'static str) -> Value {
     if class == HELPER_OUTDATED {
+        // -32000 is used for all three clients on purpose, so old helpers pass it through.
         agent_relay_node::relay::diagnostics::write(format_args!(
             "[antigravity-mcp] refused: {class}"
         ));
@@ -341,7 +342,7 @@ mod tests {
         assert!(reply["error"].get("data").is_none(), "{reply}");
         let text = reply["error"]["message"].as_str().unwrap();
         assert!(
-            text.starts_with("Agent Relay was updated while this chat's"),
+            text.starts_with("This chat's Agent Relay MCP server is not the one"),
             "{text}"
         );
         assert!(text.contains("(in Antigravity: "), "{text}");
