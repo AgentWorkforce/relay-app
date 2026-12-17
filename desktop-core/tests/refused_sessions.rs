@@ -13,6 +13,8 @@ use std::sync::Mutex;
 
 const HOUR_MS: i64 = 3_600_000;
 const CODE: &str = "capture_policy_session_predates_policy";
+/// A code a receiver refusing everything gives: none this build knows.
+const ALL_CODE: &str = "payload_invalid";
 const REFUSED: &str = "both";
 /// A second old session, refused with `also_refused`.
 const REFUSED_TOO: &str = "both-2";
@@ -41,6 +43,15 @@ impl Fixture {
 }
 
 fn fixture() -> Fixture {
+    let fixture = fixture_with(DeliveryLimits::default());
+    for session in ["local-only", REFUSED, "remote-only"] {
+        fixture.add_session(session);
+    }
+    fixture
+}
+
+/// A job with `limits` and an empty journal.
+fn fixture_with(limits: DeliveryLimits) -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     let conn = open_db(&directory.path().join("history.db")).unwrap();
     let config = DeliveryJobConfig {
@@ -54,18 +65,14 @@ fn fixture() -> Fixture {
             kinds: vec!["session_event".into()],
             ..ExportSelection::default()
         },
-        limits: DeliveryLimits::default(),
+        limits,
     };
     let job_id = create_job(&conn, &config, 0).unwrap().job_id;
-    let fixture = Fixture {
+    Fixture {
         directory,
         conn,
         job_id,
-    };
-    for session in ["local-only", REFUSED, "remote-only"] {
-        fixture.add_session(session);
     }
-    fixture
 }
 
 /// A receiver that refuses every batch holding the refused session, as the
@@ -93,6 +100,9 @@ struct Refusing {
     also_refused: AtomicBool,
     /// With a refusal, settles the records of the sessions it does not refuse.
     settles_others: AtomicBool,
+    /// Refuses every `old` session with this code, as a capture policy
+    /// refuses sessions older than itself, and takes the rest.
+    old_code: Mutex<Option<String>>,
     /// The sessions of every batch sent, in order.
     sent: Mutex<Vec<Vec<String>>>,
     /// The id of every batch of the refused session sent, in order.
@@ -173,12 +183,33 @@ impl Receiver for Refusing {
             session_id: session.into(),
             reason,
         };
+        let old_code = self.old_code.lock().unwrap().clone();
+        let old = |session: &String| session.starts_with("old");
+        if let Some(code) = old_code.filter(|_| sessions.iter().any(old)) {
+            let settled = batch
+                .records
+                .iter()
+                .filter(|record| !record.session_id.as_ref().is_some_and(old))
+                .map(|record| record.revision_id.clone())
+                .collect();
+            return Err(ReceiverFailure {
+                hold: Some(
+                    sessions
+                        .iter()
+                        .filter(|session| old(session))
+                        .map(|session| held(session, refusal_reason(Some(&code))))
+                        .collect(),
+                ),
+                settled,
+                ..DeliveryFailure::ReceiverRejected.into()
+            });
+        }
         if self.all.load(SeqCst) && !self.accept.load(SeqCst) {
             return Err(ReceiverFailure {
                 hold: Some(
                     sessions
                         .iter()
-                        .map(|session| held(session, refusal_reason(Some(CODE))))
+                        .map(|session| held(session, refusal_reason(Some(ALL_CODE))))
                         .collect(),
                 ),
                 ..DeliveryFailure::ReceiverRejected.into()
@@ -414,13 +445,17 @@ fn a_receiver_refusing_everything_is_asked_at_most_once_per_interval_and_recover
     drain_at(&fixture.path(), &receiver, start, 0);
     assert_eq!(receiver.sent.lock().unwrap().len(), 1);
     assert_eq!(fixture.refused().len(), 3, "{:?}", fixture.refused());
-    // One send that took nothing is not yet evidence about the receiver.
+    // One send that took nothing is not yet evidence about the receiver,
+    // nor are two.
     assert_eq!(refusing(), None);
-    // A second send, of a new session, that takes nothing is.
+    fixture.add_session("earlier");
+    drain_at(&fixture.path(), &receiver, start, 2 * 60_000);
+    assert_eq!(refusing(), None);
+    // A third send, of a new session, that takes nothing is.
     fixture.add_session("later");
     drain_at(&fixture.path(), &receiver, start, 5 * 60_000);
     assert!(receiver.delivered("later"));
-    assert_eq!(refusing().as_deref(), Some(CODE));
+    assert_eq!(refusing().as_deref(), Some(ALL_CODE));
     assert_ne!(fixture.status().state, "blocked");
     fixture.add_session("later-2");
     // Drain every five minutes for two days: every request, probe or not,
@@ -445,7 +480,7 @@ fn a_receiver_refusing_everything_is_asked_at_most_once_per_interval_and_recover
     }
     // The first probe was the new session, not an old refused one.
     assert_eq!(
-        receiver.sent.lock().unwrap()[2],
+        receiver.sent.lock().unwrap()[3],
         vec!["later-2".to_string()]
     );
     assert!(requests.len() >= 40, "{requests:?}");
@@ -465,7 +500,7 @@ fn a_receiver_refusing_everything_is_asked_at_most_once_per_interval_and_recover
     assert!(fixture.refused().is_empty(), "{:?}", fixture.refused());
     assert_eq!(refusing(), None);
     let status = fixture.status();
-    assert_eq!(status.acknowledged_records, 5);
+    assert_eq!(status.acknowledged_records, 6);
     assert_eq!(status.held_records, 0);
     assert_ne!(status.state, "blocked");
 }
@@ -521,6 +556,106 @@ fn old_sessions_refused_with_one_code_never_hold_new_ones() {
     assert_eq!(fixture.status().acknowledged_records, 5);
 }
 
+/// A journal that starts with many old sessions the receiver refuses one by
+/// one, each in its own batch, then new sessions it takes: the new sessions,
+/// and one added later, upload within one whole wait, never an hour per old
+/// session, and the job is never reported refused whole once one is taken.
+fn old_sessions_first_never_hold_the_new_ones(code: &str) {
+    use agent_relay_desktop_core::history::delivery::refused::refusing_all;
+    let fixture = fixture_with(DeliveryLimits {
+        max_batch_records: 1,
+        ..DeliveryLimits::default()
+    });
+    let old = (1..=50).map(|n| format!("old{n:02}")).collect::<Vec<_>>();
+    let good = (1..=5).map(|n| format!("good{n}")).collect::<Vec<_>>();
+    fixture.add_session("local-only");
+    for session in old.iter().chain(&good) {
+        fixture.add_session(session);
+    }
+    let receiver = Refusing::default();
+    *receiver.old_code.lock().unwrap() = Some(code.to_string());
+    let start = system_clock();
+    let refusing = || refusing_all(&fixture.conn, &fixture.job_id).unwrap();
+    let mut good_at = None;
+    let mut later_at = None;
+    for step in 0..=24 {
+        let at = step * 5 * 60_000;
+        drain_at(&fixture.path(), &receiver, start, at);
+        if step == 0 {
+            fixture.add_session("later");
+        }
+        if good_at.is_none() && good.iter().all(|session| receiver.delivered(session)) {
+            good_at = Some(at);
+        }
+        if later_at.is_none() && receiver.delivered("later") {
+            later_at = Some(at);
+        }
+        if good.iter().any(|session| receiver.delivered(session)) {
+            assert_eq!(
+                refusing(),
+                None,
+                "refused whole after a good session, at {at}"
+            );
+        }
+    }
+    let good_at = good_at.expect("the good sessions were not delivered in 2h");
+    let later_at = later_at.expect("later was not delivered in 2h");
+    assert!(good_at <= HOUR_MS, "good sessions waited {good_at} ms");
+    assert!(
+        later_at <= HOUR_MS + 5 * 60_000,
+        "later waited {later_at} ms"
+    );
+    assert_eq!(fixture.status().acknowledged_records, 7);
+    // Every old session is still kept, on its own schedule.
+    assert_eq!(fixture.refused().len(), old.len());
+}
+
+#[test]
+fn many_old_sessions_refused_as_predating_the_policy_never_hold_the_new_ones() {
+    old_sessions_first_never_hold_the_new_ones(CODE);
+}
+
+#[test]
+fn many_old_sessions_refused_with_an_unknown_code_never_hold_the_new_ones() {
+    old_sessions_first_never_hold_the_new_ones(ALL_CODE);
+}
+
+/// A receiver refusing every session of a backlog of many batches is taken
+/// for one refusing everything once it refuses the newest: each batch is
+/// asked about once, then one attempt per hour, new sessions included.
+#[test]
+fn a_backlog_refused_whole_trips_once_the_newest_is_refused() {
+    use agent_relay_desktop_core::history::delivery::refused::refusing_all;
+    let fixture = fixture_with(DeliveryLimits {
+        max_batch_records: 1,
+        ..DeliveryLimits::default()
+    });
+    for n in 0..20 {
+        fixture.add_session(&format!("backlog-{n:02}"));
+    }
+    let receiver = Refusing::default();
+    receiver.all.store(true, SeqCst);
+    let start = system_clock();
+    drain_at(&fixture.path(), &receiver, start, 0);
+    assert_eq!(receiver.sent.lock().unwrap().len(), 20);
+    assert_eq!(
+        refusing_all(&fixture.conn, &fixture.job_id)
+            .unwrap()
+            .as_deref(),
+        Some(ALL_CODE)
+    );
+    for step in 1..=72 {
+        if step % 6 == 0 {
+            fixture.add_session(&format!("later-{step}"));
+        }
+        drain_at(&fixture.path(), &receiver, start, step * 5 * 60_000);
+    }
+    // Six hours: about one attempt an hour, never one per new session.
+    let sent = receiver.sent.lock().unwrap().len();
+    assert!((25..=27).contains(&sent), "{sent} requests");
+    assert_eq!(fixture.status().acknowledged_records, 0);
+}
+
 /// Taken for a receiver refusing everything, a job whose receiver takes a
 /// new session at the next attempt goes on at once; the sessions it refused
 /// keep their own schedules.
@@ -533,9 +668,11 @@ fn a_new_session_taken_while_refused_whole_clears_the_refusal() {
     let start = system_clock();
     let refusing = || refusing_all(&fixture.conn, &fixture.job_id).unwrap();
     drain_at(&fixture.path(), &receiver, start, 0);
+    fixture.add_session("earlier");
+    drain_at(&fixture.path(), &receiver, start, 2 * 60_000);
     fixture.add_session("later");
     drain_at(&fixture.path(), &receiver, start, 5 * 60_000);
-    assert_eq!(refusing().as_deref(), Some(CODE));
+    assert_eq!(refusing().as_deref(), Some(ALL_CODE));
     // Repaired for new sessions only.
     receiver.all.store(false, SeqCst);
     fixture.add_session("later-2");
@@ -552,7 +689,7 @@ fn a_new_session_taken_while_refused_whole_clears_the_refusal() {
     // The others were due on their own schedules too: those the receiver
     // takes now go, the one it still refuses waits longer.
     assert_refused_once(&fixture, 2);
-    assert_eq!(fixture.status().acknowledged_records, 4);
+    assert_eq!(fixture.status().acknowledged_records, 5);
 }
 
 /// A refusal whose hold names no session of the batch never blocks the
@@ -712,4 +849,155 @@ fn a_renumbering_asks_about_a_refused_session_again() {
     assert_eq!(receiver.attempts_of_refused(), 2);
     assert!(fixture.refused().is_empty());
     assert_ne!(fixture.status().state, "blocked");
+}
+
+/// A receiver that refuses every batch holding an old session, holding the
+/// old ones and settling the rest, and takes every other batch. It records
+/// the minute and session of each send and whether it was taken.
+struct OldRefuser(Mutex<Vec<(i64, String, bool)>>, AtomicI64);
+impl Receiver for OldRefuser {
+    fn mapping_version(&self) -> &str {
+        "1"
+    }
+    fn supported_kinds(&self) -> &[&str] {
+        &["session_event"]
+    }
+    fn supports_tombstones(&self) -> bool {
+        true
+    }
+    fn prepare(
+        &self,
+        batch: &HistoryExportBatch,
+        _ctx: &ReceiverContext<'_>,
+    ) -> Result<PreparedBody, ReceiverFailure> {
+        Ok(PreparedBody {
+            content_type: "application/json".into(),
+            body: serde_json::to_string(&batch.records).unwrap(),
+        })
+    }
+    fn send(
+        &self,
+        _payload: &PreparedPayload,
+        batch: &HistoryExportBatch,
+        _ctx: &ReceiverContext<'_>,
+    ) -> Result<DeliveryAcknowledgment, ReceiverFailure> {
+        let mut sessions: Vec<String> = batch
+            .records
+            .iter()
+            .filter_map(|record| record.session_id.clone())
+            .collect();
+        sessions.dedup();
+        let old: Vec<String> = sessions
+            .iter()
+            .filter(|session| {
+                session.starts_with("old-")
+                    || ["local-only", REFUSED, "remote-only"].contains(&session.as_str())
+            })
+            .cloned()
+            .collect();
+        let at = self.1.load(SeqCst);
+        for session in &sessions {
+            let taken = !old.contains(session);
+            self.0.lock().unwrap().push((at, session.clone(), taken));
+        }
+        if !old.is_empty() {
+            let settled = batch
+                .records
+                .iter()
+                .filter(|record| {
+                    record
+                        .session_id
+                        .as_ref()
+                        .is_some_and(|session| !old.contains(session))
+                })
+                .map(|record| record.revision_id.clone())
+                .collect();
+            return Err(ReceiverFailure {
+                hold: Some(
+                    old.iter()
+                        .map(|session| HeldSession {
+                            source: "claude".into(),
+                            session_id: session.clone(),
+                            reason: refusal_reason(Some(CODE)),
+                        })
+                        .collect(),
+                ),
+                settled,
+                ..DeliveryFailure::ReceiverRejected.into()
+            });
+        }
+        Ok(DeliveryAcknowledgment {
+            batch_id: batch.batch_id.clone(),
+            accepted_revision_ids: batch
+                .records
+                .iter()
+                .map(|record| record.revision_id.clone())
+                .collect(),
+            unsupported_revision_ids: vec![],
+            suppressed_revision_ids: vec![],
+            rejected_revision_ids: vec![],
+            isolation_frontier: vec![],
+            acceptance_level: AcceptanceLevel::Durable,
+        })
+    }
+}
+
+/// Many old batches refused as predating the policy, one session each, then
+/// new sessions: the first new session is taken within minutes, and the
+/// session-scoped code never has the job refused whole.
+#[test]
+fn many_old_refused_batches_then_new_sessions_take_the_new_ones_within_minutes() {
+    use agent_relay_desktop_core::history::delivery::refused::refusing_all;
+    let fixture = fixture_with(DeliveryLimits {
+        max_batch_records: 1,
+        ..DeliveryLimits::default()
+    });
+    for session in ["local-only", REFUSED, "remote-only"] {
+        fixture.add_session(session);
+    }
+    for n in 0..20 {
+        fixture.add_session(&format!("old-{n:02}"));
+    }
+    for n in 0..3 {
+        fixture.add_session(&format!("new-{n}"));
+    }
+    let receiver = OldRefuser(Mutex::new(vec![]), AtomicI64::new(0));
+    let receivers = SingleReceiver::new("fixture", "one", &receiver);
+    let start = system_clock();
+    let mut first = None;
+    for minute in (0..60 * 72).step_by(10) {
+        receiver.1.store(minute, SeqCst);
+        let tick = AtomicI64::new(0);
+        let clock = move || start + minute * 60_000 + tick.fetch_add(1, SeqCst);
+        drain(
+            &fixture.path(),
+            &receivers,
+            &DrainOptions::new("worker"),
+            &clock,
+            &|| false,
+        )
+        .unwrap();
+        assert_eq!(
+            refusing_all(&fixture.conn, &fixture.job_id).unwrap(),
+            None,
+            "refused whole at minute {minute}"
+        );
+        if first.is_none()
+            && receiver
+                .0
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(_, _, taken)| *taken)
+        {
+            first = Some(minute);
+        }
+        if first.is_some() && minute > 120 {
+            break;
+        }
+    }
+    assert!(
+        first.is_some_and(|minute| minute <= 70),
+        "first new session taken at {first:?} minutes"
+    );
 }

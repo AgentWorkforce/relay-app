@@ -15,11 +15,24 @@
 //! nothing else asks the receiver about it in the meantime.
 //!
 //! A receiver that refuses every session is refused as a whole instead of
-//! session by session: once two or more sessions are refused for the same
-//! reason with nothing accepted since the first, the job waits on the same
-//! schedule, asks about one refused session per wait and sends nothing new.
-//! The first session the receiver accepts again ends every refusal of that
-//! reason, and the job sends everything it holds.
+//! session by session. That takes receiver-wide evidence: sends that took
+//! nothing refused sessions for one reason in three or more distinct batches,
+//! nothing was taken since, and the last of them reached the job's newest
+//! work, with nothing left to send behind it. Old sessions at the head of a
+//! journal, refused one by one while newer sessions wait behind them, are
+//! no such evidence, whatever the code: the newer sessions go and are
+//! taken, which clears it. A code the receiver gives only for one session,
+//! such as `capture_policy_session_predates_policy`, is never evidence; an
+//! unknown code, or none, is. Since a trip needs every unsent batch
+//! refused, any work that comes after it is newer than every refused
+//! session, and it is the next attempt. Refused as a whole, the job sends
+//! nothing new and makes one attempt per flat wait of about an hour, which
+//! never grows:
+//! work no refusal holds when there is any, else the oldest held batch of a
+//! refused session. Refused sessions keep their own schedules meanwhile.
+//! The first batch the receiver accepts again ends the whole refusal; a
+//! refused session's batch accepted ends every refusal of that reason, and
+//! the job sends everything it holds.
 
 use super::held::{split_sessions, Settled};
 use super::*;
@@ -160,14 +173,38 @@ pub(crate) fn refuse_sessions(
             .map_err(storage)?;
         }
         for session in held.iter().filter(|session| is_refusal(&session.reason)) {
-            schedule(&tx, &lease.job_id, session, barren, now_ms).map_err(storage)?;
+            let evidence = barren.filter(|_| !session_scoped(&session.reason));
+            schedule(&tx, &lease.job_id, session, evidence, now_ms).map_err(storage)?;
         }
-        if trip(&tx, &lease.job_id).map_err(storage)? {
+        // Old sessions at the head of a journal are no evidence while newer
+        // work waits behind them: only a refusal of the newest work, or one
+        // while the job is already refused whole, decides.
+        let decides = (barren.is_some() && refused_newest(&tx, &lease.job_id))
+            || refusing_all_in(&tx, &lease.job_id)
+                .map_err(storage)?
+                .is_some();
+        if decides && trip(&tx, &lease.job_id).map_err(storage)? {
             pause_until_due(&tx, &lease.job_id, now_ms).map_err(storage)?;
         }
     }
     tx.commit().map_err(storage)?;
     Ok(())
+}
+
+/// Whether the refusal just recorded reached the job's newest work: nothing
+/// it has not set aside is left to send, unqueued feed changes included.
+fn refused_newest(tx: &Transaction<'_>, job_id: &str) -> bool {
+    status(tx, job_id).is_ok_and(|status| !status.unsent())
+}
+
+/// Codes the receiver gives for one session, never for itself: such a
+/// refusal is no evidence it refuses the job as a whole.
+const SESSION_SCOPED: &[&str] = &["capture_policy_session_predates_policy"];
+
+fn session_scoped(reason: &str) -> bool {
+    reason
+        .strip_prefix(REFUSED)
+        .is_some_and(|code| SESSION_SCOPED.contains(&code))
 }
 
 /// Count one refusal of `session` and set when it is tried next. A session
@@ -403,7 +440,8 @@ fn still_trying(
 }
 
 /// The reason the receiver refuses the job as a whole, if it does: sessions
-/// refused for it by two sends that took nothing, with nothing taken since.
+/// refused for it by three sends that took nothing, the last reaching the
+/// newest work, with nothing taken since.
 pub fn refusing_all(conn: &Connection, job_id: &str) -> Result<Option<String>> {
     if !schema::table_exists(conn, "delivery_refused_sessions")? {
         return Ok(None);
@@ -423,16 +461,17 @@ fn refusing_all_in(conn: &Connection, job_id: &str) -> Result<Option<String>> {
 }
 
 /// Mark the job refused as a whole when it is: sessions refused for one
-/// reason, for the first time, by two distinct sends that took nothing, and
-/// nothing taken since (any taking clears the evidence). Old sessions a
-/// receiver refuses while it takes the rest never trip it. A session refused
-/// for that reason later is part of it. Returns whether it is.
+/// reason, for the first time, by three distinct sends that took nothing, and
+/// nothing taken since (any taking clears the evidence). The caller asks
+/// only once a refusal reached the newest work, so old sessions a receiver
+/// refuses while it takes the rest never trip it. A session refused for
+/// that reason later is part of it. Returns whether it is.
 fn trip(tx: &Transaction<'_>, job_id: &str) -> Result<bool> {
     let reason: Option<String> = tx
         .query_row(
             "SELECT r.reason FROM delivery_refused_sessions r
              WHERE r.job_id=?1 GROUP BY r.reason
-             HAVING MAX(r.whole)=1 OR COUNT(DISTINCT r.barren_batch)>=2
+             HAVING MAX(r.whole)=1 OR COUNT(DISTINCT r.barren_batch)>=3
              ORDER BY MAX(r.whole) DESC,COUNT(*) DESC,r.reason LIMIT 1",
             [job_id],
             |row| row.get(0),
