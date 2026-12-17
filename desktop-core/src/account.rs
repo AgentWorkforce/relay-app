@@ -32,10 +32,9 @@ use crate::contract::account::Target;
 use agent_relay_node::relay::workspace::{validated_base_url, Secret};
 use futures_util::future::BoxFuture;
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::{path::PathBuf, time::Duration};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
-use std::time::Duration;
 
 pub mod plugin;
 mod usage_tracking;
@@ -53,6 +52,7 @@ mod relay_node_credential;
 mod relay_node_token;
 mod service_callers;
 mod session;
+mod share;
 mod sign_out;
 mod site_choices;
 #[cfg(any(test, feature = "test-site"))]
