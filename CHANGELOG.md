@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Windows: idle Antigravity App chats wake when Antigravity installs `agentapi.bat`.** Agent Relay finds the wrapper in Antigravity's bin directory even when that directory is absent from PATH, so the managed sidecar can start a turn for a waiting message.
+
 - **macOS, Linux and Windows:** Refreshing project names in large session histories uses less CPU by batching updates to the local search index.
 - **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.
 
