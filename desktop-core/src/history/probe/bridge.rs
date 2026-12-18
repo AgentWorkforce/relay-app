@@ -17,6 +17,7 @@ mod deletion_check;
 use deletion_check::deletion_check_error;
 mod new_baseline;
 pub(super) mod pending_change;
+use pending_change::send_to_cloud;
 use super::session_metadata::SessionMetadata;
 use super::{collector, lock, read_config, save_json, user_error, Config, Target};
 use crate::history::delivery::{self, DeliveryJobConfig, SessionIdentity};
@@ -622,37 +623,8 @@ pub fn sharing(command: SharingCommand) -> Result<()> {
         SharingCommand::Set(options) => {
             change(&options.target.directory()?, Some(options.mode), &[], true)
         }
-        SharingCommand::Cancel(target) => cancel_change(&target.directory()?),
+        SharingCommand::Cancel(target) => pending_change::cancel_change(&target.directory()?),
     }
-}
-
-/// `sharing cancel`: under both locks, set aside or finish the pending
-/// change (see `pending_change::cancel_locked`), then start the collector
-/// the pending change was fencing. With nothing pending it does nothing, and
-/// so needs neither lock's owner to stop. Its result is reported even when
-/// the start that follows fails; that failure is then returned too.
-fn cancel_change(directory: &Path) -> Result<()> {
-    let _control = wait_for_control_lock(directory)?;
-    if !pending_change::pending(directory) {
-        emit(json!({"cancelled": false, "change_pending": false}));
-        return Ok(());
-    }
-    let guard = lock(directory)?;
-    let mut value = pending_change::cancel_locked(directory)?;
-    drop(guard);
-    let started = (|| -> Result<bool> {
-        if read_config(directory).is_err() || collector::running(directory)? {
-            return Ok(false);
-        }
-        // As `start`: never start this build over a store a live newer
-        // build claims.
-        collector::ensure_no_live_newer_claim(directory)?;
-        start_stopped(directory)?;
-        Ok(true)
-    })();
-    value["started"] = json!(matches!(started, Ok(true)));
-    emit(value);
-    started.map(|_| ())
 }
 
 #[derive(Serialize, Deserialize)]
@@ -751,18 +723,7 @@ fn change_with_cloud(
             collector::stop_for_change(directory)?;
         }
         let _guard = lock(directory)?;
-        let earlier_pending = directory.join(pending_change::PLAN).exists();
-        let config = new_baseline::recovered_config(directory, requested).map_err(|error| {
-            if earlier_pending && directory.join(pending_change::PLAN).exists() {
-                // An earlier pending change blocks this one: say so, with
-                // the earlier change's own reason, rather than let it look
-                // like this change failed on its own and later "come back"
-                // (customer-success #12).
-                earlier_change_error(error)
-            } else {
-                error
-            }
-        })?;
+        let config = pending_change::recovered_config(directory, requested)?;
         let conn = db(directory)?;
         let mut plan = selection_validation::plan(
             &conn,
@@ -804,8 +765,7 @@ fn change_with_cloud(
         // Only this request's own plan counts: replaying an older pending
         // plan says nothing about a request that failed before saving one.
         (Err(_), Ok(true)) if own_plan_saved => {}
-        (Err(change), Ok(true)) => return Err(change),
-        (Err(change), Ok(false)) => return Err(change),
+        (Err(change), Ok(_)) => return Err(change),
         (Ok(()), Err(restart)) => return Err(restart),
         (Ok(()), Ok(_)) => {}
     }
@@ -833,37 +793,7 @@ pub fn recover(directory: &Path) -> Result<()> {
         // Replay reuses the install's credential store for the Cloud step.
         std::env::set_var("RELAYHISTORY_HOME", directory);
     }
-    recover_with(directory, send_to_cloud)
-}
-/// [`recover`] with the Cloud step given. A failed replay is recorded so the
-/// next supervised one backs off (`pending_change`).
-fn recover_with(
-    directory: &Path,
-    send: impl Fn(&Config, &str, &CloudSelection) -> Result<()>,
-) -> Result<()> {
-    super::session_reset::recover(directory)?;
-    let path = directory.join(pending_change::PLAN);
-    if path.exists() {
-        let replayed = serde_json::from_slice(&fs::read(path)?)
-            .map_err(anyhow::Error::from)
-            .and_then(|plan| apply_plan_with_cloud(directory, plan, send));
-        if let Err(error) = replayed {
-            let _ = pending_change::record_failure(directory, &error, collector::now());
-            return Err(error);
-        }
-    }
-    Ok(())
-}
-fn send_to_cloud(config: &Config, origin: &str, selection: &CloudSelection) -> Result<()> {
-    crate::history::destination::set_session_uploads(
-        &config.history_url,
-        &config.delivery_account,
-        &config.account_id,
-        origin,
-        &selection.sessions,
-        selection.enabled,
-    )
-    .map_err(cloud_selection_error)
+    pending_change::recover_with(directory, send_to_cloud)
 }
 fn apply_plan(directory: &Path, plan: ChangePlan) -> Result<()> {
     // Recovery and re-inclusion also run as standalone desktop commands.
@@ -877,18 +807,8 @@ fn apply_plan_with_cloud(
     send: impl Fn(&Config, &str, &CloudSelection) -> Result<()>,
 ) -> Result<()> {
     let conn = db(directory)?;
-    if plan.cloud_selection.is_some() && !plan.cloud_confirmed {
-        let origin: String = conn.query_row(
-            "SELECT origin_id FROM delivery_origin WHERE singleton=1",
-            [],
-            |row| row.get(0),
-        )?;
-        send(&plan.config, &origin, plan.cloud_selection.as_ref().unwrap())?;
-        // Record Cloud's confirmation before the local half, so a replay
-        // after a local failure does not ask Cloud again and `sharing
-        // cancel` knows this change is part of the confirmed state.
-        plan.cloud_confirmed = true;
-        save_json(&directory.join(pending_change::PLAN), &plan)?;
+    if !plan.cloud_confirmed {
+        pending_change::confirm_with_cloud(directory, &conn, &mut plan, send)?;
     }
     if let Some(selection) = &plan.cloud_selection {
         save_json(&directory.join("deleted-uploads.json"), &selection.deleted)?;

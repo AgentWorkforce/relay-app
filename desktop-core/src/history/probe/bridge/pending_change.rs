@@ -152,7 +152,7 @@ pub(super) fn cancel_locked(directory: &Path) -> Result<Value> {
         }
         Ok(Some(plan)) => {
             apply_plan_with_cloud(directory, plan, |_, _, _| {
-                unreachable!("a plan finished by cancel is not sent to Cloud")
+                anyhow::bail!("a plan finished by cancel is not sent to Cloud")
             })?;
             Ok(json!({"cancelled": false, "completed": true, "change_pending": false}))
         }
@@ -178,6 +178,110 @@ fn still_uploading(directory: &Path, plan: &ChangePlan) -> Vec<String> {
         .collect();
     keys.sort();
     keys
+}
+
+/// `sharing cancel`: under both locks, set aside or finish the pending
+/// change (see [`cancel_locked`]), then start the collector
+/// the pending change was fencing. With nothing pending it does nothing, and
+/// so needs neither lock's owner to stop. Its result is reported even when
+/// the start that follows fails; that failure is then returned too.
+pub(super) fn cancel_change(directory: &Path) -> Result<()> {
+    let _control = wait_for_control_lock(directory)?;
+    if !pending(directory) {
+        emit(json!({"cancelled": false, "change_pending": false}));
+        return Ok(());
+    }
+    let guard = lock(directory)?;
+    let mut value = cancel_locked(directory)?;
+    drop(guard);
+    let started = (|| -> Result<bool> {
+        if read_config(directory).is_err() || collector::running(directory)? {
+            return Ok(false);
+        }
+        // As `start`: never start this build over a store a live newer
+        // build claims.
+        collector::ensure_no_live_newer_claim(directory)?;
+        start_stopped(directory)?;
+        Ok(true)
+    })();
+    value["started"] = json!(matches!(started, Ok(true)));
+    emit(value);
+    started.map(|_| ())
+}
+
+/// [`recover`] with the Cloud step given. A failed replay is recorded so the
+/// next supervised one backs off.
+pub(super) fn recover_with(
+    directory: &Path,
+    send: impl Fn(&Config, &str, &CloudSelection) -> Result<()>,
+) -> Result<()> {
+    super::super::session_reset::recover(directory)?;
+    let path = directory.join(PLAN);
+    if path.exists() {
+        let replayed = serde_json::from_slice(&fs::read(path)?)
+            .map_err(anyhow::Error::from)
+            .and_then(|plan| apply_plan_with_cloud(directory, plan, send));
+        if let Err(error) = replayed {
+            let _ = record_failure(directory, &error, collector::now());
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// The Cloud step: set which of the plan's chats upload.
+pub(super) fn send_to_cloud(
+    config: &Config,
+    origin: &str,
+    selection: &CloudSelection,
+) -> Result<()> {
+    crate::history::destination::set_session_uploads(
+        &config.history_url,
+        &config.delivery_account,
+        &config.account_id,
+        origin,
+        &selection.sessions,
+        selection.enabled,
+    )
+    .map_err(cloud_selection_error)
+}
+
+/// Ask Cloud to confirm the plan's Cloud step, if it has one, and record the
+/// confirmation before the local half, so a replay after a local failure
+/// does not ask Cloud again and `sharing cancel` knows this change is part
+/// of the confirmed state.
+pub(super) fn confirm_with_cloud(
+    directory: &Path,
+    conn: &Connection,
+    plan: &mut ChangePlan,
+    send: impl Fn(&Config, &str, &CloudSelection) -> Result<()>,
+) -> Result<()> {
+    let Some(selection) = plan.cloud_selection.as_ref() else {
+        return Ok(());
+    };
+    let origin: String = conn.query_row(
+        "SELECT origin_id FROM delivery_origin WHERE singleton=1",
+        [],
+        |row| row.get(0),
+    )?;
+    send(&plan.config, &origin, selection)?;
+    plan.cloud_confirmed = true;
+    save_json(&directory.join(PLAN), plan)
+}
+
+/// The config a new change starts from. When an earlier pending change
+/// blocks it, say so, with the earlier change's own reason, rather than let
+/// it look like this change failed on its own and later "come back"
+/// (customer-success #12).
+pub(super) fn recovered_config(directory: &Path, requested: Option<SharingMode>) -> Result<Config> {
+    let earlier_pending = pending(directory);
+    new_baseline::recovered_config(directory, requested).map_err(|error| {
+        if earlier_pending && pending(directory) {
+            earlier_change_error(error)
+        } else {
+            error
+        }
+    })
 }
 
 #[cfg(test)]
