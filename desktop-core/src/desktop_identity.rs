@@ -1075,6 +1075,7 @@ mod tests {
                     task_unconfirmed: None,
                     gate_launch: false,
                     approval_profile: None,
+                    approval_profile_defaulted: false,
                     codex_full_access: false,
                 });
                 assert!(store.add(spawned, Secret::new("two")));
