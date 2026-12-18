@@ -57,7 +57,17 @@ export default defineLayeredAgent({
   // The Agent Relay sessions MCP (module 0.1.9): the lead can search and read
   // the team's shared sessions as agent-relay-sessions. The host role grants
   // ssm:GetParameter on exactly this parameter.
-  relaySessions: { tokenParam: `/relaycast-agent-host/${stage}/relay-sessions-token-relay-app` },
+  // On both relays, as layered-product is: the staging (alpha) relay, where
+  // the owner's desktop sessions send review, landing and release requests,
+  // and production. "hold-file" keeps production messaging on (the default
+  // "lift-required" would mute it there). infra/agents.ts in layered-agents
+  // matches this.
+  relaySessions: {
+    tokenParam: `/relaycast-agent-host/${stage}/relay-sessions-token-relay-app`,
+    profile: "staging",
+    alsoProduction: true,
+    productionMessaging: "hold-file",
+  },
   repos: ["AgentWorkforce/relay-app"],
   env: { LEDGER_COUNTERPARTS: "macos=app-ui gtk=app-ui" },
   relayDescription: "relay-app layered agent: ledger, sized review flows, releases (EC2, Claude Opus 5.5)",
