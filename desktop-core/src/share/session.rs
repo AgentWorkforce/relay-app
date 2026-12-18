@@ -40,7 +40,17 @@ pub(super) fn selected_session(
             json!({"query":format!("id:\"{search_id}\""),"limit":100,"cursor":cursor}),
             remaining.min(Duration::from_secs(40)),
         )
-        .map_err(|_| Failure::new("unavailable", "Local sessions are unavailable.", 7))?;
+        .map_err(|_| {
+            if Instant::now() >= lookup_deadline {
+                Failure::new(
+                    "session_lookup_timeout",
+                    "Local session lookup did not finish within 120 seconds.",
+                    7,
+                )
+            } else {
+                Failure::new("unavailable", "Local sessions are unavailable.", 7)
+            }
+        })?;
         let found = rows["sessions"]
             .as_array()
             .ok_or_else(|| fail("unavailable"))?;
@@ -96,7 +106,16 @@ pub(super) fn session_parts(
     requested_source: Option<String>,
 ) -> Result<(Option<String>, String), Failure> {
     let (source, id) = match requested_source {
-        Some(source) => (Some(source), session),
+        Some(source) => {
+            if session.starts_with(&format!("{source}:")) {
+                return Err(Failure::new(
+                    "invalid_request",
+                    "Pass the session source either in --session <source:id> or with --source, not both.",
+                    2,
+                ));
+            }
+            (Some(source), session)
+        }
         None => match session.split_once(':') {
             Some((source, id)) => (Some(source.to_owned()), id.to_owned()),
             None => (None, session),

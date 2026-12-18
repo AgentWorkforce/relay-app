@@ -10,6 +10,7 @@ mod support {
 }
 
 use agent_relay_desktop_core::account::{Account, Flow};
+use agent_relay_desktop_core::contract::share::{ShareAction, ShareRequest};
 use agent_relay_desktop_core::history::uploader::{
     InstallRun, ProbeRunner, Uploader, UploaderError,
 };
@@ -1765,6 +1766,95 @@ fn arrange_legacy_workspace(cloud: &FakeCloud, setup: &Harnessing) {
     setup.probe.state.lock().unwrap().installs = vec![FakeProbe::connected(&cloud.site_url)];
     *setup.supervise_every.lock().unwrap() = Some(Duration::from_millis(20));
     cloud.state.lock().unwrap().resolve_status = 503;
+}
+
+#[tokio::test]
+async fn share_refuses_a_kept_bearer_owned_by_another_person() {
+    let harness = Harness::start_with(arrange_legacy_workspace).await;
+    eventually("signed-in account", || harness.account_state() == "signed_in").await;
+    assert_eq!(
+        harness
+            .account
+            .status()
+            .person
+            .as_ref()
+            .and_then(|person| person.id.as_deref()),
+        Some(USER)
+    );
+    harness.cloud.state.lock().unwrap().whoami_user = "someone-else".into();
+    let request = ShareRequest {
+        action: ShareAction::List,
+        expected_site_url: harness.cloud.site_url.clone(),
+        expected_workspace_id: WORKSPACE.into(),
+        expected_user_id: USER.into(),
+        session_id: None,
+        source: None,
+        expires_in_days: None,
+        share_id: None,
+        token: None,
+        cursor: None,
+    };
+    let result = harness.account.share_call(request).await.unwrap();
+    assert_eq!(result, json!({"ok":false,"code":"account_changed"}));
+    assert!(harness
+        .cloud
+        .requests(&format!("/cloud/api/v1/workspaces/{WORKSPACE}/session-shares"))
+        .is_empty());
+    harness.stop().await;
+}
+
+#[tokio::test]
+async fn share_include_rejects_a_combined_session_key_over_the_upload_limit() {
+    let harness = Harness::start_with(arrange_legacy_workspace).await;
+    eventually("signed-in account", || harness.account_state() == "signed_in").await;
+    let request = ShareRequest {
+        action: ShareAction::Include,
+        expected_site_url: harness.cloud.site_url.clone(),
+        expected_workspace_id: WORKSPACE.into(),
+        expected_user_id: USER.into(),
+        session_id: Some("a".repeat(512)),
+        source: Some("codex".into()),
+        expires_in_days: None,
+        share_id: None,
+        token: None,
+        cursor: None,
+    };
+    assert_eq!(
+        harness.account.share_call(request).await.unwrap(),
+        json!({"ok":false,"code":"invalid_request"})
+    );
+    harness.stop().await;
+}
+
+#[tokio::test]
+async fn share_include_uses_the_pinned_install_and_session_key() {
+    let harness = Harness::start_with(arrange_legacy_workspace).await;
+    eventually("signed-in account", || harness.account_state() == "signed_in").await;
+    let request = ShareRequest {
+        action: ShareAction::Include,
+        expected_site_url: harness.cloud.site_url.clone(),
+        expected_workspace_id: WORKSPACE.into(),
+        expected_user_id: USER.into(),
+        session_id: Some("abc:def".into()),
+        source: Some("codex".into()),
+        expires_in_days: None,
+        share_id: None,
+        token: None,
+        cursor: None,
+    };
+    assert_eq!(
+        harness.account.share_call(request).await.unwrap(),
+        json!({"ok":true,"data":{"updated":1}})
+    );
+    assert!(harness
+        .probe
+        .state
+        .lock()
+        .unwrap()
+        .calls
+        .iter()
+        .any(|(args, _)| args.iter().any(|arg| arg == "codex:abc:def")));
+    harness.stop().await;
 }
 
 #[tokio::test]

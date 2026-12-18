@@ -8,10 +8,29 @@ fn calling_session_reads_the_wrapped_whoami_answer() {
     );
 }
 #[test]
+fn signed_in_status_without_a_verified_user_id_fails_closed() {
+    let status = json!({
+        "state":"signed_in",
+        "needs_sign_in":false,
+        "site_url":"https://relay.example",
+        "workspace_id":"workspace",
+        "person":{"id":null}
+    });
+    let error = binding_from_status(&status).unwrap_err();
+    assert_eq!(error.code, "account_identity_unavailable");
+    assert!(!error.message.contains("Sign in with"));
+}
+#[test]
 fn explicit_source_keeps_colons_in_the_session_id() {
     assert_eq!(
         session_parts("a:b".into(), Some("codex".into())).unwrap(),
         (Some("codex".into()), "a:b".into())
+    );
+    assert_eq!(
+        session_parts("codex:abc".into(), Some("codex".into()))
+            .unwrap_err()
+            .code,
+        "invalid_request"
     );
     assert_eq!(
         session_parts("codex:abc".into(), None).unwrap(),
@@ -34,7 +53,7 @@ fn lookup_and_poll_calls_share_one_absolute_deadline() {
         time_left(Some(deadline), Duration::from_secs(40))
             .unwrap_err()
             .code,
-        "share_timeout"
+        "upload_timeout"
     );
     assert_eq!(
         time_left(None, Duration::from_secs(40)).unwrap(),
@@ -64,6 +83,59 @@ fn ready_one_second_before_upload_deadline_gets_the_full_create_timeout() {
         create_timeout_if_ready(None, Instant::now(), "uploaded"),
         Some(CREATE_CALL_WAIT)
     );
+}
+#[cfg(unix)]
+#[test]
+fn upload_polling_at_the_deadline_reports_upload_timeout() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::os::unix::net::UnixListener;
+
+    let root = tempfile::tempdir().unwrap();
+    let socket = root.path().join("core.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = std::thread::spawn(move || {
+        for expected in ["uploader.sessions.query", "share.call"] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            for method in ["hello", expected] {
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let request: Value = serde_json::from_str(&line).unwrap();
+                assert_eq!(request["method"], method);
+                let result = if method == "hello" {
+                    json!({})
+                } else if method == "uploader.sessions.query" {
+                    json!({"sessions":[{"session_id":"abc","source":"codex","status":"pending"}],"next_cursor":null})
+                } else {
+                    assert_eq!(request["params"]["action"], "include");
+                    json!({"ok":true,"data":{}})
+                };
+                writeln!(
+                    stream,
+                    "{}",
+                    json!({"jsonrpc":"2.0","id":request["id"],"result":result})
+                )
+                .unwrap();
+            }
+        }
+    });
+    let binding = (
+        "https://relay.example".into(),
+        "workspace".into(),
+        "person".into(),
+    );
+    let error = create::create(
+        Some(&socket),
+        &binding,
+        &Some("codex:abc".into()),
+        &None,
+        7,
+        true,
+        Some(Instant::now() + Duration::from_secs(1)),
+    )
+    .unwrap_err();
+    server.join().unwrap();
+    assert_eq!(error.code, "upload_timeout");
 }
 #[test]
 fn every_error_after_include_discloses_the_persistent_upload() {
@@ -122,10 +194,15 @@ fn plain_output_removes_terminal_and_bidirectional_controls() {
 }
 #[test]
 fn json_escapes_bidirectional_controls_without_changing_parsed_text() {
-    let value = json!({"content":"a\u{202e}b\u{1b}\u{009b}"});
+    let value = json!({"content":"a\u{202e}b\u{1b}\u{009b}\u{2028}\u{2029}\u{200b}\u{2060}\u{2064}\u{feff}"});
     let output = safe_json_output(&value);
     assert!(output.contains("\\u202e"));
     assert!(output.contains("\\u009b"));
+    for escaped in [
+        "\\u2028", "\\u2029", "\\u200b", "\\u2060", "\\u2064", "\\ufeff",
+    ] {
+        assert!(output.contains(escaped));
+    }
     assert!(!output.contains('\u{202e}'));
     assert!(!output.contains('\u{009b}'));
     assert_eq!(serde_json::from_str::<Value>(&output).unwrap(), value);
@@ -158,7 +235,7 @@ fn accepts_a_created_link_from_the_signed_in_site() {
 }
 
 #[test]
-fn refuses_an_advertised_origin_outside_the_signed_in_site() {
+fn accepts_an_origin_advertised_by_the_signed_in_site() {
     let token = "b".repeat(43);
     let link = format!("https://dashboard.example/cloud/shared/{token}");
     let origins = vec![
@@ -166,10 +243,8 @@ fn refuses_an_advertised_origin_outside_the_signed_in_site() {
         "https://dashboard.example".into(),
     ];
     assert_eq!(
-        link_token(&link, &origins, "https://api.example")
-            .unwrap_err()
-            .code,
-        "wrong_site"
+        link_token(&link, &origins, "https://api.example").unwrap(),
+        token
     );
     assert_eq!(
         link_token(

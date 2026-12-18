@@ -33,7 +33,7 @@ pub(super) fn safe_plain_text(value: &str) -> String {
             continue;
         }
         if (!c.is_control() || c == '\n' || c == '\t')
-            && !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            && !matches!(c, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
         {
             result.push(c);
         }
@@ -48,7 +48,7 @@ pub(super) fn safe_json_output(value: &Value) -> String {
     let mut result = String::with_capacity(serialized.len());
     for character in serialized.chars() {
         if character.is_control()
-            || matches!(character, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            || matches!(character, '\u{061c}' | '\u{200b}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
         {
             result.push_str(&format!("\\u{:04x}", character as u32));
         } else {

@@ -20,6 +20,25 @@ fn binding_matches(
         && user == Some(request.expected_user_id.as_str())
 }
 
+async fn bearer_matches_user(
+    site: &str,
+    bearer: &Secret,
+    expected_user_id: &str,
+) -> Result<bool, ()> {
+    cloud_session::whoami(site, bearer)
+        .await
+        .map(|identity| identity.user_id == expected_user_id)
+        .map_err(|_| ())
+}
+
+async fn bearer_user_error(site: &str, bearer: &Secret, expected_user_id: &str) -> Option<Value> {
+    match bearer_matches_user(site, bearer, expected_user_id).await {
+        Ok(true) => None,
+        Ok(false) => Some(result_error("account_changed")),
+        Err(()) => Some(result_error("unavailable")),
+    }
+}
+
 fn segment(value: &str) -> Option<&str> {
     (value.len() == 36 && value.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-'))
         .then_some(value)
@@ -37,6 +56,17 @@ fn list_path(base: &str, cursor: Option<&str>) -> Option<String> {
     Some(path)
 }
 
+fn valid_session_key(source: &str, session: &str) -> bool {
+    !source.is_empty()
+        && source.len() <= 64
+        && source
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        && !session.is_empty()
+        && session.len() <= 512
+        && source.len() + 1 + session.len() <= 512
+}
+
 fn create_route(
     request: &ShareRequest,
     base: String,
@@ -44,15 +74,7 @@ fn create_route(
     let session = request.session_id.as_deref()?.trim();
     let source = request.source.as_deref()?.trim();
     let days = request.expires_in_days.unwrap_or(7);
-    if session.is_empty()
-        || session.len() > 512
-        || source.is_empty()
-        || source.len() > 64
-        || !source
-            .bytes()
-            .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-        || !(1..=30).contains(&days)
-    {
+    if !valid_session_key(source, session) || !(1..=30).contains(&days) {
         return None;
     }
     Some((
@@ -158,6 +180,38 @@ fn map_answer(answer: cloud_http::Answer) -> Value {
     }
 }
 
+async fn include_session(account: &Account, request: &ShareRequest) -> Value {
+    let Some(source) = request.source.as_deref() else {
+        return result_error("invalid_request");
+    };
+    let Some(session) = request.session_id.as_deref() else {
+        return result_error("invalid_request");
+    };
+    if !valid_session_key(source, session) {
+        return result_error("invalid_request");
+    }
+    let Some(install) = account.uploader.install() else {
+        return result_error("unavailable");
+    };
+    if !binding_matches(
+        request,
+        &install.target.site_url,
+        install.target.workspace_id.as_deref(),
+        install.target.account_id.as_deref(),
+    ) {
+        return result_error("account_changed");
+    }
+    let key = format!("{source}:{session}");
+    match account
+        .uploader
+        .sessions_change_for(&install.target, true, &[key])
+        .await
+    {
+        Ok(data) => json!({"ok":true,"data":data}),
+        Err(_) => result_error("unavailable"),
+    }
+}
+
 impl Account {
     pub async fn share_call(&self, request: ShareRequest) -> Result<Value, RpcError> {
         let Some(account) = CloudAccess::account(self) else {
@@ -175,44 +229,7 @@ impl Account {
             return Ok(result_error("sign_in_required"));
         }
         if matches!(&request.action, ShareAction::Include) {
-            let Some(source) = request.source.as_deref() else {
-                return Ok(result_error("invalid_request"));
-            };
-            let Some(session) = request.session_id.as_deref() else {
-                return Ok(result_error("invalid_request"));
-            };
-            if source.is_empty()
-                || source.len() > 64
-                || !source
-                    .bytes()
-                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                || session.is_empty()
-                || session.len() > 512
-            {
-                return Ok(result_error("invalid_request"));
-            }
-            let Some(install) = self.uploader.install() else {
-                return Ok(result_error("unavailable"));
-            };
-            if !binding_matches(
-                &request,
-                &install.target.site_url,
-                install.target.workspace_id.as_deref(),
-                install.target.account_id.as_deref(),
-            ) {
-                return Ok(result_error("account_changed"));
-            }
-            let key = format!("{source}:{session}");
-            return Ok(
-                match self
-                    .uploader
-                    .sessions_change_for(&install.target, true, &[key])
-                    .await
-                {
-                    Ok(data) => json!({"ok":true,"data":data}),
-                    Err(_) => result_error("unavailable"),
-                },
-            );
+            return Ok(include_session(self, &request).await);
         }
         let Some((method, path, body)) = route(&request, &account.workspace_id) else {
             return Ok(result_error("invalid_request"));
@@ -220,6 +237,15 @@ impl Account {
         let Some(session) = self.session_for(&account.site_url, FRESH_MARGIN).await else {
             return Ok(result_error("sign_in_required"));
         };
+        if let Some(error) = bearer_user_error(
+            &account.site_url,
+            &session.access_token,
+            &request.expected_user_id,
+        )
+        .await
+        {
+            return Ok(error);
+        }
         let binding_still_matches = || {
             CloudAccess::account(self).is_some_and(|current| {
                 binding_matches(
@@ -248,7 +274,21 @@ impl Account {
         let answer = match first {
             Ok(first) if first.status == 401 => {
                 match self.renew(&account.site_url, &session.access_token).await {
-                    Ok(fresh) if binding_still_matches() => send(&fresh.access_token, body).await,
+                    Ok(fresh) if binding_still_matches() => {
+                        if let Some(error) = bearer_user_error(
+                            &account.site_url,
+                            &fresh.access_token,
+                            &request.expected_user_id,
+                        )
+                        .await
+                        {
+                            return Ok(error);
+                        }
+                        if !binding_still_matches() {
+                            return Ok(result_error("account_changed"));
+                        }
+                        send(&fresh.access_token, body).await
+                    }
                     Ok(_) => return Ok(result_error("account_changed")),
                     Err(_) => return Ok(result_error("sign_in_required")),
                 }
@@ -267,6 +307,56 @@ mod tests {
     use super::*;
     use std::io::{Read, Write};
     use std::net::TcpListener;
+
+    #[test]
+    fn include_and_create_check_the_combined_session_key_limit() {
+        let source = "codex";
+        let maximum_id = "a".repeat(512 - source.len() - 1);
+        assert!(valid_session_key(source, &maximum_id));
+        assert!(!valid_session_key(source, &format!("{maximum_id}a")));
+
+        let request = ShareRequest {
+            action: ShareAction::Create,
+            expected_site_url: "https://api.example".into(),
+            expected_workspace_id: "workspace".into(),
+            expected_user_id: "person".into(),
+            session_id: Some(format!("{maximum_id}a")),
+            source: Some(source.into()),
+            expires_in_days: Some(7),
+            share_id: None,
+            token: None,
+            cursor: None,
+        };
+        assert!(route(&request, "workspace").is_none());
+    }
+
+    #[tokio::test]
+    async fn share_bearer_owner_must_match_the_pinned_user() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let site = format!("http://{}", listener.local_addr().unwrap());
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let mut line = String::new();
+            std::io::BufRead::read_line(&mut reader, &mut line).unwrap();
+            assert!(line.starts_with("GET /cloud/api/v1/auth/whoami "));
+            loop {
+                line.clear();
+                std::io::BufRead::read_line(&mut reader, &mut line).unwrap();
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let body = r#"{"user":{"id":"user-b"}}"#;
+            write!(stream, "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        let token = Secret::new("fixture-only");
+        assert_eq!(
+            bearer_matches_user(&site, &token, "user-a").await,
+            Ok(false)
+        );
+        worker.join().unwrap();
+    }
 
     #[test]
     fn capabilities_use_the_signed_in_sites_api_base() {

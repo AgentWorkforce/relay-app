@@ -82,8 +82,17 @@ fn ensure_uploaded(
         std::thread::sleep(
             Duration::from_secs(2).min(until.saturating_duration_since(Instant::now())),
         );
-        state = selected_session(socket, Some(id.to_owned()), Some(source.to_owned()), until)
-            .map_err(|error| with_upload_inclusion(error, true))?
+        if Instant::now() >= until {
+            return Err(upload_timeout(&state));
+        }
+        state = selected_session(socket, Some(format!("{source}:{id}")), None, until)
+            .map_err(|error| {
+                if error.code == "session_lookup_timeout" {
+                    upload_timeout(&state)
+                } else {
+                    with_upload_inclusion(error, true)
+                }
+            })?
             .2;
         if state == "uploaded" {
             return Ok(true);
@@ -157,8 +166,18 @@ pub(super) fn create(
     deadline: Option<Instant>,
 ) -> Result<Value, Failure> {
     let lookup_until = deadline.unwrap_or_else(|| Instant::now() + UPLOAD_WAIT);
-    let (source, id, state) =
-        selected_session(socket, session.clone(), source.clone(), lookup_until)?;
+    let (source, id, state) = selected_session(socket, session.clone(), source.clone(), lookup_until)
+        .map_err(|error| {
+            if upload && error.code == "session_lookup_timeout" {
+                Failure::new(
+                    "upload_timeout",
+                    "The 120-second upload deadline expired during local session lookup; no link was made.",
+                    7,
+                )
+            } else {
+                error
+            }
+        })?;
     let uploaded_for_share =
         ensure_uploaded(socket, binding, &source, &id, state, upload, deadline)?;
     let created = create_response(

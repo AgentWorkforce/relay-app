@@ -32,7 +32,7 @@ fn time_left(deadline: Option<Instant>, limit: Duration) -> Result<Duration, Fai
     let remaining = deadline.saturating_duration_since(Instant::now());
     if remaining.is_zero() {
         return Err(Failure::new(
-            "share_timeout",
+            "upload_timeout",
             "The 120-second upload deadline expired before a link was made.",
             7,
         ));
@@ -115,7 +115,7 @@ fn fail(code: &str) -> Failure {
         ),
         "account_changed" => Failure::new(
             "account_changed",
-            "The signed-in site or workspace changed. Run the command again.",
+            "The signed-in site, workspace, or account changed. Run the command again.",
             5,
         ),
         "unverifiable_origin" => Failure::new(
@@ -229,15 +229,24 @@ fn status(
         time_left(deadline, Duration::from_secs(40))?,
     )
     .map_err(|_| Failure::new("unavailable", "The Agent Relay core is unavailable.", 7))?;
+    binding_from_status(&value)
+}
+
+fn binding_from_status(value: &Value) -> Result<ShareBinding, Failure> {
     if value["state"] != "signed_in" || value["needs_sign_in"] == true {
         return Err(Failure::new("sign_in_required", SIGN_IN, 3));
     }
-    let (Some(site), Some(workspace), Some(user)) = (
-        value["site_url"].as_str(),
-        value["workspace_id"].as_str(),
-        value["person"]["id"].as_str(),
-    ) else {
+    let (Some(site), Some(workspace)) =
+        (value["site_url"].as_str(), value["workspace_id"].as_str())
+    else {
         return Err(Failure::new("sign_in_required", SIGN_IN, 3));
+    };
+    let Some(user) = value["person"]["id"].as_str().filter(|id| !id.is_empty()) else {
+        return Err(Failure::new(
+            "account_identity_unavailable",
+            "This signed-in account has no verified user ID. Sign out and sign in again before sharing a session.",
+            5,
+        ));
     };
     Ok((site.to_owned(), workspace.to_owned(), user.to_owned()))
 }

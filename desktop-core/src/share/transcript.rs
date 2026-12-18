@@ -9,7 +9,7 @@ pub(super) fn link_token(
         .map_err(|_| Failure::new("invalid_link", "Pass a full Share link.", 2))?;
     let own = url::Url::parse(own_site).map_err(|_| fail("unavailable"))?;
     if parsed.origin() != own.origin()
-        || !origins.iter().any(|origin| {
+        && !origins.iter().any(|origin| {
             url::Url::parse(origin).ok().is_some_and(|own| {
                 own.path() == "/"
                     && own.query().is_none()
