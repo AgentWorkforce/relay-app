@@ -51,6 +51,9 @@ whose `## Unreleased` section has no bullet stops before building.
 - **macOS, Linux and Windows: Codex joins wait for Cloud to accept the exact chat.** Agent Relay does not report a successful join when Cloud skips that chat's identity. Temporary skips retry soon; ownership and invalid Codex sender refusals wait for the normal refresh.
 
 - **macOS, Linux and Windows: spawned Codex identity sync requires spawn-time ownership.** Agent Relay admits a spawned Codex identity only with a verified spawn-time owner binding. Spawns without that binding remain excluded until their provenance is available.
+- **Relay now prompts you to renew older Desktop sign-ins on self-hosted workspaces.** On macOS, Linux and Windows, provider setup recognizes when a new browser sign-in is required.
+
+- **Codex can send verified Relay messages from Alpha on macOS, Linux and Windows.** Alpha now requests a Codex-specific credential and keeps its connection separate from other installed Relay builds.
 
 - **macOS, Linux and Windows:** Refreshing project names in large session histories uses less CPU by batching updates to the local search index.
 - **macOS and Linux: Claude Code installed with npm can go on the relay again.** Claude Code installed with `npm i -g @anthropic-ai/claude-code` runs the package's native `bin/claude.exe`, which Agent Relay did not recognize as Claude Code, so its chats were refused as `not_a_relay_session` when they tried to register, check their setup or send. Agent Relay now recognizes that binary inside Anthropic's package; a `claude.exe` anywhere else is still not treated as Claude Code.
