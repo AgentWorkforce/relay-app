@@ -10,6 +10,21 @@ mobile agent remain in that agent's old conversations. APNs refreshes an active
 message screen immediately; a slower reconciliation read remains for missed
 notifications.
 
+In a direct message with a persistent agent such as Skip or a layered lead,
+thread replies stay out of the main conversation. A message with replies shows
+a chip with its reply count and the time of the last reply, and a dot while the
+thread has replies you have not read; unread state is kept on this device for
+each thread. Tap the chip, or long-press a message and choose **Reply in
+thread**, to open the thread: the original message, then its replies oldest
+first. **Reply** on a reply answers that reply while staying in the same
+thread. A reply is sent to Relaycast as `POST /v1/messages/<parent>/replies`
+with `thread_id` set to the thread's first message and `reply_to` set to the
+message answered, using the signed-in person's messaging credential. The open
+thread and its chip update when a push for the conversation arrives and with
+the 30-second reconciliation. The thread DTOs follow
+[relay #2463](https://github.com/AgentWorkforce/relay/issues/2463); see
+`Sources/DMThreads.swift` for the wire assumptions still to be confirmed.
+
 From **Agents**, **Search all summaries** opens workspace-wide semantic search.
 Queries wait briefly while a person is typing, then show the matching summary
 passage, agent, and update time. Selecting a result opens that agent's existing
