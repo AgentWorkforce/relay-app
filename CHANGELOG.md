@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Relay now prompts you to renew older Desktop sign-ins on self-hosted workspaces.** On macOS, Linux and Windows, provider setup recognizes when a new browser sign-in is required.
+
 - **Codex can send verified Relay messages from Alpha on macOS, Linux and Windows.** Alpha now requests a Codex-specific credential and keeps its connection separate from other installed Relay builds.
 
 - **macOS, Linux and Windows:** Refreshing project names in large session histories uses less CPU by batching updates to the local search index.

@@ -39,6 +39,16 @@ pub(super) async fn revoke(binding: &Binding, token: &Secret, id: &str) -> bool 
     false
 }
 
+// Self-hosted Relay Control sends a stable code. Older Cloud responses
+// put the human-readable message in the same field.
+pub(super) fn login_required(status: u16, body: &serde_json::Value) -> bool {
+    status == 403
+        && matches!(
+            body["error"].as_str(),
+            Some("desktop_login_required" | "An Agent Relay app login is required.")
+        )
+}
+
 pub(super) async fn reconcile(
     binding: &Binding,
     token: &Secret,
@@ -89,9 +99,7 @@ async fn renew(
         return Change::Retry;
     };
     // Bodies may echo secret input on an older backend; never expose them.
-    if answer.status == 403
-        && answer.body["error"].as_str() == Some("An Agent Relay app login is required.")
-    {
+    if login_required(answer.status, &answer.body) {
         return Change::SignInRequired;
     }
     if grant.id.is_some() && matches!(answer.status, 404 | 410) {
