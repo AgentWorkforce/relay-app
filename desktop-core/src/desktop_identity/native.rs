@@ -5,7 +5,7 @@ use super::DesktopIdentitySync;
 use super::Identities;
 use agent_relay_node::relay::{
     cloud_session::CloudAccount,
-    store::{Registration, SessionKind, Target},
+    store::{Registration, SessionKind, SpawnOrigin, Target},
     workspace::Secret,
 };
 use serde_json::{json, Value};
@@ -15,6 +15,7 @@ pub(super) struct Capability {
     account: CloudAccount,
     generation: u64,
     supported: bool,
+    spawned_native_session: bool,
     codex_active_sender: bool,
     provider_supported: bool,
     claude_attestation: bool,
@@ -33,6 +34,7 @@ pub(super) struct Capability {
 #[derive(Clone, Copy, Default)]
 pub(super) struct Support {
     pub(super) codex: bool,
+    pub(super) spawned_native_session: bool,
     pub(super) codex_active_sender: bool,
     pub(super) providers: bool,
     /// Claude Code chats, whose calls carry this installation's proof.
@@ -159,6 +161,15 @@ impl DesktopIdentitySync {
             .as_ref()
             .is_some_and(|c| c.account == *account && c.generation == generation && c.supported)
     }
+    fn spawned_native_session_supported(&self, account: &CloudAccount, generation: u64) -> bool {
+        self.native_capability
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .is_some_and(|c| {
+                c.account == *account && c.generation == generation && c.spawned_native_session
+            })
+    }
     fn codex_active_sender_supported(&self, account: &CloudAccount, generation: u64) -> bool {
         self.native_capability
             .lock()
@@ -187,6 +198,9 @@ impl DesktopIdentitySync {
             account: account.clone(),
             generation,
             supported: response["capabilities"]["native_session_identity"].as_u64() == Some(1),
+            spawned_native_session: response["capabilities"]["spawned_native_session_identity"]
+                .as_u64()
+                == Some(1),
             codex_active_sender: response["capabilities"]["codex_active_sender"].as_u64()
                 == Some(1),
             provider_supported: response["capabilities"]["provider_native_session_identity"]
@@ -244,6 +258,7 @@ impl Identities {
             .flatten();
         let support = Support {
             codex: sync.native_supported(account, generation),
+            spawned_native_session: sync.spawned_native_session_supported(account, generation),
             codex_active_sender: sync.codex_active_sender_supported(account, generation),
             providers: sync.native_providers_supported(account, generation),
             claude: key.is_some() && sync.claude_attestation_supported(account, generation),
@@ -399,6 +414,45 @@ pub(super) fn sending_identity(
     identity
 }
 
+/// A scoped row keeps the spawn's own credential and node ID for Cloud's
+/// live agent and node claim checks. Its native kind is always Codex.
+pub(super) fn spawned_codex_identity(
+    registration: &Registration,
+    spawn: &SpawnOrigin,
+    token: &Secret,
+    prefix: &str,
+) -> Option<Value> {
+    if registration.target.kind != SessionKind::Codex
+        || registration.archived_at.is_some()
+        || spawn.taken_over_at.is_some()
+        || !valid_spawn_node_id(&spawn.node_id)
+        || spawn.invocation_id.is_empty()
+        || token.expose().is_empty()
+    {
+        return None;
+    }
+    let mut identity = row(registration, token, prefix);
+    attach(
+        &mut identity,
+        &registration.target,
+        Support {
+            codex: true,
+            ..Support::default()
+        },
+    );
+    identity.get("native_session")?;
+    identity["spawn_node_id"] = json!(spawn.node_id);
+    Some(identity)
+}
+
+fn valid_spawn_node_id(id: &str) -> bool {
+    // The Cloud and Control desktop-identities routes use [A-Za-z0-9._:-]{1,200}.
+    (1..=200).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._:-".contains(&byte))
+}
+
 fn row(sender: &Registration, token: &Secret, prefix: &str) -> Value {
     json!({"name":sender.name, "address":sender.direct_address(prefix),
         "agent_id":sender.agent_id, "token":token})
@@ -438,6 +492,7 @@ mod tests {
     fn support(codex: bool, providers: bool) -> Support {
         Support {
             codex,
+            spawned_native_session: false,
             codex_active_sender: false,
             providers,
             claude: false,
