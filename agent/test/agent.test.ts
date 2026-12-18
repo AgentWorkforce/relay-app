@@ -260,6 +260,10 @@ test("the sessions MCP token: read by parameter name only, never exported, never
   assert.match(agent.envFile, /^RELAY_SESSIONS_PARAM=\/relaycast-agent-host\/dev\/relay-sessions-token-relay-app$/m);
   assert.deepEqual(agent.secrets.find((s) => s.envVar === "RELAY_SESSIONS_PARAM"), { envVar: "RELAY_SESSIONS_PARAM", param: "/relaycast-agent-host/dev/relay-sessions-token-relay-app" });
   assert.ok(agent.files.some((f) => f.name === "relay-sessions.sh" && f.source === "kit"));
+  // On both relays: alpha (staging) and production, with production messaging kept on.
+  assert.match(agent.envFile, /^RELAY_PROFILE=staging$/m);
+  assert.match(agent.envFile, /^RELAY_ALSO_PRODUCTION=1$/m);
+  assert.match(agent.envFile, /^RELAY_PRODUCTION_MESSAGING=hold-file$/m);
   const script = gunzipSync(Buffer.from(userDataBase64(agent, read), "base64")).toString("utf8");
   assert.doesNotMatch(script, /cld_|Bearer [A-Za-z0-9]/);
 });
