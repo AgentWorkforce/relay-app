@@ -55,8 +55,12 @@ pub(crate) async fn route(
             "Agent Relay could not register this Codex chat. Check Agent Relay Sessions and retry.",
         ));
     }
-    Identities::new(outbound.core.clone())
-        .sync_desktop_identities()
-        .await;
+    let identities = Identities::new(outbound.core.clone());
+    identities.sync_desktop_identities().await;
+    if !identities.codex_identity_accepted(&target) {
+        return Ok(deny(
+            "Agent Relay could not confirm this Codex chat was synced to your desktop account and workspace. Check Agent Relay Sessions and retry.",
+        ));
+    }
     Ok(json!({}))
 }
