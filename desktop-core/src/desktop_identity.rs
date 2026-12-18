@@ -10,7 +10,7 @@ use agent_relay_node::relay::cloud_session::{
 use agent_relay_node::relay::daemon::Core;
 use agent_relay_node::relay::hosted_mcp;
 use agent_relay_node::relay::state::{Verification, WorkspaceStatus};
-use agent_relay_node::relay::store::{CloudSession, DesktopIdentityClear};
+use agent_relay_node::relay::store::{CloudSession, DesktopIdentityClear, SessionKind, Target};
 use agent_relay_node::relay::workspace::Workspace;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,6 +142,49 @@ impl Identities {
         self.sync_current_desktop_identities().await;
     }
 
+    /// The canonical Codex registration for this exact thread must have a
+    /// current credential and an accepted receipt in the current snapshot.
+    pub(crate) fn codex_identity_accepted(&self, target: &Target) -> bool {
+        if target.kind != SessionKind::Codex {
+            return false;
+        }
+        let Some(account) = self.plugins.cloud.account() else {
+            return false;
+        };
+        let generation = self.plugins.cloud.identity_sync_generation();
+        let (support, _) = self.native_support(&account, generation);
+        let Some(identity) = self.store.read(|store| {
+            let registration = store.registration_for(target)?;
+            if registration.missing_since.is_some() {
+                return None;
+            }
+            let token = store.tokens.get(&registration.name)?;
+            match &registration.spawn {
+                Some(spawn) => {
+                    native::spawned_codex_identity(registration, spawn, token, &self.machine_prefix)
+                }
+                None => Some(native::sending_identity(
+                    registration,
+                    token,
+                    &self.machine_prefix,
+                    support,
+                )),
+            }
+        }) else {
+            return false;
+        };
+        if identity["native_session"] != json!({"kind": "codex", "id": target.id}) {
+            return false;
+        }
+        let Some(current) = self.sync_payload(&account, generation, None) else {
+            return false;
+        };
+        self.state
+            .identity_synced_in_payload(&account, generation, &current, &identity)
+            && self.plugins.cloud.account().as_ref() == Some(&account)
+            && self.plugins.cloud.identity_sync_generation() == generation
+    }
+
     async fn sync_before(&self, deadline: Instant) -> Option<()> {
         let wait = deadline.checked_duration_since(Instant::now())?;
         // Keep the lock through an in-flight PUT even if the hook stops
@@ -150,10 +193,7 @@ impl Identities {
         let sync = tokio::spawn(async move {
             Identities::new(core).sync_desktop_identities().await;
         });
-        tokio::time::timeout(wait, sync)
-            .await
-            .ok()?
-            .ok()
+        tokio::time::timeout(wait, sync).await.ok()?.ok()
     }
 
     async fn sync_current_desktop_identities(&self) {
@@ -175,9 +215,9 @@ impl Identities {
         if self.state.already_synced(&account, generation, &payload) {
             return;
         }
-        if let Some(unsupported) = self
-            .state
-            .wait_for_refusal_retry(&account, generation, &payload.body)
+        if let Some(unsupported) =
+            self.state
+                .wait_for_refusal_retry(&account, generation, &payload.body)
         {
             // A site without the identity route is no failed sync on a
             // backoff pass either (`failure::identity_sync_unsupported`).
@@ -188,7 +228,11 @@ impl Identities {
         match self
             .plugins
             .cloud
-            .request("PUT", path(&account.workspace_id), Some(payload.body.clone()))
+            .request(
+                "PUT",
+                path(&account.workspace_id),
+                Some(payload.body.clone()),
+            )
             .await
         {
             Ok(response) => {
@@ -551,12 +595,15 @@ mod tests {
     use agent_relay_node::relay::hosted_mcp::{McpAccess, NO_SERVER as NO_SERVER_FOR_TEST};
     use agent_relay_node::relay::paths::CorePaths;
     use agent_relay_node::relay::push::PushTiming;
+    use agent_relay_node::relay::spawn::node::NODE_FILE;
+    use agent_relay_node::relay::state::{SpawnClaim, SpawnClaimState, SpawnState, SpawnStatus};
     use agent_relay_node::relay::store::{
         iso8601_from_seconds, AgentAlias, CloudWorkspace, Registration, RetiredAlias, SessionKind,
-        SpawnOrigin, Target,
+        SpawnOrigin, SpawnOwner, Target,
     };
     use agent_relay_node::relay::workspace::Secret;
     use futures_util::future::BoxFuture;
+    use sha2::{Digest, Sha256};
     use std::collections::BTreeMap;
     use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
     use std::net::{TcpListener, TcpStream};
@@ -574,7 +621,7 @@ mod tests {
     struct FakeCloud {
         calls: Mutex<Vec<(String, String, Option<Value>)>>,
         identity_sync_generation: AtomicU64,
-        /// What every request answers; `{"synced": true}` when unset.
+        /// What every request answers; an accepted count when unset.
         response: Mutex<Option<Value>>,
         /// Runs when a request is sent, before it answers.
         on_request: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -625,6 +672,10 @@ mod tests {
             path: String,
             body: Option<Value>,
         ) -> BoxFuture<'_, Result<Value, CloudError>> {
+            let accepted_count = body
+                .as_ref()
+                .and_then(|body| body["identities"].as_array())
+                .map_or(0, Vec::len);
             self.calls.lock().unwrap().push((method.into(), path, body));
             if let Some(hook) = self.on_request.lock().unwrap().as_ref() {
                 hook();
@@ -632,12 +683,15 @@ mod tests {
             if let Some(error) = self.failure.lock().unwrap().clone() {
                 return Box::pin(async move { Err(error) });
             }
-            let response = self
+            let mut response = self
                 .response
                 .lock()
                 .unwrap()
                 .clone()
-                .unwrap_or_else(|| json!({"synced": true}));
+                .unwrap_or_else(|| json!({"synced": accepted_count}));
+            if method == "PUT" && response.get("synced").is_none() {
+                response["synced"] = json!(accepted_count);
+            }
             Box::pin(async move { Ok(response) })
         }
     }
@@ -978,9 +1032,8 @@ mod tests {
             }])
         );
 
-        *cloud.response.lock().unwrap() = Some(
-            json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}),
-        );
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}));
         cloud
             .identity_sync_generation
             .fetch_add(1, Ordering::SeqCst);
@@ -1054,50 +1107,287 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn native_spawns_are_not_desktop_session_identities() {
+    async fn a_native_spawn_syncs_only_as_a_scoped_actor_from_a_claimed_node() {
         let (_temp, core, cloud) = core();
+        let credited_owner = AgentOwner {
+            user_id: "user-1".into(),
+            workspace_id: Some(WORKSPACE.into()),
+        };
+        let bound_owner = SpawnOwner {
+            user_id: credited_owner.user_id.clone(),
+            workspace_id: WORKSPACE.into(),
+            relay_workspace_id: "rw_cast".into(),
+            actor_id: "actor-1".into(),
+            authority_hash: "authority-fixture".into(),
+        };
+        let mut spawned = registration("spawned", "agent-2", KEY);
+        spawned.alias = Some(AgentAlias {
+            name: "alias".into(),
+            agent_id: "agent-3".into(),
+            token: Secret::new("alias-fixture"),
+            registered_at: iso8601_from_seconds(1.0),
+            gate: None,
+            owner_input_generation: None,
+        });
+        let origin = SpawnOrigin {
+            node_id: "node-1".into(),
+            node_name: "test-desk".into(),
+            invocation_id: "invocation-1".into(),
+            harness: "codex".into(),
+            requester: None,
+            launcher: None,
+            process: None,
+            worker_cwd: None,
+            owner: Some(bound_owner.clone()),
+            taken_over_at: None,
+            task_unconfirmed: None,
+            gate_launch: false,
+            approval_profile_defaulted: false,
+            approval_profile: None,
+            codex_full_access: false,
+            orchestrator: None,
+            task_id: None,
+            account: None,
+        };
+        spawned.spawn = Some(origin.clone());
+        let mut grok = registration("spawned-grok", "agent-4", KEY);
+        grok.target.kind = SessionKind::Grok;
+        grok.spawn = spawned.spawn.clone().map(|spawn| SpawnOrigin {
+            harness: "grok".into(),
+            invocation_id: "invocation-2".into(),
+            ..spawn
+        });
         core.store
             .update(|store| {
                 account_cloud(store);
                 assert!(store.add(registration("session", "agent-1", KEY), Secret::new("one")));
-                let mut spawned = registration("spawned", "agent-2", KEY);
-                spawned.spawn = Some(SpawnOrigin {
-                    node_id: "node-1".into(),
-                    node_name: "test-desk".into(),
-                    invocation_id: "invocation-1".into(),
-                    harness: "claude".into(),
-                    requester: None,
-                    launcher: None,
-                    process: None,
-                    worker_cwd: None,
-                    owner: None,
-                    taken_over_at: None,
-                    task_unconfirmed: None,
-                    gate_launch: false,
-                    approval_profile_defaulted: false,
-                    approval_profile: None,
-                    codex_full_access: false,
-                    orchestrator: None,
-                    task_id: None,
-                    account: None,
-                });
-                assert!(store.add(spawned, Secret::new("two")));
+                assert!(store.add(spawned.clone(), Secret::new("two")));
+                assert!(store.add(grok.clone(), Secret::new("four")));
+                for agent in [&spawned, &grok] {
+                    store
+                        .agent_owners
+                        .insert(agent.agent_id.clone(), credited_owner.clone());
+                }
             })
             .unwrap();
+        let live = SpawnStatus {
+            state: SpawnState::Live,
+            node_name: Some("test-desk".into()),
+            claim: Some(SpawnClaim {
+                state: SpawnClaimState::Claimed,
+                note: None,
+            }),
+            ..SpawnStatus::default()
+        };
+        let write_enrollment = |id, name| {
+            let digest = format!("{:x}", Sha256::digest(KEY.as_bytes()));
+            let enrollment = json!({
+                "nodeID": id, "nodeName": name, "baseURL": CAST,
+                "workspace": &digest[..16],
+            });
+            std::fs::write(
+                core.config.app_data_dir.join(NODE_FILE),
+                serde_json::to_vec(&enrollment).unwrap(),
+            )
+            .unwrap();
+        };
+        write_enrollment("node-1", "test-desk");
+        core.hub.update(|status| status.spawn = Some(live.clone()));
+        // Cloud must explicitly support checking a spawn's live agent and
+        // node claim before Desktop includes its credential in the snapshot.
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1}
+        }));
 
         core.sync_desktop_identities().await;
-
-        let calls = cloud.writes();
-        assert_eq!(calls.len(), 1);
+        let first = cloud.writes();
+        let ordinary = first[0].2.as_ref().unwrap()["identities"][0].clone();
+        assert_eq!(ordinary["agent_id"], "agent-1");
         assert_eq!(
-            calls[0].2.as_ref().unwrap()["identities"],
-            json!([{
-                "name": "session",
-                "address": "session@test-desk-agent-1",
-                "agent_id": "agent-1",
-                "token": "one",
-            }])
+            first[0].2.as_ref().unwrap()["identities"],
+            json!([ordinary])
         );
+
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {
+                "native_session_identity": 1,
+                "codex_active_sender": 1,
+                "provider_native_session_identity": 1,
+                "spawned_native_session_identity": 1
+            }
+        }));
+        cloud
+            .identity_sync_generation
+            .fetch_add(1, Ordering::SeqCst);
+        core.sync_desktop_identities().await;
+        let calls = cloud.writes();
+        assert_eq!(calls.len(), 2);
+        let with_spawn = json!([ordinary, {
+            "name": "spawned",
+            "address": "spawned@test-desk",
+            "agent_id": "agent-2",
+            "token": "two",
+            "native_session": {"kind": "codex", "id": spawned.target.id},
+            "spawn_node_id": "node-1",
+        }]);
+        assert_eq!(calls[1].2.as_ref().unwrap()["identities"], with_spawn);
+        assert!(core.codex_identity_accepted(&spawned.target));
+
+        let snapshot = || {
+            let account = cloud.account().unwrap();
+            let generation = cloud.identity_sync_generation();
+            core.sync_payload(&account, generation, None).unwrap().body["identities"].clone()
+        };
+        let without_spawn = json!([ordinary]);
+        let update_origin = |origin| {
+            core.store
+                .update(|store| {
+                    let mut registration = spawned.clone();
+                    registration.spawn = Some(origin);
+                    store.update(registration);
+                })
+                .unwrap();
+        };
+
+        for (reason, denied) in [
+            (
+                // A worker started under B without a bound owner can be
+                // credited to A after B releases and A claims this node.
+                // The current A claim and per-agent credit are insufficient.
+                "unbound old worker after node transfer",
+                SpawnOrigin {
+                    owner: None,
+                    ..origin.clone()
+                },
+            ),
+            (
+                "different owner",
+                SpawnOrigin {
+                    owner: Some(SpawnOwner {
+                        user_id: "other-user".into(),
+                        ..bound_owner.clone()
+                    }),
+                    ..origin.clone()
+                },
+            ),
+            (
+                "owner in another workspace",
+                SpawnOrigin {
+                    owner: Some(SpawnOwner {
+                        workspace_id: "other-workspace".into(),
+                        ..bound_owner.clone()
+                    }),
+                    ..origin.clone()
+                },
+            ),
+            (
+                "gate launch",
+                SpawnOrigin {
+                    gate_launch: true,
+                    ..origin.clone()
+                },
+            ),
+            (
+                "taken over",
+                SpawnOrigin {
+                    taken_over_at: Some(iso8601_from_seconds(2.0)),
+                    ..origin.clone()
+                },
+            ),
+            (
+                "different node with the same name",
+                SpawnOrigin {
+                    node_id: "node-2".into(),
+                    ..origin.clone()
+                },
+            ),
+        ] {
+            update_origin(denied);
+            assert_eq!(snapshot(), without_spawn, "{reason}");
+        }
+
+        write_enrollment("bad/node", "test-desk");
+        update_origin(SpawnOrigin {
+            node_id: "bad/node".into(),
+            ..origin.clone()
+        });
+        assert_eq!(
+            snapshot(),
+            without_spawn,
+            "malformed ID leaves ordinary rows"
+        );
+        update_origin(origin);
+
+        // A stale name in the spawn's record does not change its node ID.
+        write_enrollment("node-1", "renamed-desk");
+        assert_eq!(
+            snapshot(),
+            without_spawn,
+            "live status has a different enrollment name"
+        );
+        core.hub.update(|status| {
+            status.spawn.as_mut().unwrap().node_name = Some("renamed-desk".into());
+        });
+        assert_eq!(snapshot(), with_spawn, "same ID after node rename");
+        core.hub.update(|status| {
+            status.spawn.as_mut().unwrap().state = SpawnState::Waiting;
+        });
+        assert_eq!(snapshot(), without_spawn, "node is offline");
+        core.store
+            .update(|store| store.agent_owners.remove(&spawned.agent_id))
+            .unwrap();
+        core.hub.update(|status| {
+            status.spawn.as_mut().unwrap().state = SpawnState::Live;
+        });
+        assert_eq!(snapshot(), without_spawn, "missing node-owner credit");
+        core.store
+            .update(|store| {
+                store
+                    .agent_owners
+                    .insert(spawned.agent_id.clone(), credited_owner)
+            })
+            .unwrap();
+        core.hub.update(|status| {
+            status.spawn.as_mut().unwrap().claim.as_mut().unwrap().state =
+                SpawnClaimState::OwnedByOther;
+        });
+        assert_eq!(
+            snapshot(),
+            without_spawn,
+            "node claim belongs to another person"
+        );
+        core.hub.update(|status| {
+            status.spawn.as_mut().unwrap().claim.as_mut().unwrap().state = SpawnClaimState::Claimed;
+        });
+        assert_eq!(snapshot(), with_spawn);
+
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1}
+        }));
+        core.refresh_mcp_links().await;
+        core.sync_desktop_identities().await;
+        let calls = cloud.writes();
+        assert_eq!(calls.len(), 3);
+        assert_eq!(calls[2].2.as_ref().unwrap()["identities"], without_spawn);
+        assert!(!core.codex_identity_accepted(&spawned.target));
+
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {
+                "native_session_identity": 1,
+                "spawned_native_session_identity": 1
+            },
+            "synced": 1,
+            "skipped": [{"agent_id": "agent-2", "reason": "not_owned"}]
+        }));
+        cloud
+            .identity_sync_generation
+            .fetch_add(1, Ordering::SeqCst);
+        core.sync_desktop_identities().await;
+        assert_eq!(
+            cloud.writes()[3].2.as_ref().unwrap()["identities"],
+            with_spawn
+        );
+        assert!(!core.codex_identity_accepted(&spawned.target));
     }
 
     #[tokio::test]
@@ -1328,6 +1618,165 @@ mod tests {
         core.sync_desktop_identities().await;
         core.sync_desktop_identities().await;
         assert_eq!(cloud.writes().len(), 1, "a 200 is a sync");
+    }
+
+    #[tokio::test]
+    async fn a_skipped_codex_registration_is_not_synced() {
+        let (_temp, core, cloud) = core();
+        let chat = registration("first", "agent-1", KEY);
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("one")));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1},
+            "synced": 0,
+            "skipped": [{"agent_id": "agent-1", "reason": "unverified"}]
+        }));
+        core.sync_desktop_identities().await;
+        let body = cloud.writes()[0].2.clone().unwrap();
+        let account = core.plugins.cloud.account().unwrap();
+        let generation = core.plugins.cloud.identity_sync_generation();
+        assert!(!core.state.identity_synced(
+            &account,
+            generation,
+            body["source_id"].as_str().unwrap(),
+            &body["identities"][0]
+        ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_skipped_codex_registration_retries_and_becomes_ready_after_acceptance() {
+        let (_temp, core, cloud) = core();
+        let chat = registration("first", "agent-1", KEY);
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("one")));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1},
+            "synced": 0,
+            "skipped": [{"agent_id": "agent-1", "reason": "unverified"}]
+        }));
+        core.sync_desktop_identities().await;
+        assert!(!core.codex_identity_accepted(&chat.target));
+        *cloud.response.lock().unwrap() = Some(json!({"synced": 1}));
+        core.sync_desktop_identities().await;
+        assert_eq!(cloud.writes().len(), 1, "skipped rows use a short retry");
+        tokio::time::advance(Duration::from_secs(61)).await;
+        core.sync_desktop_identities().await;
+        assert_eq!(cloud.writes().len(), 2);
+        assert!(core.codex_identity_accepted(&chat.target));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unchanged_not_owned_registration_waits_for_refresh() {
+        let (_temp, core, cloud) = core();
+        let chat = registration("first", "agent-1", KEY);
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("one")));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1},
+            "synced": 0,
+            "skipped": [{"agent_id": "agent-1", "reason": "not_owned"}]
+        }));
+        core.sync_desktop_identities().await;
+        assert!(!core.codex_identity_accepted(&chat.target));
+        *cloud.response.lock().unwrap() = Some(json!({"synced": 1}));
+        tokio::time::advance(Duration::from_secs(61)).await;
+        core.sync_desktop_identities().await;
+        assert_eq!(
+            cloud.writes().len(),
+            1,
+            "unchanged not_owned rows do not retry every minute"
+        );
+        assert!(!core.codex_identity_accepted(&chat.target));
+        tokio::time::advance(Duration::from_secs(30 * 60)).await;
+        core.sync_desktop_identities().await;
+        assert_eq!(
+            cloud.writes().len(),
+            2,
+            "the normal refresh rechecks ownership"
+        );
+        assert!(core.codex_identity_accepted(&chat.target));
+    }
+
+    #[tokio::test]
+    async fn a_changed_codex_credential_or_account_cannot_reuse_an_accepted_receipt() {
+        let (_temp, core, cloud) = core();
+        let chat = registration("first", "agent-1", KEY);
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("one")));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1}, "synced": 1
+        }));
+        core.sync_desktop_identities().await;
+        assert!(core.codex_identity_accepted(&chat.target));
+        core.store
+            .update(|store| {
+                store
+                    .tokens
+                    .insert(chat.name.clone(), Secret::new("changed"));
+            })
+            .unwrap();
+        assert!(!core.codex_identity_accepted(&chat.target));
+        core.store
+            .update(|store| {
+                store.tokens.insert(chat.name.clone(), Secret::new("one"));
+            })
+            .unwrap();
+        *cloud.site.lock().unwrap() = Some("https://another.agentrelay.com".into());
+        assert!(!core.codex_identity_accepted(&chat.target));
+        *cloud.site.lock().unwrap() = None;
+        core.store
+            .update(|store| {
+                let current = store.registration_for(&chat.target).unwrap().name.clone();
+                store
+                    .registrations
+                    .iter_mut()
+                    .find(|registration| registration.target == chat.target)
+                    .unwrap()
+                    .name = "renamed".into();
+                let token = store.tokens.remove(&current).unwrap();
+                store.tokens.insert("renamed".into(), token);
+            })
+            .unwrap();
+        assert!(!core.codex_identity_accepted(&chat.target));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_codex_receipt_requires_an_exact_count_and_expires() {
+        let (_temp, core, cloud) = core();
+        let chat = registration("first", "agent-1", KEY);
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(chat.clone(), Secret::new("one")));
+            })
+            .unwrap();
+        *cloud.response.lock().unwrap() = Some(json!({
+            "capabilities": {"native_session_identity": 1}, "synced": true
+        }));
+        core.sync_desktop_identities().await;
+        assert!(!core.codex_identity_accepted(&chat.target));
+        *cloud.response.lock().unwrap() = Some(json!({"synced": 1}));
+        tokio::time::advance(Duration::from_secs(61)).await;
+        core.sync_desktop_identities().await;
+        assert!(core.codex_identity_accepted(&chat.target));
+        tokio::time::advance(Duration::from_secs(30 * 60)).await;
+        assert!(!core.codex_identity_accepted(&chat.target));
     }
 
     #[tokio::test]
