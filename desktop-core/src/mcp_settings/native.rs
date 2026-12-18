@@ -84,6 +84,12 @@ impl Installer {
             || (antigravity::SUPPORTED && id == antigravity::ID)
     }
 
+    /// Codex receives a provider grant through the private header helper,
+    /// rather than a token written into its native configuration.
+    pub(crate) fn grant_provider(id: &str) -> bool {
+        id == "codex" || Self::credential_provider(id)
+    }
+
     pub(super) fn supported_provider(id: &str) -> bool {
         matches!(id, "codex" | "claude") || Self::credential_provider(id)
     }
@@ -94,8 +100,23 @@ impl Installer {
             .flatten()
             .unwrap_or_default()
             .into_iter()
-            .filter(|id| Self::credential_provider(id))
+            .filter(|id| Self::grant_provider(id))
             .collect()
+    }
+
+    /// Return a live, account-pinned grant only to Desktop's private helper.
+    /// The token never enters Codex's config file or a provider status report.
+    pub(crate) fn grant_bearer(&self, id: &str, binding: &Binding) -> Option<String> {
+        if !Self::grant_provider(id) || !self.provider_ids().iter().any(|selected| selected == id) {
+            return None;
+        }
+        self.native
+            .credentials
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .filter(|(pinned, _)| pinned == binding)
+            .and_then(|(_, grants)| grants.get(id).cloned())
     }
 
     /// Expected scoped credentials, only while their saved native configuration
@@ -136,7 +157,7 @@ impl Installer {
     ) {
         let credentials: BTreeMap<_, _> = credentials
             .into_iter()
-            .filter(|(id, _)| Self::credential_provider(id))
+            .filter(|(id, _)| Self::grant_provider(id))
             .collect();
         let mut current = self
             .native
@@ -175,7 +196,7 @@ impl Installer {
     }
 
     pub fn set_provider_login_required(&self, binding: &Binding, mut ids: Vec<String>) {
-        ids.retain(|id| Self::credential_provider(id));
+        ids.retain(|id| Self::grant_provider(id));
         ids.sort();
         ids.dedup();
         *self

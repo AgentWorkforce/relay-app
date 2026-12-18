@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **Codex can send verified Relay messages from Alpha on macOS, Linux and Windows.** Alpha now requests a Codex-specific credential and keeps its connection separate from other installed Relay builds.
+
 - **macOS, Linux and Windows:** Refreshing project names in large session histories uses less CPU by batching updates to the local search index.
 
 - On macOS, Linux and Windows, choose Ask workspace in Skip to search shared history, open cited sessions and review messages before sending them to agents.

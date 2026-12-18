@@ -5,6 +5,7 @@ pub(super) fn install(
     config: &CodexConfig,
     binding: &Binding,
     helper: &str,
+    legacy_helper: Option<&str>,
     name: &str,
     logout: &mut dyn FnMut(&CodexConfig, &str) -> bool,
 ) -> bool {
@@ -13,7 +14,7 @@ pub(super) fn install(
     };
     let path = config.home.join("config.toml");
     let _ = files::update(&path, |text| {
-        render_as(text, &endpoint, helper, name, &mut |alias| {
+        render_as_with_legacy(text, &endpoint, helper, legacy_helper, name, &mut |alias| {
             logout(config, alias)
         })
     });
@@ -46,10 +47,22 @@ pub(super) fn render(
 }
 
 /// `text` with the hosted entry `name` set to `endpoint` and `helper`.
+#[cfg(test)]
 pub(super) fn render_as(
     text: &str,
     endpoint: &str,
     helper: &str,
+    name: &str,
+    logout: &mut dyn FnMut(&str) -> bool,
+) -> Option<String> {
+    render_as_with_legacy(text, endpoint, helper, Some(helper), name, logout)
+}
+
+fn render_as_with_legacy(
+    text: &str,
+    endpoint: &str,
+    helper: &str,
+    legacy_helper: Option<&str>,
     name: &str,
     logout: &mut dyn FnMut(&str) -> bool,
 ) -> Option<String> {
@@ -61,15 +74,21 @@ pub(super) fn render_as(
     }
     let inline = document.get("mcp_servers")?.is_inline_table();
     let servers = document.get_mut("mcp_servers")?.as_table_like_mut()?;
-    if servers
-        .get(name)
-        .is_some_and(|s| !recognized::toml(s, Some(endpoint), Some(helper)))
-    {
+    let ours = |server: &Item| {
+        let old = server.get("http_headers_helper").and_then(Item::as_str);
+        if old.and_then(codex_header_helper::scope).is_some() {
+            recognized::toml(server, Some(endpoint), Some(helper))
+        } else {
+            legacy_helper
+                .is_some_and(|legacy| recognized::toml(server, Some(endpoint), Some(legacy)))
+        }
+    };
+    if servers.get(name).is_some_and(|s| !ours(s)) {
         return None;
     }
     let aliases: Vec<_> = servers
         .iter()
-        .filter(|(_, s)| recognized::toml(s, Some(endpoint), Some(helper)))
+        .filter(|(_, s)| ours(s))
         .map(|(name, _)| name.to_string())
         .collect();
     for alias in &aliases {
@@ -77,7 +96,10 @@ pub(super) fn render_as(
         let managed = server
             .get("http_headers_helper")
             .and_then(Item::as_str)
-            .is_some_and(|old| managed_helper(old, helper));
+            .is_some_and(|old| {
+                managed_helper(old, helper)
+                    || legacy_helper.is_some_and(|legacy| managed_helper(old, legacy))
+            });
         let hosted = server
             .get("url")
             .and_then(Item::as_str)
