@@ -6,6 +6,7 @@ pub mod account;
 pub mod account_methods;
 pub mod browser_login;
 mod attestation_route;
+pub mod claude_accounts;
 pub mod claude_attestation;
 pub mod claude_desktop;
 pub mod claude_sign_in;

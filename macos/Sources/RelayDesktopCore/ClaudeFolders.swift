@@ -13,6 +13,14 @@ public enum ClaudeFolders {
     public static let cloudDetail = "Also upload your claude.ai cloud sessions, read with the Claude Code login in ~/.claude while that folder is shared. When you turn this on, macOS asks whether Agent Relay may use Claude Code's sign-in from your Keychain: choose Always Allow so uploads continue in the background."
     public static let addLabel = "Add Folder…"
     public static let addHelp = "Watch another Claude Code config folder, such as one you set as CLAUDE_CONFIG_DIR"
+    /// Another Claude account (`claude_account.add`): a new `.claude-<n>`
+    /// folder and Claude Code's own sign-in for it.
+    public static let addAccountLabel = "Add Claude Account…"
+    public static let addAccountHelp = "Sign in to another Claude account. Agent Relay makes a Claude Code folder for it, shares your settings and skills with it, and puts its sessions on the relay"
+    /// The line shown once the account's sign-in opens.
+    public static func accountSignInOpened(_ path: String, home: String) -> String {
+        "Finish signing in to Claude Code in the window that opened. Agent Relay uses \(displayPath(path, home: home)) for this account once you have signed in."
+    }
     public static let removeLabel = "Remove"
     public static let shareHelp = "Share this folder's sessions: put them on the relay and upload them"
     public static let notShared = "Not shared"
