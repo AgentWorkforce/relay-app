@@ -9,10 +9,10 @@ use super::widgets::{
     LabelStyle, Tone,
 };
 use crate::models::{
-    claude_cloud_health_detail, claude_cloud_health_label, claude_code_sign_in_offered,
+    claude_account_sign_in_opened, claude_cloud_health_detail, claude_cloud_health_label, claude_code_sign_in_offered,
     claude_folder_detail, claude_folder_display_path, claude_folder_removable,
     claude_folders_adding, claude_folders_removing, CLAUDE_CLOUD_SESSIONS_DETAIL,
-    CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP, CLAUDE_FOLDERS_ADD,
+    CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_ACCOUNT_ADD, CLAUDE_ACCOUNT_ADD_HELP, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP, CLAUDE_FOLDERS_ADD,
     CLAUDE_FOLDERS_ADD_HELP, CLAUDE_FOLDERS_DETAIL, CLAUDE_FOLDERS_NOT_SHARED,
     CLAUDE_FOLDERS_REMOVE, CLAUDE_FOLDERS_SHARE_HELP, CLAUDE_FOLDERS_TITLE,
 };
@@ -115,7 +115,7 @@ impl App {
     /// and uploads, and why; folders added here can be removed here. `None`
     /// until the core reports them.
     pub(super) fn claude_folders_section(&self) -> Option<gtk::Box> {
-        let (folders, cloud, health, error) = self.with_state(|state| {
+        let (folders, cloud, health, error, note) = self.with_state(|state| {
             let settings = state.settings.as_ref();
             (
                 settings.and_then(|settings| settings.claude_config_dirs.clone()),
@@ -125,6 +125,7 @@ impl App {
                     .as_ref()
                     .and_then(|status| status.claude_cloud.clone()),
                 state.claude_folders_error.clone(),
+                state.claude_account_note.clone(),
             )
         });
         let folders = folders?;
@@ -133,6 +134,13 @@ impl App {
         if let Some(cloud) = cloud {
             settings_divider(&group, 62);
             group.append(&self.claude_cloud_row(cloud, health.as_ref()));
+        }
+        if let Some(note) = note {
+            settings_divider(&group, 62);
+            let footer = hbox(8, &[]);
+            widgets::pad(&footer, 12, Some(16), None);
+            footer.append(&notice(&note, Tone::Neutral));
+            group.append(&footer);
         }
         if let Some(error) = error {
             settings_divider(&group, 62);
@@ -226,15 +234,20 @@ impl App {
         }
         settings_divider(group, 62);
         let folders = folders.to_vec();
+        let account = button(CLAUDE_ACCOUNT_ADD, &[], self.on(|app| app.add_claude_account()));
+        account.set_tooltip_text(Some(CLAUDE_ACCOUNT_ADD_HELP));
         let add = button(
             CLAUDE_FOLDERS_ADD,
             &[],
             self.on(move |app| app.choose_claude_folder(folders.clone())),
         );
         add.set_tooltip_text(Some(CLAUDE_FOLDERS_ADD_HELP));
-        add.set_halign(gtk::Align::End);
-        widgets::pad(&add, 10, Some(16), None);
-        group.append(&add);
+        let buttons = hbox(8, &[]);
+        buttons.append(&account);
+        buttons.append(&add);
+        buttons.set_halign(gtk::Align::End);
+        widgets::pad(&buttons, 10, Some(16), None);
+        group.append(&buttons);
     }
 
     /// The opt-in for claude.ai cloud sessions, with its consent detail and,
@@ -343,6 +356,30 @@ impl App {
         );
     }
 
+    /// Adds another Claude account (`claude_account.add`): opens Claude
+    /// Code's sign-in for a new `.claude-<n>` folder. A refusal, Linux's
+    /// "run this" included, shows under the section as the core worded it.
+    pub fn add_claude_account(&self) {
+        self.call::<agent_relay_desktop_core::contract::method::ClaudeAccountAdd>(
+            NoParams {},
+            |app, result| {
+                let home = std::env::var("HOME").unwrap_or_default();
+                app.update_state(|state| match result {
+                    Ok(added) => {
+                        state.claude_folders_error = None;
+                        state.claude_account_note =
+                            Some(claude_account_sign_in_opened(&added.path, &home));
+                    }
+                    Err(error) => {
+                        state.claude_account_note = None;
+                        state.claude_folders_error = Some(error.message);
+                    }
+                });
+                app.render_settings();
+            },
+        );
+    }
+
     pub fn set_claude_cloud_sessions(&self, on: bool) {
         self.set_setting(
             SettingsChange {
@@ -378,6 +415,19 @@ mod tests {
                 shared,
             })
             .collect()
+    }
+
+    #[test]
+    fn adding_a_claude_account_is_worded_as_on_the_mac() {
+        assert_eq!(CLAUDE_ACCOUNT_ADD, "Add Claude Account…");
+        assert_eq!(
+            CLAUDE_ACCOUNT_ADD_HELP,
+            "Sign in to another Claude account. Agent Relay makes a Claude Code folder for it, shares your settings and skills with it, and puts its sessions on the relay"
+        );
+        assert_eq!(
+            claude_account_sign_in_opened("/home/m/.claude-2", "/home/m"),
+            "Finish signing in to Claude Code in the window that opened. Agent Relay uses ~/.claude-2 for this account once you have signed in."
+        );
     }
 
     #[test]

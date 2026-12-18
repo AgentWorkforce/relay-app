@@ -253,7 +253,7 @@ async fn claude_sign_in_call(
     raw: Value,
 ) -> Option<Result<Value, RpcError>> {
     use agent_relay_node::relay::protocol::ErrorKind;
-    if method != method::ClaudeCloudSignIn::NAME {
+    if method != method::ClaudeCloudSignIn::NAME && method != method::ClaudeAccountAdd::NAME {
         return None;
     }
     if let Err(refused) =
@@ -262,6 +262,20 @@ async fn claude_sign_in_call(
         return Some(Err(refused));
     }
     let home = core.config().home.clone();
+    if method == method::ClaudeAccountAdd::NAME {
+        return Some(
+            answer::<method::ClaudeAccountAdd, _>(raw, |_| async move {
+                tokio::task::spawn_blocking(move || crate::claude_sign_in::start_account(&home))
+                    .await
+                    .unwrap_or_else(|_| Err(crate::claude_sign_in::NOT_STARTED.to_string()))
+                    .map(|folder| crate::contract::account::ClaudeAccountAdded {
+                        path: folder.to_string_lossy().into_owned(),
+                    })
+                    .map_err(|reason| RpcError::new(ErrorKind::Refused, reason))
+            })
+            .await,
+        );
+    }
     Some(
         answer::<method::ClaudeCloudSignIn, _>(raw, |_| async move {
             tokio::task::spawn_blocking(move || crate::claude_sign_in::start(&home))
@@ -720,6 +734,18 @@ mod tests {
         .unwrap_err();
         assert_eq!(refused.data.kind, ErrorKind::Refused);
         assert!(refused.message.contains("inside an agent session"));
+        // Adding a Claude account is the person's too: nothing is made.
+        let refused = claude_sign_in_call(
+            &core,
+            &context,
+            method::ClaudeAccountAdd::NAME,
+            serde_json::json!({}),
+        )
+        .await
+        .expect("claude_account.add is answered")
+        .unwrap_err();
+        assert_eq!(refused.data.kind, ErrorKind::Refused);
+        assert!(!home.join(".claude-2").exists());
         assert!(claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
             .await
             .is_none());
