@@ -719,6 +719,32 @@ mod tests {
         assert!(claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
             .await
             .is_none());
+        // The same refusals through the dispatch an agent's call takes:
+        // nothing ahead of the guard answers these methods first.
+        let account = Arc::new(Account::new(
+            &Default::default(),
+            &home.join("app-data"),
+            Arc::new(crate::history::uploader::Uploader::new(Arc::new(
+                crate::history::uploader::ProcessRunner::new(home.join("unused-probe")),
+            ))),
+        ));
+        let methods = AccountMethods(account);
+        for (name, folder) in [
+            (method::ClaudeCloudSignIn::NAME, None),
+            (method::ClaudeAccountAdd::NAME, Some(".claude-2")),
+            (method::CodexAccountAdd::NAME, Some(".codex-2")),
+        ] {
+            let refused = methods
+                .call(&core, &context, name, serde_json::json!({}))
+                .await
+                .unwrap_or_else(|| panic!("{name} is answered"))
+                .unwrap_err();
+            assert_eq!(refused.data.kind, ErrorKind::Refused, "{name}");
+            assert!(refused.message.contains("inside an agent session"), "{name}");
+            if let Some(folder) = folder {
+                assert!(!home.join(folder).exists(), "{name}");
+            }
+        }
     }
 
     /// Only a build built to coexist copies its executable to run as its
