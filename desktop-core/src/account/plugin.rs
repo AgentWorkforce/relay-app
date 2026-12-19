@@ -243,7 +243,8 @@ impl MethodExtension for AccountMethods {
     }
 }
 
-/// `claude_cloud.sign_in`: opens Claude Code's own sign-in for the person.
+/// `claude_cloud.sign_in`, `claude_account.add` and `codex_account.add`:
+/// open Claude Code's or Codex's own sign-in for the person.
 /// An agent session on this computer is refused, as for the person's other
 /// controls: the person asks for it in Settings.
 async fn claude_sign_in_call(
@@ -253,7 +254,10 @@ async fn claude_sign_in_call(
     raw: Value,
 ) -> Option<Result<Value, RpcError>> {
     use agent_relay_node::relay::protocol::ErrorKind;
-    if method != method::ClaudeCloudSignIn::NAME && method != method::ClaudeAccountAdd::NAME {
+    if method != method::ClaudeCloudSignIn::NAME
+        && method != method::ClaudeAccountAdd::NAME
+        && method != method::CodexAccountAdd::NAME
+    {
         return None;
     }
     if let Err(refused) =
@@ -262,6 +266,20 @@ async fn claude_sign_in_call(
         return Some(Err(refused));
     }
     let home = core.config().home.clone();
+    if method == method::CodexAccountAdd::NAME {
+        return Some(
+            answer::<method::CodexAccountAdd, _>(raw, |_| async move {
+                tokio::task::spawn_blocking(move || crate::codex_sign_in::start_account(&home))
+                    .await
+                    .unwrap_or_else(|_| Err(crate::codex_sign_in::NOT_STARTED.to_string()))
+                    .map(|folder| crate::contract::account::CodexAccountAdded {
+                        path: folder.to_string_lossy().into_owned(),
+                    })
+                    .map_err(|reason| RpcError::new(ErrorKind::Refused, reason))
+            })
+            .await,
+        );
+    }
     if method == method::ClaudeAccountAdd::NAME {
         return Some(
             answer::<method::ClaudeAccountAdd, _>(raw, |_| async move {
@@ -746,6 +764,18 @@ mod tests {
         .unwrap_err();
         assert_eq!(refused.data.kind, ErrorKind::Refused);
         assert!(!home.join(".claude-2").exists());
+        // So is adding a Codex account.
+        let refused = claude_sign_in_call(
+            &core,
+            &context,
+            method::CodexAccountAdd::NAME,
+            serde_json::json!({}),
+        )
+        .await
+        .expect("codex_account.add is answered")
+        .unwrap_err();
+        assert_eq!(refused.data.kind, ErrorKind::Refused);
+        assert!(!home.join(".codex-2").exists());
         assert!(claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
             .await
             .is_none());

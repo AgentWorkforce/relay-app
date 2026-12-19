@@ -2996,11 +2996,21 @@ final class AppModel {
 
     /// Adds another Claude account (`claude_account.add`): the folder it
     /// signs in to, or the core's refusal as it worded it.
-    func addClaudeAccount() async -> Result<String, ClaudeAccountRefusal> {
+    func addClaudeAccount() async -> Result<String, AccountRefusal> {
         do {
             return .success(try await client.claudeAccountAdd().path)
         } catch {
-            return .failure(ClaudeAccountRefusal(message: error.localizedDescription))
+            return .failure(AccountRefusal(message: error.localizedDescription))
+        }
+    }
+
+    /// Adds another Codex account (`codex_account.add`): the home it signs
+    /// in to, or the core's refusal as it worded it.
+    func addCodexAccount() async -> Result<String, AccountRefusal> {
+        do {
+            return .success(try await client.codexAccountAdd().path)
+        } catch {
+            return .failure(AccountRefusal(message: error.localizedDescription))
         }
     }
 
@@ -3146,7 +3156,8 @@ final class AppModel {
     }
 }
 
-/// Why `claude_account.add` did not open a sign-in, as the core worded it.
-struct ClaudeAccountRefusal: Error, Equatable {
+/// Why `claude_account.add` or `codex_account.add` did not open a sign-in,
+/// as the core worded it.
+struct AccountRefusal: Error, Equatable {
     let message: String
 }
