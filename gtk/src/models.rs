@@ -24,6 +24,7 @@
 //! | `spawn` | Spawned agents: the spawn node's status line and each harness's full-access row, from the core's descriptors |
 //! | `spawn_handover` | Joining a spawned agent (its live transcript and message box) and taking it over |
 
+mod accounts;
 mod agent_settings;
 mod agents;
 mod capy_setup;
@@ -68,6 +69,7 @@ mod time;
 mod transcript_presentation;
 
 pub use agent_relay_desktop_core::history::session_model::*;
+pub use accounts::*;
 pub use agent_settings::*;
 pub use agents::*;
 pub use capy_setup::*;
