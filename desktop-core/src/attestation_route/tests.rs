@@ -210,14 +210,14 @@ async fn a_spawned_claude_chat_gets_a_lasting_refusal_instead_of_a_stale_proof_r
             worker.spawn = Some(unbound_spawn("claude"));
         })
         .unwrap();
-    for tool in [
-        "mcp__agent-relay__join_relay",
-        "mcp__agent-relay__relay_status",
+    let mut renamed = call(REGISTERED, "mcp__agent-relay__join_relay");
+    renamed["registration"] = json!({"name":"another-name"});
+    for request in [
+        call(REGISTERED, "mcp__agent-relay__join_relay"),
+        renamed,
+        call(REGISTERED, "mcp__agent-relay__relay_status"),
     ] {
-        let error = f
-            .ask(IN_REGISTERED, call(REGISTERED, tool))
-            .await
-            .unwrap_err();
+        let error = f.ask(IN_REGISTERED, request).await.unwrap_err();
         assert_eq!(error.code, "handoff_refused");
         assert!(error.message.contains("spawned Claude"));
     }
