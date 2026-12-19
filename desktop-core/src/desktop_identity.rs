@@ -1143,6 +1143,7 @@ mod tests {
             task_unconfirmed: None,
             gate_launch: false,
             approval_profile: None,
+            approval_profile_defaulted: false,
             codex_full_access: false,
         };
         spawned.spawn = Some(origin.clone());
