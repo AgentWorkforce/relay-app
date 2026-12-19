@@ -69,6 +69,7 @@ mod settings_build_identity;
 mod settings_claude_delivery;
 mod settings_claude_folders;
 mod settings_codex_accounts;
+mod settings_provider_accounts;
 mod settings_organization;
 pub mod settings_page;
 mod settings_spawn;

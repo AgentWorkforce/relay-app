@@ -3014,6 +3014,17 @@ final class AppModel {
         }
     }
 
+    /// Adds another account for the provider `id` (`provider_account.add`):
+    /// its folder and the command that uses it, or the core's refusal as it
+    /// worded it.
+    func addProviderAccount(_ id: String) async -> Result<ProviderAccountAdded, AccountRefusal> {
+        do {
+            return .success(try await client.providerAccountAdd(ProviderAccountParams(provider: id)))
+        } catch {
+            return .failure(AccountRefusal(message: error.localizedDescription))
+        }
+    }
+
     /// Whether the person's OpenClaw agents can use Agent Relay's tools
     /// (`openclaw.relay_tools.status`); a failed read says why, as the core
     /// worded it.

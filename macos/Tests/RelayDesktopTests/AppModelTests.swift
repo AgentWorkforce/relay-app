@@ -6206,6 +6206,20 @@ final class AppModelTests: XCTestCase {
         model.shutdown()
     }
 
+    func testAddingAProviderAccountSendsItsProviderAndReturnsTheCommandOrRefusal() async {
+        core.on("provider_account.add") { params in
+            XCTAssertEqual(params["provider"] as? String, "grok")
+            return ["path": "/Users/me/.grok-2", "run": "GROK_HOME=/Users/me/.grok-2 grok"]
+        }
+        let model = model()
+        let added = await model.addProviderAccount("grok")
+        XCTAssertEqual(added, .success(ProviderAccountAdded(path: "/Users/me/.grok-2", run: "GROK_HOME=/Users/me/.grok-2 grok")))
+        core.on("provider_account.add") { _ in throw FakeCore.Failure(kind: "refused", message: "Agent Relay could not find Grok on this computer. Install it, then try again") }
+        let refused = await model.addProviderAccount("grok")
+        XCTAssertEqual(refused, .failure(AccountRefusal(message: "Agent Relay could not find Grok on this computer. Install it, then try again")))
+        model.shutdown()
+    }
+
     func testTheTeammatesToggleSendsItsValueExplicitly() async {
         let model = model()
         _ = await model.setSetting(SettingsChange(spawnAllowTeammates: false))
