@@ -86,6 +86,9 @@ methods! {
     // Adds another Claude account: a new `.claude-<n>` folder beside the
     // person's Claude Code folder, and Claude Code's own sign-in for it.
     ClaudeAccountAdd = "claude_account.add", NoParams => account::ClaudeAccountAdded;
+    // Adds another Codex account: a new `.codex-<n>` home beside the
+    // person's Codex home, and Codex's own sign-in (`codex login`) for it.
+    CodexAccountAdd = "codex_account.add", NoParams => account::CodexAccountAdded;
     UploaderDisconnect = "uploader.disconnect", NoParams => UploaderDisconnected;
     UploaderSharingSet = "uploader.sharing.set", SharingParams => SharingChanged;
     // What `uploader.sharing.set` would do, changing nothing: refused as it

@@ -357,6 +357,9 @@ pub struct State {
     pub claude_folders_error: Option<String>,
     /// What "Add Claude Account…" last opened, shown under the folders.
     pub claude_account_note: Option<String>,
+    /// What "Add Codex Account…" last opened, and why it last failed.
+    pub codex_account_note: Option<String>,
+    pub codex_account_error: Option<String>,
     /// `None` until `settings.get` answers. What is shown: the confirmed
     /// values with every pending change applied in order.
     pub settings: Option<SettingsValues>,

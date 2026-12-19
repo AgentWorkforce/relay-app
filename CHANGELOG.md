@@ -15,6 +15,10 @@ whose `## Unreleased` section has no bullet stops before building.
 ## Unreleased
 
 - **Relay now prompts you to renew older Desktop sign-ins on self-hosted workspaces.** On macOS, Linux and Windows, provider setup recognizes when a new browser sign-in is required.
+- **macOS and Windows: add another Codex account from Settings.** **Add Codex Account…** under Settings › Providers › Codex › Accounts makes a new `~/.codex-<n>` Codex home, shares your `AGENTS.md`, `AGENTS.override.md`, prompts and skills with it, starts it with a copy of your `config.toml` (without login settings, hook trust or Agent Relay's own MCP entries, which each home gets for itself), and opens Codex's own sign-in (`codex login`) for it. Each account keeps its own login; Agent Relay never reads or copies one, and API-key and access-token variables are cleared for the sign-in.
+
+- **Linux: Add Codex Account… makes the account's home and shows the command to run.** Agent Relay cannot open a terminal on Linux, so it makes the `~/.codex-<n>` home with your shared setup and shows the `CODEX_HOME=… codex login` command that signs in to it.
+
 - **macOS and Windows: add another Claude account from Settings.** **Add Claude Account…** under Claude Code folders makes a new `~/.claude-<n>` folder, shares your Claude Code settings, `CLAUDE.md`, skills, commands and agents with it, and opens Claude Code's own sign-in for it. Once you sign in, that account's sessions go on the relay and its transcripts upload like your main account's, with nothing else to set up. Each account keeps its own login; Agent Relay never reads or copies one.
 
 - **Linux: Add Claude Account… makes the account's folder and shows the command to run.** Agent Relay cannot open a terminal on Linux, so it makes the `~/.claude-<n>` folder with your shared settings and shows the `CLAUDE_CONFIG_DIR=… claude auth login` command that signs in to it.

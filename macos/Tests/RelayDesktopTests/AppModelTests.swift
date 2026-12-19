@@ -6239,7 +6239,19 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(core.callCount("claude_account.add"), 1)
         core.on("claude_account.add") { _ in throw FakeCore.Failure(kind: "refused", message: "No claude command was found.") }
         let refused = await model.addClaudeAccount()
-        XCTAssertEqual(refused, .failure(ClaudeAccountRefusal(message: "No claude command was found.")))
+        XCTAssertEqual(refused, .failure(AccountRefusal(message: "No claude command was found.")))
+        model.shutdown()
+    }
+
+    func testAddingACodexAccountReturnsItsHomeOrTheCoresRefusal() async {
+        core.on("codex_account.add") { _ in ["path": "/Users/me/.codex-2"] }
+        let model = model()
+        let added = await model.addCodexAccount()
+        XCTAssertEqual(added, .success("/Users/me/.codex-2"))
+        XCTAssertEqual(core.callCount("codex_account.add"), 1)
+        core.on("codex_account.add") { _ in throw FakeCore.Failure(kind: "refused", message: "Agent Relay could not find Codex on this computer.") }
+        let refused = await model.addCodexAccount()
+        XCTAssertEqual(refused, .failure(AccountRefusal(message: "Agent Relay could not find Codex on this computer.")))
         model.shutdown()
     }
 
