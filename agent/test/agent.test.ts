@@ -262,7 +262,7 @@ test("the sessions MCP token: read by parameter name only, never exported, never
   assert.ok(agent.files.some((f) => f.name === "relay-sessions.sh" && f.source === "kit"));
   // On both relays: alpha (staging) and production, with production messaging kept on.
   assert.match(agent.envFile, /^RELAY_PROFILE=staging$/m);
-  assert.match(agent.envFile, /^RELAY_ALSO_PRODUCTION=1$/m);
+  assert.match(agent.envFile, /^RELAY_ALSO_PRODUCTION=register$/m);
   assert.match(agent.envFile, /^RELAY_PRODUCTION_MESSAGING=hold-file$/m);
   const script = gunzipSync(Buffer.from(userDataBase64(agent, read), "base64")).toString("utf8");
   assert.doesNotMatch(script, /cld_|Bearer [A-Za-z0-9]/);

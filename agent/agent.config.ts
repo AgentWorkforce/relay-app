@@ -59,13 +59,15 @@ export default defineLayeredAgent({
   // ssm:GetParameter on exactly this parameter.
   // On both relays, as layered-product is: the staging (alpha) relay, where
   // the owner's desktop sessions send review, landing and release requests,
-  // and production. "hold-file" keeps production messaging on (the default
-  // "lift-required" would mute it there). infra/agents.ts in layered-agents
-  // matches this.
+  // and production. "register" lets the lead recreate its production
+  // registration itself, so a session rotation (which releases it) does not
+  // leave it on alpha only. "hold-file" keeps production messaging on (the
+  // default "lift-required" would mute it there). infra/agents.ts in
+  // layered-agents matches this.
   relaySessions: {
     tokenParam: `/relaycast-agent-host/${stage}/relay-sessions-token-relay-app`,
     profile: "staging",
-    alsoProduction: true,
+    alsoProduction: "register",
     productionMessaging: "hold-file",
   },
   repos: ["AgentWorkforce/relay-app"],
