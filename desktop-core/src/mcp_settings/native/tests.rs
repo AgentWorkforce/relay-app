@@ -22,6 +22,24 @@ fn credentials(ids: &[&str]) -> BTreeMap<String, String> {
 }
 
 #[test]
+fn codex_grant_is_private_selected_and_pinned_to_the_account() {
+    let root = tempfile::tempdir().unwrap();
+    let app = installer(root.path());
+    let alice = binding("alice");
+    app.select(vec!["codex".into()], None, None).unwrap();
+    assert!(app.provider_ids().contains(&"codex".into()));
+    assert!(!Installer::credential_provider("codex"));
+    app.set_provider_credentials(&alice, credentials(&["codex"]));
+    assert_eq!(
+        app.grant_bearer("codex", &alice).as_deref(),
+        Some("fixture-codex")
+    );
+    assert!(app.grant_bearer("codex", &binding("bob")).is_none());
+    app.select(Vec::new(), None, None).unwrap();
+    assert!(app.grant_bearer("codex", &alice).is_none());
+}
+
+#[test]
 fn all_native_providers_share_app_authorization_without_a_helper_or_separate_login() {
     let root = tempfile::tempdir().unwrap();
     let app = installer(root.path());

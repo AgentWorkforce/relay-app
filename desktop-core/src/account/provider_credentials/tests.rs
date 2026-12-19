@@ -170,3 +170,22 @@ fn provider_login_requirement_is_pinned_to_its_account() {
     installer.set_provider_login_required(&pinned, Vec::new());
     assert!(!installer.provider_login_required(&pinned));
 }
+
+#[test]
+fn desktop_login_required_accepts_both_server_formats_only_on_forbidden() {
+    for error in [
+        "desktop_login_required",
+        "An Agent Relay app login is required.",
+    ] {
+        let body = serde_json::json!({ "error": error });
+        assert!(remote::login_required(403, &body));
+        assert!(!remote::login_required(401, &body));
+        assert!(!remote::login_required(200, &body));
+    }
+    let other = serde_json::json!({
+        "error": "workspace_access_changed",
+        "message": "An Agent Relay app login is required."
+    });
+    assert!(!remote::login_required(403, &other));
+    assert!(!remote::login_required(403, &serde_json::Value::Null));
+}

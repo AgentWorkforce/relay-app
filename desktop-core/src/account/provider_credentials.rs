@@ -30,7 +30,7 @@ impl Account {
             .provider_ids()
             .into_iter()
             .chain(requested.iter().cloned())
-            .filter(|id| Installer::credential_provider(id))
+            .filter(|id| Installer::grant_provider(id))
             .collect();
         let path = self.provider_credentials_path();
         let mut saved = match Credentials::load(&path, &binding) {

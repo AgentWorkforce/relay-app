@@ -51,6 +51,16 @@ impl CatalogIndex {
         &mut self,
         projects: HashMap<String, Option<String>>,
     ) -> Result<(), RpcError> {
+        if projects.is_empty() {
+            return self.apply_projects(projects);
+        }
+        self.batch_projection(|catalog| catalog.apply_projects(projects))
+    }
+
+    fn apply_projects(
+        &mut self,
+        projects: HashMap<String, Option<String>>,
+    ) -> Result<(), RpcError> {
         for cwd in std::mem::take(&mut self.project_in_flight) {
             if !projects.contains_key(&cwd) {
                 self.project_queue.push_back(cwd);
@@ -63,7 +73,9 @@ impl CatalogIndex {
             self.project_expiry
                 .push(std::cmp::Reverse((now + TTL, cwd.clone())));
             let previous = self.projects.insert(cwd.clone(), project.clone());
-            if previous.as_ref() == Some(&project) {
+            // The seed already represents an unresolved directory with an
+            // empty project. A negative first lookup needs no row reads.
+            if previous.unwrap_or_default() == project {
                 continue;
             }
             self.update_project(&cwd, project)?;
@@ -85,5 +97,32 @@ impl CatalogIndex {
             }
         }
         Ok(())
+    }
+}
+
+#[test]
+#[ignore = "manual timing for a large shared project"]
+fn bench_project_refresh() {
+    let mut f = crate::history::session_query::test_catalog::fixture();
+    let c = &mut f.catalog;
+    let template = c.index.get("codex:rw_000000").unwrap().unwrap();
+    c.index.db.execute_batch("BEGIN").unwrap();
+    for n in 3..3000 {
+        let mut r = template.clone();
+        r.upload.as_mut().unwrap().session_id = format!("rw_{n:06}");
+        c.by_cwd
+            .entry("/work/relay".into())
+            .or_default()
+            .insert(r.key());
+        c.index.put(r).unwrap();
+    }
+    c.index.db.execute_batch("COMMIT").unwrap();
+    for name in ["one", "two", "three"] {
+        let before = c.index.revision;
+        let start = std::time::Instant::now();
+        c.resolve_projects(HashMap::from([("/work/relay".into(), Some(name.into()))]))
+            .unwrap();
+        eprintln!("3000 rows {:?}", start.elapsed());
+        assert_eq!(c.index.revision - before, 3000);
     }
 }

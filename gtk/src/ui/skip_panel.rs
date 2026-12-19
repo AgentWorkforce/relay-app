@@ -6,6 +6,7 @@ mod context;
 mod direct;
 mod input;
 mod render;
+mod workspace;
 
 use super::app::App;
 use super::widgets::{self, hbox, text, vbox, LabelStyle};
@@ -88,6 +89,7 @@ impl SkipPanel {
         let buttons = hbox(8, &[]);
         buttons.set_hexpand(true);
         buttons.append(&context::button(app, &entry));
+        buttons.append(&widgets::button("Ask workspace", &["flat"], app.on(App::workspace_skip)));
         let spacer = hbox(0, &[]);
         spacer.set_hexpand(true);
         buttons.append(&spacer);
