@@ -617,4 +617,66 @@ final class DMThreadsClientTests: XCTestCase {
         XCTAssertEqual(server.cursorPosts, ["dm_skip/skip-root>skip-r2", "dm_skip/skip-root>skip-r2"])
         XCTAssertEqual(client.threadServerRead, .supported)
     }
+    func testUnknownAndCrossConversationPushRootsAreDiscarded() async throws {
+        let skip = try await open("skip")
+        for root in ["unknown-root", "lead-root"] {
+            client.openThread(rootID: root, in: skip)
+            await client.loadThread()
+            await settle()
+            XCTAssertNil(client.openThread)
+            XCTAssertFalse(server.threadReads.contains(root), "Unbound roots never reach the global replies API")
+        }
+        XCTAssertTrue(server.cursorPosts.isEmpty)
+    }
+
+    func testSignOutDiscardsAPendingTap() async {
+        let state = RelayPushState.shared
+        state.open(.thread(DMThreadEvent(conversationID: "dm_skip", messageID: nil,
+                                       threadID: "skip-root", replyToMessageID: nil)))
+        await client.signOut()
+        XCTAssertNil(state.pendingConversationID)
+        XCTAssertNil(state.pendingThread)
+    }
+
+    func testWorkspaceSwitchDiscardsAPendingTap() {
+        let state = RelayPushState.shared
+        state.open(.thread(DMThreadEvent(conversationID: "dm_skip", messageID: nil,
+                                       threadID: "skip-root", replyToMessageID: nil)))
+        client.cloudWorkspaceID = "another-workspace"
+        XCTAssertNil(state.pendingConversationID)
+        XCTAssertNil(state.pendingThread)
+    }
+
+    func testInactiveToActiveMarksLoadedThreadRead() async throws {
+        server.cursorAdvertised = true
+        var active = false
+        client.isAppActive = { active }
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        await settle()
+        XCTAssertTrue(server.cursorPosts.isEmpty)
+        active = true
+        client.sceneChanged(foreground: true)
+        await settle()
+        XCTAssertEqual(server.cursorPosts, ["dm_skip/skip-root>skip-r2"])
+        client.sceneChanged(foreground: true)
+        await settle()
+        XCTAssertEqual(server.cursorPosts.count, 1)
+    }
+
+    func testRepliesWithoutDatesStillAdvanceServerCursor() async throws {
+        server.cursorAdvertised = true
+        server.history["dm_skip"] = server.history["dm_skip"]!.map { row in
+            var row = row
+            if row["thread_id"] as? String == "skip-root" { row["created_at"] = nil }
+            return row
+        }
+        let skip = try await open("skip")
+        client.openThread(for: try message("skip-root"), in: skip)
+        await client.loadThread()
+        await settle()
+        XCTAssertEqual(server.cursorPosts, ["dm_skip/skip-root>skip-r2"])
+    }
+
 }

@@ -60,6 +60,14 @@ final class DMThreadsPushUITests: XCTestCase {
         attach(app, "\(device)-push-thread-closed-dm")
     }
 
+    func testColdLaunchThreadTapOpensAfterTheRosterLoads() {
+        let app = launch(["-RelayUITestColdThreadPushTap", "-RelayUITestThreadReadCursor"])
+        XCTAssertTrue(element(app, "Thread view").waitForExistence(timeout: 20))
+        XCTAssertTrue(waitFor("label CONTAINS 'Staging smoke run finished.'", element(app, "Thread root")))
+        XCTAssertTrue(waitFor("label CONTAINS 'read>l_root_1>l_reply_1'", element(app, "ui-test-thread-posts")))
+        attach(app, "\(device)-cold-launch-thread-tap")
+    }
+
     func testANotificationWithoutAThreadOpensTheDM() {
         let app = launch(["-RelayUITestDMPushTap"])
         let dm = element(app, "Conversation thread").descendants(matching: .any)

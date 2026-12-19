@@ -30,6 +30,13 @@ import UserNotifications
         return (agent, thread)
     }
 
+    func clearPendingNotifications() {
+        pendingConversationID = nil
+        pendingThread = nil
+        pendingChannelName = nil
+        openChannelName = nil
+    }
+
     /// A tapped notification: a thread reply opens its thread, any other DM
     /// its conversation, a channel the app.
     func open(_ target: RelayNotificationTarget) {
@@ -61,6 +68,9 @@ final class RelayAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificatio
         UNUserNotificationCenter.current().delegate = self
         MainActor.assumeIsolated {
             StartupTrace.launched()
+            #if DEBUG
+            DMThreadsFixture.deliverColdLaunchTapIfNeeded()
+            #endif
             // Look up the App Store storefront now so the CallKit China check
             // (VoiceCallPolicy) has its answer before the first call starts.
             VoiceCallStorefront.shared.start()

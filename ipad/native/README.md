@@ -25,6 +25,18 @@ the 30-second reconciliation. The thread DTOs follow
 [relay #2463](https://github.com/AgentWorkforce/relay/issues/2463); see
 `Sources/DMThreads.swift` for the wire assumptions still to be confirmed.
 
+The server read cursor is intentionally write-only for badge purposes in this
+scope: once a thread response advertises cursor support, the app posts the
+newest loaded reply ID and uses returned cursor values to avoid redundant
+writes. Thread badges remain computed from this device's persisted read state.
+Cross-device badge synchronization needs a separate read-back follow-up that
+merges server cursors into unread computation; it is not delivered here.
+Replies without `created_at` still advance the server cursor by message ID;
+local date-based badges wait for a valid timestamp and never invent one.
+A tapped thread root is checked against conversation-scoped history before
+loading replies. If it cannot be found within 100 pages of 100 messages, the
+thread is discarded and the DM remains open.
+
 From **Agents**, **Search all summaries** opens workspace-wide semantic search.
 Queries wait briefly while a person is typing, then show the matching summary
 passage, agent, and update time. Selecting a result opens that agent's existing

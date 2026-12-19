@@ -480,6 +480,7 @@ private enum SecureStore {
     @Published var cloudWorkspaceID = UserDefaults.standard.string(forKey: "relay.workspaceID") {
         didSet {
             if cloudWorkspaceID != oldValue {
+                if oldValue != nil { RelayPushState.shared.clearPendingNotifications() }
                 resetPeople()
                 resetRowSummaries()
                 resetSessionEvents()
@@ -1257,6 +1258,11 @@ private enum SecureStore {
         UserDefaults.standard.set(messagingIdentity.name, forKey: "relay.mobileName")
         UserDefaults.standard.removeObject(forKey: "relay.mobileIdentity")
         UserDefaults.standard.set("cloud", forKey: "relay.messagingIdentitySource")
+        if (cloudWorkspaceID != nil && cloudWorkspaceID != id)
+            || (previousKey != nil && previousKey != key)
+            || (previousMobileName != nil && previousMobileName != messagingIdentity.name) {
+            RelayPushState.shared.clearPendingNotifications()
+        }
         if previousKey != key || previousMobileName != messagingIdentity.name {
             // Clear the installation-specific agent's local view before
             // loading this person's shared conversations.
@@ -1311,6 +1317,7 @@ private enum SecureStore {
     func signOut() async {
         guard !signingOut else { return }
         signingOut = true
+        RelayPushState.shared.clearPendingNotifications()
         invalidateCloudRefresh()
         workspaceKeyRecovery.reset()
         resetPeople()
@@ -1419,6 +1426,7 @@ private enum SecureStore {
     /// iOS suspended the app are not reported when it comes back.
     func sceneChanged(foreground: Bool) {
         connectionReports.sceneChanged(foreground: foreground)
+        if foreground { markOpenThreadRead() }
     }
     /// Counts a failed automatic read unless it is stale, and returns whether
     /// it did. An automatic read never raises the alert: the next read retries
@@ -2576,6 +2584,24 @@ private enum SecureStore {
         openThread = thread
     }
 
+    private func threadRootBelongsToConversation(_ root: String, conversationID: String) async throws -> Bool {
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        let conversation = conversationID.addingPercentEncoding(withAllowedCharacters: allowed) ?? conversationID
+        var before: String?
+        let session = sessionGeneration
+        for _ in 0..<100 {
+            let query = before.map { "&before=\($0.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? $0)" } ?? ""
+            let rows = objects(try await api("/dm/\(conversation)/messages?limit=100\(query)", agent: true))
+            guard session == sessionGeneration else { return false }
+            if let row = rows.first(where: { string($0["id"]) == root }) {
+                return DMThreadFields(row).threadID == nil || string(row["thread_id"]) == conversationID
+            }
+            guard rows.count == 100, let last = rows.last?["id"] as? String, last != before else { return false }
+            before = last
+        }
+        return false
+    }
+
     /// Reads the open thread: its root and every reply, oldest first.
     func loadThread() async {
         guard let started = openThread else { return }
@@ -2583,6 +2609,14 @@ private enum SecureStore {
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
         let root = started.rootID.addingPercentEncoding(withAllowedCharacters: allowed) ?? started.rootID
         do {
+            // The global replies route does not bind a root to a DM. Verify
+            // membership using the conversation-scoped history before exposing
+            // any content or sending a cursor for a notification-supplied ID.
+            guard try await threadRootBelongsToConversation(started.rootID, conversationID: started.conversationID),
+                  session == sessionGeneration, openThread?.id == started.id else {
+                if session == sessionGeneration, openThread?.id == started.id { openThread = nil }
+                return
+            }
             var parent: JSONObject = [:]
             var replies: [RelayMessage] = []
             var after: String?
@@ -2601,7 +2635,8 @@ private enum SecureStore {
             guard session == sessionGeneration, var thread = openThread, thread.id == started.id else { return }
             if !parent.isEmpty, DMThreadServerRead.advertised(by: parent) {
                 if threadServerRead == .unknown { threadServerRead = .supported }
-                threadServerLastRead[started.id] = DMThreadServerRead.lastRead(in: parent)
+                threadServerLastRead[started.id] = DMThreadServerRead.newest(
+                    threadServerLastRead[started.id], DMThreadServerRead.lastRead(in: parent))
             }
             if !parent.isEmpty {
                 let rootMessage = DMThreads.normalized([RelayMessage(parent, index: 0)],
@@ -2631,8 +2666,10 @@ private enum SecureStore {
     /// while the app is active. A reply the server counts but that has not
     /// loaded stays unread.
     private func markOpenThreadRead() {
-        guard let thread = openThread, isAppActive(), let through = thread.newestReplyAt else { return }
-        updateThreadReadState { $0.markRead(root: thread.rootID, through: through) }
+        guard let thread = openThread, isAppActive() else { return }
+        if let through = thread.newestReplyAt {
+            updateThreadReadState { $0.markRead(root: thread.rootID, through: through) }
+        }
         moveServerThreadCursor(thread)
     }
 
@@ -2699,7 +2736,7 @@ private enum SecureStore {
             let reply = RelayMessage(sent, index: 0)
             if var open = openThread, open.id == thread.id {
                 if reply.hasServerID { open.merge([reply]) }
-                open.replyTargetID = nil
+                if open.replyTargetID == thread.replyTargetID { open.replyTargetID = nil }
                 openThread = open
             }
             if reply.hasServerID {

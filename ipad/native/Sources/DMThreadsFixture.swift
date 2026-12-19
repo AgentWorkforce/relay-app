@@ -172,6 +172,13 @@ enum DMThreadsFixture {
         return nil
     }
 
+    /// Deliver before the workspace has mounted or subscribed to notifications.
+    @MainActor static func deliverColdLaunchTapIfNeeded() {
+        guard enabled, ProcessInfo.processInfo.arguments.contains("-RelayUITestColdThreadPushTap") else { return }
+        RelayPushState.shared.open(.thread(DMThreadEvent(conversationID: leadConversation,
+            messageID: "l_reply_1", threadID: leadRoot, replyToMessageID: leadRoot)))
+    }
+
     /// Called with the lock held.
     private static func scheduleTap() {
         guard !state.tapScheduled else { return }

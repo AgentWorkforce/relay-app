@@ -95,12 +95,44 @@ final class DMThreadsPushTests: XCTestCase {
                      "A reply without a server ID is never a cursor")
     }
 
+    func testColdLaunchTapSurvivesUntilTheRosterArrives() {
+        let state = RelayPushState()
+        state.open(RelayNotificationTarget(threadPush)!)
+        // No view or observer existed when the notification delegate fired.
+        XCTAssertNil(state.takePendingNotification { _ in nil })
+        let peer = RelayAgent(conversation: ["participants": [["agent_name": "builder"]]])
+        XCTAssertEqual(state.takePendingNotification { _ in peer }?.thread?.conversationID, "dm_1")
+        XCTAssertNil(state.takePendingNotification { _ in peer })
+    }
+
+    func testClearingPendingTapsDropsBothKindsAndTheThread() {
+        let state = RelayPushState()
+        state.open(RelayNotificationTarget(threadPush)!)
+        state.open(.channel("general"))
+        state.clearPendingNotifications()
+        XCTAssertNil(state.pendingConversationID)
+        XCTAssertNil(state.pendingThread)
+        XCTAssertNil(state.pendingChannelName)
+    }
+
+    func testConcurrentServerCursorAnswersMergeMonotonically() {
+        var known: String? = "99"
+        known = DMThreadServerRead.newest(known, "101")
+        known = DMThreadServerRead.newest(known, "100")
+        known = DMThreadServerRead.newest(known, nil)
+        XCTAssertEqual(known, "101")
+    }
+
     func testFailuresSayWhetherToStopRefuseOrRetry() {
         XCTAssertEqual(DMThreadServerRead.failure(RelayAPIError(message: "", status: 404)), .unsupported)
         XCTAssertEqual(DMThreadServerRead.failure(RelayAPIError(message: "", status: 405)), .unsupported)
         XCTAssertEqual(DMThreadServerRead.failure(RelayAPIError(message: "", status: 501)), .unsupported)
         XCTAssertEqual(DMThreadServerRead.failure(RelayAPIError(message: "", status: 404, code: "thread_not_found")), .refused)
         XCTAssertEqual(DMThreadServerRead.failure(RelayAPIError(message: "", status: 404, code: "not_found")), .refused)
+        for code in ["conversation_not_found", "message_not_found", "NOT_FOUND", "future_entity_missing"] {
+            XCTAssertEqual(DMThreadServerRead.failure(RelayAPIError(message: "", status: 404, code: code)), .refused)
+        }
+        XCTAssertEqual(DMThreadServerRead.failure(RelayAPIError(message: "", status: 404, code: "route_not_found")), .unsupported)
         XCTAssertEqual(DMThreadServerRead.failure(RelayAPIError(message: "", status: 400)), .refused)
         XCTAssertEqual(DMThreadServerRead.failure(RelayAPIError(message: "", status: 503)), .retry)
         XCTAssertEqual(DMThreadServerRead.failure(RelayAPIError(message: "", status: 429)), .retry)

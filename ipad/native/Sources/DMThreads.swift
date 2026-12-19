@@ -409,7 +409,7 @@ enum RelayNotificationTarget: Equatable {
 /// source of truth for unread; the cursor is only kept moving so other
 /// clients can use it. It is used only after the server shows it: a thread
 /// read whose `parent` carries `unread_reply_count`. A server that answers
-/// the call with 405, 501 or a 404 naming no conversation or thread turns it
+/// the call with 405, 501 or a code-less / explicit route-level 404 turns it
 /// off for the session.
 enum DMThreadServerRead {
     enum Support: Equatable { case unknown, supported, unsupported }
@@ -442,6 +442,11 @@ enum DMThreadServerRead {
         return newest
     }
 
+    /// Merge concurrent reads without allowing a stale answer to move back.
+    static func newest(_ current: String?, _ incoming: String?) -> String? {
+        [current, incoming].compactMap { $0 }.max(by: SnowflakeOrder.precedes)
+    }
+
     /// What a failed call means for the cursor.
     enum Failure: Equatable {
         /// The server has no such route: stop calling it this session.
@@ -456,9 +461,10 @@ enum DMThreadServerRead {
         guard let failure = error as? RelayAPIError, let status = failure.status else { return .retry }
         switch status {
         case 405, 501: return .unsupported
-        // Relaycast names the missing conversation or thread; any other 404
-        // is a route the server does not have.
-        case 404: return ["not_found", "thread_not_found"].contains(failure.code) ? .refused : .unsupported
+        // Unknown structured codes can describe missing entities too. Only
+        // a code-less response or an explicit route code proves no route.
+        case 404:
+            return failure.code.isEmpty || failure.code == "route_not_found" ? .unsupported : .refused
         case 400, 403, 409, 422: return .refused
         default: return .retry
         }
