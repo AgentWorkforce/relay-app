@@ -203,6 +203,21 @@ pub struct CodexAccountAdded {
     pub path: String,
 }
 
+/// `provider_account.add`: the provider (`grok`, `copilot`, `pi`) to add
+/// another account for.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProviderAccountParams {
+    pub provider: String,
+}
+
+/// `provider_account.add`: the folder the new account signs in to, and the
+/// command that uses it (`GROK_HOME=… grok`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ProviderAccountAdded {
+    pub path: String,
+    pub run: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(extend("x-fallback" = "checking"))]

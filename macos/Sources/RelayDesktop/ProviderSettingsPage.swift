@@ -1,3 +1,4 @@
+import RelayDesktopCore
 import SwiftUI
 
 /// One provider: identity and next step, its settings, then diagnostics.
@@ -28,6 +29,9 @@ struct ProviderSettingsPage: View {
                 }
                 if provider.id == "codex" {
                     CodexAccountsSection()
+                }
+                if ProviderAccounts.isSupported(provider.id) {
+                    ProviderAccountsSection(providerID: provider.id)
                 }
                 if provider.id == "claude" {
                     if let folders = model.settings?.claudeConfigDirs {

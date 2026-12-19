@@ -8,10 +8,11 @@ const SIGN_IN_METHODS: &[&str] = &[
     method::ClaudeCloudSignIn::NAME,
     method::ClaudeAccountAdd::NAME,
     method::CodexAccountAdd::NAME,
+    method::ProviderAccountAdd::NAME,
 ];
 
-/// `claude_cloud.sign_in`, `claude_account.add` and `codex_account.add`:
-/// open Claude Code's or Codex's own sign-in for the person.
+/// `claude_cloud.sign_in`, `claude_account.add`, `codex_account.add` and
+/// `provider_account.add`: open a provider's own sign-in for the person.
 /// An agent session on this computer is refused, as for the person's other
 /// controls: the person asks for it in Settings.
 pub(super) async fn claude_sign_in_call(
@@ -29,13 +30,35 @@ pub(super) async fn claude_sign_in_call(
         return Some(Err(refused));
     }
     let home = core.config().home.clone();
-    Some(if method == method::CodexAccountAdd::NAME {
+    Some(if method == method::ProviderAccountAdd::NAME {
+        provider_account_add(home, raw).await
+    } else if method == method::CodexAccountAdd::NAME {
         codex_account_add(home, raw).await
     } else if method == method::ClaudeAccountAdd::NAME {
         claude_account_add(home, raw).await
     } else {
         claude_cloud_sign_in(home, raw).await
     })
+}
+
+/// `provider_account.add`: a new Grok, Copilot CLI or Pi folder and that
+/// provider's sign-in for it.
+async fn provider_account_add(home: PathBuf, raw: Value) -> Result<Value, RpcError> {
+    answer::<method::ProviderAccountAdd, _>(raw, |params| async move {
+        tokio::task::spawn_blocking(move || {
+            crate::provider_accounts::start(&params.provider, &home)
+        })
+        .await
+        .unwrap_or_else(|_| Err(crate::provider_accounts::NOT_STARTED.to_string()))
+        .map(
+            |(provider, folder)| crate::contract::account::ProviderAccountAdded {
+                run: provider.run_command(&folder),
+                path: folder.to_string_lossy().into_owned(),
+            },
+        )
+        .map_err(|reason| RpcError::new(ErrorKind::Refused, reason))
+    })
+    .await
 }
 
 /// `codex_account.add`: a new Codex home and `codex login` for it.

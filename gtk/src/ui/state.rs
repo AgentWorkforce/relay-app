@@ -360,6 +360,10 @@ pub struct State {
     /// What "Add Codex Account…" last opened, and why it last failed.
     pub codex_account_note: Option<String>,
     pub codex_account_error: Option<String>,
+    /// What "Add <Provider> Account…" last opened, or why it failed, and
+    /// for which provider.
+    pub provider_account_note: Option<(String, String)>,
+    pub provider_account_error: Option<(String, String)>,
     /// `None` until `settings.get` answers. What is shown: the confirmed
     /// values with every pending change applied in order.
     pub settings: Option<SettingsValues>,

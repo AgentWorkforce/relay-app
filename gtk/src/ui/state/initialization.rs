@@ -110,6 +110,8 @@ impl State {
             claude_account_note: None,
             codex_account_note: None,
             codex_account_error: None,
+            provider_account_note: None,
+            provider_account_error: None,
             hook_errors: Default::default(),
             settings: None,
             confirmed_settings: None,
