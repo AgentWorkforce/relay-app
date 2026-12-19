@@ -37,6 +37,9 @@ struct ProviderSettingsPage: View {
                 if ProviderAccounts.isSupported(provider.id) {
                     ProviderAccountsSection(providerID: provider.id)
                 }
+                if provider.id == "claude" || provider.id == "codex" {
+                    AccountUsageSection(provider: provider.id)
+                }
                 if provider.id == "claude" {
                     if let folders = model.settings?.claudeConfigDirs {
                         ClaudeFoldersSection(folders: folders, isExpanded: disclosure(provider.id, "folders"))

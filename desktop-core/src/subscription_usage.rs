@@ -247,9 +247,9 @@ pub fn start(home: PathBuf) -> Snapshot {
 /// Claude Code's login, as far as this reading needs it.
 #[cfg_attr(test, derive(Debug))]
 #[derive(PartialEq)]
-struct ClaudeLogin {
+pub(crate) struct ClaudeLogin {
     token: String,
-    plan: Option<String>,
+    pub(crate) plan: Option<String>,
     expires_at_ms: i64,
 }
 
@@ -261,7 +261,7 @@ impl ClaudeLogin {
 
 /// Why there is no Claude login to read with.
 #[derive(Debug, PartialEq)]
-enum NoLogin {
+pub(crate) enum NoLogin {
     /// Claude Code is not signed in here (or the Keychain may not be read):
     /// nothing is advertised.
     Missing,
@@ -270,7 +270,7 @@ enum NoLogin {
     Unreadable,
 }
 
-enum FetchError {
+pub(crate) enum FetchError {
     RateLimited,
     Unavailable,
 }
@@ -319,7 +319,7 @@ fn read_claude(
     )
 }
 
-fn fetch_claude_usage(login: &ClaudeLogin) -> Result<Value, FetchError> {
+pub(crate) fn fetch_claude_usage(login: &ClaudeLogin) -> Result<Value, FetchError> {
     let response = ureq::AgentBuilder::new()
         .redirects(0)
         .timeout(REQUEST_TIMEOUT)
@@ -380,7 +380,7 @@ fn keychain_login() -> Option<Vec<u8>> {
     None
 }
 
-fn parse_claude_login(bytes: &[u8], now_ms: i64) -> Result<ClaudeLogin, NoLogin> {
+pub(crate) fn parse_claude_login(bytes: &[u8], now_ms: i64) -> Result<ClaudeLogin, NoLogin> {
     let value: Value = serde_json::from_slice(bytes).map_err(|_| NoLogin::Unreadable)?;
     let oauth = value.get("claudeAiOauth").ok_or(NoLogin::Unreadable)?;
     let token = oauth
@@ -409,7 +409,7 @@ fn parse_claude_login(bytes: &[u8], now_ms: i64) -> Result<ClaudeLogin, NoLogin>
 /// The windows in Claude's usage reply: each top-level object with a numeric
 /// `utilization` (percent) and an optional `resets_at`. `None` when there is
 /// none at all.
-fn claude_windows(body: &Value) -> Option<Vec<UsageWindow>> {
+pub(crate) fn claude_windows(body: &Value) -> Option<Vec<UsageWindow>> {
     let mut windows = Vec::new();
     for (key, limit) in body.as_object()? {
         if limit.is_null()

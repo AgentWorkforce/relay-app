@@ -244,7 +244,8 @@ impl MethodExtension for AccountMethods {
 }
 
 /// `claude_cloud.sign_in`, `claude_account.add`, `codex_account.add` and
-/// `provider_account.add`: open a provider's own sign-in for the person.
+/// `provider_account.add`: open a provider's own sign-in for the person;
+/// `accounts.usage`: each account's subscription usage.
 /// An agent session on this computer is refused, as for the person's other
 /// controls: the person asks for it in Settings.
 async fn claude_sign_in_call(
@@ -258,6 +259,7 @@ async fn claude_sign_in_call(
         && method != method::ClaudeAccountAdd::NAME
         && method != method::CodexAccountAdd::NAME
         && method != method::ProviderAccountAdd::NAME
+        && method != method::AccountsUsageRead::NAME
     {
         return None;
     }
@@ -267,6 +269,18 @@ async fn claude_sign_in_call(
         return Some(Err(refused));
     }
     let home = core.config().home.clone();
+    if method == method::AccountsUsageRead::NAME {
+        return Some(
+            answer::<method::AccountsUsageRead, _>(raw, |params| async move {
+                tokio::task::spawn_blocking(move || {
+                    crate::account_usage::read(&home, params.refresh)
+                })
+                .await
+                .map_err(|_| RpcError::new(ErrorKind::Refused, "Usage could not be read"))
+            })
+            .await,
+        );
+    }
     if method == method::ProviderAccountAdd::NAME {
         return Some(
             answer::<method::ProviderAccountAdd, _>(raw, |params| async move {
@@ -808,6 +822,17 @@ mod tests {
         .unwrap_err();
         assert_eq!(refused.data.kind, ErrorKind::Refused);
         assert!(!home.join(".grok-2").exists());
+        // Each account's usage is the person's too.
+        let refused = claude_sign_in_call(
+            &core,
+            &context,
+            method::AccountsUsageRead::NAME,
+            serde_json::json!({}),
+        )
+        .await
+        .expect("accounts.usage is answered")
+        .unwrap_err();
+        assert_eq!(refused.data.kind, ErrorKind::Refused);
         assert!(claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
             .await
             .is_none());

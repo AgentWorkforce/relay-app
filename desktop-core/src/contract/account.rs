@@ -203,6 +203,64 @@ pub struct CodexAccountAdded {
     pub path: String,
 }
 
+/// `accounts.usage`: `refresh` asks for a new reading rather than the
+/// cached one (kept five minutes; a refresh within 30 s of the last reading
+/// gets that one).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct AccountsUsageParams {
+    #[serde(default)]
+    pub refresh: bool,
+}
+
+/// `accounts.usage`: each Claude Code config folder's and Codex home's
+/// subscription usage, Claude's first, each provider's default first.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AccountsUsage {
+    pub accounts: Vec<AccountUsage>,
+}
+
+/// One account's usage: its provider (`claude`, `codex`), its folder, and
+/// its plan and limit windows when read.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AccountUsage {
+    pub provider: String,
+    pub path: String,
+    pub state: AccountUsageState,
+    /// The plan (`pro`, `max`, `plus`…), when the provider says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<String>,
+    #[serde(default)]
+    pub windows: Vec<AccountUsageWindow>,
+}
+
+/// Whether an account's usage was read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+#[schemars(extend("x-fallback" = "unavailable"))]
+pub enum AccountUsageState {
+    Read,
+    /// No login in that folder, or it expired.
+    SignedOut,
+    /// macOS: the login is in the Keychain, which Agent Relay reads only
+    /// while Claude Code cloud sessions are on and access was granted.
+    NeedsKeychainAccess,
+    /// The provider did not answer, or answered with nothing readable.
+    Unavailable,
+}
+
+/// One limit window: `five_hour`, `weekly`, `weekly_<model>`, or
+/// `<n>_minutes`; how much is used (0 to 100) and when it resets.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub struct AccountUsageWindow {
+    pub window: String,
+    pub used_percent: f64,
+    /// Unix milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window_minutes: Option<u32>,
+}
+
 /// `provider_account.add`: the provider (`grok`, `copilot`, `pi`) to add
 /// another account for.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
