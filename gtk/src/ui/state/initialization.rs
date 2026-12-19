@@ -108,6 +108,8 @@ impl State {
             hermes_error: None,
             claude_folders_error: None,
             claude_account_note: None,
+            codex_account_note: None,
+            codex_account_error: None,
             hook_errors: Default::default(),
             settings: None,
             confirmed_settings: None,
