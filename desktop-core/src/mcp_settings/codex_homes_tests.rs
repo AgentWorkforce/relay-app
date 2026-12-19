@@ -3,9 +3,13 @@ use super::*;
 
 /// An installer whose Codex home choices are kept, as the core keeps them.
 fn installer(home: &Path) -> Installer {
+    // No `codex` here: every case passes without running Codex, so an
+    // entry is taken out only when it needs no MCP logout.
+    let mut codex = CodexConfig::from_env(&|_| None, home);
+    codex.executable = None;
     Installer::new(
         home.into(),
-        CodexConfig::from_env(&|_| None, home),
+        codex,
         ClaudeConfig::resolve(&|_| None, home, &[]),
         OpenCodeConfig::from_env(&|_| None, home),
     )
@@ -69,12 +73,28 @@ fn every_shared_codex_home_gets_the_entry_and_an_unshared_one_none() {
         !unshared.join("agent-relay-mcp").exists(),
         "no helper in a home that is not shared"
     );
-    // Each home's entry runs its own helper.
-    let config = fs::read_to_string(second.join("config.toml")).unwrap();
-    assert!(config.contains(&*second.join("agent-relay-mcp").to_string_lossy()));
     let helper = b
         .helper(&crate::probe_copy::destination(root.path()))
         .unwrap();
+    // Each home's entry runs its own helper: a private wrapper in that home
+    // on Unix, the desktop's command itself on Windows.
+    let config: toml_edit::DocumentMut = fs::read_to_string(second.join("config.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let written = config["mcp_servers"][app.server()]["http_headers_helper"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let credential_helper = format!("{helper} --provider codex");
+    assert_eq!(
+        written,
+        codex_header_helper::expected(&second, app.server(), &credential_helper).unwrap()
+    );
+    #[cfg(unix)]
+    assert!(written.starts_with(&*second.join("agent-relay-mcp").to_string_lossy()));
+    #[cfg(windows)]
+    assert_eq!(written, credential_helper);
     assert!(app.proof("codex", Some(&endpoint), Some(&helper)).1);
 }
 

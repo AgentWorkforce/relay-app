@@ -182,10 +182,18 @@ impl Installer {
             if aliases.is_empty() {
                 return None;
             }
-            if !aliases
-                .iter()
-                .all(|alias| clear_codex_auth(config, servers.get(alias), alias, endpoint, helper))
-            {
+            let own = helper.and_then(|command| {
+                codex_header_helper::expected(
+                    &config.home,
+                    self.helper.server(),
+                    &format!("{command} --provider codex"),
+                )
+                .ok()
+            });
+            let helpers = [helper, own.as_deref()];
+            if !aliases.iter().all(|alias| {
+                clear_codex_auth(config, servers.get(alias), alias, endpoint, &helpers)
+            }) {
                 return None;
             }
             for alias in aliases {
@@ -196,17 +204,26 @@ impl Installer {
     }
 }
 
+/// Whether the entry `alias` may go without signing it out of Codex first:
+/// it runs one of Relay's own helpers (`helpers`: the desktop's command and
+/// this home's private wrapper of it), so Codex holds no login for it, or it
+/// is not the hosted endpoint. Otherwise `codex mcp logout` runs for it.
 fn clear_codex_auth(
     config: &CodexConfig,
     server: Option<&Item>,
     alias: &str,
     endpoint: Option<&str>,
-    helper: Option<&str>,
+    helpers: &[Option<&str>],
 ) -> bool {
     let managed = server
         .and_then(|s| s.get("http_headers_helper"))
         .and_then(Item::as_str)
-        .is_some_and(|old| helper.is_some_and(|expected| managed_helper(old, expected)));
+        .is_some_and(|old| {
+            helpers
+                .iter()
+                .flatten()
+                .any(|expected| managed_helper(old, expected))
+        });
     let hosted = server
         .and_then(|s| s.get("url"))
         .and_then(Item::as_str)
