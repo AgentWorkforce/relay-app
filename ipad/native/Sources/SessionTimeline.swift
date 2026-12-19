@@ -175,8 +175,23 @@ enum SessionTimeline {
     /// else, or long after shows again.
     static func items(messages: [RelayMessage], events: [SessionEvent],
                       pending: [Pending] = [], me: String = "",
-                      relayLog: [AgentRelayLog.Message] = []) -> [ChatTimelineItem] {
+                      relayLog: [AgentRelayLog.Message] = [], conversationID: String? = nil,
+                      threadReplies: [RelayMessage] = []) -> [ChatTimelineItem] {
+        // Alpha's older Relay history must retain DM identities, attachments
+        // and thread fields. Use the same message rows as the current page,
+        // while keeping replies (and their transcript copies) out of the list.
+        var log = AgentRelayLog()
+        log.messages = Dictionary(relayLog.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let direct = log.directMessages(conversationID: conversationID, person: me).filter { message in
+            guard isToAgent(message, me: me), let date = message.createdAt else { return true }
+            return !pending.contains { normalized($0.text) == normalized(message.text) &&
+                pendingCopyWindow.contains(date.timeIntervalSince($0.createdAt)) }
+        }
+        let messages = direct.isEmpty ? messages : DMThreads.topLevel(DMThreads.ordered(messages + direct))
+        let replies = DMThreads.ordered((direct + threadReplies).filter { $0.thread.threadID != nil })
         var relayTexts: [String: String] = [:]
+        for message in direct { relayTexts[message.id] = normalized(message.text) }
+        for message in replies { relayTexts[message.id] = normalized(message.text) }
         for message in messages where message.hasServerID { relayTexts[message.id] = normalized(message.text) }
         let shared = relayLog.filter { message in
             guard relayTexts[message.id] == nil else { return false }
@@ -189,6 +204,12 @@ enum SessionTimeline {
         var reader = Reader(relayTexts: relayTexts,
                             pending: pending.map { (text: normalized($0.text), createdAt: $0.createdAt) }, me: me)
         if !events.isEmpty {
+            for message in replies {
+                reader.senders.insert(message.sender)
+                let key = relayKey(incoming: isToAgent(message, me: me),
+                                   counterpart: me, message.text)
+                reader.seen.record(key, at: message.createdAt)
+            }
             for message in messages {
                 reader.senders.insert(message.sender)
                 let key = isToAgent(message, me: me)

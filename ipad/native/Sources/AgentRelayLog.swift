@@ -10,6 +10,8 @@ struct AgentRelayLog: Equatable {
         let incoming: Bool
         let text: String
         let date: Date?
+        var conversationID: String? = nil
+        var directMessage: RelayMessage? = nil
 
         var row: SessionEventRow {
             let event = SessionEvent(key: .init(source: "relaycast", machineID: "", kind: "relay_message", eventID: id),
@@ -42,6 +44,17 @@ struct AgentRelayLog: Equatable {
     var hasOlder: Bool { threads.values.contains { $0.before != nil } || channelBefore != nil }
     var rows: [SessionEventRow] {
         messages.values.sorted { ($0.date ?? .distantPast, $0.id) < ($1.date ?? .distantPast, $1.id) }.map(\.row)
+    }
+
+    /// Only the selected person's DM can offer thread reply actions. Other
+    /// participants' conversations and channel history stay read-only log rows.
+    func directMessages(conversationID: String?, person: String) -> [RelayMessage] {
+        guard let conversationID, !person.isEmpty else { return [] }
+        let rows = messages.values.compactMap { row -> RelayMessage? in
+            guard row.conversationID == conversationID, row.counterpart == person else { return nil }
+            return row.directMessage
+        }
+        return DMThreads.ordered(DMThreads.normalized(rows, conversationID: conversationID))
     }
 
     mutating func observe(_ agent: RelayAgent) {
@@ -138,7 +151,8 @@ enum AgentRelayLogReader {
                 let others = thread.participants.filter { $0 != agent.name }
                 result.messages[id] = .init(id: id, sender: sender,
                     counterpart: others.count == 1 ? others[0] : "",
-                    incoming: incoming, text: text, date: (item["created_at"] as? String).flatMap(SessionEventPage.date))
+                    incoming: incoming, text: text, date: (item["created_at"] as? String).flatMap(SessionEventPage.date),
+                    conversationID: thread.id, directMessage: RelayMessage(item, index: 0))
             }
             if older || previous.threads[thread.id] == nil {
                 result.threads[thread.id]?.before = page.count == pageSize ? page.last?["id"] as? String : nil

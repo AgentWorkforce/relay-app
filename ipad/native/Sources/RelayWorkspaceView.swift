@@ -1631,7 +1631,9 @@ struct RelayWorkspaceView: View {
         let rows = SessionTimeline.items(
             messages: client.messages, events: events,
             pending: pending.map { SessionTimeline.Pending(text: $0.text, createdAt: $0.createdAt) },
-            me: client.messagingHandle, relayLog: relayLog.map { Array($0.messages.values) } ?? [])
+            me: client.messagingHandle, relayLog: relayLog.map { Array($0.messages.values) } ?? [],
+            conversationID: client.conversationID(for: agent),
+            threadReplies: client.historyMessages.filter { $0.thread.threadID != nil })
         let timeline = SessionTimeline.grouped(rows)
         let turnOpen = SessionTurn.isOpen(rows, events: store?.events ?? [], me: client.messagingHandle)
         // The roster's record when it has one: the open chat's copy can be stale.

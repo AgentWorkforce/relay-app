@@ -222,6 +222,32 @@ final class DMThreadsClientTests: XCTestCase {
         try XCTUnwrap(client.messages.first { $0.id == id } ?? client.historyMessages.first { $0.id == id })
     }
 
+    func testAlphaRelayLogRootsCanOpenTheirThreadBeforeDMHistoryHasThem() async throws {
+        let skip = try await open("skip")
+        guard client.usesAgentSessionLog(for: skip) else { throw XCTSkip("Alpha session log") }
+        var root = FakeRelay.row("older-root", from: "skip", minute: 0)
+        root["reply_count"] = 1
+        root["last_reply_at"] = "2026-11-01T10:01:00.000Z"
+        let reply = FakeRelay.row("older-reply", from: me, minute: 1, thread: "older-root", replyTo: "older-root")
+        server.history["dm_skip", default: []].insert(contentsOf: [root, reply], at: 0)
+        client.agentRelayLogFetch = { path in
+            if path == "/dm/conversations/all" {
+                return [["id": "dm_skip", "participants": [me, "skip"]]] as [JSONObject]
+            }
+            return path.hasPrefix("/dm/") ? [reply, root] : [JSONObject]()
+        }
+        await client.refreshAgentRelayLog(for: skip)
+        let log = try XCTUnwrap(client.agentRelayLog(for: skip))
+        let message = try XCTUnwrap(log.directMessages(conversationID: "dm_skip", person: me).first)
+        XCTAssertEqual(message.id, "older-root")
+        XCTAssertFalse(client.historyMessages.contains { $0.id == "older-root" })
+        XCTAssertEqual(client.threadSummary(for: message)?.replyCount, 1)
+        client.openThread(for: message, in: skip)
+        await client.loadThread()
+        XCTAssertEqual(client.openThread?.root?.id, "older-root")
+        XCTAssertEqual(client.openThread?.replies.map(\.id), ["older-reply"])
+    }
+
     func testASkipAuthoredRootShowsItsSummaryAndTheMainListStaysClean() async throws {
         let skip = try await open("skip")
         XCTAssertEqual(client.messages.map(\.id), ["skip-root", "skip-top"], "Thread replies stay out of the main list")

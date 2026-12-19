@@ -118,7 +118,9 @@ final class AlphaShellUITests: XCTestCase {
         for _ in 0..<8 where !app.buttons["Log out"].isHittable { app.swipeUp() }
         XCTAssertTrue(app.buttons["Reconnect"].exists)
         XCTAssertTrue(app.buttons["Delete account"].exists)
-        XCTAssertTrue(app.staticTexts["1.1 (74)"].isHittable)
+        let version = app.staticTexts.matching(NSPredicate(
+            format: "label MATCHES %@", #"[0-9]+(\.[0-9]+)* \([0-9]+\)"#)).firstMatch
+        XCTAssertTrue(version.isHittable, "The app shows its current version and build")
         XCTAssertTrue(app.staticTexts["Staging Alpha"].isHittable)
         attach(app, name: "Settings About and account actions")
         app.buttons["Log out"].tap()

@@ -157,6 +157,8 @@ struct AlphaShell<Content: View>: View {
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).padding(.horizontal, 12)
                                 .contentShape(Rectangle())
                         }
+                        .accessibilityIdentifier("Alpha recent chat \(agent.name)")
+                        .accessibilityValue(agent.subtitle)
                     }
                 }
             }

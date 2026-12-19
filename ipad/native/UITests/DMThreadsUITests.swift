@@ -25,14 +25,33 @@ final class DMThreadsUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset", "-RelayUITestThreads"] + extra
         app.launch()
-        if app.buttons["Messages"].waitForExistence(timeout: 15) { app.buttons["Messages"].firstMatch.tap() }
+        let menu = app.buttons["Toggle navigation menu"]
+        if menu.waitForExistence(timeout: 10) {
+            showAlphaChats(app)
+        } else if app.buttons["Messages"].exists {
+            app.buttons["Messages"].firstMatch.tap()
+        }
         return app
     }
 
+    private func showAlphaChats(_ app: XCUIApplication) {
+        if app.buttons["Back to Sessions"].exists { app.buttons["Back to Sessions"].tap() }
+        if !app.buttons["Orchestrator"].firstMatch.isHittable {
+            app.buttons["Toggle navigation menu"].tap()
+        }
+    }
+
     private func openConversation(_ app: XCUIApplication, _ peer: String) {
-        let row = app.staticTexts[peer].firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 15), "No conversation with \(peer)")
-        row.tap()
+        let recent = app.buttons["Alpha recent chat \(peer)"]
+        if app.buttons["Toggle navigation menu"].exists || recent.exists {
+            if !recent.isHittable { showAlphaChats(app) }
+            XCTAssertTrue(recent.waitForExistence(timeout: 15), "No Alpha conversation with \(peer)")
+            recent.tap()
+        } else {
+            let row = app.staticTexts[peer].firstMatch
+            XCTAssertTrue(row.waitForExistence(timeout: 15), "No conversation with \(peer)")
+            row.tap()
+        }
     }
 
     private func element(_ app: XCUIApplication, _ identifier: String) -> XCUIElement {
@@ -47,6 +66,19 @@ final class DMThreadsUITests: XCTestCase {
     private func mainList(_ app: XCUIApplication, containing value: String) -> XCUIElement {
         element(app, "Conversation thread").descendants(matching: .any)
             .matching(NSPredicate(format: "label CONTAINS %@", value)).firstMatch
+    }
+
+    func testContextMenuOpensAnAgentDMThreadInAlphaSessionLog() {
+        let app = launch()
+        openConversation(app, "layered-lead")
+        let root = mainList(app, containing: "Staging smoke run finished.")
+        XCTAssertTrue(root.waitForExistence(timeout: 10))
+        root.press(forDuration: 1.2)
+        app.buttons["Reply in thread"].firstMatch.tap()
+        XCTAssertTrue(element(app, "Thread view").waitForExistence(timeout: 10))
+        XCTAssertTrue(element(app, "Thread reply field").exists)
+        XCTAssertTrue(text(app, containing: "All 14 checks are green.").waitForExistence(timeout: 10))
+        attach(app, "\(device)-alpha-session-log-context-menu")
     }
 
     func testSkipRootChipOpensTheThreadAndANestedReplyKeepsTheRoot() {
@@ -108,7 +140,15 @@ final class DMThreadsUITests: XCTestCase {
         XCTAssertTrue(unread.waitForExistence(timeout: 25), "The new reply marks the thread unread")
         XCTAssertTrue(unread.label.hasPrefix("2 replies"), "Got chip: \(unread.label)")
         XCTAssertFalse(mainList(app, containing: "Follow-up: the flaky check").exists, "It stays out of the main list")
-        XCTAssertTrue(text(app, containing: "In thread: Follow-up").exists, "The preview marks it as a thread reply")
+        if app.buttons["Back to Sessions"].exists {
+            showAlphaChats(app)
+            let recent = app.buttons["Alpha recent chat layered-lead"]
+            XCTAssertTrue(waitFor("value CONTAINS 'In thread: Follow-up'", recent),
+                          "The Alpha recent-chat preview marks it as a thread reply")
+            openConversation(app, "layered-lead")
+        } else {
+            XCTAssertTrue(text(app, containing: "In thread: Follow-up").exists, "The preview marks it as a thread reply")
+        }
         attach(app, "\(device)-4-realtime-unread-chip")
 
         unread.tap()

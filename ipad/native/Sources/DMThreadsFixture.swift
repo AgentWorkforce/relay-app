@@ -120,6 +120,14 @@ enum DMThreadsFixture {
         }
         if path == "/agents/skip" { return agent("skip", cli: "claudecode") }
         if path == "/agents/layered-lead" { return agent("layered-lead", cli: "codex") }
+        if path == "/dm/conversations/all" {
+            return [["id": leadConversation, "participants": [me, "layered-lead"]],
+                    ["id": skipConversation, "participants": [me, "skip"]]] as [JSONObject]
+        }
+        for conversation in [skipConversation, leadConversation]
+            where path.hasPrefix("/dm/conversations/\(conversation)/messages") {
+            return Array(withSummaries(state.history[conversation] ?? []).reversed())
+        }
         if path == "/inbox" { return RelayUITestReadPosts.inbox([]) }
         if path == "/dm/conversations" {
             if threadPushTap || dmPushTap { scheduleTap() }

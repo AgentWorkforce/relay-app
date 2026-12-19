@@ -259,7 +259,7 @@ struct RelayAgent: Identifiable, Hashable, Sendable {
     }
 }
 
-struct RelayMessage: Identifiable {
+struct RelayMessage: Identifiable, Equatable {
     let id: String
     let text: String
     let sender: String
@@ -2449,6 +2449,14 @@ private enum SecureStore {
             }
             try checkScope()
             if agentRelayLogs[key] != updated { agentRelayLogs[key] = updated }
+            if let conversationID = conversationID(for: agent) {
+                // Older roots read through Alpha's Relay log need the same
+                // summaries and live thread state as the current DM page.
+                let historyIDs = Set(historyMessages.map(\.id))
+                let page = updated.directMessages(conversationID: conversationID, person: messagingHandle)
+                    .filter { !historyIDs.contains($0.id) }
+                if !page.isEmpty { ingestThreadHistory(page, conversationID: conversationID) }
+            }
         } catch is CancellationError {
             return
         } catch {

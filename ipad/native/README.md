@@ -17,7 +17,10 @@ thread has replies you have not read; unread state is kept on this device for
 each thread. Tap the chip, or long-press a message and choose **Reply in
 thread**, to open the thread: the original message, then its replies oldest
 first. **Reply** on a reply answers that reply while staying in the same
-thread. A reply is sent to Relaycast as `POST /v1/messages/<parent>/replies`
+thread. In Alpha, open an agent from **Recent chats** in the navigation drawer.
+The agent's session log keeps thread chips and reply actions on your DM messages,
+including older roots loaded through Relay history; other participants' chats
+remain read-only session activity. A reply is sent to Relaycast as `POST /v1/messages/<parent>/replies`
 with `thread_id` set to the thread's first message and `reply_to` set to the
 message answered, using the signed-in person's messaging credential. The open
 thread and its chip update when a push for the conversation arrives and with
