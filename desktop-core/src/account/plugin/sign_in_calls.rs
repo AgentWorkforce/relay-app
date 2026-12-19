@@ -9,10 +9,12 @@ const SIGN_IN_METHODS: &[&str] = &[
     method::ClaudeAccountAdd::NAME,
     method::CodexAccountAdd::NAME,
     method::ProviderAccountAdd::NAME,
+    method::AccountsUsageRead::NAME,
 ];
 
 /// `claude_cloud.sign_in`, `claude_account.add`, `codex_account.add` and
-/// `provider_account.add`: open a provider's own sign-in for the person.
+/// `provider_account.add`: open a provider's own sign-in for the person;
+/// `accounts.usage`: each account's subscription usage (`usage_calls`).
 /// An agent session on this computer is refused, as for the person's other
 /// controls: the person asks for it in Settings.
 pub(super) async fn claude_sign_in_call(
@@ -30,7 +32,9 @@ pub(super) async fn claude_sign_in_call(
         return Some(Err(refused));
     }
     let home = core.config().home.clone();
-    Some(if method == method::ProviderAccountAdd::NAME {
+    Some(if method == method::AccountsUsageRead::NAME {
+        super::usage_calls::accounts_usage(home, raw).await
+    } else if method == method::ProviderAccountAdd::NAME {
         provider_account_add(home, raw).await
     } else if method == method::CodexAccountAdd::NAME {
         codex_account_add(home, raw).await

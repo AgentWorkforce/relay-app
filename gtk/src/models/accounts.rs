@@ -102,3 +102,106 @@ pub fn provider_account_sign_in_opened(id: &str, run: &str) -> String {
         provider_account_name(id)
     )
 }
+
+/// Each account's subscription usage (`accounts.usage`), in Settings ›
+/// Providers › Claude Code and Codex. The Mac's `AccountUsageCopy` matches
+/// this word for word.
+pub const ACCOUNT_USAGE_SECTION: &str = "Usage";
+pub const ACCOUNT_USAGE_DETAIL: &str =
+    "How much of each account's plan is used, read with that account's own sign-in.";
+pub const ACCOUNT_USAGE_REFRESH: &str = "Refresh";
+pub const ACCOUNT_USAGE_READING: &str = "Reading usage…";
+pub const ACCOUNT_USAGE_SIGNED_OUT: &str = "Not signed in";
+pub const ACCOUNT_USAGE_NEEDS_KEYCHAIN_ACCESS: &str = "Turn on Claude Code cloud sessions under Sharing to let Agent Relay read this account's usage with its sign-in in your Keychain";
+pub const ACCOUNT_USAGE_UNAVAILABLE: &str = "Usage could not be read";
+
+/// One account's line: its plan and each window, or why there is none.
+pub fn account_usage_line(
+    account: &agent_relay_desktop_core::contract::account::AccountUsage,
+    now_ms: i64,
+) -> String {
+    use agent_relay_desktop_core::contract::account::AccountUsageState;
+    match account.state {
+        AccountUsageState::SignedOut => ACCOUNT_USAGE_SIGNED_OUT.into(),
+        AccountUsageState::NeedsKeychainAccess => ACCOUNT_USAGE_NEEDS_KEYCHAIN_ACCESS.into(),
+        AccountUsageState::Unavailable => ACCOUNT_USAGE_UNAVAILABLE.into(),
+        AccountUsageState::Read => {
+            let plan = account
+                .plan
+                .as_deref()
+                .filter(|plan| !plan.is_empty())
+                .map(capitalized);
+            plan.into_iter()
+                .chain(
+                    account
+                        .windows
+                        .iter()
+                        .map(|window| account_usage_window(window, now_ms)),
+                )
+                .collect::<Vec<_>>()
+                .join(" · ")
+        }
+    }
+}
+
+/// `5-hour 34%, resets in 3 h`.
+pub fn account_usage_window(
+    window: &agent_relay_desktop_core::contract::account::AccountUsageWindow,
+    now_ms: i64,
+) -> String {
+    let mut text = format!(
+        "{} {}%",
+        account_usage_window_name(&window.window),
+        window.used_percent.round() as i64
+    );
+    if let Some(wait) = window
+        .resets_at_ms
+        .and_then(|resets| resets_in(resets - now_ms))
+    {
+        text.push_str(&format!(", resets in {wait}"));
+    }
+    text
+}
+
+pub fn account_usage_window_name(id: &str) -> String {
+    match id {
+        "five_hour" => "5-hour".into(),
+        "weekly" => "Weekly".into(),
+        "limit" => "Limit".into(),
+        _ => {
+            if let Some(model) = id.strip_prefix("weekly_") {
+                return format!("Weekly {}", capitalized(model));
+            }
+            if let Some(minutes) = id
+                .strip_suffix("_minutes")
+                .and_then(|minutes| minutes.parse::<u64>().ok())
+            {
+                return format!("{minutes}-minute");
+            }
+            id.into()
+        }
+    }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_uppercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+/// `12 min`, `3 h` or `5 d`; `None` once passed.
+fn resets_in(milliseconds: i64) -> Option<String> {
+    if milliseconds <= 0 {
+        return None;
+    }
+    let minutes = (milliseconds + 59_999) / 60_000;
+    Some(if minutes < 60 {
+        format!("{minutes} min")
+    } else if minutes < 48 * 60 {
+        format!("{} h", (minutes + 59) / 60)
+    } else {
+        format!("{} d", (minutes + 1439) / 1440)
+    })
+}

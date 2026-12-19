@@ -88,6 +88,7 @@ public enum CoreMethod {
     public static let claudeAccountAdd = "claude_account.add"
     public static let codexAccountAdd = "codex_account.add"
     public static let providerAccountAdd = "provider_account.add"
+    public static let accountsUsage = "accounts.usage"
     public static let uploaderDisconnect = "uploader.disconnect"
     public static let uploaderSharingSet = "uploader.sharing.set"
     public static let uploaderSharingPreview = "uploader.sharing.preview"
@@ -477,6 +478,157 @@ public struct AccountStatus: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.workspaceCount, forKey: .workspaceCount)
         try c.encode(self.workspaceId, forKey: .workspaceId)
         try c.encode(self.workspaceName, forKey: .workspaceName)
+    }
+}
+
+/// One account's usage: its provider (`claude`, `codex`), its folder, and
+/// its plan and limit windows when read.
+public struct AccountUsage: Codable, Equatable, Hashable, Sendable {
+    public let path: String
+    /// The plan (`pro`, `max`, `plus`…), when the provider says.
+    public let plan: String?
+    public let provider: String
+    public let state: AccountUsageState
+    public let windows: [AccountUsageWindow]
+
+    public init(path: String, plan: String? = nil, provider: String, state: AccountUsageState, windows: [AccountUsageWindow] = []) {
+        self.path = path
+        self.plan = plan
+        self.provider = provider
+        self.state = state
+        self.windows = windows
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case path
+        case plan
+        case provider
+        case state
+        case windows
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = try c.decode(String.self, forKey: .path)
+        self.plan = try c.decodeIfPresent(String.self, forKey: .plan)
+        self.provider = try c.decode(String.self, forKey: .provider)
+        self.state = try c.decode(AccountUsageState.self, forKey: .state)
+        self.windows = try c.decodeIfPresent([AccountUsageWindow].self, forKey: .windows) ?? []
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.path, forKey: .path)
+        try c.encodeIfPresent(self.plan, forKey: .plan)
+        try c.encode(self.provider, forKey: .provider)
+        try c.encode(self.state, forKey: .state)
+        try c.encode(self.windows, forKey: .windows)
+    }
+}
+
+/// Whether an account's usage was read.
+public enum AccountUsageState: String, Codable, CaseIterable, Hashable, Sendable {
+    case read
+    /// No login in that folder, or it expired.
+    case signedOut = "signed_out"
+    /// macOS: the login is in the Keychain, which Agent Relay reads only
+    /// while Claude Code cloud sessions are on and access was granted.
+    case needsKeychainAccess = "needs_keychain_access"
+    /// The provider did not answer, or answered with nothing readable.
+    case unavailable
+
+    /// A value this build does not know reads as `unavailable`.
+    public init(from decoder: Decoder) throws {
+        self = AccountUsageState(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unavailable
+    }
+}
+
+/// One limit window: `five_hour`, `weekly`, `weekly_<model>`, or
+/// `<n>_minutes`; how much is used (0 to 100) and when it resets.
+public struct AccountUsageWindow: Codable, Equatable, Hashable, Sendable {
+    /// Unix milliseconds.
+    public let resetsAtMs: Int64?
+    public let usedPercent: Double
+    public let window: String
+    public let windowMinutes: Int?
+
+    public init(resetsAtMs: Int64? = nil, usedPercent: Double, window: String, windowMinutes: Int? = nil) {
+        self.resetsAtMs = resetsAtMs
+        self.usedPercent = usedPercent
+        self.window = window
+        self.windowMinutes = windowMinutes
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case resetsAtMs = "resets_at_ms"
+        case usedPercent = "used_percent"
+        case window
+        case windowMinutes = "window_minutes"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.resetsAtMs = try c.decodeIfPresent(Int64.self, forKey: .resetsAtMs)
+        self.usedPercent = try c.decode(Double.self, forKey: .usedPercent)
+        self.window = try c.decode(String.self, forKey: .window)
+        self.windowMinutes = try c.decodeIfPresent(Int.self, forKey: .windowMinutes)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.resetsAtMs, forKey: .resetsAtMs)
+        try c.encode(self.usedPercent, forKey: .usedPercent)
+        try c.encode(self.window, forKey: .window)
+        try c.encodeIfPresent(self.windowMinutes, forKey: .windowMinutes)
+    }
+}
+
+/// `accounts.usage`: each Claude Code config folder's and Codex home's
+/// subscription usage, Claude's first, each provider's default first.
+public struct AccountsUsage: Codable, Equatable, Hashable, Sendable {
+    public let accounts: [AccountUsage]
+
+    public init(accounts: [AccountUsage]) {
+        self.accounts = accounts
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case accounts
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.accounts = try c.decode([AccountUsage].self, forKey: .accounts)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.accounts, forKey: .accounts)
+    }
+}
+
+/// `accounts.usage`: `refresh` asks for a new reading rather than the
+/// cached one (kept five minutes; a refresh within 30 s of the last reading
+/// gets that one).
+public struct AccountsUsageParams: Codable, Equatable, Hashable, Sendable {
+    public let refresh: Bool
+
+    public init(refresh: Bool = false) {
+        self.refresh = refresh
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case refresh
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.refresh = try c.decodeIfPresent(Bool.self, forKey: .refresh) ?? false
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.refresh, forKey: .refresh)
     }
 }
 
@@ -14624,6 +14776,12 @@ extension CoreClient {
     @discardableResult
     public func providerAccountAdd(_ params: ProviderAccountParams) async throws -> ProviderAccountAdded {
         try await call(CoreMethod.providerAccountAdd, params)
+    }
+
+    /// `accounts.usage`; only a core built with an account answers it.
+    @discardableResult
+    public func accountsUsage(_ params: AccountsUsageParams) async throws -> AccountsUsage {
+        try await call(CoreMethod.accountsUsage, params)
     }
 
     /// `uploader.disconnect`; only a core built with an account answers it.
