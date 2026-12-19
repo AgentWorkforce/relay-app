@@ -195,6 +195,14 @@ pub struct ClaudeAccountAdded {
     pub path: String,
 }
 
+/// `codex_account.add`: the home (`CODEX_HOME`) another Codex account signs
+/// in to. Agent Relay watches it once it holds the login, as a `.codex-<n>`
+/// beside the default, shared unless turned off.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct CodexAccountAdded {
+    pub path: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(extend("x-fallback" = "checking"))]

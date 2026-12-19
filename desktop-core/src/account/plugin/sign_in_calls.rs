@@ -1,8 +1,17 @@
 //! The person's provider sign-ins, as account plugin methods.
 
 use super::*;
+use agent_relay_node::relay::protocol::ErrorKind;
 
-/// `claude_cloud.sign_in`: opens Claude Code's own sign-in for the person.
+/// The methods [`claude_sign_in_call`] answers.
+const SIGN_IN_METHODS: &[&str] = &[
+    method::ClaudeCloudSignIn::NAME,
+    method::ClaudeAccountAdd::NAME,
+    method::CodexAccountAdd::NAME,
+];
+
+/// `claude_cloud.sign_in`, `claude_account.add` and `codex_account.add`:
+/// open Claude Code's or Codex's own sign-in for the person.
 /// An agent session on this computer is refused, as for the person's other
 /// controls: the person asks for it in Settings.
 pub(super) async fn claude_sign_in_call(
@@ -11,8 +20,7 @@ pub(super) async fn claude_sign_in_call(
     method: &str,
     raw: Value,
 ) -> Option<Result<Value, RpcError>> {
-    use agent_relay_node::relay::protocol::ErrorKind;
-    if method != method::ClaudeCloudSignIn::NAME && method != method::ClaudeAccountAdd::NAME {
+    if !SIGN_IN_METHODS.contains(&method) {
         return None;
     }
     if let Err(refused) =
@@ -21,28 +29,51 @@ pub(super) async fn claude_sign_in_call(
         return Some(Err(refused));
     }
     let home = core.config().home.clone();
-    if method == method::ClaudeAccountAdd::NAME {
-        return Some(
-            answer::<method::ClaudeAccountAdd, _>(raw, |_| async move {
-                tokio::task::spawn_blocking(move || crate::claude_sign_in::start_account(&home))
-                    .await
-                    .unwrap_or_else(|_| Err(crate::claude_sign_in::NOT_STARTED.to_string()))
-                    .map(|folder| crate::contract::account::ClaudeAccountAdded {
-                        path: folder.to_string_lossy().into_owned(),
-                    })
-                    .map_err(|reason| RpcError::new(ErrorKind::Refused, reason))
+    Some(if method == method::CodexAccountAdd::NAME {
+        codex_account_add(home, raw).await
+    } else if method == method::ClaudeAccountAdd::NAME {
+        claude_account_add(home, raw).await
+    } else {
+        claude_cloud_sign_in(home, raw).await
+    })
+}
+
+/// `codex_account.add`: a new Codex home and `codex login` for it.
+async fn codex_account_add(home: PathBuf, raw: Value) -> Result<Value, RpcError> {
+    answer::<method::CodexAccountAdd, _>(raw, |_| async move {
+        tokio::task::spawn_blocking(move || crate::codex_sign_in::start_account(&home))
+            .await
+            .unwrap_or_else(|_| Err(crate::codex_sign_in::NOT_STARTED.to_string()))
+            .map(|folder| crate::contract::account::CodexAccountAdded {
+                path: folder.to_string_lossy().into_owned(),
             })
-            .await,
-        );
-    }
-    Some(
-        answer::<method::ClaudeCloudSignIn, _>(raw, |_| async move {
-            tokio::task::spawn_blocking(move || crate::claude_sign_in::start(&home))
-                .await
-                .unwrap_or_else(|_| Err(crate::claude_sign_in::NOT_STARTED.to_string()))
-                .map(|()| Done {})
-                .map_err(|reason| RpcError::new(ErrorKind::Refused, reason))
-        })
-        .await,
-    )
+            .map_err(|reason| RpcError::new(ErrorKind::Refused, reason))
+    })
+    .await
+}
+
+/// `claude_account.add`: a new Claude Code folder and its sign-in.
+async fn claude_account_add(home: PathBuf, raw: Value) -> Result<Value, RpcError> {
+    answer::<method::ClaudeAccountAdd, _>(raw, |_| async move {
+        tokio::task::spawn_blocking(move || crate::claude_sign_in::start_account(&home))
+            .await
+            .unwrap_or_else(|_| Err(crate::claude_sign_in::NOT_STARTED.to_string()))
+            .map(|folder| crate::contract::account::ClaudeAccountAdded {
+                path: folder.to_string_lossy().into_owned(),
+            })
+            .map_err(|reason| RpcError::new(ErrorKind::Refused, reason))
+    })
+    .await
+}
+
+/// `claude_cloud.sign_in`: Claude Code's own sign-in for the default login.
+async fn claude_cloud_sign_in(home: PathBuf, raw: Value) -> Result<Value, RpcError> {
+    answer::<method::ClaudeCloudSignIn, _>(raw, |_| async move {
+        tokio::task::spawn_blocking(move || crate::claude_sign_in::start(&home))
+            .await
+            .unwrap_or_else(|_| Err(crate::claude_sign_in::NOT_STARTED.to_string()))
+            .map(|()| Done {})
+            .map_err(|reason| RpcError::new(ErrorKind::Refused, reason))
+    })
+    .await
 }

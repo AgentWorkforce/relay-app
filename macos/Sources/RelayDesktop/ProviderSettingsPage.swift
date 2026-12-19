@@ -30,6 +30,9 @@ struct ProviderSettingsPage: View {
                 if ["grok", "opencode", "devin", "cursor", "codex", "openclaw", "hermes", "antigravity"].contains(provider.id) {
                     RelaySettingsSection(providerID: provider.id, relay: model.relay)
                 }
+                if provider.id == "codex" {
+                    CodexAccountsSection()
+                }
                 if provider.id == "claude" {
                     if let folders = model.settings?.claudeConfigDirs {
                         ClaudeFoldersSection(folders: folders, isExpanded: disclosure(provider.id, "folders"))

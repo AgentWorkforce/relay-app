@@ -86,6 +86,7 @@ public enum CoreMethod {
     public static let uploaderCompact = "uploader.compact"
     public static let claudeCloudSignIn = "claude_cloud.sign_in"
     public static let claudeAccountAdd = "claude_account.add"
+    public static let codexAccountAdd = "codex_account.add"
     public static let uploaderDisconnect = "uploader.disconnect"
     public static let uploaderSharingSet = "uploader.sharing.set"
     public static let uploaderSharingPreview = "uploader.sharing.preview"
@@ -2744,6 +2745,31 @@ public struct CloudTranscriptParams: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.cursor, forKey: .cursor)
         try c.encodeIfPresent(self.limit, forKey: .limit)
         try c.encode(self.sessionId, forKey: .sessionId)
+    }
+}
+
+/// `codex_account.add`: the home (`CODEX_HOME`) another Codex account signs
+/// in to. Agent Relay watches it once it holds the login, as a `.codex-<n>`
+/// beside the default, shared unless turned off.
+public struct CodexAccountAdded: Codable, Equatable, Hashable, Sendable {
+    public let path: String
+
+    public init(path: String) {
+        self.path = path
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case path
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = try c.decode(String.self, forKey: .path)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.path, forKey: .path)
     }
 }
 
@@ -14438,6 +14464,12 @@ extension CoreClient {
     @discardableResult
     public func claudeAccountAdd() async throws -> ClaudeAccountAdded {
         try await call(CoreMethod.claudeAccountAdd, NoParams())
+    }
+
+    /// `codex_account.add`; only a core built with an account answers it.
+    @discardableResult
+    public func codexAccountAdd() async throws -> CodexAccountAdded {
+        try await call(CoreMethod.codexAccountAdd, NoParams())
     }
 
     /// `uploader.disconnect`; only a core built with an account answers it.
