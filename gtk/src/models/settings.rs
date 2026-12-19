@@ -452,6 +452,71 @@ pub fn codex_account_sign_in_opened(path: &str, home: &str) -> String {
         claude_folder_display_path(path, home)
     )
 }
+/// Another account for a provider whose login lives in a folder one
+/// variable moves (`provider_account.add`): Grok, Copilot CLI and Pi. The
+/// Mac's `ProviderAccounts` matches this word for word.
+const PROVIDER_ACCOUNTS: &[(&str, &str, &str, &str)] = &[
+    (
+        "grok",
+        "Grok",
+        "GROK_HOME",
+        "config.toml, AGENTS.md, hooks, plugins and skills",
+    ),
+    (
+        "copilot",
+        "Copilot CLI",
+        "COPILOT_HOME",
+        "settings, MCP servers, instructions, hooks, skills, agents and extensions",
+    ),
+    (
+        "pi",
+        "Pi",
+        "PI_CODING_AGENT_DIR",
+        "settings, AGENTS.md, MCP servers, extensions, skills, prompts and themes",
+    ),
+];
+pub const PROVIDER_ACCOUNTS_SECTION: &str = "Accounts";
+
+fn provider_account(id: &str) -> Option<&'static (&'static str, &'static str, &'static str, &'static str)> {
+    PROVIDER_ACCOUNTS.iter().find(|provider| provider.0 == id)
+}
+
+/// Whether Settings offers another account for `id`.
+pub fn provider_account_supported(id: &str) -> bool {
+    provider_account(id).is_some()
+}
+
+fn provider_account_name(id: &str) -> &str {
+    provider_account(id).map_or(id, |provider| provider.1)
+}
+
+pub fn provider_account_title(id: &str) -> String {
+    format!("{} accounts", provider_account_name(id))
+}
+
+pub fn provider_account_detail(id: &str) -> String {
+    provider_account(id).map_or_else(String::new, |(_, name, variable, shares)| {
+        format!("Sign in to another {name} account. Agent Relay makes a {name} folder for it ({variable}) and shares your {shares} with it. Each account keeps its own login.")
+    })
+}
+
+pub fn provider_account_add(id: &str) -> String {
+    format!("Add {} Account…", provider_account_name(id))
+}
+
+pub fn provider_account_add_help(id: &str) -> String {
+    let name = provider_account_name(id);
+    format!("Sign in to another {name} account in a {name} folder of its own")
+}
+
+/// The line shown once the account's sign-in opens: `run` is the command
+/// that uses it, as the core worded it.
+pub fn provider_account_sign_in_opened(id: &str, run: &str) -> String {
+    format!(
+        "Finish signing in to {} in the window that opened. Then run {run} to use this account.",
+        provider_account_name(id)
+    )
+}
 pub const CLAUDE_FOLDERS_REMOVE: &str = "Remove";
 pub const CLAUDE_FOLDERS_SHARE_HELP: &str =
     "Share this folder's sessions: put them on the relay and upload them";

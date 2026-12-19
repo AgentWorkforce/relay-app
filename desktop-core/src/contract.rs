@@ -89,6 +89,10 @@ methods! {
     // Adds another Codex account: a new `.codex-<n>` home beside the
     // person's Codex home, and Codex's own sign-in (`codex login`) for it.
     CodexAccountAdd = "codex_account.add", NoParams => account::CodexAccountAdded;
+    // Adds another account for a provider whose login lives in a folder
+    // one variable moves (Grok, Copilot CLI, Pi): a new `<folder>-<n>` and
+    // the provider's own sign-in for it.
+    ProviderAccountAdd = "provider_account.add", account::ProviderAccountParams => account::ProviderAccountAdded;
     UploaderDisconnect = "uploader.disconnect", NoParams => UploaderDisconnected;
     UploaderSharingSet = "uploader.sharing.set", SharingParams => SharingChanged;
     // What `uploader.sharing.set` would do, changing nothing: refused as it
