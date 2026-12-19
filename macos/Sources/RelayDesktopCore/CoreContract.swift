@@ -87,6 +87,7 @@ public enum CoreMethod {
     public static let claudeCloudSignIn = "claude_cloud.sign_in"
     public static let claudeAccountAdd = "claude_account.add"
     public static let codexAccountAdd = "codex_account.add"
+    public static let providerAccountAdd = "provider_account.add"
     public static let uploaderDisconnect = "uploader.disconnect"
     public static let uploaderSharingSet = "uploader.sharing.set"
     public static let uploaderSharingPreview = "uploader.sharing.preview"
@@ -7319,6 +7320,59 @@ public struct ProposeParams: Codable, Equatable, Hashable, Sendable {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.description, forKey: .description)
         try c.encode(self.userId, forKey: .userId)
+    }
+}
+
+/// `provider_account.add`: the folder the new account signs in to, and the
+/// command that uses it (`GROK_HOME=… grok`).
+public struct ProviderAccountAdded: Codable, Equatable, Hashable, Sendable {
+    public let path: String
+    public let run: String
+
+    public init(path: String, run: String) {
+        self.path = path
+        self.run = run
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case path
+        case run
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = try c.decode(String.self, forKey: .path)
+        self.run = try c.decode(String.self, forKey: .run)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.path, forKey: .path)
+        try c.encode(self.run, forKey: .run)
+    }
+}
+
+/// `provider_account.add`: the provider (`grok`, `copilot`, `pi`) to add
+/// another account for.
+public struct ProviderAccountParams: Codable, Equatable, Hashable, Sendable {
+    public let provider: String
+
+    public init(provider: String) {
+        self.provider = provider
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case provider
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.provider = try c.decode(String.self, forKey: .provider)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.provider, forKey: .provider)
     }
 }
 
@@ -14564,6 +14618,12 @@ extension CoreClient {
     @discardableResult
     public func codexAccountAdd() async throws -> CodexAccountAdded {
         try await call(CoreMethod.codexAccountAdd, NoParams())
+    }
+
+    /// `provider_account.add`; only a core built with an account answers it.
+    @discardableResult
+    public func providerAccountAdd(_ params: ProviderAccountParams) async throws -> ProviderAccountAdded {
+        try await call(CoreMethod.providerAccountAdd, params)
     }
 
     /// `uploader.disconnect`; only a core built with an account answers it.

@@ -177,6 +177,9 @@ impl App {
         if id == "codex" {
             column.append(&self.codex_accounts_section());
         }
+        if crate::models::provider_account_supported(id) {
+            column.append(&self.provider_accounts_section(id));
+        }
         if id == "claude" {
             self.claude_provider_preferences(column);
         }

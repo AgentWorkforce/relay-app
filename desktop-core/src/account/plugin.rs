@@ -716,6 +716,18 @@ mod tests {
         .unwrap_err();
         assert_eq!(refused.data.kind, ErrorKind::Refused);
         assert!(!home.join(".codex-2").exists());
+        // And adding an account for another provider.
+        let refused = claude_sign_in_call(
+            &core,
+            &context,
+            method::ProviderAccountAdd::NAME,
+            serde_json::json!({"provider": "grok"}),
+        )
+        .await
+        .expect("provider_account.add is answered")
+        .unwrap_err();
+        assert_eq!(refused.data.kind, ErrorKind::Refused);
+        assert!(!home.join(".grok-2").exists());
         assert!(claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
             .await
             .is_none());
