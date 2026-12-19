@@ -36,6 +36,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Linux: Add Claude Account… makes the account's folder and shows the command to run.** Agent Relay cannot open a terminal on Linux, so it makes the `~/.claude-<n>` folder with your shared settings and shows the `CLAUDE_CONFIG_DIR=… claude auth login` command that signs in to it.
 
+- **macOS, Linux and Windows:** Spawned Codex chats now explain when missing ownership at launch prevents a hosted join. Spawned Claude chats report that hosted tools are unavailable instead of asking you to retry.
+
 - **macOS, Linux and Windows: Codex joins wait for Cloud to accept the exact chat.** Agent Relay does not report a successful join when Cloud skips that chat's identity. Temporary skips retry soon; ownership and invalid Codex sender refusals wait for the normal refresh.
 
 - **macOS, Linux and Windows: spawned Codex identity sync requires spawn-time ownership.** Agent Relay admits a spawned Codex identity only with a verified spawn-time owner binding. Spawns without that binding remain excluded until their provenance is available.

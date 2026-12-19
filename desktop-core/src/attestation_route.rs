@@ -505,7 +505,17 @@ fn check_registration(
             .is_none_or(|registration| registration.display_name() != name)
     });
     require_matching_name(mismatch, outbound.core.allows_self_registration())?;
-    registration.ok_or_else(OutboundError::not_registered)?;
+    let registration = registration.ok_or_else(OutboundError::not_registered)?;
+    // The scoped spawn protocol only accepts Codex. An ordinary Claude
+    // proof would give the worker the wrong authority. Use the hook's
+    // permanent refusal path so it doesn't keep retrying a missing proof.
+    if registration.spawn.is_some() {
+        return Err(OutboundError::new(
+            409,
+            "handoff_refused",
+            "This version of Agent Relay does not support hosted tools for spawned Claude chats. Report the blocked task to the agent that started this chat.",
+        ));
+    }
     Ok(())
 }
 
