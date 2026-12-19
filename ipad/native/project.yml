@@ -109,7 +109,7 @@ targets:
           RELAY_VOICE_CALL_ENABLED: "YES"
           RELAY_SUMMARY_SEARCH_ENABLED: "NO"
         Staging Debug:
-          CURRENT_PROJECT_VERSION: "75"
+          CURRENT_PROJECT_VERSION: "76"
           PRODUCT_BUNDLE_IDENTIFIER: com.agentworkforce.relayipad.alpha
           INFOPLIST_KEY_CFBundleDisplayName: Agent Relay Alpha
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) DEBUG RELAY_STAGING
@@ -117,7 +117,7 @@ targets:
           RELAY_VOICE_CALL_ENABLED: "YES"
           RELAY_SUMMARY_SEARCH_ENABLED: "YES"
         Staging Release:
-          CURRENT_PROJECT_VERSION: "75"
+          CURRENT_PROJECT_VERSION: "76"
           PRODUCT_BUNDLE_IDENTIFIER: com.agentworkforce.relayipad.alpha
           INFOPLIST_KEY_CFBundleDisplayName: Agent Relay Alpha
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) RELAY_STAGING
