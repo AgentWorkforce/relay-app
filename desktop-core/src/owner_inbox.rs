@@ -516,7 +516,7 @@ impl Inbox {
             CloudError::Status {
                 status: 404 | 501, ..
             } => (Status::Unavailable, ROUTE_OFF_BACKOFF),
-            CloudError::Status { .. } | CloudError::Unreachable => {
+            CloudError::Status { .. } | CloudError::Unreachable | CloudError::AccessBlocked(_) => {
                 state.failures = state.failures.saturating_add(1);
                 let doubled = BACKOFF.saturating_mul(1 << state.failures.min(5).saturating_sub(1));
                 (Status::Offline, doubled.min(BACKOFF_MAX))
@@ -555,6 +555,7 @@ fn kind_of(error: &CloudError) -> String {
         CloudError::GateOnly { .. } => "gate-only".into(),
         CloudError::Status { status, .. } => status.to_string(),
         CloudError::Unreachable => "unreachable".into(),
+        CloudError::AccessBlocked(_) => "access blocked".into(),
     }
 }
 

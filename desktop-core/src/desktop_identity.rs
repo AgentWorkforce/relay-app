@@ -1074,6 +1074,7 @@ mod tests {
                     taken_over_at: None,
                     task_unconfirmed: None,
                     gate_launch: false,
+                    approval_profile_defaulted: false,
                     approval_profile: None,
                     codex_full_access: false,
                 });

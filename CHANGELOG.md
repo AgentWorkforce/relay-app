@@ -15,6 +15,20 @@ whose `## Unreleased` section has no bullet stops before building.
 ## Unreleased
 
 - **Relay now prompts you to renew older Desktop sign-ins on self-hosted workspaces.** On macOS, Linux and Windows, provider setup recognizes when a new browser sign-in is required.
+- **macOS, Linux and Windows: chats from every Codex account go on the relay.** Agent Relay now watches each Codex home, not only `~/.codex`: the `.codex-<name>` folders beside it that hold a Codex login or Codex's state (such as one made by **Add Codex Account…**), homes listed in `AGENT_RELAY_CODEX_HOMES` and the `CODEX_HOME` of a running Codex. Each is shared unless you turn it off, and messages to a Codex chat are delivered through the home it runs in. On Linux, a Codex installed under any watched home is trusted too.
+
+- **macOS, Linux and Windows: agents spawned by another agent ask that agent, not you, for approvals.** When a spawn does not say how approvals work, Agent Relay uses full access where you turned it on for that tool, and otherwise sends each approvable request to the spawning agent only. You get one only if you turned approvals from the spawning agent off, or the spawning agent is gone. Codex full access now also covers MCP tool calls. Spawned agents can act on their verified spawner's requests and answer its thread replies.
+
+- **macOS, Linux and Windows: read receipts for Codex chats come from Codex's own input events,** so a message shows as read once that chat has actually taken it in.
+
+- **Windows: Claude Code's Agent Relay hooks run without Git Bash.** Claude Code runs hooks in PowerShell when Git Bash is missing, and the hooks failed to start there; they now run directly. Copilot CLI hooks also start directly, and each Copilot profile's hooks reach their own socket.
+
+- **Windows: more Codex and T3 chats can go on the relay.** Codex app chats are delivered through Codex's queue, T3 chats started through npm wrappers are recognized, and older Codex chats in Orca stay visible and reachable for messages while idle.
+
+- **macOS, Linux and Windows: Desktop chats are linked again after you move to another workspace,** keeping their names and preferences.
+
+- **macOS: Copilot chats in VS Code are recognized when VS Code uses Microsoft's Copilot SDK.**
+
 - **macOS and Windows: add another Codex account from Settings.** **Add Codex Account…** under Settings › Providers › Codex › Accounts makes a new `~/.codex-<n>` Codex home, shares your `AGENTS.md`, `AGENTS.override.md`, prompts and skills with it, starts it with a copy of your `config.toml` (without login settings, hook trust or Agent Relay's own MCP entries, which each home gets for itself), and opens Codex's own sign-in (`codex login`) for it. Each account keeps its own login; Agent Relay never reads or copies one, and API-key and access-token variables are cleared for the sign-in.
 
 - **Linux: Add Codex Account… makes the account's home and shows the command to run.** Agent Relay cannot open a terminal on Linux, so it makes the `~/.codex-<n>` home with your shared setup and shows the `CODEX_HOME=… codex login` command that signs in to it.

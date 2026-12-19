@@ -199,7 +199,9 @@ fn refusal(error: &CloudError, kind: OwnerInboxKind) -> RpcError {
         CloudError::Status { status, .. } if *status >= 500 => {
             RpcError::new(ErrorKind::CloudFailed, error.to_string())
         }
-        CloudError::Unreachable => RpcError::new(ErrorKind::CloudFailed, error.to_string()),
+        CloudError::Unreachable | CloudError::AccessBlocked(_) => {
+            RpcError::new(ErrorKind::CloudFailed, error.to_string())
+        }
         CloudError::Status { .. } | CloudError::GateOnly { .. } => {
             RpcError::new(ErrorKind::CloudRefused, error.to_string())
         }
