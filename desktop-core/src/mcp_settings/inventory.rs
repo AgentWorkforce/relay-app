@@ -1,6 +1,6 @@
 use super::*;
 use crate::contract::tool_integrations::{ToolIntegration, ToolsReport};
-use toml_edit::{DocumentMut, Item};
+use toml_edit::DocumentMut;
 mod capabilities;
 mod removal;
 use capabilities::capabilities;
@@ -288,41 +288,7 @@ impl Installer {
             return (proof.present, proof.configured);
         }
         if id == "codex" {
-            let expected_helper = helper.and_then(|command| {
-                codex_header_helper::expected(
-                    &self.codex.home,
-                    self.helper.server(),
-                    &format!("{command} --provider codex"),
-                )
-                .ok()
-            });
-            let legacy_helper = helper;
-            let helper = expected_helper.as_deref();
-            let present_entry = |server: &Item| {
-                let old = server.get("http_headers_helper").and_then(Item::as_str);
-                if old.and_then(codex_header_helper::scope).is_some() {
-                    recognized::toml(server, endpoint, helper)
-                } else {
-                    legacy_helper
-                        .is_some_and(|legacy| recognized::toml(server, endpoint, Some(legacy)))
-                }
-            };
-            let document = fs::read_to_string(self.codex.home.join("config.toml"))
-                .ok()
-                .and_then(|text| text.parse::<DocumentMut>().ok());
-            let entries = document
-                .as_ref()
-                .and_then(|doc| doc.get("mcp_servers"))
-                .and_then(Item::as_table_like);
-            let present = entries.is_some_and(|s| s.iter().any(|(_, s)| present_entry(s)));
-            let configured = self.helper_usable()
-                && entries.is_some_and(|servers| {
-                    servers.iter().filter(|(_, s)| present_entry(s)).count() == 1
-                        && servers
-                            .get(self.helper.server())
-                            .is_some_and(|server| verification::codex(server, endpoint, helper))
-                });
-            return (present, configured);
+            return self.codex_proof(endpoint, helper);
         }
         let paths = self.json_paths(id);
         let roots: std::collections::BTreeMap<PathBuf, Value> = paths
@@ -374,7 +340,7 @@ impl Installer {
             return self.native_proof(id, None).err();
         }
         let paths = if id == "codex" {
-            vec![self.codex.home.join("config.toml")]
+            self.codex_config_paths()
         } else {
             self.json_paths(id)
         };

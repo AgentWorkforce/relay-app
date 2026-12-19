@@ -53,47 +53,4 @@ impl Installer {
         }
         Ok(())
     }
-
-    fn remove_codex(&self, endpoint: Option<&str>, helper: Option<&str>) {
-        let _ = files::update(&self.codex.home.join("config.toml"), |text| {
-            let mut doc = text.parse::<DocumentMut>().ok()?;
-            let servers = doc.get_mut("mcp_servers")?.as_table_like_mut()?;
-            let aliases: Vec<_> = servers
-                .iter()
-                .filter(|(_, s)| recognized::toml(s, endpoint, helper))
-                .map(|(name, _)| name.to_string())
-                .collect();
-            if aliases.is_empty() {
-                return None;
-            }
-            if !aliases
-                .iter()
-                .all(|alias| self.clear_codex_auth(servers.get(alias), alias, endpoint, helper))
-            {
-                return None;
-            }
-            for alias in aliases {
-                servers.remove(&alias);
-            }
-            Some(doc.to_string())
-        });
-    }
-
-    fn clear_codex_auth(
-        &self,
-        server: Option<&Item>,
-        alias: &str,
-        endpoint: Option<&str>,
-        helper: Option<&str>,
-    ) -> bool {
-        let managed = server
-            .and_then(|s| s.get("http_headers_helper"))
-            .and_then(Item::as_str)
-            .is_some_and(|old| helper.is_some_and(|expected| managed_helper(old, expected)));
-        let hosted = server
-            .and_then(|s| s.get("url"))
-            .and_then(Item::as_str)
-            .is_some_and(|url| recognized::endpoint(url, endpoint));
-        managed || !hosted || logout::run(&self.codex, alias)
-    }
 }
