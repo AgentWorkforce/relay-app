@@ -339,10 +339,9 @@ pub struct State {
     /// for which provider.
     pub provider_account_note: Option<(String, String)>,
     pub provider_account_error: Option<(String, String)>,
-    /// Each account's usage (`accounts.usage`), once read, and whether a
-    /// read is under way.
-    pub accounts_usage: Option<agent_relay_desktop_core::contract::account::AccountsUsage>,
-    pub accounts_usage_reading: bool,
+    /// Each account's usage (`accounts.usage`) and the Usage sections that
+    /// show it, which its answer updates in place.
+    pub accounts_usage: super::settings_account_usage::AccountUsageView,
     /// `None` until `settings.get` answers. What is shown: the confirmed
     /// values with every pending change applied in order.
     pub settings: Option<SettingsValues>,

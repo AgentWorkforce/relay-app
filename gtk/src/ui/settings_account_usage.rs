@@ -1,37 +1,78 @@
 //! Claude Code and Codex › Usage: each account's subscription usage
-//! (`accounts.usage`), one row per account, read when the page first shows
-//! and again on Refresh, as on the Mac.
+//! (`accounts.usage`), one row per account, read once when a Usage section
+//! first shows and again on Refresh. The read runs off the UI thread and its
+//! answer refills only the Usage sections: no settings page is rebuilt.
 
 use super::app::App;
 use super::widgets::{
-    self, button, hbox, settings_divider, settings_row, settings_section, text, LabelStyle,
+    self, button, hbox, settings_divider, settings_row, settings_section, text, vbox, LabelStyle,
 };
 use crate::models::{
     account_usage_line, claude_folder_display_path, ACCOUNT_USAGE_DETAIL, ACCOUNT_USAGE_READING,
-    ACCOUNT_USAGE_REFRESH, ACCOUNT_USAGE_SECTION,
+    ACCOUNT_USAGE_REFRESH, ACCOUNT_USAGE_SECTION, ACCOUNT_USAGE_UNAVAILABLE,
 };
-use agent_relay_desktop_core::contract::account::AccountsUsageParams;
+use agent_relay_desktop_core::contract::account::{AccountsUsage, AccountsUsageParams};
+use agent_relay_desktop_core::contract::method::AccountsUsageRead;
+use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
 
+/// What the Usage sections show, and the sections themselves.
+#[derive(Default)]
+pub struct AccountUsageView {
+    usage: Option<AccountsUsage>,
+    /// The last read failed (an older core, say); Refresh asks again.
+    failed: bool,
+    reading: bool,
+    /// A read was started this run: a section only asks the first time, so
+    /// rebuilding a page never asks again.
+    asked: bool,
+    /// Each section's body, by provider, refilled when an answer arrives.
+    bodies: Vec<(String, glib::WeakRef<gtk::Box>)>,
+}
+
 impl App {
-    /// The Usage section for `provider` (`claude`, `codex`). The first time
-    /// it shows, it asks the core for every account's usage.
+    /// The Usage section for `provider` (`claude`, `codex`). The first one
+    /// built asks the core for every account's usage; the answer fills this
+    /// section in place, without rebuilding the page.
     pub(super) fn account_usage_section(&self, provider: &str) -> gtk::Box {
-        let (usage, reading) =
-            self.with_state(|state| (state.accounts_usage.clone(), state.accounts_usage_reading));
-        if usage.is_none() && !reading {
+        let (section, group) = settings_section(ACCOUNT_USAGE_SECTION, Some(ACCOUNT_USAGE_DETAIL));
+        let body = vbox(0, &[]);
+        group.append(&body);
+        let ask = self.update_state(|state| {
+            let view = &mut state.accounts_usage;
+            view.bodies.retain(|(_, body)| body.upgrade().is_some());
+            view.bodies.push((provider.to_string(), body.downgrade()));
+            !std::mem::replace(&mut view.asked, true)
+        });
+        self.fill_account_usage(provider, &body);
+        if ask {
             self.read_accounts_usage(false);
         }
-        let (section, group) = settings_section(ACCOUNT_USAGE_SECTION, Some(ACCOUNT_USAGE_DETAIL));
+        section
+    }
+
+    /// `body`'s rows: each of `provider`'s accounts, or why there are none,
+    /// and Refresh.
+    fn fill_account_usage(&self, provider: &str, body: &gtk::Box) {
+        widgets::clear(body);
+        let (usage, failed, reading) = self.with_state(|state| {
+            let view = &state.accounts_usage;
+            (view.usage.clone(), view.failed, view.reading)
+        });
         let home = std::env::var("HOME").unwrap_or_default();
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as i64);
-        if usage.is_none() {
-            let line = text(ACCOUNT_USAGE_READING, &["settings-row-detail"]).wrapped();
+        let status = match (&usage, failed) {
+            (None, true) => Some(ACCOUNT_USAGE_UNAVAILABLE),
+            (None, false) => Some(ACCOUNT_USAGE_READING),
+            _ => None,
+        };
+        if let Some(status) = status {
+            let line = text(status, &["settings-row-detail"]).wrapped();
             widgets::pad(&line, 16, None, None);
-            group.append(&line);
+            body.append(&line);
         }
         let accounts = usage
             .map(|usage| usage.accounts)
@@ -40,7 +81,7 @@ impl App {
             .filter(|account| account.provider == provider);
         for (index, account) in accounts.enumerate() {
             if index > 0 {
-                settings_divider(&group, 62);
+                settings_divider(body, 62);
             }
             let (row, _) = settings_row(
                 &claude_folder_display_path(&account.path, &home),
@@ -50,42 +91,61 @@ impl App {
                 &[],
             );
             row.set_tooltip_text(Some(&account.path));
-            group.append(&row);
+            body.append(&row);
         }
-        settings_divider(&group, 62);
-        let refresh = button(
-            if reading {
-                ACCOUNT_USAGE_READING
-            } else {
-                ACCOUNT_USAGE_REFRESH
-            },
-            &[],
-            self.on(|app| app.read_accounts_usage(true)),
-        );
+        settings_divider(body, 62);
+        body.append(&self.account_usage_footer(reading));
+    }
+
+    fn account_usage_footer(&self, reading: bool) -> gtk::Box {
+        let label = if reading {
+            ACCOUNT_USAGE_READING
+        } else {
+            ACCOUNT_USAGE_REFRESH
+        };
+        let refresh = button(label, &[], self.on(|app| app.read_accounts_usage(true)));
         refresh.set_sensitive(!reading);
         let footer = hbox(8, &[]);
         footer.append(&refresh);
         footer.set_halign(gtk::Align::End);
         widgets::pad(&footer, 10, Some(16), None);
-        group.append(&footer);
-        section
+        footer
     }
 
-    /// `accounts.usage`; `refresh` asks for a new reading.
+    /// `accounts.usage`, off the UI thread (`refresh` asks for a new
+    /// reading). Its answer refills only the Usage sections.
     pub fn read_accounts_usage(&self, refresh: bool) {
-        self.update_state(|state| state.accounts_usage_reading = true);
-        self.call::<agent_relay_desktop_core::contract::method::AccountsUsageRead>(
-            AccountsUsageParams { refresh },
-            |app, result| {
-                app.update_state(|state| {
-                    state.accounts_usage_reading = false;
-                    if let Ok(usage) = result {
-                        state.accounts_usage = Some(usage);
-                    }
-                });
-                app.render_settings();
-            },
-        );
+        let started =
+            self.update_state(|state| !std::mem::replace(&mut state.accounts_usage.reading, true));
+        if !started {
+            return;
+        }
+        self.refill_account_usage();
+        self.call::<AccountsUsageRead>(AccountsUsageParams { refresh }, |app, result| {
+            app.update_state(|state| {
+                let view = &mut state.accounts_usage;
+                view.reading = false;
+                view.failed = result.is_err();
+                if let Ok(usage) = result {
+                    view.usage = Some(usage);
+                }
+            });
+            app.refill_account_usage();
+        });
+    }
+
+    /// Refills every Usage section still shown.
+    fn refill_account_usage(&self) {
+        let bodies = self.update_state(|state| {
+            let bodies = &mut state.accounts_usage.bodies;
+            bodies.retain(|(_, body)| body.upgrade().is_some());
+            bodies.clone()
+        });
+        for (provider, body) in bodies {
+            if let Some(body) = body.upgrade() {
+                self.fill_account_usage(&provider, &body);
+            }
+        }
     }
 }
 
