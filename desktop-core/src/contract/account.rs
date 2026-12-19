@@ -188,6 +188,13 @@ pub struct ClaudeCloudHealth {
     pub claude_code_sign_in: bool,
 }
 
+/// `claude_account.add`: the folder another Claude account signs in to.
+/// Agent Relay watches it already, as a `.claude-<n>` beside the default.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ClaudeAccountAdded {
+    pub path: String,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 #[schemars(extend("x-fallback" = "checking"))]

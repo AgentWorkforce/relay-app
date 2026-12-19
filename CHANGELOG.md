@@ -15,6 +15,11 @@ whose `## Unreleased` section has no bullet stops before building.
 ## Unreleased
 
 - **Relay now prompts you to renew older Desktop sign-ins on self-hosted workspaces.** On macOS, Linux and Windows, provider setup recognizes when a new browser sign-in is required.
+- **macOS and Windows: add another Claude account from Settings.** **Add Claude Account…** under Claude Code folders makes a new `~/.claude-<n>` folder, shares your Claude Code settings, `CLAUDE.md`, skills, commands and agents with it, and opens Claude Code's own sign-in for it. Once you sign in, that account's sessions go on the relay and its transcripts upload like your main account's, with nothing else to set up. Each account keeps its own login; Agent Relay never reads or copies one.
+
+- **Linux: Add Claude Account… makes the account's folder and shows the command to run.** Agent Relay cannot open a terminal on Linux, so it makes the `~/.claude-<n>` folder with your shared settings and shows the `CLAUDE_CONFIG_DIR=… claude auth login` command that signs in to it.
+
+- **macOS, Linux and Windows: Codex joins wait for Cloud to accept the exact chat.** Agent Relay does not report a successful join when Cloud skips that chat's identity. Temporary skips retry soon; ownership and invalid Codex sender refusals wait for the normal refresh.
 
 - **Codex can send verified Relay messages from Alpha on macOS, Linux and Windows.** Alpha now requests a Codex-specific credential and keeps its connection separate from other installed Relay builds.
 

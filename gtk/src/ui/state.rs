@@ -355,6 +355,8 @@ pub struct State {
     /// Why the Devin and Cursor CLI hook rows' last changes failed.
     pub hook_errors: crate::models::HookRowErrors,
     pub claude_folders_error: Option<String>,
+    /// What "Add Claude Account…" last opened, shown under the folders.
+    pub claude_account_note: Option<String>,
     /// `None` until `settings.get` answers. What is shown: the confirmed
     /// values with every pending change applied in order.
     pub settings: Option<SettingsValues>,

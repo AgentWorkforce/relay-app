@@ -28,6 +28,7 @@
 //! | `work_groups` | The Topics list's pipeline source: work groups as topics, spawn nesting, open requests, presence |
 //! | `personal_work` | Your work: attested work groups, every member kept, a chat only where verifiably the person's |
 
+mod accounts;
 mod agent_settings;
 mod agents;
 mod antigravity_hooks;
@@ -81,6 +82,7 @@ mod work_groups;
 mod workspace_sidebar;
 
 pub use agent_relay_desktop_core::history::session_model::*;
+pub use accounts::*;
 pub use agent_settings::*;
 pub use agents::*;
 pub use antigravity_hooks::*;

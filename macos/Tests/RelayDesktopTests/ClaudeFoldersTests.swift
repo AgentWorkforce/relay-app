@@ -65,6 +65,14 @@ final class ClaudeFoldersTests: XCTestCase {
         XCTAssertEqual(ClaudeFolders.displayPath("/opt/claude", home: ""), "/opt/claude")
     }
 
+    func testAddingAClaudeAccountIsWordedAsOnLinux() {
+        XCTAssertEqual(ClaudeFolders.addAccountLabel, "Add Claude Account…")
+        XCTAssertEqual(ClaudeFolders.addAccountHelp,
+                       "Sign in to another Claude account. Agent Relay makes a Claude Code folder for it, shares your settings and skills with it, and puts its sessions on the relay")
+        XCTAssertEqual(ClaudeFolders.accountSignInOpened("/Users/m/.claude-2", home: "/Users/m"),
+                       "Finish signing in to Claude Code in the window that opened. Agent Relay uses ~/.claude-2 for this account once you have signed in.")
+    }
+
     func testWordingMatchesLinux() {
         XCTAssertEqual(ClaudeFolders.title, "Claude Code folders")
         XCTAssertEqual(ClaudeFolders.detail,

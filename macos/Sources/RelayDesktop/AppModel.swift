@@ -3269,6 +3269,16 @@ final class AppModel {
         }
     }
 
+    /// Adds another Claude account (`claude_account.add`): the folder it
+    /// signs in to, or the core's refusal as it worded it.
+    func addClaudeAccount() async -> Result<String, ClaudeAccountRefusal> {
+        do {
+            return .success(try await client.claudeAccountAdd().path)
+        } catch {
+            return .failure(ClaudeAccountRefusal(message: error.localizedDescription))
+        }
+    }
+
     /// Whether the person's OpenClaw agents can use Agent Relay's tools
     /// (`openclaw.relay_tools.status`); a failed read says why, as the core
     /// worded it.
@@ -3409,4 +3419,9 @@ final class AppModel {
         let event = TelemetryEvent(failure: failure, operation: operation, outcome: outcome, surface: surface)
         Task { try? await client.telemetryRecord(event) }
     }
+}
+
+/// Why `claude_account.add` did not open a sign-in, as the core worded it.
+struct ClaudeAccountRefusal: Error, Equatable {
+    let message: String
 }

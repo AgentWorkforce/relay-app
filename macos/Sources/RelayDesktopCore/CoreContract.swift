@@ -84,6 +84,7 @@ public enum CoreMethod {
     public static let uploaderRetry = "uploader.retry"
     public static let uploaderCompact = "uploader.compact"
     public static let claudeCloudSignIn = "claude_cloud.sign_in"
+    public static let claudeAccountAdd = "claude_account.add"
     public static let uploaderDisconnect = "uploader.disconnect"
     public static let uploaderSharingSet = "uploader.sharing.set"
     public static let uploaderSharingPreview = "uploader.sharing.preview"
@@ -2237,6 +2238,30 @@ public struct ChatSendParams: Codable, Equatable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.text, forKey: .text)
+    }
+}
+
+/// `claude_account.add`: the folder another Claude account signs in to.
+/// Agent Relay watches it already, as a `.claude-<n>` beside the default.
+public struct ClaudeAccountAdded: Codable, Equatable, Hashable, Sendable {
+    public let path: String
+
+    public init(path: String) {
+        self.path = path
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case path
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.path = try c.decode(String.self, forKey: .path)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.path, forKey: .path)
     }
 }
 
@@ -14987,6 +15012,12 @@ extension CoreClient {
     @discardableResult
     public func claudeCloudSignIn() async throws -> Done {
         try await call(CoreMethod.claudeCloudSignIn, NoParams())
+    }
+
+    /// `claude_account.add`; only a core built with an account answers it.
+    @discardableResult
+    public func claudeAccountAdd() async throws -> ClaudeAccountAdded {
+        try await call(CoreMethod.claudeAccountAdd, NoParams())
     }
 
     /// `uploader.disconnect`; only a core built with an account answers it.

@@ -14,6 +14,7 @@ struct ClaudeFoldersSection: View {
     @Binding var isExpanded: Bool
     @Environment(AppModel.self) private var model
     @State private var error: String?
+    @State private var accountNote: String?
 
     /// How many watched folders are shared, in a few words.
     static func summary(_ folders: [ClaudeConfigDir]) -> String {
@@ -30,6 +31,14 @@ struct ClaudeFoldersSection: View {
                 disclosureRow
                 if isExpanded { folderRows }
                 cloudRow
+                if let accountNote {
+                    SettingsDivider()
+                    Label(accountNote, systemImage: "person.crop.circle.badge.plus")
+                        .zoomFont(.footnote).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .zoomPadding(16)
+                }
                 if let error {
                     SettingsDivider()
                     Label(error, systemImage: "exclamationmark.circle.fill")
@@ -103,6 +112,8 @@ struct ClaudeFoldersSection: View {
         SettingsDivider()
         HStack {
             Spacer(minLength: 0)
+            Button(ClaudeFolders.addAccountLabel) { addAccount() }
+                .help(ClaudeFolders.addAccountHelp)
             Button(ClaudeFolders.addLabel) { chooseFolder() }
                 .help(ClaudeFolders.addHelp)
         }
@@ -161,6 +172,19 @@ struct ClaudeFoldersSection: View {
         panel.directoryURL = URL(fileURLWithPath: NSHomeDirectory())
         guard panel.runModal() == .OK, let url = panel.url else { return }
         set(ClaudeFolders.adding(url.path, to: folders))
+    }
+
+    private func addAccount() {
+        Task {
+            switch await model.addClaudeAccount() {
+            case .success(let path):
+                error = nil
+                accountNote = ClaudeFolders.accountSignInOpened(path, home: NSHomeDirectory())
+            case .failure(let refusal):
+                accountNote = nil
+                error = refusal.message
+            }
+        }
     }
 
     private func set(_ added: [String]) {

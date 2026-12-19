@@ -107,6 +107,7 @@ impl State {
             trusted_senders_draft: None,
             hermes_error: None,
             claude_folders_error: None,
+            claude_account_note: None,
             hook_errors: Default::default(),
             settings: None,
             confirmed_settings: None,

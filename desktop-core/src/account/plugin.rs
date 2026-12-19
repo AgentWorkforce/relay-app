@@ -16,6 +16,9 @@ use agent_relay_node::relay::workspace::Workspace;
 use futures_util::future::BoxFuture;
 use serde_json::Value;
 
+mod sign_in_calls;
+use sign_in_calls::claude_sign_in_call;
+
 /// This computer's MCP setup, with a development build's private profiles,
 /// and the reclaim pass that takes the retired teammate-context hook out of
 /// the Claude logins it wrote to.
@@ -250,37 +253,6 @@ impl MethodExtension for AccountMethods {
         // Skip's questions it asked stop, with their provider runs.
         crate::skip_panel::answers::connection_closed(self.skip_owner(context));
     }
-}
-
-/// `claude_cloud.sign_in`: opens Claude Code's own sign-in for the person.
-/// An agent session on this computer is refused, as for the person's other
-/// controls: the person asks for it in Settings.
-async fn claude_sign_in_call(
-    core: &Arc<Core>,
-    context: &CallContext,
-    method: &str,
-    raw: Value,
-) -> Option<Result<Value, RpcError>> {
-    use agent_relay_node::relay::protocol::ErrorKind;
-    if method != method::ClaudeCloudSignIn::NAME {
-        return None;
-    }
-    if let Err(refused) =
-        agent_relay_node::relay::person_guard::admit_person_control(core, context).await
-    {
-        return Some(Err(refused));
-    }
-    let home = core.config().home.clone();
-    Some(
-        answer::<method::ClaudeCloudSignIn, _>(raw, |_| async move {
-            tokio::task::spawn_blocking(move || crate::claude_sign_in::start(&home))
-                .await
-                .unwrap_or_else(|_| Err(crate::claude_sign_in::NOT_STARTED.to_string()))
-                .map(|()| Done {})
-                .map_err(|reason| RpcError::new(ErrorKind::Refused, reason))
-        })
-        .await,
-    )
 }
 
 async fn login_item_call(
@@ -664,6 +636,18 @@ mod tests {
         .unwrap_err();
         assert_eq!(refused.data.kind, ErrorKind::Refused);
         assert!(refused.message.contains("inside an agent session"));
+        // Adding a Claude account is the person's too: nothing is made.
+        let refused = claude_sign_in_call(
+            &core,
+            &context,
+            method::ClaudeAccountAdd::NAME,
+            serde_json::json!({}),
+        )
+        .await
+        .expect("claude_account.add is answered")
+        .unwrap_err();
+        assert_eq!(refused.data.kind, ErrorKind::Refused);
+        assert!(!home.join(".claude-2").exists());
         assert!(claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
             .await
             .is_none());

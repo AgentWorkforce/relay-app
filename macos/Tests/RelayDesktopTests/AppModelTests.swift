@@ -6231,6 +6231,18 @@ final class AppModelTests: XCTestCase {
         model.shutdown()
     }
 
+    func testAddingAClaudeAccountReturnsItsFolderOrTheCoresRefusal() async {
+        core.on("claude_account.add") { _ in ["path": "/Users/me/.claude-2"] }
+        let model = model()
+        let added = await model.addClaudeAccount()
+        XCTAssertEqual(added, .success("/Users/me/.claude-2"))
+        XCTAssertEqual(core.callCount("claude_account.add"), 1)
+        core.on("claude_account.add") { _ in throw FakeCore.Failure(kind: "refused", message: "No claude command was found.") }
+        let refused = await model.addClaudeAccount()
+        XCTAssertEqual(refused, .failure(ClaudeAccountRefusal(message: "No claude command was found.")))
+        model.shutdown()
+    }
+
     func testTheTeammatesToggleSendsItsValueExplicitly() async {
         let model = model()
         _ = await model.setSetting(SettingsChange(spawnAllowTeammates: false))
