@@ -253,7 +253,7 @@ pub fn signed_by_anthropic(_bundle: &Path) -> bool {
 }
 
 /// Quote `text` for a POSIX shell.
-fn shell_quote(text: &str) -> String {
+pub(crate) fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', r"'\''"))
 }
 
@@ -368,8 +368,22 @@ pub fn account_script(executable: &Path, folder: &Path) -> String {
 #[cfg(target_os = "macos")]
 fn open_account(executable: &Path, folder: &Path) -> Result<(), String> {
     let dir = std::env::temp_dir().join("agent-relay-claude-sign-in");
-    let (path, _) = write_contents_in(&dir, |_| account_script(executable, folder))
-        .map_err(|_| NOT_STARTED.to_string())?;
+    if open_script(&dir, SCRIPT_PREFIX, account_script(executable, folder)) {
+        Ok(())
+    } else {
+        Err(NOT_STARTED.to_string())
+    }
+}
+
+/// Writes `contents` as a new `.command` script named from `prefix` in the
+/// private folder `dir` and opens it in Terminal with `open`, which raises
+/// no Automation prompt. False when it could not be written or opened; an
+/// unopened script is removed. The script removes itself when it runs.
+#[cfg(target_os = "macos")]
+pub(crate) fn open_script(dir: &Path, prefix: &str, contents: String) -> bool {
+    let Ok((path, _)) = write_named_in(dir, prefix, |_| contents) else {
+        return false;
+    };
     let opened = std::process::Command::new("/usr/bin/open")
         .arg(&path)
         .stdin(std::process::Stdio::null())
@@ -379,10 +393,13 @@ fn open_account(executable: &Path, folder: &Path) -> Result<(), String> {
         .is_ok_and(|status| status.success());
     if !opened {
         let _ = std::fs::remove_file(&path);
-        return Err(NOT_STARTED.to_string());
     }
-    Ok(())
+    opened
 }
+
+/// How Claude Code's sign-in scripts are named.
+#[cfg(target_os = "macos")]
+const SCRIPT_PREFIX: &str = "Claude Code sign-in";
 
 #[cfg(windows)]
 fn open_account(executable: &Path, folder: &Path) -> Result<(), String> {
@@ -416,14 +433,14 @@ fn open(executable: &Path) -> Result<(), String> {
 /// a second click never reuses (or removes) a script Terminal may still be
 /// opening, and `create_new` refuses any file already there.
 #[cfg(target_os = "macos")]
-fn script_name() -> String {
+fn script_name(prefix: &str) -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_nanos());
     format!(
-        "Claude Code sign-in {}-{nanos}-{}.command",
+        "{prefix} {}-{nanos}-{}.command",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     )
@@ -450,7 +467,7 @@ const LEFTOVER_AFTER: std::time::Duration = std::time::Duration::from_secs(10 * 
 /// [`script_name`] names them and written over [`LEFTOVER_AFTER`] ago,
 /// never a link.
 #[cfg(target_os = "macos")]
-fn remove_leftover_scripts(dir: &Path) {
+fn remove_leftover_scripts(dir: &Path, prefix: &str) {
     use std::os::unix::fs::MetadataExt;
     let uid = nix::unistd::getuid().as_raw();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -459,7 +476,8 @@ fn remove_leftover_scripts(dir: &Path) {
     for entry in entries.flatten() {
         let name = entry.file_name();
         let named = name.to_str().is_some_and(|name| {
-            name.starts_with("Claude Code sign-in ")
+            name.strip_prefix(prefix)
+                .is_some_and(|rest| rest.starts_with(' '))
                 && (name.ends_with(".command") || name.ends_with(".done"))
         });
         let leftover = named
@@ -491,14 +509,24 @@ fn write_contents_in(
     dir: &Path,
     contents: impl FnOnce(&Path) -> String,
 ) -> std::io::Result<(PathBuf, PathBuf)> {
+    write_named_in(dir, SCRIPT_PREFIX, contents)
+}
+
+/// [`write_contents_in`] for scripts named from `prefix`.
+#[cfg(target_os = "macos")]
+fn write_named_in(
+    dir: &Path,
+    prefix: &str,
+    contents: impl FnOnce(&Path) -> String,
+) -> std::io::Result<(PathBuf, PathBuf)> {
     use agent_relay_node::platform::fs as private_fs;
     use std::io::Write;
     private_fs::create_private_dir_all(dir)?;
     private_fs::set_mode(dir, 0o700)?;
-    remove_leftover_scripts(dir);
+    remove_leftover_scripts(dir, prefix);
     // Each click gets its own script and done file (script_name is unique
     // per click), so one click's sign-in never stands in for another's.
-    let path = dir.join(script_name());
+    let path = dir.join(script_name(prefix));
     let done = path.with_extension("done");
     let _ = std::fs::remove_file(&done);
     let mut file = private_fs::private(std::fs::OpenOptions::new().write(true).create_new(true))

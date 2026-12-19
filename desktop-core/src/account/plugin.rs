@@ -704,6 +704,18 @@ mod tests {
         .unwrap_err();
         assert_eq!(refused.data.kind, ErrorKind::Refused);
         assert!(!home.join(".claude-2").exists());
+        // So is adding a Codex account.
+        let refused = claude_sign_in_call(
+            &core,
+            &context,
+            method::CodexAccountAdd::NAME,
+            serde_json::json!({}),
+        )
+        .await
+        .expect("codex_account.add is answered")
+        .unwrap_err();
+        assert_eq!(refused.data.kind, ErrorKind::Refused);
+        assert!(!home.join(".codex-2").exists());
         assert!(claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
             .await
             .is_none());

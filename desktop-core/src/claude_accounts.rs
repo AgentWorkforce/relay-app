@@ -58,12 +58,18 @@ pub fn prepare(default: &Path) -> Result<PathBuf, String> {
 }
 
 fn make(folder: &Path) -> std::io::Result<()> {
+    make_marked(folder, "Made by Agent Relay for another Claude account.\n")
+}
+
+/// Makes `folder` private to this user and marks it, with `note`, as one
+/// Agent Relay made for an account ([`MARKER`]).
+pub(crate) fn make_marked(folder: &Path, note: &str) -> std::io::Result<()> {
     use agent_relay_node::platform::fs as private_fs;
     private_fs::create_private_dir_all(folder)?;
     private_fs::set_mode(folder, 0o700)?;
     let marker = folder.join(MARKER);
     if !marker.is_file() {
-        std::fs::write(&marker, "Made by Agent Relay for another Claude account.\n")?;
+        std::fs::write(&marker, note)?;
     }
     Ok(())
 }
@@ -72,7 +78,12 @@ fn make(folder: &Path) -> std::io::Result<()> {
 /// alone anything `folder` already holds under that name. A link that cannot
 /// be made is skipped: the account still works, with its own setup.
 pub fn link_shared(default: &Path, folder: &Path) {
-    for name in SHARED {
+    link_items(default, folder, SHARED);
+}
+
+/// [`link_shared`] for the items `names`.
+pub(crate) fn link_items(default: &Path, folder: &Path, names: &[&str]) {
+    for name in names {
         let source = default.join(name);
         let target = folder.join(name);
         let Ok(meta) = std::fs::metadata(&source) else {

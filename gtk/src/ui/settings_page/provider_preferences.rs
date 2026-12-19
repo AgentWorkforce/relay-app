@@ -174,6 +174,9 @@ impl App {
         if matches!(id, "codex" | "claude" | "grok") {
             self.provider_opening_preferences(column, Some(id));
         }
+        if id == "codex" {
+            column.append(&self.codex_accounts_section());
+        }
         if id == "claude" {
             self.claude_provider_preferences(column);
         }
