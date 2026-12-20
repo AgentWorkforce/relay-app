@@ -27,6 +27,29 @@ pub enum TaskTreeGrouping {
     ByTask,
 }
 
+/// The preference that remembers the grouping, named and valued as the
+/// Mac's `UserDefaults` key.
+pub const GROUPING_PREFERENCE: &str = "AgentTasksGrouping";
+
+impl TaskTreeGrouping {
+    /// The stored name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskTreeGrouping::ByAgent => "byAgent",
+            TaskTreeGrouping::ByTask => "byTask",
+        }
+    }
+
+    /// The grouping a stored name means; anything unknown is By agent.
+    pub fn from_name(name: &str) -> TaskTreeGrouping {
+        if name == "byTask" {
+            TaskTreeGrouping::ByTask
+        } else {
+            TaskTreeGrouping::ByAgent
+        }
+    }
+}
+
 impl TaskTreeGrouping {
     pub const ALL: [TaskTreeGrouping; 2] = [TaskTreeGrouping::ByAgent, TaskTreeGrouping::ByTask];
 

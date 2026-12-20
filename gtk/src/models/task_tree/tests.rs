@@ -209,3 +209,15 @@ fn notices_say_why_nothing_shows() {
     assert!(hides_agents(&unchecked));
     assert!(!hides_agents(&tree()));
 }
+
+#[test]
+fn the_grouping_is_stored_by_the_macs_names() {
+    for grouping in [TaskTreeGrouping::ByAgent, TaskTreeGrouping::ByTask] {
+        assert_eq!(TaskTreeGrouping::from_name(grouping.as_str()), grouping);
+    }
+    assert_eq!(TaskTreeGrouping::ByTask.as_str(), "byTask");
+    assert_eq!(
+        TaskTreeGrouping::from_name("other"),
+        TaskTreeGrouping::ByAgent
+    );
+}
