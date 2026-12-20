@@ -1079,6 +1079,90 @@ mod tests {
         }
     }
 
+    /// A rotated-away lead's thread that joined again by itself must not
+    /// speak as the lead: an automatic registration's rows that name a name
+    /// another registration answers to are left out. Its own row stays, and
+    /// a registration made by hand keeps its alias row.
+    #[tokio::test]
+    async fn an_automatic_registration_never_syncs_another_registrations_name() {
+        let (_temp, core, cloud) = core();
+        *cloud.response.lock().unwrap() =
+            Some(json!({"capabilities": {"native_session_identity": 1, "codex_active_sender": 1}}));
+        let lead_alias = |agent_id: &str| AgentAlias {
+            name: "layered-repo".into(),
+            agent_id: agent_id.into(),
+            token: Secret::new(format!("{agent_id}-fixture")),
+            registered_at: iso8601_from_seconds(1.0),
+            gate: None,
+            owner_input_generation: None,
+        };
+        let lead = registration("codex-repo-lead", "agent-1", KEY);
+        let mut old = registration("codex-repo-delegated-task", "agent-2", KEY);
+        old.auto_activated = Some(true);
+        old.alias = Some(lead_alias("agent-3"));
+        let mut by_hand = old.clone();
+        by_hand.auto_activated = None;
+        let mut fresh = lead.clone();
+        fresh.alias = Some(lead_alias("agent-4"));
+        core.store
+            .update(|store| {
+                account_cloud(store);
+                assert!(store.add(fresh.clone(), Secret::new("lead-fixture")));
+                assert!(store.add(old.clone(), Secret::new("old-fixture")));
+            })
+            .unwrap();
+        let snapshot = || {
+            let account = cloud.account().unwrap();
+            let generation = cloud.identity_sync_generation();
+            core.sync_payload(&account, generation, None).unwrap().body["identities"].clone()
+        };
+        let names = |identities: Value| -> Vec<(String, String)> {
+            identities
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|row| {
+                    (
+                        row["name"].as_str().unwrap().to_owned(),
+                        row["native_session"]["kind"].as_str().unwrap().to_owned(),
+                    )
+                })
+                .collect()
+        };
+        let pair = |name: &str, kind: &str| (name.to_owned(), kind.to_owned());
+        assert_eq!(
+            names(snapshot()),
+            [
+                pair("codex-repo-lead", "codex"),
+                pair("layered-repo", "codex_sender"),
+                pair("codex-repo-delegated-task", "codex"),
+            ]
+        );
+
+        // With no other holder, an automatic registration's alias is its own.
+        core.store
+            .update(|store| store.update(lead.clone()))
+            .unwrap();
+        assert_eq!(names(snapshot()).len(), 3);
+        core.store
+            .update(|store| store.update(fresh.clone()))
+            .unwrap();
+
+        // One made by hand is the person's own naming: it keeps both rows.
+        core.store
+            .update(|store| store.update(by_hand.clone()))
+            .unwrap();
+        assert_eq!(
+            names(snapshot()),
+            [
+                pair("codex-repo-lead", "codex"),
+                pair("layered-repo", "codex_sender"),
+                pair("codex-repo-delegated-task", "codex"),
+                pair("layered-repo", "codex_sender"),
+            ]
+        );
+    }
+
     #[tokio::test]
     async fn a_store_from_before_owner_records_still_syncs_its_agents() {
         // v2026.10.42 and earlier recorded no `agentOwners`: their agents

@@ -1,0 +1,203 @@
+//! A Codex thread taken off the relay while running does not join it again
+//! by itself (AgentWorkforce/relay-app#31): not on the next pass, not after
+//! a restart, and only on activity well after it was retired.
+
+use super::retired_threads::{self, RetiredThreads, Seen, FILE, KEEP_MS, SETTLE_MS};
+use super::*;
+use agent_relay_node::relay::daemon::Config;
+use agent_relay_node::relay::paths::CorePaths;
+use agent_relay_node::relay::store::{iso8601_from_seconds, Registration, SessionKind};
+use agent_relay_node::relay::workspace::Secret;
+use std::collections::{BTreeMap, HashMap};
+
+const OLD: &str = "019b0000-0000-7000-8000-00000000000a";
+const FRESH: &str = "019b0000-0000-7000-8000-00000000000b";
+const OTHER: &str = "019b0000-0000-7000-8000-00000000000c";
+const NOW: i64 = 1_800_000_000_000;
+
+fn codex(id: &str) -> SessionTarget {
+    SessionTarget::new(SessionKind::Codex, id)
+}
+
+fn registration(name: &str, id: &str) -> Registration {
+    serde_json::from_value(serde_json::json!({
+        "name": name, "agentID": format!("agent-{name}"), "target": codex(id),
+        "title": name, "baseURL": "https://cast.agentrelay.com",
+        "workspaceKey": "rk_live_test", "registeredAt": iso8601_from_seconds(0.0),
+        "machinePrefix": "test-desk",
+    }))
+    .unwrap()
+}
+
+fn seen(registrations: &[Registration]) -> Vec<Seen> {
+    Seen::of(registrations)
+}
+
+/// Unregistering a running Codex thread retires it; the next pass admits
+/// every other session but not that one.
+#[test]
+fn an_unregistered_running_thread_is_retired() {
+    let retired = RetiredThreads::default();
+    let old = registration("codex-repo-delegated-task", OLD);
+    retired.observe(seen(&[old]), NOW);
+    retired.observe(seen(&[]), NOW + 10);
+    let targets = [codex(OLD), codex(OTHER)];
+    assert_eq!(retired.retired(&targets), [codex(OLD)]);
+    let held = retired.still_retired(retired.retired(&targets), &HashMap::new());
+    assert_eq!(
+        retired_threads::without(Admission::All, &targets, &held),
+        Admission::Only([codex(OTHER)].into_iter().collect())
+    );
+    assert_eq!(
+        retired_threads::without(
+            Admission::Only(targets.iter().cloned().collect()),
+            &targets,
+            &held
+        ),
+        Admission::Only([codex(OTHER)].into_iter().collect())
+    );
+    assert_eq!(
+        retired_threads::without(Admission::Unknown(None), &targets, &held),
+        Admission::Unknown(None)
+    );
+}
+
+/// An ended or archived registration that leaves is the core's own
+/// lifecycle, not an unregister of a running session: nothing is retired.
+/// Neither is anything on the first observation, nor any other provider.
+#[test]
+fn only_a_running_codex_registration_leaving_retires_its_thread() {
+    let retired = RetiredThreads::default();
+    let mut ended = registration("ended", OLD);
+    ended.missing_since = Some(iso8601_from_seconds(1.0));
+    let mut archived = registration("archived", FRESH);
+    archived.archived_at = Some(iso8601_from_seconds(1.0));
+    let mut claude = registration("claude", OTHER);
+    claude.target = SessionTarget::new(SessionKind::ClaudeTerminal, OTHER);
+    retired.observe(seen(&[ended, archived, claude]), NOW);
+    retired.observe(seen(&[]), NOW + 10);
+    let targets = [
+        codex(OLD),
+        codex(FRESH),
+        SessionTarget::new(SessionKind::ClaudeTerminal, OTHER),
+    ];
+    assert!(retired.retired(&targets).is_empty());
+
+    let first = RetiredThreads::default();
+    first.observe(seen(&[]), NOW);
+    assert!(first.retired(&targets).is_empty());
+}
+
+/// The mark is saved beside the core's store: a restart keeps the thread
+/// off the relay, and the file says which thread and when.
+#[test]
+fn the_retired_mark_survives_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("app-data");
+    let before = RetiredThreads::open(&dir);
+    before.observe(seen(&[registration("lead", &OLD.to_uppercase())]), NOW);
+    before.observe(seen(&[]), NOW + 10);
+    drop(before);
+
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join(FILE)).unwrap()).unwrap();
+    assert_eq!(saved, serde_json::json!({"threads": {OLD: NOW + 10}}));
+
+    let after = RetiredThreads::open(&dir);
+    // The first pass after a restart only remembers what it sees.
+    after.observe(seen(&[]), NOW + 20);
+    assert_eq!(
+        after.still_retired(vec![codex(OLD)], &HashMap::new()),
+        [codex(OLD)].into_iter().collect()
+    );
+    // A file that cannot be read keeps nothing off.
+    std::fs::write(dir.join(FILE), "not json").unwrap();
+    assert!(RetiredThreads::open(&dir).retired(&[codex(OLD)]).is_empty());
+}
+
+/// The stopped turn's own last writes are no new activity; an update
+/// `SETTLE_MS` after retirement is, and ends the mark for good. Joining by
+/// hand (the thread registered again) ends it too. Marks are forgotten after
+/// `KEEP_MS`.
+#[test]
+fn new_activity_or_joining_by_hand_ends_the_mark() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("app-data");
+    let retired = RetiredThreads::open(&dir);
+    let old = registration("lead", OLD);
+    retired.observe(seen(&[old.clone()]), NOW);
+    retired.observe(seen(&[]), NOW);
+
+    let stopping = HashMap::from([(codex(OLD), NOW + SETTLE_MS - 1)]);
+    assert_eq!(
+        retired.still_retired(vec![codex(OLD)], &stopping),
+        [codex(OLD)].into_iter().collect()
+    );
+    let active = HashMap::from([(codex(OLD), NOW + SETTLE_MS)]);
+    assert!(retired.still_retired(vec![codex(OLD)], &active).is_empty());
+    assert!(retired.retired(&[codex(OLD)]).is_empty());
+    assert!(RetiredThreads::open(&dir).retired(&[codex(OLD)]).is_empty());
+
+    retired.observe(seen(&[old.clone()]), NOW);
+    retired.observe(seen(&[]), NOW);
+    assert_eq!(retired.retired(&[codex(OLD)]), [codex(OLD)]);
+    retired.observe(seen(&[old]), NOW + 1);
+    assert!(retired.retired(&[codex(OLD)]).is_empty());
+
+    retired.observe(seen(&[registration("other", OTHER)]), NOW);
+    retired.observe(seen(&[]), NOW);
+    retired.observe(seen(&[]), NOW + KEEP_MS);
+    assert!(retired.retired(&[codex(OTHER)]).is_empty());
+}
+
+/// Through the session policy the core asks: the rotation's unregister is
+/// seen even before its `agents` event reaches the watcher, and the old
+/// thread stays off while the fresh one is admitted.
+#[tokio::test]
+async fn the_session_policy_does_not_admit_an_unregistered_thread_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (core, _) = Core::new(Config {
+        paths: CorePaths::for_socket(root.path().join("core.sock")).unwrap(),
+        home: root.path().into(),
+        app_data_dir: root.path().join("app-data"),
+        env: BTreeMap::new(),
+        version: "test".into(),
+        host_name: "Test Desk".into(),
+        rediscover_every: std::time::Duration::from_secs(3600),
+        push_timing: Default::default(),
+        delivery_timing: Default::default(),
+    });
+    let uploader = Arc::new(Uploader::new(Arc::new(
+        crate::history::uploader::ProcessRunner::new(root.path().join("must-not-run"))
+            .with_env("HOME", root.path()),
+    )));
+    let uploads = RelayUploads::new(&root.path().join("app-data"));
+    uploads.looked_for_install();
+    let old = registration("codex-repo-delegated-task", OLD);
+    core.store
+        .update(|store| assert!(store.add(old.clone(), Secret::new("old"))))
+        .unwrap();
+    let candidates = vec![codex(FRESH)];
+    assert_eq!(
+        admitted(&core, &uploader, &uploads, candidates.clone()).await,
+        Admission::All
+    );
+
+    core.store.update(|store| store.remove(&old.name)).unwrap();
+    let candidates = vec![codex(OLD), codex(FRESH)];
+    assert_eq!(
+        admitted(&core, &uploader, &uploads, candidates.clone()).await,
+        Admission::Only([codex(FRESH)].into_iter().collect())
+    );
+    // Still off on the next pass, and after a restart.
+    assert_eq!(
+        admitted(&core, &uploader, &uploads, candidates.clone()).await,
+        Admission::Only([codex(FRESH)].into_iter().collect())
+    );
+    let restarted = RelayUploads::new(&root.path().join("app-data"));
+    restarted.looked_for_install();
+    assert_eq!(
+        admitted(&core, &uploader, &restarted, candidates).await,
+        Admission::Only([codex(FRESH)].into_iter().collect())
+    );
+}

@@ -4,7 +4,7 @@ use agent_relay_node::relay::{
     cloud_session::{AgentOwner, CloudAccount},
     spawn::node::NODE_FILE,
     state::{SpawnClaimState, SpawnState, SpawnStatus, Verification},
-    store::{CloudWorkspace, Registration, SpawnOrigin, Target},
+    store::{CloudWorkspace, Registration, SpawnOrigin, Store, Target},
     workspace::{Secret, Workspace},
 };
 use serde::Deserialize;
@@ -94,6 +94,27 @@ fn registration_matches_workspace(
             .map(|workspace| &workspace.key)
     });
     key == Some(&cloud.key) || (verified && key == active.map(|workspace| &workspace.key))
+}
+
+/// Whether `row`, synced for the automatically activated `registration`,
+/// names a name another registration here answers to (as its name, alias or
+/// a forwarding alias), by its name or its address before `@`. An automatic
+/// registration speaks only as its own identity: never as a lead's or any
+/// other session's name. A registration a person or the session itself made
+/// keeps every row.
+pub(super) fn claims_another(store: &Store, registration: &Registration, row: &Value) -> bool {
+    if registration.auto_activated != Some(true) {
+        return false;
+    }
+    let name = row["name"].as_str();
+    let address = row["address"]
+        .as_str()
+        .and_then(|address| address.split_once('@'))
+        .map(|(name, _)| name);
+    [name, address]
+        .into_iter()
+        .flatten()
+        .any(|name| store.name_holder(name, &registration.target).is_some())
 }
 
 /// A later node claim must never transfer an existing worker to a new owner.
@@ -222,8 +243,9 @@ impl Identities {
                         )
                         .map(|identity| vec![identity]);
                     }
-                    let rows =
+                    let mut rows =
                         native::identities(registration, token, &self.machine_prefix, support);
+                    rows.retain(|row| !claims_another(store, registration, row));
                     if let Some(sender) = claude::Sender::from_rows(
                         registration,
                         &self.machine_prefix,
