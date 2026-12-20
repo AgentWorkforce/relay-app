@@ -63,6 +63,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **Windows: Claude Code chats can use hosted Agent Relay tools without Git Bash.** When Git for Windows is not installed, Claude Code runs hooks in PowerShell, which could not run Agent Relay's chat identity hook, so every hosted Agent Relay tool call was blocked. The hook is now written so Claude Code runs it directly, in any shell. Existing hooks are updated automatically. The registration command Agent Relay gives a Claude Code chat now works from Claude Code's Bash tool in Git Bash, and Windows chats also get a form of it for PowerShell. Git Bash no longer turns its route into a Windows path, so registration no longer fails with *Unsupported relay socket request*.
 
+- **Windows: in-app updates unpack with a patched zip library.** The Windows app now unpacks update `.zip` files with `zip` 9.10, replacing `zip 2.6.1`, which has published security advisories. Updates still refuse a file that would land outside the new version's folder, and now also refuse Windows device names such as `NUL`. No settings need changing.
+
 - **macOS: VS Code Copilot chats can join Relay again.** Agent Relay recognizes VS Code's newer bundled Copilot runtime path while verifying the running chat.
 
 - **Your messages reach the Antigravity chats you opened.** On macOS, Linux and Windows, a direct message from you to an Antigravity chat you opened yourself, including one sent from the Relay phone app, now reaches that chat through its hooks, as other agents' messages do. Before, Agent Relay refused it for good because Antigravity owns that chat's input. Antigravity chats Agent Relay started through `agy` still take your messages as your own turns.

@@ -96,7 +96,18 @@ fn extract(data: &[u8], into: &Path, limit: u64) -> Result<(), UpdateError> {
         if file.is_symlink() {
             return Err(UpdateError::new(ESCAPES));
         }
-        let Some(relative) = member(file.name())? else {
+        let relative = {
+            // A name that does not decode is not a build's.
+            let name = file.name().map_err(not_a_build)?;
+            // The zip crate's own containment check (which on Windows also
+            // refuses device names such as `NUL`), then this module's
+            // stricter one.
+            if file.enclosed_name().is_none() {
+                return Err(UpdateError::new(ESCAPES));
+            }
+            member(&name)?
+        };
+        let Some(relative) = relative else {
             continue;
         };
         let path = into.join(relative);
@@ -793,6 +804,9 @@ mod tests {
             "C:/evil.exe",
             "AgentRelay-Windows-arm64/bin/agent-relay.exe:stream",
             "AgentRelay-Windows-arm64/bin/agent-relay.exe.",
+            "AgentRelay-Windows-arm64/bin/NUL",
+            "AgentRelay-Windows-arm64/bin/con.txt",
+            "AgentRelay-Windows-arm64/bin/a\0.exe",
         ] {
             let into = tempfile::tempdir().unwrap();
             let archive = zip_of(&[
