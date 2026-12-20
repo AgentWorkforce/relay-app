@@ -1279,6 +1279,7 @@ mod tests {
             codex_full_access: false,
             orchestrator: None,
             task_id: None,
+            account: None,
         };
         spawned.spawn = Some(origin.clone());
         let mut grok = registration("spawned-grok", "agent-4", KEY);
