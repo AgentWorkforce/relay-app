@@ -1,5 +1,5 @@
-//! Codex threads taken off the relay while they were still running stay off
-//! it until there is new activity in them.
+//! Codex threads taken off the relay stay off it until there is new
+//! activity in them.
 //!
 //! The core's unregister drops a registration and records nothing about its
 //! session, so the next auto-activation pass (one a Codex Stop hook starts at
@@ -7,8 +7,11 @@
 //! automatic name. A rotated-away lead's thread then holds a name next to
 //! the lead's fresh session. This journal is what keeps it off: every pass
 //! compares the registrations with the ones it saw last, and a Codex thread
-//! whose live registration disappeared (not archived, not already marked
-//! ended) is retired. Retired threads are left out of what the session policy
+//! whose unarchived registration disappeared is retired. That includes one
+//! the core had already marked ended (`missing_since`): a supervisor stops
+//! the session before it unregisters it, and the core may notice the stop in
+//! between. A core's own removal of an ended automatic registration retires
+//! its thread too, which is harmless: activity re-admits it. Retired threads are left out of what the session policy
 //! admits ([`without`]).
 //!
 //! A retired thread comes back by itself only on activity well after it was
@@ -47,8 +50,8 @@ struct Saved {
 struct State {
     saved: Saved,
     /// Codex thread ids registered at the last observation, each with
-    /// whether its registration was a running, unarchived one: only those
-    /// are retired when they go.
+    /// whether its registration was unarchived: only those are retired when
+    /// they go. `None` until the first observation of this process.
     registered: Option<BTreeMap<String, bool>>,
     /// The marks changed and are not saved yet.
     unsaved: bool,
@@ -64,8 +67,9 @@ pub struct RetiredThreads {
 /// One Codex registration as [`RetiredThreads::observe`] needs it.
 pub struct Seen {
     pub thread: String,
-    /// Running and not archived: going away now is an unregister.
-    pub running: bool,
+    /// Not archived: going away now is an unregister (an archived one
+    /// leaves because its provider archived the session).
+    pub unarchived: bool,
 }
 
 impl Seen {
@@ -76,7 +80,7 @@ impl Seen {
             .filter(|r| r.target.kind == SessionKind::Codex)
             .map(|r| Seen {
                 thread: r.target.id.to_ascii_lowercase(),
-                running: r.archived_at.is_none() && r.missing_since.is_none(),
+                unarchived: r.archived_at.is_none(),
             })
             .collect()
     }
@@ -106,18 +110,24 @@ impl RetiredThreads {
     }
 
     /// Compares the Codex registrations now (`seen`) with the last ones:
-    /// a running thread whose registration went is retired at `now_ms`, and
-    /// a registered thread is not retired. The first observation only
-    /// remembers.
+    /// a thread whose unarchived registration went is retired at `now_ms`,
+    /// and a registered thread is not retired, however it was registered
+    /// (an explicit register never asks the session policy, so it is never
+    /// held off, and seeing it ends the mark).
+    ///
+    /// The first observation of a process only remembers: the registrations
+    /// before it are not known, so a registration removed while the Desktop
+    /// was stopped, or after its start and before this first pass, is not
+    /// retired. Marks saved by an earlier run still apply.
     pub fn observe(&self, seen: Vec<Seen>, now_ms: i64) {
         let mut state = self.state();
         let current: BTreeMap<String, bool> =
-            seen.into_iter().map(|s| (s.thread, s.running)).collect();
+            seen.into_iter().map(|s| (s.thread, s.unarchived)).collect();
         let gone: Vec<String> = state
             .registered
             .iter()
             .flatten()
-            .filter(|(thread, running)| **running && !current.contains_key(*thread))
+            .filter(|(thread, unarchived)| **unarchived && !current.contains_key(*thread))
             .map(|(thread, _)| thread.clone())
             .collect();
         let before = state.saved.clone();
