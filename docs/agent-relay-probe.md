@@ -562,15 +562,17 @@ which no watcher was there to report. From then on every write is an event,
 so nothing written after the collector started waits for the backstop.
 
 - A write under a provider root (FSEvents on macOS, inotify on Linux, through
-  `notify`) owes a forced sweep. It runs once a 200 ms debounce has passed
+  `notify`) owes a forced sweep. It runs once a 50 ms debounce has passed
   (`live::WATCH_DEBOUNCE`) and the pace allows: the next sweep starts no
   sooner than 10 times as long as the last one took after it ended
-  (`live::SWEEP_DUTY_FACTOR`), and never sooner than 1 s
+  (`live::SWEEP_DUTY_FACTOR`), and never sooner than 200 ms
   (`live::SWEEP_MIN_GAP`), so capture holds at most about a tenth of a core
-  however busy the providers are. A live session writing its transcript
-  every couple of seconds used to drive a full sweep for every write, back to
-  back; it is now swept about once a second while sweeps are cheap, and at
-  ten times a sweep's cost apart when they are not. Events that arrive while
+  however busy the providers are. A live session is swept up to five times a
+  second while sweeps are cheap, so others see it as it happens, and at
+  ten times a sweep's cost apart when they are not. Up to 32 recent
+  transcripts are also compared once a second
+  (`live::RECENT_POLL_INTERVAL`), which bounds the delay when the platform
+  reports a write late. Events that arrive while
   a sweep waits or runs are one sweep. Reads and metadata changes (opening a
   provider's database, its `-shm` index) are not writes and ask for nothing.
   A rescan (an inotify queue overflow, FSEvents reporting dropped events),
@@ -586,7 +588,7 @@ so nothing written after the collector started waits for the backstop.
   attached on macOS and Linux, the full reconciliation round instead starts
   30 minutes after the previous one completed
   (`live::WATCHED_BACKSTOP_INTERVAL`, selected inventory's watched interval):
-  every write, create, rename and loss is an event, and the five-second
+  every write, create, rename and loss is an event, and the one-second
   recent poll covers held-open writers. That poll also compares the watch
   with the provider roots, so a root created since registration (or a broken
   registration) reconciles at once and keeps the 60 s backstop until the
@@ -822,7 +824,7 @@ scoped to what changed and follows filesystem events:
 
 - The capture thread watches the directory of each member's transcript (its
   catalog row's file), without recursing. A write there that names a
-  member's transcript opens a 200 ms debounce window (`WATCH_DEBOUNCE`); when
+  member's transcript opens a 50 ms debounce window (`WATCH_DEBOUNCE`); when
   it closes, one round compares each named member's transcript (modification
   time and length) with what it last hydrated and hydrates the ones that
   moved, then wakes delivery. A burst of appends is one round; sustained

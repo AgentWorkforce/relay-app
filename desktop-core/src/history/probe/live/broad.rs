@@ -329,8 +329,7 @@ impl<'a> Scheduler<'a> {
                         .shared
                         .judge(Some(collector::capture_error_class(&error).into()));
                     self.lost = true;
-                    self.refresh_after =
-                        now + self.context.options.min_gap.max(Duration::from_millis(100));
+                    self.refresh_after = now + self.context.options.min_gap.max(RECONCILE_RETRY);
                     return;
                 }
             }
@@ -340,8 +339,7 @@ impl<'a> Scheduler<'a> {
                     .shared
                     .judge(Some(collector::capture_error_class(&error).into()));
                 self.lost = true;
-                self.refresh_after =
-                    now + self.context.options.min_gap.max(Duration::from_millis(100));
+                self.refresh_after = now + self.context.options.min_gap.max(RECONCILE_RETRY);
                 return;
             }
             self.partial_pass_finished = false;

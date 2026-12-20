@@ -2281,8 +2281,8 @@ signing out keeps.
     are off too. The collector reads it from `workspace-policy.json` after
     every pass (`workspace_policy::periodic_publish`), so a change applies
     from the next pass. It is not reported in `enforced_settings` and has
-    no Settings control. The opt-in live lane
-    (`AGENT_RELAY_PROBE_LIVE_DELIVERY=1`) is not paced by it.
+    no Settings control. The live lane
+    (docs/history/live-delivery.md) is not paced by it.
 - A revision older than the cached one is ignored. A successful read without a
   `policy` field (or a Cloud that does not serve the route: 404, 405 or 501)
   means the person chooses. A failed read keeps whatever is cached, so an

@@ -11,10 +11,9 @@ pub(super) use window::{scoped, Window};
 #[cfg(test)]
 mod benchmark;
 
-/// Activation requires a qualified admission backend. Legacy receivers retain
-/// their existing one-request path; a typo cannot enable speculative uploads.
+/// On unless `AGENT_RELAY_PROBE_LIVE_DELIVERY` is exactly `0`.
 pub(crate) fn enabled() -> bool {
-    std::env::var("AGENT_RELAY_PROBE_LIVE_DELIVERY").as_deref() == Ok("1")
+    std::env::var("AGENT_RELAY_PROBE_LIVE_DELIVERY").as_deref() != Ok("0")
 }
 
 pub(super) fn child(conn: &Connection, parent: &str) -> Result<Option<String>> {
@@ -150,7 +149,7 @@ pub struct LiveStatus {
     pub failure: Option<String>,
 }
 
-pub(super) fn summary(conn: &Connection, parent: &str) -> Result<Option<LiveStatus>> {
+pub(crate) fn summary(conn: &Connection, parent: &str) -> Result<Option<LiveStatus>> {
     if !schema::table_exists(conn, "delivery_live_lanes")? {
         return Ok(None);
     }

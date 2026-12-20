@@ -1,9 +1,9 @@
 # Hot capture delivery during historical backlog
 
-`AGENT_RELAY_PROBE_LIVE_DELIVERY=1` enables an additional delivery lane for
-hot captures. Unset or any other value leaves it off. Activation requires a
-qualified admission backend; it is not enabled by a release or an ordinary
-sign-in. It applies to the shared Desktop core on macOS, Linux and Windows.
+An additional delivery lane sends hot captures at once, so other people and
+other computers see new activity as it happens. It is on by default in the
+shared Desktop core on macOS, Linux and Windows.
+`AGENT_RELAY_PROBE_LIVE_DELIVERY=0` turns it off; any other value leaves it on.
 
 The historical job continues to scan and send every change under its existing
 selection. A hot capture also records an exact feed span for a separate durable
@@ -98,8 +98,13 @@ when computing the parent's retention floor.
 
 ## Scheduling and qualification limits
 
-The live worker has one request in flight, one prepare/send attempt per turn,
-a 20-second request budget and a half-second retry cadence between turns.
+The live worker has one request in flight, one prepare/send attempt per turn
+and a 20-second request budget. A capture that stored something starts the next
+turn at once; otherwise a turn runs every half second, for retries and ranges an
+earlier process left. While the lane works, a caught-up historical pass runs at
+most every five seconds (or the workspace policy's longer gap), so the redundant
+copy goes out in fewer, larger batches. If a turn fails, or the lane is paused,
+blocked or withheld, historical passes return to their usual pace at once.
 Normal stored retry deadlines still apply. Newer hot spans get the next
 preparation turn; an immutable unresolved request retains its normal retry
 ownership. The historical worker keeps its own budget and makes independent
@@ -133,4 +138,4 @@ experiment writes 1.2 GB of synthetic historical payload on the caller's build
 storage. It measures captured-feed-to-local-receipt latency while a synthetic
 historical receiver is blocked, then verifies historical progress. This is a
 component measurement; it does not prove native capture, real S3 admission,
-readability under 30 seconds, or generated summaries under 60 seconds.
+or how soon a viewer sees the activity.

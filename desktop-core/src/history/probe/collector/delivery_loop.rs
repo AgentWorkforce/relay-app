@@ -3,6 +3,12 @@ mod maintenance;
 mod pacing;
 use maintenance::Maintenance;
 
+/// How often caught-up history passes run while the live lane works.
+const LIVE_COPY_GAP: Duration = Duration::from_secs(5);
+/// How often the live lane looks for work nothing woke it for: a retry that
+/// came due, or a range an earlier process left.
+const LIVE_TURN_INTERVAL: Duration = Duration::from_millis(500);
+
 /// The delivery loop: one bounded pass at a time, woken early by the capture
 /// thread when local history gained something to deliver. A pass that moved
 /// a backlog is followed at once; otherwise the next waits for the capture
@@ -23,7 +29,14 @@ pub(super) fn deliver_until_stopped(
     std::thread::scope(|scope| {
         if delivery::live_lane::enabled() {
             scope.spawn(|| {
-                deliver_live_until_stopped(directory, config, cancelled, &maintenance, &shutdown)
+                deliver_live_until_stopped(
+                    directory,
+                    config,
+                    cancelled,
+                    live,
+                    &maintenance,
+                    &shutdown,
+                )
             });
         }
         struct StopOnDrop<'a>(&'a AtomicBool);
@@ -37,10 +50,13 @@ pub(super) fn deliver_until_stopped(
     });
 }
 
+/// The live lane: one turn at a time, started at once when capture stored
+/// something, and otherwise every [`LIVE_TURN_INTERVAL`].
 fn deliver_live_until_stopped(
     directory: &Path,
     config: &Config,
     cancelled: &AtomicBool,
+    live: &live::Shared,
     maintenance: &Maintenance,
     shutdown: &AtomicBool,
 ) {
@@ -48,9 +64,12 @@ fn deliver_live_until_stopped(
     let mut retried: Option<String> = None;
     let mut last_error: Option<Instant> = None;
     while !stopping(cancelled) && !shutdown.load(Ordering::Relaxed) {
-        let attempt = (|| -> Result<()> {
+        // Whatever capture sealed before this turn, the turn reads.
+        live.clear_live();
+        // True while this lane is what carries new activity.
+        let attempt = (|| -> Result<bool> {
             let Some(_permit) = maintenance.read() else {
-                return Ok(());
+                return Ok(live.live_serving());
             };
             if session.is_none() {
                 session = Some(worker::DrainSession::open(&directory.join("history.db"))?);
@@ -59,7 +78,7 @@ fn deliver_live_until_stopped(
             let Some(id) =
                 delivery::live_lane::ensure(session.connection()?, &config.job_id, now())?
             else {
-                return Ok(());
+                return Ok(false);
             };
             if retried.as_deref() != Some(&id) {
                 delivery::retry_job_for_build(
@@ -71,14 +90,16 @@ fn deliver_live_until_stopped(
                 retried = Some(id.clone());
             }
             let Some(window) = passes::pass_window(config) else {
-                return Ok(());
+                return Ok(false);
             };
             let mut child = config.clone();
             child.job_id = id;
             // Reuse the production receiver, identity, scrub and dispatch path.
             passes::deliver(session, &child, cancelled, window)?;
-            Ok(())
+            let status = delivery::live_lane::summary(session.connection()?, &config.job_id)?;
+            Ok(status.is_some_and(|lane| lane.state == "active" && lane.failure.is_none()))
         })();
+        live.set_live_serving(matches!(attempt, Ok(true)));
         if attempt.is_ok() {
             last_error = None;
         } else if !stopping(cancelled)
@@ -87,13 +108,11 @@ fn deliver_live_until_stopped(
             eprintln!("live upload pass deferred; durable queue retained");
             last_error = Some(Instant::now());
         }
-        for _ in 0..5 {
-            if stopping(cancelled) || shutdown.load(Ordering::Relaxed) {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        live.wait_live(Instant::now() + LIVE_TURN_INTERVAL, || {
+            stopping(cancelled) || shutdown.load(Ordering::Relaxed)
+        });
     }
+    live.set_live_serving(false);
 }
 
 fn deliver_history_until_stopped(
@@ -244,7 +263,11 @@ impl pacing::Passes for HistoryPasses<'_> {
     }
 
     fn gap(&self) -> Option<Duration> {
-        crate::workspace_policy::periodic_publish(&self.app_data_dir, &self.config.workspace_id)
+        let policy = crate::workspace_policy::periodic_publish(
+            &self.app_data_dir,
+            &self.config.workspace_id,
+        );
+        publish_gap(policy, self.live.live_serving())
     }
 
     fn urgent(&mut self) -> bool {
@@ -254,6 +277,12 @@ impl pacing::Passes for HistoryPasses<'_> {
                 .and_then(|conn| delivery::delete_waiting(&conn, &self.config.job_id))
                 .unwrap_or(false)
     }
+}
+
+/// The least time between caught-up history passes: the policy's, and
+/// [`LIVE_COPY_GAP`] while the live lane carries new activity.
+fn publish_gap(policy: Option<Duration>, live_serving: bool) -> Option<Duration> {
+    policy.max(live_serving.then_some(LIVE_COPY_GAP))
 }
 
 /// One pass's step through a run of busy passes: the deferral that follows
@@ -289,6 +318,49 @@ fn report_pass(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_live_lane_spaces_history_copies_only_while_it_works() {
+        let long = Some(Duration::from_secs(60));
+        let short = Some(Duration::from_secs(1));
+        assert_eq!(publish_gap(None, false), None);
+        assert_eq!(publish_gap(short, false), short);
+        assert_eq!(publish_gap(None, true), Some(LIVE_COPY_GAP));
+        assert_eq!(publish_gap(short, true), Some(LIVE_COPY_GAP));
+        assert_eq!(publish_gap(long, true), long);
+    }
+
+    /// One capture wakes both lanes, and neither takes the other's wake.
+    #[test]
+    fn a_capture_wakes_each_lane_once() {
+        let live = live::Shared::default();
+        let soon = || Instant::now() + Duration::from_millis(20);
+        live.signal();
+        live.clear();
+        assert!(!live.wait(soon(), || false));
+        assert!(live.wait_live(soon(), || false));
+        assert!(!live.wait_live(soon(), || false));
+        live.signal();
+        live.clear_live();
+        assert!(!live.wait_live(soon(), || false));
+        assert!(live.wait(soon(), || false));
+    }
+
+    #[test]
+    fn a_waiting_live_lane_starts_as_soon_as_capture_signals() {
+        let live = live::Shared::default();
+        std::thread::scope(|scope| {
+            let waiting = scope.spawn(|| {
+                let started = Instant::now();
+                let woken = live.wait_live(started + Duration::from_secs(10), || false);
+                (woken, started.elapsed())
+            });
+            std::thread::sleep(Duration::from_millis(50));
+            live.signal();
+            let (woken, waited) = waiting.join().unwrap();
+            assert!(woken && waited < Duration::from_secs(2), "{waited:?}");
+        });
+    }
 
     /// Busy passes count up in a row from the first one, and any other
     /// outcome ends the run: busy, busy, ok, busy is 1, 2, 0, 1.

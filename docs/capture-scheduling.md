@@ -7,7 +7,7 @@ persistent SessionStore handle advances catalog fingerprints through change-feed
 deltas. Primary Claude/Codex JSONL acquisition bypasses the global sync-state map
 and resumes existing metadata/record byte checkpoints.
 
-An independent five-second safety poll checks at most 32 transcript stamps,
+An independent one-second safety poll checks at most 32 transcript stamps,
 even when every native watch registered successfully: a streaming writer may
 flush while keeping its descriptor open, and some backends defer modification
 events until close. One catalog page supplies up to 32 recently catalogued

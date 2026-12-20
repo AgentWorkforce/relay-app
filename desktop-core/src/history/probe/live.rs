@@ -7,7 +7,7 @@
 //! Cold slices have a separate deadline and retain directory positions. A due
 //! cold slice gets a turn after at most one hot pass. Watcher loss, overflow and
 //! backstops schedule fresh coverage without abandoning unfinished work.
-//! Every watch mode retains an independent five-second poll of up to 32
+//! Every watch mode retains an independent one-second poll of up to 32
 //! recent catalogued/admitted paths; other paths rely on cold coverage. Folder consent
 //! changes refresh retained roots and discard stale iterator/pending state.
 //! Full maintenance uses the SDK's cooperative provider/file/record boundaries
@@ -66,9 +66,9 @@ use std::{
 /// How long a burst of filesystem events is coalesced before the sweep it
 /// asks for runs, or in selected mode the member round: long enough to fold
 /// the several writes of one transcript update into one sweep, short enough
-/// that an interactive turn is captured well within a second once the pace
-/// allows. The window always ends rather than waiting for quiet.
-pub(super) const WATCH_DEBOUNCE: Duration = Duration::from_millis(200);
+/// that an interactive turn is captured well within half a second once the
+/// pace allows. The window always ends rather than waiting for quiet.
+pub(super) const WATCH_DEBOUNCE: Duration = Duration::from_millis(50);
 /// Broad mode's pace: the next sweep starts no sooner than this many times
 /// the last one's duration after it ended, so sweeps hold at most about
 /// `1 / (1 + factor)` of a core however busy the providers are. A sweep that
@@ -82,13 +82,16 @@ const COLD_DUTY_FACTOR: u32 = 50;
 /// next, however cheap it was: sustained writes are swept about this often,
 /// and a line an agent writes is captured within about this long plus the
 /// debounce.
-pub(super) const SWEEP_MIN_GAP: Duration = Duration::from_secs(1);
+pub(super) const SWEEP_MIN_GAP: Duration = Duration::from_millis(200);
+/// How long a reconciliation that could not start waits before it tries
+/// again. Failures keep their own, slower pace than live capture.
+const RECONCILE_RETRY: Duration = Duration::from_secs(1);
 /// Full reconciliation is due this long after the previous full pass, even
 /// while scoped events run. Cold work keeps its independent cost pacing and
 /// captures writes the platform never reports; this does not cap a costly gap.
 pub(super) const CAPTURE_BACKSTOP_INTERVAL: Duration = Duration::from_secs(60);
 /// The same backstop while a complete native watch is attached. Such a watch
-/// reports every write, create, rename and loss, and the five-second recent
+/// reports every write, create, rename and loss, and the one-second recent
 /// poll covers held-open writers and newly created provider roots, so a full
 /// re-walk of every provider tree each minute bought only redundant proof.
 /// It is also selected inventory's watched interval. Windows keeps the short
@@ -112,6 +115,10 @@ pub(super) const FS_EVENTS_ENV: &str = "AGENT_RELAY_PROBE_FS_EVENTS";
 pub(super) fn fs_events_enabled() -> bool {
     std::env::var(FS_EVENTS_ENV).map_or(true, |value| value != "0")
 }
+/// How often broad capture compares up to 32 recent transcripts with what it
+/// last read. It is what bounds the delay when the platform reports a write
+/// late, as a busy macOS file event service does, or never.
+pub(super) const RECENT_POLL_INTERVAL: Duration = Duration::from_secs(1);
 /// How often the capture thread rechecks the probe's stop request while it
 /// waits for a tick.
 const STOP_POLL: Duration = Duration::from_millis(100);
@@ -138,7 +145,7 @@ impl Default for LiveOptions {
             debounce: WATCH_DEBOUNCE,
             duty_factor: SWEEP_DUTY_FACTOR,
             cold_duty_factor: COLD_DUTY_FACTOR,
-            fallback_poll: Duration::from_secs(5),
+            fallback_poll: RECENT_POLL_INTERVAL,
             min_gap: SWEEP_MIN_GAP,
             backstop: CAPTURE_BACKSTOP_INTERVAL,
             watched_backstop: if cfg!(windows) {
@@ -156,8 +163,11 @@ impl Default for LiveOptions {
 /// delivery loop, and the capture side of the pass report.
 #[derive(Default)]
 pub(super) struct Shared {
-    wake: Mutex<bool>,
+    wake: Mutex<Wakes>,
     woken: Condvar,
+    /// The live lane's last turn ran and left nothing failed: it, not the
+    /// history passes, is what makes new activity prompt.
+    live_serving: AtomicBool,
     state: Mutex<State>,
     /// Set by each inventory pass, taken by selected mode's next round.
     catalogued: AtomicBool,
@@ -167,6 +177,12 @@ pub(super) struct Shared {
     /// without taking it, while it waits out a periodic publish gap).
     pub(super) compact_due: AtomicBool,
 }
+/// One pending wake for each delivery lane, so neither takes the other's.
+#[derive(Default)]
+struct Wakes {
+    history: bool,
+    live: bool,
+}
 #[derive(Default)]
 struct State {
     /// The last capture verdict: `None` before the first capture finished,
@@ -175,23 +191,48 @@ struct State {
     metrics: Metrics,
 }
 impl Shared {
-    /// Wake the delivery loop: local history gained something to deliver,
+    /// Wake both delivery lanes: local history gained something to deliver,
     /// or the capture verdict changed.
     pub(super) fn signal(&self) {
-        *self.wake.lock().unwrap_or_else(|e| e.into_inner()) = true;
+        *self.wake.lock().unwrap_or_else(|e| e.into_inner()) = Wakes {
+            history: true,
+            live: true,
+        };
         self.woken.notify_all();
     }
     /// Forget a wake that predates the pass about to run, which reads
     /// everything it was for. One that arrives during the pass is kept.
     pub(super) fn clear(&self) {
-        *self.wake.lock().unwrap_or_else(|e| e.into_inner()) = false;
+        self.wake.lock().unwrap_or_else(|e| e.into_inner()).history = false;
+    }
+    /// [`Self::clear`] for the live lane.
+    pub(super) fn clear_live(&self) {
+        self.wake.lock().unwrap_or_else(|e| e.into_inner()).live = false;
+    }
+    pub(super) fn set_live_serving(&self, serving: bool) {
+        self.live_serving.store(serving, Ordering::Relaxed);
+    }
+    pub(super) fn live_serving(&self) -> bool {
+        self.live_serving.load(Ordering::Relaxed)
     }
     /// Wait until woken, `deadline` passes or `stopped` holds. Returns
     /// whether it was woken.
     pub(super) fn wait(&self, deadline: Instant, stopped: impl Fn() -> bool) -> bool {
+        self.wait_for(deadline, stopped, |wakes| &mut wakes.history)
+    }
+    /// [`Self::wait`] for the live lane.
+    pub(super) fn wait_live(&self, deadline: Instant, stopped: impl Fn() -> bool) -> bool {
+        self.wait_for(deadline, stopped, |wakes| &mut wakes.live)
+    }
+    fn wait_for(
+        &self,
+        deadline: Instant,
+        stopped: impl Fn() -> bool,
+        lane: fn(&mut Wakes) -> &mut bool,
+    ) -> bool {
         let mut woken = self.wake.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if std::mem::take(&mut *woken) {
+            if std::mem::take(lane(&mut woken)) {
                 return true;
             }
             let now = Instant::now();
@@ -1730,7 +1771,11 @@ pub(super) mod tests {
     fn a_sweep_is_followed_by_a_gap_ten_times_as_long() {
         let options = LiveOptions::default();
         assert_eq!(gap(Duration::ZERO, &options), SWEEP_MIN_GAP);
-        assert_eq!(gap(Duration::from_millis(30), &options), SWEEP_MIN_GAP);
+        assert_eq!(gap(Duration::from_millis(20), &options), SWEEP_MIN_GAP);
+        assert_eq!(
+            gap(Duration::from_millis(30), &options),
+            Duration::from_millis(300)
+        );
         assert_eq!(
             gap(Duration::from_millis(2_400), &options),
             Duration::from_secs(24)
