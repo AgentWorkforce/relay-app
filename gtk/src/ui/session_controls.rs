@@ -16,6 +16,7 @@ use animated_search::AnimatedSearchPopover;
 pub(super) struct SessionControls {
     pub root: gtk::Box,
     pub display: gtk::DropDown,
+    elsewhere: gtk::Button,
     saved_views: super::saved_session_views::SavedViewControls,
     search_menu: gtk::MenuButton,
     filters_label: gtk::Label,
@@ -259,6 +260,8 @@ impl SessionControls {
         });
         search_control.add_controller(clicks);
         root.prepend(&search_control);
+        let elsewhere = super::elsewhere_sessions::open_button(app);
+        root.append(&elsewhere);
         let saved_views = super::saved_session_views::SavedViewControls::build(app);
         root.append(&saved_views.button);
         let grouping = gtk::DropDown::from_strings(&GROUPS);
@@ -394,6 +397,7 @@ impl SessionControls {
         popover.add_controller(keyboard);
         Self {
             root,
+            elsewhere,
             saved_views,
             display: grouping,
             search_menu: filters,
@@ -430,6 +434,7 @@ impl SessionControls {
         grouping: u32,
     ) {
         self.update_saved_view(app);
+        super::elsewhere_sessions::update_button(app, &self.elsewhere);
         // Only the harness column depends on discovery. Keep every other
         // button (and the popover itself) alive even as new sessions arrive.
         if self.sources.borrow().as_slice() != sources

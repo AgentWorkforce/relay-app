@@ -3,14 +3,14 @@
 use super::Tool;
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Claude Code shortens a longer project folder name with a hash of its own.
 const MAX_CLAUDE_FOLDER: usize = 200;
 
-pub(super) struct Homes {
+pub(crate) struct Homes {
     claude: PathBuf,
     codex: PathBuf,
     claude_set: bool,
@@ -25,12 +25,29 @@ impl Homes {
             .ok_or_else(|| {
                 RpcError::new(ErrorKind::Internal, "Your home folder could not be found.")
             })?;
+        Ok(Self::for_home(Path::new(&home)))
+    }
+
+    pub(crate) fn for_home(home: &Path) -> Self {
         let named = |name| std::env::var_os(name).filter(|value| !value.is_empty());
-        Ok(Self::new(
-            Path::new(&home),
+        Self::new(
+            home,
             named("CLAUDE_CONFIG_DIR").map(PathBuf::from),
             named("CODEX_HOME").map(PathBuf::from),
-        ))
+        )
+    }
+
+    /// The ids of every session either tool has a file for.
+    pub(crate) fn session_ids(&self) -> HashSet<String> {
+        let mut ids = HashSet::new();
+        for (folder, depth) in [
+            (self.claude.join("projects"), 1),
+            (self.codex.join("sessions"), 3),
+            (self.codex.join("archived_sessions"), 0),
+        ] {
+            collect_ids(&folder, depth, &mut ids);
+        }
+        ids
     }
 
     pub(super) fn new(home: &Path, claude: Option<PathBuf>, codex: Option<PathBuf>) -> Self {
@@ -87,6 +104,29 @@ impl Homes {
                 "rollout-{}-{id}.jsonl",
                 now.format("%Y-%m-%dT%H-%M-%S")
             ))
+    }
+}
+
+/// Claude Code names a file `<id>.jsonl`, Codex `rollout-<time>-<id>.jsonl`
+/// with a UUID at the end.
+fn collect_ids(folder: &Path, depth: usize, ids: &mut HashSet<String>) {
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if depth > 0 {
+            collect_ids(&path, depth - 1, ids);
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "jsonl")
+        {
+            let Some(name) = path.file_stem().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            let id = name
+                .strip_prefix("rollout-")
+                .and_then(|rest| rest.len().checked_sub(36).and_then(|at| rest.get(at..)))
+                .unwrap_or(name);
+            ids.insert(id.to_string());
+        }
     }
 }
 

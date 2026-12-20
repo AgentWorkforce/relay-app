@@ -7,6 +7,7 @@ pub mod capy;
 pub mod chat;
 pub mod cloud_transcript;
 pub mod session_continue;
+pub mod session_elsewhere;
 pub mod contractors;
 pub mod coordination;
 pub mod cursor_cloud;
@@ -28,6 +29,7 @@ use capy::*;
 use chat::*;
 use cloud_transcript::*;
 use session_continue::*;
+use session_elsewhere::*;
 use contractors::*;
 use coordination::*;
 use cursor_cloud::*;
@@ -146,6 +148,7 @@ methods! {
     SessionsOverviewEvents = "sessions.overview.events", SessionOverviewParams => serde_json::Value;
     SessionsCloudTranscript = "sessions.cloud_transcript", CloudTranscriptParams => CloudTranscriptPage;
     SessionsContinueHere = "sessions.continue_here", SessionContinueParams => SessionContinued;
+    SessionsElsewhere = "sessions.elsewhere", SessionsElsewhereParams => SessionsElsewherePage;
 
     // Launch at login.
     LoginItemSet = "login_item.set", LoginItemParams => Done;

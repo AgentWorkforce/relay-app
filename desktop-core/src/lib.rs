@@ -51,6 +51,7 @@ pub mod teammate_context;
 pub mod workspace_policy;
 pub mod telemetry;
 pub mod session_continue;
+pub mod session_elsewhere;
 pub mod session_locations;
 pub mod site_build;
 pub mod skip_panel;

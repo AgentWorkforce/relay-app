@@ -51,6 +51,8 @@ mod auto_connect;
 #[cfg(unix)]
 #[path = "linux_app_gtk/native_visibility.rs"]
 mod native_visibility;
+#[path = "linux_app_gtk/elsewhere_sessions.rs"]
+mod elsewhere_sessions;
 #[path = "linux_app_gtk/pages.rs"]
 mod pages;
 #[path = "linux_app_gtk/session_queries.rs"]
@@ -6655,6 +6657,7 @@ fn main() -> ExitCode {
         .chain(cobrand::TESTS)
         .chain(auto_connect::TESTS)
         .chain(session_queries::TESTS)
+        .chain(elsewhere_sessions::TESTS)
         .chain(skip_panel::TESTS)
         .chain(zoom::TESTS)
         .chain(native_tests)

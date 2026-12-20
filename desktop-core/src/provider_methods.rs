@@ -166,6 +166,12 @@ pub async fn call(core: &Arc<Core>, method: &str, raw: &Value) -> Option<Result<
             })
             .await
         }
+        method::SessionsElsewhere::NAME => {
+            answer::<method::SessionsElsewhere, _>(raw.clone(), |request| {
+                crate::session_elsewhere::list(core, request)
+            })
+            .await
+        }
         method::SessionsOverviewEvents::NAME => {
             answer::<method::SessionsOverviewEvents, _>(raw.clone(), |request| async move {
                 let path = format!("{}/events", session_path(core, &request)?);

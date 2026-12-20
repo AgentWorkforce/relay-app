@@ -131,6 +131,7 @@ public enum CoreMethod {
     public static let sessionsOverviewEvents = "sessions.overview.events"
     public static let sessionsCloudTranscript = "sessions.cloud_transcript"
     public static let sessionsContinueHere = "sessions.continue_here"
+    public static let sessionsElsewhere = "sessions.elsewhere"
     public static let loginItemSet = "login_item.set"
     public static let loginItemStatus = "login_item.status"
     public static let coordinationAdvisoriesStatus = "coordination_advisories.status"
@@ -9117,6 +9118,52 @@ public struct SessionCounts: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// One session `sessions.continue_here` can bring to this computer.
+public struct SessionElsewhere: Codable, Equatable, Hashable, Sendable {
+    public let lastActiveMs: Int64?
+    /// The project as it was uploaded; not a folder on this computer.
+    public let project: String?
+    public let sessionId: String
+    /// The tool that ran it: `claude` or `codex`.
+    public let source: String
+    /// Absent when none is recorded yet.
+    public let title: String?
+
+    public init(lastActiveMs: Int64? = nil, project: String? = nil, sessionId: String, source: String, title: String? = nil) {
+        self.lastActiveMs = lastActiveMs
+        self.project = project
+        self.sessionId = sessionId
+        self.source = source
+        self.title = title
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case lastActiveMs = "last_active_ms"
+        case project
+        case sessionId = "session_id"
+        case source
+        case title
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.lastActiveMs = try c.decodeIfPresent(Int64.self, forKey: .lastActiveMs)
+        self.project = try c.decodeIfPresent(String.self, forKey: .project)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decode(String.self, forKey: .source)
+        self.title = try c.decodeIfPresent(String.self, forKey: .title)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.lastActiveMs, forKey: .lastActiveMs)
+        try c.encodeIfPresent(self.project, forKey: .project)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.source, forKey: .source)
+        try c.encodeIfPresent(self.title, forKey: .title)
+    }
+}
+
 /// One event of a session's uploaded history.
 public struct SessionEvent: Codable, Equatable, Hashable, Sendable {
     public let actorName: String?
@@ -10219,6 +10266,59 @@ public struct SessionTitleUpdated: Codable, Equatable, Hashable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.title, forKey: .title)
+    }
+}
+
+/// A page of them, most recently active first.
+public struct SessionsElsewherePage: Codable, Equatable, Hashable, Sendable {
+    /// Absent on the last page. A page with no sessions can still have one.
+    public let nextCursor: String?
+    public let sessions: [SessionElsewhere]
+
+    public init(nextCursor: String? = nil, sessions: [SessionElsewhere]) {
+        self.nextCursor = nextCursor
+        self.sessions = sessions
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case nextCursor = "next_cursor"
+        case sessions
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.nextCursor = try c.decodeIfPresent(String.self, forKey: .nextCursor)
+        self.sessions = try c.decode([SessionElsewhere].self, forKey: .sessions)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.nextCursor, forKey: .nextCursor)
+        try c.encode(self.sessions, forKey: .sessions)
+    }
+}
+
+/// `sessions.elsewhere`'s parameters.
+public struct SessionsElsewhereParams: Codable, Equatable, Hashable, Sendable {
+    /// The previous page's `next_cursor`.
+    public let cursor: String?
+
+    public init(cursor: String? = nil) {
+        self.cursor = cursor
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cursor
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.cursor = try c.decodeIfPresent(String.self, forKey: .cursor)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.cursor, forKey: .cursor)
     }
 }
 
@@ -15120,6 +15220,12 @@ extension CoreClient {
     @discardableResult
     public func sessionsContinueHere(_ params: SessionContinueParams) async throws -> SessionContinued {
         try await call(CoreMethod.sessionsContinueHere, params)
+    }
+
+    /// `sessions.elsewhere`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsElsewhere(_ params: SessionsElsewhereParams) async throws -> SessionsElsewherePage {
+        try await call(CoreMethod.sessionsElsewhere, params)
     }
 
     /// `login_item.set`; only a core built with an account answers it.

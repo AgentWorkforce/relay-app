@@ -915,6 +915,7 @@ other in the same commit:
 | `RelayModel.swift` | `gtk/src/ui/relay.rs` |
 | `MainWindowView.swift` (sessions), `SessionsTable.swift`, `UploadStagesView.swift` | `gtk/src/ui/sessions_page.rs` |
 | `MessageSheet.swift` | `gtk/src/ui/messages.rs` |
+| `ElsewhereSessionsView.swift`, `RelayDesktopCore/SessionsElsewhere.swift` | `gtk/src/ui/elsewhere_sessions.rs`, `gtk/src/models/sessions_elsewhere.rs` |
 | `SettingsView.swift`, `AboutView.swift` | `gtk/src/ui/settings_page.rs`; About's build identity (`BuildIdentitySection`): `gtk/src/ui/settings_build_identity.rs` |
 | `SignInView.swift`, `AppModel.swift` (sign-in, links) | `gtk/src/ui/app.rs`, `gtk/src/ui/app/links.rs` |
 | `MenuPanelView.swift` | `gtk/src/ui/tray.rs` |

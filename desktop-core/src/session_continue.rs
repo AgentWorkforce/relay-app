@@ -20,6 +20,7 @@ use agent_relay_node::relay::cloud_session::{segment, CloudError};
 use agent_relay_node::relay::daemon::Core;
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 use conversation::{Conversation, Records};
+pub(crate) use files::Homes;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -63,7 +64,8 @@ pub async fn continue_here(
             "Sign in to Agent Relay Cloud to continue a session from another computer.",
         )
     })?;
-    let path = crate::provider_methods::session_path_for(&account.workspace_id, &request.session_id)?;
+    let path =
+        crate::provider_methods::session_path_for(&account.workspace_id, &request.session_id)?;
     let records = download(core, &path, &request.source).await?;
     let original = request.session_id.trim().to_string();
     tokio::task::spawn_blocking(move || restore(tool, &original, records, &cwd, &homes))

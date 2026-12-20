@@ -48,6 +48,7 @@ pub mod chat;
 mod appearance_preview;
 mod auto_connect_settings;
 mod core_settings;
+mod elsewhere_sessions;
 pub mod desktop;
 mod google_glyph;
 mod launch;

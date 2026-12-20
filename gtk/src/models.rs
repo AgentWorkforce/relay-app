@@ -54,6 +54,7 @@ mod session_columns;
 mod session_opening;
 mod session_search_cache;
 mod session_titles;
+mod sessions_elsewhere;
 mod question_escalation;
 mod settings;
 mod sharing_disclosure;
@@ -98,6 +99,7 @@ pub use session_columns::*;
 pub use session_opening::*;
 pub use session_search_cache::*;
 pub use session_titles::*;
+pub use sessions_elsewhere::*;
 pub use question_escalation::*;
 pub use settings::*;
 pub use sharing_disclosure::{
