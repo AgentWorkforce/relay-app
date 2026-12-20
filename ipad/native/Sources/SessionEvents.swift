@@ -111,8 +111,8 @@ struct SessionEventPage: Equatable, Sendable {
         }
     }
 
-    /// Never fails to decode, so one odd event cannot drop its page.
-    private struct LenientEvent: Decodable {
+    /// Never fails to decode, so one odd event cannot drop its page or live frame.
+    struct LenientEvent: Decodable {
         let event: SessionEvent?
 
         private struct AnyKey: CodingKey {
@@ -220,6 +220,21 @@ enum SessionEventsRequest {
             items.append("cursor=\(encoded)")
         }
         return "/workspaces/\(workspaceID.lowercased())/reflex/sessions/\(session)/events?" + items.joined(separator: "&")
+    }
+
+    /// `/workspaces/<ws>/reflex/sessions/<id>/live?source=…`: the session's
+    /// new events as they are stored, or nil as for `path`.
+    static func livePath(workspaceID: String, sessionID: String, source: String, cursor: String?) -> String? {
+        let query = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+        guard !source.isEmpty, let events = path(workspaceID: workspaceID, sessionID: sessionID, spec: newest),
+              let end = events.range(of: "/events?", options: .backwards),
+              let source = source.addingPercentEncoding(withAllowedCharacters: query) else { return nil }
+        var live = events[..<end.lowerBound] + "/live?source=\(source)"
+        if let cursor, !cursor.isEmpty {
+            guard let encoded = cursor.addingPercentEncoding(withAllowedCharacters: query) else { return nil }
+            live += "&cursor=\(encoded)"
+        }
+        return String(live)
     }
 
     /// The server no longer has the session: its cached copy is deleted;
@@ -382,6 +397,16 @@ struct SessionEventStore: Equatable, Sendable {
     /// trim or from a trimmed snapshot: a page that adds nothing does not
     /// stop automatic loading until one adds events or the start is reached.
     private(set) var rewalking = false
+    /// Events the live stream delivered, and events it said are gone. A page
+    /// can be a minute older than the stream, so it changes neither.
+    private var liveKeys: Set<SessionEvent.Key> = []
+    private var liveRemoved: Set<SessionEvent.Key> = []
+    /// The live stream does not reach back to the pages read so far. Older
+    /// paging restarts from the newest page until a page meets the stream.
+    private(set) var liveGap = false
+    /// The stream had to start over: the next newest page replaces what is
+    /// held, because stored events changed under it.
+    private var replacing = false
 
     /// The most events a newest-page merge keeps now.
     var cap: Int { pagedBackCap ?? Self.liveLimit }
@@ -400,7 +425,10 @@ struct SessionEventStore: Equatable, Sendable {
     }
 
     var snapshot: SessionEventSnapshot {
-        SessionEventSnapshot(sessionID: sessionID, events: events, olderCursor: olderCursor, reachedStart: reachedStart)
+        // Across a live gap the cursor points below what is missing, so a copy
+        // restored from here pages down from the newest page instead.
+        SessionEventSnapshot(sessionID: sessionID, events: events, olderCursor: liveGap ? nil : olderCursor,
+                             reachedStart: !liveGap && reachedStart)
     }
 
     var newest: SessionEvent? { events.last }
@@ -425,7 +453,13 @@ struct SessionEventStore: Equatable, Sendable {
         failures = 0
         unknownNotImplemented = 0
         let before = (olderCursor, reachedStart)
+        let heldBefore = replacing ? events : nil
         if spec.cursor == nil {
+            if replacing { dropAllButLive() }
+            if liveGap {
+                liveGap = !liveKeys.isEmpty && !page.events.contains { liveKeys.contains($0.key) }
+                restarting = true
+            }
             let overlaps = page.events.contains { keys.contains($0.key) }
             if !loaded || restarting || (!overlaps && !events.isEmpty && !page.events.isEmpty) {
                 olderCursor = page.nextCursor
@@ -435,7 +469,7 @@ struct SessionEventStore: Equatable, Sendable {
             restarting = false
         }
         let countBefore = events.count
-        var merged = merge(page.events)
+        var merged = merge(page.events.filter { !liveKeys.contains($0.key) && !liveRemoved.contains($0.key) })
         if let next = page.nextCursor, let oldest = page.events.min(by: Self.ordered), keys.contains(oldest.key) {
             pageCursors[oldest.key] = PageCursor(cursor: next, oldest: oldest)
         }
@@ -455,7 +489,83 @@ struct SessionEventStore: Equatable, Sendable {
         } else if trimToCap() {
             merged = true
         }
+        if let heldBefore { merged = heldBefore != events }
         return merged || before.0 != olderCursor || before.1 != reachedStart
+    }
+
+    /// Merges one advance of the live stream. `opening`: it is the first of
+    /// a stream opened without a cursor, which carries the session's recent
+    /// events, or with `complete` all of them. Returns whether anything a
+    /// snapshot holds changed.
+    @discardableResult
+    mutating func applyLive(_ advance: SessionLiveAdvance, opening: Bool, complete: Bool) -> Bool {
+        let before = snapshot
+        if opening {
+            liveKeys = []
+            liveRemoved = []
+            if complete {
+                // The whole session: nothing else held is still part of it.
+                events = []
+                keys = []
+                pageCursors = [:]
+                olderCursor = nil
+                reachedStart = true
+                restarting = false
+                rewalking = false
+                replacing = false
+                liveGap = false
+            } else if !advance.events.isEmpty, !advance.events.contains(where: { keys.contains($0.key) }) {
+                // Nothing in common with the pages (or no page yet): what lies
+                // between is read by paging down from the newest page.
+                liveGap = true
+                olderCursor = nil
+                reachedStart = false
+                restarting = true
+                rewalking = true
+            }
+            loaded = loaded || complete || !advance.events.isEmpty
+        }
+        if !advance.removed.isEmpty {
+            let gone = Set(advance.removed)
+            liveRemoved.formUnion(gone)
+            liveKeys.subtract(gone)
+            if !keys.isDisjoint(with: gone) {
+                keys.subtract(gone)
+                events.removeAll { gone.contains($0.key) }
+                pageCursors = pageCursors.filter { !gone.contains($0.key) }
+            }
+        }
+        for event in advance.events {
+            liveKeys.insert(event.key)
+            liveRemoved.remove(event.key)
+        }
+        merge(advance.events)
+        trimToCap()
+        return snapshot != before
+    }
+
+    /// The live stream had to start over. What is held stays on screen until
+    /// the next newest page replaces it.
+    mutating func liveRestarted() {
+        liveKeys = []
+        liveRemoved = []
+        liveGap = false
+        replacing = true
+    }
+
+    /// Before a newest page replaces what is held: only events the live
+    /// stream delivered since it started over are newer than the page.
+    private mutating func dropAllButLive() {
+        replacing = false
+        events.removeAll { !liveKeys.contains($0.key) }
+        keys = Set(events.map(\.key))
+        pageCursors = [:]
+        pagedBackCap = nil
+        olderCursor = nil
+        reachedStart = false
+        restarting = true
+        rewalking = false
+        olderAutoLoadStopped = false
     }
 
     /// Records a failed read. A lost cursor restarts paging from the newest
@@ -497,6 +607,10 @@ struct SessionEventStore: Equatable, Sendable {
         pagedBackCap = nil
         pageCursors = [:]
         rewalking = false
+        liveKeys = []
+        liveRemoved = []
+        liveGap = false
+        replacing = false
     }
 
     /// Drops the oldest events beyond `cap`. The older cursor pointed below
@@ -504,10 +618,14 @@ struct SessionEventStore: Equatable, Sendable {
     /// nearest above the new oldest event (reading it brings back a few held
     /// events, then what is below); without one, paging restarts from the
     /// newest page. Returns whether any went.
+    @discardableResult
     private mutating func trimToCap() -> Bool {
         guard events.count > cap else { return false }
         let dropped = events.prefix(events.count - cap)
-        for event in dropped { keys.remove(event.key) }
+        for event in dropped {
+            keys.remove(event.key)
+            liveKeys.remove(event.key)
+        }
         events.removeFirst(dropped.count)
         pageCursors = pageCursors.filter { keys.contains($0.key) }
         let resume = pageCursors.values.min { Self.ordered($0.oldest, $1.oldest) }
@@ -559,6 +677,8 @@ enum SessionEventPolling {
     /// The shortest gap between two newest-page reads of one session, so a
     /// burst of chat messages reads at most once per interval.
     static let minimumSpacing: TimeInterval = activeInterval
+    /// While the live stream is connected, pages are only a safety net.
+    static let liveInterval: TimeInterval = quietInterval
 
     /// Age under the window → interval, youngest first.
     static let tiers: [(window: TimeInterval, interval: TimeInterval)] = [

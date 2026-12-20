@@ -1384,7 +1384,10 @@ struct RelayWorkspaceView: View {
         // Restarts on another chat, on a new message in this one (a read
         // follows, at most one per 5 s), and stops in the background: no reads there.
         let pollID = "\(agent.id)|\(agent.sessionID)|\(sessionApplies)|\(scenePhase == .active)|"
-            + "\(client.messages.last?.id ?? "")|\(pending.last?.id ?? "")"
+            + "\(client.messages.last?.id ?? "")|\(pending.last?.id ?? "")|\(client.liveSessions.contains(agent.sessionID))"
+        // The live stream follows the same chat, without restarting on messages.
+        let liveID = "\(agent.id)|\(agent.sessionID)|\(sessionApplies)|\(scenePhase == .active)|"
+            + client.sessionLiveSource(for: agent)
         return VStack(spacing: 0) {
             if agent.source == .drive {
                 HStack(spacing: 10) {
@@ -1580,6 +1583,10 @@ struct RelayWorkspaceView: View {
                             guard let delay = client.sessionEventPollDelay(for: agent, chatActivityAt: chatActivityAt) else { return }
                             try? await Task.sleep(for: .seconds(delay))
                         }
+                    }
+                    .task(id: liveID) {
+                        guard sessionApplies, scenePhase == .active else { return }
+                        await client.followSessionEvents(for: agent)
                     }
                 }
             }
