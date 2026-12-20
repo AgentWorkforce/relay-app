@@ -1177,6 +1177,44 @@ mod tests {
             .current_claude_identity(&account, generation, &targets[1])
             .unwrap();
         assert!(core.claude_identity_accepted(&account, generation, &targets[1], &signer));
+        // Advertising alias support does not mean this worker is renamed.
+        let mut capable = response(receipts.clone());
+        capable["capabilities"]["claude_active_alias"] = json!(1);
+        capable["claude_attestation_version"] =
+            json!(crate::claude_attestation::BOUND_PROOF_VERSION);
+        *cloud.response.lock().unwrap() = Some(capable);
+        core.refresh_mcp_links().await;
+        core.sync_desktop_identities().await;
+        let bound = core
+            .current_claude_identity(&account, generation, &targets[1])
+            .unwrap();
+        assert!(bound.sender().binds_credential);
+        assert!(core.claude_identity_accepted(&account, generation, &targets[1], &bound));
+        core.store.read(|store| {
+            use agent_relay_node::relay::{
+                delivery::policy::Delivery,
+                spawn::{self, Ownership},
+            };
+            for target in &targets {
+                let worker = store.registration_for(target).unwrap();
+                assert_eq!(worker.spawn.as_ref().unwrap().owner, None);
+                assert_eq!(spawn::owner_of(worker), Ownership::Unknown);
+                // The account credit and launch receipt cannot turn a direct
+                // message into owner input or establish a requester.
+                let dm = Delivery {
+                    reason: Some("dm".into()),
+                    sender_id: account.user_id.clone(),
+                    ..Delivery::default()
+                };
+                assert!(!spawn::from_requester(worker, &dm));
+            }
+            assert!(store
+                .owner_input_intents
+                .as_deref()
+                .unwrap_or_default()
+                .is_empty());
+        });
+        *cloud.response.lock().unwrap() = Some(response(receipts.clone()));
         for field in [
             "relay_workspace_id",
             "node_id",
@@ -1204,7 +1242,32 @@ mod tests {
         assert!(core
             .current_claude_identity(&account, generation, &targets[1])
             .is_none());
-        core.refresh_worker_receipt(&targets[0]).await;
+        for failure in [
+            CloudError::Unreachable,
+            CloudError::Status {
+                status: 429,
+                message: None,
+            },
+            CloudError::Status {
+                status: 503,
+                message: None,
+            },
+        ] {
+            *cloud.failure.lock().unwrap() = Some(failure);
+            let error = crate::attestation_route::refresh_worker_before(
+                &core,
+                &targets[1],
+                Instant::now() + Duration::from_secs(2),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(error.code, "claude_identity_stale");
+            assert!(core
+                .current_claude_identity(&account, generation, &targets[1])
+                .is_none());
+        }
+        *cloud.failure.lock().unwrap() = None;
+        core.refresh_worker_receipt(&targets[0]).await.unwrap();
         assert!(core.codex_identity_accepted(&targets[0]));
         cloud
             .identity_sync_generation

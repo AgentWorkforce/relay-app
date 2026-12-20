@@ -56,7 +56,7 @@ pub(crate) async fn route(
         ));
     }
     let identities = Identities::new(outbound.core.clone());
-    identities.refresh_worker_receipt(&target).await;
+    let _ = identities.refresh_worker_receipt(&target).await;
     identities.sync_desktop_identities().await;
     if !identities.codex_identity_accepted(&target) {
         // Roster credit can arrive after launch. It cannot supply the

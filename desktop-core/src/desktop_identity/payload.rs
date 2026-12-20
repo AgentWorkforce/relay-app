@@ -1,7 +1,7 @@
 //! Build the wire snapshot and keep the provenance used by Claude proofs.
 use super::{claude, native, owner_matches, verified_as_account_workspace, Identities};
 use agent_relay_node::relay::{
-    cloud_session::{AgentOwner, CloudAccount},
+    cloud_session::{AgentOwner, CloudAccount, CloudError},
     spawn::node::NODE_FILE,
     state::{SpawnClaimState, SpawnState, SpawnStatus, Verification},
     store::{CloudWorkspace, Registration, SpawnOrigin, Target},
@@ -121,6 +121,32 @@ fn spawn_matches_owner(
         }
 }
 
+/// A spawned Claude identity needs a signer for the exact submitted row.
+/// Codex workers never contribute a Claude sender.
+fn worker_rows(
+    registration: &Registration,
+    spawn: &SpawnOrigin,
+    token: &Secret,
+    prefix: &str,
+    support: native::Support,
+    receipted: bool,
+) -> Option<(Vec<Value>, Option<claude::Sender>)> {
+    let rows = vec![native::spawned_identity(
+        registration,
+        spawn,
+        token,
+        prefix,
+    )?];
+    if spawn.harness != "claude" {
+        return Some((rows, None));
+    }
+    if !receipted || !support.claude || registration.alias.is_some() {
+        return None;
+    }
+    let signer = claude::Sender::from_rows(registration, prefix, support, &rows)?;
+    Some((rows, Some(signer)))
+}
+
 impl Identities {
     /// The GET supplies no worker credentials. Ask only for the locally
     /// enrolled live node, never a node named by a caller.
@@ -145,9 +171,12 @@ impl Identities {
     /// The account may already have negotiated capabilities before this
     /// worker was launched. Refresh missing evidence on the first native
     /// call rather than waiting for the periodic link refresh.
-    pub(crate) async fn refresh_worker_receipt(&self, target: &Target) {
+    pub(crate) async fn refresh_worker_receipt(
+        &self,
+        target: &Target,
+    ) -> Result<(), CloudError> {
         let Some(account) = self.plugins.cloud.account() else {
-            return;
+            return Ok(());
         };
         let generation = self.plugins.cloud.identity_sync_generation();
         let missing = self.store.read(|store| {
@@ -171,8 +200,15 @@ impl Identities {
                 )
         });
         if missing && self.receipt_node().is_some() {
-            self.refresh_mcp_links().await;
+            let _one = self.state.lock.lock().await;
+            if self.plugins.cloud.account().as_ref() != Some(&account)
+                || self.plugins.cloud.identity_sync_generation() != generation
+            {
+                return Err(CloudError::Unreachable);
+            }
+            self.read_capability_locked(&account, generation).await?;
         }
+        Ok(())
     }
 
     /// The complete identity set this desktop syncs for the account, or
@@ -285,29 +321,15 @@ impl Identities {
                         ) {
                             return None;
                         }
-                        let claude_worker = spawn.harness == "claude";
-                        if claude_worker
-                            && (!receipted
-                                || !support.claude
-                                || support.claude_active_alias
-                                || registration.alias.is_some())
-                        {
-                            return None;
-                        }
-                        let rows = vec![native::spawned_identity(
+                        let (rows, sender) = worker_rows(
                             registration,
                             spawn,
                             token,
                             &self.machine_prefix,
-                        )?];
-                        if claude_worker {
-                            claude_senders.push(claude::Sender::from_rows(
-                                registration,
-                                &self.machine_prefix,
-                                support,
-                                &rows,
-                            )?);
-                        }
+                            support,
+                            receipted,
+                        )?;
+                        claude_senders.extend(sender);
                         return Some(rows);
                     }
                     let rows =

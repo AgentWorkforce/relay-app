@@ -67,6 +67,31 @@ fn identity_stale() -> OutboundError {
     )
 }
 
+fn missing_claude_identity(spawned: bool) -> OutboundError {
+    if !spawned {
+        return identity_stale();
+    }
+    OutboundError::new(
+        409,
+        "handoff_refused",
+        "Agent Relay has no verified launch binding for this spawned Claude chat. Check the launch status and Desktop sync.",
+    )
+}
+
+pub(crate) async fn refresh_worker_before(
+    identities: &Identities,
+    target: &Target,
+    deadline: Instant,
+) -> Result<(), OutboundError> {
+    let wait = deadline
+        .checked_duration_since(Instant::now())
+        .ok_or_else(identity_stale)?;
+    tokio::time::timeout(wait, identities.refresh_worker_receipt(target))
+        .await
+        .map_err(|_| identity_stale())?
+        .map_err(|error| handoff_refused(&error).unwrap_or_else(identity_stale))
+}
+
 fn handoff_failed() -> OutboundError {
     OutboundError::new(
         503,
@@ -444,29 +469,17 @@ pub(crate) async fn route(
         }
         error
     };
-    if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
-        let _ = tokio::time::timeout(wait, identities.refresh_worker_receipt(&target)).await;
-    }
-    let prepared = (|| {
+    let refresh = refresh_worker_before(&identities, &target, deadline).await;
+    let prepared = refresh.and_then(|()| {
         let requested_name = requested_name(&fields, tool)?;
         let spawned = check_registration(outbound, &target, requested_name.as_deref())?;
         let identity = identities
             .current_claude_identity(&account, generation, &target)
-            .ok_or_else(|| {
-                if spawned {
-                    OutboundError::new(
-                        409,
-                        "handoff_refused",
-                        "Agent Relay has no verified launch binding for this spawned Claude chat. Check the launch status and Desktop sync.",
-                    )
-                } else {
-                    identity_stale()
-                }
-            })?;
+            .ok_or_else(|| missing_claude_identity(spawned))?;
         let native_join = check_join(&identity, &fields, tool, requested_name.as_deref())?;
         let key = key.ok_or_else(|| unavailable("The attestation key is unavailable."))?;
         Ok((identity, native_join, key))
-    })();
+    });
     let (identity, native_join, key) = match prepared {
         Ok(prepared) => prepared,
         Err(error) => return Err(marked(error, identities)),
