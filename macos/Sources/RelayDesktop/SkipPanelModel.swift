@@ -428,6 +428,11 @@ enum SkipPageDescriber {
         return session(row, entries: transcript?.id == row.id ? transcript?.entries ?? [] : [])
     }
 
+    static func agents() -> SkipPageSnapshot {
+        SkipPageSnapshot(key: "agents", title: "Agents",
+                         text: "Agents: each orchestrator with the agents it spawned and their Relay tasks.")
+    }
+
     static func settings(_ pane: SettingsPane) -> SkipPageSnapshot {
         let detail = pane.subtitle.isEmpty ? "" : ": \(pane.subtitle)"
         return SkipPageSnapshot(

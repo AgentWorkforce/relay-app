@@ -7,6 +7,7 @@ enum DesktopPage: Hashable {
     var telemetrySurface: TelemetrySurface {
         switch self {
         case .chat: return .messages
+        case .agents: return .agents
         case .sessions: return .sessions
         case .settings(let pane):
             switch pane {
@@ -23,6 +24,8 @@ enum DesktopPage: Hashable {
     }
 
     case chat
+    /// Orchestrators, the agents they spawned and their tasks.
+    case agents
     case sessions
     case settings(SettingsPane)
 
@@ -34,6 +37,7 @@ enum DesktopPage: Hashable {
     var title: String {
         switch self {
         case .chat: return "Chat"
+        case .agents: return "Agents"
         case .sessions: return "Sessions"
         case .settings(let pane): return pane.title
         }
@@ -42,6 +46,7 @@ enum DesktopPage: Hashable {
     var subtitle: String {
         switch self {
         case .chat: return ""
+        case .agents: return "Orchestrators and their tasks"
         case .sessions: return "This machine"
         case .settings(let pane): return pane.subtitle
         }
