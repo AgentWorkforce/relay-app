@@ -107,6 +107,19 @@ impl AgentsPage {
 
 impl App {
     pub(super) fn connect_agents_page(&self, page: &AgentsPage) {
+        let stored = self
+            .inner
+            .prefs
+            .borrow()
+            .get(task_tree::GROUPING_PREFERENCE)
+            .and_then(|value| value.as_str())
+            .map(TaskTreeGrouping::from_name)
+            .unwrap_or_default();
+        page.grouping.set(stored);
+        match stored {
+            TaskTreeGrouping::ByAgent => page.by_agent.set_active(true),
+            TaskTreeGrouping::ByTask => page.by_task.set_active(true),
+        }
         for (button, grouping) in [
             (&page.by_agent, TaskTreeGrouping::ByAgent),
             (&page.by_task, TaskTreeGrouping::ByTask),
@@ -120,6 +133,10 @@ impl App {
                     if let Some(shell) = app.shell() {
                         shell.pages.agents.grouping.set(grouping);
                     }
+                    let _ = app.inner.prefs.borrow_mut().set(
+                        task_tree::GROUPING_PREFERENCE,
+                        serde_json::Value::from(grouping.as_str()),
+                    );
                     app.render_agents();
                 }
             });
