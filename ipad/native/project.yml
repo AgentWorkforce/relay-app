@@ -54,6 +54,15 @@ targets:
           - UIInterfaceOrientationLandscapeRight
     sources:
       - path: Sources
+        excludes:
+          - TaskTreeContract.swift
+          - TaskTreeOutline.swift
+          - TaskTreeReader.swift
+          - AgentTasksPage.swift
+      - path: Sources/TaskTreeContract.swift
+      - path: Sources/TaskTreeOutline.swift
+      - path: Sources/TaskTreeReader.swift
+      - path: Sources/AgentTasksPage.swift
       - path: Assets.xcassets
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
@@ -108,6 +117,10 @@ targets:
     platform: iOS
     sources:
       - path: UnitTests
+      # Folder reference reads the frozen Desktop fixtures directly; no iOS copy.
+      - path: ../../shared/task-tree
+        type: folder
+        buildPhase: resources
     dependencies:
       - target: AgentRelayiPad
     settings:
