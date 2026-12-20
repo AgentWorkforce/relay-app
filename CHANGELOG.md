@@ -16,6 +16,9 @@ whose `## Unreleased` section has no bullet stops before building.
 
 - **macOS, Linux and Windows** — Spawned Codex and Claude Code chats can join Relay and manage their own approval requests when the signed-in account and Desktop node match the verified launch record. Long-running chats keep access as newer chats launch.
 
+- **macOS, Linux and Windows: a folder you unshare stays unshared.** If an agent's settings change failed while another Agent Relay app on this computer turned a Claude or Codex folder off, undoing that change could share the folder again. Now only the failed change itself is undone.
+
+- **Relay now prompts you to renew older Desktop sign-ins on self-hosted workspaces.** On macOS, Linux and Windows, provider setup recognizes when a new browser sign-in is required.
 - **macOS, Linux and Windows: Agent Relay's tools work in every Codex account.** Agent Relay now adds its hosted MCP server, with its own header helper, to each shared Codex home it watches (such as one made by **Add Codex Account…**), not only `~/.codex`. A Codex home you stop sharing gets nothing, and the entry it had while shared is taken out. Removing Agent Relay from Codex takes it out of every home.
 - On macOS, Linux and Windows, the history collector picks up the first Codex transcript in a newly created sessions folder while older sessions are still syncing.
 
