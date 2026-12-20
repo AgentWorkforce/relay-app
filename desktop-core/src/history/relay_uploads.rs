@@ -38,6 +38,8 @@ pub struct RelayUploads {
     /// The account has looked for this computer's install at least once:
     /// none attached after that means nothing uploads here.
     looked: std::sync::atomic::AtomicBool,
+    /// Codex threads taken off the relay while running, kept off it.
+    pub retired: retired_threads::RetiredThreads,
 }
 
 /// What the uploader reads for each registered session, by `source:id` key.
@@ -108,7 +110,51 @@ pub async fn admitted(
     });
     let follows = uploads.auto_connect.follows_upload_policy();
     let retained = crate::history::sources::probe_root(core.config());
-    admitted_by(uploader, looked, workspace, targets, follows, Some(retained)).await
+    let held = held_off(core, &uploads.retired, &targets).await;
+    let admission = admitted_by(
+        uploader,
+        looked,
+        workspace,
+        targets.clone(),
+        follows,
+        Some(retained),
+    )
+    .await;
+    retired_threads::without(admission, &targets, &held)
+}
+
+/// The Codex threads among `targets` taken off the relay while running and
+/// with no new activity since (`retired_threads`). The registrations are
+/// observed first, so an unregister just made counts even before its
+/// `agents` event reached [`watch`].
+async fn held_off(
+    core: &Core,
+    retired: &retired_threads::RetiredThreads,
+    targets: &[SessionTarget],
+) -> std::collections::BTreeSet<SessionTarget> {
+    let now = agent_relay_node::relay::state::now_ms();
+    retired.observe(
+        core.store
+            .read(|store| retired_threads::Seen::of(&store.registrations)),
+        now,
+    );
+    let candidates = retired.retired(targets);
+    if candidates.is_empty() {
+        return Default::default();
+    }
+    let sessions = core.plugins.sessions.clone();
+    let wanted = candidates.clone();
+    let updated = tokio::task::spawn_blocking(move || {
+        sessions
+            .sessions()
+            .into_iter()
+            .filter(|session| wanted.contains(&session.target))
+            .filter_map(|session| Some((session.target, session.updated_at_ms?)))
+            .collect::<std::collections::HashMap<_, _>>()
+    })
+    .await
+    .unwrap_or_default();
+    retired.still_retired(candidates, &updated)
 }
 
 async fn admitted_by(
@@ -334,6 +380,7 @@ impl RelayUploads {
     pub fn new(app_data_dir: &std::path::Path) -> RelayUploads {
         RelayUploads {
             auto_connect: crate::history::auto_connect::AutoConnect::open(app_data_dir),
+            retired: retired_threads::RetiredThreads::open(app_data_dir),
             ..Default::default()
         }
     }
@@ -524,6 +571,13 @@ pub async fn watch(core: Arc<Core>, uploader: Arc<Uploader>, uploads: Arc<RelayU
                     core.hub
                         .invalidated(agent_relay_node::relay::state::Listing::Uploader);
                 }
+                if event.topic == Topic::Invalidated && event.data["what"] == "agents" {
+                    uploads.retired.observe(
+                        core.store
+                            .read(|store| retired_threads::Seen::of(&store.registrations)),
+                        agent_relay_node::relay::state::now_ms(),
+                    );
+                }
                 if event.topic == Topic::Invalidated
                     && matches!(event.data["what"].as_str(), Some("agents" | "uploader"))
                 {
@@ -620,8 +674,13 @@ pub async fn refresh_snapshots(core: Arc<Core>, uploader: Arc<Uploader>) {
     }
 }
 
+pub mod retired_threads;
+
 #[cfg(test)]
 mod auto_connect_tests;
+
+#[cfg(test)]
+mod retired_threads_tests;
 
 #[cfg(test)]
 mod tests {
