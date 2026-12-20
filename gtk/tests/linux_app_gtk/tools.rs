@@ -1728,8 +1728,27 @@ pub(super) fn adding_a_claude_account_shows_copyable_lines(runtime: &tokio::runt
     use agent_relay_desktop_core::contract::method::ClaudeAccountAdd;
     let folder = std::path::Path::new("/srv/m/Jo's home/.claude-2");
     let instructions = account::account_unavailable(folder);
-    assert!(instructions
-        .contains("CLAUDE_CONFIG_DIR='/srv/m/Jo'\\''s home/.claude-2' claude auth login"));
+    // The command is the one the core writes for this platform's shell:
+    // POSIX `env -u … CLAUDE_CONFIG_DIR='…'` on macOS and Linux, PowerShell
+    // `Remove-Item Env:…; $env:CLAUDE_CONFIG_DIR='…'` on Windows.
+    let command = account::login_command(folder);
+    assert!(instructions.contains(&command), "{instructions}");
+    {
+        use agent_relay_desktop_core::account_command::{
+            posix_quote, powershell_quote, Shell, SHELL,
+        };
+        let path = folder.to_string_lossy();
+        let (lead, quoted) = match SHELL {
+            Shell::Posix => ("env -u ANTHROPIC_API_KEY ", posix_quote(&path)),
+            Shell::PowerShell => (
+                "Remove-Item Env:ANTHROPIC_API_KEY, ",
+                powershell_quote(&path),
+            ),
+        };
+        assert!(command.starts_with(lead), "{command}");
+        assert!(command.contains(&quoted), "{command}");
+        assert!(command.ends_with(" claude auth login"), "{command}");
+    }
     let case = Case::with(runtime, |core| {
         answers(core, true);
         core.answer(
@@ -1766,7 +1785,6 @@ pub(super) fn adding_a_claude_account_shows_copyable_lines(runtime: &tokio::runt
             )
         })
     };
-    assert!(instructions.contains("run env -u ANTHROPIC_API_KEY "));
     press(&case);
     case.pump(|case| account_line(case, &instructions).is_some());
     let (label, footer) = account_line(&case, &instructions).unwrap();
