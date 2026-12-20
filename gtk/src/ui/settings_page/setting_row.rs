@@ -10,6 +10,7 @@ pub enum SettingRow {
     TrustedSenders,
     Hermes,
     DevinDelivery,
+    CommandCodeDelivery,
     CursorDelivery,
     AntigravityDelivery,
     ClaudeFolders,

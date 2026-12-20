@@ -547,14 +547,16 @@ mod tests {
         assert_eq!(
             capy_api_proof(Err(CloudError::Status {
                 status: 409,
-                message: None
+                message: None,
+                code: None,
             })),
             CapyProof::WorkspaceMissing
         );
         assert_eq!(
             capy_api_proof(Err(CloudError::Status {
                 status: 403,
-                message: None
+                message: None,
+                code: None,
             })),
             CapyProof::Unavailable
         );

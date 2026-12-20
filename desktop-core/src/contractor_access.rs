@@ -1216,6 +1216,7 @@ mod tests {
         CloudError::Status {
             status: code,
             message: Some("boom".into()),
+            code: None,
         }
     }
 

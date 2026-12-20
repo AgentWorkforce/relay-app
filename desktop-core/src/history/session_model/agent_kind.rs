@@ -18,6 +18,7 @@ pub fn kind_label(kind: SessionKind) -> &'static str {
         SessionKind::Pi => "Pi",
         SessionKind::Omp => "Oh My Pi",
         SessionKind::Antigravity => "Antigravity",
+        SessionKind::CommandCode => "Command Code",
     }
 }
 

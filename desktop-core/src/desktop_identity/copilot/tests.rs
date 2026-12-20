@@ -45,10 +45,12 @@ async fn unchanged_copilot_senders_survive_failed_and_backed_off_refreshes() {
             CloudError::Status {
                 status: 503,
                 message: None,
+                code: None,
             },
             CloudError::Status {
                 status: 403,
                 message: None,
+                code: None,
             },
         ] {
             let f = registered_copilot().await.unwrap();

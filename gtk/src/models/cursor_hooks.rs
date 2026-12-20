@@ -12,12 +12,23 @@ pub const CURSOR_HOOKS_LOCAL_ONLY_NOTE: &str = "Only a local Cursor agent (This 
 pub const CURSOR_HOOKS_TURN_ON_HELP: &str = "Add Agent Relay's hooks to Cursor";
 pub const CURSOR_HOOKS_TURN_OFF_HELP: &str = "Remove Agent Relay's hooks from Cursor";
 
+/// The `command_code_direct_delivery` row on Command Code's provider page:
+/// Agent Relay's lifecycle hooks in `~/.commandcode/settings.json`. The
+/// Mac's `commandCodeDeliveryRow` says the same, word for word.
+pub const COMMAND_CODE_HOOKS_TITLE: &str = "Command Code sessions";
+pub const COMMAND_CODE_HOOKS_ON_DETAIL: &str = "Agent Relay's hooks are in ~/.commandcode/settings.json. Messages reach a Command Code session after its next tool call and when its turn ends. Start Command Code sessions that were open before this was on again.";
+pub const COMMAND_CODE_HOOKS_OFF_DETAIL: &str = "A Command Code session has no way in: messages wait in its inbox, unheard. Turn this on to add Agent Relay's hooks to ~/.commandcode/settings.json, so sessions you open in Command Code appear here and can be messaged, the way Claude Code and Codex sessions are.";
+pub const COMMAND_CODE_HOOKS_TURN_ON_HELP: &str = "Add Agent Relay's hooks to Command Code";
+pub const COMMAND_CODE_HOOKS_TURN_OFF_HELP: &str = "Remove Agent Relay's hooks from Command Code";
+
 /// Why the last change of each Settings › Relay hook row failed, in the
 /// core's words: Devin's lifecycle hooks (also the Devin card's), Cursor
 /// CLI's hooks, Claude Code's SessionStart hook and Agent Relay's Codex hook.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HookRowErrors {
     pub devin: Option<String>,
+    /// Command Code's lifecycle hooks (`command_code_direct_delivery`).
+    pub command_code: Option<String>,
     pub cursor: Option<String>,
     /// Antigravity's hooks (`antigravity_direct_delivery`).
     pub antigravity: Option<String>,

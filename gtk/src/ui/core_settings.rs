@@ -113,6 +113,7 @@ fn show_setting_error(state: &mut State, row: SettingRow, error: Option<String>)
         SettingRow::TrustedSenders => state.trusted_senders_error = error,
         SettingRow::Hermes => state.hermes_error = error,
         SettingRow::DevinDelivery => state.hook_errors.devin = error,
+        SettingRow::CommandCodeDelivery => state.hook_errors.command_code = error,
         SettingRow::CursorDelivery => state.hook_errors.cursor = error,
         SettingRow::AntigravityDelivery => state.hook_errors.antigravity = error,
         SettingRow::ClaudeFolders => state.claude_folders_error = error,

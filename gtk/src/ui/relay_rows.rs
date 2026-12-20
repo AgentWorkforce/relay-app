@@ -1,5 +1,5 @@
 //! Provider message rows and Settings → Relay rows for how relay messages reach agents: Devin's
-//! lifecycle hooks, Cursor CLI's hooks, Antigravity's hooks and `show_relay_messages`, which shows relay messages in
+//! lifecycle hooks, Command Code's lifecycle hooks, Cursor CLI's hooks, Antigravity's hooks and `show_relay_messages`, which shows relay messages in
 //! agent chats (hidden unless turned on). The Mac's `devinDeliveryRow`,
 //! `cursorDeliveryRow` and
 //! `showRelayMessagesRow` match them.
@@ -9,7 +9,9 @@ use super::settings_page::SettingRow;
 use super::widgets::{button, notice, settings_divider, settings_row, text, LabelStyle, Tone};
 use crate::models::{
     ANTIGRAVITY_HOOKS_OFF_DETAIL, ANTIGRAVITY_HOOKS_ON_DETAIL, ANTIGRAVITY_HOOKS_TITLE,
-    ANTIGRAVITY_HOOKS_TURN_OFF_HELP, ANTIGRAVITY_HOOKS_TURN_ON_HELP, CURSOR_HOOKS_LOCAL_ONLY_NOTE,
+    ANTIGRAVITY_HOOKS_TURN_OFF_HELP, ANTIGRAVITY_HOOKS_TURN_ON_HELP, COMMAND_CODE_HOOKS_OFF_DETAIL,
+    COMMAND_CODE_HOOKS_ON_DETAIL, COMMAND_CODE_HOOKS_TITLE, COMMAND_CODE_HOOKS_TURN_OFF_HELP,
+    COMMAND_CODE_HOOKS_TURN_ON_HELP, CURSOR_HOOKS_LOCAL_ONLY_NOTE,
     CURSOR_HOOKS_OFF_DETAIL, CURSOR_HOOKS_ON_DETAIL, CURSOR_HOOKS_TITLE,
     CURSOR_HOOKS_TURN_OFF_HELP, CURSOR_HOOKS_TURN_ON_HELP, SHOW_RELAY_MESSAGES_DETAIL,
     SHOW_RELAY_MESSAGES_SHOWN_DETAIL, SHOW_RELAY_MESSAGES_TITLE, SHOW_RELAY_MESSAGES_TURN_OFF_HELP,
@@ -60,6 +62,60 @@ impl App {
             .collect();
         settings_row(
             "Devin sessions",
+            detail,
+            if enabled {
+                "emblem-ok-symbolic"
+            } else {
+                "network-transmit-receive-symbolic"
+            },
+            Some(accessory.upcast_ref()),
+            &extra,
+        )
+        .0
+    }
+
+    /// Agent Relay's Command Code lifecycle hooks. A Command Code session has
+    /// no port to write into; with the hooks in ~/.commandcode/settings.json,
+    /// it is listed while it runs, and a staged message reaches it after its
+    /// next tool call or when its turn ends. The Mac's
+    /// `commandCodeDeliveryRow` matches it.
+    pub(super) fn command_code_delivery_row(&self) -> gtk::Box {
+        let (enabled, error) = self.with_state(|state| {
+            (
+                state
+                    .settings
+                    .as_ref()
+                    .and_then(|settings| settings.command_code_direct_delivery)
+                    == Some(true),
+                state.hook_errors.command_code.clone(),
+            )
+        });
+        let set = |enabled: bool| {
+            self.on(move |app| {
+                app.set_setting(
+                    SettingsChange {
+                        command_code_direct_delivery: Some(enabled),
+                        ..SettingsChange::default()
+                    },
+                    SettingRow::CommandCodeDelivery,
+                )
+            })
+        };
+        let (detail, accessory) = if enabled {
+            let off = button("Turn Off", &[], set(false));
+            off.set_tooltip_text(Some(COMMAND_CODE_HOOKS_TURN_OFF_HELP));
+            (COMMAND_CODE_HOOKS_ON_DETAIL, off)
+        } else {
+            let on = button("Turn On", &[], set(true));
+            on.set_tooltip_text(Some(COMMAND_CODE_HOOKS_TURN_ON_HELP));
+            (COMMAND_CODE_HOOKS_OFF_DETAIL, on)
+        };
+        let extra: Vec<gtk::Widget> = error
+            .iter()
+            .map(|error| notice(error, Tone::Error))
+            .collect();
+        settings_row(
+            COMMAND_CODE_HOOKS_TITLE,
             detail,
             if enabled {
                 "emblem-ok-symbolic"

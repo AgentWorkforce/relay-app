@@ -1087,6 +1087,7 @@ struct RelaySettingsSection: View {
     @State private var trustedSendersError: String?
     @State private var hermesError: String?
     @State private var devinDeliveryError: String?
+    @State private var commandCodeDeliveryError: String?
     @State private var cursorDeliveryError: String?
     @State private var antigravityDeliveryError: String?
     @State private var codexStopHookError: String?
@@ -1101,6 +1102,7 @@ struct RelaySettingsSection: View {
         case "openclaw": return model.settings?.openclawGateway != nil
         case "hermes": return model.settings?.hermesAgent != nil
         case "devin": return model.settings?.devinDirectDelivery != nil
+        case "command-code": return model.settings?.commandCodeDirectDelivery != nil
         case "antigravity": return true // Explains why when its hooks are unavailable.
         case "codex": return model.settings?.codexStopHook != nil
         default: return false
@@ -1141,6 +1143,9 @@ struct RelaySettingsSection: View {
                 }
                 if providerID == "devin", model.settings?.devinDirectDelivery != nil {
                     devinDeliveryRow
+                }
+                if providerID == "command-code", model.settings?.commandCodeDirectDelivery != nil {
+                    commandCodeDeliveryRow
                 }
                 if providerID == "cursor" {
                     if model.settings?.cursorDirectDelivery != nil {
@@ -1558,6 +1563,44 @@ struct RelaySettingsSection: View {
 
     private func setDevinDelivery(_ enabled: Bool) {
         Task { devinDeliveryError = await model.setSetting(SettingsChange(devinDirectDelivery: enabled)) }
+    }
+
+    /// Agent Relay's Command Code lifecycle hooks. A Command Code session has
+    /// no port to write into; with the hooks in ~/.commandcode/settings.json,
+    /// it is listed while it runs, and a staged message reaches it after its
+    /// next tool call or when its turn ends. Linux's
+    /// `command_code_delivery_row` matches it.
+    private var commandCodeDeliveryRow: some View {
+        let enabled = model.settings?.commandCodeDirectDelivery == true
+        return HStack(alignment: .top, spacing: 14) {
+            SettingsIcon(systemImage: enabled ? "checkmark.seal" : "bolt.horizontal.circle")
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Command Code sessions").zoomFont(.body, weight: .medium)
+                Group {
+                    if enabled {
+                        Text("Agent Relay's hooks are in ~/.commandcode/settings.json. Messages reach a Command Code session after its next tool call and when its turn ends. Start Command Code sessions that were open before this was on again.")
+                    } else {
+                        Text("A Command Code session has no way in: messages wait in its inbox, unheard. Turn this on to add Agent Relay's hooks to ~/.commandcode/settings.json, so sessions you open in Command Code appear here and can be messaged, the way Claude Code and Codex sessions are.")
+                    }
+                }
+                .zoomFont(.footnote).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                if let commandCodeDeliveryError { notice(commandCodeDeliveryError, color: .red) }
+            }
+            Spacer(minLength: 12)
+            if enabled {
+                Button("Turn Off") { setCommandCodeDelivery(false) }
+                    .help("Remove Agent Relay's hooks from Command Code")
+            } else {
+                Button("Turn On") { setCommandCodeDelivery(true) }
+                    .help("Add Agent Relay's hooks to Command Code")
+            }
+        }
+        .zoomPadding(16)
+    }
+
+    private func setCommandCodeDelivery(_ enabled: Bool) {
+        Task { commandCodeDeliveryError = await model.setSetting(SettingsChange(commandCodeDirectDelivery: enabled)) }
     }
 
     /// Agent Relay's Cursor CLI hooks. A Cursor CLI session has no port to

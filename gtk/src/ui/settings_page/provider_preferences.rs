@@ -199,6 +199,9 @@ impl App {
                 "devin" if settings.devin_direct_delivery.is_some() => {
                     Some(self.devin_delivery_row())
                 }
+                "command-code" if settings.command_code_direct_delivery.is_some() => {
+                    Some(self.command_code_delivery_row())
+                }
                 "cursor" if settings.cursor_direct_delivery.is_some() => {
                     Some(self.cursor_delivery_row())
                 }

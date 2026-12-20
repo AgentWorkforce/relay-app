@@ -85,6 +85,7 @@ public enum QuestionCoverageList {
     public static let order: [SessionKind] = [
         .claudeTerminal, .claudeCloud, .codex, .cursorCli, .copilot, .opencode, .opencodeOpen,
         .grok, .grokOpen, .devin, .droid, .pi, .omp, .museOpen, .openclaw, .hermes, .antigravity,
+        .commandCode,
     ]
 
     private static let states: [QuestionCoverageState] = [.covered, .partial, .notCovered, .notApplicable]

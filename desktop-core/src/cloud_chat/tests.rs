@@ -86,6 +86,7 @@ impl CloudAccess for FakeCloud {
             .unwrap_or(Err(CloudError::Status {
                 status: 404,
                 message: None,
+                code: None,
             }));
         Box::pin(async move {
             if held {
@@ -603,6 +604,7 @@ async fn questions_are_bounded_and_failures_keep_nothing() {
         Err(CloudError::Status {
             status: 503,
             message: Some("Skip is unavailable".into()),
+            code: None,
         }),
     );
     let error = h
@@ -667,6 +669,7 @@ async fn sign_in_and_unavailable_errors_are_distinct() {
         Err(CloudError::Status {
             status: 503,
             message: Some("History provider unavailable".into()),
+            code: None,
         }),
     );
     let error = h.call("chat.history", params).await.unwrap_err();
@@ -1045,6 +1048,7 @@ async fn first_project_read_during_outage_returns_disk_report_with_warning_witho
         CloudError::Status {
             status: 503,
             message: None,
+            code: None,
         },
     ] {
         let h = Harness::new();
@@ -1113,10 +1117,12 @@ async fn project_disk_fallback_does_not_hide_auth_errors_or_outages_without_save
         CloudError::Status {
             status: 401,
             message: None,
+            code: None,
         },
         CloudError::Status {
             status: 403,
             message: None,
+            code: None,
         },
     ] {
         h.cloud

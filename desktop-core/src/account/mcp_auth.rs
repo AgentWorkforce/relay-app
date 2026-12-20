@@ -290,6 +290,7 @@ mod absent_tests {
         let missing = CloudError::Status {
             status: 404,
             message: None,
+            code: None,
         };
         assert!(hosted_mcp_absent("https://gcp-proof.example", &missing));
         assert!(!hosted_mcp_absent(
@@ -302,10 +303,12 @@ mod absent_tests {
             CloudError::Status {
                 status: 503,
                 message: None,
+                code: None,
             },
             CloudError::Status {
                 status: 426,
                 message: Some("update".into()),
+                code: None,
             },
         ] {
             assert!(
@@ -506,6 +509,7 @@ pub(super) async fn hosted_read(
         return Err(CloudError::Status {
             status: 404,
             message: None,
+            code: None,
         });
     }
     if !(200..300).contains(&result.status) {
