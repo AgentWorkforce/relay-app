@@ -110,51 +110,7 @@ pub async fn admitted(
     });
     let follows = uploads.auto_connect.follows_upload_policy();
     let retained = crate::history::sources::probe_root(core.config());
-    let held = held_off(core, &uploads.retired, &targets).await;
-    let admission = admitted_by(
-        uploader,
-        looked,
-        workspace,
-        targets.clone(),
-        follows,
-        Some(retained),
-    )
-    .await;
-    retired_threads::without(admission, &targets, &held)
-}
-
-/// The Codex threads among `targets` taken off the relay while running and
-/// with no new activity since (`retired_threads`). The registrations are
-/// observed first, so an unregister just made counts even before its
-/// `agents` event reached [`watch`].
-async fn held_off(
-    core: &Core,
-    retired: &retired_threads::RetiredThreads,
-    targets: &[SessionTarget],
-) -> std::collections::BTreeSet<SessionTarget> {
-    let now = agent_relay_node::relay::state::now_ms();
-    retired.observe(
-        core.store
-            .read(|store| retired_threads::Seen::of(&store.registrations)),
-        now,
-    );
-    let candidates = retired.retired(targets);
-    if candidates.is_empty() {
-        return Default::default();
-    }
-    let sessions = core.plugins.sessions.clone();
-    let wanted = candidates.clone();
-    let updated = tokio::task::spawn_blocking(move || {
-        sessions
-            .sessions()
-            .into_iter()
-            .filter(|session| wanted.contains(&session.target))
-            .filter_map(|session| Some((session.target, session.updated_at_ms?)))
-            .collect::<std::collections::HashMap<_, _>>()
-    })
-    .await
-    .unwrap_or_default();
-    retired.still_retired(candidates, &updated)
+    admitted_by(uploader, looked, workspace, targets, follows, Some(retained)).await
 }
 
 async fn admitted_by(
@@ -572,11 +528,7 @@ pub async fn watch(core: Arc<Core>, uploader: Arc<Uploader>, uploads: Arc<RelayU
                         .invalidated(agent_relay_node::relay::state::Listing::Uploader);
                 }
                 if event.topic == Topic::Invalidated && event.data["what"] == "agents" {
-                    uploads.retired.observe(
-                        core.store
-                            .read(|store| retired_threads::Seen::of(&store.registrations)),
-                        agent_relay_node::relay::state::now_ms(),
-                    );
+                    uploads.retired.observe_core(&core);
                 }
                 if event.topic == Topic::Invalidated
                     && matches!(event.data["what"].as_str(), Some("agents" | "uploader"))
@@ -606,7 +558,8 @@ impl agent_relay_node::relay::daemon::SessionPolicy for UploaderPolicy {
         core: &'a Core,
         targets: Vec<SessionTarget>,
     ) -> futures_util::future::BoxFuture<'a, Admission> {
-        Box::pin(admitted(core, &self.uploader, &self.uploads, targets))
+        // A Codex thread taken off the relay while running stays off it.
+        Box::pin(retired_threads::admitted(core, self, targets))
     }
 
     fn may_ask_to_join(&self) -> Option<bool> {

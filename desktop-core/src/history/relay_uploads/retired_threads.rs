@@ -19,6 +19,8 @@
 //! store, so a restart keeps them, and are forgotten after [`KEEP_MS`].
 
 use agent_relay_node::relay::admission::Admission;
+use agent_relay_node::relay::daemon::Core;
+use agent_relay_node::relay::state::now_ms;
 use agent_relay_node::relay::store::{Registration, SessionKind, Target};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -136,6 +138,12 @@ impl RetiredThreads {
         self.save(&mut state);
     }
 
+    /// [`Self::observe`] the core's registrations now.
+    pub fn observe_core(&self, core: &Core) {
+        let seen = core.store.read(|store| Seen::of(&store.registrations));
+        self.observe(seen, now_ms());
+    }
+
     /// The retired threads among `targets`.
     pub fn retired(&self, targets: &[Target]) -> Vec<Target> {
         let state = self.state();
@@ -186,6 +194,43 @@ impl RetiredThreads {
             state.unsaved = false;
         }
     }
+}
+
+/// What the session policy admits ([`super::admitted`]), without the Codex
+/// threads still held off the relay. The registrations are observed first,
+/// so an unregister just made counts even before its `agents` event reached
+/// the watcher. Activity is read from the session directory only for
+/// threads that are retired.
+pub async fn admitted(
+    core: &Core,
+    policy: &super::UploaderPolicy,
+    targets: Vec<Target>,
+) -> Admission {
+    let (uploader, uploads) = (&policy.uploader, &*policy.uploads);
+    let retired = &uploads.retired;
+    retired.observe_core(core);
+    let candidates = retired.retired(&targets);
+    let admission = super::admitted(core, uploader, uploads, targets.clone()).await;
+    if candidates.is_empty() {
+        return admission;
+    }
+    let sessions = core.plugins.sessions.clone();
+    let wanted = candidates.clone();
+    let updated = tokio::task::spawn_blocking(move || {
+        sessions
+            .sessions()
+            .into_iter()
+            .filter(|session| wanted.contains(&session.target))
+            .filter_map(|session| Some((session.target, session.updated_at_ms?)))
+            .collect::<HashMap<_, _>>()
+    })
+    .await
+    .unwrap_or_default();
+    without(
+        admission,
+        &targets,
+        &retired.still_retired(candidates, &updated),
+    )
 }
 
 /// `admission` without the `held` targets. Unknown stays unknown: it
