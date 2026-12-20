@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 /// only in this generation, never copied into general delivery authority.
 #[derive(PartialEq, serde::Deserialize)]
 struct LaunchReceipt {
+    relay_workspace_id: String,
     invocation_id: String,
     node_id: String,
     agent_id: String,
@@ -199,6 +200,7 @@ impl DesktopIdentitySync {
         registration: &Registration,
         spawn: &SpawnOrigin,
         prefix: &str,
+        workspace: Option<&str>,
     ) -> bool {
         self.native_capability
             .lock()
@@ -213,7 +215,8 @@ impl DesktopIdentitySync {
                     .iter()
                     .filter(|r| r.invocation_id == spawn.invocation_id);
                 matching.next().is_some_and(|r| {
-                    r.node_id == spawn.node_id
+                    Some(r.relay_workspace_id.as_str()) == workspace
+                        && r.node_id == spawn.node_id
                         && r.agent_id == registration.agent_id
                         && r.name == registration.name
                         && r.address == registration.direct_address(prefix)

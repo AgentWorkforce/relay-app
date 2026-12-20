@@ -1145,7 +1145,7 @@ mod tests {
                 worker.spawn = Some(serde_json::from_value(json!({
                     "nodeID":"node-1","nodeName":"test-desk","invocationID":invocation,"harness":name
                 })).unwrap());
-                receipts.push(json!({"node_id":"node-1","invocation_id":invocation,
+                receipts.push(json!({"relay_workspace_id":"rw_cast","node_id":"node-1","invocation_id":invocation,
                     "agent_id":name,"name":name,"address":format!("{name}@test-desk"),"kind":name}));
                 store.agent_owners.insert(name.into(), AgentOwner {
                     user_id: "user-1".into(), workspace_id: Some(WORKSPACE.into()),
@@ -1178,6 +1178,7 @@ mod tests {
             .unwrap();
         assert!(core.claude_identity_accepted(&account, generation, &targets[1], &signer));
         for field in [
+            "relay_workspace_id",
             "node_id",
             "invocation_id",
             "agent_id",
@@ -1203,7 +1204,8 @@ mod tests {
         assert!(core
             .current_claude_identity(&account, generation, &targets[1])
             .is_none());
-        core.record_native_capability(&account, generation, &response(receipts));
+        core.refresh_worker_receipt(&targets[0]).await;
+        assert!(core.codex_identity_accepted(&targets[0]));
         cloud
             .identity_sync_generation
             .fetch_add(1, Ordering::SeqCst);

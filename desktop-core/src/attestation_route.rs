@@ -444,12 +444,25 @@ pub(crate) async fn route(
         }
         error
     };
+    if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
+        let _ = tokio::time::timeout(wait, identities.refresh_worker_receipt(&target)).await;
+    }
     let prepared = (|| {
         let requested_name = requested_name(&fields, tool)?;
-        check_registration(outbound, &target, requested_name.as_deref())?;
+        let spawned = check_registration(outbound, &target, requested_name.as_deref())?;
         let identity = identities
             .current_claude_identity(&account, generation, &target)
-            .ok_or_else(identity_stale)?;
+            .ok_or_else(|| {
+                if spawned {
+                    OutboundError::new(
+                        409,
+                        "handoff_refused",
+                        "Agent Relay has no verified launch binding for this spawned Claude chat. Check the launch status and Desktop sync.",
+                    )
+                } else {
+                    identity_stale()
+                }
+            })?;
         let native_join = check_join(&identity, &fields, tool, requested_name.as_deref())?;
         let key = key.ok_or_else(|| unavailable("The attestation key is unavailable."))?;
         Ok((identity, native_join, key))
@@ -492,7 +505,7 @@ fn check_registration(
     outbound: &Outbound,
     target: &Target,
     requested_name: Option<&str>,
-) -> Result<(), OutboundError> {
+) -> Result<bool, OutboundError> {
     let registration = outbound.core.store.read(|store| {
         store
             .registration_for(target)
@@ -506,25 +519,7 @@ fn check_registration(
     });
     require_matching_name(mismatch, outbound.core.allows_self_registration())?;
     let registration = registration.ok_or_else(OutboundError::not_registered)?;
-    // A scoped Claude registration is eligible only with a verified
-    // launch receipt and an accepted scoped snapshot. Never sign an
-    // ordinary identity for a worker waiting for the next identity read.
-    if registration.spawn.is_some() {
-        let identities = Identities::new(outbound.core.clone());
-        let cloud = &outbound.core.plugins.cloud;
-        if cloud.account().is_none_or(|account| {
-            identities
-                .current_claude_identity(&account, cloud.identity_sync_generation(), target)
-                .is_none()
-        }) {
-            return Err(OutboundError::new(
-                409,
-                "handoff_refused",
-                "Agent Relay has no verified launch binding for this spawned Claude chat. Check the launch status and Desktop sync.",
-            ));
-        }
-    }
-    Ok(())
+    Ok(registration.spawn.is_some())
 }
 
 fn check_join(

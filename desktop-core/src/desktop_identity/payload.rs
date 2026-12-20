@@ -142,6 +142,39 @@ impl Identities {
             .then_some(node.node_id)
     }
 
+    /// The account may already have negotiated capabilities before this
+    /// worker was launched. Refresh missing evidence on the first native
+    /// call rather than waiting for the periodic link refresh.
+    pub(crate) async fn refresh_worker_receipt(&self, target: &Target) {
+        let Some(account) = self.plugins.cloud.account() else {
+            return;
+        };
+        let generation = self.plugins.cloud.identity_sync_generation();
+        let missing = self.store.read(|store| {
+            let Some(reg) = store.registration_for(target) else {
+                return false;
+            };
+            let Some(spawn) = reg.spawn.as_ref() else {
+                return false;
+            };
+            !spawn.gate_launch
+                && spawn.taken_over_at.is_none()
+                && reg.missing_since.is_none()
+                && (spawn.owner.is_none() || spawn.harness == "claude")
+                && !self.state.receipted(
+                    &account,
+                    generation,
+                    reg,
+                    spawn,
+                    &self.machine_prefix,
+                    store.cloud.as_ref().and_then(|c| c.workspace_id.as_deref()),
+                )
+        });
+        if missing && self.receipt_node().is_some() {
+            self.refresh_mcp_links().await;
+        }
+    }
+
     /// The complete identity set this desktop syncs for the account, or
     /// `None` when there is nothing it may send now.
     pub(super) fn sync_payload(
@@ -240,6 +273,7 @@ impl Identities {
                             registration,
                             spawn,
                             &self.machine_prefix,
+                            cloud.workspace_id.as_deref(),
                         );
                         if !spawn_matches_owner(
                             spawn,
