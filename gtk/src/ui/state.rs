@@ -332,6 +332,8 @@ pub struct State {
     pub claude_folders_error: Option<String>,
     /// What "Add Claude Account…" last opened, shown under the folders.
     pub claude_account_note: Option<String>,
+    /// Why "Add Claude Account…" last failed, shown under the folders.
+    pub claude_account_error: Option<String>,
     /// What "Add Codex Account…" last opened, and why it last failed.
     pub codex_account_note: Option<String>,
     pub codex_account_error: Option<String>,

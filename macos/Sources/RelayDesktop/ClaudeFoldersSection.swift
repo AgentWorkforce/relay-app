@@ -36,6 +36,7 @@ struct ClaudeFoldersSection: View {
                     Label(accountNote, systemImage: "person.crop.circle.badge.plus")
                         .zoomFont(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .zoomPadding(16)
                 }
@@ -44,6 +45,7 @@ struct ClaudeFoldersSection: View {
                     Label(error, systemImage: "exclamationmark.circle.fill")
                         .zoomFont(.footnote).foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .zoomPadding(16)
                 }
@@ -177,9 +179,10 @@ struct ClaudeFoldersSection: View {
     private func addAccount() {
         Task {
             switch await model.addClaudeAccount() {
-            case .success(let path):
+            case .success(let added):
                 error = nil
-                accountNote = ClaudeFolders.accountSignInOpened(path, home: NSHomeDirectory())
+                accountNote = ClaudeFolders.accountSignInOpened(added.path, home: NSHomeDirectory(),
+                                                                notShared: added.notShared)
             case .failure(let refusal):
                 accountNote = nil
                 error = refusal.message

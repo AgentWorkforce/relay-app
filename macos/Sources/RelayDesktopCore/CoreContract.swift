@@ -2390,23 +2390,32 @@ public struct ChatSendParams: Codable, Equatable, Hashable, Sendable {
 /// `claude_account.add`: the folder another Claude account signs in to.
 /// Agent Relay watches it already, as a `.claude-<n>` beside the default.
 public struct ClaudeAccountAdded: Codable, Equatable, Hashable, Sendable {
+    /// The shared setup items (`settings.json`, `CLAUDE.md`, `skills`,
+    /// `commands`, `agents`) the default folder has that could not be
+    /// linked or copied into the new one, so the account starts without
+    /// them. Empty when everything was shared.
+    public let notShared: [String]
     public let path: String
 
-    public init(path: String) {
+    public init(notShared: [String] = [], path: String) {
+        self.notShared = notShared
         self.path = path
     }
 
     enum CodingKeys: String, CodingKey {
+        case notShared = "not_shared"
         case path
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.notShared = try c.decodeIfPresent([String].self, forKey: .notShared) ?? []
         self.path = try c.decode(String.self, forKey: .path)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.notShared, forKey: .notShared)
         try c.encode(self.path, forKey: .path)
     }
 }

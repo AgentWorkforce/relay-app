@@ -1690,3 +1690,107 @@ pub(super) fn avatar_rows_share_the_pending_download(runtime: &tokio::runtime::R
     let cached = avatar("Ada", Some(url), 40);
     assert_eq!(picture(&cached).unwrap().paintable(), shared);
 }
+
+/// The widget under Settings › Claude Code whose label reads `line`, with
+/// the footer it sits in.
+fn account_line(case: &Case, line: &str) -> Option<(gtk::Label, gtk::Widget)> {
+    let mut found = None;
+    walk(
+        case.app.shell().unwrap().settings.column.upcast_ref(),
+        &mut |widget| {
+            if let Some(label) = widget.downcast_ref::<gtk::Label>() {
+                if label.text() == line {
+                    found = Some((label.clone(), label.parent().unwrap()));
+                }
+            }
+        },
+    );
+    found
+}
+
+fn glyphs(widget: &gtk::Widget) -> Vec<String> {
+    let mut names = Vec::new();
+    walk(widget, &mut |item| {
+        if let Some(image) = item.downcast_ref::<gtk::Image>() {
+            names.extend(image.icon_name().map(|name| name.to_string()));
+        }
+    });
+    names
+}
+
+/// "Add Claude Account…" in Settings › Claude Code: Linux's "Agent Relay
+/// made the folder: run this" is a selectable note with no error glyph; a
+/// sign-in that did not open is a selectable error; one that opened says
+/// what could not be shared. Each line is the core's own wording, so the
+/// command it gives is the core's scoped, quoted one.
+pub(super) fn adding_a_claude_account_shows_copyable_lines(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_desktop_core::claude_account_sign_in as account;
+    use agent_relay_desktop_core::contract::method::ClaudeAccountAdd;
+    let folder = std::path::Path::new("/srv/m/Jo's home/.claude-2");
+    let instructions = account::account_unavailable(folder);
+    assert!(instructions
+        .contains("CLAUDE_CONFIG_DIR='/srv/m/Jo'\\''s home/.claude-2' claude auth login"));
+    let case = Case::with(runtime, |core| {
+        answers(core, true);
+        core.answer(
+            "claude_account.add",
+            Answer::fail(ErrorKind::Refused, &instructions),
+        );
+    });
+    case.sign_in();
+    open_claude(&case);
+    walk(
+        case.app.shell().unwrap().settings.column.upcast_ref(),
+        &mut |widget| {
+            if widget.widget_name() == "claude-folders" {
+                if let Some(folders) = widget.downcast_ref::<gtk::Expander>() {
+                    folders.set_expanded(true);
+                }
+            }
+        },
+    );
+    case.app.render_settings();
+    assert!(!buttons(case.app.window(), "Add Claude Account…").is_empty());
+    buttons(case.app.window(), "Add Claude Account…")[0].emit_clicked();
+    case.pump(|case| account_line(case, &instructions).is_some());
+    let (label, footer) = account_line(&case, &instructions).unwrap();
+    assert!(label.is_selectable(), "the command can be copied");
+    assert_eq!(footer.widget_name(), "account-note");
+    assert!(!label.has_css_class("error"));
+    assert_eq!(glyphs(&footer), ["system-users-symbolic"]);
+
+    let failure = account::not_started(folder);
+    case.answer(
+        "claude_account.add",
+        Answer::fail(ErrorKind::Refused, &failure),
+    );
+    case.app.add_claude_account();
+    case.pump(|case| account_line(case, &failure).is_some());
+    let (label, footer) = account_line(&case, &failure).unwrap();
+    assert!(label.is_selectable());
+    assert_eq!(footer.widget_name(), "account-error");
+    assert!(label.has_css_class("error"));
+    assert!(
+        account_line(&case, &instructions).is_none(),
+        "one outcome at a time"
+    );
+
+    case.answer(
+        "claude_account.add",
+        check::<ClaudeAccountAdd>(json!({"path": "/srv/m/.claude-3", "not_shared": ["skills"]})),
+    );
+    case.app.add_claude_account();
+    let opened = agent_relay_app::models::claude_account_sign_in_opened(
+        "/srv/m/.claude-3",
+        &agent_relay_app::models::person_home(),
+        &["skills".into()],
+    );
+    case.pump(|case| account_line(case, &opened).is_some());
+    let (label, footer) = account_line(&case, &opened).unwrap();
+    assert!(label.is_selectable());
+    assert_eq!(footer.widget_name(), "account-note");
+    assert!(opened.ends_with(
+        "Agent Relay could not share your skills with it, so this account starts without it."
+    ));
+    assert!(account_line(&case, &failure).is_none());
+}

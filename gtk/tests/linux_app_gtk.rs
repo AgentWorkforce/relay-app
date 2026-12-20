@@ -6434,6 +6434,10 @@ const TESTS: &[(&str, Test)] = &[
         relay_settings_deliver_directly,
     ),
     (
+        "tools_adding_a_claude_account_shows_copyable_lines",
+        tools::adding_a_claude_account_shows_copyable_lines,
+    ),
+    (
         "show_relay_messages_hidden_and_turn_on",
         show_relay_messages_hidden_and_turn_on,
     ),

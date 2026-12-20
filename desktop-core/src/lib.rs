@@ -3,10 +3,12 @@
 //! hooks.
 
 pub mod account;
+pub mod account_command;
 pub mod account_methods;
 pub mod account_usage;
 pub mod browser_login;
 mod attestation_route;
+pub mod claude_account_sign_in;
 pub mod claude_accounts;
 pub mod claude_attestation;
 pub mod claude_desktop;

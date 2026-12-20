@@ -3,9 +3,8 @@
 //! Mac.
 
 use super::app::App;
-use super::widgets::{
-    self, button, hbox, notice, settings_divider, settings_row, settings_section, Tone,
-};
+use super::settings_account_lines::{account_outcome, append_account_lines};
+use super::widgets::{button, settings_row, settings_section};
 use gtk::prelude::*;
 use gtk4 as gtk;
 
@@ -47,21 +46,13 @@ impl App {
             )
             .0,
         );
-        for (line, tone) in [(note, Tone::Neutral), (error, Tone::Error)] {
-            if let Some(line) = line {
-                settings_divider(&group, 62);
-                let footer = hbox(8, &[]);
-                widgets::pad(&footer, 12, Some(16), None);
-                footer.append(&notice(&line, tone));
-                group.append(&footer);
-            }
-        }
+        append_account_lines(&group, note.as_deref(), error.as_deref());
         section
     }
 
-    /// Adds another account for `id` (`provider_account.add`). A refusal,
-    /// Linux's "run this" included, shows under the section as the core
-    /// worded it.
+    /// Adds another account for `id` (`provider_account.add`). A refusal
+    /// shows under the section as the core worded it, selectable; Linux's
+    /// "run this" as a note.
     pub fn add_provider_account(&self, id: &str) {
         use agent_relay_desktop_core::contract::account::ProviderAccountParams;
         let provider = id.to_string();
@@ -70,18 +61,16 @@ impl App {
                 provider: provider.clone(),
             },
             move |app, result| {
-                app.update_state(|state| match result {
-                    Ok(added) => {
-                        state.provider_account_error = None;
-                        state.provider_account_note = Some((
-                            provider.clone(),
-                            crate::models::provider_account_sign_in_opened(&provider, &added.run),
-                        ));
-                    }
-                    Err(error) => {
-                        state.provider_account_note = None;
-                        state.provider_account_error = Some((provider.clone(), error.message));
-                    }
+                let (note, error) = account_outcome(
+                    result
+                        .map(|added| {
+                            crate::models::provider_account_sign_in_opened(&provider, &added.run)
+                        })
+                        .map_err(|error| error.message),
+                );
+                app.update_state(|state| {
+                    state.provider_account_note = note.map(|line| (provider.clone(), line));
+                    state.provider_account_error = error.map(|line| (provider.clone(), line));
                 });
                 app.render_settings();
             },

@@ -79,15 +79,16 @@ async fn codex_account_add(home: PathBuf, raw: Value) -> Result<Value, RpcError>
     .await
 }
 
-/// `claude_account.add`: a new Claude Code folder and its sign-in.
+/// `claude_account.add`: a new Claude Code folder and its sign-in. A
+/// refusal never advises the default folder's `claude auth login`: the
+/// sign-in task failing says to try again, as nothing says whether a
+/// folder was made.
 async fn claude_account_add(home: PathBuf, raw: Value) -> Result<Value, RpcError> {
     answer::<method::ClaudeAccountAdd, _>(raw, |_| async move {
-        tokio::task::spawn_blocking(move || crate::claude_sign_in::start_account(&home))
+        tokio::task::spawn_blocking(move || crate::claude_account_sign_in::start_account(&home))
             .await
-            .unwrap_or_else(|_| Err(crate::claude_sign_in::NOT_STARTED.to_string()))
-            .map(|folder| crate::contract::account::ClaudeAccountAdded {
-                path: folder.to_string_lossy().into_owned(),
-            })
+            .unwrap_or_else(|_| Err(crate::claude_account_sign_in::NOT_STARTED.to_string()))
+            .map(crate::claude_account_sign_in::added)
             .map_err(|reason| RpcError::new(ErrorKind::Refused, reason))
     })
     .await

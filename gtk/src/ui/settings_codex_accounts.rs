@@ -2,11 +2,10 @@
 //! own with Codex's own sign-in (`codex_account.add`), as on the Mac.
 
 use super::app::App;
-use super::widgets::{
-    self, button, hbox, notice, settings_divider, settings_row, settings_section, Tone,
-};
+use super::settings_account_lines::{account_outcome, append_account_lines};
+use super::widgets::{button, settings_row, settings_section};
 use crate::models::{
-    codex_account_sign_in_opened, CODEX_ACCOUNTS_DETAIL, CODEX_ACCOUNTS_SECTION,
+    codex_account_sign_in_opened, person_home, CODEX_ACCOUNTS_DETAIL, CODEX_ACCOUNTS_SECTION,
     CODEX_ACCOUNTS_TITLE, CODEX_ACCOUNT_ADD, CODEX_ACCOUNT_ADD_HELP,
 };
 use agent_relay_node::relay::contract::NoParams;
@@ -41,36 +40,27 @@ impl App {
             )
             .0,
         );
-        for (line, tone) in [(note, Tone::Neutral), (error, Tone::Error)] {
-            if let Some(line) = line {
-                settings_divider(&group, 62);
-                let footer = hbox(8, &[]);
-                widgets::pad(&footer, 12, Some(16), None);
-                footer.append(&notice(&line, tone));
-                group.append(&footer);
-            }
-        }
+        append_account_lines(&group, note.as_deref(), error.as_deref());
         section
     }
 
     /// Adds another Codex account (`codex_account.add`): opens Codex's
-    /// sign-in for a new `.codex-<n>` home. A refusal, Linux's "run this"
-    /// included, shows under the section as the core worded it.
+    /// sign-in for a new `.codex-<n>` home. A refusal shows under the
+    /// section as the core worded it, selectable; Linux's "run this" as a
+    /// note.
     pub fn add_codex_account(&self) {
         self.call::<agent_relay_desktop_core::contract::method::CodexAccountAdd>(
             NoParams {},
             |app, result| {
-                let home = std::env::var("HOME").unwrap_or_default();
-                app.update_state(|state| match result {
-                    Ok(added) => {
-                        state.codex_account_error = None;
-                        state.codex_account_note =
-                            Some(codex_account_sign_in_opened(&added.path, &home));
-                    }
-                    Err(error) => {
-                        state.codex_account_note = None;
-                        state.codex_account_error = Some(error.message);
-                    }
+                let home = person_home();
+                let (note, error) = account_outcome(
+                    result
+                        .map(|added| codex_account_sign_in_opened(&added.path, &home))
+                        .map_err(|error| error.message),
+                );
+                app.update_state(|state| {
+                    state.codex_account_note = note;
+                    state.codex_account_error = error;
                 });
                 app.render_settings();
             },

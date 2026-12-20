@@ -520,14 +520,11 @@ pub fn claude_folder_display_path(path: &str, home: &str) -> String {
     if path == home {
         return "~".into();
     }
-    let prefix = if home.ends_with('/') {
-        home.to_string()
-    } else {
-        format!("{home}/")
-    };
-    match path.strip_prefix(&prefix) {
-        Some(rest) => format!("~/{rest}"),
-        None => path.to_string(),
+    // A Windows profile's paths use `\`.
+    let home = home.trim_end_matches(['/', '\\']);
+    match path.strip_prefix(home) {
+        Some(rest) if rest.starts_with(['/', '\\']) => format!("~{rest}"),
+        _ => path.to_string(),
     }
 }
 

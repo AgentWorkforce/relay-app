@@ -6186,8 +6186,11 @@ final class AppModelTests: XCTestCase {
         core.on("claude_account.add") { _ in ["path": "/Users/me/.claude-2"] }
         let model = model()
         let added = await model.addClaudeAccount()
-        XCTAssertEqual(added, .success("/Users/me/.claude-2"))
+        XCTAssertEqual(added, .success(ClaudeAccountAdded(path: "/Users/me/.claude-2")))
         XCTAssertEqual(core.callCount("claude_account.add"), 1)
+        core.on("claude_account.add") { _ in ["path": "/Users/me/.claude-3", "not_shared": ["skills"]] }
+        let partly = await model.addClaudeAccount()
+        XCTAssertEqual(partly, .success(ClaudeAccountAdded(notShared: ["skills"], path: "/Users/me/.claude-3")))
         core.on("claude_account.add") { _ in throw FakeCore.Failure(kind: "refused", message: "No claude command was found.") }
         let refused = await model.addClaudeAccount()
         XCTAssertEqual(refused, .failure(AccountRefusal(message: "No claude command was found.")))

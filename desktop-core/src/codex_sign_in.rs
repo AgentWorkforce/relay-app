@@ -15,18 +15,21 @@
 //! [`CodexConfig`]: agent_relay_node::relay::codex::CodexConfig
 use std::path::{Path, PathBuf};
 
-/// Why the sign-in cannot start, as Settings shows it. macOS names its
-/// Terminal app; Windows and Linux say "a terminal".
-#[cfg(target_os = "macos")]
-pub const NOT_FOUND: &str = "Agent Relay could not find Codex on this computer. Install Codex, then run codex login in Terminal";
-#[cfg(not(target_os = "macos"))]
-pub const NOT_FOUND: &str = "Agent Relay could not find Codex on this computer. Install Codex, then run codex login in a terminal";
-#[cfg(target_os = "macos")]
+/// Why the sign-in cannot start, as Settings shows it. None advises a bare
+/// `codex login`, which would sign in to the person's default home: one
+/// that comes before the new home exists says to try again, and one after
+/// names the home in its command ([`crate::account_command`]).
+///
+/// No `codex` to run; nothing was made.
+pub const NOT_FOUND: &str =
+    "Agent Relay could not find Codex on this computer. Install Codex, then try Add Codex Account again";
+/// The sign-in did not open and whether a home was made is not known.
 pub const NOT_STARTED: &str =
-    "Agent Relay could not open Codex's sign-in. Run codex login in Terminal";
-#[cfg(not(target_os = "macos"))]
-pub const NOT_STARTED: &str =
-    "Agent Relay could not open Codex's sign-in. Run codex login in a terminal";
+    "Agent Relay could not open Codex's sign-in for another account. Try Add Codex Account again";
+/// How Linux's refusal starts, which Settings shows as instructions rather
+/// than an error.
+pub const UNAVAILABLE_LEAD: &str =
+    "Starting Codex's sign-in from Agent Relay is not available on Linux.";
 
 /// Whether this platform can open Codex's sign-in for the person.
 pub const SUPPORTED: bool = cfg!(any(target_os = "macos", windows));
@@ -73,11 +76,28 @@ pub fn start_account(home: &Path) -> Result<PathBuf, String> {
     Ok(folder)
 }
 
+/// The command that signs in to the account in `folder`, for this
+/// platform's shell.
+pub fn login_command(folder: &Path) -> String {
+    crate::account_command::scoped("CODEX_HOME", folder, &["codex", "login"])
+}
+
 /// What Linux says to run for the account in `folder`.
 pub fn account_unavailable(folder: &Path) -> String {
     format!(
-        "Starting Codex's sign-in from Agent Relay is not available on Linux. Agent Relay made {0} for the account: run CODEX_HOME={0} codex login in a terminal",
-        folder.display()
+        "{UNAVAILABLE_LEAD} Agent Relay made {} for the account: run {} in a terminal",
+        folder.display(),
+        login_command(folder)
+    )
+}
+
+/// Why the sign-in for the account in `folder` did not open.
+pub fn not_started(folder: &Path) -> String {
+    format!(
+        "Agent Relay could not open Codex's sign-in. Agent Relay made {} for the account: run {} in {}",
+        folder.display(),
+        login_command(folder),
+        crate::account_command::TERMINAL
     )
 }
 
@@ -119,7 +139,7 @@ fn open_account(executable: &Path, folder: &Path) -> Result<(), String> {
     {
         Ok(())
     } else {
-        Err(NOT_STARTED.to_string())
+        Err(not_started(folder))
     }
 }
 
@@ -128,11 +148,11 @@ fn open_account(executable: &Path, folder: &Path) -> Result<(), String> {
 fn open_account(executable: &Path, folder: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    login_command(executable, folder)
+    login_process(executable, folder)
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
         .map(drop)
-        .map_err(|_| NOT_STARTED.to_string())
+        .map_err(|_| not_started(folder))
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -143,7 +163,7 @@ fn open_account(_executable: &Path, folder: &Path) -> Result<(), String> {
 /// `executable login` with `CODEX_HOME` naming `folder` and every
 /// [`OVERRIDES`] variable removed. Windows runs it in a console of its own.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn login_command(executable: &Path, folder: &Path) -> std::process::Command {
+fn login_process(executable: &Path, folder: &Path) -> std::process::Command {
     let mut command = std::process::Command::new(executable);
     command.arg("login");
     for key in OVERRIDES {
@@ -159,7 +179,7 @@ mod tests {
 
     #[test]
     fn the_login_command_names_its_home_and_drops_overrides() {
-        let command = login_command(Path::new("codex"), Path::new("/home/me/.codex-2"));
+        let command = login_process(Path::new("codex"), Path::new("/home/me/.codex-2"));
         assert_eq!(
             command.get_args().collect::<Vec<_>>(),
             [std::ffi::OsStr::new("login")]
@@ -204,6 +224,33 @@ mod tests {
         let folder = home.path().join(".codex-2");
         assert!(folder.is_dir());
         assert_eq!(refused, account_unavailable(&folder));
-        assert!(refused.contains("codex login"));
+        assert!(refused.contains(&login_command(&folder)));
+    }
+
+    /// No refusal advises a bare `codex login`, which would sign in to the
+    /// default home; those after the new home exists name it.
+    #[test]
+    fn refusals_never_advise_the_default_homes_sign_in() {
+        use crate::account_command::advises_unscoped;
+        let folder = Path::new("/home/Jo's home/.codex-2");
+        for refusal in [
+            NOT_FOUND.to_string(),
+            NOT_STARTED.to_string(),
+            not_started(folder),
+            account_unavailable(folder),
+        ] {
+            assert!(
+                !advises_unscoped(&refusal, "CODEX_HOME", "codex login"),
+                "{refusal}"
+            );
+        }
+        assert!(!NOT_FOUND.contains("codex login"));
+        assert!(!NOT_STARTED.contains("codex login"));
+        assert!(not_started(folder).contains(&login_command(folder)));
+        #[cfg(not(windows))]
+        assert_eq!(
+            login_command(folder),
+            r"CODEX_HOME='/home/Jo'\''s home/.codex-2' codex login"
+        );
     }
 }

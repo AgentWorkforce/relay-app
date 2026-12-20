@@ -17,9 +17,18 @@ public enum ClaudeFolders {
     /// folder and Claude Code's own sign-in for it.
     public static let addAccountLabel = "Add Claude Account…"
     public static let addAccountHelp = "Sign in to another Claude account. Agent Relay makes a Claude Code folder for it, shares your settings and skills with it, and puts its sessions on the relay"
-    /// The line shown once the account's sign-in opens.
-    public static func accountSignInOpened(_ path: String, home: String) -> String {
-        "Finish signing in to Claude Code in the window that opened. Agent Relay uses \(displayPath(path, home: home)) for this account once you have signed in."
+    /// The line shown once the account's sign-in opens, naming the shared
+    /// setup that could not be linked or copied into its folder.
+    public static func accountSignInOpened(_ path: String, home: String, notShared: [String] = []) -> String {
+        let opened = "Finish signing in to Claude Code in the window that opened. Agent Relay uses \(displayPath(path, home: home)) for this account once you have signed in."
+        guard !notShared.isEmpty else { return opened }
+        return opened + " Agent Relay could not share your \(listed(notShared)) with it, so this account starts without \(notShared.count == 1 ? "it" : "them")."
+    }
+
+    /// `a`, `a and b`, `a, b and c`.
+    static func listed(_ items: [String]) -> String {
+        guard let last = items.last, items.count > 1 else { return items.first ?? "" }
+        return items.dropLast().joined(separator: ", ") + " and " + last
     }
     public static let removeLabel = "Remove"
     public static let shareHelp = "Share this folder's sessions: put them on the relay and upload them"

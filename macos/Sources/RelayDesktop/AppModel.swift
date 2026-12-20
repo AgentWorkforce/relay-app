@@ -2995,10 +2995,11 @@ final class AppModel {
     }
 
     /// Adds another Claude account (`claude_account.add`): the folder it
-    /// signs in to, or the core's refusal as it worded it.
-    func addClaudeAccount() async -> Result<String, AccountRefusal> {
+    /// signs in to and what could not be shared with it, or the core's
+    /// refusal as it worded it.
+    func addClaudeAccount() async -> Result<ClaudeAccountAdded, AccountRefusal> {
         do {
-            return .success(try await client.claudeAccountAdd().path)
+            return .success(try await client.claudeAccountAdd())
         } catch {
             return .failure(AccountRefusal(message: error.localizedDescription))
         }

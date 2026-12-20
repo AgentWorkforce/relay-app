@@ -193,6 +193,12 @@ pub struct ClaudeCloudHealth {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ClaudeAccountAdded {
     pub path: String,
+    /// The shared setup items (`settings.json`, `CLAUDE.md`, `skills`,
+    /// `commands`, `agents`) the default folder has that could not be
+    /// linked or copied into the new one, so the account starts without
+    /// them. Empty when everything was shared.
+    #[serde(default)]
+    pub not_shared: Vec<String>,
 }
 
 /// `codex_account.add`: the home (`CODEX_HOME`) another Codex account signs

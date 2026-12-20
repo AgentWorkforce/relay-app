@@ -259,7 +259,8 @@ pub(crate) fn shell_quote(text: &str) -> String {
 
 /// The `.command` script that runs `executable auth login` in Terminal,
 /// says how it went and removes itself. `CLAUDE_CONFIG_DIR` is cleared, so
-/// the sign-in is the default `~/.claude` login cloud sessions read. Once
+/// the sign-in is the default `~/.claude` login cloud sessions read, and
+/// [`OVERRIDES`] with it, as Windows removes them from its console. Once
 /// the sign-in succeeds it creates `done`, so the app asks for Keychain
 /// access only after Claude Code has written its new login (an old or
 /// unusable Keychain item may already be there).
@@ -268,6 +269,7 @@ pub fn script(executable: &Path, done: &Path) -> String {
         "#!/bin/sh\n\
          # Opened by Agent Relay: Claude Code's own sign-in, for Claude Code cloud sessions.\n\
          rm -f \"$0\"\n\
+         {}\
          unset CLAUDE_CONFIG_DIR\n\
          clear\n\
          echo 'Signing in to Claude Code for Agent Relay cloud sessions.'\n\
@@ -281,9 +283,18 @@ pub fn script(executable: &Path, done: &Path) -> String {
          \x20 echo\n\
          \x20 echo 'Claude Code sign-in did not finish. Try Sign in to Claude Code again from Agent Relay Settings.'\n\
          fi\n",
+        unset_overrides(),
         shell_quote(&executable.to_string_lossy()),
         shell_quote(&done.to_string_lossy())
     )
+}
+
+/// `unset` for each of [`OVERRIDES`], one per line, for a sign-in script.
+pub(crate) fn unset_overrides() -> String {
+    OVERRIDES
+        .iter()
+        .map(|key| format!("unset {key}\n"))
+        .collect()
 }
 
 /// Opens Claude Code's sign-in for the person. `Err` is the plain reason
@@ -300,79 +311,6 @@ pub fn start(home: &Path) -> Result<(), String> {
         }
     }
     open(&command.executable)
-}
-
-/// Opens Claude Code's sign-in for another Claude account: a new
-/// `.claude-<n>` folder beside the person's Claude Code folder
-/// ([`crate::claude_accounts`]), which the sign-in signs in to. `Ok` is
-/// that folder. Linux opens no terminal, so it makes the folder and says
-/// what to run there.
-pub fn start_account(home: &Path) -> Result<PathBuf, String> {
-    let env = |key: &str| std::env::var(key).ok();
-    let default = agent_relay_node::relay::claude_dirs::default_home(&env, home);
-    if !SUPPORTED {
-        let folder = crate::claude_accounts::prepare(&default)?;
-        return Err(account_unavailable(&folder));
-    }
-    let command = locate(home, &env).ok_or_else(|| NOT_FOUND.to_string())?;
-    if let Origin::DesktopApp { bundle } = &command.origin {
-        if !signed_by_anthropic(bundle) {
-            return Err(NOT_VERIFIED.to_string());
-        }
-    }
-    let folder = crate::claude_accounts::prepare(&default)?;
-    open_account(&command.executable, &folder)?;
-    Ok(folder)
-}
-
-/// What Linux says to run for the account in `folder`.
-pub fn account_unavailable(folder: &Path) -> String {
-    format!(
-        "Starting Claude Code's sign-in from Agent Relay is not available on Linux. Agent Relay made {0} for the account: run CLAUDE_CONFIG_DIR={0} claude auth login in a terminal",
-        folder.display()
-    )
-}
-
-/// The `.command` script that runs `executable auth login` in Terminal for
-/// the account in `folder` (`CLAUDE_CONFIG_DIR`), says how it went and
-/// removes itself. Nothing is read from what the sign-in stores, so there
-/// is no Keychain access to ask for and its done file goes unused.
-pub fn account_script(executable: &Path, folder: &Path) -> String {
-    let unset: String = OVERRIDES
-        .iter()
-        .map(|key| format!("unset {key}\n"))
-        .collect();
-    format!(
-        "#!/bin/sh\n\
-         # Opened by Agent Relay: Claude Code's own sign-in, for another Claude account.\n\
-         rm -f \"$0\"\n\
-         {unset}\
-         CLAUDE_CONFIG_DIR={folder}\n\
-         export CLAUDE_CONFIG_DIR\n\
-         clear\n\
-         echo 'Signing in to another Claude account for Agent Relay.'\n\
-         echo 'Sign in with the account you want to add. If your browser is already signed in to claude.ai with another account, open the sign-in link in a private window.'\n\
-         echo\n\
-         if {executable} auth login; then\n\
-         \x20 echo\n\
-         \x20 echo 'Signed in. Agent Relay now uses this account too. You can close this window.'\n\
-         else\n\
-         \x20 echo\n\
-         \x20 echo 'Claude Code sign-in did not finish. Try Add Claude Account again from Agent Relay Settings.'\n\
-         fi\n",
-        folder = shell_quote(&folder.to_string_lossy()),
-        executable = shell_quote(&executable.to_string_lossy()),
-    )
-}
-
-#[cfg(target_os = "macos")]
-fn open_account(executable: &Path, folder: &Path) -> Result<(), String> {
-    let dir = std::env::temp_dir().join("agent-relay-claude-sign-in");
-    if open_script(&dir, SCRIPT_PREFIX, account_script(executable, folder)) {
-        Ok(())
-    } else {
-        Err(NOT_STARTED.to_string())
-    }
 }
 
 /// Writes `contents` as a new `.command` script named from `prefix` in the
@@ -399,17 +337,7 @@ pub(crate) fn open_script(dir: &Path, prefix: &str, contents: String) -> bool {
 
 /// How Claude Code's sign-in scripts are named.
 #[cfg(target_os = "macos")]
-const SCRIPT_PREFIX: &str = "Claude Code sign-in";
-
-#[cfg(windows)]
-fn open_account(executable: &Path, folder: &Path) -> Result<(), String> {
-    open_console(executable, Some(folder))
-}
-
-#[cfg(not(any(target_os = "macos", windows)))]
-fn open_account(_executable: &Path, folder: &Path) -> Result<(), String> {
-    Err(account_unavailable(folder))
-}
+pub(crate) const SCRIPT_PREFIX: &str = "Claude Code sign-in";
 
 #[cfg(target_os = "macos")]
 fn open(executable: &Path) -> Result<(), String> {
@@ -614,10 +542,11 @@ fn ready_to_ask(
 /// `executable auth login` with `CLAUDE_CONFIG_DIR` removed, so the sign-in
 /// is the default `~/.claude` login cloud sessions read, as the macOS
 /// script's `unset` does; with `folder`, `CLAUDE_CONFIG_DIR` names it, so
-/// the sign-in is that account's ([`start_account`]). Windows runs it in a
+/// the sign-in is that account's
+/// ([`crate::claude_account_sign_in::start_account`]). Windows runs it in a
 /// console of its own.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn login_command(executable: &Path, folder: Option<&Path>) -> std::process::Command {
+pub(crate) fn login_command(executable: &Path, folder: Option<&Path>) -> std::process::Command {
     let mut command = std::process::Command::new(executable);
     command.args(["auth", "login"]);
     for key in OVERRIDES {
@@ -631,8 +560,10 @@ fn login_command(executable: &Path, folder: Option<&Path>) -> std::process::Comm
 }
 
 /// Variables that would make Claude Code use a login other than the one in
-/// its config folder, removed from every sign-in.
-const OVERRIDES: &[&str] = &[
+/// its config folder, removed from every sign-in on macOS and Windows alike:
+/// the macOS scripts `unset` them ([`unset_overrides`]) and Windows removes
+/// them from the console's environment ([`login_command`]).
+pub(crate) const OVERRIDES: &[&str] = &[
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "CLAUDE_CODE_OAUTH_TOKEN",
@@ -644,18 +575,18 @@ const OVERRIDES: &[&str] = &[
 /// A console of its own, so the person sees and answers the sign-in.
 #[cfg(windows)]
 fn open(executable: &Path) -> Result<(), String> {
-    open_console(executable, None)
+    open_console(executable, None).map_err(|_| NOT_STARTED.to_string())
 }
 
+/// Runs [`login_command`] in a console of its own.
 #[cfg(windows)]
-fn open_console(executable: &Path, folder: Option<&Path>) -> Result<(), String> {
+pub(crate) fn open_console(executable: &Path, folder: Option<&Path>) -> std::io::Result<()> {
     use std::os::windows::process::CommandExt;
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
     login_command(executable, folder)
         .creation_flags(CREATE_NEW_CONSOLE)
         .spawn()
         .map(drop)
-        .map_err(|_| NOT_STARTED.to_string())
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -786,6 +717,10 @@ mod tests {
         assert!(script.starts_with("#!/bin/sh\n"));
         assert!(script.contains("rm -f \"$0\"\n"));
         assert!(script.contains("unset CLAUDE_CONFIG_DIR\n"));
+        // The same variables Windows removes from its console.
+        for key in OVERRIDES {
+            assert!(script.contains(&format!("unset {key}\n")), "{key}");
+        }
         assert!(script.contains(
             "if '/Users/me/Library/Application Support/Claude/it'\\''s/claude' auth login; then"
         ));
@@ -957,35 +892,6 @@ mod tests {
                 .iter()
                 .any(|(name, value)| *name == std::ffi::OsStr::new(key) && value.is_none()));
         }
-    }
-
-    #[test]
-    fn the_account_script_signs_in_to_its_folder() {
-        let script = account_script(
-            Path::new("/usr/local/bin/claude"),
-            Path::new("/Users/me/.claude-2"),
-        );
-        assert!(script.starts_with("#!/bin/sh\n"));
-        assert!(script.contains("rm -f \"$0\"\n"));
-        assert!(
-            script.contains("CLAUDE_CONFIG_DIR='/Users/me/.claude-2'\nexport CLAUDE_CONFIG_DIR\n")
-        );
-        assert!(script.contains("unset ANTHROPIC_API_KEY\n"));
-        assert!(script.contains("unset CLAUDE_CODE_OAUTH_TOKEN\n"));
-        assert!(script.contains("if '/usr/local/bin/claude' auth login; then"));
-        assert!(!script.contains("security "));
-    }
-
-    #[cfg(not(any(target_os = "macos", windows)))]
-    #[test]
-    fn linux_makes_the_account_folder_and_says_what_to_run() {
-        let home = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(home.path().join(".claude")).unwrap();
-        let refused = start_account(home.path()).unwrap_err();
-        let folder = home.path().join(".claude-2");
-        assert!(folder.is_dir());
-        assert_eq!(refused, account_unavailable(&folder));
-        assert!(refused.contains("claude auth login"));
     }
 
     #[cfg(target_os = "macos")]

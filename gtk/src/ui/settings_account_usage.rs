@@ -60,7 +60,7 @@ impl App {
             let view = &state.accounts_usage;
             (view.usage.clone(), view.failed, view.reading)
         });
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = crate::models::person_home();
         let now_ms = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_millis() as i64);

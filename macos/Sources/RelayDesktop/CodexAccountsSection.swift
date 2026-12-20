@@ -32,6 +32,7 @@ struct CodexAccountsSection: View {
                     Label(note, systemImage: "person.crop.circle.badge.plus")
                         .zoomFont(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .zoomPadding(16)
                 }
@@ -40,6 +41,7 @@ struct CodexAccountsSection: View {
                     Label(error, systemImage: "exclamationmark.circle.fill")
                         .zoomFont(.footnote).foregroundStyle(.red)
                         .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .zoomPadding(16)
                 }

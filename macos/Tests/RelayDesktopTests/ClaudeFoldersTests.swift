@@ -71,6 +71,11 @@ final class ClaudeFoldersTests: XCTestCase {
                        "Sign in to another Claude account. Agent Relay makes a Claude Code folder for it, shares your settings and skills with it, and puts its sessions on the relay")
         XCTAssertEqual(ClaudeFolders.accountSignInOpened("/Users/m/.claude-2", home: "/Users/m"),
                        "Finish signing in to Claude Code in the window that opened. Agent Relay uses ~/.claude-2 for this account once you have signed in.")
+        XCTAssertEqual(ClaudeFolders.accountSignInOpened("/Users/m/.claude-2", home: "/Users/m", notShared: ["skills"]),
+                       "Finish signing in to Claude Code in the window that opened. Agent Relay uses ~/.claude-2 for this account once you have signed in. Agent Relay could not share your skills with it, so this account starts without it.")
+        XCTAssertEqual(ClaudeFolders.accountSignInOpened("/Users/m/.claude-2", home: "/Users/m",
+                                                         notShared: ["skills", "commands", "agents"]),
+                       "Finish signing in to Claude Code in the window that opened. Agent Relay uses ~/.claude-2 for this account once you have signed in. Agent Relay could not share your skills, commands and agents with it, so this account starts without them.")
     }
 
     func testWordingMatchesLinux() {

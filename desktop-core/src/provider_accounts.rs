@@ -188,16 +188,18 @@ impl Provider {
         Ok(folder)
     }
 
-    /// How to use the account in `folder` from a terminal.
+    /// How to use the account in `folder` from this platform's terminal,
+    /// its path quoted for the shell ([`crate::account_command`]).
     pub fn run_command(&self, folder: &Path) -> String {
-        format!("{}={} {}", self.variable, folder.display(), self.program)
+        crate::account_command::scoped(self.variable, folder, &[self.program])
     }
 
     /// The sign-in command for the account in `folder`, as typed.
     pub fn login_command(&self, folder: &Path) -> String {
-        let mut words = vec![self.run_command(folder)];
-        words.extend(self.login.iter().map(|word| word.to_string()));
-        words.join(" ")
+        let words: Vec<&str> = std::iter::once(self.program)
+            .chain(self.login.iter().copied())
+            .collect();
+        crate::account_command::scoped(self.variable, folder, &words)
     }
 
     /// Why it could not start: the command was not found.
@@ -214,7 +216,7 @@ impl Provider {
             "Agent Relay could not open {}'s sign-in. Run {} in {}",
             self.name,
             self.login_command(folder),
-            TERMINAL
+            crate::account_command::TERMINAL
         )
     }
 
@@ -340,12 +342,6 @@ impl Provider {
 const SYSTEM_FOLDERS: &[&str] = &["/opt/homebrew/bin", "/usr/local/bin"];
 #[cfg(windows)]
 const SYSTEM_FOLDERS: &[&str] = &[];
-
-/// How this platform's refusals name the terminal.
-#[cfg(target_os = "macos")]
-const TERMINAL: &str = "Terminal";
-#[cfg(not(target_os = "macos"))]
-const TERMINAL: &str = "a terminal";
 
 /// Where command-line installers put commands, beyond `PATH`: an app
 /// started from the desktop has no shell `PATH`.
@@ -606,6 +602,32 @@ mod tests {
         let folder = home.path().join(".grok-2");
         assert!(folder.is_dir());
         assert_eq!(refused, grok().unavailable(&folder));
-        assert!(refused.contains("grok login"));
+        assert!(refused.contains(&grok().login_command(&folder)));
+    }
+
+    #[test]
+    fn commands_quote_the_folder_for_the_shell() {
+        let folder = Path::new("/home/Jo's home/.grok-2");
+        #[cfg(not(windows))]
+        {
+            assert_eq!(
+                grok().login_command(folder),
+                r"GROK_HOME='/home/Jo'\''s home/.grok-2' grok login"
+            );
+            assert_eq!(
+                provider("pi")
+                    .unwrap()
+                    .run_command(Path::new("/home/me/.pi/agent-2")),
+                "PI_CODING_AGENT_DIR=/home/me/.pi/agent-2 pi"
+            );
+        }
+        #[cfg(windows)]
+        assert_eq!(
+            grok().login_command(Path::new(r"C:\Users\me\.grok-2")),
+            r"$env:GROK_HOME='C:\Users\me\.grok-2'; grok login"
+        );
+        assert!(grok()
+            .not_started(folder)
+            .contains(&grok().login_command(folder)));
     }
 }

@@ -9,10 +9,11 @@ use super::widgets::{
     LabelStyle, Tone,
 };
 use crate::models::{
-    claude_account_sign_in_opened, claude_cloud_health_detail, claude_cloud_health_label, claude_code_sign_in_offered,
-    claude_folder_detail, claude_folder_display_path, claude_folder_removable,
-    claude_folders_adding, claude_folders_removing, CLAUDE_CLOUD_SESSIONS_DETAIL,
-    CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_ACCOUNT_ADD, CLAUDE_ACCOUNT_ADD_HELP, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP, CLAUDE_FOLDERS_ADD,
+    claude_account_sign_in_opened, claude_cloud_health_detail, claude_cloud_health_label,
+    claude_code_sign_in_offered, claude_folder_detail, claude_folder_display_path,
+    claude_folder_removable, claude_folders_adding, claude_folders_removing, person_home,
+    CLAUDE_ACCOUNT_ADD, CLAUDE_ACCOUNT_ADD_HELP, CLAUDE_CLOUD_SESSIONS_DETAIL,
+    CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP, CLAUDE_FOLDERS_ADD,
     CLAUDE_FOLDERS_ADD_HELP, CLAUDE_FOLDERS_DETAIL, CLAUDE_FOLDERS_NOT_SHARED,
     CLAUDE_FOLDERS_REMOVE, CLAUDE_FOLDERS_SHARE_HELP, CLAUDE_FOLDERS_TITLE,
 };
@@ -115,7 +116,7 @@ impl App {
     /// and uploads, and why; folders added here can be removed here. `None`
     /// until the core reports them.
     pub(super) fn claude_folders_section(&self) -> Option<gtk::Box> {
-        let (folders, cloud, health, error, note) = self.with_state(|state| {
+        let (folders, cloud, health, error, account) = self.with_state(|state| {
             let settings = state.settings.as_ref();
             (
                 settings.and_then(|settings| settings.claude_config_dirs.clone()),
@@ -125,7 +126,10 @@ impl App {
                     .as_ref()
                     .and_then(|status| status.claude_cloud.clone()),
                 state.claude_folders_error.clone(),
-                state.claude_account_note.clone(),
+                (
+                    state.claude_account_note.clone(),
+                    state.claude_account_error.clone(),
+                ),
             )
         });
         let folders = folders?;
@@ -135,13 +139,11 @@ impl App {
             settings_divider(&group, 62);
             group.append(&self.claude_cloud_row(cloud, health.as_ref()));
         }
-        if let Some(note) = note {
-            settings_divider(&group, 62);
-            let footer = hbox(8, &[]);
-            widgets::pad(&footer, 12, Some(16), None);
-            footer.append(&notice(&note, Tone::Neutral));
-            group.append(&footer);
-        }
+        super::settings_account_lines::append_account_lines(
+            &group,
+            account.0.as_deref(),
+            account.1.as_deref(),
+        );
         if let Some(error) = error {
             settings_divider(&group, 62);
             let footer = hbox(8, &[]);
@@ -197,7 +199,7 @@ impl App {
     }
 
     fn claude_folder_rows(&self, group: &gtk::Box, folders: &[ClaudeConfigDir]) {
-        let home = std::env::var("HOME").unwrap_or_default();
+        let home = person_home();
         for folder in folders {
             settings_divider(group, 62);
             let accessory = hbox(8, &[]);
@@ -234,7 +236,11 @@ impl App {
         }
         settings_divider(group, 62);
         let folders = folders.to_vec();
-        let account = button(CLAUDE_ACCOUNT_ADD, &[], self.on(|app| app.add_claude_account()));
+        let account = button(
+            CLAUDE_ACCOUNT_ADD,
+            &[],
+            self.on(|app| app.add_claude_account()),
+        );
         account.set_tooltip_text(Some(CLAUDE_ACCOUNT_ADD_HELP));
         let add = button(
             CLAUDE_FOLDERS_ADD,
@@ -311,7 +317,7 @@ impl App {
             Some("Add"),
             Some("Cancel"),
         );
-        if let Ok(home) = std::env::var("HOME") {
+        if let Some(home) = agent_relay_node::platform::home_dir() {
             let _ = chooser.set_current_folder(Some(&gio::File::for_path(home)));
         }
         // The chooser must outlive this call; its answer releases it.
@@ -357,23 +363,23 @@ impl App {
     }
 
     /// Adds another Claude account (`claude_account.add`): opens Claude
-    /// Code's sign-in for a new `.claude-<n>` folder. A refusal, Linux's
-    /// "run this" included, shows under the section as the core worded it.
+    /// Code's sign-in for a new `.claude-<n>` folder. A refusal shows under
+    /// the section as the core worded it, selectable; Linux's "run this" as
+    /// a note.
     pub fn add_claude_account(&self) {
         self.call::<agent_relay_desktop_core::contract::method::ClaudeAccountAdd>(
             NoParams {},
             |app, result| {
-                let home = std::env::var("HOME").unwrap_or_default();
-                app.update_state(|state| match result {
-                    Ok(added) => {
-                        state.claude_folders_error = None;
-                        state.claude_account_note =
-                            Some(claude_account_sign_in_opened(&added.path, &home));
-                    }
-                    Err(error) => {
-                        state.claude_account_note = None;
-                        state.claude_folders_error = Some(error.message);
-                    }
+                let home = person_home();
+                let result = result
+                    .map(|added| {
+                        claude_account_sign_in_opened(&added.path, &home, &added.not_shared)
+                    })
+                    .map_err(|error| error.message);
+                let (note, error) = super::settings_account_lines::account_outcome(result);
+                app.update_state(|state| {
+                    state.claude_account_note = note;
+                    state.claude_account_error = error;
                 });
                 app.render_settings();
             },
@@ -425,8 +431,54 @@ mod tests {
             "Sign in to another Claude account. Agent Relay makes a Claude Code folder for it, shares your settings and skills with it, and puts its sessions on the relay"
         );
         assert_eq!(
-            claude_account_sign_in_opened("/home/m/.claude-2", "/home/m"),
+            claude_account_sign_in_opened("/home/m/.claude-2", "/home/m", &[]),
             "Finish signing in to Claude Code in the window that opened. Agent Relay uses ~/.claude-2 for this account once you have signed in."
+        );
+        assert_eq!(
+            claude_account_sign_in_opened("/home/m/.claude-2", "/home/m", &["skills".into()]),
+            "Finish signing in to Claude Code in the window that opened. Agent Relay uses ~/.claude-2 for this account once you have signed in. Agent Relay could not share your skills with it, so this account starts without it."
+        );
+        assert_eq!(
+            claude_account_sign_in_opened(
+                "/home/m/.claude-2",
+                "/home/m",
+                &["skills".into(), "commands".into(), "agents".into()]
+            ),
+            "Finish signing in to Claude Code in the window that opened. Agent Relay uses ~/.claude-2 for this account once you have signed in. Agent Relay could not share your skills, commands and agents with it, so this account starts without them."
+        );
+    }
+
+    #[test]
+    fn a_windows_profile_path_is_shortened() {
+        assert_eq!(
+            claude_folder_display_path(r"C:\Users\m\.claude-2", r"C:\Users\m"),
+            r"~\.claude-2"
+        );
+        assert_eq!(
+            claude_folder_display_path(r"C:\Users\mo\.claude", r"C:\Users\m"),
+            r"C:\Users\mo\.claude"
+        );
+    }
+
+    /// Settings shortens paths under the home the core resolves: on
+    /// Windows the profile, whatever an MSYS2 shell set `HOME` to.
+    #[cfg(windows)]
+    #[test]
+    fn windows_paths_shorten_under_the_profile() {
+        let profile = agent_relay_node::platform::home_dir()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(person_home(), profile);
+        if let Some(set) = std::env::var("USERPROFILE")
+            .ok()
+            .filter(|set| !set.is_empty())
+        {
+            assert_eq!(profile, set);
+        }
+        assert_eq!(
+            claude_folder_display_path(&format!(r"{profile}\.claude-2"), &person_home()),
+            r"~\.claude-2"
         );
     }
 

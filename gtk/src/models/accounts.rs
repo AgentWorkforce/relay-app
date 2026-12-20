@@ -8,12 +8,44 @@ use super::settings::claude_folder_display_path;
 pub const CLAUDE_ACCOUNT_ADD: &str = "Add Claude Account…";
 pub const CLAUDE_ACCOUNT_ADD_HELP: &str = "Sign in to another Claude account. Agent Relay makes a Claude Code folder for it, shares your settings and skills with it, and puts its sessions on the relay";
 
-/// The line shown once the account's sign-in opens.
-pub fn claude_account_sign_in_opened(path: &str, home: &str) -> String {
-    format!(
+/// The line shown once the account's sign-in opens, naming the shared
+/// setup that could not be linked or copied into its folder.
+pub fn claude_account_sign_in_opened(path: &str, home: &str, not_shared: &[String]) -> String {
+    let opened = format!(
         "Finish signing in to Claude Code in the window that opened. Agent Relay uses {} for this account once you have signed in.",
         claude_folder_display_path(path, home)
+    );
+    if not_shared.is_empty() {
+        return opened;
+    }
+    format!(
+        "{opened} Agent Relay could not share your {} with it, so this account starts without {}.",
+        listed(not_shared),
+        if not_shared.len() == 1 { "it" } else { "them" }
     )
+}
+
+/// `a`, `a and b`, `a, b and c`.
+fn listed(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+/// Whether an account-add refusal is Linux's "Agent Relay made the folder:
+/// run this", which Settings shows as instructions, not as an error.
+pub fn account_refusal_is_instructions(message: &str) -> bool {
+    message.contains("sign-in from Agent Relay is not available on Linux. Agent Relay made ")
+}
+
+/// The person's home folder, as the core resolves it: on Windows the
+/// profile (`USERPROFILE`), not an MSYS2 or Git Bash `HOME`.
+pub fn person_home() -> String {
+    agent_relay_node::platform::home_dir()
+        .map(|home| home.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// Another Codex account (`codex_account.add`), in Settings › Providers ›
