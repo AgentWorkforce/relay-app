@@ -64,6 +64,7 @@ fn provider_installer(
         local.claude.clone(),
         local.opencode.clone(),
     )
+    .with_codex_homes(local.codex_homes.clone())
     .with_environment(&env)
     .with_choices_path(config.app_data_dir.join("tool-integrations.json"))
     .with_live_reload();

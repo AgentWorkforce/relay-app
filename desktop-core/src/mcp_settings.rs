@@ -12,6 +12,9 @@ mod antigravity;
 mod claude_hook;
 mod codex;
 mod codex_header_helper;
+mod codex_homes;
+#[cfg(test)]
+mod codex_homes_tests;
 mod copilot;
 mod cursor;
 mod cursor_guide;
@@ -134,6 +137,7 @@ fn quote(word: &str) -> Option<String> {
 pub struct Installer {
     home: PathBuf,
     codex: CodexConfig,
+    codex_homes: agent_relay_node::relay::codex_dirs::CodexHomes,
     claude: ClaudeConfig,
     opencode: OpenCodeConfig,
     warnings: std::sync::Mutex<Vec<String>>,
@@ -183,6 +187,7 @@ impl Installer {
         Self {
             home: home.clone(),
             codex,
+            codex_homes: Default::default(),
             claude,
             opencode,
             warnings: std::sync::Mutex::new(Vec::new()),
@@ -317,24 +322,7 @@ impl Installer {
             return warnings;
         }
         if selected.iter().any(|id| id == "codex") {
-            let codex_credential_helper = format!("{helper} --provider codex");
-            let codex_helper = codex_header_helper::install(
-                &self.codex.home,
-                self.helper.server(),
-                &codex_credential_helper,
-            );
-            if !codex_helper.is_ok_and(|command| {
-                codex::install(
-                    &self.codex,
-                    binding,
-                    &command,
-                    Some(&helper),
-                    self.helper.server(),
-                    logout,
-                )
-            }) {
-                warnings.push("Codex hosted Agent Relay MCP setup could not use your Agent Relay sign-in. Existing configuration was preserved; check the Relay entry and that the installed Codex supports HTTP header helpers and MCP logout.".into());
-            }
+            warnings.extend(self.install_codex_homes(binding, &helper, logout));
         }
         for login in self
             .claude
