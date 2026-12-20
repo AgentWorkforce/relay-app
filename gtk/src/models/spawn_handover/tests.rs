@@ -42,6 +42,7 @@ fn spawn(harness: &str, can_take_over: bool, taken_over: bool) -> Option<Session
         harness: harness.into(),
         can_take_over,
         taken_over,
+        account: None,
     })
 }
 
