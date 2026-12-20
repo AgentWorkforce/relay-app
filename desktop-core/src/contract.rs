@@ -6,6 +6,7 @@ pub mod account;
 pub mod capy;
 pub mod chat;
 pub mod cloud_transcript;
+pub mod session_continue;
 pub mod contractors;
 pub mod coordination;
 pub mod cursor_cloud;
@@ -26,6 +27,7 @@ use agent_relay_node::relay::state::WorkspaceStatus;
 use capy::*;
 use chat::*;
 use cloud_transcript::*;
+use session_continue::*;
 use contractors::*;
 use coordination::*;
 use cursor_cloud::*;
@@ -143,6 +145,7 @@ methods! {
     SessionsOverviewRequest = "sessions.overview.request", SessionOverviewParams => serde_json::Value;
     SessionsOverviewEvents = "sessions.overview.events", SessionOverviewParams => serde_json::Value;
     SessionsCloudTranscript = "sessions.cloud_transcript", CloudTranscriptParams => CloudTranscriptPage;
+    SessionsContinueHere = "sessions.continue_here", SessionContinueParams => SessionContinued;
 
     // Launch at login.
     LoginItemSet = "login_item.set", LoginItemParams => Done;

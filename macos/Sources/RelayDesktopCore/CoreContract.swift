@@ -130,6 +130,7 @@ public enum CoreMethod {
     public static let sessionsOverviewRequest = "sessions.overview.request"
     public static let sessionsOverviewEvents = "sessions.overview.events"
     public static let sessionsCloudTranscript = "sessions.cloud_transcript"
+    public static let sessionsContinueHere = "sessions.continue_here"
     public static let loginItemSet = "login_item.set"
     public static let loginItemStatus = "login_item.status"
     public static let coordinationAdvisoriesStatus = "coordination_advisories.status"
@@ -8998,6 +8999,91 @@ public struct SessionAvatar: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// `sessions.continue_here`'s parameters.
+public struct SessionContinueParams: Codable, Equatable, Hashable, Sendable {
+    /// The project folder on this computer to continue in.
+    public let directory: String
+    /// The uploaded session to continue.
+    public let sessionId: String
+    /// The tool that ran it: `claude` or `codex`.
+    public let source: String
+
+    public init(directory: String, sessionId: String, source: String) {
+        self.directory = directory
+        self.sessionId = sessionId
+        self.source = source
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case directory
+        case sessionId = "session_id"
+        case source
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.directory = try c.decode(String.self, forKey: .directory)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decode(String.self, forKey: .source)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.directory, forKey: .directory)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.source, forKey: .source)
+    }
+}
+
+/// The copy made on this computer, and the command that opens it.
+public struct SessionContinued: Codable, Equatable, Hashable, Sendable {
+    public let command: SessionResumeCommand
+    /// Earlier ones left out: a compaction replaced them, or the session is
+    /// longer than a model can take in.
+    public let omitted: Int
+    /// Messages, tool calls and results in the copy.
+    public let restored: Int
+    /// The copy's own session id. The original keeps its id and is not
+    /// written to, so the other computer can still use it.
+    public let sessionId: String
+    /// Tool calls with no uploaded result. The copy says so in their place.
+    public let unfinishedCalls: Int
+
+    public init(command: SessionResumeCommand, omitted: Int, restored: Int, sessionId: String, unfinishedCalls: Int) {
+        self.command = command
+        self.omitted = omitted
+        self.restored = restored
+        self.sessionId = sessionId
+        self.unfinishedCalls = unfinishedCalls
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case command
+        case omitted
+        case restored
+        case sessionId = "session_id"
+        case unfinishedCalls = "unfinished_calls"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.command = try c.decode(SessionResumeCommand.self, forKey: .command)
+        self.omitted = try c.decode(Int.self, forKey: .omitted)
+        self.restored = try c.decode(Int.self, forKey: .restored)
+        self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.unfinishedCalls = try c.decode(Int.self, forKey: .unfinishedCalls)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.command, forKey: .command)
+        try c.encode(self.omitted, forKey: .omitted)
+        try c.encode(self.restored, forKey: .restored)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.unfinishedCalls, forKey: .unfinishedCalls)
+    }
+}
+
 /// How many local sessions there are, and how many are shared.
 public struct SessionCounts: Codable, Equatable, Hashable, Sendable {
     public let excluded: Int
@@ -15028,6 +15114,12 @@ extension CoreClient {
     @discardableResult
     public func sessionsCloudTranscript(_ params: CloudTranscriptParams) async throws -> CloudTranscriptPage {
         try await call(CoreMethod.sessionsCloudTranscript, params)
+    }
+
+    /// `sessions.continue_here`; only a core built with an account answers it.
+    @discardableResult
+    public func sessionsContinueHere(_ params: SessionContinueParams) async throws -> SessionContinued {
+        try await call(CoreMethod.sessionsContinueHere, params)
     }
 
     /// `login_item.set`; only a core built with an account answers it.

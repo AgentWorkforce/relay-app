@@ -656,6 +656,7 @@ and auto-activation waits.
 | `sessions.overview.get` | `{"session_id"}` | Cloud's saved session analysis, including request status and any generated brief | 2a |
 | `sessions.overview.request` | `{"session_id"}` | Cloud's accepted summary request; the app reads status with `sessions.overview.get` | 2a |
 | `sessions.cloud_transcript` | `{"session_id","cursor"?,"limit"?}` | `{"entries":[{"id","role","kind","text","timestamp_ms",…}],"next_cursor"?}`: one page of an uploaded session from Cloud, newest first, as transcript entries (`limit` 200 by default, at most 1,000); events with nothing to show are left out | 2a |
+| `sessions.continue_here` | `{"session_id","source","directory"}` | `{"session_id","command":{"executable","args","cwd","environment"?},"restored","omitted","unfinished_calls"}`: your own uploaded Claude Code or Codex session, written as a new session on this computer in `directory`, and the command that opens it. The original is not changed. A long session starts at its last compaction, or at the newest part that fits. `conflict` when someone else ran it | 2a |
 | `sessions.overview.events` | `{"session_id"}` | A bounded excerpt of the first uploaded session events, used to show the original user request when no generated brief exists | 2a |
 | `people.list` | — | `{"people":[{"name","avatar_url","identity_hash","is_self"}]}` | 2a |
 

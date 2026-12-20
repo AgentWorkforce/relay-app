@@ -160,6 +160,12 @@ pub async fn call(core: &Arc<Core>, method: &str, raw: &Value) -> Option<Result<
             })
             .await
         }
+        method::SessionsContinueHere::NAME => {
+            answer::<method::SessionsContinueHere, _>(raw.clone(), |request| {
+                crate::session_continue::continue_here(core, request)
+            })
+            .await
+        }
         method::SessionsOverviewEvents::NAME => {
             answer::<method::SessionsOverviewEvents, _>(raw.clone(), |request| async move {
                 let path = format!("{}/events", session_path(core, &request)?);
