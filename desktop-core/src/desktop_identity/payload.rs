@@ -133,22 +133,26 @@ struct WorkerContext<'a> {
 impl Identities {
     /// The GET supplies no worker credentials. Ask only for the locally
     /// enrolled live node, never a node named by a caller.
-    pub(super) fn receipt_node(&self) -> Option<String> {
+    pub(super) fn receipt_queries(&self) -> Option<(String, Vec<String>)> {
         let node =
             SpawnNodeEnrollment::live_claimed(&self.status().spawn?, &self.config.app_data_dir)?;
-        self.store
-            .read(|store| {
-                store.registrations.iter().any(|reg| {
-                    reg.missing_since.is_none()
-                        && reg.spawn.as_ref().is_some_and(|s| {
-                            !s.gate_launch
-                                && s.taken_over_at.is_none()
-                                && s.node_id == node.node_id
-                                && matches!(s.harness.as_str(), "codex" | "claude")
-                        })
+        let ids = self.store.read(|store| {
+            store
+                .registrations
+                .iter()
+                .filter_map(|reg| {
+                    let s = reg.spawn.as_ref()?;
+                    (reg.missing_since.is_none()
+                        && !s.gate_launch
+                        && s.taken_over_at.is_none()
+                        && s.node_id == node.node_id
+                        && matches!(s.harness.as_str(), "codex" | "claude")
+                        && (1..=256).contains(&s.invocation_id.len()))
+                    .then(|| s.invocation_id.clone())
                 })
-            })
-            .then_some(node.node_id)
+                .collect::<std::collections::BTreeSet<_>>()
+        });
+        (!ids.is_empty()).then(|| (node.node_id, ids.into_iter().collect()))
     }
 
     /// The account may already have negotiated capabilities before this
@@ -179,7 +183,7 @@ impl Identities {
                     store.cloud.as_ref().and_then(|c| c.workspace_id.as_deref()),
                 )
         });
-        if missing && self.receipt_node().is_some() {
+        if missing && self.receipt_queries().is_some() {
             self.refresh_mcp_links().await;
         }
     }

@@ -63,6 +63,24 @@ fn path(workspace_id: &str) -> String {
     )
 }
 
+// Keep the encoded URL below the proxy request-line limit. Every batch
+// carries its own source and node constraints.
+fn receipt_paths(mut path: String, query: Option<(String, Vec<String>)>) -> (String, Vec<String>) {
+    let mut extra = Vec::new();
+    if let Some((node, ids)) = query {
+        path.push_str(&format!("&spawn_node_id={}", segment(&node)));
+        let base = path.clone();
+        for id in ids {
+            let param = format!("&spawn_invocation_id={}", segment(&id));
+            if path.len() + param.len() > 4096 {
+                extra.push(std::mem::replace(&mut path, base.clone()));
+            }
+            path.push_str(&param);
+        }
+    }
+    (path, extra)
+}
+
 /// A clear is finished once Cloud holds no identities for its source. A
 /// deleted workspace holds none, so its 404 ends the clear instead of
 /// retrying it on every supervision pass.
@@ -302,16 +320,31 @@ impl Identities {
         let Some(source_id) = source_id else {
             return Ok(());
         };
-        let mut path = format!(
+        let path = format!(
             "{}?source_id={}",
             path(&account.workspace_id),
             segment(&source_id)
         );
         let clears = self.queued_identity_clears();
-        if let Some(node) = self.receipt_node() {
-            path.push_str(&format!("&spawn_node_id={}", segment(&node)));
+        let (path, extra) = receipt_paths(path, self.receipt_queries());
+        // Publish a complete snapshot only after all batches succeed in the
+        // same account generation. Never infer a release from a failed GET.
+        let mut response = self.plugins.cloud.request("GET", path, None).await?;
+        for query in extra {
+            if self.plugins.cloud.account().as_ref() != Some(account)
+                || self.plugins.cloud.identity_sync_generation() != generation
+            {
+                return Ok(());
+            }
+            let mut page = self.plugins.cloud.request("GET", query, None).await?;
+            if let Some(rows) = response["spawn_receipts"].as_array_mut() {
+                rows.append(
+                    page["spawn_receipts"]
+                        .as_array_mut()
+                        .ok_or(CloudError::Unreachable)?,
+                );
+            }
         }
-        let response = self.plugins.cloud.request("GET", path, None).await?;
         self.state.forget_failed_capability_read();
         if self.plugins.cloud.account().as_ref() != Some(account)
             || self.plugins.cloud.identity_sync_generation() != generation
@@ -1109,6 +1142,29 @@ mod tests {
         assert_eq!(names, ["first", "second"]);
     }
 
+    #[test]
+    fn exact_launch_queries_keep_the_node_and_every_invocation_across_batches() {
+        let base = "/identities?source_id=desktop";
+        assert_eq!(receipt_paths(base.into(), None), (base.into(), vec![]));
+        let ids: Vec<_> = (0..200)
+            .map(|i| format!("worker-{i}-{}", "a".repeat(60)))
+            .collect();
+        let (last, mut paths) = receipt_paths(base.into(), Some(("node-1".into(), ids.clone())));
+        assert!(!paths.is_empty());
+        paths.push(last);
+        let mut seen = Vec::new();
+        for path in &paths {
+            assert!(path.len() <= 4096);
+            let mut parts = path.split("&spawn_invocation_id=");
+            assert_eq!(
+                parts.next(),
+                Some("/identities?source_id=desktop&spawn_node_id=node-1")
+            );
+            seen.extend(parts);
+        }
+        assert_eq!(seen, ids);
+    }
+
     #[tokio::test]
     async fn scoped_workers_need_an_exact_launch_receipt_in_the_current_generation() {
         for versioned in [false, true] {
@@ -1173,7 +1229,7 @@ mod tests {
         let generation = cloud.identity_sync_generation();
         assert!(cloud.calls.lock().unwrap()[0]
             .1
-            .contains("&spawn_node_id=node-1"));
+            .contains("&spawn_node_id=node-1&spawn_invocation_id=launch-claude&spawn_invocation_id=launch-codex"));
         let payload = cloud.writes()[0].2.clone().unwrap();
         let rows = payload["identities"].as_array().unwrap();
         assert_eq!(rows.len(), 2);
