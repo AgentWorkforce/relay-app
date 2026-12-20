@@ -1323,6 +1323,7 @@ async fn an_exchange_that_is_not_a_read_token_for_this_workspace_gives_none_and_
         Err(CloudError::Status {
             status: 403,
             message: Some("handoff_not_exchanged".into()),
+            code: None,
         }),
         Err(CloudError::Unreachable),
     ];

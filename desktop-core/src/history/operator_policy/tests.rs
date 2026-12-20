@@ -126,6 +126,7 @@ async fn cloud_not_serving_the_route_is_no_policy() {
     let cloud = FakeCloud::answering(vec![Err(CloudError::Status {
         status: 404,
         message: None,
+        code: None,
     })]);
     assert_eq!(policy.refresh(&cloud, WORKSPACE).await, Standing::User);
 }

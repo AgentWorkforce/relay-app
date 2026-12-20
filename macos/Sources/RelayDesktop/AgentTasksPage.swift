@@ -128,9 +128,7 @@ struct AgentTasksPage: View {
     /// message composer opens to the agent.
     private func open(_ row: TaskTreeRow) {
         if let id = row.sessionID,
-           let local = model.localSessionRows.first(where: {
-               $0.sessionID == id && (row.sessionSource == nil || $0.source == row.sessionSource)
-           }) {
+           let local = model.localSessionRows.first(where: { $0.sessionID == id }) {
             model.page = .sessions
             model.selectedLocalSession = local
             return
@@ -169,6 +167,10 @@ struct TaskTreeOutlineView: View {
     var body: some View {
         let groups = TaskTreeOutline.groups(tree, by: grouping)
         VStack(alignment: .leading, spacing: 0) {
+            if tree.source == "local" {
+                Label(TaskTreeOutline.localNote, systemImage: "desktopcomputer")
+                    .zoomFont(.caption).foregroundStyle(CloudTheme.secondary).zoomPadding(.bottom, 8)
+            }
             if tree.visibility == "unavailable" {
                 Label("Some agents are hidden because Agent Relay couldn't check which sessions you can see.",
                       systemImage: "eye.slash")

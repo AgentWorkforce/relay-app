@@ -1277,6 +1277,8 @@ mod tests {
             approval_profile: None,
             approval_profile_defaulted: false,
             codex_full_access: false,
+            orchestrator: None,
+            task_id: None,
         };
         spawned.spawn = Some(origin.clone());
         let mut grok = registration("spawned-grok", "agent-4", KEY);
@@ -1563,6 +1565,7 @@ mod tests {
             message: Some(
                 "Desktop identity @first could not be verified in this workspace.".into(),
             ),
+            code: None,
         });
         core.store
             .update(|store| {
@@ -1606,6 +1609,7 @@ mod tests {
         let missing = CloudError::Status {
             status: 404,
             message: Some("Route not found".into()),
+            code: None,
         };
         assert!(identity_sync_unsupported(
             "https://gcp-proof.example",
@@ -1621,10 +1625,12 @@ mod tests {
             CloudError::Status {
                 status: 403,
                 message: None,
+                code: None,
             },
             CloudError::Status {
                 status: 503,
                 message: None,
+                code: None,
             },
         ] {
             assert!(
@@ -1644,6 +1650,7 @@ mod tests {
         *cloud.failure.lock().unwrap() = Some(CloudError::Status {
             status: 404,
             message: Some("Route not found".into()),
+            code: None,
         });
         core.store
             .update(|store| {
@@ -1916,6 +1923,7 @@ mod tests {
         *cloud.failure.lock().unwrap() = Some(CloudError::Status {
             status: 500,
             message: None,
+            code: None,
         });
         core.store
             .update(|store| {
@@ -1934,6 +1942,7 @@ mod tests {
         *cloud.failure.lock().unwrap() = Some(CloudError::Status {
             status: 503,
             message: Some("Agent Relay could not verify desktop identities right now.".into()),
+            code: None,
         });
         core.store
             .update(|store| {
@@ -1957,6 +1966,7 @@ mod tests {
         *cloud.failure.lock().unwrap() = Some(CloudError::Status {
             status: 403,
             message: None,
+            code: None,
         });
         core.store
             .update(|store| {
@@ -2712,6 +2722,7 @@ mod tests {
         let status = |status| CloudError::Status {
             status,
             message: None,
+            code: None,
         };
         for error in [CloudError::Unreachable, status(503)] {
             let (_temp, core, cloud, _) = core_with_failing_reads(error.clone());
@@ -2810,6 +2821,7 @@ mod tests {
         let error = Arc::new(Mutex::new(CloudError::Status {
             status: 403,
             message: None,
+            code: None,
         }));
         let weak = Arc::downgrade(&cloud);
         let next = error.clone();

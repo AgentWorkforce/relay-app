@@ -270,6 +270,7 @@ impl Account {
                 Err(HealthFailure::Cloud(CloudError::Status {
                     status: 426,
                     message: Some(message),
+                    ..
                 })) => ("offline", Some(message)),
                 Err(HealthFailure::Cloud(_)) => (
                     "offline",

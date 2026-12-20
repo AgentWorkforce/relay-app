@@ -86,6 +86,7 @@ impl CloudAccess for FakeCloud {
             .unwrap_or(Err(CloudError::Status {
                 status: 404,
                 message: None,
+                code: None,
             }));
         Box::pin(async move {
             if held {
@@ -603,6 +604,7 @@ async fn questions_are_bounded_and_failures_keep_nothing() {
         Err(CloudError::Status {
             status: 503,
             message: Some("Skip is unavailable".into()),
+            code: None,
         }),
     );
     let error = h
@@ -667,6 +669,7 @@ async fn sign_in_and_unavailable_errors_are_distinct() {
         Err(CloudError::Status {
             status: 503,
             message: Some("History provider unavailable".into()),
+            code: None,
         }),
     );
     let error = h.call("chat.history", params).await.unwrap_err();
@@ -1045,6 +1048,7 @@ async fn first_project_read_during_outage_returns_disk_report_with_warning_witho
         CloudError::Status {
             status: 503,
             message: None,
+            code: None,
         },
     ] {
         let h = Harness::new();
@@ -1113,10 +1117,12 @@ async fn project_disk_fallback_does_not_hide_auth_errors_or_outages_without_save
         CloudError::Status {
             status: 401,
             message: None,
+            code: None,
         },
         CloudError::Status {
             status: 403,
             message: None,
+            code: None,
         },
     ] {
         h.cloud
@@ -1171,12 +1177,17 @@ async fn a_page_question_goes_to_skip_chat_with_the_briefing_and_saves_nothing()
     save(&h.conversation_path(), &saved).unwrap();
     let before = std::fs::read(h.conversation_path()).unwrap();
     h.add_session(&codex("thread-1"), "/Users/me/storefront");
-    h.answer_chat(reply("fix-ci is waiting on CI.\nSUGGESTIONS: Why? | What next?"));
+    h.answer_chat(reply(
+        "fix-ci is waiting on CI.\nSUGGESTIONS: Why? | What next?",
+    ));
 
     // Off, Skip is not asked.
     let error = ask(json!("Who is stuck?")).await.unwrap().unwrap_err();
     assert_eq!(error.data.kind, ErrorKind::Refused);
-    assert!(h.cloud.calls("POST /workspaces/workspace/skip/chat").is_empty());
+    assert!(h
+        .cloud
+        .calls("POST /workspaces/workspace/skip/chat")
+        .is_empty());
 
     panel.set_enabled(true).unwrap();
     let answer = ask(json!("Who is stuck?")).await.unwrap().unwrap();
