@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: a folder you unshare stays unshared.** If an agent's settings change failed while another Agent Relay app on this computer turned a Claude or Codex folder off, undoing that change could share the folder again. Now only the failed change itself is undone.
+
 - **Relay now prompts you to renew older Desktop sign-ins on self-hosted workspaces.** On macOS, Linux and Windows, provider setup recognizes when a new browser sign-in is required.
 - **macOS, Linux and Windows: chats from every Codex account go on the relay.** Agent Relay now watches each Codex home, not only `~/.codex`: the `.codex-<name>` folders beside it that hold a Codex login or Codex's state (such as one made by **Add Codex Account…**), homes listed in `AGENT_RELAY_CODEX_HOMES` and the `CODEX_HOME` of a running Codex. Each is shared unless you turn it off, and messages to a Codex chat are delivered through the home it runs in. On Linux, a Codex installed under any watched home is trusted too.
 
