@@ -1,11 +1,13 @@
 import Foundation
 
-/// The window's left panel: Home, Sessions, Your machines and Saved views.
+/// The window's left panel: Home, Sessions, Agents, Your machines and Saved views.
 /// Linux and Windows read the same rows from
 /// `gtk/src/models/workspace_sidebar.rs`, in the same words.
 public enum WorkspaceSidebarCopy {
     public static let home = "Skip"
     public static let sessions = "Sessions"
+    /// Orchestrators, the agents they spawned and their tasks.
+    public static let agents = "Agents"
     public static let machines = "Your machines"
     public static let savedViews = "Saved views"
     public static let noSavedViews = "Save a search on Sessions to keep it here."

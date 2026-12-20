@@ -1,4 +1,4 @@
-//! The window's left panel: Home, Sessions, Your machines and Saved views,
+//! The window's left panel: Home, Sessions, Agents, Your machines and Saved views,
 //! and what Home shows. The Mac's `WorkspaceSidebar.swift`
 //! (`RelayDesktopCore`) has the same rows in the same words.
 
@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, HashSet};
 
 pub const SIDEBAR_HOME: &str = "Skip";
 pub const SIDEBAR_SESSIONS: &str = "Sessions";
+/// Orchestrators, the agents they spawned and their tasks.
+pub const SIDEBAR_AGENTS: &str = "Agents";
 pub const SIDEBAR_MACHINES: &str = "Your machines";
 pub const SIDEBAR_SAVED_VIEWS: &str = "Saved views";
 pub const SIDEBAR_NO_SAVED_VIEWS: &str = "Save a search on Sessions to keep it here.";

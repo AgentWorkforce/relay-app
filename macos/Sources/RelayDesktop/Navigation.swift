@@ -8,7 +8,7 @@ enum DesktopPage: Hashable {
     var telemetrySurface: TelemetrySurface {
         switch self {
         case .home: return .projects
-        case .machine: return .agents
+        case .machine, .agents: return .agents
         case .chat, .ownerInbox: return .messages
         case .sessions: return .sessions
         case .settings(let pane):
@@ -27,6 +27,8 @@ enum DesktopPage: Hashable {
 
     case home
     case chat
+    /// Orchestrators, the agents they spawned and their tasks.
+    case agents
     case sessions
     /// Needs your input: what the person's own agents are waiting on.
     case ownerInbox
@@ -48,6 +50,7 @@ enum DesktopPage: Hashable {
         switch self {
         case .home: return WorkspaceSidebarCopy.home
         case .chat: return "Chat"
+        case .agents: return WorkspaceSidebarCopy.agents
         case .sessions: return WorkspaceSidebarCopy.sessions
         case .ownerInbox: return OwnerInboxCopy.title
         case .machine(let name): return name
@@ -58,6 +61,7 @@ enum DesktopPage: Hashable {
     var subtitle: String {
         switch self {
         case .home, .chat: return ""
+        case .agents: return "Orchestrators and their tasks"
         case .sessions: return "This machine"
         case .ownerInbox: return OwnerInboxCopy.subtitle
         case .machine: return "Agents on the relay"

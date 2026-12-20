@@ -29,6 +29,10 @@ struct WorkspaceNavigation: View {
                            selected: model.page == .sessions && current == nil, count: model.localSessionTotal) {
                     model.showLocalSessions(search: "")
                 }
+                SidebarRow(title: WorkspaceSidebarCopy.agents, symbol: "person.3", selected: model.page == .agents) {
+                    model.showAgents()
+                }
+                .help("Orchestrators, the agents they spawned and their tasks")
                 SidebarRow(title: OwnerInboxCopy.title, symbol: "questionmark.bubble",
                            selected: model.page == .ownerInbox, count: model.ownerInbox.count) {
                     model.showOwnerInbox()

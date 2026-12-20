@@ -55,6 +55,7 @@ pub enum Page {
     /// (`State::machine` names which).
     Machine,
     Chat,
+    Agents,
     Messages,
     /// Needs your input: the questions and approval requests the
     /// person's agents are waiting on (`ui/owner_inbox.rs`).
@@ -69,6 +70,7 @@ impl Page {
             | Page::Sessions
             | Page::Machine
             | Page::Chat
+            | Page::Agents
             | Page::Messages
             | Page::OwnerInbox => Section::Mine,
             Page::Settings(_) => Section::Settings,
@@ -82,6 +84,7 @@ impl Page {
             Page::Sessions => "sessions",
             Page::Machine => "machine",
             Page::Chat => "chat",
+            Page::Agents => "agents",
             Page::Messages => "messages",
             Page::OwnerInbox => "owner-inbox",
             Page::Settings(_) => "settings",
@@ -95,6 +98,7 @@ impl Page {
             // The machine's own name heads its page.
             Page::Machine => "",
             Page::Chat => crate::models::CHAT_TITLE,
+            Page::Agents => crate::models::task_tree::AGENTS_TITLE,
             Page::Messages => "Messages",
             Page::OwnerInbox => crate::models::OWNER_INBOX_TITLE,
             Page::Settings(pane) => pane.title(),
@@ -107,6 +111,7 @@ impl Page {
             Page::Sessions => "This machine",
             Page::Machine => crate::models::MACHINE_SUBTITLE,
             Page::Chat => crate::models::CHAT_SUBTITLE,
+            Page::Agents => crate::models::task_tree::AGENTS_SUBTITLE,
             Page::Messages => "Message an agent by name or exact address.",
             Page::OwnerInbox => crate::models::OWNER_INBOX_SUBTITLE,
             Page::Settings(pane) => pane.subtitle(),

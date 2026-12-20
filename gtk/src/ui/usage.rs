@@ -159,7 +159,7 @@ impl Page {
         match self {
             Self::Home => Surface::Projects,
             Self::Sessions => Surface::Sessions,
-            Self::Machine => Surface::Agents,
+            Self::Machine | Self::Agents => Surface::Agents,
             // The surface set has no inbox of its own.
             Self::Chat | Self::Messages | Self::OwnerInbox => Surface::Messages,
             Self::Settings(pane) => match pane {

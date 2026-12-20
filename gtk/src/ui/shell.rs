@@ -164,6 +164,7 @@ impl Shell {
         // Keeping it mapped also retains its one click-away observer.
         pages.chat.session_heading.append(&pages.sessions.transcript.title_group);
         pages.chat.controls.pane.add_overlay(&pages.sessions.transcript.hide_details);
+        app.connect_agents_page(&pages.agents);
         // The selected session's controls sit in Chat's details panel.
         pages
             .chat
@@ -402,6 +403,13 @@ impl App {
             }
             _ => None,
         };
+        if page == Page::Agents {
+            let controls = &shell.pages.agents.controls;
+            if controls.parent().is_some() {
+                controls.unparent();
+            }
+            actions.append(controls);
+        }
         shell.topbar.append(&actions);
         if let (Some(search), Some((typed, caret))) = (&search, typing) {
             // The entry reports a change after a short delay: carry over

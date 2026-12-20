@@ -834,6 +834,7 @@ impl App {
             Page::Sessions => self.render_sessions(),
             Page::Machine => self.render_machine_page(),
             Page::Chat => self.render_chat(),
+            Page::Agents => self.render_agents(),
             Page::Messages => self.render_messages(),
             Page::OwnerInbox => self.render_owner_inbox(),
             Page::Settings(_) => self.render_settings(),
@@ -851,6 +852,7 @@ impl App {
             Page::Machine => self.refresh_roster(),
             Page::OwnerInbox => self.refresh_owner_inbox(),
             Page::Chat => self.refresh_chat_page(),
+            Page::Agents => self.refresh_task_tree(),
             Page::Messages => {
                 if let Some(shown) = self.shown_chat() {
                     self.ask_chat(&shown);
@@ -891,6 +893,7 @@ impl App {
         }
         self.roster_tick(ticks, visible, page);
         self.refresh_owner_inbox();
+        self.agents_tick(ticks, visible, page);
         if visible && ticks % 6 == 0 {
             self.refresh_settings_delivery(page);
         }

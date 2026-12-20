@@ -87,6 +87,7 @@ struct MainWindowView: View {
                         // no session opened for the last one stays on screen.
                         MachinePage(machineID: id).id("\(model.readIdentity)|\(id)")
                     case .chat: ChatPage(relay: model.relay).id(model.relay.sendAccountToken)
+                    case .agents: AgentTasksPage()
                     case .sessions: LocalSessionsView(relay: model.relay)
                     case .ownerInbox: OwnerInboxPage(inbox: model.ownerInbox)
                     case .settings(let pane): SettingsPaneView(pane: pane)

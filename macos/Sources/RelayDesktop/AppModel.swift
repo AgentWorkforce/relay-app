@@ -2100,6 +2100,11 @@ final class AppModel {
             || performSkipAction(SkipAppAction(kind: .openSession, sessionId: sessionId))
     }
 
+    func showAgents() {
+        selectedLocalSession = nil
+        page = .agents
+    }
+
     func showLocalSessions(search: String? = nil) {
         if let search { sessionSearch = search }
         selectedLocalSession = nil

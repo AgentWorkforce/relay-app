@@ -5,7 +5,7 @@
 use crate::models::{
     SavedSessionView, OWNER_INBOX_TITLE, SAVED_VIEW_DEFAULT, SAVED_VIEW_DELETE,
     SAVED_VIEW_NOT_BY_DEFAULT, SAVED_VIEW_OPEN_BY_DEFAULT, SIDEBAR_HOME, SIDEBAR_NO_SAVED_VIEWS,
-    SIDEBAR_SAVED_VIEWS, SIDEBAR_SESSIONS,
+    SIDEBAR_AGENTS, SIDEBAR_SAVED_VIEWS, SIDEBAR_SESSIONS,
 };
 use crate::ui::app::App;
 use crate::ui::rows::{menu, on_press, MenuItems};
@@ -19,7 +19,7 @@ use gtk4 as gtk;
 const SAVED_VIEWS_OPEN: &str = "workspaceNavigation.savedViewsOpen";
 
 impl App {
-    /// Draws local Skip, Sessions, Needs your input and Saved views into `rows`.
+    /// Draws local Skip, Sessions, Agents, Needs your input and Saved views into `rows`.
     pub(super) fn render_navigation(&self, rows: &gtk::Box) {
         let page = self.page();
         let views = self.saved_session_views();
@@ -62,6 +62,15 @@ impl App {
                 app.go(Page::Sessions);
                 app.set_session_search("");
             }),
+        ));
+        rows.append(&sidebar_row(
+            SIDEBAR_AGENTS,
+            RowExtras {
+                icon: Some("system-users-symbolic"),
+                selected: page == Page::Agents,
+                ..Default::default()
+            },
+            self.on(|app| app.go(Page::Agents)),
         ));
         let needs = self.with_state(|state| state.owner_inbox.count());
         rows.append(&sidebar_row(

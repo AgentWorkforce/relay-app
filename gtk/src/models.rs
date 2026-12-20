@@ -22,6 +22,7 @@
 //! | `organization_policy` | The notes on settings the organization's workspace policy decides, and its hold on messages |
 //! | `settings` | Sign-in wording, Claude Code direct delivery, the SessionStart hook, workspace labels, diagnostics |
 //! | `spawn` | Spawned agents: the spawn node's status line and each harness's full-access row, from the core's descriptors |
+//! | `task_tree` | The Agents page: orchestrators, the agents they spawned and their Relay tasks, by agent or by task |
 //! | `spawn_handover` | Joining a spawned agent (its live transcript and message box) and taking it over |
 //! | `session_query_pages` | The session query's pages joined: the first kept fresh above the older ones read on scroll |
 //! | `skip_direct` | Home's conversation with Skip: the person's direct messages with `skip`, and sends the relay does not list yet |
@@ -75,6 +76,7 @@ mod skip_panel;
 mod spawn;
 mod spawn_handover;
 mod startup;
+pub mod task_tree;
 mod teammate_native_input;
 mod time;
 mod transcript_presentation;
