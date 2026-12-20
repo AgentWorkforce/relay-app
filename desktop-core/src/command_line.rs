@@ -32,7 +32,6 @@ const DESKTOP_COMMANDS: &[(&str, &str)] = &[
     ("copilot-mcp", "Agent Relay's native Copilot MCP transport"),
     ("copilot-mcp-observe", "Agent Relay's native Copilot MCP event observer"),
     ("setup", "Sign in and set up this computer without the app"),
-    ("share", "Share one session transcript with an expiring link"),
     ("mcp-headers", "Print the hosted MCP headers for this account"),
     ("feed-headers", "Print the release feed headers for this account"),
     ("feed", "Verify a signed release feed manifest (feed verify)"),
