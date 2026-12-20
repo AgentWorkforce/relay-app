@@ -93,6 +93,9 @@ methods! {
     // one variable moves (Grok, Copilot CLI, Pi): a new `<folder>-<n>` and
     // the provider's own sign-in for it.
     ProviderAccountAdd = "provider_account.add", account::ProviderAccountParams => account::ProviderAccountAdded;
+    // Each Claude Code folder's and Codex home's subscription usage, for
+    // Settings.
+    AccountsUsageRead = "accounts.usage", account::AccountsUsageParams => account::AccountsUsage;
     UploaderDisconnect = "uploader.disconnect", NoParams => UploaderDisconnected;
     UploaderSharingSet = "uploader.sharing.set", SharingParams => SharingChanged;
     // What `uploader.sharing.set` would do, changing nothing: refused as it

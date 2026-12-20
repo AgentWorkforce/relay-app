@@ -112,6 +112,7 @@ impl State {
             codex_account_error: None,
             provider_account_note: None,
             provider_account_error: None,
+            accounts_usage: Default::default(),
             hook_errors: Default::default(),
             settings: None,
             confirmed_settings: None,

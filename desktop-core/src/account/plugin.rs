@@ -17,6 +17,7 @@ use futures_util::future::BoxFuture;
 use serde_json::Value;
 
 mod sign_in_calls;
+mod usage_calls;
 use sign_in_calls::claude_sign_in_call;
 
 /// This computer's MCP setup, with a development build's private profiles,
@@ -672,6 +673,17 @@ mod tests {
         .unwrap_err();
         assert_eq!(refused.data.kind, ErrorKind::Refused);
         assert!(!home.join(".grok-2").exists());
+        // Each account's usage is the person's too.
+        let refused = claude_sign_in_call(
+            &core,
+            &context,
+            method::AccountsUsageRead::NAME,
+            serde_json::json!({}),
+        )
+        .await
+        .expect("accounts.usage is answered")
+        .unwrap_err();
+        assert_eq!(refused.data.kind, ErrorKind::Refused);
         assert!(claude_sign_in_call(&core, &context, "uploader.status", serde_json::json!({}))
             .await
             .is_none());

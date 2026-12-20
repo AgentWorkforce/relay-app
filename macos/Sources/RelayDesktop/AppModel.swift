@@ -3300,6 +3300,12 @@ final class AppModel {
         }
     }
 
+    /// Each Claude Code folder's and Codex home's subscription usage
+    /// (`accounts.usage`); nil when the core could not answer.
+    func accountsUsage(refresh: Bool) async -> AccountsUsage? {
+        try? await client.accountsUsage(AccountsUsageParams(refresh: refresh))
+    }
+
     /// Whether the person's OpenClaw agents can use Agent Relay's tools
     /// (`openclaw.relay_tools.status`); a failed read says why, as the core
     /// worded it.

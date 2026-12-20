@@ -70,13 +70,34 @@
 //! fast does not latch. The tool's output is never logged. Product code
 //! never changes the item's access list or partition list.
 
+mod access;
 mod modified;
+#[cfg(any(target_os = "macos", test))]
+use access::*;
 pub use modified::modified_ms;
 #[cfg(target_os = "macos")]
 use {security_framework::os::macos::keychain::SecKeychain, std::path::Path};
 
 /// The Keychain service Claude Code keeps its claude.ai login under.
 pub const SERVICE: &str = "Claude Code-credentials";
+
+/// The Keychain item Claude Code keeps the login of the config folder
+/// `folder` in: [`SERVICE`] for the default folder, else [`SERVICE`] and
+/// the first 8 hexadecimal digits of the SHA-256 of the folder's path as
+/// `CLAUDE_CONFIG_DIR` names it (`Claude Code-credentials-068a3446`).
+pub fn service_for(folder: &std::path::Path, default: bool) -> String {
+    use sha2::{Digest, Sha256};
+    if default {
+        return SERVICE.to_string();
+    }
+    let digest = Sha256::digest(folder.to_string_lossy().as_bytes());
+    let hex: String = digest
+        .iter()
+        .take(4)
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    format!("{SERVICE}-{hex}")
+}
 
 /// A Keychain read failed. The OSStatus, and whether the login keychain was
 /// locked, are safe to report and are the only details retained; the item,
@@ -182,81 +203,6 @@ fn fallback_allowed(
     code == Some(PARTITION_DENIED) && !latched && cloud_sessions_on()
 }
 
-/// One entry of the item's access list, as the Security API reports it
-/// ([`item_acls`]).
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct AclSummary {
-    /// `SecACLCopyAuthorizations`: `ACLAuthorizationDecrypt` and the like.
-    authorizations: Vec<String>,
-    /// The trusted applications' paths; `None` when the entry trusts every
-    /// application.
-    applications: Option<Vec<String>>,
-    /// The entry's description; the partition entry's is the partition
-    /// list as a plist.
-    description: Option<String>,
-}
-
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-impl AclSummary {
-    fn authorizes(&self, any_of: &[&str]) -> bool {
-        self.authorizations
-            .iter()
-            .any(|authorization| any_of.contains(&authorization.as_str()))
-    }
-
-    /// Whether this entry lets [`SECURITY_TOOL`] decrypt the item without a
-    /// prompt: it authorizes decrypt and trusts the tool, or every
-    /// application. The entry's prompt selector is not consulted: the
-    /// password prompt it may ask for is shown only to applications the
-    /// entry does not trust, and a trusted one is let in without any.
-    fn lets_the_tool_decrypt(&self) -> bool {
-        self.authorizes(&["ACLAuthorizationDecrypt", "ACLAuthorizationAny"])
-            && self
-                .applications
-                .as_ref()
-                .map_or(true, |apps| apps.iter().any(|app| app == SECURITY_TOOL))
-    }
-
-    /// Whether this is the partition entry and its list holds `apple-tool:`.
-    /// A description that is all hex is decoded first; any other is read as
-    /// it is.
-    fn partitions_include_apple_tool(&self) -> bool {
-        let Some(description) = &self.description else {
-            return false;
-        };
-        if !self.authorizes(&["ACLAuthorizationPartitionID"]) {
-            return false;
-        }
-        let text = description.trim();
-        match decode_hex(text.as_bytes()) {
-            Some(bytes) => String::from_utf8_lossy(&bytes).contains("apple-tool:"),
-            None => text.contains("apple-tool:"),
-        }
-    }
-}
-
-/// `kSecUnlockStateStatus`: the keychain's status flags say it is unlocked.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-const UNLOCK_STATE_STATUS: u32 = 0x1;
-
-/// Whether `SecKeychainGetStatus` flags say the keychain is unlocked. A
-/// readable but locked keychain (0x2) is not.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn keychain_unlocked(status_flags: u32) -> bool {
-    status_flags & UNLOCK_STATE_STATUS != 0
-}
-
-/// Whether the item's access list lets the `security` tool read it without
-/// a prompt: some entry lets the tool decrypt
-/// ([`AclSummary::lets_the_tool_decrypt`]) and the partition entry lists
-/// `apple-tool:`. Anything less, an empty list included, is no.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn fallback_permitted(acls: &[AclSummary]) -> bool {
-    acls.iter().any(AclSummary::lets_the_tool_decrypt)
-        && acls.iter().any(AclSummary::partitions_include_apple_tool)
-}
-
 #[cfg(target_os = "macos")]
 static READING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -283,13 +229,20 @@ fn account() -> Option<String> {
 /// so it never prompts.
 #[cfg(target_os = "macos")]
 pub fn present() -> bool {
+    present_service(SERVICE)
+}
+
+/// [`present`] for the item `service`, such as another Claude Code config
+/// folder's ([`service_for`]).
+#[cfg(target_os = "macos")]
+pub fn present_service(service: &str) -> bool {
     use security_framework::item::{ItemClass, ItemSearchOptions, Limit};
     let Some(account) = account() else {
         return false;
     };
     ItemSearchOptions::new()
         .class(ItemClass::generic_password())
-        .service(SERVICE)
+        .service(service)
         .account(&account)
         .load_attributes(true)
         .limit(Limit::Max(1))
@@ -303,6 +256,13 @@ pub fn present() -> bool {
 /// person answers the prompt.
 #[cfg(target_os = "macos")]
 pub fn read(interactive: bool) -> Result<Vec<u8>, ReadError> {
+    read_service(SERVICE, interactive)
+}
+
+/// [`read`] for the item `service`, such as another Claude Code config
+/// folder's ([`service_for`]). The fallback has the same conditions.
+#[cfg(target_os = "macos")]
+pub fn read_service(service: &str, interactive: bool) -> Result<Vec<u8>, ReadError> {
     let account = account().ok_or_else(ReadError::unknown)?;
     // Held across the fallback too: one read of the item at a time.
     let _one = READING.lock().unwrap_or_else(|e| e.into_inner());
@@ -320,7 +280,7 @@ pub fn read(interactive: bool) -> Result<Vec<u8>, ReadError> {
             )
         };
         security_framework::passwords::generic_password(
-            security_framework::passwords::PasswordOptions::new_generic_password(SERVICE, &account),
+            security_framework::passwords::PasswordOptions::new_generic_password(service, &account),
         )
         .map_err(|error| ReadError {
             code: Some(error.code()),
@@ -335,7 +295,7 @@ pub fn read(interactive: bool) -> Result<Vec<u8>, ReadError> {
                 agent_relay_node::relay::claude_dirs::cloud_sessions_on_here,
             ) =>
         {
-            read_with_fallback(&account, error)
+            read_with_fallback(service, &account, error)
         }
         other => other,
     }
@@ -351,7 +311,11 @@ pub fn read(interactive: bool) -> Result<Vec<u8>, ReadError> {
 /// is missing, cannot be opened or whose status cannot be read is not tried
 /// either, and `error` is returned as it is.
 #[cfg(target_os = "macos")]
-fn read_with_fallback(account: &str, error: ReadError) -> Result<Vec<u8>, ReadError> {
+fn read_with_fallback(
+    service: &str,
+    account: &str,
+    error: ReadError,
+) -> Result<Vec<u8>, ReadError> {
     let Some(path) = login_keychain() else {
         return Err(error);
     };
@@ -360,7 +324,7 @@ fn read_with_fallback(account: &str, error: ReadError) -> Result<Vec<u8>, ReadEr
     };
     match acl::keychain_status(&keychain) {
         Some(flags) if keychain_unlocked(flags) => {
-            read_with_security_tool(account, &keychain, &path).ok_or(error)
+            read_with_security_tool(service, account, &keychain, &path).ok_or(error)
         }
         Some(_) => Err(ReadError {
             locked: true,
@@ -383,9 +347,14 @@ fn read_with_fallback(account: &str, error: ReadError) -> Result<Vec<u8>, ReadEr
 /// prints nothing or times out. Its output is never logged and its error
 /// output is discarded.
 #[cfg(target_os = "macos")]
-fn read_with_security_tool(account: &str, keychain: &SecKeychain, path: &Path) -> Option<Vec<u8>> {
+fn read_with_security_tool(
+    service: &str,
+    account: &str,
+    keychain: &SecKeychain,
+    path: &Path,
+) -> Option<Vec<u8>> {
     let path = path.to_str()?;
-    let acls = item_acls(account, keychain)?;
+    let acls = item_acls(service, account, keychain)?;
     if !fallback_permitted(&acls) {
         return None;
     }
@@ -393,7 +362,7 @@ fn read_with_security_tool(account: &str, keychain: &SecKeychain, path: &Path) -
         &[
             "find-generic-password",
             "-s",
-            SERVICE,
+            service,
             "-a",
             account,
             "-w",
@@ -405,16 +374,16 @@ fn read_with_security_tool(account: &str, keychain: &SecKeychain, path: &Path) -
     secret_from_tool_output(out)
 }
 
-/// The access list of the item `SERVICE`/`account` in `keychain` only,
+/// The access list of the item `service`/`account` in `keychain` only,
 /// read through the Security API with user interaction turned off, as the
 /// quiet read does: the item is found by reference, never decrypted, and
 /// its secret is never read. `None` when the item is not found exactly once
 /// in that keychain or any call fails, so the fallback is skipped (fails
 /// closed).
 #[cfg(target_os = "macos")]
-fn item_acls(account: &str, keychain: &SecKeychain) -> Option<Vec<AclSummary>> {
+fn item_acls(service: &str, account: &str, keychain: &SecKeychain) -> Option<Vec<AclSummary>> {
     let _quiet = SecKeychain::disable_user_interaction().ok()?;
-    let item = acl::find_item(account, keychain)?;
+    let item = acl::find_item(service, account, keychain)?;
     let access = acl::copy_access(&item)?;
     acl::copy_acl_list(&access)?
         .iter()
@@ -427,7 +396,7 @@ fn item_acls(account: &str, keychain: &SecKeychain) -> Option<Vec<AclSummary>> {
 /// `Copy` result is owned under the create rule and released on drop.
 #[cfg(target_os = "macos")]
 mod acl {
-    use super::{AclSummary, SERVICE};
+    use super::AclSummary;
     use core_foundation::array::{CFArray, CFArrayRef};
     use core_foundation::base::{CFType, CFTypeRef, OSStatus, TCFType};
     use core_foundation::data::{CFData, CFDataRef};
@@ -461,16 +430,20 @@ mod acl {
         (status == 0).then_some(flags)
     }
 
-    /// The item `SERVICE`/`account` by reference, found exactly once in
+    /// The item `service`/`account` by reference, found exactly once in
     /// `keychain`; no other keychain on the search list is looked at. A
     /// reference carries no secret, so the search decrypts nothing.
-    pub(super) fn find_item(account: &str, keychain: &SecKeychain) -> Option<SecKeychainItem> {
+    pub(super) fn find_item(
+        service: &str,
+        account: &str,
+        keychain: &SecKeychain,
+    ) -> Option<SecKeychainItem> {
         use security_framework::item::{
             ItemClass, ItemSearchOptions, Limit, Reference, SearchResult,
         };
         let mut found = ItemSearchOptions::new()
             .class(ItemClass::generic_password())
-            .service(SERVICE)
+            .service(service)
             .account(account)
             .keychains(std::slice::from_ref(keychain))
             .load_refs(true)
@@ -774,6 +747,16 @@ pub fn ask_access(_wanted: fn() -> bool) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_config_folder_has_its_own_item() {
+        let folder = std::path::Path::new("/Users/me/.claude-2");
+        assert_eq!(service_for(folder, true), "Claude Code-credentials");
+        assert_eq!(
+            service_for(folder, false),
+            "Claude Code-credentials-82534e65"
+        );
+    }
 
     #[test]
     fn the_tool_output_loses_its_trailing_newline() {
