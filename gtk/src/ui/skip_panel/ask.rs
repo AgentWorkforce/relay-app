@@ -142,6 +142,7 @@ impl App {
                     None => skip_agent_page(&agent.key(), &agent.name(), &agent.meta(), &entries),
                 }
             }
+            Page::Agents => skip_plain_page("agents", Page::Agents.title(), Page::Agents.subtitle()),
             Page::Messages => {
                 skip_plain_page("messages", Page::Messages.title(), Page::Messages.subtitle())
             }

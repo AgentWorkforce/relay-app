@@ -139,6 +139,23 @@ button.header-account { padding: 5px; }
 .statusbar button:hover:not(:disabled) { background-color: $hover; }
 .statusbar label { font-size: 11px; }
 
+button.header-tab { min-height: 44px; padding: 0 8px; border-radius: 0; border: 0; border-bottom: 2px solid transparent; box-shadow: none; background: transparent; color: $secondary; }
+button.header-tab:hover:not(:disabled) { color: $text; border-bottom-color: $border; }
+button.header-tab.selected { color: $text; border-bottom-color: $accent; }
+/* The Agents page's tree, like the Codex sidebar: a guide line per level, a tick to each row. */
+.task-tree-row { border-radius: 7px; }
+.task-tree-row:hover { background-color: $hover; }
+.task-tree-heading { font-weight: 600; }
+.task-tree-guide { border-left: 1px solid $border; margin-left: 9px; }
+.task-tree-guide.task-tree-tick { background-image: linear-gradient($border, $border); background-size: 8px 1px; background-position: left center; background-repeat: no-repeat; }
+.task-square { border-radius: 2px; min-width: 8px; min-height: 8px; }
+.task-square-green { background-color: $green; }
+.task-square-orange { background-color: $orange; }
+button.task-tree-pr { min-height: 22px; padding: 0 6px; font-size: 11px; font-weight: 600; }
+button.task-tree-pr.pr-passing label { color: $green; }
+button.task-tree-pr.pr-failing label { color: $red; }
+button.task-tree-pr.pr-merged label { color: #8957e5; }
+button.task-tree-pr.pr-neutral label { color: $secondary; }
 .dot { border-radius: 50%; min-width: 6px; min-height: 6px; }
 .dot-green { background-color: $green; }
 .dot-orange { background-color: $orange; }
