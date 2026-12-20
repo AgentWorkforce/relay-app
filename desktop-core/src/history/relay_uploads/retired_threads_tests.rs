@@ -225,3 +225,69 @@ async fn the_session_policy_does_not_admit_an_unregistered_thread_again() {
         Admission::Only([codex(FRESH)].into_iter().collect())
     );
 }
+
+/// A rotation as the layered kit runs it: the Desktop put the fresh lead
+/// session on by itself, the kit renamed that row to the lead's name and
+/// unregistered the old one. The rename keeps the fresh thread's row, so it
+/// is never retired; the old thread is, by its thread id: a pass that would
+/// bring it back under any name (`codex-repo-delegated-task-2`, say) is
+/// refused it, whatever case the id is given in.
+#[tokio::test]
+async fn a_rotation_retires_the_old_thread_by_id_and_never_the_fresh_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (core, _) = Core::new(Config {
+        paths: CorePaths::for_socket(root.path().join("core.sock")).unwrap(),
+        home: root.path().into(),
+        app_data_dir: root.path().join("app-data"),
+        env: BTreeMap::new(),
+        version: "test".into(),
+        host_name: "Test Desk".into(),
+        rediscover_every: std::time::Duration::from_secs(3600),
+        push_timing: Default::default(),
+        delivery_timing: Default::default(),
+    });
+    let retired = RetiredThreads::open(&root.path().join("app-data"));
+    let mut old = registration("codex-repo-delegated-task", OLD);
+    old.auto_activated = Some(true);
+    old.alias = Some(agent_relay_node::relay::store::AgentAlias {
+        name: "layered-repo".into(),
+        agent_id: "agent-lead-old".into(),
+        token: Secret::new("old-lead"),
+        registered_at: iso8601_from_seconds(1.0),
+        gate: None,
+        owner_input_generation: None,
+    });
+    let mut fresh = registration("codex-repo-session", FRESH);
+    fresh.auto_activated = Some(true);
+    core.store
+        .update(|store| {
+            assert!(store.add(old.clone(), Secret::new("old")));
+            assert!(store.add(fresh.clone(), Secret::new("fresh")));
+        })
+        .unwrap();
+    retired.observe_core(&core);
+    // The kit unregisters the old row, then renames the fresh one in place.
+    core.store.update(|store| store.remove(&old.name)).unwrap();
+    retired.observe_core(&core);
+    let mut renamed = fresh.clone();
+    renamed.alias = old.alias.clone();
+    core.store.update(|store| store.update(renamed)).unwrap();
+    retired.observe_core(&core);
+
+    let upper = SessionTarget::new(SessionKind::Codex, OLD.to_uppercase());
+    assert!(retired.retired(&[codex(FRESH)]).is_empty());
+    assert_eq!(retired.retired(&[codex(OLD)]), [codex(OLD)]);
+    assert_eq!(retired.retired(std::slice::from_ref(&upper)), [upper]);
+    assert_eq!(
+        retired_threads::without(Admission::All, &[codex(OLD), codex(FRESH)], &{
+            retired.still_retired(vec![codex(OLD)], &HashMap::new())
+        }),
+        Admission::Only([codex(FRESH)].into_iter().collect())
+    );
+    // The fresh lead later rotates out too: its own id is what is retired.
+    core.store
+        .update(|store| store.remove("codex-repo-session"))
+        .unwrap();
+    retired.observe_core(&core);
+    assert_eq!(retired.retired(&[codex(FRESH)]), [codex(FRESH)]);
+}
