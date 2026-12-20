@@ -1,6 +1,12 @@
 //! Post-pass recovery accounting; never preempts an SDK acquisition.
 use super::*;
 
+/// The longest a transcript being written now waits for its next pass. A pass
+/// is timed by the clock, so one that stalled (a busy disk, a held lock) costs
+/// nothing to repay, and ten times a stall of minutes is half an hour in which
+/// the open session looks frozen everywhere else.
+pub(super) const CURRENT_MAX_GAP: Duration = Duration::from_secs(5);
+
 #[derive(Default)]
 pub(super) struct Pacing {
     // `context.last` remains the actual last tick for diagnostics. Borrowing a
@@ -19,7 +25,7 @@ impl Pacing {
 
     pub(super) fn current_due(&self, last: Swept, options: &LiveOptions) -> Instant {
         self.current
-            .map(|current| current.ended + gap(current.took, options))
+            .map(|current| current.ended + gap(current.took, options).min(CURRENT_MAX_GAP))
             .unwrap_or(last.ended)
             .max(last.ended + options.min_gap)
     }
@@ -87,6 +93,33 @@ mod tests {
             pacing.background_due(next, &options),
             next.ended + gap(next.took, &options)
         );
+    }
+
+    #[test]
+    fn a_stalled_pass_does_not_silence_the_session_being_written() {
+        let options = LiveOptions::default();
+        let now = Instant::now();
+        let mut last = Swept {
+            ended: now,
+            took: Duration::from_millis(50),
+        };
+        let mut pacing = Pacing::default();
+        let mut waits = Vec::new();
+        // The stall observed on a loaded Mac, between ordinary passes.
+        for took in [60, 211_318, 60] {
+            let start = pacing.current_due(last, &options);
+            let completed = Swept {
+                ended: start + Duration::from_millis(took),
+                took: Duration::from_millis(took),
+            };
+            pacing.completed(last, completed, true, &options);
+            last = completed;
+            waits.push(pacing.current_due(last, &options) - last.ended);
+        }
+        // Ordinary passes keep the duty factor; the archive keeps its full debt.
+        let ordinary = Duration::from_millis(600);
+        assert_eq!(waits, [ordinary, CURRENT_MAX_GAP, ordinary]);
+        assert!(pacing.background_due(last, &options) > now + Duration::from_secs(2_113));
     }
 
     #[test]

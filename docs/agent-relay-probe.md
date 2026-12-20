@@ -569,7 +569,9 @@ so nothing written after the collector started waits for the backstop.
   (`live::SWEEP_MIN_GAP`), so capture holds at most about a tenth of a core
   however busy the providers are. A live session is swept up to five times a
   second while sweeps are cheap, so others see it as it happens, and at
-  ten times a sweep's cost apart when they are not. Up to 32 recent
+  ten times a sweep's cost apart when they are not. A
+  transcript being written now waits at most five seconds whatever the last
+  pass cost, so one stalled pass cannot freeze an open session. Up to 32 recent
   transcripts are also compared once a second
   (`live::RECENT_POLL_INTERVAL`), which bounds the delay when the platform
   reports a write late. Events that arrive while
