@@ -71,6 +71,8 @@ struct MainWindowView: View {
             }
             let shown = model.skipPanel.transcript
             return SkipPageDescriber.session(row, entries: shown?.id == row.id ? shown?.entries ?? [] : [])
+        case .agents:
+            return SkipPageDescriber.agents()
         case .settings(let pane):
             return SkipPageDescriber.settings(pane)
         }
@@ -97,6 +99,7 @@ struct MainWindowView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     switch model.page {
                     case .chat: ChatPage(relay: model.relay).id(model.relay.sendAccountToken)
+                    case .agents: AgentTasksPage()
                     case .sessions: LocalSessionsView(relay: model.relay)
                     case .settings(let pane): SettingsPaneView(pane: pane)
                     }

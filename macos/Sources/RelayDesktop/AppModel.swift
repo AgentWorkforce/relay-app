@@ -1834,6 +1834,11 @@ final class AppModel {
             .map { $0.withTitle(relay.titleEdits.title(for: $0.id)) }
     }
 
+    func showAgents() {
+        selectedLocalSession = nil
+        page = .agents
+    }
+
     func showLocalSessions(search: String? = nil) {
         if let search { sessionSearch = search }
         selectedLocalSession = nil
