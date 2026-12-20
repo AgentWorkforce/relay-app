@@ -891,6 +891,26 @@ private enum SecureStore {
         guard let url = URL(string: cloud + path) else { throw RelayAPIError(message: "Invalid Cloud URL") }
         return try await call(url, token: token, method: method ?? (body == nil ? "GET" : "POST"), body: body)
     }
+    /// The same person-authenticated workspace route used by Desktop. Never uses a
+    /// workspace key, a roster fallback, or a locally claimed requester as lineage.
+    func readTaskTree() async -> TaskTreeAnswer {
+        guard let workspaceID = cloudWorkspaceID, !signingOut, paired else {
+            return TaskTreeReader.unavailable("Sign in to Agent Relay first.")
+        }
+        let generation = sessionGeneration
+        let answer = await TaskTreeReader.read(workspaceID: workspaceID) { cursor in
+            guard !self.signingOut, self.sessionGeneration == generation,
+                  self.cloudWorkspaceID == workspaceID else { throw CancellationError() }
+            let path = try TaskTreeReader.path(workspaceID: workspaceID, cursor: cursor)
+            let raw = try await self.authorizedCloudCall(path)
+            return try JSONSerialization.data(withJSONObject: raw)
+        }
+        guard !signingOut, sessionGeneration == generation, cloudWorkspaceID == workspaceID else {
+            return TaskTreeReader.unavailable("Sign in to Agent Relay first.")
+        }
+        return answer
+    }
+
     private func cloudTokenNeedsRefresh() -> Bool {
         guard let value = SecureStore.read("cloudAccessExpiresAt") else { return true }
         let formatter = ISO8601DateFormatter()

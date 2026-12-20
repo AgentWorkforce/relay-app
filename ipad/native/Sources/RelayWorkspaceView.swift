@@ -141,6 +141,8 @@ struct RelayWorkspaceView: View {
     @State private var forking = false
     @State private var forkAccepted = false
     @State private var forkNotice: String?
+    @State private var showAgentTasks = false
+    @State private var taskRecipient: (endpoint: String, generation: Int)?
     @State private var showSettings = false
     @State private var showSummarySearch = false
     @State private var showScreenHistory = false
@@ -162,6 +164,23 @@ struct RelayWorkspaceView: View {
         .alert("Agent Relay", isPresented: Binding(get: { client.error != nil }, set: { if !$0 { client.error = nil } })) {
             Button("OK", role: .cancel) { client.error = nil }
         } message: { Text(client.error ?? "") }
+        .sheet(isPresented: $showAgentTasks, onDismiss: {
+            guard let pending = taskRecipient else { return }
+            taskRecipient = nil
+            guard client.paired, !client.signingOut, client.sessionGeneration == pending.generation else { return }
+            newRecipient = pending.endpoint
+            showCompose = true
+        }) {
+            NavigationStack {
+                AgentTasksPage(client: client, openAgent: openTaskAgent)
+                    .id(client.sessionGeneration)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Close") { showAgentTasks = false }
+                        }
+                    }
+            }
+        }
         .sheet(isPresented: $showSettings) { settings }
         .sheet(isPresented: $showSummarySearch) {
             SessionSummarySearchView(client: client, avatar: { avatar($0, size: 38) }) {
@@ -486,6 +505,19 @@ struct RelayWorkspaceView: View {
             .background(Color(.systemBackground))
         }
     }
+    private func openTaskAgent(_ endpoint: String) {
+        showAgentTasks = false
+        if let peer = (client.relayAgents + client.conversations).first(where: {
+            $0.address == endpoint || $0.name == endpoint
+        }) {
+            selectAgent(peer)
+            phonePath = [MobileConversationRoute(agent: peer)]
+        } else {
+            // The sheet's dismissal presents the composer in the same account session.
+            taskRecipient = (endpoint, client.sessionGeneration)
+        }
+    }
+
     private func switchPage(_ item: WorkspacePage) {
         page = item
         selected = nil
@@ -615,6 +647,11 @@ struct RelayWorkspaceView: View {
             }
             machinePicker.padding(.horizontal, 12).padding(.bottom, 10)
             if page == .agents {
+                Button { showAgentTasks = true } label: {
+                    Label("Orchestrators and their tasks", systemImage: "list.bullet.indent")
+                        .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.vertical, 12)
+                }.padding(.horizontal, 16)
                 Button { openSpawn() } label: {
                     Label("Start an agent", systemImage: "plus.circle.fill")
                         .font(.system(size: 13, weight: .semibold))
@@ -801,6 +838,11 @@ struct RelayWorkspaceView: View {
                 }
                 machinePicker.padding(.horizontal, 16).padding(.top, 9)
                 if page == .agents {
+                    Button { showAgentTasks = true } label: {
+                        Label("Orchestrators and their tasks", systemImage: "list.bullet.indent")
+                            .font(.subheadline).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.vertical, 12)
+                    }.padding(.horizontal, 16)
                     Button { openSpawn() } label: {
                         Label("Start an agent", systemImage: "plus.circle.fill")
                             .font(.subheadline.weight(.semibold))
