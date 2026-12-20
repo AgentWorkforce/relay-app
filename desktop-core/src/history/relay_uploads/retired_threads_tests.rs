@@ -1,4 +1,4 @@
-//! A Codex thread taken off the relay while running does not join it again
+//! A Codex thread taken off the relay does not join it again
 //! by itself (AgentWorkforce/relay-app#31): not on the next pass, not after
 //! a restart, and only on activity well after it was retired.
 
@@ -33,10 +33,10 @@ fn seen(registrations: &[Registration]) -> Vec<Seen> {
     Seen::of(registrations)
 }
 
-/// Unregistering a running Codex thread retires it; the next pass admits
+/// Unregistering a Codex thread retires it; the next pass admits
 /// every other session but not that one.
 #[test]
-fn an_unregistered_running_thread_is_retired() {
+fn an_unregistered_thread_is_retired() {
     let retired = RetiredThreads::default();
     let old = registration("codex-repo-delegated-task", OLD);
     retired.observe(seen(&[old]), NOW);
@@ -62,30 +62,48 @@ fn an_unregistered_running_thread_is_retired() {
     );
 }
 
-/// An ended or archived registration that leaves is the core's own
-/// lifecycle, not an unregister of a running session: nothing is retired.
-/// Neither is anything on the first observation, nor any other provider.
+/// An archived registration that leaves went with its archived session:
+/// nothing is retired. Neither is anything on the first observation, nor
+/// any other provider.
 #[test]
-fn only_a_running_codex_registration_leaving_retires_its_thread() {
+fn only_an_unarchived_codex_registration_leaving_retires_its_thread() {
     let retired = RetiredThreads::default();
-    let mut ended = registration("ended", OLD);
-    ended.missing_since = Some(iso8601_from_seconds(1.0));
     let mut archived = registration("archived", FRESH);
     archived.archived_at = Some(iso8601_from_seconds(1.0));
     let mut claude = registration("claude", OTHER);
     claude.target = SessionTarget::new(SessionKind::ClaudeTerminal, OTHER);
-    retired.observe(seen(&[ended, archived, claude]), NOW);
+    retired.observe(seen(&[archived, claude]), NOW);
     retired.observe(seen(&[]), NOW + 10);
     let targets = [
-        codex(OLD),
         codex(FRESH),
         SessionTarget::new(SessionKind::ClaudeTerminal, OTHER),
     ];
     assert!(retired.retired(&targets).is_empty());
 
+    // The first observation of a process only remembers (see `observe`).
     let first = RetiredThreads::default();
     first.observe(seen(&[]), NOW);
-    assert!(first.retired(&targets).is_empty());
+    assert!(first.retired(&[codex(OLD)]).is_empty());
+}
+
+/// The kit stops the old Codex app-server before it unregisters the lead
+/// row, and the core may mark that row ended (`missing_since`) in between.
+/// Its unregister still retires the thread, and it stays off.
+#[test]
+fn a_row_marked_ended_before_its_unregister_is_still_held_off() {
+    let retired = RetiredThreads::default();
+    let mut lead = registration("layered-repo", OLD);
+    retired.observe(seen(std::slice::from_ref(&lead)), NOW);
+    lead.missing_since = Some(iso8601_from_seconds(1.0));
+    retired.observe(seen(std::slice::from_ref(&lead)), NOW + 5);
+    retired.observe(seen(&[]), NOW + 10);
+    let targets = [codex(OLD), codex(FRESH)];
+    let held = retired.still_retired(retired.retired(&targets), &HashMap::new());
+    assert_eq!(held, [codex(OLD)].into_iter().collect());
+    assert_eq!(
+        retired_threads::without(Admission::All, &targets, &held),
+        Admission::Only([codex(FRESH)].into_iter().collect())
+    );
 }
 
 /// The mark is saved beside the core's store: a restart keeps the thread
@@ -290,4 +308,50 @@ async fn a_rotation_retires_the_old_thread_by_id_and_never_the_fresh_one() {
         .unwrap();
     retired.observe_core(&core);
     assert_eq!(retired.retired(&[codex(FRESH)]), [codex(FRESH)]);
+}
+
+/// After a failed rotation the kit resumes the same old thread within
+/// seconds and registers it by hand, well inside `SETTLE_MS`. An explicit
+/// register never asks the session policy (the core's `register_target` and
+/// `register_session` admit no candidate), so the mark cannot refuse it;
+/// the next pass sees it registered and ends the mark, and the thread is
+/// admitted again when it later leaves the relay and comes back by itself.
+#[tokio::test]
+async fn a_retired_thread_registered_by_hand_within_the_settle_window_is_unmarked() {
+    let root = tempfile::tempdir().unwrap();
+    let (core, _) = Core::new(Config {
+        paths: CorePaths::for_socket(root.path().join("core.sock")).unwrap(),
+        home: root.path().into(),
+        app_data_dir: root.path().join("app-data"),
+        env: BTreeMap::new(),
+        version: "test".into(),
+        host_name: "Test Desk".into(),
+        rediscover_every: std::time::Duration::from_secs(3600),
+        push_timing: Default::default(),
+        delivery_timing: Default::default(),
+    });
+    let dir = root.path().join("app-data");
+    let retired = RetiredThreads::open(&dir);
+    let lead = registration("layered-repo", OLD);
+    core.store
+        .update(|store| assert!(store.add(lead.clone(), Secret::new("lead"))))
+        .unwrap();
+    retired.observe_core(&core);
+    core.store.update(|store| store.remove(&lead.name)).unwrap();
+    retired.observe_core(&core);
+    assert_eq!(retired.retired(&[codex(OLD)]), [codex(OLD)]);
+
+    // Seconds later, nowhere near SETTLE_MS: the kit registers it by hand.
+    core.store
+        .update(|store| assert!(store.add(lead.clone(), Secret::new("lead"))))
+        .unwrap();
+    retired.observe_core(&core);
+    assert!(retired.retired(&[codex(OLD)]).is_empty());
+    assert!(RetiredThreads::open(&dir).retired(&[codex(OLD)]).is_empty());
+    let held = retired.still_retired(vec![codex(OLD)], &HashMap::new());
+    assert!(held.is_empty());
+    assert_eq!(
+        retired_threads::without(Admission::All, &[codex(OLD)], &held),
+        Admission::All
+    );
 }
