@@ -70,7 +70,6 @@ public enum CoreMethod {
     public static let linksParse = "links.parse"
     public static let accountStatus = "account.status"
     public static let accountMcpHeaders = "account.mcp_headers"
-    public static let shareCall = "share.call"
     public static let accountFeedHeaders = "account.feed_headers"
     public static let accountSignIn = "account.sign_in"
     public static let accountLoginConfig = "account.login_config"
@@ -11064,78 +11063,6 @@ public struct SettingsValues: Codable, Equatable, Hashable, Sendable {
     }
 }
 
-public enum ShareAction: String, Codable, CaseIterable, Hashable, Sendable {
-    case capabilities
-    case create
-    case list
-    case revoke
-    case claim
-    case received
-    case events
-}
-
-public struct ShareRequest: Codable, Equatable, Hashable, Sendable {
-    public let action: ShareAction
-    public let cursor: String?
-    public let expectedsiteurl: String
-    public let expectedworkspaceid: String
-    public let expiresindays: Int?
-    public let sessionid: String?
-    public let shareid: String?
-    public let source: String?
-    public let token: String?
-
-    public init(action: ShareAction, cursor: String? = nil, expectedsiteurl: String, expectedworkspaceid: String, expiresindays: Int? = nil, sessionid: String? = nil, shareid: String? = nil, source: String? = nil, token: String? = nil) {
-        self.action = action
-        self.cursor = cursor
-        self.expectedsiteurl = expectedsiteurl
-        self.expectedworkspaceid = expectedworkspaceid
-        self.expiresindays = expiresindays
-        self.sessionid = sessionid
-        self.shareid = shareid
-        self.source = source
-        self.token = token
-    }
-
-    enum CodingKeys: String, CodingKey {
-        case action
-        case cursor
-        case expectedsiteurl = "expectedSiteUrl"
-        case expectedworkspaceid = "expectedWorkspaceId"
-        case expiresindays = "expiresInDays"
-        case sessionid = "sessionId"
-        case shareid = "shareId"
-        case source
-        case token
-    }
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.action = try c.decode(ShareAction.self, forKey: .action)
-        self.cursor = try c.decodeIfPresent(String.self, forKey: .cursor)
-        self.expectedsiteurl = try c.decode(String.self, forKey: .expectedsiteurl)
-        self.expectedworkspaceid = try c.decode(String.self, forKey: .expectedworkspaceid)
-        self.expiresindays = try c.decodeIfPresent(Int.self, forKey: .expiresindays)
-        self.sessionid = try c.decodeIfPresent(String.self, forKey: .sessionid)
-        self.shareid = try c.decodeIfPresent(String.self, forKey: .shareid)
-        self.source = try c.decodeIfPresent(String.self, forKey: .source)
-        self.token = try c.decodeIfPresent(String.self, forKey: .token)
-    }
-
-    public func encode(to encoder: Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(self.action, forKey: .action)
-        try c.encodeIfPresent(self.cursor, forKey: .cursor)
-        try c.encode(self.expectedsiteurl, forKey: .expectedsiteurl)
-        try c.encode(self.expectedworkspaceid, forKey: .expectedworkspaceid)
-        try c.encodeIfPresent(self.expiresindays, forKey: .expiresindays)
-        try c.encodeIfPresent(self.sessionid, forKey: .sessionid)
-        try c.encodeIfPresent(self.shareid, forKey: .shareid)
-        try c.encodeIfPresent(self.source, forKey: .source)
-        try c.encodeIfPresent(self.token, forKey: .token)
-    }
-}
-
 public struct SharingChanged: Codable, Equatable, Hashable, Sendable {
     /// Whether the switch to `sharing_mode` re-sends the whole local
     /// history to Agent Relay Cloud: it starts a new delivery from the
@@ -14668,12 +14595,6 @@ extension CoreClient {
     @discardableResult
     public func accountMcpHeaders(_ params: McpHeadersParams) async throws -> McpHeaders {
         try await call(CoreMethod.accountMcpHeaders, params)
-    }
-
-    /// `share.call`; only a core built with an account answers it.
-    @discardableResult
-    public func shareCall(_ params: ShareRequest) async throws -> JSONValue {
-        try await call(CoreMethod.shareCall, params)
     }
 
     /// `account.feed_headers`; only a core built with an account answers it.
