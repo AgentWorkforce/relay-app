@@ -11826,6 +11826,51 @@ public enum SpawnClaimState: String, Codable, CaseIterable, Hashable, Sendable {
     }
 }
 
+/// One login a spawn may run under: a Claude config folder
+/// (`CLAUDE_CONFIG_DIR`) or a Codex home (`CODEX_HOME`).
+public struct SpawnControlAccount: Codable, Equatable, Hashable, Sendable {
+    /// The harness's default login, which a spawn without `account` uses.
+    public let `default`: Bool
+    /// The harness it is a login of (`claude`, `codex`).
+    public let harness: String
+    /// What a picker shows: the same bare name.
+    public let label: String
+    /// The folder's bare name under the node's home (`.claude-work`,
+    /// `.claude` for the default), never a path with the home in it: the
+    /// value of `SpawnInvokeParams::account`.
+    public let path: String
+
+    public init(`default`: Bool, harness: String, label: String, path: String) {
+        self.default = `default`
+        self.harness = harness
+        self.label = label
+        self.path = path
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case `default`
+        case harness
+        case label
+        case path
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.default = try c.decode(Bool.self, forKey: .default)
+        self.harness = try c.decode(String.self, forKey: .harness)
+        self.label = try c.decode(String.self, forKey: .label)
+        self.path = try c.decode(String.self, forKey: .path)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.default, forKey: .default)
+        try c.encode(self.harness, forKey: .harness)
+        try c.encode(self.label, forKey: .label)
+        try c.encode(self.path, forKey: .path)
+    }
+}
+
 public enum SpawnControlAction: String, Codable, CaseIterable, Hashable, Sendable {
     case spawn
     case release
@@ -11906,7 +11951,14 @@ public struct SpawnControlInvocation: Codable, Equatable, Hashable, Sendable {
 }
 
 public struct SpawnControlTarget: Codable, Equatable, Hashable, Sendable {
+    /// The logins a spawn on this target may choose (`SpawnInvokeParams::account`):
+    /// the config folders its owner shares, per harness, the default
+    /// first. Empty for a node that offers no choice, an older node
+    /// included.
+    public let accounts: [SpawnControlAccount]
     public let activeAgents: Int
+    /// The target's `spawn:<harness>` capabilities, and
+    /// `relay:spawn-account:v1` when it reads a spawn's `account`.
     public let capabilities: [String]
     public let handlersLive: Bool
     public let id: String
@@ -11916,7 +11968,8 @@ public struct SpawnControlTarget: Codable, Equatable, Hashable, Sendable {
     public let reservedAgents: Int
     public let stale: Bool
 
-    public init(activeAgents: Int, capabilities: [String], handlersLive: Bool, id: String, live: Bool, maxAgents: Int, name: String, reservedAgents: Int, stale: Bool) {
+    public init(accounts: [SpawnControlAccount] = [], activeAgents: Int, capabilities: [String], handlersLive: Bool, id: String, live: Bool, maxAgents: Int, name: String, reservedAgents: Int, stale: Bool) {
+        self.accounts = accounts
         self.activeAgents = activeAgents
         self.capabilities = capabilities
         self.handlersLive = handlersLive
@@ -11929,6 +11982,7 @@ public struct SpawnControlTarget: Codable, Equatable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case accounts
         case activeAgents = "active_agents"
         case capabilities
         case handlersLive = "handlers_live"
@@ -11942,6 +11996,7 @@ public struct SpawnControlTarget: Codable, Equatable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.accounts = try c.decodeIfPresent([SpawnControlAccount].self, forKey: .accounts) ?? []
         self.activeAgents = try c.decode(Int.self, forKey: .activeAgents)
         self.capabilities = try c.decode([String].self, forKey: .capabilities)
         self.handlersLive = try c.decode(Bool.self, forKey: .handlersLive)
@@ -11955,6 +12010,7 @@ public struct SpawnControlTarget: Codable, Equatable, Hashable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.accounts, forKey: .accounts)
         try c.encode(self.activeAgents, forKey: .activeAgents)
         try c.encode(self.capabilities, forKey: .capabilities)
         try c.encode(self.handlersLive, forKey: .handlersLive)
@@ -12038,6 +12094,16 @@ public struct SpawnInvocationParams: Codable, Equatable, Hashable, Sendable {
 }
 
 public struct SpawnInvokeParams: Codable, Equatable, Hashable, Sendable {
+    /// The login the agent runs under: one of the target's `accounts` for
+    /// this harness, by its `path` (a bare folder name under the node's
+    /// home, such as `.claude-work`), or an absolute folder path. The node
+    /// cannot tell where a spawn came from, so it takes an absolute path from
+    /// any caller, but only for a folder it watches and its owner shares,
+    /// like a name. Anything else is refused. Omitted, the harness's default
+    /// login, as before. The node refuses a folder its owner has not shared
+    /// (`spawn_account_refused`); the target must list it, so an older node
+    /// that would ignore it is never asked.
+    public let account: String?
     /// The session registration that calls, on a connection that has not
     /// authenticated as a service caller: the session path, unchanged. A
     /// connection bound to a service caller acts as that caller and must
@@ -12051,8 +12117,17 @@ public struct SpawnInvokeParams: Codable, Equatable, Hashable, Sendable {
     public let nodeId: String
     public let nodeName: String
     public let task: String
+    /// The Relay task the agent works on (`relay_tasks.id`): up to 128
+    /// letters, digits, `.`, `_`, `:` or `-`. Sent on with the spawn, kept
+    /// with the agent and echoed in its answer, for the task tree. A
+    /// session caller's own identity is sent as the spawn's `owner` with
+    /// it; neither is ever read from these parameters. Omitted, no task.
+    /// Service callers' strict spawns cannot carry it yet and are refused
+    /// (`invalid_params`) when it is given.
+    public let taskId: String?
 
-    public init(callerName: String? = nil, directory: String, harness: String, idempotencyKey: String, name: String, nodeId: String, nodeName: String, task: String) {
+    public init(account: String? = nil, callerName: String? = nil, directory: String, harness: String, idempotencyKey: String, name: String, nodeId: String, nodeName: String, task: String, taskId: String? = nil) {
+        self.account = account
         self.callerName = callerName
         self.directory = directory
         self.harness = harness
@@ -12061,9 +12136,11 @@ public struct SpawnInvokeParams: Codable, Equatable, Hashable, Sendable {
         self.nodeId = nodeId
         self.nodeName = nodeName
         self.task = task
+        self.taskId = taskId
     }
 
     enum CodingKeys: String, CodingKey {
+        case account
         case callerName = "caller_name"
         case directory
         case harness
@@ -12072,10 +12149,12 @@ public struct SpawnInvokeParams: Codable, Equatable, Hashable, Sendable {
         case nodeId = "node_id"
         case nodeName = "node_name"
         case task
+        case taskId = "task_id"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.account = try c.decodeIfPresent(String.self, forKey: .account)
         self.callerName = try c.decodeIfPresent(String.self, forKey: .callerName)
         self.directory = try c.decode(String.self, forKey: .directory)
         self.harness = try c.decode(String.self, forKey: .harness)
@@ -12084,10 +12163,12 @@ public struct SpawnInvokeParams: Codable, Equatable, Hashable, Sendable {
         self.nodeId = try c.decode(String.self, forKey: .nodeId)
         self.nodeName = try c.decode(String.self, forKey: .nodeName)
         self.task = try c.decode(String.self, forKey: .task)
+        self.taskId = try c.decodeIfPresent(String.self, forKey: .taskId)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.account, forKey: .account)
         try c.encodeIfPresent(self.callerName, forKey: .callerName)
         try c.encode(self.directory, forKey: .directory)
         try c.encode(self.harness, forKey: .harness)
@@ -12096,6 +12177,7 @@ public struct SpawnInvokeParams: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.nodeId, forKey: .nodeId)
         try c.encode(self.nodeName, forKey: .nodeName)
         try c.encode(self.task, forKey: .task)
+        try c.encodeIfPresent(self.taskId, forKey: .taskId)
     }
 }
 
@@ -12324,16 +12406,26 @@ public struct SpawnedAgentState: Codable, Equatable, Hashable, Sendable {
     /// It holds one of the node's places.
     public let holdsSlot: Bool
     public let node: NodeEvidence
+    /// The agent that spawned it, for showing who owns which agents: the
+    /// spawn's recorded orchestrator, else its vouched requester. Provenance
+    /// only; it grants nothing. Absent when neither is known and in older
+    /// cores.
+    public let orchestrator: SpawnedBy?
     public let process: ProcessEvidence
+    /// The Relay task the spawn works on (`relay_tasks.id`), when the spawn
+    /// named one.
+    public let taskId: String?
     /// Set once its session ended without being released.
     public let unfinished: UnfinishedWork?
     public let work: WorkEvidence
 
-    public init(harness: String, holdsSlot: Bool, node: NodeEvidence, process: ProcessEvidence, unfinished: UnfinishedWork? = nil, work: WorkEvidence) {
+    public init(harness: String, holdsSlot: Bool, node: NodeEvidence, orchestrator: SpawnedBy? = nil, process: ProcessEvidence, taskId: String? = nil, unfinished: UnfinishedWork? = nil, work: WorkEvidence) {
         self.harness = harness
         self.holdsSlot = holdsSlot
         self.node = node
+        self.orchestrator = orchestrator
         self.process = process
+        self.taskId = taskId
         self.unfinished = unfinished
         self.work = work
     }
@@ -12342,7 +12434,9 @@ public struct SpawnedAgentState: Codable, Equatable, Hashable, Sendable {
         case harness
         case holdsSlot = "holds_slot"
         case node
+        case orchestrator
         case process
+        case taskId = "task_id"
         case unfinished
         case work
     }
@@ -12352,7 +12446,9 @@ public struct SpawnedAgentState: Codable, Equatable, Hashable, Sendable {
         self.harness = try c.decode(String.self, forKey: .harness)
         self.holdsSlot = try c.decode(Bool.self, forKey: .holdsSlot)
         self.node = try c.decode(NodeEvidence.self, forKey: .node)
+        self.orchestrator = try c.decodeIfPresent(SpawnedBy.self, forKey: .orchestrator)
         self.process = try c.decode(ProcessEvidence.self, forKey: .process)
+        self.taskId = try c.decodeIfPresent(String.self, forKey: .taskId)
         self.unfinished = try c.decodeIfPresent(UnfinishedWork.self, forKey: .unfinished)
         self.work = try c.decode(WorkEvidence.self, forKey: .work)
     }
@@ -12362,9 +12458,47 @@ public struct SpawnedAgentState: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.harness, forKey: .harness)
         try c.encode(self.holdsSlot, forKey: .holdsSlot)
         try c.encode(self.node, forKey: .node)
+        try c.encode(self.orchestrator, forKey: .orchestrator)
         try c.encode(self.process, forKey: .process)
+        try c.encode(self.taskId, forKey: .taskId)
         try c.encode(self.unfinished, forKey: .unfinished)
         try c.encode(self.work, forKey: .work)
+    }
+}
+
+/// Who spawned an agent, as its row shows it.
+public struct SpawnedBy: Codable, Equatable, Hashable, Sendable {
+    /// Its immutable Relaycast id, when known.
+    public let agentId: String?
+    public let name: String?
+    /// Relaycast's own record of the spawn names this agent as its requester
+    /// or launcher. A claim the node could not check is `false`.
+    public let verified: Bool
+
+    public init(agentId: String? = nil, name: String? = nil, verified: Bool) {
+        self.agentId = agentId
+        self.name = name
+        self.verified = verified
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case agentId = "agent_id"
+        case name
+        case verified
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.agentId = try c.decodeIfPresent(String.self, forKey: .agentId)
+        self.name = try c.decodeIfPresent(String.self, forKey: .name)
+        self.verified = try c.decode(Bool.self, forKey: .verified)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.agentId, forKey: .agentId)
+        try c.encode(self.name, forKey: .name)
+        try c.encode(self.verified, forKey: .verified)
     }
 }
 
@@ -12645,6 +12779,11 @@ public struct TaskTreeAnswer: Codable, Equatable, Hashable, Sendable {
     public let reason: String?
     /// Task trees whose root is done.
     public let settled: [TaskTreeNode]
+    /// Where the tree came from: `workspace` (the control plane's task
+    /// tree) or `local` (agents spawned on this computer, grouped by the
+    /// agent that spawned them, while the workspace's tree is not
+    /// available or cannot show who spawned whom).
+    public let source: String?
     /// Active task trees whose orchestrator is unknown or hidden from this
     /// person.
     public let unmanaged: [TaskTreeNode]
@@ -12653,11 +12792,12 @@ public struct TaskTreeAnswer: Codable, Equatable, Hashable, Sendable {
     /// session was removed. Absent unless the outcome is `ok`.
     public let visibility: String?
 
-    public init(managers: [TaskTreeManager], outcome: TaskTreeOutcome, reason: String? = nil, settled: [TaskTreeNode], unmanaged: [TaskTreeNode], visibility: String? = nil) {
+    public init(managers: [TaskTreeManager], outcome: TaskTreeOutcome, reason: String? = nil, settled: [TaskTreeNode], source: String? = nil, unmanaged: [TaskTreeNode], visibility: String? = nil) {
         self.managers = managers
         self.outcome = outcome
         self.reason = reason
         self.settled = settled
+        self.source = source
         self.unmanaged = unmanaged
         self.visibility = visibility
     }
@@ -12667,6 +12807,7 @@ public struct TaskTreeAnswer: Codable, Equatable, Hashable, Sendable {
         case outcome
         case reason
         case settled
+        case source
         case unmanaged
         case visibility
     }
@@ -12677,6 +12818,7 @@ public struct TaskTreeAnswer: Codable, Equatable, Hashable, Sendable {
         self.outcome = try c.decode(TaskTreeOutcome.self, forKey: .outcome)
         self.reason = try c.decodeIfPresent(String.self, forKey: .reason)
         self.settled = try c.decode([TaskTreeNode].self, forKey: .settled)
+        self.source = try c.decodeIfPresent(String.self, forKey: .source)
         self.unmanaged = try c.decode([TaskTreeNode].self, forKey: .unmanaged)
         self.visibility = try c.decodeIfPresent(String.self, forKey: .visibility)
     }
@@ -12687,6 +12829,7 @@ public struct TaskTreeAnswer: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.outcome, forKey: .outcome)
         try c.encode(self.reason, forKey: .reason)
         try c.encode(self.settled, forKey: .settled)
+        try c.encode(self.source, forKey: .source)
         try c.encode(self.unmanaged, forKey: .unmanaged)
         try c.encode(self.visibility, forKey: .visibility)
     }

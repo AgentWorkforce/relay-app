@@ -13,6 +13,9 @@ pub const AGENTS_SUBTITLE: &str = "Orchestrators and their tasks";
 pub const NO_ORCHESTRATOR: &str = "No orchestrator";
 pub const DONE: &str = "Done";
 pub const UNASSIGNED: &str = "Unassigned";
+/// Shown while the tree is built from this computer's spawns.
+pub const LOCAL_SOURCE_NOTE: &str =
+    "Showing agents spawned on this computer. Your workspace's task tree isn't available yet.";
 pub const HIDDEN_AGENTS_NOTE: &str =
     "Some agents are hidden because Agent Relay couldn't check which sessions you can see.";
 
@@ -219,6 +222,11 @@ pub fn notice(tree: &TaskTreeAnswer) -> Option<TaskTreeNotice> {
 /// Whether the answer hid agents it could not check.
 pub fn hides_agents(tree: &TaskTreeAnswer) -> bool {
     tree.outcome == TaskTreeOutcome::Ok && tree.visibility.as_deref() == Some("unavailable")
+}
+
+/// Whether the tree was built from this computer's spawns.
+pub fn is_local(tree: &TaskTreeAnswer) -> bool {
+    tree.outcome == TaskTreeOutcome::Ok && tree.source.as_deref() == Some("local")
 }
 
 /// Whether the answer has any task to show.

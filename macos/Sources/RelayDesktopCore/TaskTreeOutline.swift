@@ -112,6 +112,8 @@ public enum TaskTreeOutline {
     public static let noOrchestrator = "No orchestrator"
     public static let done = "Done"
     public static let unassigned = "Unassigned"
+    /// Shown while the tree is built from this computer's spawns.
+    public static let localNote = "Showing agents spawned on this computer. Your workspace's task tree isn't available yet."
 
     public static func groups(_ tree: TaskTreeAnswer, by grouping: TaskTreeGrouping, now: Date = Date()) -> [TaskTreeGroup] {
         switch grouping {

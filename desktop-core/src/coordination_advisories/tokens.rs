@@ -192,7 +192,9 @@ impl TokenSource for HistoryReadTokens {
                 .await;
             let issued = match &answer {
                 Ok(answer) => self.read_token(answer, &principal),
-                Err(CloudError::Status { status, message }) => {
+                Err(CloudError::Status {
+                    status, message, ..
+                }) => {
                     debug(format_args!(
                         "the read-token exchange answered {status}{}",
                         message

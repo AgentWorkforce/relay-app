@@ -62,8 +62,14 @@ impl CloudAccess for FakeCloud {
         path: String,
         body: Option<Value>,
     ) -> BoxFuture<'_, Result<Value, CloudError>> {
-        let count = body.as_ref().and_then(|body| body["identities"].as_array()).map(Vec::len);
-        let version = body.as_ref().and_then(|body| body.get("claude_attestation_version")).cloned();
+        let count = body
+            .as_ref()
+            .and_then(|body| body["identities"].as_array())
+            .map(Vec::len);
+        let version = body
+            .as_ref()
+            .and_then(|body| body.get("claude_attestation_version"))
+            .cloned();
         self.calls.lock().unwrap().push((method.into(), path, body));
         if self.offline.load(std::sync::atomic::Ordering::SeqCst) {
             return Box::pin(async { Err(CloudError::Unreachable) });
@@ -149,13 +155,26 @@ impl SessionDirectory for CodexJoinDirectory {
 async fn first_codex_mcp_join_denies_the_tool_if_registration_fails() {
     let f = fixture_with(|_| Arc::new(CodexJoinDirectory));
     let fields = json!({"session_id": FIRST_CODEX_JOIN, "turn_id":"turn-first"});
-    let failed = crate::codex_join::route(&f.outbound, IN_REGISTERED,
-        agent_relay_node::relay::peer::current_uid(), fields.clone()).await.unwrap();
+    let failed = crate::codex_join::route(
+        &f.outbound,
+        IN_REGISTERED,
+        agent_relay_node::relay::peer::current_uid(),
+        fields.clone(),
+    )
+    .await
+    .unwrap();
     assert_eq!(failed["hookSpecificOutput"]["permissionDecision"], "deny");
-    assert!(f.core.store.read(|store| store.registration_for(&Target::new(
-        SessionKind::Codex, FIRST_CODEX_JOIN)).is_none()));
-    let refused = crate::codex_join::route(&f.outbound, IN_UNREGISTERED,
-        agent_relay_node::relay::peer::current_uid(), fields).await.unwrap();
+    assert!(f.core.store.read(|store| store
+        .registration_for(&Target::new(SessionKind::Codex, FIRST_CODEX_JOIN))
+        .is_none()));
+    let refused = crate::codex_join::route(
+        &f.outbound,
+        IN_UNREGISTERED,
+        agent_relay_node::relay::peer::current_uid(),
+        fields,
+    )
+    .await
+    .unwrap();
     assert_eq!(refused["hookSpecificOutput"]["permissionDecision"], "deny");
 }
 
@@ -361,7 +380,9 @@ pub(crate) fn fixture_with(
 impl Fixture {
     pub(crate) async fn negotiate(&self, capabilities: Value) {
         *self.cloud.capabilities.lock().unwrap() = capabilities;
-        crate::desktop_identity::Identities::new(self.core.clone()).refresh_mcp_links().await;
+        crate::desktop_identity::Identities::new(self.core.clone())
+            .refresh_mcp_links()
+            .await;
     }
 
     async fn ask(&self, pid: i32, body: Value) -> Result<Value, OutboundError> {
@@ -400,12 +421,28 @@ async fn named_joins_never_register_or_rename_before_command_permission() {
     ] {
         let mut join = call(sid, "mcp__agent-relay__join_relay");
         join["registration"] = json!({"name":name});
-        assert_eq!(f.ask(pid, join).await.unwrap_err().code, "registration_required");
+        assert_eq!(
+            f.ask(pid, join).await.unwrap_err().code,
+            "registration_required"
+        );
     }
     assert_eq!(f.core.store.read(|store| store.registrations.len()), 2);
     let target = Target::new(SessionKind::ClaudeTerminal, REGISTERED.to_ascii_lowercase());
-    assert_eq!(f.core.store.read(|store| store.registration_for(&target).unwrap().display_name().to_string()), "claude-chat");
-    assert!(f.cloud.calls.lock().unwrap().iter().all(|(method,_,_)| method != "PUT"));
+    assert_eq!(
+        f.core.store.read(|store| store
+            .registration_for(&target)
+            .unwrap()
+            .display_name()
+            .to_string()),
+        "claude-chat"
+    );
+    assert!(f
+        .cloud
+        .calls
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|(method, _, _)| method != "PUT"));
 
     let mut matching = call(REGISTERED, "mcp__agent-relay__join_relay");
     matching["registration"] = json!({"name":"claude-chat"});
@@ -421,11 +458,23 @@ async fn unregistered_named_joins_keep_caller_and_self_registration_checks() {
     f.negotiate(json!({"claude_session_attestation":1})).await;
     let mut forged = call(REGISTERED, "mcp__agent-relay__join_relay");
     forged["registration"] = json!({"name":"claude-assistant"});
-    assert_eq!(f.ask(IN_UNREGISTERED, forged).await.unwrap_err().code, OutboundError::not_a_session().code);
-    f.core.set_settings(json!({"allow_self_registration":false}).as_object().unwrap()).unwrap();
+    assert_eq!(
+        f.ask(IN_UNREGISTERED, forged).await.unwrap_err().code,
+        OutboundError::not_a_session().code
+    );
+    f.core
+        .set_settings(
+            json!({"allow_self_registration":false})
+                .as_object()
+                .unwrap(),
+        )
+        .unwrap();
     let mut join = call(UNREGISTERED, "mcp__agent-relay__join_relay");
     join["registration"] = json!({"name":"claude-assistant"});
-    assert_eq!(f.ask(IN_UNREGISTERED, join).await.unwrap_err().code, "not_allowed");
+    assert_eq!(
+        f.ask(IN_UNREGISTERED, join).await.unwrap_err().code,
+        "not_allowed"
+    );
     assert_eq!(f.core.store.read(|store| store.registrations.len()), 2);
 }
 
@@ -433,7 +482,9 @@ async fn unregistered_named_joins_keep_caller_and_self_registration_checks() {
 async fn the_sync_registers_the_key_and_claude_sessions_only_once_cloud_opts_in() {
     let f = fixture();
     f.negotiate(json!({"native_session_identity": 1})).await;
-    crate::desktop_identity::Identities::new(f.core.clone()).sync_desktop_identities().await;
+    crate::desktop_identity::Identities::new(f.core.clone())
+        .sync_desktop_identities()
+        .await;
     let before = f.last_put();
     assert!(before.get("attestation_key").is_none(), "{before}");
     assert!(before["identities"]
@@ -444,9 +495,23 @@ async fn the_sync_registers_the_key_and_claude_sessions_only_once_cloud_opts_in(
 
     f.negotiate(json!({"native_session_identity": 1, "claude_session_attestation": 1}))
         .await;
-    crate::desktop_identity::Identities::new(f.core.clone()).sync_desktop_identities().await;
+    crate::desktop_identity::Identities::new(f.core.clone())
+        .sync_desktop_identities()
+        .await;
     let body = f.last_put();
-    let key = f.core.plugins.account.as_ref().unwrap().clone().as_any().downcast::<crate::account::Account>().unwrap().attestation_key.get(&f.core.config.app_data_dir).unwrap();
+    let key = f
+        .core
+        .plugins
+        .account
+        .as_ref()
+        .unwrap()
+        .clone()
+        .as_any()
+        .downcast::<crate::account::Account>()
+        .unwrap()
+        .attestation_key
+        .get(&f.core.config.app_data_dir)
+        .unwrap();
     assert_eq!(body["attestation_key"], key.registration());
     assert_eq!(body["attestation_key"]["alg"], "Ed25519");
     let identities = body["identities"].as_array().unwrap();
@@ -477,7 +542,9 @@ async fn the_sync_registers_the_key_and_claude_sessions_only_once_cloud_opts_in(
             assert!(store.add(registration("second-chat", target), Secret::new("t3")));
         })
         .unwrap();
-    crate::desktop_identity::Identities::new(f.core.clone()).sync_desktop_identities().await;
+    crate::desktop_identity::Identities::new(f.core.clone())
+        .sync_desktop_identities()
+        .await;
     let later = f.last_put();
     assert_ne!(
         later["identities"], body["identities"],
@@ -512,7 +579,19 @@ async fn a_registered_chat_gets_a_proof_its_installation_key_verifies() {
         .unwrap();
     let proof = answer["attestation"].as_str().unwrap();
     let parts: Vec<&str> = proof.split('.').collect();
-    let key = f.core.plugins.account.as_ref().unwrap().clone().as_any().downcast::<crate::account::Account>().unwrap().attestation_key.get(&f.core.config.app_data_dir).unwrap();
+    let key = f
+        .core
+        .plugins
+        .account
+        .as_ref()
+        .unwrap()
+        .clone()
+        .as_any()
+        .downcast::<crate::account::Account>()
+        .unwrap()
+        .attestation_key
+        .get(&f.core.config.app_data_dir)
+        .unwrap();
     assert_eq!(decode(parts[0])["kid"], key.kid());
     let payload = decode(parts[1]);
     let source = f
@@ -522,7 +601,9 @@ async fn a_registered_chat_gets_a_proof_its_installation_key_verifies() {
     assert_eq!(payload["sid"], REGISTERED.to_ascii_lowercase());
     assert_eq!(payload["src"], source);
     // Cloud resolves the chat only among identities synced under `src`.
-    crate::desktop_identity::Identities::new(f.core.clone()).sync_desktop_identities().await;
+    crate::desktop_identity::Identities::new(f.core.clone())
+        .sync_desktop_identities()
+        .await;
     assert_eq!(f.last_put()["source_id"], payload["src"]);
     assert_eq!(payload["tuid"], "toolu_01ABC");
     assert_eq!(payload["tool"], "send_message");
@@ -590,7 +671,9 @@ async fn providers_and_signing_forget_the_capability_with_its_generation() {
     f.cloud
         .offline
         .store(true, std::sync::atomic::Ordering::SeqCst);
-    crate::desktop_identity::Identities::new(f.core.clone()).refresh_mcp_links().await;
+    crate::desktop_identity::Identities::new(f.core.clone())
+        .refresh_mcp_links()
+        .await;
     assert!(!f.installer.claude_attestation());
     let refused = f
         .ask(IN_REGISTERED, call(REGISTERED, tool))
@@ -731,7 +814,9 @@ async fn a_failed_or_slow_handoff_is_an_error_never_a_rewrite() {
     let f = fixture();
     f.negotiate(json!({"claude_session_attestation": 1, "claude_attestation_handoff": 1}))
         .await;
-    Identities::new(f.core.clone()).sync_desktop_identities().await;
+    Identities::new(f.core.clone())
+        .sync_desktop_identities()
+        .await;
     *f.cloud.failure.lock().unwrap() = Some(CloudError::Unreachable);
     let refused = f
         .ask(
@@ -746,6 +831,7 @@ async fn a_failed_or_slow_handoff_is_an_error_never_a_rewrite() {
     let status = |status| CloudError::Status {
         status,
         message: Some("cloud text".into()),
+        code: None,
     };
     for (failure, code) in [
         (status(500), "handoff_failed"),

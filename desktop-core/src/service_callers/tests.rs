@@ -648,6 +648,8 @@ impl Fx {
             task: "TASKTEXT summarise the repository".into(),
             directory: self.project(),
             idempotency_key: format!("idem-{key}"),
+            account: None,
+            task_id: None,
         }
     }
 
