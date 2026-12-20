@@ -1111,6 +1111,12 @@ mod tests {
 
     #[tokio::test]
     async fn scoped_workers_need_an_exact_launch_receipt_in_the_current_generation() {
+        for versioned in [false, true] {
+            check_scoped_launch_receipts(versioned).await;
+        }
+    }
+
+    async fn check_scoped_launch_receipts(versioned: bool) {
         let (_temp, core, cloud) = core_with_account();
         let digest = format!("{:x}", Sha256::digest(KEY.as_bytes()));
         std::fs::create_dir_all(&core.config.app_data_dir).unwrap();
@@ -1156,7 +1162,8 @@ mod tests {
         let response = |rows: Vec<Value>| {
             json!({
                 "capabilities":{"native_session_identity":1,"spawned_native_session_identity":1,
-                    "claude_session_attestation":1},
+                    "claude_session_attestation":1, "claude_active_alias": u8::from(versioned)},
+                "claude_attestation_version": if versioned { json!(2) } else { Value::Null },
                 "spawn_receipts":rows,
             })
         };
@@ -1177,6 +1184,7 @@ mod tests {
             .current_claude_identity(&account, generation, &targets[1])
             .unwrap();
         assert!(core.claude_identity_accepted(&account, generation, &targets[1], &signer));
+        assert_eq!(signer.sender().binds_credential, versioned);
         for field in [
             "relay_workspace_id",
             "node_id",

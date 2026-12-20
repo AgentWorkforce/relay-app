@@ -121,6 +121,15 @@ fn spawn_matches_owner(
         }
 }
 
+struct WorkerContext<'a> {
+    owner: &'a AgentOwner,
+    account: &'a CloudAccount,
+    generation: u64,
+    cloud: &'a CloudWorkspace,
+    claimed_node: Option<&'a str>,
+    support: native::Support,
+}
+
 impl Identities {
     /// The GET supplies no worker credentials. Ask only for the locally
     /// enrolled live node, never a node named by a caller.
@@ -173,6 +182,47 @@ impl Identities {
         if missing && self.receipt_node().is_some() {
             self.refresh_mcp_links().await;
         }
+    }
+
+    fn worker_rows(
+        &self,
+        registration: &Registration,
+        spawn: &SpawnOrigin,
+        token: &Secret,
+        context: WorkerContext<'_>,
+    ) -> Option<Vec<Value>> {
+        let WorkerContext {
+            owner,
+            account,
+            generation,
+            cloud,
+            claimed_node,
+            support,
+        } = context;
+        let receipted = self.state.receipted(
+            account,
+            generation,
+            registration,
+            spawn,
+            &self.machine_prefix,
+            cloud.workspace_id.as_deref(),
+        );
+        if !spawn_matches_owner(spawn, owner, account, cloud, claimed_node, receipted) {
+            return None;
+        }
+        // Scoped workers keep their launch credential even when Cloud supports
+        // credential-bound Claude proofs. They cannot adopt an active alias.
+        if spawn.harness == "claude"
+            && (!receipted || !support.claude || registration.alias.is_some())
+        {
+            return None;
+        }
+        Some(vec![native::spawned_identity(
+            registration,
+            spawn,
+            token,
+            &self.machine_prefix,
+        )?])
     }
 
     /// The complete identity set this desktop syncs for the account, or
@@ -266,47 +316,26 @@ impl Identities {
                         return None;
                     }
                     if let Some(spawn) = &registration.spawn {
-                        let owner = store.agent_owners.get(&registration.agent_id)?;
-                        let receipted = self.state.receipted(
-                            account,
-                            generation,
-                            registration,
-                            spawn,
-                            &self.machine_prefix,
-                            cloud.workspace_id.as_deref(),
-                        );
-                        if !spawn_matches_owner(
-                            spawn,
-                            owner,
-                            account,
-                            cloud,
-                            claimed_spawn_node_id,
-                            receipted,
-                        ) {
-                            return None;
-                        }
-                        let claude_worker = spawn.harness == "claude";
-                        if claude_worker
-                            && (!receipted
-                                || !support.claude
-                                || support.claude_active_alias
-                                || registration.alias.is_some())
-                        {
-                            return None;
-                        }
-                        let rows = vec![native::spawned_identity(
+                        let rows = self.worker_rows(
                             registration,
                             spawn,
                             token,
-                            &self.machine_prefix,
-                        )?];
-                        if claude_worker {
-                            claude_senders.push(claude::Sender::from_rows(
-                                registration,
-                                &self.machine_prefix,
+                            WorkerContext {
+                                owner: store.agent_owners.get(&registration.agent_id)?,
+                                account,
+                                generation,
+                                cloud,
+                                claimed_node: claimed_spawn_node_id,
                                 support,
-                                &rows,
-                            )?);
+                            },
+                        )?;
+                        if let Some(sender) = claude::Sender::from_rows(
+                            registration,
+                            &self.machine_prefix,
+                            support,
+                            &rows,
+                        ) {
+                            claude_senders.push(sender);
                         }
                         return Some(rows);
                     }

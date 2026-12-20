@@ -444,25 +444,13 @@ pub(crate) async fn route(
         }
         error
     };
-    if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
-        let _ = tokio::time::timeout(wait, identities.refresh_worker_receipt(&target)).await;
-    }
+    refresh_worker_receipt_before(&identities, &target, deadline).await;
     let prepared = (|| {
         let requested_name = requested_name(&fields, tool)?;
         let spawned = check_registration(outbound, &target, requested_name.as_deref())?;
         let identity = identities
             .current_claude_identity(&account, generation, &target)
-            .ok_or_else(|| {
-                if spawned {
-                    OutboundError::new(
-                        409,
-                        "handoff_refused",
-                        "Agent Relay has no verified launch binding for this spawned Claude chat. Check the launch status and Desktop sync.",
-                    )
-                } else {
-                    identity_stale()
-                }
-            })?;
+            .ok_or_else(|| missing_claude_identity(spawned))?;
         let native_join = check_join(&identity, &fields, tool, requested_name.as_deref())?;
         let key = key.ok_or_else(|| unavailable("The attestation key is unavailable."))?;
         Ok((identity, native_join, key))
@@ -498,6 +486,24 @@ pub(crate) async fn route(
             Ok(json!({ "attestation": proof, "native_join": native_join, "handoff": handoff }))
         }
         Err(error) => Err(marked(error, binding.identities)),
+    }
+}
+
+async fn refresh_worker_receipt_before(identities: &Identities, target: &Target, deadline: Instant) {
+    if let Some(wait) = deadline.checked_duration_since(Instant::now()) {
+        let _ = tokio::time::timeout(wait, identities.refresh_worker_receipt(target)).await;
+    }
+}
+
+fn missing_claude_identity(spawned: bool) -> OutboundError {
+    if spawned {
+        OutboundError::new(
+            409,
+            "handoff_refused",
+            "Agent Relay has no verified launch binding for this spawned Claude chat. Check the launch status and Desktop sync.",
+        )
+    } else {
+        identity_stale()
     }
 }
 
