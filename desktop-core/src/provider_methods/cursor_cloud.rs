@@ -580,10 +580,12 @@ mod tests {
                 Err(CloudError::Status {
                     status: 409,
                     message: Some("The Cursor Cloud Agent is archived.".into()),
+                    code: None,
                 }),
                 Err(CloudError::Status {
                     status: 429,
                     message: None,
+                    code: None,
                 }),
             ],
         );

@@ -213,6 +213,7 @@ impl FakeSite {
             Err(CloudError::Status {
                 status: 403,
                 message: None,
+                code: None,
             })
         }
     }
@@ -256,6 +257,7 @@ impl FakeSite {
             return Err(CloudError::Status {
                 status: 409,
                 message: Some("already settled".into()),
+                code: None,
             });
         }
         let body = body.cloned().unwrap_or(Value::Null);
@@ -277,6 +279,7 @@ impl FakeSite {
             _ => Err(CloudError::Status {
                 status: 400,
                 message: None,
+                code: None,
             }),
         }
     }
@@ -286,6 +289,7 @@ fn not_found() -> CloudError {
     CloudError::Status {
         status: 404,
         message: None,
+        code: None,
     }
 }
 
@@ -654,6 +658,7 @@ async fn a2_one_notification_across_retries_failures_and_a_restart() {
         rig.site.fail(CloudError::Status {
             status: 503,
             message: None,
+            code: None,
         });
         rig.tick().await;
         rig.now += BACKOFF;
@@ -951,12 +956,14 @@ async fn a5_a_failed_action_keeps_the_item() {
     rig.site.fail(CloudError::Status {
         status: 503,
         message: None,
+        code: None,
     });
     let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
     assert_eq!(error.data.kind, ErrorKind::CloudFailed);
     rig.site.fail(CloudError::Status {
         status: 429,
         message: None,
+        code: None,
     });
     let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
     assert_eq!(error.data.kind, ErrorKind::RateLimited);
@@ -971,6 +978,7 @@ async fn a5_a_refused_sign_in_asks_for_sign_in_and_is_not_used_again() {
             CloudError::Status {
                 status: 401,
                 message: None,
+                code: None,
             },
         ] {
             let mut rig = Rig::new(flavor);
@@ -1037,6 +1045,7 @@ async fn an_action_forbidden_for_one_item_keeps_the_other_items_and_sign_in() {
         rig.site.fail(CloudError::Status {
             status: 403,
             message: None,
+            code: None,
         });
         let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::CloudRefused);
@@ -1109,6 +1118,7 @@ async fn a5_a_settled_item_leaves_the_notified_journal() {
         rig.site.fail(CloudError::Status {
             status: 404,
             message: None,
+            code: None,
         });
         let error = rig.inbox.answer(Q2, "yes").await.unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::NotFound);
@@ -1117,6 +1127,7 @@ async fn a5_a_settled_item_leaves_the_notified_journal() {
         rig.site.fail(CloudError::Status {
             status: 409,
             message: None,
+            code: None,
         });
         let error = rig
             .inbox
@@ -1158,6 +1169,7 @@ async fn an_expired_item_says_so_and_leaves_the_inbox() {
     rig.site.fail(CloudError::Status {
         status: 409,
         message: Some("This question has expired".into()),
+        code: None,
     });
     let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
     assert_eq!(error.data.kind, ErrorKind::Conflict);
@@ -1166,6 +1178,7 @@ async fn an_expired_item_says_so_and_leaves_the_inbox() {
     rig.site.fail(CloudError::Status {
         status: 409,
         message: Some("This question was already answered".into()),
+        code: None,
     });
     let error = rig.inbox.answer(Q2, "yes").await.unwrap_err();
     assert_eq!(error.data.kind, ErrorKind::Conflict);
@@ -1365,6 +1378,7 @@ async fn listing_backs_off_on_busy_and_offline_and_keeps_the_items() {
             CloudError::Status {
                 status: 429,
                 message: None,
+                code: None,
             },
             BACKOFF,
         ),
@@ -1372,6 +1386,7 @@ async fn listing_backs_off_on_busy_and_offline_and_keeps_the_items() {
             CloudError::Status {
                 status: 503,
                 message: None,
+                code: None,
             },
             BACKOFF * 2,
         ),
@@ -1400,6 +1415,7 @@ async fn listing_refused_sign_in_or_route_clears_the_items() {
             CloudError::Status {
                 status: 401,
                 message: None,
+                code: None,
             },
             "sign_in_again",
         ),
@@ -1407,6 +1423,7 @@ async fn listing_refused_sign_in_or_route_clears_the_items() {
             CloudError::Status {
                 status: 403,
                 message: None,
+                code: None,
             },
             "sign_in_again",
         ),
@@ -1414,6 +1431,7 @@ async fn listing_refused_sign_in_or_route_clears_the_items() {
             CloudError::Status {
                 status: 404,
                 message: None,
+                code: None,
             },
             "unavailable",
         ),

@@ -21,6 +21,7 @@ fn main() {
         session_sources: history::sources::session_sources,
         finish: |local, config, options| {
             let plugins = account::with_account(local, config, options.headless);
+            let plugins = agent_relay_desktop_core::spawn_account_choice::install(plugins, config);
             agent_relay_desktop_core::subscription_usage::install(plugins, config)
         },
     });

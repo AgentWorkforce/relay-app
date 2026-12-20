@@ -183,6 +183,7 @@ fn refusal(error: &CloudError, kind: OwnerInboxKind) -> RpcError {
         CloudError::Status {
             status: 409,
             message,
+            ..
         } if expired(message.as_deref()) => RpcError::new(ErrorKind::Conflict, EXPIRED),
         CloudError::Status { status: 409, .. } => RpcError::new(
             ErrorKind::Conflict,

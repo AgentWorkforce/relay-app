@@ -675,6 +675,7 @@ async fn a_failed_or_slow_handoff_is_an_error_never_a_rewrite() {
     let status = |status| CloudError::Status {
         status,
         message: Some("cloud text".into()),
+        code: None,
     };
     for (failure, code) in [
         (status(500), "handoff_failed"),

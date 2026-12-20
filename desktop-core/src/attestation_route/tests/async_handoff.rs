@@ -71,6 +71,7 @@ async fn the_login_declares_only_when_cloud_offers_it_and_renews_it_half_hourly(
     *f.cloud.failure.lock().unwrap() = Some(CloudError::Status {
         status: 400,
         message: None,
+        code: None,
     });
     let identities = Identities::new(f.core.clone());
     identities.maintain_async_handoff().await;
@@ -230,6 +231,7 @@ async fn a_refused_background_proof_is_neither_retried_nor_marked() {
     *f.cloud.failure.lock().unwrap() = Some(CloudError::Status {
         status: 403,
         message: None,
+        code: None,
     });
     let answer = f.ask(IN_REGISTERED, call(REGISTERED, SEND)).await.unwrap();
     assert_eq!(answer["pending"], true);

@@ -40,6 +40,7 @@ pub(crate) async fn api(site: &str, bearer: &Secret, path: &str) -> Result<Value
         return Err(CloudError::Status {
             status: 501,
             message: Some(UNSUPPORTED_CONTRACT.into()),
+            code: None,
         });
     }
     Err(cloud_session::status_error(&answer))

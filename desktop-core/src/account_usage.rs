@@ -58,6 +58,16 @@ pub fn read(home: &Path, refresh: bool) -> AccountsUsage {
     usage
 }
 
+/// The last reading, when it is no older than `max_age`, without reading
+/// again (`spawn_account_choice`).
+pub fn cached(max_age: Duration) -> Option<AccountsUsage> {
+    let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache
+        .as_ref()
+        .filter(|(at, _)| at.elapsed() <= max_age)
+        .map(|(_, usage)| usage.clone())
+}
+
 fn env(key: &str) -> Option<String> {
     std::env::var(key).ok()
 }

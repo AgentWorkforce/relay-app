@@ -134,6 +134,7 @@ async fn failed_refresh_preserves_only_the_unchanged_accepted_v2_sender() {
         *f.cloud.failure.lock().unwrap() = Some(CloudError::Status {
             status,
             message: None,
+            code: None,
         });
         let previous_calls = methods(&f).len();
         let error = f.ask(IN_REGISTERED, call(REGISTERED, SEND)).await.unwrap_err();
@@ -332,6 +333,7 @@ async fn stale_refused_or_skipped_alias_cannot_post_a_proof_and_reconnect_recove
     let refuse = |status| CloudError::Status {
         status,
         message: None,
+        code: None,
     };
     *f.cloud.failure.lock().unwrap() = Some(refuse(503));
     let old_posts = methods(&f).iter().filter(|m| *m == "POST").count();
