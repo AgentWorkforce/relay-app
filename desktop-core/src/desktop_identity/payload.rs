@@ -97,11 +97,14 @@ fn registration_matches_workspace(
 }
 
 /// Whether `row`, synced for the automatically activated `registration`,
-/// names a name another registration here answers to (as its name, alias or
-/// a forwarding alias), by its name or its address before `@`. An automatic
-/// registration speaks only as its own identity: never as a lead's or any
-/// other session's name. A registration a person or the session itself made
-/// keeps every row.
+/// names a name another registration here holds over it, by its name or its
+/// address before `@`. An automatic registration speaks only as its own
+/// identity: never as a lead's or any other session's name. Another
+/// registration holds a name over it when a person or the session itself
+/// made that one, or when that one's claim to the name ([`claim`]) is
+/// stronger: so a fresh session renamed to the lead's name keeps it beside a
+/// rotated-away session that came back with the same name. A registration a
+/// person or the session itself made keeps every row.
 pub(super) fn claims_another(store: &Store, registration: &Registration, row: &Value) -> bool {
     if registration.auto_activated != Some(true) {
         return false;
@@ -111,10 +114,36 @@ pub(super) fn claims_another(store: &Store, registration: &Registration, row: &V
         .as_str()
         .and_then(|address| address.split_once('@'))
         .map(|(name, _)| name);
-    [name, address]
-        .into_iter()
-        .flatten()
-        .any(|name| store.name_holder(name, &registration.target).is_some())
+    [name, address].into_iter().flatten().any(|name| {
+        let own = claim(registration, name);
+        store.registrations.iter().any(|other| {
+            other.target != registration.target
+                && other.answers_to(name)
+                && (other.auto_activated != Some(true) || claim(other, name) > own)
+        })
+    })
+}
+
+/// How strongly `registration` claims `name`: its own name or current alias
+/// over a forwarding one, then the later registration of that name.
+fn claim(
+    registration: &Registration,
+    name: &str,
+) -> (bool, Option<chrono::DateTime<chrono::FixedOffset>>) {
+    let at = |text: &str| chrono::DateTime::parse_from_rfc3339(text).ok();
+    if registration.name == name {
+        return (true, at(&registration.registered_at));
+    }
+    match &registration.alias {
+        Some(alias) if alias.name == name => (true, at(&alias.registered_at)),
+        _ => (
+            false,
+            registration
+                .retired()
+                .find(|alias| alias.name == name)
+                .and_then(|alias| at(&alias.registered_at)),
+        ),
+    }
 }
 
 /// A later node claim must never transfer an existing worker to a new owner.
