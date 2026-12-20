@@ -4,7 +4,7 @@
 
 use super::retired_threads::{self, RetiredThreads, Seen, FILE, KEEP_MS, SETTLE_MS};
 use super::*;
-use agent_relay_node::relay::daemon::Config;
+use agent_relay_node::relay::daemon::{Config, SessionPolicy};
 use agent_relay_node::relay::paths::CorePaths;
 use agent_relay_node::relay::store::{iso8601_from_seconds, Registration, SessionKind};
 use agent_relay_node::relay::workspace::Secret;
@@ -171,33 +171,57 @@ async fn the_session_policy_does_not_admit_an_unregistered_thread_again() {
         crate::history::uploader::ProcessRunner::new(root.path().join("must-not-run"))
             .with_env("HOME", root.path()),
     )));
-    let uploads = RelayUploads::new(&root.path().join("app-data"));
-    uploads.looked_for_install();
+    // Another workspace's install leaves this relay's admission to its
+    // setting: every session, but for those retired here.
+    core.store
+        .update(|store| {
+            store.cloud = Some(agent_relay_node::relay::store::CloudWorkspace {
+                key: Secret::new("rk_live_test"),
+                base_url: "https://cast.agentrelay.com".into(),
+                account_workspace_id: Some("workspace".into()),
+                ..Default::default()
+            })
+        })
+        .unwrap();
+    uploader.attach(crate::history::uploader::Install::from_json(
+        &serde_json::json!({
+            "site_url": "https://agentrelay.com",
+            "workspace_id": "another-workspace",
+            "directory": root.path().join("install").to_str().unwrap(),
+        }),
+    ));
+    let policy = |uploads: RelayUploads| {
+        uploads.looked_for_install();
+        UploaderPolicy {
+            uploader: uploader.clone(),
+            uploads: Arc::new(uploads),
+        }
+    };
+    let running = policy(RelayUploads::new(&root.path().join("app-data")));
     let old = registration("codex-repo-delegated-task", OLD);
     core.store
         .update(|store| assert!(store.add(old.clone(), Secret::new("old"))))
         .unwrap();
     let candidates = vec![codex(FRESH)];
     assert_eq!(
-        admitted(&core, &uploader, &uploads, candidates.clone()).await,
+        running.admitted(&core, candidates.clone()).await,
         Admission::All
     );
 
     core.store.update(|store| store.remove(&old.name)).unwrap();
     let candidates = vec![codex(OLD), codex(FRESH)];
     assert_eq!(
-        admitted(&core, &uploader, &uploads, candidates.clone()).await,
+        running.admitted(&core, candidates.clone()).await,
         Admission::Only([codex(FRESH)].into_iter().collect())
     );
     // Still off on the next pass, and after a restart.
     assert_eq!(
-        admitted(&core, &uploader, &uploads, candidates.clone()).await,
+        running.admitted(&core, candidates.clone()).await,
         Admission::Only([codex(FRESH)].into_iter().collect())
     );
-    let restarted = RelayUploads::new(&root.path().join("app-data"));
-    restarted.looked_for_install();
+    let restarted = policy(RelayUploads::new(&root.path().join("app-data")));
     assert_eq!(
-        admitted(&core, &uploader, &restarted, candidates).await,
+        restarted.admitted(&core, candidates).await,
         Admission::Only([codex(FRESH)].into_iter().collect())
     );
 }
