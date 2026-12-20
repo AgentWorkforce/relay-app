@@ -93,10 +93,12 @@ fn not_read(error: CloudError) -> Result<WorkGroupsAnswer, RpcError> {
         CloudError::Status {
             status: 404 | 405 | 409 | 501,
             message,
+            ..
         } => Ok(missing(WorkGroupsOutcome::Unavailable, message)),
         CloudError::Status {
             status: 401 | 403,
             message,
+            ..
         } => Ok(missing(WorkGroupsOutcome::Denied, message)),
         CloudError::GateOnly { .. } => Ok(missing(
             WorkGroupsOutcome::Unavailable,

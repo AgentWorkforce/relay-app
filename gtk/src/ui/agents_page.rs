@@ -31,6 +31,7 @@ pub struct AgentsPage {
     refresh: gtk::Button,
     updated: gtk::Label,
     hidden_note: gtk::Label,
+    local_note: gtk::Label,
     body: gtk::Box,
     grouping: Cell<TaskTreeGrouping>,
     /// Groups opened or closed by hand, by id; others follow their default.
@@ -69,6 +70,10 @@ impl AgentsPage {
 
         let content = vbox(2, &[]);
         widgets::pad(&content, 12, Some(24), Some(24));
+        let local_note = text(task_tree::LOCAL_SOURCE_NOTE, &["secondary"]).wrapped();
+        local_note.set_visible(false);
+        widgets::pad(&local_note, 0, None, Some(8));
+        content.append(&local_note);
         let hidden_note = text(task_tree::HIDDEN_AGENTS_NOTE, &["secondary"]).wrapped();
         hidden_note.set_visible(false);
         widgets::pad(&hidden_note, 0, None, Some(8));
@@ -88,6 +93,7 @@ impl AgentsPage {
             refresh,
             updated,
             hidden_note,
+            local_note,
             body,
             grouping: Cell::new(TaskTreeGrouping::ByAgent),
             expanded: RefCell::new(HashMap::new()),
@@ -181,6 +187,8 @@ impl App {
         let error = page.error.borrow().clone();
         page.hidden_note
             .set_visible(tree.as_ref().is_some_and(task_tree::hides_agents));
+        page.local_note
+            .set_visible(tree.as_ref().is_some_and(task_tree::is_local));
         let Some(tree) = tree else {
             match error {
                 Some(error) => self.agents_error(page, &error),

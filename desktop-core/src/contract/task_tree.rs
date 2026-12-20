@@ -24,6 +24,12 @@ pub struct TaskTreeAnswer {
     pub visibility: Option<String>,
     /// The control plane's own words when the outcome is not `ok`.
     pub reason: Option<String>,
+    /// Where the tree came from: `workspace` (the control plane's task
+    /// tree) or `local` (agents spawned on this computer, grouped by the
+    /// agent that spawned them, while the workspace's tree is not
+    /// available or cannot show who spawned whom).
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 /// Whether the tree could be read for this person.

@@ -84,6 +84,7 @@ async fn a_join_whose_proof_fails_is_refused_rather_than_run_unattested() {
     *f.cloud.failure.lock().unwrap() = Some(CloudError::Status {
         status: 503,
         message: None,
+        code: None,
     });
     let mut named = call(REGISTERED, JOIN);
     named["registration"] = json!({"name": "claude-chat"});
@@ -305,6 +306,7 @@ async fn a_refused_marker_is_posted_once() {
     *f.cloud.failure.lock().unwrap() = Some(CloudError::Status {
         status: 403,
         message: None,
+        code: None,
     });
     // A chat this desktop has not registered is refused before the hook is
     // answered, so it gets a marker, and Cloud refuses that too.
