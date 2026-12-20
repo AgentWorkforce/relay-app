@@ -125,7 +125,7 @@ fn new_activity_or_joining_by_hand_ends_the_mark() {
     let dir = root.path().join("app-data");
     let retired = RetiredThreads::open(&dir);
     let old = registration("lead", OLD);
-    retired.observe(seen(&[old.clone()]), NOW);
+    retired.observe(seen(std::slice::from_ref(&old)), NOW);
     retired.observe(seen(&[]), NOW);
 
     let stopping = HashMap::from([(codex(OLD), NOW + SETTLE_MS - 1)]);
@@ -138,7 +138,7 @@ fn new_activity_or_joining_by_hand_ends_the_mark() {
     assert!(retired.retired(&[codex(OLD)]).is_empty());
     assert!(RetiredThreads::open(&dir).retired(&[codex(OLD)]).is_empty());
 
-    retired.observe(seen(&[old.clone()]), NOW);
+    retired.observe(seen(std::slice::from_ref(&old)), NOW);
     retired.observe(seen(&[]), NOW);
     assert_eq!(retired.retired(&[codex(OLD)]), [codex(OLD)]);
     retired.observe(seen(&[old]), NOW + 1);
