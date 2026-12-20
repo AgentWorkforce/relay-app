@@ -30,7 +30,7 @@ impl App {
         self.load_skip_panel();
     }
 
-    fn load_core_settings(&self) {
+    pub(super) fn load_core_settings(&self) {
         self.once::<method::SettingsGet>(
             "settings",
             NoParams {},
@@ -38,6 +38,7 @@ impl App {
             |app, result| {
                 if let Ok(settings) = result {
                     app.update_state(|state| state.settings_read(settings));
+                    app.note_listed_accounts();
                     app.settings_changed();
                     if app.view() == Some(super::state::View::SignIn) {
                         app.draw_sign_in();

@@ -4313,6 +4313,84 @@ fn claude_code_sign_in_redraws_when_only_its_offer_changes(runtime: &tokio::runt
     assert_eq!(health().as_deref(), Some(line.as_str()));
 }
 
+/// After Add Claude Account…, Settings reads the core's settings until the
+/// core lists the new folder, which it finds on its own without a settings
+/// invalidation; the sign-in note then says it was added, and the account's
+/// usage is read again, titled with its email.
+fn an_added_claude_account_shows_once_the_core_lists_it(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::{
+        added_account, claude_account_sign_in_opened, CLAUDE_ACCOUNT_ADD,
+    };
+    use agent_relay_desktop_core::contract::method::{AccountsUsageRead, ClaudeAccountAdd};
+    let home = std::env::var("HOME").unwrap_or_default();
+    let case = Case::with(runtime, |core| tools::answers(core, true));
+    case.answer(
+        "claude_account.add",
+        check::<ClaudeAccountAdd>(json!({"path": "/srv/m/.claude-2"})),
+    );
+    case.answer(
+        "accounts.usage",
+        check::<AccountsUsageRead>(json!({"accounts": [
+            {"provider": "claude", "path": "/srv/m/.claude", "state": "signed_out"},
+        ]})),
+    );
+    case.answer("settings.get", check::<method::SettingsGet>(settings()));
+    case.sign_in();
+    case.app.update_state(|state| {
+        state
+            .settings_details_open
+            .insert("provider.claude.folders".into());
+    });
+    tools::open_claude(&case);
+    let add = buttons(&case.app.shell().unwrap().settings.column, CLAUDE_ACCOUNT_ADD);
+    assert_eq!(add.len(), 1, "Sharing offers Add Claude Account…");
+    let reads = case.called("settings.get").len();
+    add[0].emit_clicked();
+    let opened = claude_account_sign_in_opened("/srv/m/.claude-2", &home);
+    case.pump(|case| case.settings_labels().contains(&opened));
+    case.pump(|case| case.called("settings.get").len() > reads);
+
+    // The core lists the folder without saying its settings changed.
+    let mut listed = settings();
+    listed["claude_config_dirs"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"path": "/srv/m/.claude-2", "origin": "sibling", "shared": true}));
+    case.answer("settings.get", check::<method::SettingsGet>(listed));
+    case.answer(
+        "accounts.usage",
+        check::<AccountsUsageRead>(json!({"accounts": [
+            {"provider": "claude", "path": "/srv/m/.claude", "state": "signed_out"},
+            {"provider": "claude", "path": "/srv/m/.claude-2", "email": "person@example.com",
+             "state": "signed_out"},
+        ]})),
+    );
+    let added = added_account("/srv/m/.claude-2", &home);
+    case.pump(|case| case.settings_labels().contains(&added));
+    assert!(!case.settings_labels().contains(&opened));
+    let titled = format!("person@example.com · {}", agent_relay_app::models::claude_folder_display_path("/srv/m/.claude-2", &home));
+    case.pump(|case| {
+        case.settings_labels()
+            .iter()
+            .filter(|label| **label == titled)
+            .count()
+            == 2
+    });
+    assert!(
+        case.called("accounts.usage")
+            .iter()
+            .any(|params| params["refresh"] == json!(true)),
+        "the new account's usage is read afresh"
+    );
+    // Reading stops once the folder is listed.
+    let reads = case.called("settings.get").len();
+    let end = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < end {
+        case.settle();
+    }
+    assert_eq!(case.called("settings.get").len(), reads);
+}
+
 fn spawned_agents_have_an_optional_cap(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
     let mut spawning = settings();
@@ -6733,6 +6811,10 @@ const TESTS: &[(&str, Test)] = &[
     (
         "claude_code_sign_in_redraws_when_only_its_offer_changes",
         claude_code_sign_in_redraws_when_only_its_offer_changes,
+    ),
+    (
+        "an_added_claude_account_shows_once_the_core_lists_it",
+        an_added_claude_account_shows_once_the_core_lists_it,
     ),
     (
         "spawned_agents_have_an_optional_cap",

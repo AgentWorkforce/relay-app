@@ -8,7 +8,7 @@ use super::widgets::{
     self, button, hbox, settings_divider, settings_row, settings_section, text, vbox, LabelStyle,
 };
 use crate::models::{
-    account_usage_line, claude_folder_display_path, ACCOUNT_USAGE_DETAIL, ACCOUNT_USAGE_READING,
+    account_emails, account_title, account_usage_line, ACCOUNT_USAGE_DETAIL, ACCOUNT_USAGE_READING,
     ACCOUNT_USAGE_REFRESH, ACCOUNT_USAGE_SECTION, ACCOUNT_USAGE_UNAVAILABLE,
 };
 use agent_relay_desktop_core::contract::account::{AccountsUsage, AccountsUsageParams};
@@ -16,6 +16,13 @@ use agent_relay_desktop_core::contract::method::AccountsUsageRead;
 use gtk::glib;
 use gtk::prelude::*;
 use gtk4 as gtk;
+
+impl AccountUsageView {
+    /// The last reading, for the rows that title an account with its email.
+    pub fn usage(&self) -> Option<&AccountsUsage> {
+        self.usage.as_ref()
+    }
+}
 
 /// What the Usage sections show, and the sections themselves.
 #[derive(Default)]
@@ -27,6 +34,8 @@ pub struct AccountUsageView {
     /// A read was started this run: a section only asks the first time, so
     /// rebuilding a page never asks again.
     asked: bool,
+    /// A read asked for while one ran, and whether it refreshes.
+    wanted: Option<bool>,
     /// Each section's body, by provider, refilled when an answer arrives.
     bodies: Vec<(String, glib::WeakRef<gtk::Box>)>,
 }
@@ -84,7 +93,7 @@ impl App {
                 settings_divider(body, 62);
             }
             let (row, _) = settings_row(
-                &claude_folder_display_path(&account.path, &home),
+                &account_title(&account.path, account.email.as_deref(), &home),
                 &account_usage_line(&account, now_ms),
                 "power-profile-performance-symbolic",
                 None,
@@ -115,22 +124,38 @@ impl App {
     /// `accounts.usage`, off the UI thread (`refresh` asks for a new
     /// reading). Its answer refills only the Usage sections.
     pub fn read_accounts_usage(&self, refresh: bool) {
-        let started =
-            self.update_state(|state| !std::mem::replace(&mut state.accounts_usage.reading, true));
+        let started = self.update_state(|state| {
+            let view = &mut state.accounts_usage;
+            if view.reading {
+                // Asked again mid-read: read once more after, as the Mac does.
+                view.wanted = Some(view.wanted.unwrap_or(false) || refresh);
+            }
+            !std::mem::replace(&mut view.reading, true)
+        });
         if !started {
             return;
         }
         self.refill_account_usage();
         self.call::<AccountsUsageRead>(AccountsUsageParams { refresh }, |app, result| {
-            app.update_state(|state| {
+            let (emails_changed, again) = app.update_state(|state| {
+                let before = account_emails(state.accounts_usage.usage.as_ref());
                 let view = &mut state.accounts_usage;
                 view.reading = false;
                 view.failed = result.is_err();
                 if let Ok(usage) = result {
                     view.usage = Some(usage);
                 }
+                let again = std::mem::take(&mut view.wanted);
+                (account_emails(view.usage.as_ref()) != before, again)
             });
             app.refill_account_usage();
+            // Sharing titles its folders with their emails.
+            if emails_changed {
+                app.settings_changed();
+            }
+            if let Some(refresh) = again {
+                app.read_accounts_usage(refresh);
+            }
         });
     }
 
@@ -162,6 +187,7 @@ mod tests {
         AccountUsage {
             provider: "claude".into(),
             path: "/p".into(),
+            email: None,
             state,
             plan: None,
             windows: Vec::new(),

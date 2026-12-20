@@ -1,6 +1,9 @@
 //! Settings wording for adding another provider account.
 
 use super::settings::claude_folder_display_path;
+use agent_relay_desktop_core::contract::account::AccountsUsage;
+use agent_relay_node::relay::contract::agents::SettingsValues;
+use std::collections::HashMap;
 
 /// Another Claude account (`claude_account.add`): a new `.claude-<n>` folder
 /// and Claude Code's own sign-in for it. On Linux the core makes the folder
@@ -14,6 +17,91 @@ pub fn claude_account_sign_in_opened(path: &str, home: &str) -> String {
         "Finish signing in to Claude Code in the window that opened. Agent Relay uses {} for this account once you have signed in.",
         claude_folder_display_path(path, home)
     )
+}
+
+/// A Claude Code folder or Codex home added in Settings is awaited until
+/// the core lists it in `claude_config_dirs` or `codex_homes`: the core
+/// finds it on its own, without saying its settings changed, so the app
+/// reads them again this often, for this long. The Mac's `AddedAccounts`
+/// matches this.
+pub const ADDED_ACCOUNT_POLL: std::time::Duration = std::time::Duration::from_secs(3);
+pub const ADDED_ACCOUNT_LIMIT: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// The line under the section once the added account is listed.
+pub fn added_account(path: &str, home: &str) -> String {
+    format!(
+        "Added {} for this account.",
+        claude_folder_display_path(path, home)
+    )
+}
+
+/// `path` as listings are compared: without a trailing slash.
+pub fn account_path_key(path: &str) -> String {
+    let trimmed = path.trim_end_matches('/');
+    if trimmed.is_empty() {
+        path.to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// Whether `settings` lists `path` as a Claude Code folder or Codex home.
+pub fn added_account_listed(path: &str, settings: Option<&SettingsValues>) -> bool {
+    let key = account_path_key(path);
+    let Some(settings) = settings else {
+        return false;
+    };
+    let claude = settings
+        .claude_config_dirs
+        .iter()
+        .flatten()
+        .map(|dir| &dir.path);
+    let codex = settings.codex_homes.iter().flatten().map(|home| &home.path);
+    claude
+        .chain(codex)
+        .any(|listed| account_path_key(listed) == key)
+}
+
+/// The line under Sharing for the folder Add Claude Account… made: the
+/// sign-in until the core lists the folder, then that it was added.
+pub fn claude_account_note(path: &str, settings: Option<&SettingsValues>, home: &str) -> String {
+    if added_account_listed(path, settings) {
+        added_account(path, home)
+    } else {
+        claude_account_sign_in_opened(path, home)
+    }
+}
+
+/// The line under Codex › Accounts for the home Add Codex Account… made.
+pub fn codex_account_note(path: &str, settings: Option<&SettingsValues>, home: &str) -> String {
+    if added_account_listed(path, settings) {
+        added_account(path, home)
+    } else {
+        codex_account_sign_in_opened(path, home)
+    }
+}
+
+/// An account row's title: the email it is signed in with, then its
+/// folder; just the folder without an email (not signed in, or an API key).
+/// The Mac's `AccountTitle` matches this.
+pub fn account_title(path: &str, email: Option<&str>, home: &str) -> String {
+    let folder = claude_folder_display_path(path, home);
+    match email.map(str::trim).filter(|email| !email.is_empty()) {
+        Some(email) => format!("{email} · {folder}"),
+        None => folder,
+    }
+}
+
+/// Each account's email by its path key, from `accounts.usage`.
+pub fn account_emails(usage: Option<&AccountsUsage>) -> HashMap<String, String> {
+    usage
+        .into_iter()
+        .flat_map(|usage| &usage.accounts)
+        .filter_map(|account| {
+            let email = account.email.as_deref().filter(|email| !email.is_empty())?;
+            Some((account_path_key(&account.path), email.to_string()))
+        })
+        .collect()
 }
 
 /// Another Codex account (`codex_account.add`), in Settings › Providers ›

@@ -9,8 +9,8 @@ use super::widgets::{
     LabelStyle, Tone,
 };
 use crate::models::{
-    claude_account_sign_in_opened, claude_cloud_health_detail, claude_cloud_health_label, claude_code_sign_in_offered,
-    claude_folder_detail, claude_folder_display_path, claude_folder_removable,
+    account_emails, account_path_key, account_title, claude_account_note, claude_cloud_health_detail, claude_cloud_health_label, claude_code_sign_in_offered,
+    claude_folder_detail, claude_folder_removable,
     claude_folders_adding, claude_folders_removing, CLAUDE_CLOUD_SESSIONS_DETAIL,
     CLAUDE_CLOUD_SESSIONS_TITLE, CLAUDE_ACCOUNT_ADD, CLAUDE_ACCOUNT_ADD_HELP, CLAUDE_CODE_SIGN_IN, CLAUDE_CODE_SIGN_IN_HELP, CLAUDE_FOLDERS_ADD,
     CLAUDE_FOLDERS_ADD_HELP, CLAUDE_FOLDERS_DETAIL, CLAUDE_FOLDERS_NOT_SHARED,
@@ -115,6 +115,7 @@ impl App {
     /// and uploads, and why; folders added here can be removed here. `None`
     /// until the core reports them.
     pub(super) fn claude_folders_section(&self) -> Option<gtk::Box> {
+        let home = std::env::var("HOME").unwrap_or_default();
         let (folders, cloud, health, error, note) = self.with_state(|state| {
             let settings = state.settings.as_ref();
             (
@@ -125,7 +126,10 @@ impl App {
                     .as_ref()
                     .and_then(|status| status.claude_cloud.clone()),
                 state.claude_folders_error.clone(),
-                state.claude_account_note.clone(),
+                state
+                    .claude_account_added
+                    .as_deref()
+                    .map(|path| claude_account_note(path, settings, &home)),
             )
         });
         let folders = folders?;
@@ -198,6 +202,7 @@ impl App {
 
     fn claude_folder_rows(&self, group: &gtk::Box, folders: &[ClaudeConfigDir]) {
         let home = std::env::var("HOME").unwrap_or_default();
+        let emails = self.with_state(|state| account_emails(state.accounts_usage.usage()));
         for folder in folders {
             settings_divider(group, 62);
             let accessory = hbox(8, &[]);
@@ -223,7 +228,11 @@ impl App {
             });
             accessory.append(&switch);
             let (row, _) = settings_row(
-                &claude_folder_display_path(&folder.path, &home),
+                &account_title(
+                    &folder.path,
+                    emails.get(&account_path_key(&folder.path)).map(String::as_str),
+                    &home,
+                ),
                 &claude_folder_detail(folder),
                 "folder-symbolic",
                 Some(accessory.upcast_ref()),
@@ -363,19 +372,21 @@ impl App {
         self.call::<agent_relay_desktop_core::contract::method::ClaudeAccountAdd>(
             NoParams {},
             |app, result| {
-                let home = std::env::var("HOME").unwrap_or_default();
+                let added = result.as_ref().ok().map(|added| added.path.clone());
                 app.update_state(|state| match result {
                     Ok(added) => {
                         state.claude_folders_error = None;
-                        state.claude_account_note =
-                            Some(claude_account_sign_in_opened(&added.path, &home));
+                        state.claude_account_added = Some(added.path);
                     }
                     Err(error) => {
-                        state.claude_account_note = None;
+                        state.claude_account_added = None;
                         state.claude_folders_error = Some(error.message);
                     }
                 });
                 app.render_settings();
+                if let Some(path) = added {
+                    app.await_added_account(&path);
+                }
             },
         );
     }
@@ -404,6 +415,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::claude_account_sign_in_opened;
 
     fn folders(shared: &[bool]) -> Vec<ClaudeConfigDir> {
         shared

@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: an account you add shows in Settings, with each account's email.** After **Add Claude Account…** or **Add Codex Account…**, Settings now reads the account list again right away and every few seconds until the new folder or home shows (for up to ten minutes), and again when you come back to Agent Relay on Settings. Before, the new `~/.claude-<n>` folder did not show under Sharing or Usage, and "Finish signing in…" stayed up, until the app reconnected. Once the account shows, the note says **Added ~/.claude-2 for this account.** and its usage is read. Usage rows, and the folders under Claude Code › Sharing, now show the email each account is signed in with before its folder (`person@example.com · ~/.claude-2`): for Claude, from Claude Code's `.claude.json` (in your home folder for `~/.claude`); for Codex, as Codex itself reports it for that home. The email is read on this computer only, to show here. A folder signed in with an API key, or not signed in, shows just its folder, as before.
+
 - **macOS, Linux and Windows: a folder you unshare stays unshared when an agent's settings change fails.** If another Agent Relay app on this computer turned a Claude or Codex folder off while an agent's change was being refused, undoing that change could share the folder again. Undoing a refused change now never shares a folder again and keeps other apps' changes; anything the refused change turned off or removed stays that way.
 
 - **Relay now prompts you to renew older Desktop sign-ins on self-hosted workspaces.** On macOS, Linux and Windows, provider setup recognizes when a new browser sign-in is required.

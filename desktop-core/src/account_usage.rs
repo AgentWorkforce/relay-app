@@ -539,7 +539,13 @@ mod tests {
 
     #[test]
     fn an_account_without_an_email_leaves_it_out_of_its_answer() {
-        let usage = account("claude", Path::new("/p"), AccountUsageState::SignedOut, None, Vec::new());
+        let usage = account(
+            "claude",
+            Path::new("/p"),
+            AccountUsageState::SignedOut,
+            None,
+            Vec::new(),
+        );
         let json = serde_json::to_value(&usage).unwrap();
         assert!(json.get("email").is_none());
         let named = AccountUsage {

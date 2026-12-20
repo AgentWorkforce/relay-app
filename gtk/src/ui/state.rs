@@ -355,10 +355,11 @@ pub struct State {
     /// Why the Devin and Cursor CLI hook rows' last changes failed.
     pub hook_errors: crate::models::HookRowErrors,
     pub claude_folders_error: Option<String>,
-    /// What "Add Claude Account…" last opened, shown under the folders.
-    pub claude_account_note: Option<String>,
-    /// What "Add Codex Account…" last opened, and why it last failed.
-    pub codex_account_note: Option<String>,
+    /// The folder "Add Claude Account…" last made, whose sign-in or
+    /// arrival shows under the folders.
+    pub claude_account_added: Option<String>,
+    /// The home "Add Codex Account…" last made, and why it last failed.
+    pub codex_account_added: Option<String>,
     pub codex_account_error: Option<String>,
     /// What "Add <Provider> Account…" last opened, or why it failed, and
     /// for which provider.
@@ -367,6 +368,9 @@ pub struct State {
     /// Each account's usage (`accounts.usage`) and the Usage sections that
     /// show it, which its answer updates in place.
     pub accounts_usage: super::settings_account_usage::AccountUsageView,
+    /// Folders and homes added here that the core does not list yet, when
+    /// each added account was asked for, and when the reading for them began.
+    pub added_accounts: super::settings_added_accounts::AddedAccountsView,
     /// `None` until `settings.get` answers. What is shown: the confirmed
     /// values with every pending change applied in order.
     pub settings: Option<SettingsValues>,
