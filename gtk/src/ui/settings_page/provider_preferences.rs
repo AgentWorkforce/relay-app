@@ -180,6 +180,9 @@ impl App {
         if crate::models::provider_account_supported(id) {
             column.append(&self.provider_accounts_section(id));
         }
+        if matches!(id, "claude" | "codex") {
+            column.append(&self.account_usage_section(id));
+        }
         if id == "claude" {
             self.claude_provider_preferences(column);
         }
