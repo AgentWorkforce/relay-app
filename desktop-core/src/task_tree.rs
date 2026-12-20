@@ -11,11 +11,15 @@
 //! merged here, so the apps get one tree.
 
 use crate::contract::method;
-use crate::contract::task_tree::{TaskTreeAnswer, TaskTreeManager, TaskTreeNode, TaskTreeOutcome};
+use crate::contract::task_tree::{
+    TaskTreeAgent, TaskTreeAnswer, TaskTreeManager, TaskTreeNode, TaskTreeOutcome,
+};
 use agent_relay_node::relay::cloud_session::{segment, CloudError};
+use agent_relay_node::relay::contract::agents::LocalAgent;
 use agent_relay_node::relay::contract::answer;
 use agent_relay_node::relay::daemon::Core;
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
+use agent_relay_node::relay::state::{ProcessLiveness, WorkState};
 use serde_json::Value;
 use std::future::Future;
 
@@ -164,14 +168,17 @@ fn not_read(error: CloudError) -> Result<TaskTreeAnswer, RpcError> {
         CloudError::Status {
             status: 404 | 405 | 501,
             message,
+            ..
         } => Ok(missing(TaskTreeOutcome::Unavailable, message)),
         CloudError::Status {
             status: 401 | 403,
             message,
+            ..
         } => Ok(missing(TaskTreeOutcome::Denied, message)),
         CloudError::Status {
             status: 413,
             message,
+            ..
         } => Ok(missing(
             TaskTreeOutcome::Unavailable,
             message.or(Some("This workspace has too many tasks to show.".into())),
@@ -217,13 +224,140 @@ pub async fn call(core: &Core, method: &str, raw: Value) -> Option<Result<Value,
                 ));
             }
             let cloud = &core.plugins.cloud;
-            read(|cursor| {
+            let workspace = read(|cursor| {
                 cloud.request("GET", path(&account.workspace_id, cursor.as_deref()), None)
             })
-            .await
+            .await;
+            let local = local_tree(&core.agents_list().agents, chrono::Utc::now());
+            Ok(choose(workspace, local)?)
         })
         .await,
     )
+}
+
+/// The workspace's tree when it can say who spawned whom; else the agents
+/// spawned on this computer, when there are any; else the workspace's
+/// answer as it is, so the page can say why it is empty.
+fn choose(
+    workspace: Result<TaskTreeAnswer, RpcError>,
+    local: TaskTreeAnswer,
+) -> Result<TaskTreeAnswer, RpcError> {
+    let usable = matches!(&workspace, Ok(tree)
+        if tree.outcome == TaskTreeOutcome::Ok
+            && tree.visibility.as_deref() == Some("checked")
+            && !is_empty(tree));
+    if usable || is_empty(&local) {
+        return workspace.map(|tree| TaskTreeAnswer {
+            source: Some("workspace".into()),
+            ..tree
+        });
+    }
+    Ok(local)
+}
+
+fn is_empty(tree: &TaskTreeAnswer) -> bool {
+    tree.managers.iter().all(|m| m.tasks.is_empty())
+        && tree.unmanaged.is_empty()
+        && tree.settled.is_empty()
+}
+
+/// The agents spawned on this computer, under the agent that spawned each
+/// (`spawn.orchestrator`, its verified orchestrator or vouched requester),
+/// in the shape of the workspace's tree. An agent nobody spawned is left
+/// out; one whose spawner is only claimed is under no orchestrator; one that
+/// has ended is done work.
+pub fn local_tree(agents: &[LocalAgent], now: chrono::DateTime<chrono::Utc>) -> TaskTreeAnswer {
+    let mut tree = TaskTreeAnswer {
+        outcome: TaskTreeOutcome::Ok,
+        visibility: Some("checked".into()),
+        source: Some("local".into()),
+        ..TaskTreeAnswer::default()
+    };
+    for agent in agents {
+        let Some(spawn) = &agent.spawn else { continue };
+        let Some(by) = &spawn.orchestrator else {
+            continue;
+        };
+        let Some(key) = by.agent_id.clone().or_else(|| by.name.clone()) else {
+            continue;
+        };
+        let name = by.name.clone().unwrap_or_else(|| key.clone());
+        let running = spawn.holds_slot || spawn.process.state == ProcessLiveness::Running;
+        let ended = !running
+            && (spawn.process.state == ProcessLiveness::Exited
+                || spawn.work.state == WorkState::Completed);
+        let (status, spawn_state) = if spawn.unfinished.is_some() {
+            ("in_progress", "failed")
+        } else if ended {
+            ("settled", "released")
+        } else {
+            ("in_progress", "ready")
+        };
+        let started = chrono::DateTime::parse_from_rfc3339(&agent.registered_at)
+            .ok()
+            .map(|at| at.with_timezone(&chrono::Utc));
+        let updated = [spawn.work.at.as_deref(), spawn.process.at.as_deref()]
+            .into_iter()
+            .flatten()
+            .filter_map(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .max()
+            .map(|at| at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+            .or_else(|| Some(agent.registered_at.clone()));
+        let source = serde_json::to_value(agent.target.kind)
+            .ok()
+            .and_then(|kind| kind.as_str().map(str::to_owned));
+        let node = TaskTreeNode {
+            id: spawn
+                .task_id
+                .clone()
+                .unwrap_or_else(|| format!("agent:{}", agent.name)),
+            title: if agent.title.trim().is_empty() {
+                agent.name.clone()
+            } else {
+                agent.title.clone()
+            },
+            status: status.into(),
+            owner_agent_id: None,
+            owner_agent_name: Some(agent.alias.clone().unwrap_or_else(|| agent.name.clone())),
+            owner_address: Some(agent.address.clone()).filter(|a| !a.is_empty()),
+            reports_to: Some(TaskTreeAgent {
+                agent_id: by.agent_id.clone(),
+                agent_name: by.name.clone(),
+            }),
+            spawn_state: Some(spawn_state.into()),
+            session_id: Some(agent.target.id.clone()).filter(|id| !id.is_empty()),
+            session_source: source,
+            started_at: Some(agent.registered_at.clone()),
+            updated_at: updated,
+            elapsed_ms: started.map(|at| (now - at).num_milliseconds().max(0)),
+            ..TaskTreeNode::default()
+        };
+        if status == "settled" {
+            tree.settled.push(node);
+            continue;
+        }
+        // A parent the node could not check is never shown as confirmed.
+        if !by.verified {
+            tree.unmanaged.push(node);
+            continue;
+        }
+        match tree.managers.iter_mut().find(|m| m.agent_id == key) {
+            Some(manager) => manager.tasks.push(node),
+            None => tree.managers.push(TaskTreeManager {
+                agent_id: key,
+                agent_name: name,
+                kind: None,
+                online: agents
+                    .iter()
+                    .any(|a| by.name.as_deref() == Some(a.name.as_str()))
+                    .then_some(true),
+                tasks: vec![node],
+            }),
+        }
+    }
+    tree.managers
+        .sort_by(|a, b| a.agent_name.cmp(&b.agent_name));
+    tree
 }
 
 #[cfg(test)]

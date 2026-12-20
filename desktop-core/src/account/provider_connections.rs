@@ -1,12 +1,12 @@
 //! Read-only proof of the person's external provider connection in this workspace.
 use super::*;
+use crate::contract::tool_integrations::ToolsReport;
 use crate::mcp_settings::Binding;
 use agent_relay_node::relay::cloud_session::CloudAccess;
-use crate::contract::tool_integrations::ToolsReport;
 use std::time::{Duration, Instant};
 
-mod native;
 mod factory;
+mod native;
 
 #[derive(Default)]
 pub(super) struct Checks {
@@ -222,11 +222,14 @@ impl ExternalProof {
 // consumes its rotating token. Dropping this owned task's handle detaches it;
 // renewal and credential persistence finish even if the caller times out.
 async fn capy_workspace_proof(account: Arc<Account>, workspace_id: &str) -> CapyProof {
-    let path = format!("/workspaces/{}/capy/projects",
-        agent_relay_node::relay::cloud_session::segment(workspace_id));
-    let task = tokio::spawn(async move {
-        CloudAccess::request(account.as_ref(), "GET", path, None).await
-    });
+    let path = format!(
+        "/workspaces/{}/capy/projects",
+        agent_relay_node::relay::cloud_session::segment(workspace_id)
+    );
+    let task =
+        tokio::spawn(
+            async move { CloudAccess::request(account.as_ref(), "GET", path, None).await },
+        );
     match tokio::time::timeout(Duration::from_secs(4), task).await {
         Ok(Ok(response)) => capy_api_proof(response),
         _ => CapyProof::Unavailable,

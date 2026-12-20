@@ -16,6 +16,7 @@ fn status(status: u16, message: &str) -> CloudError {
     CloudError::Status {
         status,
         message: Some(message.into()),
+        code: None,
     }
 }
 
@@ -142,5 +143,162 @@ fn the_route_asks_for_active_and_settled_work_and_encodes_the_cursor() {
     assert_eq!(
         path("ws_1", Some("a b&c")),
         "/workspaces/ws_1/tasks/tree?include=active,settled&cursor=a+b%26c"
+    );
+}
+
+fn agent(name: &str, title: &str, spawn: Value) -> LocalAgent {
+    serde_json::from_value(serde_json::json!({
+        "added_by_session": false,
+        "address": format!("{name}@desk"),
+        "integrations": [],
+        "name": name,
+        "registered_at": "2026-12-20T17:00:00Z",
+        "target": {"kind": "codex", "id": format!("s-{name}")},
+        "title": title,
+        "spawn": spawn,
+    }))
+    .unwrap()
+}
+
+fn spawned(orchestrator: Value, process: &str, holds_slot: bool) -> Value {
+    serde_json::json!({
+        "harness": "codex",
+        "holds_slot": holds_slot,
+        "node": {"state": "reachable", "at": null},
+        "process": {"state": process, "at": "2026-12-20T17:40:00Z"},
+        "work": {"state": "working", "at": "2026-12-20T17:50:00Z"},
+        "unfinished": null,
+        "orchestrator": orchestrator,
+        "task_id": null,
+    })
+}
+
+fn at(text: &str) -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::parse_from_rfc3339(text)
+        .unwrap()
+        .with_timezone(&chrono::Utc)
+}
+
+#[test]
+fn local_agents_are_grouped_under_the_agent_that_spawned_them() {
+    let kj = serde_json::json!({"name": "kjgrok", "agent_id": "agent_kj", "verified": true});
+    let agents = vec![
+        agent(
+            "pr-triage",
+            "PR triage",
+            spawned(kj.clone(), "running", true),
+        ),
+        agent(
+            "pr-reviewer",
+            "PR reviewer",
+            spawned(kj.clone(), "exited", false),
+        ),
+        agent("me", "My own chat", Value::Null),
+        agent(
+            "helper",
+            "",
+            spawned(
+                serde_json::json!({"name": "lead", "agent_id": null, "verified": false}),
+                "running",
+                true,
+            ),
+        ),
+    ];
+    let tree = local_tree(&agents, at("2026-12-20T18:00:00Z"));
+    assert_eq!(tree.source.as_deref(), Some("local"));
+    let names: Vec<_> = tree
+        .managers
+        .iter()
+        .map(|m| m.agent_name.as_str())
+        .collect();
+    assert_eq!(names, ["kjgrok"], "my own chat spawned nobody");
+    let triage = &tree.managers[0].tasks[0];
+    assert_eq!(triage.title, "PR triage");
+    assert_eq!(triage.owner_agent_name.as_deref(), Some("pr-triage"));
+    assert_eq!(triage.owner_address.as_deref(), Some("pr-triage@desk"));
+    assert_eq!(triage.session_id.as_deref(), Some("s-pr-triage"));
+    assert_eq!(triage.session_source.as_deref(), Some("codex"));
+    assert_eq!(triage.status, "in_progress");
+    assert_eq!(triage.elapsed_ms, Some(3_600_000));
+    assert_eq!(triage.updated_at.as_deref(), Some("2026-12-20T17:50:00Z"));
+    // An agent that has ended is done work; an untitled one shows its name.
+    assert_eq!(
+        tree.settled[0].owner_agent_name.as_deref(),
+        Some("pr-reviewer")
+    );
+    // A spawner the node could not check is not a confirmed parent.
+    assert_eq!(tree.unmanaged[0].title, "helper");
+    assert_eq!(
+        tree.unmanaged[0]
+            .reports_to
+            .as_ref()
+            .and_then(|r| r.agent_name.as_deref()),
+        Some("lead")
+    );
+}
+
+#[tokio::test]
+async fn the_workspace_tree_wins_when_it_can_say_who_spawned_whom() {
+    let (workspace, _) = run(vec![Ok(page("page-one")), Ok(page("page-two"))]).await;
+    let local = local_tree(
+        &[agent(
+            "w",
+            "W",
+            spawned(
+                serde_json::json!({"name": "lead", "verified": false}),
+                "running",
+                true,
+            ),
+        )],
+        at("2026-12-20T18:00:00Z"),
+    );
+    let chosen = choose(workspace, local).unwrap();
+    assert_eq!(chosen.source.as_deref(), Some("workspace"));
+    assert_eq!(chosen.managers[0].agent_name, "relay-madre");
+}
+
+#[tokio::test]
+async fn local_spawns_stand_in_while_the_workspace_tree_cannot_show_them() {
+    let local = || {
+        local_tree(
+            &[agent(
+                "w",
+                "W",
+                spawned(
+                    serde_json::json!({"name": "lead", "verified": false}),
+                    "running",
+                    true,
+                ),
+            )],
+            at("2026-12-20T18:00:00Z"),
+        )
+    };
+    // Not deployed yet.
+    let (missing, _) = run(vec![Err(status(404, "Not found"))]).await;
+    assert_eq!(
+        choose(missing, local()).unwrap().source.as_deref(),
+        Some("local")
+    );
+    // Deployed, but every orchestrator hidden until visibility can be checked.
+    let mut unchecked = page("page-one");
+    unchecked["visibility"] = "unavailable".into();
+    unchecked["next_cursor"] = Value::Null;
+    let (unchecked, _) = run(vec![Ok(unchecked)]).await;
+    assert_eq!(
+        choose(unchecked, local()).unwrap().source.as_deref(),
+        Some("local")
+    );
+    // An outage with local spawns still shows them.
+    let (down, _) = run(vec![Err(status(503, "down"))]).await;
+    assert_eq!(
+        choose(down, local()).unwrap().source.as_deref(),
+        Some("local")
+    );
+    // With nothing spawned here, the workspace's answer stands.
+    let (missing, _) = run(vec![Err(status(404, "Not found"))]).await;
+    let empty = local_tree(&[], at("2026-12-20T18:00:00Z"));
+    assert_eq!(
+        choose(missing, empty).unwrap().outcome,
+        TaskTreeOutcome::Unavailable
     );
 }

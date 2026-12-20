@@ -137,16 +137,25 @@ async fn failed_refresh_preserves_only_the_unchanged_accepted_v2_sender() {
             code: None,
         });
         let previous_calls = methods(&f).len();
-        let error = f.ask(IN_REGISTERED, call(REGISTERED, SEND)).await.unwrap_err();
+        let error = f
+            .ask(IN_REGISTERED, call(REGISTERED, SEND))
+            .await
+            .unwrap_err();
         assert_eq!(error.code, "claude_identity_stale");
         assert_eq!(methods(&f)[previous_calls..], ["PUT"]);
         *f.cloud.failure.lock().unwrap() = None;
 
         let before = methods(&f);
-        let peer = f.ask(IN_UNREGISTERED, call(UNREGISTERED, SEND)).await.unwrap();
+        let peer = f
+            .ask(IN_UNREGISTERED, call(UNREGISTERED, SEND))
+            .await
+            .unwrap();
         assert_eq!(claims(&peer)["v"], 2);
         assert_eq!(claims(&peer)["agent_id"], "agent-second-chat");
-        let error = f.ask(IN_REGISTERED, call(REGISTERED, SEND)).await.unwrap_err();
+        let error = f
+            .ask(IN_REGISTERED, call(REGISTERED, SEND))
+            .await
+            .unwrap_err();
         assert_eq!(error.code, "claude_identity_stale");
         assert_eq!(methods(&f), before, "the refused snapshot is backed off");
     }

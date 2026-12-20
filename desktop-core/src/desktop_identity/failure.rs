@@ -61,7 +61,11 @@ impl Identities {
                 ..
             }
         );
-        if !backs_off || self.state.remember_refusal(account, generation, body, false) {
+        if !backs_off
+            || self
+                .state
+                .remember_refusal(account, generation, body, false)
+        {
             self.report_sync_failure(&error);
         }
     }
