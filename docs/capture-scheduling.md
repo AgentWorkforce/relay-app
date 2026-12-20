@@ -112,7 +112,8 @@ SDK's measured SQLite busy-handler sleep, with no fixed minimum
 and no upper clamp. Hot passes retain a 10-times-cost gap and their existing
 minimum debounce/retry interval. During an unrelated hot pass's recovery gap,
 a validated filesystem-write or recent-stat hint can borrow one exact path.
-This current-path lane has its own full cost/minimum retry pace; it alternates
+This current-path lane has its own cost/minimum retry pace, at most five seconds
+after a pass ends however long the pass took; it alternates
 between the two bounded hint classes, rotates failed attempts, and does not
 include arbitrary retained archive paths. Each borrowed attempt adds its actual
 elapsed cost times the hot duty factor to the retained background recovery debt.
@@ -125,8 +126,7 @@ is dropped. Consent changes clear both kinds of pending hints before acquisition
 
 This separates post-pass cost accounting, not in-flight acquisition. One SDK
 transcript/provider snapshot can still occupy the one capture thread atomically;
-a cancellation/retry does not prove resumable progress within it. A costly
-current-path acquisition also retains its own full recovery gap. The bounded
+a cancellation/retry does not prove resumable progress within it. The bounded
 hint windows, uncatalogued paths and atomic SDK work therefore still prevent a
 universal capture-latency guarantee. The additional lane and wall-time accounting
 are occupancy controls, not measured CPU budgets.

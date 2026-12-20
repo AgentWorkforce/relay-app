@@ -2,7 +2,7 @@
 //! "Managed by your organization." line, the status with its
 //! "Uploads in N min" label, and "Don't upload" while it waits.
 use super::*;
-use crate::models::upload_label;
+use crate::models::open_upload_label;
 use crate::ui::state::State;
 use agent_relay_desktop_core::contract::account::UploadSession;
 
@@ -76,7 +76,7 @@ fn upload_status_line(
         } else if requesting {
             "Preparing".to_string()
         } else {
-            upload_label(status, upload, crate::ui::now_ms())
+            open_upload_label(status, upload, crate::ui::now_ms())
         },
         &["caption"],
     ));

@@ -47,7 +47,9 @@ pub enum SessionUploadState {
 impl SessionUploadState {
     pub fn of(session: &UploadSession, status: Option<&StatusView>) -> SessionUploadState {
         match session.status {
-            UploadShareStatus::Uploaded => return SessionUploadState::Uploaded,
+            UploadShareStatus::Uploaded if session.read_to_end != Some(false) => {
+                return SessionUploadState::Uploaded
+            }
             UploadShareStatus::Unknown => return SessionUploadState::Unknown,
             _ => {}
         }
@@ -70,7 +72,8 @@ impl SessionUploadState {
             }
         }
         match session.status {
-            UploadShareStatus::Uploaded => SessionUploadState::Uploaded,
+            // Everything read was uploaded, but its file has newer activity.
+            UploadShareStatus::Uploaded => SessionUploadState::Queued,
             UploadShareStatus::Uploading => SessionUploadState::Uploading,
             UploadShareStatus::Queued => SessionUploadState::Queued,
             UploadShareStatus::Waiting => SessionUploadState::Waiting,
@@ -114,7 +117,7 @@ impl SessionUploadState {
             SessionUploadState::Local => "Not selected for upload. This does not remove any copy uploaded previously.",
             SessionUploadState::Preparing => "Enabled for upload. Delivery has not been confirmed yet.",
             SessionUploadState::Waiting => "Your organization uploads this session once it has been quiet for the upload window. Until then you can choose Don't upload.",
-            SessionUploadState::Queued => "Waiting for the uploader to send this session.",
+            SessionUploadState::Queued => "This session has activity that is not uploaded yet.",
             SessionUploadState::Uploading => "The uploader is sending a batch containing this session.",
             SessionUploadState::Uploaded => "The uploader reports this session is up to date.",
             SessionUploadState::Checking => "Enabled for upload. Agent Relay is still confirming whether this session is up to date.",
@@ -185,4 +188,17 @@ pub fn upload_label(state: SessionUploadState, session: &UploadSession, now_ms: 
         (SessionUploadState::Waiting, Some(until)) => uploads_in(until, now_ms),
         _ => state.icon_title().to_string(),
     }
+}
+
+/// The open session's upload line: [`upload_label`], which also says when
+/// nothing would be lost by closing the computer now.
+pub fn open_upload_label(
+    state: SessionUploadState,
+    session: &UploadSession,
+    now_ms: i64,
+) -> String {
+    if state == SessionUploadState::Uploaded && session.read_to_end == Some(true) {
+        return "Uploaded, safe to close this computer".into();
+    }
+    upload_label(state, session, now_ms)
 }

@@ -149,7 +149,7 @@ struct LocalSessionSidebar: View {
                         let state = model.uploadState(for: upload)
                         HStack(spacing: 6) {
                             SessionStatusCell(state: state, stopping: model.stoppingUploads.contains(upload.id))
-                            Text(model.stoppingUploads.contains(upload.id) ? "Deleting…" : state.label(for: upload))
+                            Text(model.stoppingUploads.contains(upload.id) ? "Deleting…" : state.openLabel(for: upload))
                         }.foregroundStyle(CloudTheme.secondary)
                         // Only while the session waits in the organization's upload window.
                         if state == .waiting && !model.stoppingUploads.contains(upload.id) {

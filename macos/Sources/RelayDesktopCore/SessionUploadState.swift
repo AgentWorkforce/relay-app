@@ -24,7 +24,7 @@ public enum SessionUploadState: String, CaseIterable {
     }
 
     public init(session: UploadSession, gate: UploaderGate) {
-        if session.status == .uploaded { self = .uploaded; return }
+        if session.status == .uploaded && session.readToEnd != false { self = .uploaded; return }
         if session.status == .unknown { self = .unknown; return }
         if !session.included { self = .local; return }
         if gate.paused { self = .paused; return }
@@ -36,7 +36,8 @@ public enum SessionUploadState: String, CaseIterable {
         default: break
         }
         switch session.status {
-        case .uploaded: self = .uploaded
+        // Everything read was uploaded, but its file has newer activity.
+        case .uploaded: self = .queued
         case .uploading: self = .uploading
         case .queued: self = .queued
         case .waiting: self = .waiting
@@ -87,7 +88,7 @@ public enum SessionUploadState: String, CaseIterable {
         case .local: return "Not selected for upload. This does not remove any copy uploaded previously."
         case .preparing: return "Enabled for upload. Delivery has not been confirmed yet."
         case .waiting: return "Your organization uploads this session once it has been quiet for the upload window. Until then you can choose Don't upload."
-        case .queued: return "Waiting for the uploader to send this session."
+        case .queued: return "This session has activity that is not uploaded yet."
         case .uploading: return "The uploader is sending a batch containing this session."
         case .uploaded: return "The uploader reports this session is up to date."
         case .checking: return "Enabled for upload. Agent Relay is still confirming whether this session is up to date."
@@ -126,6 +127,13 @@ public enum SessionUploadState: String, CaseIterable {
             return Self.uploadsIn(untilMs: until, nowMs: Int64(now.timeIntervalSince1970 * 1000))
         }
         return iconTitle
+    }
+
+    /// The open session's upload line: `label(for:)`, which also says when
+    /// nothing would be lost by closing the computer now.
+    public func openLabel(for session: UploadSession, now: Date = Date()) -> String {
+        if self == .uploaded && session.readToEnd == true { return "Uploaded, safe to close this computer" }
+        return label(for: session, now: now)
     }
 }
 

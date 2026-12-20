@@ -1,5 +1,6 @@
 use super::*;
 mod proof_cache;
+mod read_position;
 #[path = "../../session_query/observation.rs"]
 pub(super) mod query_observation;
 #[derive(Args)]
@@ -87,6 +88,18 @@ pub(super) fn session_rows_selected_cached_within(
             .map(|(_, identity, included, _, _, _, _)| (identity.clone(), *included))
             .collect::<Vec<_>>(),
     )?;
+    // Before the proofs below: activity captured after this is in the store by
+    // the time they are read, so a session read to its end and uploaded had
+    // nothing left to send at this moment.
+    let mut read_to_end = HashMap::new();
+    for (_, identity, included, _, _, _, _) in &listed {
+        if *included {
+            read_to_end.insert(
+                identity.clone(),
+                read_position::read_to_end(&conn, &families[identity])?,
+            );
+        }
+    }
     // Keyed pages use the collector's normalized identity index. Legacy
     // prefix clients retain compatibility before this collector has upgraded.
     let pending = if keys.is_some() {
@@ -143,6 +156,9 @@ pub(super) fn session_rows_selected_cached_within(
             "first_activity_ms":session.first_activity_ms,"last_activity_ms":last_activity_ms,
             "is_agent":is_agent,"host":conductor::host(session.cwd.as_deref()),"originator":session.originator,"title":title(&session),"included":included,"status":state});
         hold.mark(&mut row, state);
+        if let Some(read) = read_to_end.get(&identity).copied().flatten() {
+            row["read_to_end"] = json!(read);
+        }
         rows.push(serde_json::to_value(query_observation::ObservedSession {
             session: row,
             observation,

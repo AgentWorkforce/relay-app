@@ -13434,6 +13434,10 @@ public struct UploadSession: Codable, Equatable, Hashable, Sendable {
     /// Stable local project identity. An empty value means the cwd is relay
     /// infrastructure; absence is kept for compatibility with older cores.
     public let project: String?
+    /// Whether everything in the session's file had been read when this row
+    /// was listed. `status` covers only what was read, so `uploaded` with
+    /// `false` still has activity to send. Absent when it is not known.
+    public let readToEnd: Bool?
     /// Explicit reasoning effort reported by the harness; absent means unknown.
     public let reasoningEffort: String?
     public let sessionId: String
@@ -13445,7 +13449,7 @@ public struct UploadSession: Codable, Equatable, Hashable, Sendable {
     /// the session uploads (Unix milliseconds), unless it is kept back first.
     public let uploadHoldUntilMs: Int64?
 
-    public init(avatar: SessionAvatar? = nil, cwd: String? = nil, firstActivityMs: Int64? = nil, gitBranch: String? = nil, host: String? = nil, included: Bool, isAgent: Bool, lastActivityMs: Int64? = nil, models: [String]? = nil, originator: String? = nil, project: String? = nil, reasoningEffort: String? = nil, sessionId: String, source: String, status: UploadShareStatus, title: String, uploadHoldUntilMs: Int64? = nil) {
+    public init(avatar: SessionAvatar? = nil, cwd: String? = nil, firstActivityMs: Int64? = nil, gitBranch: String? = nil, host: String? = nil, included: Bool, isAgent: Bool, lastActivityMs: Int64? = nil, models: [String]? = nil, originator: String? = nil, project: String? = nil, readToEnd: Bool? = nil, reasoningEffort: String? = nil, sessionId: String, source: String, status: UploadShareStatus, title: String, uploadHoldUntilMs: Int64? = nil) {
         self.avatar = avatar
         self.cwd = cwd
         self.firstActivityMs = firstActivityMs
@@ -13457,6 +13461,7 @@ public struct UploadSession: Codable, Equatable, Hashable, Sendable {
         self.models = models
         self.originator = originator
         self.project = project
+        self.readToEnd = readToEnd
         self.reasoningEffort = reasoningEffort
         self.sessionId = sessionId
         self.source = source
@@ -13477,6 +13482,7 @@ public struct UploadSession: Codable, Equatable, Hashable, Sendable {
         case models
         case originator
         case project
+        case readToEnd = "read_to_end"
         case reasoningEffort = "reasoning_effort"
         case sessionId = "session_id"
         case source
@@ -13498,6 +13504,7 @@ public struct UploadSession: Codable, Equatable, Hashable, Sendable {
         self.models = try c.decodeIfPresent([String].self, forKey: .models)
         self.originator = try c.decodeIfPresent(String.self, forKey: .originator)
         self.project = try c.decodeIfPresent(String.self, forKey: .project)
+        self.readToEnd = try c.decodeIfPresent(Bool.self, forKey: .readToEnd)
         self.reasoningEffort = try c.decodeIfPresent(String.self, forKey: .reasoningEffort)
         self.sessionId = try c.decode(String.self, forKey: .sessionId)
         self.source = try c.decode(String.self, forKey: .source)
@@ -13519,6 +13526,7 @@ public struct UploadSession: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.models, forKey: .models)
         try c.encodeIfPresent(self.originator, forKey: .originator)
         try c.encodeIfPresent(self.project, forKey: .project)
+        try c.encodeIfPresent(self.readToEnd, forKey: .readToEnd)
         try c.encodeIfPresent(self.reasoningEffort, forKey: .reasoningEffort)
         try c.encode(self.sessionId, forKey: .sessionId)
         try c.encode(self.source, forKey: .source)

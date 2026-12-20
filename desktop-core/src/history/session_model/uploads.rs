@@ -12,7 +12,7 @@ mod stages;
 pub use stages::{stage_headline, StageAction, StageState, UploadStage};
 use stages::stage_detail;
 mod session_state;
-pub use session_state::{upload_label, uploads_in, SessionUploadState};
+pub use session_state::{open_upload_label, upload_label, uploads_in, SessionUploadState};
 mod capture;
 use capture::capture_is_paused;
 pub use capture::{capture_detail, capture_fraction, capture_headline, capture_is_active};
@@ -543,7 +543,7 @@ pub fn uploaded_session_url(
     session: &UploadSession,
     workspace: Option<&str>,
 ) -> Option<String> {
-    (SessionUploadState::of(session, None) == SessionUploadState::Uploaded)
+    (session.status == UploadShareStatus::Uploaded)
         .then(|| {
             cloud_session_url(site_url, &session.session_id, Some(&session.source), workspace)
         })
@@ -1009,8 +1009,41 @@ pub(super) mod tests {
             uploaded_session_url("https://agentrelay.com", &uploaded, Some("w")).as_deref(),
             Some("https://agentrelay.com/cloud/dashboard/sessions/one?source=codex&workspace=w")
         );
+        let newer = row(json!({"session_id": "one", "included": true, "status": "uploaded",
+            "read_to_end": false}));
+        assert!(uploaded_session_url("https://agentrelay.com", &newer, Some("w")).is_some());
         let local = row(json!({"session_id": "one"}));
         assert!(uploaded_session_url("https://agentrelay.com", &local, Some("w")).is_none());
+    }
+
+    #[test]
+    fn only_a_session_read_to_its_end_is_safe_to_close() {
+        let shown = |read_to_end: Value| {
+            let mut session = json!({"included": true, "status": "uploaded"});
+            if !read_to_end.is_null() {
+                session["read_to_end"] = read_to_end;
+            }
+            let session = row(session);
+            let state = SessionUploadState::of(&session, None);
+            (state, open_upload_label(state, &session, 0))
+        };
+        assert_eq!(
+            shown(json!(true)),
+            (
+                SessionUploadState::Uploaded,
+                "Uploaded, safe to close this computer".to_string()
+            )
+        );
+        // Newer activity is still in its file.
+        assert_eq!(
+            shown(json!(false)),
+            (SessionUploadState::Queued, "Queued".to_string())
+        );
+        // An older helper, or a provider without a transcript file.
+        assert_eq!(
+            shown(Value::Null),
+            (SessionUploadState::Uploaded, "Uploaded".to_string())
+        );
     }
 
     #[test]

@@ -1510,7 +1510,10 @@ metadata budget and never hydrate or upload a transcript.
 
 Upload status sits beside the switch in the single Upload column. Local-only icons are muted; uploaded
 checkmarks use subdued neutral color. Hover labels read “Local only”, “Uploading…”,
-or “Uploaded” (other states retain their specific labels). Uploading animates an
+or “Uploaded” (other states retain their specific labels). A Claude Code or Codex
+session reads “Uploaded” only once everything in its file was read and delivered;
+with newer activity still in the file it reads “Queued”. The open session then says
+“Uploaded, safe to close this computer”. Uploading animates an
 upward accent fill, with a steady arrow for reduced motion. The sweep represents
 activity, not a percentage: the core does not report per-session byte/record
 completion. Accessibility keeps the status available without hovering.

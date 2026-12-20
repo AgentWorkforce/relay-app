@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: see when it is safe to close your computer.** An open Claude Code or Codex session says “Uploaded, safe to close this computer” once everything in it so far is uploaded. A session with newer activity still to send now shows “Queued” instead of “Uploaded”.
+
 - **macOS, Linux and Windows: session activity uploads as it happens.** New activity goes out in its own small upload as soon as it is captured, ahead of any history still uploading. Capture also checks for new activity more often, so it uses a little more CPU while sessions are writing. A slow pass on a busy computer no longer holds back an open session for minutes.
 
 - **macOS, Linux and Windows: Agent Relay's tools work in every Codex account.** Agent Relay now adds its hosted MCP server, with its own header helper, to each shared Codex home it watches (such as one made by **Add Codex Account…**), not only `~/.codex`. A Codex home you stop sharing gets nothing, and the entry it had while shared is taken out. Removing Agent Relay from Codex takes it out of every home.

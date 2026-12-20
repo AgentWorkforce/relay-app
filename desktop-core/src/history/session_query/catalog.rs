@@ -425,6 +425,7 @@ impl CatalogIndex {
                 crate::contract::account::UploadShareStatus::NotShared
             },
             upload_hold_until_ms: None,
+            read_to_end: None,
         }
     }
 }

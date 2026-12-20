@@ -1580,7 +1580,7 @@ impl App {
             ));
         }
         if let [session] = rows.as_slice() {
-            if SessionUploadState::of(session, None) == SessionUploadState::Uploaded {
+            if session.status == agent_relay_desktop_core::contract::account::UploadShareStatus::Uploaded {
                 if !items.is_empty() {
                     items.push(("-".into(), None));
                 }

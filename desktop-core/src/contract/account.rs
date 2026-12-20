@@ -503,6 +503,11 @@ pub struct UploadSession {
     /// the session uploads (Unix milliseconds), unless it is kept back first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload_hold_until_ms: Option<i64>,
+    /// Whether everything in the session's file had been read when this row
+    /// was listed. `status` covers only what was read, so `uploaded` with
+    /// `false` still has activity to send. Absent when it is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_to_end: Option<bool>,
 }
 
 /// Provider-native profile settings; desktop clients own rendering and motion.

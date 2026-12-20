@@ -71,6 +71,18 @@ final class ViewModelTests: XCTestCase {
         XCTAssertFalse(SessionUploadFilter.pending.matches(.checking))
     }
 
+    func testOnlyASessionReadToItsEndIsSafeToClose() {
+        func shown(_ readToEnd: Bool?) -> (SessionUploadState, String) {
+            let session = UploadSession(included: true, isAgent: false, readToEnd: readToEnd, sessionId: "a",
+                                        source: "claude", status: .uploaded, title: "A")
+            let state = SessionUploadState(session: session, status: nil)
+            return (state, state.openLabel(for: session))
+        }
+        XCTAssertTrue(shown(true) == (.uploaded, "Uploaded, safe to close this computer"))
+        XCTAssertTrue(shown(false) == (.queued, "Queued"))
+        XCTAssertTrue(shown(nil) == (.uploaded, "Uploaded"))
+    }
+
     /// The status pill's glyph and pipeline bar; Linux draws the same
     /// glyphs by these names (`SessionUploadState::symbol`).
     func testRowStatesNameTheirGlyphAndProgress() {

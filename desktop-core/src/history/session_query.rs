@@ -152,6 +152,7 @@ fn enrich_upload(row: &mut LocalSessionRow, upload: Option<&UploadSession>) {
     if let Some((current, upload)) = row.upload.as_mut().zip(upload) {
         current.status = upload.status;
         current.upload_hold_until_ms = upload.upload_hold_until_ms;
+        current.read_to_end = upload.read_to_end;
         current.included = upload.included;
         current.avatar = upload.avatar.clone();
     }
