@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS, Linux and Windows: a folder you unshare stays unshared when an agent's settings change fails.** If another Agent Relay app on this computer turned a Claude or Codex folder off while an agent's change was being refused, undoing that change could share the folder again. Undoing a refused change now never shares a folder again and keeps other apps' changes; anything the refused change turned off or removed stays that way.
+- **macOS, Linux and Windows: undoing an agent's refused settings change no longer shares a folder again.** When an agent's change to Claude or Codex folders is refused, undoing it never shares a folder again or brings back one that was removed, leaves what the refused change itself turned off or removed in place, and keeps changes other Agent Relay apps on this computer made in the meantime that it can detect.
 
 - **Relay now prompts you to renew older Desktop sign-ins on self-hosted workspaces.** On macOS, Linux and Windows, provider setup recognizes when a new browser sign-in is required.
 - **macOS, Linux and Windows: chats from every Codex account go on the relay.** Agent Relay now watches each Codex home, not only `~/.codex`: the `.codex-<name>` folders beside it that hold a Codex login or Codex's state (such as one made by **Add Codex Account…**), homes listed in `AGENT_RELAY_CODEX_HOMES` and the `CODEX_HOME` of a running Codex. Each is shared unless you turn it off, and messages to a Codex chat are delivered through the home it runs in. On Linux, a Codex installed under any watched home is trusted too.
