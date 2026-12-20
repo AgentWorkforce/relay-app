@@ -95,3 +95,39 @@ fn uploaded_activity_is_told_apart_from_activity_still_in_the_file() {
         );
     }
 }
+
+#[test]
+fn positions_that_cannot_be_read_are_unknown() {
+    let (dir, _config) = fixture(SharingMode::All);
+    let conn = db(dir.path()).unwrap();
+    let path = dir.path().join("old.jsonl");
+    fs::write(&path, "{}\n").unwrap();
+    let evidence = delivery::test_evidence(&conn);
+    evidence
+        .execute(
+            "UPDATE sessions SET raw_path=?1 WHERE session_id='old'",
+            [path.to_str().unwrap()],
+        )
+        .unwrap();
+    evidence
+        .execute(
+            "INSERT INTO transcript_cursors(source,locator,committed_offset,updated_ms)
+             VALUES('claude',?1,3,1)",
+            [path.to_str().unwrap()],
+        )
+        .unwrap();
+    let old = [SessionIdentity {
+        source: "claude".into(),
+        session_id: "old".into(),
+    }];
+    assert_eq!(super::read_to_end(&conn, &old), Some(true));
+    // A column the history library renamed.
+    evidence
+        .execute(
+            "ALTER TABLE transcript_cursors RENAME COLUMN committed_offset TO moved",
+            [],
+        )
+        .unwrap();
+    let conn = db(dir.path()).unwrap();
+    assert_eq!(super::read_to_end(&conn, &old), None);
+}

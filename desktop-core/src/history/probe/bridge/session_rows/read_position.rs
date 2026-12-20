@@ -7,17 +7,19 @@ use rusqlite::OptionalExtension;
 /// `Some(true)` when every member of `family` was read to the end of its file,
 /// `Some(false)` when one has unread activity, `None` when that is not known:
 /// a provider that keeps no transcript file, a file that cannot be read, or a
-/// session with no recorded position.
-pub(super) fn read_to_end(conn: &Connection, family: &[SessionIdentity]) -> Result<Option<bool>> {
+/// session with no recorded position. The positions are the history library's
+/// own tables, so failing to read them is also unknown: it must not cost the
+/// listing its rows.
+pub(super) fn read_to_end(conn: &Connection, family: &[SessionIdentity]) -> Option<bool> {
     let mut all = Some(true);
     for member in family {
-        match member_read_to_end(conn, member)? {
+        match member_read_to_end(conn, member).unwrap_or(None) {
             Some(true) => {}
-            Some(false) => return Ok(Some(false)),
+            Some(false) => return Some(false),
             None => all = None,
         }
     }
-    Ok(all)
+    all
 }
 
 fn member_read_to_end(conn: &Connection, member: &SessionIdentity) -> Result<Option<bool>> {

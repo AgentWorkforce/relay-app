@@ -96,7 +96,7 @@ pub(super) fn session_rows_selected_cached_within(
         if *included {
             read_to_end.insert(
                 identity.clone(),
-                read_position::read_to_end(&conn, &families[identity])?,
+                read_position::read_to_end(&conn, &families[identity]),
             );
         }
     }
