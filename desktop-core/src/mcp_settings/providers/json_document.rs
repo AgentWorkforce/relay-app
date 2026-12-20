@@ -23,7 +23,7 @@ fn route(provider: Provider, value: &Value) -> Result<Vec<&'static str>> {
             }
             Ok(vec!["mcp"])
         }
-        Provider::OpenCodeV2 | Provider::OpenClaw => Ok(vec!["mcp", "servers"]),
+        Provider::OpenCodeV2 | Provider::OpenClaw | Provider::ZCode => Ok(vec!["mcp", "servers"]),
         Provider::Muse => {
             if value.get("mcpServers").is_some() && value.get("mcp_servers").is_some() {
                 return Err("Muse has conflicting MCP configuration schemas".into());

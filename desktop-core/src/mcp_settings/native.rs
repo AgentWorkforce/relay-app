@@ -8,6 +8,7 @@ use std::{
 };
 pub(crate) mod copilot;
 mod discovery;
+pub(super) use discovery::override_key;
 mod installation;
 #[cfg(test)]
 mod tests;
@@ -372,6 +373,9 @@ impl Installer {
             "openclaw" => vec![file(Provider::OpenClaw, &locations.openclaw)],
             "hermes" => vec![file(Provider::Hermes, &locations.hermes)],
             "droid" => vec![file(Provider::Droid, &locations.droid)],
+            "command-code" => vec![file(Provider::CommandCode, &locations.command_code)],
+            "deepseek" => vec![file(Provider::DeepSeek, &locations.deepseek)],
+            "zcode" => self.zcode_files(),
             "opencode" => self.opencode_files()?,
             "devin" => {
                 let modern = self
@@ -405,6 +409,29 @@ impl Installer {
             return Err("Development provider configuration is outside its private profile".into());
         }
         Ok(files)
+    }
+
+    /// ZCode Desktop reads its own configuration while that names any server,
+    /// and `~/.agents/mcp.json` only otherwise, so an Agent Relay server added
+    /// to its own file would hide every server in the shared one. Ours goes in
+    /// its own file unless that has no other server and the shared file has
+    /// some; the other file, when present, is cleared of ours.
+    fn zcode_files(&self) -> Vec<ProviderFile> {
+        let locations = &self.native.locations;
+        let own = ProviderFile::new(Provider::ZCode, locations.zcode.clone());
+        let shared = ProviderFile::new(Provider::ZCodeShared, locations.zcode_shared.clone());
+        let names = |file: &ProviderFile| file.server_names().unwrap_or_default();
+        let others_in_own = names(&own).iter().any(|name| name != NAME);
+        let (primary, other) = if !others_in_own && !names(&shared).is_empty() {
+            (shared, own)
+        } else {
+            (own, shared)
+        };
+        let mut files = vec![primary];
+        if other.path.exists() {
+            files.push(other);
+        }
+        files
     }
 
     fn opencode_files(&self) -> Result<Vec<ProviderFile>, String> {

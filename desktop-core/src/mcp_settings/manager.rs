@@ -22,6 +22,9 @@ pub(super) const TOOLS: &[(&str, &str)] = &[
     ("openclaw", "OpenClaw"),
     ("hermes", "Hermes"),
     ("droid", "Factory Droid"),
+    ("command-code", "Command Code"),
+    ("zcode", "ZCode Desktop"),
+    ("deepseek", "DeepSeek Harness"),
     ("factory", "Factory"),
     ("copilot", "GitHub Copilot"),
     ("amp", "Amp"),
@@ -29,7 +32,18 @@ pub(super) const TOOLS: &[(&str, &str)] = &[
 
 /// Providers set up from a native config file with an app-issued credential.
 pub(super) const CREDENTIAL_PROVIDERS: &[&str] = &[
-    "cursor", "opencode", "grok", "devin", "muse", "pi", "openclaw", "hermes", "droid",
+    "cursor",
+    "opencode",
+    "grok",
+    "devin",
+    "muse",
+    "pi",
+    "openclaw",
+    "hermes",
+    "droid",
+    "command-code",
+    "zcode",
+    "deepseek",
 ];
 
 impl Installer {

@@ -44,7 +44,17 @@ fn all_native_providers_share_app_authorization_without_a_helper_or_separate_log
     let root = tempfile::tempdir().unwrap();
     let app = installer(root.path());
     let ids = [
-        "grok", "opencode", "devin", "muse", "openclaw", "hermes", "pi", "droid",
+        "grok",
+        "opencode",
+        "devin",
+        "muse",
+        "openclaw",
+        "hermes",
+        "pi",
+        "droid",
+        "command-code",
+        "zcode",
+        "deepseek",
     ];
     let binding = binding("alice");
     app.select(

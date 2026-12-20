@@ -31,9 +31,27 @@ impl Versions {
     }
 }
 
+/// Providers found by an executable named like their id. Command Code's
+/// package installs `command-code` beside its short `cmd`/`cmdc` names, and
+/// that one is never a shell. ZCode Desktop and DeepSeek Harness are found by
+/// their folders instead (`native_detected`): ZCode is an app, and `dsh` is
+/// also a common shell's name.
 const IDS: &[&str] = &[
-    "grok", "opencode", "devin", "muse", "pi", "openclaw", "hermes", "droid",
+    "grok",
+    "opencode",
+    "devin",
+    "muse",
+    "pi",
+    "openclaw",
+    "hermes",
+    "droid",
+    "command-code",
 ];
+
+/// The `RELAY_DESKTOP_<ID>` variable that points at a provider's executable.
+pub(in crate::mcp_settings) fn override_key(id: &str) -> String {
+    format!("RELAY_DESKTOP_{}", id.to_uppercase().replace('-', "_"))
+}
 
 /// On Windows these commands are only looked up on PATH: their installers
 /// have no fixed per-user directory there, so nothing else is guessed.
@@ -79,7 +97,7 @@ impl Search {
         let overrides = IDS
             .iter()
             .filter_map(|id| {
-                let key = format!("RELAY_DESKTOP_{}", id.to_uppercase());
+                let key = override_key(id);
                 env(&key)
                     .filter(|value| !value.trim().is_empty())
                     .map(|value| (id.to_string(), PathBuf::from(value)))
@@ -167,9 +185,39 @@ impl Installer {
             "cursor" => super::external::cursor_installed(&self.native.cursor_detection_home),
             "copilot" => self.native.copilot.detect().ready(),
             antigravity::ID => self.antigravity_detected(),
+            "zcode" => zcode_installed(&self.native.cursor_detection_home),
+            "deepseek" => has_entry_besides(
+                &self.native.cursor_detection_home.join(".dsh"),
+                "cordis.patch.yml",
+            ),
             _ => self.native.executables.resolve(id).is_some(),
         }
     }
+}
+
+/// Whether `dir` holds anything but `ours`, the file the app writes there
+/// itself: installing a provider must not make it look installed.
+fn has_entry_besides(dir: &Path, ours: &str) -> bool {
+    fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .flatten()
+            .any(|entry| entry.file_name() != std::ffi::OsStr::new(ours))
+    })
+}
+
+/// ZCode Desktop has run here: its data folder holds more than the CLI
+/// config the app writes, or its app is in place on macOS.
+fn zcode_installed(home: &Path) -> bool {
+    let data = home.join(".zcode");
+    has_entry_besides(&data, "cli")
+        || has_entry_besides(&data.join("cli"), "config.json")
+        || (cfg!(target_os = "macos")
+            && [
+                Path::new("/Applications/ZCode.app").to_path_buf(),
+                home.join("Applications/ZCode.app"),
+            ]
+            .iter()
+            .any(|path| path.is_dir()))
 }
 
 #[cfg(test)]
@@ -244,5 +292,56 @@ mod tests {
             search.all().get("droid").map(PathBuf::as_path),
             Some(command.as_path())
         );
+    }
+
+    #[test]
+    fn command_code_resolves_by_its_long_name_and_its_override_uses_an_underscore() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path().join("home");
+        let applications = root.path().join("Applications");
+        assert_eq!(override_key("command-code"), "RELAY_DESKTOP_COMMAND_CODE");
+        let bin = root.path().join("custom");
+        fs::create_dir_all(&bin).unwrap();
+        let command = bin.join(if cfg!(windows) {
+            "command-code.exe"
+        } else {
+            "command-code"
+        });
+        fs::write(&command, "fixture executable").unwrap();
+        agent_relay_node::platform::fs::set_mode(&command, 0o700).unwrap();
+        let value = command.to_string_lossy().into_owned();
+        let env = |key: &str| (key == "RELAY_DESKTOP_COMMAND_CODE").then(|| value.clone());
+        let search = Search::with_applications(&home, &env, &applications);
+        assert_eq!(
+            search.resolve("command-code").as_deref(),
+            Some(command.as_path())
+        );
+        // A bare `cmd` is never taken for Command Code.
+        let shell = home
+            .join(".local/bin")
+            .join(if cfg!(windows) { "cmd.exe" } else { "cmd" });
+        fs::create_dir_all(shell.parent().unwrap()).unwrap();
+        fs::write(&shell, "fixture executable").unwrap();
+        agent_relay_node::platform::fs::set_mode(&shell, 0o700).unwrap();
+        let search = Search::with_applications(&home, &|_| None, &applications);
+        assert_eq!(search.resolve("command-code"), None);
+    }
+
+    #[test]
+    fn the_files_the_app_writes_do_not_count_as_an_installation() {
+        let home = tempfile::tempdir().unwrap();
+        let home = home.path();
+        fs::create_dir_all(home.join(".zcode/cli")).unwrap();
+        fs::write(home.join(".zcode/cli/config.json"), "{}").unwrap();
+        fs::create_dir_all(home.join(".dsh")).unwrap();
+        fs::write(home.join(".dsh/cordis.patch.yml"), "[]").unwrap();
+        if !cfg!(target_os = "macos") {
+            assert!(!zcode_installed(home));
+        }
+        assert!(!has_entry_besides(&home.join(".dsh"), "cordis.patch.yml"));
+        fs::create_dir_all(home.join(".zcode/logs")).unwrap();
+        fs::create_dir_all(home.join(".dsh/sessions")).unwrap();
+        assert!(zcode_installed(home));
+        assert!(has_entry_besides(&home.join(".dsh"), "cordis.patch.yml"));
     }
 }

@@ -53,16 +53,24 @@ impl Clients {
             config.home.to_string_lossy().into_owned(),
         );
         for id in [
-            "grok", "opencode", "devin", "muse", "pi", "openclaw", "hermes", "droid",
+            "grok",
+            "opencode",
+            "devin",
+            "muse",
+            "pi",
+            "openclaw",
+            "hermes",
+            "droid",
+            "command-code",
         ] {
-            let key = format!("RELAY_DESKTOP_{}", id.to_uppercase());
+            let key = native::override_key(id);
             if let Some(value) = config.env.get(&key) {
                 env.insert(key, value.clone());
             }
         }
         for (id, executable) in native::machine_executables(&config.home, &lookup) {
             env.insert(
-                format!("RELAY_DESKTOP_{}", id.to_uppercase()),
+                native::override_key(&id),
                 executable.to_string_lossy().into_owned(),
             );
         }
@@ -82,6 +90,7 @@ impl Clients {
             ("OPENCODE_CONFIG_DIR", ".config/opencode"),
             ("PI_CODING_AGENT_DIR", ".pi/agent"),
             ("PASEO_HOME", ".paseo"),
+            ("DSH_HOME", ".dsh"),
         ] {
             env.insert(
                 key.into(),
@@ -454,6 +463,10 @@ fn safe_profiles(root: &Path) -> bool {
             "mcp/clients/.pi",
             "mcp/clients/.hermes",
             "mcp/clients/.factory",
+            "mcp/clients/.commandcode",
+            "mcp/clients/.zcode",
+            "mcp/clients/.agents",
+            "mcp/clients/.dsh",
             "mcp/clients/.openclaw",
             "mcp/clients/AppData",
         ]

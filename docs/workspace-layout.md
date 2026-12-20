@@ -2010,7 +2010,7 @@ kept app login is required: an environment-only `CLOUD_API_ACCESS_TOKEN` cannot
 substitute. Remove a
 differing `CLOUD_API_ACCESS_TOKEN` override so the desktop and hosted client use
 the same credential. No local MCP server or replacement toolset is installed.
-Grok, OpenCode, Devin, Muse, Pi, OpenClaw and Hermes have native global installers.
+Grok, OpenCode, Devin, Muse, Pi, OpenClaw, Hermes, Factory Droid, Command Code, ZCode Desktop and DeepSeek Harness have native global installers.
 The app creates a separate opaque credential for each provider, restricted to
 this hosted MCP endpoint and bound to the retained desktop login, account and
 workspace. Credentials persist in owner-only storage before issuance, making
@@ -2115,10 +2115,17 @@ entries and duplicate aliases are replaced by the canonical `agent-relay` hosted
 connection. Native Copilot uses the separator-free `agentrelay` name, while
 legacy VS Code uses `relayhistory`. Copilot migrates only marked HTTP entries
 or recognized legacy commands; unmarked same-endpoint entries and foreign aliases
-are preserved. Grok, OpenCode, Devin, Muse, Pi, OpenClaw and Hermes also receive
+are preserved. Grok, OpenCode, Devin, Muse, Pi, OpenClaw, Hermes, Factory Droid, Command Code, ZCode Desktop and DeepSeek Harness also receive
 global hosted MCP configuration authenticated by the app’s Agent Relay sign-in.
 Their native configuration formats and environment overrides are respected;
-Pi uses its native global extension registration API.
+Pi uses its native global extension registration API. Command Code gets an
+HTTP server in `~/.commandcode/mcp.json`. ZCode Desktop reads
+`~/.agents/mcp.json` only while its own `~/.zcode/cli/config.json` names no
+server, so the entry goes in ZCode's own file unless that has no other server
+and the shared file has some, and it is taken out of the other file. DeepSeek
+Harness gets one marked `@deepseek-ai/dsh-mcp-client` entry in
+`$DSH_HOME/cordis.patch.yml` (default `~/.dsh`); every other line is kept, and a
+file that is not a top-level list of patches is left unchanged.
 Uninstall persists an opt-out across restarts and sign-ins.
 
 An installed configuration is reported separately from verification of tools in
@@ -2491,7 +2498,7 @@ and `CODEX_SQLITE_HOME`; the short private path lets the native control socket
 work on macOS and keeps the same isolated profile layout on Linux and Windows.
 The helper explicitly targets that development core socket. Normal provider
 credentials and settings are not copied; use the development profile when
-starting test chats. Grok, OpenCode, Devin, Muse, Pi, OpenClaw and Hermes
+starting test chats. Grok, OpenCode, Devin, Muse, Pi, OpenClaw, Hermes, Factory Droid, Command Code, ZCode Desktop and DeepSeek Harness
 also write only inside their development profiles. See the root README for the macOS test commands.
 
 Session-opening setup opens the affected provider’s settings page directly. A failed

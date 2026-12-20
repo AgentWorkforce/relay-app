@@ -300,6 +300,7 @@ mod tests {
     fn missing_setup_is_an_agent_relay_gap_not_an_account_or_mcp_restriction() {
         for id in [
             "grok", "opencode", "devin", "muse", "pi", "openclaw", "hermes", "droid",
+            "command-code", "zcode", "deepseek",
         ] {
             let mut tool = provider();
             tool.id = id.into();

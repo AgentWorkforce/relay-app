@@ -217,7 +217,10 @@ final class ProvidersTests: XCTestCase {
     }
 
     func testMissingProviderSetupIsNotReportedAsAnAccountOrMCPRestriction() {
-        for id in ["grok", "opencode", "devin", "muse", "pi", "openclaw", "hermes", "droid"] {
+        for id in [
+            "grok", "opencode", "devin", "muse", "pi", "openclaw", "hermes", "droid", "command-code", "zcode",
+            "deepseek",
+        ] {
             for health in ["ready", "sign_in_required"] {
                 let shown = ProviderConnectionPresentation(
                     provider(id, selected: false, state: "unavailable", supported: false), health: health)

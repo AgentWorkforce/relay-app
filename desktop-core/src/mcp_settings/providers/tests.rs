@@ -555,3 +555,178 @@ fn droid_config_lives_in_factory_home_and_follows_the_override() {
     );
     assert_eq!(resolve(Some("~")), default);
 }
+
+#[test]
+fn command_code_writes_an_http_server_in_its_user_config() {
+    let root = tempfile::tempdir().unwrap();
+    let file = ProviderFile::new(
+        Provider::CommandCode,
+        root.path().join(".commandcode/mcp.json"),
+    );
+    let other = json!({"transport": "stdio", "command": "other", "args": []});
+    fs::create_dir_all(file.path.parent().unwrap()).unwrap();
+    fs::write(
+        &file.path,
+        json!({"mcpServers": {"other": other}}).to_string(),
+    )
+    .unwrap();
+    let config = hosted();
+    file.install(&config).unwrap();
+    let written: Value = serde_json::from_str(&fs::read_to_string(&file.path).unwrap()).unwrap();
+    let entry = &written["mcpServers"][NAME];
+    assert_eq!(entry["transport"], "http");
+    assert_eq!(entry["url"], config.endpoint);
+    assert_eq!(entry["headers"]["Authorization"], "Bearer fixture-grant");
+    assert_eq!(written["mcpServers"]["other"], other);
+    assert!(file.inspect(Some(&config)).unwrap().configured);
+    file.remove(Some(&config.endpoint)).unwrap();
+    let removed: Value = serde_json::from_str(&fs::read_to_string(&file.path).unwrap()).unwrap();
+    assert!(removed["mcpServers"].get(NAME).is_none());
+    assert_eq!(removed["mcpServers"]["other"], other);
+}
+
+#[test]
+fn zcode_writes_its_own_config_under_mcp_servers() {
+    let root = tempfile::tempdir().unwrap();
+    let file = ProviderFile::new(Provider::ZCode, root.path().join(".zcode/cli/config.json"));
+    fs::create_dir_all(file.path.parent().unwrap()).unwrap();
+    fs::write(
+        &file.path,
+        json!({"provider": "keep", "mcp": {"servers": {"memory": {"command": "npx"}}}}).to_string(),
+    )
+    .unwrap();
+    let config = hosted();
+    file.install(&config).unwrap();
+    let written: Value = serde_json::from_str(&fs::read_to_string(&file.path).unwrap()).unwrap();
+    assert_eq!(written["provider"], "keep");
+    assert_eq!(written["mcp"]["servers"][NAME]["type"], "http");
+    assert_eq!(written["mcp"]["servers"]["memory"]["command"], "npx");
+    assert!(written.get("mcpServers").is_none());
+    assert!(file.inspect(Some(&config)).unwrap().configured);
+
+    let shared = ProviderFile::new(Provider::ZCodeShared, root.path().join(".agents/mcp.json"));
+    shared.install(&config).unwrap();
+    let written: Value = serde_json::from_str(&fs::read_to_string(&shared.path).unwrap()).unwrap();
+    assert_eq!(written["mcpServers"][NAME]["type"], "http");
+}
+
+fn deepseek_file(root: &Path) -> ProviderFile {
+    ProviderFile::new(Provider::DeepSeek, root.join(".dsh/cordis.patch.yml"))
+}
+
+const DSH_THEIRS: &str = "# my patches\n- insert:\n    - id: mcp-github\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: github\n        transport: stdio\n        command: gh-mcp\n- id: tool-session-control\n  disabled: false\n";
+
+#[test]
+fn deepseek_adds_one_marked_streamable_http_entry_and_keeps_every_other_line() {
+    let root = tempfile::tempdir().unwrap();
+    let file = deepseek_file(root.path());
+    fs::create_dir_all(file.path.parent().unwrap()).unwrap();
+    fs::write(&file.path, DSH_THEIRS).unwrap();
+    let config = hosted();
+    file.install(&config).unwrap();
+    let written = fs::read_to_string(&file.path).unwrap();
+    assert!(written.starts_with(DSH_THEIRS), "{written}");
+    assert!(written.contains("# >>> agent-relay (Agent Relay app) >>>"));
+    let parsed: serde_yaml::Value = serde_yaml::from_str(&written).unwrap();
+    let ours = &parsed[2]["insert"][0];
+    assert_eq!(ours["name"].as_str(), Some("@deepseek-ai/dsh-mcp-client"));
+    assert_eq!(ours["config"]["serverName"].as_str(), Some(NAME));
+    assert_eq!(
+        ours["config"]["transport"].as_str(),
+        Some("streamable-http")
+    );
+    assert_eq!(
+        ours["config"]["url"].as_str(),
+        Some(config.endpoint.as_str())
+    );
+    assert_eq!(
+        ours["config"]["headers"]["Authorization"].as_str(),
+        Some("Bearer fixture-grant")
+    );
+    assert!(file.inspect(Some(&config)).unwrap().configured);
+    // Installing again changes nothing.
+    file.install(&config).unwrap();
+    assert_eq!(fs::read_to_string(&file.path).unwrap(), written);
+
+    file.remove(Some(&config.endpoint)).unwrap();
+    assert_eq!(fs::read_to_string(&file.path).unwrap(), DSH_THEIRS);
+}
+
+#[test]
+fn deepseek_fills_an_empty_file_and_leaves_a_list_dsh_can_start_with() {
+    let root = tempfile::tempdir().unwrap();
+    let file = deepseek_file(root.path());
+    let config = hosted();
+    file.install(&config).unwrap();
+    assert!(file.inspect(Some(&config)).unwrap().configured);
+    file.remove(Some(&config.endpoint)).unwrap();
+    assert_eq!(fs::read_to_string(&file.path).unwrap(), "[]\n");
+
+    fs::write(&file.path, "# patches\r\n[]\r\n").unwrap();
+    file.install(&config).unwrap();
+    let written = fs::read_to_string(&file.path).unwrap();
+    assert!(!written.replace("\r\n", "").contains('\n'), "{written:?}");
+    assert!(!written.contains("[]"));
+    file.remove(Some(&config.endpoint)).unwrap();
+    assert_eq!(
+        fs::read_to_string(&file.path).unwrap(),
+        "# patches\r\n[]\r\n"
+    );
+}
+
+#[test]
+fn deepseek_replaces_the_stdio_entry_relay_init_wrote() {
+    let root = tempfile::tempdir().unwrap();
+    let file = deepseek_file(root.path());
+    fs::create_dir_all(file.path.parent().unwrap()).unwrap();
+    let init = "# >>> agent-relay (relay init) >>>\n- insert:\n    - id: mcp-agent-relay\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: agent-relay\n        transport: stdio\n        command: 'agent-relay'\n        args:\n          - 'mcp'\n# <<< agent-relay (relay init) <<<\n";
+    fs::write(&file.path, format!("{DSH_THEIRS}\n{init}")).unwrap();
+    let config = hosted();
+    file.install(&config).unwrap();
+    let written = fs::read_to_string(&file.path).unwrap();
+    assert!(!written.contains("relay init"), "{written}");
+    assert!(written.contains("streamable-http"));
+    assert!(file.inspect(Some(&config)).unwrap().configured);
+}
+
+#[test]
+fn deepseek_leaves_files_it_cannot_safely_edit() {
+    let root = tempfile::tempdir().unwrap();
+    let file = deepseek_file(root.path());
+    fs::create_dir_all(file.path.parent().unwrap()).unwrap();
+    let config = hosted();
+    for text in [
+        "profiles:\n  web: {}\n".to_string(),
+        // A server of the same name the person wrote.
+        "- insert:\n    - id: mine\n      name: '@deepseek-ai/dsh-mcp-client'\n      config:\n        serverName: agent-relay\n        transport: stdio\n        command: my-relay\n".to_string(),
+    ] {
+        fs::write(&file.path, &text).unwrap();
+        assert!(file.install(&config).is_err());
+        assert_eq!(fs::read_to_string(&file.path).unwrap(), text);
+    }
+}
+
+#[test]
+fn deepseek_config_follows_dsh_home() {
+    let home = Path::new(if cfg!(windows) {
+        "C:\\Users\\person"
+    } else {
+        "/home/person"
+    });
+    let resolve = |value: Option<&str>| {
+        Locations::from_env(home, &|key| {
+            (key == "DSH_HOME")
+                .then(|| value.map(str::to_string))
+                .flatten()
+        })
+        .deepseek
+    };
+    let default = home.join(".dsh").join("cordis.patch.yml");
+    assert_eq!(resolve(None), default);
+    assert_eq!(resolve(Some("  ")), default);
+    let custom = if cfg!(windows) { "C:\\dsh" } else { "/srv/dsh" };
+    assert_eq!(
+        resolve(Some(custom)),
+        Path::new(custom).join("cordis.patch.yml")
+    );
+}

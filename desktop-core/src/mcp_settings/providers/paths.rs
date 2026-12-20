@@ -21,6 +21,16 @@ pub(crate) struct Locations {
     pub pi: PathBuf,
     /// VS Code's user MCP file, which GitHub Copilot Chat reads.
     pub copilot: PathBuf,
+    /// Command Code's user MCP servers (its project servers share `.mcp.json`
+    /// with Claude Code, so only the user file is written).
+    pub command_code: PathBuf,
+    /// ZCode Desktop's own user configuration.
+    pub zcode: PathBuf,
+    /// The shared `.agents` MCP file ZCode Desktop falls back to.
+    pub zcode_shared: PathBuf,
+    /// DeepSeek Harness applies `$DSH_HOME/cordis.patch.yml` (default
+    /// `~/.dsh`) on top of every profile.
+    pub deepseek: PathBuf,
 }
 
 impl Locations {
@@ -58,6 +68,10 @@ impl Locations {
                 .join("mcp.json"),
             pi: directory(env("PI_CODING_AGENT_DIR"), home, home.join(".pi/agent")),
             copilot: vscode_user_directory(home, env).join("mcp.json"),
+            command_code: home.join(".commandcode").join("mcp.json"),
+            zcode: home.join(".zcode").join("cli").join("config.json"),
+            zcode_shared: home.join(".agents").join("mcp.json"),
+            deepseek: directory(env("DSH_HOME"), home, home.join(".dsh")).join("cordis.patch.yml"),
         }
     }
 }

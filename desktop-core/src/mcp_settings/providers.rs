@@ -17,6 +17,7 @@ mod tests;
 pub(crate) mod token_file;
 mod toml_document;
 mod yaml_document;
+mod yaml_patch_document;
 pub(crate) use paths::Locations;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +36,17 @@ pub(crate) enum Provider {
     Droid,
     /// GitHub Copilot in VS Code: the user `mcp.json` under `servers`.
     Copilot,
+    /// Command Code: `~/.commandcode/mcp.json` under `mcpServers`.
+    CommandCode,
+    /// ZCode Desktop's own user configuration: `~/.zcode/cli/config.json`
+    /// under `mcp.servers`.
+    ZCode,
+    /// The shared `~/.agents/mcp.json` (`mcpServers`), which ZCode Desktop
+    /// reads only while its own configuration names no server.
+    ZCodeShared,
+    /// DeepSeek Harness: one `@deepseek-ai/dsh-mcp-client` plugin entry in
+    /// `$DSH_HOME/cordis.patch.yml`, a top-level list of patches.
+    DeepSeek,
 }
 
 impl Provider {
@@ -143,6 +155,9 @@ impl HostedConfig {
             }
             Provider::Hermes => entry["enabled"] = json!(true),
             Provider::Droid => entry["type"] = json!("http"),
+            Provider::ZCode | Provider::ZCodeShared => entry["type"] = json!("http"),
+            Provider::CommandCode => entry["transport"] = json!("http"),
+            Provider::DeepSeek => entry["transport"] = json!("streamable-http"),
             Provider::Copilot => entry["type"] = json!("http"),
             Provider::Antigravity => {
                 if let Some(object) = entry.as_object_mut() {
@@ -276,6 +291,11 @@ impl ProviderFile {
         })
     }
 
+    /// The names of the MCP servers this file declares; none for a missing file.
+    pub(crate) fn server_names(&self) -> Result<Vec<String>> {
+        Ok(self.servers(&self.read()?)?.keys().cloned().collect())
+    }
+
     fn read(&self) -> Result<String> {
         safe_parent(&self.path)?;
         match fs::symlink_metadata(&self.path) {
@@ -320,6 +340,7 @@ impl ProviderFile {
         match self.provider {
             Provider::Grok => toml_document::render(original, hosted, endpoint),
             Provider::Hermes => yaml_document::render(original, hosted, endpoint),
+            Provider::DeepSeek => yaml_patch_document::render(original, hosted, endpoint),
             _ => json_document::render(
                 self.provider,
                 original,
@@ -334,6 +355,7 @@ impl ProviderFile {
         match self.provider {
             Provider::Grok => toml_document::servers(original),
             Provider::Hermes => yaml_document::servers(original),
+            Provider::DeepSeek => yaml_patch_document::servers(original),
             _ => json_document::servers(self.provider, original),
         }
     }
