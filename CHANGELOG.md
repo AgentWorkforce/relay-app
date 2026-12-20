@@ -14,7 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
-- **macOS, Linux and Windows** — Spawned Codex and Claude Code chats can join Relay and manage their own approval requests when the signed-in account and Desktop node match the verified launch record.
+- **macOS, Linux and Windows** — Spawned Codex and Claude Code chats can join Relay and manage their own approval requests when the signed-in account and Desktop node match the verified launch record. Long-running chats keep access as newer chats launch.
 
 - **macOS, Linux and Windows: Agent Relay's tools work in every Codex account.** Agent Relay now adds its hosted MCP server, with its own header helper, to each shared Codex home it watches (such as one made by **Add Codex Account…**), not only `~/.codex`. A Codex home you stop sharing gets nothing, and the entry it had while shared is taken out. Removing Agent Relay from Codex takes it out of every home.
 
