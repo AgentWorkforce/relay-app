@@ -21,6 +21,12 @@ public enum ClaudeFolders {
     public static func accountSignInOpened(_ path: String, home: String) -> String {
         "Finish signing in to Claude Code in the window that opened. Agent Relay uses \(displayPath(path, home: home)) for this account once you have signed in."
     }
+    /// The line under the section for the account added at `path`: the
+    /// sign-in until `settings` lists the folder, then that it was added.
+    public static func accountNote(_ path: String, settings: SettingsValues?, home: String) -> String {
+        AddedAccounts.isListed(path, in: settings)
+            ? AddedAccounts.added(path, home: home) : accountSignInOpened(path, home: home)
+    }
     public static let removeLabel = "Remove"
     public static let shareHelp = "Share this folder's sessions: put them on the relay and upload them"
     public static let notShared = "Not shared"

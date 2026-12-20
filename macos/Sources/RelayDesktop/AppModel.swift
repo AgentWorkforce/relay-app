@@ -360,7 +360,25 @@ final class AppModel {
     /// reported, with every change still on its way written over them.
     private(set) var settings: SettingsValues?
     /// The settings as the core last reported them.
-    @ObservationIgnored private var confirmedSettings: SettingsValues? { didSet { showSettings() } }
+    @ObservationIgnored private var confirmedSettings: SettingsValues? {
+        didSet {
+            showSettings()
+            noteListedAccounts()
+        }
+    }
+    /// Each Claude Code folder's and Codex home's usage and email
+    /// (`accounts.usage`), as last read; nil until a read answers.
+    private(set) var accountsUsage: AccountsUsage?
+    private(set) var isReadingAccountsUsage = false
+    /// Folders and homes added here that the core does not list yet.
+    private(set) var awaitedAccounts: Set<String> = []
+    /// When each account added here was asked for.
+    @ObservationIgnored private var addedAccounts: [String: Date] = [:]
+    @ObservationIgnored private var accountWatch: Task<Void, Never>?
+    /// Seconds between reads while an account is awaited, and how long it
+    /// is awaited; tests shorten them.
+    @ObservationIgnored var accountPollInterval: TimeInterval = AddedAccounts.pollInterval
+    @ObservationIgnored var accountWatchLimit: TimeInterval = AddedAccounts.watchLimit
     /// Changes sent and not yet answered, oldest first, each under the
     /// token its answer carries.
     private var pendingSettings: [(token: UInt64, change: SettingsChange)] = [] { didSet { showSettings() } }
@@ -1118,6 +1136,7 @@ final class AppModel {
         startupWatchdog?.cancel()
         coreVersionRecheck?.cancel()
         pollTask?.cancel()
+        accountWatch?.cancel()
         client.reset()
         // applicationWillTerminate is synchronous: finish a pending registration
         // now rather than relying on the cancelled repair task to resume.
@@ -3273,7 +3292,9 @@ final class AppModel {
     /// signs in to, or the core's refusal as it worded it.
     func addClaudeAccount() async -> Result<String, AccountRefusal> {
         do {
-            return .success(try await client.claudeAccountAdd().path)
+            let path = try await client.claudeAccountAdd().path
+            awaitAddedAccount(path)
+            return .success(path)
         } catch {
             return .failure(AccountRefusal(message: error.localizedDescription))
         }
@@ -3283,7 +3304,9 @@ final class AppModel {
     /// in to, or the core's refusal as it worded it.
     func addCodexAccount() async -> Result<String, AccountRefusal> {
         do {
-            return .success(try await client.codexAccountAdd().path)
+            let path = try await client.codexAccountAdd().path
+            awaitAddedAccount(path)
+            return .success(path)
         } catch {
             return .failure(AccountRefusal(message: error.localizedDescription))
         }
@@ -3300,10 +3323,71 @@ final class AppModel {
         }
     }
 
-    /// Each Claude Code folder's and Codex home's subscription usage
-    /// (`accounts.usage`); nil when the core could not answer.
-    func accountsUsage(refresh: Bool) async -> AccountsUsage? {
-        try? await client.accountsUsage(AccountsUsageParams(refresh: refresh))
+    /// Reads each Claude Code folder's and Codex home's subscription usage
+    /// and email (`accounts.usage`) into `accountsUsage`; a failed read
+    /// keeps the last one. Asked again mid-read, it reads once more after.
+    func readAccountsUsage(refresh: Bool) async {
+        guard !isReadingAccountsUsage else {
+            accountsUsageWanted = accountsUsageWanted.map { $0 || refresh } ?? refresh
+            return
+        }
+        isReadingAccountsUsage = true
+        defer { isReadingAccountsUsage = false }
+        var refresh = refresh
+        while true {
+            if let read = try? await client.accountsUsage(AccountsUsageParams(refresh: refresh)) { accountsUsage = read }
+            guard let wanted = accountsUsageWanted else { return }
+            accountsUsageWanted = nil
+            refresh = wanted
+        }
+    }
+
+    /// A read asked for while one ran, and whether it refreshes.
+    @ObservationIgnored private var accountsUsageWanted: Bool?
+
+    /// Each account's email by its normalized path, for the rows that name
+    /// a folder or home.
+    var accountEmails: [String: String] { AccountTitle.emails(accountsUsage) }
+
+    /// The core finds an added folder or home on its own, without telling
+    /// the app its settings changed: read them now and every few seconds
+    /// until it is listed, for up to `accountWatchLimit`.
+    private func awaitAddedAccount(_ path: String) {
+        awaitedAccounts.insert(path)
+        addedAccounts[path] = Date()
+        accountWatch?.cancel()
+        accountWatch = Task { [weak self] in
+            let started = Date()
+            while let self, !Task.isCancelled, !self.awaitedAccounts.isEmpty {
+                await self.loadSettings()
+                guard !Task.isCancelled, !self.awaitedAccounts.isEmpty,
+                      Date().timeIntervalSince(started) < self.accountWatchLimit else { return }
+                let interval = self.accountPollInterval
+                try? await Task.sleep(nanoseconds: UInt64(interval * 1_000_000_000))
+            }
+        }
+    }
+
+    /// An awaited account the settings now list is no longer awaited, and
+    /// its usage and email are read.
+    private func noteListedAccounts() {
+        guard !awaitedAccounts.isEmpty else { return }
+        let appeared = AddedAccounts.appeared(awaitedAccounts, in: confirmedSettings)
+        guard !appeared.isEmpty else { return }
+        awaitedAccounts.subtract(appeared)
+        Task { await readAccountsUsage(refresh: true) }
+    }
+
+    /// The app came to the front, as after a sign-in in Terminal or the
+    /// browser: Settings reads the core's settings again, and an account
+    /// added lately has its usage and email read again.
+    func applicationBecameActive() {
+        guard isCoreConnected, case .settings = page else { return }
+        let lately = addedAccounts.values.contains { Date().timeIntervalSince($0) < accountWatchLimit }
+        Task {
+            await loadSettings()
+            if lately { await readAccountsUsage(refresh: true) }
+        }
     }
 
     /// Whether the person's OpenClaw agents can use Agent Relay's tools

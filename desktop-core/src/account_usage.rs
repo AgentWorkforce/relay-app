@@ -7,12 +7,15 @@
 //! ([`claude_keychain::service_for`]), read quietly and only while Claude
 //! Code cloud sessions are on, the consent every read of those items rests
 //! on (as `subscription_usage` reads the default login). Its usage comes
-//! from Claude's usage endpoint, as for the spawn node's advertisement.
-//! Nothing is kept but the reading.
+//! from Claude's usage endpoint, as for the spawn node's advertisement. The
+//! email Settings shows beside the folder comes from Claude Code's
+//! `.claude.json` (`oauthAccount.emailAddress`). Nothing is kept but the
+//! reading, and the email is never logged or sent anywhere.
 //!
 //! Codex: Codex itself reads each home's limits. `codex app-server` runs
 //! with `CODEX_HOME` naming the home and answers `account/rateLimits/read`
-//! from that home's login; Agent Relay never reads a Codex login. The homes
+//! from that home's login, and `account/read` names the email it is signed
+//! in with; Agent Relay never reads a Codex login. The homes
 //! are the ones the core watches (`codex_dirs`), so a `.codex-<n>` folder
 //! counts only once it holds a login or Codex's state.
 //!
@@ -70,7 +73,9 @@ fn claude(home: &Path) -> Vec<AccountUsage> {
         .into_iter()
         .map(|dir| {
             let is_default = unsuffixed && dir.path == default;
-            claude_folder(&dir.path, is_default)
+            let mut usage = claude_folder(&dir.path, is_default);
+            usage.email = claude_email(&claude_json(home, &dir.path));
+            usage
         })
         .collect()
 }
@@ -113,6 +118,35 @@ fn claude_folder(folder: &Path, is_default: bool) -> AccountUsage {
             Vec::new(),
         ),
     }
+}
+
+/// The `.claude.json` Claude Code keeps beside `folder`'s login: in the
+/// home folder for `~/.claude`, which Claude Code uses without
+/// `CLAUDE_CONFIG_DIR`, else inside the folder; the rule hosted MCP setup
+/// follows (`mcp_settings`).
+fn claude_json(home: &Path, folder: &Path) -> PathBuf {
+    if folder == home.join(".claude") {
+        home.join(".claude.json")
+    } else {
+        folder.join(".claude.json")
+    }
+}
+
+/// The email of the claude.ai login `.claude.json` names
+/// (`oauthAccount.emailAddress`), for display only. Nothing else is kept.
+fn claude_email(file: &Path) -> Option<String> {
+    let bytes = std::fs::read(file).ok()?;
+    let config: Value = serde_json::from_slice(&bytes).ok()?;
+    email(config.get("oauthAccount")?.get("emailAddress")?)
+}
+
+/// A non-empty email string.
+fn email(value: &Value) -> Option<String> {
+    value
+        .as_str()
+        .map(str::trim)
+        .filter(|email| email.contains('@'))
+        .map(str::to_string)
 }
 
 /// The folder's Claude Code login: its `.credentials.json`, else on macOS
@@ -181,7 +215,11 @@ fn codex(home: &Path) -> Vec<AccountUsage> {
     homes
         .iter()
         .map(|home| match codex_rate_limits(&executable, home) {
-            Some(answer) => codex_usage(home, &answer),
+            Some((limits, signed_in)) => {
+                let mut usage = codex_usage(home, &limits);
+                usage.email = signed_in.as_ref().and_then(codex_email);
+                usage
+            }
             None => account(
                 "codex",
                 home,
@@ -194,9 +232,10 @@ fn codex(home: &Path) -> Vec<AccountUsage> {
 }
 
 /// `account/rateLimits/read` from `codex app-server` run for `codex_home`:
-/// its JSON-RPC answer (result or error), or `None` when Codex did not
-/// answer in time. The server is stopped either way.
-fn codex_rate_limits(executable: &Path, codex_home: &Path) -> Option<Value> {
+/// its JSON-RPC answer (result or error), with Codex's `account/read`
+/// answer when it came first, or `None` when Codex did not answer in time.
+/// The server is stopped either way.
+fn codex_rate_limits(executable: &Path, codex_home: &Path) -> Option<(Value, Option<Value>)> {
     use std::io::{BufRead, BufReader, Write};
     use std::process::{Command, Stdio};
     let mut command = Command::new(executable);
@@ -225,7 +264,9 @@ fn codex_rate_limits(executable: &Path, codex_home: &Path) -> Option<Value> {
             let Ok(message) = serde_json::from_str::<Value>(&line) else {
                 continue;
             };
-            if message.get("id") == Some(&Value::from(2)) {
+            if message.get("id") == Some(&Value::from(3)) {
+                let _ = sender.send(message);
+            } else if message.get("id") == Some(&Value::from(2)) {
                 let _ = sender.send(message);
                 break;
             }
@@ -234,18 +275,39 @@ fn codex_rate_limits(executable: &Path, codex_home: &Path) -> Option<Value> {
     let requests = [
         serde_json::json!({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "agent-relay-desktop", "version": env!("CARGO_PKG_VERSION")}}}),
         serde_json::json!({"method": "initialized"}),
+        serde_json::json!({"id": 3, "method": "account/read", "params": {"refreshToken": false}}),
         serde_json::json!({"id": 2, "method": "account/rateLimits/read"}),
     ];
     let written = requests
         .iter()
         .all(|request| writeln!(stdin, "{request}").is_ok());
-    let answer = written
-        .then(|| receiver.recv_timeout(CODEX_TIMEOUT).ok())
-        .flatten();
+    // Codex answers in order; an older Codex without `account/read`
+    // answers it with an error, and the limits still count.
+    let deadline = Instant::now() + CODEX_TIMEOUT;
+    let mut signed_in = None;
+    let mut answer = None;
+    while written {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let Ok(message) = receiver.recv_timeout(left) else {
+            break;
+        };
+        if message.get("id") == Some(&Value::from(3)) {
+            signed_in = Some(message);
+        } else {
+            answer = Some(message);
+            break;
+        }
+    }
     drop(stdin);
     let _ = child.kill();
     let _ = child.wait();
-    answer
+    answer.map(|answer| (answer, signed_in))
+}
+
+/// The email of the ChatGPT account Codex's `account/read` answer names,
+/// for display only; none for an API key or a home not signed in.
+fn codex_email(answer: &Value) -> Option<String> {
+    email(answer.get("result")?.get("account")?.get("email")?)
 }
 
 /// A home's usage from Codex's answer: its plan and each limit window
@@ -325,6 +387,7 @@ fn account(
     AccountUsage {
         provider: provider.into(),
         path: path.to_string_lossy().into_owned(),
+        email: None,
         state,
         plan,
         windows,
@@ -418,6 +481,7 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         let usage = claude_folder(&folder, false);
         assert_eq!(usage.provider, "claude");
+        assert_eq!(usage.email, None);
         assert_eq!(usage.state, AccountUsageState::SignedOut);
         assert!(usage.windows.is_empty());
         // An expired login is signed out too, without a request.
@@ -430,5 +494,59 @@ mod tests {
             claude_folder(&folder, false).state,
             AccountUsageState::SignedOut
         );
+    }
+
+    #[test]
+    fn a_claude_folders_email_comes_from_its_claude_json() {
+        let root = tempfile::tempdir().unwrap();
+        let home = root.path();
+        let default = home.join(".claude");
+        let other = home.join(".claude-2");
+        std::fs::create_dir_all(&default).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        // `~/.claude`'s `.claude.json` is in the home folder.
+        assert_eq!(claude_json(home, &default), home.join(".claude.json"));
+        assert_eq!(claude_json(home, &other), other.join(".claude.json"));
+        std::fs::write(
+            home.join(".claude.json"),
+            r#"{"oauthAccount":{"emailAddress":"person@example.com","organizationName":"Example"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            claude_email(&claude_json(home, &default)).as_deref(),
+            Some("person@example.com")
+        );
+        // Not signed in, or an API key: no email.
+        assert_eq!(claude_email(&claude_json(home, &other)), None);
+        std::fs::write(other.join(".claude.json"), r#"{"primaryApiKey":"k"}"#).unwrap();
+        assert_eq!(claude_email(&other.join(".claude.json")), None);
+        std::fs::write(other.join(".claude.json"), "not json").unwrap();
+        assert_eq!(claude_email(&other.join(".claude.json")), None);
+    }
+
+    #[test]
+    fn a_codex_homes_email_comes_from_codexs_account_answer() {
+        let chatgpt = serde_json::json!({"id": 3, "result": {"account": {
+            "type": "chatgpt", "email": "person@example.com", "planType": "plus"}}});
+        assert_eq!(codex_email(&chatgpt).as_deref(), Some("person@example.com"));
+        let api_key = serde_json::json!({"id": 3, "result": {"account": {"type": "apiKey"}}});
+        assert_eq!(codex_email(&api_key), None);
+        let signed_out = serde_json::json!({"id": 3, "result": {"account": null}});
+        assert_eq!(codex_email(&signed_out), None);
+        let older = serde_json::json!({"id": 3, "error": {"code": -32601, "message": "unknown"}});
+        assert_eq!(codex_email(&older), None);
+    }
+
+    #[test]
+    fn an_account_without_an_email_leaves_it_out_of_its_answer() {
+        let usage = account("claude", Path::new("/p"), AccountUsageState::SignedOut, None, Vec::new());
+        let json = serde_json::to_value(&usage).unwrap();
+        assert!(json.get("email").is_none());
+        let named = AccountUsage {
+            email: Some("person@example.com".into()),
+            ..usage
+        };
+        let json = serde_json::to_value(&named).unwrap();
+        assert_eq!(json["email"], "person@example.com");
     }
 }

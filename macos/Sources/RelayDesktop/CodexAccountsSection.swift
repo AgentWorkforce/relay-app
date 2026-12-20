@@ -9,7 +9,8 @@ import SwiftUI
 struct CodexAccountsSection: View {
     @Environment(AppModel.self) private var model
     @State private var error: String?
-    @State private var note: String?
+    /// The home Add Codex Account… last made.
+    @State private var addedPath: String?
 
     var body: some View {
         SettingsSection(title: CodexAccounts.sectionTitle) {
@@ -27,9 +28,9 @@ struct CodexAccountsSection: View {
                         .help(CodexAccounts.addHelp)
                 }
                 .zoomPadding(16)
-                if let note {
+                if let addedPath {
                     SettingsDivider()
-                    Label(note, systemImage: "person.crop.circle.badge.plus")
+                    Label(CodexAccounts.note(addedPath, settings: model.settings, home: NSHomeDirectory()), systemImage: "person.crop.circle.badge.plus")
                         .zoomFont(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -52,9 +53,9 @@ struct CodexAccountsSection: View {
             switch await model.addCodexAccount() {
             case .success(let path):
                 error = nil
-                note = CodexAccounts.signInOpened(path, home: NSHomeDirectory())
+                addedPath = path
             case .failure(let refusal):
-                note = nil
+                addedPath = nil
                 error = refusal.message
             }
         }

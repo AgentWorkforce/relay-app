@@ -13,4 +13,11 @@ public enum CodexAccounts {
     public static func signInOpened(_ path: String, home: String) -> String {
         "Finish signing in to Codex in the window that opened. Agent Relay uses \(ClaudeFolders.displayPath(path, home: home)) for this account once you have signed in."
     }
+    /// The line under the section for the home added at `path`: the sign-in
+    /// until `settings` lists the home (once it holds a login), then that it
+    /// was added.
+    public static func note(_ path: String, settings: SettingsValues?, home: String) -> String {
+        AddedAccounts.isListed(path, in: settings)
+            ? AddedAccounts.added(path, home: home) : signInOpened(path, home: home)
+    }
 }

@@ -492,6 +492,10 @@ public struct AccountStatus: Codable, Equatable, Hashable, Sendable {
 /// One account's usage: its provider (`claude`, `codex`), its folder, and
 /// its plan and limit windows when read.
 public struct AccountUsage: Codable, Equatable, Hashable, Sendable {
+    /// The email the account is signed in with, for Settings to show beside
+    /// the folder; read on this computer and never sent anywhere. None when
+    /// the login names none (not signed in, or an API key).
+    public let email: String?
     public let path: String
     /// The plan (`pro`, `max`, `plus`…), when the provider says.
     public let plan: String?
@@ -499,7 +503,8 @@ public struct AccountUsage: Codable, Equatable, Hashable, Sendable {
     public let state: AccountUsageState
     public let windows: [AccountUsageWindow]
 
-    public init(path: String, plan: String? = nil, provider: String, state: AccountUsageState, windows: [AccountUsageWindow] = []) {
+    public init(email: String? = nil, path: String, plan: String? = nil, provider: String, state: AccountUsageState, windows: [AccountUsageWindow] = []) {
+        self.email = email
         self.path = path
         self.plan = plan
         self.provider = provider
@@ -508,6 +513,7 @@ public struct AccountUsage: Codable, Equatable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case email
         case path
         case plan
         case provider
@@ -517,6 +523,7 @@ public struct AccountUsage: Codable, Equatable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.email = try c.decodeIfPresent(String.self, forKey: .email)
         self.path = try c.decode(String.self, forKey: .path)
         self.plan = try c.decodeIfPresent(String.self, forKey: .plan)
         self.provider = try c.decode(String.self, forKey: .provider)
@@ -526,6 +533,7 @@ public struct AccountUsage: Codable, Equatable, Hashable, Sendable {
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(self.email, forKey: .email)
         try c.encode(self.path, forKey: .path)
         try c.encodeIfPresent(self.plan, forKey: .plan)
         try c.encode(self.provider, forKey: .provider)

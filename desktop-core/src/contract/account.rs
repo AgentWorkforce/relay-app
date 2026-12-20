@@ -225,6 +225,11 @@ pub struct AccountsUsage {
 pub struct AccountUsage {
     pub provider: String,
     pub path: String,
+    /// The email the account is signed in with, for Settings to show beside
+    /// the folder; read on this computer and never sent anywhere. None when
+    /// the login names none (not signed in, or an API key).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
     pub state: AccountUsageState,
     /// The plan (`pro`, `max`, `plus`…), when the provider says.
     #[serde(default, skip_serializing_if = "Option::is_none")]

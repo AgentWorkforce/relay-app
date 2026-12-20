@@ -6243,6 +6243,58 @@ final class AppModelTests: XCTestCase {
         model.shutdown()
     }
 
+    nonisolated private static func settings(claudeFolders: [String]) -> [String: Any] {
+        var values = settings(analytics: true)
+        values["claude_config_dirs"] = claudeFolders.map { ["path": $0, "origin": "sibling", "shared": true] }
+        return values
+    }
+
+    func testAnAddedClaudeAccountIsReadUntilSettingsListItThenItsUsageAndEmail() async {
+        let listed = Locked(false)
+        core.on("settings.get") { _ in
+            Self.settings(claudeFolders: listed.value ? ["/Users/me/.claude", "/Users/me/.claude-2"] : ["/Users/me/.claude"])
+        }
+        core.on("claude_account.add") { _ in ["path": "/Users/me/.claude-2"] }
+        core.on("accounts.usage") { _ in
+            ["accounts": [["provider": "claude", "path": "/Users/me/.claude-2", "email": "person@example.com",
+                           "state": "signed_out", "windows": []]]]
+        }
+        let model = model()
+        model.accountPollInterval = 0.05
+        _ = await model.addClaudeAccount()
+        XCTAssertEqual(model.awaitedAccounts, ["/Users/me/.claude-2"])
+        let polled = await eventually { self.core.callCount("settings.get") >= 3 }
+        XCTAssertTrue(polled, "settings are read again while the folder is not listed")
+        XCTAssertEqual(core.callCount("accounts.usage"), 0)
+        listed.value = true
+        let found = await eventually { model.awaitedAccounts.isEmpty }
+        XCTAssertTrue(found)
+        XCTAssertEqual(model.settings?.claudeConfigDirs?.map(\.path), ["/Users/me/.claude", "/Users/me/.claude-2"])
+        let read = await eventually { model.accountsUsage != nil }
+        XCTAssertTrue(read, "the new account's usage is read once it shows")
+        XCTAssertEqual(core.lastParams("accounts.usage")?["refresh"] as? Bool, true)
+        XCTAssertEqual(model.accountEmails, ["/Users/me/.claude-2": "person@example.com"])
+        let reads = core.callCount("settings.get")
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(core.callCount("settings.get"), reads, "reading stops once the folder is listed")
+        model.shutdown()
+    }
+
+    func testAnAddedAccountIsAwaitedNoLongerThanTheLimit() async {
+        core.on("settings.get") { _ in Self.settings(claudeFolders: ["/Users/me/.claude"]) }
+        core.on("codex_account.add") { _ in ["path": "/Users/me/.codex-2"] }
+        let model = model()
+        model.accountPollInterval = 0.05
+        model.accountWatchLimit = 0.2
+        _ = await model.addCodexAccount()
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let reads = core.callCount("settings.get")
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        XCTAssertEqual(core.callCount("settings.get"), reads)
+        XCTAssertEqual(model.awaitedAccounts, ["/Users/me/.codex-2"])
+        model.shutdown()
+    }
+
     func testAddingACodexAccountReturnsItsHomeOrTheCoresRefusal() async {
         core.on("codex_account.add") { _ in ["path": "/Users/me/.codex-2"] }
         let model = model()

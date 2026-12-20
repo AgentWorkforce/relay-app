@@ -14,7 +14,8 @@ struct ClaudeFoldersSection: View {
     @Binding var isExpanded: Bool
     @Environment(AppModel.self) private var model
     @State private var error: String?
-    @State private var accountNote: String?
+    /// The folder Add Claude Account… last made.
+    @State private var addedPath: String?
 
     /// How many watched folders are shared, in a few words.
     static func summary(_ folders: [ClaudeConfigDir]) -> String {
@@ -31,9 +32,9 @@ struct ClaudeFoldersSection: View {
                 disclosureRow
                 if isExpanded { folderRows }
                 cloudRow
-                if let accountNote {
+                if let addedPath {
                     SettingsDivider()
-                    Label(accountNote, systemImage: "person.crop.circle.badge.plus")
+                    Label(ClaudeFolders.accountNote(addedPath, settings: model.settings, home: NSHomeDirectory()), systemImage: "person.crop.circle.badge.plus")
                         .zoomFont(.footnote).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -79,12 +80,14 @@ struct ClaudeFoldersSection: View {
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .zoomPadding(.leading, 54).zoomPadding(.trailing, 16).zoomPadding(.bottom, 8)
+        let emails = model.accountEmails
         ForEach(folders, id: \.path) { folder in
             SettingsDivider()
             HStack(alignment: .center, spacing: 14) {
                 SettingsIcon(systemImage: "folder")
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(ClaudeFolders.displayPath(folder.path, home: NSHomeDirectory()))
+                    Text(AccountTitle.title(path: folder.path, email: emails[AddedAccounts.normalized(folder.path)],
+                                            home: NSHomeDirectory()))
                         .zoomFont(.body, weight: .medium)
                         .lineLimit(1).truncationMode(.middle)
                         .textSelection(.enabled)
@@ -179,9 +182,9 @@ struct ClaudeFoldersSection: View {
             switch await model.addClaudeAccount() {
             case .success(let path):
                 error = nil
-                accountNote = ClaudeFolders.accountSignInOpened(path, home: NSHomeDirectory())
+                addedPath = path
             case .failure(let refusal):
-                accountNote = nil
+                addedPath = nil
                 error = refusal.message
             }
         }
