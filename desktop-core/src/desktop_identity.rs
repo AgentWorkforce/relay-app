@@ -1111,6 +1111,15 @@ mod tests {
                 assert!(store.add(old.clone(), Secret::new("old-fixture")));
             })
             .unwrap();
+        // The sync records Cloud's native capability, which the rows follow.
+        core.sync_desktop_identities().await;
+        assert_eq!(
+            cloud.writes()[0].2.as_ref().unwrap()["identities"]
+                .as_array()
+                .unwrap()
+                .len(),
+            3
+        );
         let snapshot = || {
             let account = cloud.account().unwrap();
             let generation = cloud.identity_sync_generation();
