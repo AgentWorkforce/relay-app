@@ -161,7 +161,7 @@ impl Identities {
             let token = store.tokens.get(&registration.name)?;
             match &registration.spawn {
                 Some(spawn) => {
-                    native::spawned_codex_identity(registration, spawn, token, &self.machine_prefix)
+                    native::spawned_identity(registration, spawn, token, &self.machine_prefix)
                 }
                 None => Some(native::sending_identity(
                     registration,
@@ -302,12 +302,15 @@ impl Identities {
         let Some(source_id) = source_id else {
             return Ok(());
         };
-        let path = format!(
+        let mut path = format!(
             "{}?source_id={}",
             path(&account.workspace_id),
             segment(&source_id)
         );
         let clears = self.queued_identity_clears();
+        if let Some(node) = self.receipt_node() {
+            path.push_str(&format!("&spawn_node_id={}", segment(&node)));
+        }
         let response = self.plugins.cloud.request("GET", path, None).await?;
         self.state.forget_failed_capability_read();
         if self.plugins.cloud.account().as_ref() != Some(account)
@@ -1104,6 +1107,108 @@ mod tests {
             .map(|identity| identity["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, ["first", "second"]);
+    }
+
+    #[tokio::test]
+    async fn scoped_workers_need_an_exact_launch_receipt_in_the_current_generation() {
+        let (_temp, core, cloud) = core_with_account();
+        let digest = format!("{:x}", Sha256::digest(KEY.as_bytes()));
+        std::fs::create_dir_all(&core.config.app_data_dir).unwrap();
+        std::fs::write(
+            core.config.app_data_dir.join(NODE_FILE),
+            json!({
+                "nodeID":"node-1","nodeName":"test-desk","baseURL":CAST,"workspace":&digest[..16],
+            })
+            .to_string(),
+        )
+        .unwrap();
+        core.hub.update(|status| {
+            status.spawn = Some(SpawnStatus {
+                state: SpawnState::Live,
+                node_name: Some("test-desk".into()),
+                claim: Some(SpawnClaim {
+                    state: SpawnClaimState::Claimed,
+                    note: None,
+                }),
+                ..SpawnStatus::default()
+            })
+        });
+        let mut targets = vec![];
+        let mut receipts = vec![];
+        core.store.update(|store| {
+            account_cloud(store);
+            for (name, kind) in [("codex", SessionKind::Codex), ("claude", SessionKind::ClaudeTerminal)] {
+                let mut worker = registration(name, name, KEY);
+                worker.target.kind = kind;
+                targets.push(worker.target.clone());
+                let invocation = format!("launch-{name}");
+                worker.spawn = Some(serde_json::from_value(json!({
+                    "nodeID":"node-1","nodeName":"test-desk","invocationID":invocation,"harness":name
+                })).unwrap());
+                receipts.push(json!({"node_id":"node-1","invocation_id":invocation,
+                    "agent_id":name,"name":name,"address":format!("{name}@test-desk"),"kind":name}));
+                store.agent_owners.insert(name.into(), AgentOwner {
+                    user_id: "user-1".into(), workspace_id: Some(WORKSPACE.into()),
+                });
+                assert!(store.add(worker, Secret::new("test-token")));
+            }
+        }).unwrap();
+        let response = |rows: Vec<Value>| {
+            json!({
+                "capabilities":{"native_session_identity":1,"spawned_native_session_identity":1,
+                    "claude_session_attestation":1},
+                "spawn_receipts":rows,
+            })
+        };
+        *cloud.response.lock().unwrap() = Some(response(receipts.clone()));
+        core.sync_desktop_identities().await;
+        let account = cloud.account().unwrap();
+        let generation = cloud.identity_sync_generation();
+        assert!(cloud.calls.lock().unwrap()[0]
+            .1
+            .contains("&spawn_node_id=node-1"));
+        let payload = cloud.writes()[0].2.clone().unwrap();
+        let rows = payload["identities"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|r| r["spawn_node_id"] == "node-1"
+            && r["spawn_invocation_id"] == format!("launch-{}", r["name"].as_str().unwrap())));
+        assert!(core.codex_identity_accepted(&targets[0]));
+        let signer = core
+            .current_claude_identity(&account, generation, &targets[1])
+            .unwrap();
+        assert!(core.claude_identity_accepted(&account, generation, &targets[1], &signer));
+        for field in [
+            "node_id",
+            "invocation_id",
+            "agent_id",
+            "name",
+            "address",
+            "kind",
+        ] {
+            let mut wrong = receipts.clone();
+            for row in &mut wrong {
+                row[field] = json!("mismatch");
+            }
+            core.record_native_capability(&account, generation, &response(wrong));
+            assert_eq!(
+                core.sync_payload(&account, generation, None).unwrap().body["identities"],
+                json!([]),
+                "{field}"
+            );
+        }
+        let mut duplicate = receipts.clone();
+        duplicate.extend(receipts.clone());
+        core.record_native_capability(&account, generation, &response(duplicate));
+        assert!(!core.codex_identity_accepted(&targets[0]));
+        assert!(core
+            .current_claude_identity(&account, generation, &targets[1])
+            .is_none());
+        core.record_native_capability(&account, generation, &response(receipts));
+        cloud
+            .identity_sync_generation
+            .fetch_add(1, Ordering::SeqCst);
+        assert!(!core.codex_identity_accepted(&targets[0]));
+        assert!(!core.claude_identity_accepted(&account, generation, &targets[1], &signer));
     }
 
     #[tokio::test]

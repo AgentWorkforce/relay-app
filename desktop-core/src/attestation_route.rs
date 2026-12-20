@@ -506,15 +506,23 @@ fn check_registration(
     });
     require_matching_name(mismatch, outbound.core.allows_self_registration())?;
     let registration = registration.ok_or_else(OutboundError::not_registered)?;
-    // The scoped spawn protocol only accepts Codex. An ordinary Claude
-    // proof would give the worker the wrong authority. Use the hook's
-    // permanent refusal path so it doesn't keep retrying a missing proof.
+    // A scoped Claude registration is eligible only with a verified
+    // launch receipt and an accepted scoped snapshot. Never sign an
+    // ordinary identity for a worker waiting for the next identity read.
     if registration.spawn.is_some() {
-        return Err(OutboundError::new(
-            409,
-            "handoff_refused",
-            "This version of Agent Relay does not support hosted tools for spawned Claude chats. Report the blocked task to the agent that started this chat.",
-        ));
+        let identities = Identities::new(outbound.core.clone());
+        let cloud = &outbound.core.plugins.cloud;
+        if cloud.account().is_none_or(|account| {
+            identities
+                .current_claude_identity(&account, cloud.identity_sync_generation(), target)
+                .is_none()
+        }) {
+            return Err(OutboundError::new(
+                409,
+                "handoff_refused",
+                "Agent Relay has no verified launch binding for this spawned Claude chat. Check the launch status and Desktop sync.",
+            ));
+        }
     }
     Ok(())
 }

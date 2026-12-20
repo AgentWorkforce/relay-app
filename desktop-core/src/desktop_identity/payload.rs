@@ -104,20 +104,44 @@ fn spawn_matches_owner(
     account: &CloudAccount,
     cloud: &CloudWorkspace,
     claimed_node: Option<&str>,
+    receipted: bool,
 ) -> bool {
-    let Some(bound) = spawn.owner.as_ref() else {
-        return false;
-    };
     !spawn.gate_launch
         && claimed_node == Some(spawn.node_id.as_str())
         && Some(owner.user_id.as_str()) == account.user_id.as_deref()
         && owner.workspace_id.as_deref() == Some(account.workspace_id.as_str())
-        && bound.user_id == owner.user_id
-        && bound.workspace_id == account.workspace_id
-        && cloud.workspace_id.as_deref() == Some(bound.relay_workspace_id.as_str())
+        && cloud.workspace_id.is_some()
+        && match &spawn.owner {
+            Some(bound) => {
+                bound.user_id == owner.user_id
+                    && bound.workspace_id == account.workspace_id
+                    && cloud.workspace_id.as_deref() == Some(bound.relay_workspace_id.as_str())
+            }
+            None => receipted,
+        }
 }
 
 impl Identities {
+    /// The GET supplies no worker credentials. Ask only for the locally
+    /// enrolled live node, never a node named by a caller.
+    pub(super) fn receipt_node(&self) -> Option<String> {
+        let node =
+            SpawnNodeEnrollment::live_claimed(&self.status().spawn?, &self.config.app_data_dir)?;
+        self.store
+            .read(|store| {
+                store.registrations.iter().any(|reg| {
+                    reg.missing_since.is_none()
+                        && reg.spawn.as_ref().is_some_and(|s| {
+                            !s.gate_launch
+                                && s.taken_over_at.is_none()
+                                && s.node_id == node.node_id
+                                && matches!(s.harness.as_str(), "codex" | "claude")
+                        })
+                })
+            })
+            .then_some(node.node_id)
+    }
+
     /// The complete identity set this desktop syncs for the account, or
     /// `None` when there is nothing it may send now.
     pub(super) fn sync_payload(
@@ -133,7 +157,7 @@ impl Identities {
         let active_status = status.workspace;
         let claimed_spawn_node = status
             .spawn
-            .filter(|_| support.spawned_native_session && target.is_none())
+            .filter(|_| support.spawned_native_session)
             .and_then(|spawn| SpawnNodeEnrollment::live_claimed(&spawn, &self.config.app_data_dir));
         self.store.read(|store| {
             let source_id = store.desktop_sync_source_id.clone()?;
@@ -210,17 +234,47 @@ impl Identities {
                     }
                     if let Some(spawn) = &registration.spawn {
                         let owner = store.agent_owners.get(&registration.agent_id)?;
-                        if !spawn_matches_owner(spawn, owner, account, cloud, claimed_spawn_node_id)
+                        let receipted = self.state.receipted(
+                            account,
+                            generation,
+                            registration,
+                            spawn,
+                            &self.machine_prefix,
+                        );
+                        if !spawn_matches_owner(
+                            spawn,
+                            owner,
+                            account,
+                            cloud,
+                            claimed_spawn_node_id,
+                            receipted,
+                        ) {
+                            return None;
+                        }
+                        let claude_worker = spawn.harness == "claude";
+                        if claude_worker
+                            && (!receipted
+                                || !support.claude
+                                || support.claude_active_alias
+                                || registration.alias.is_some())
                         {
                             return None;
                         }
-                        return native::spawned_codex_identity(
+                        let rows = vec![native::spawned_identity(
                             registration,
                             spawn,
                             token,
                             &self.machine_prefix,
-                        )
-                        .map(|identity| vec![identity]);
+                        )?];
+                        if claude_worker {
+                            claude_senders.push(claude::Sender::from_rows(
+                                registration,
+                                &self.machine_prefix,
+                                support,
+                                &rows,
+                            )?);
+                        }
+                        return Some(rows);
                     }
                     let rows =
                         native::identities(registration, token, &self.machine_prefix, support);
