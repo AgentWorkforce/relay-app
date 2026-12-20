@@ -369,6 +369,7 @@ impl App {
             detail_property(&page.properties, "Machine", "This computer");
             let folder = row.directory();
             detail_property(&page.properties, "Folder", if folder.is_empty() { "—" } else { &folder });
+            spawn_account_property(&page.properties, &state.local_sessions, &key);
             page.drawing.set(true);
             let stopping = state.stopping.contains(&key);
             let requesting = state.requesting.contains(&key);
@@ -485,6 +486,19 @@ fn detail_line(title: &str) -> gtk::Box {
     super::zoom::size(&label, 80, -1);
     row.append(&label);
     row
+}
+
+/// The Account row of a spawned session that runs on a named or chosen
+/// login (the Mac's `SpawnHandover.account`); nothing otherwise.
+fn spawn_account_property(
+    parent: &gtk::Box,
+    sessions: &[agent_relay_node::relay::contract::agents::LocalSession],
+    key: &str,
+) {
+    let session = crate::models::relay_session_for(sessions, key);
+    if let Some(account) = crate::models::spawn_account(session) {
+        detail_property(parent, crate::models::SPAWN_ACCOUNT_LABEL, account);
+    }
 }
 
 fn detail_property(parent: &gtk::Box, title: &str, value: &str) {

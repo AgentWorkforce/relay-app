@@ -478,3 +478,41 @@ fn node_name_input_matches_the_core_and_mac() {
         Some(SPAWN_NODE_NAME_UNAVAILABLE)
     );
 }
+
+#[test]
+fn the_most_usage_choice_is_offered_for_claude_and_codex_only() {
+    assert_eq!(
+        SPAWN_MOST_USAGE_TITLE,
+        "Start agents on the account with the most usage left"
+    );
+    assert_eq!(
+        SPAWN_MOST_USAGE_DETAIL,
+        "When a spawn names no account, Agent Relay starts the agent on the shared, signed-in account with the most usage left. Off, it starts on the default account."
+    );
+    assert_eq!(
+        spawn_most_usage_key("claude").as_deref(),
+        Some("spawn_account_most_usage_claude")
+    );
+    assert_eq!(
+        spawn_most_usage_key("codex").as_deref(),
+        Some("spawn_account_most_usage_codex")
+    );
+    assert_eq!(spawn_most_usage_key("grok"), None);
+    assert_eq!(spawn_most_usage(None, "claude"), None);
+    let values: SettingsValues = serde_json::from_value(json!({
+        "allow_self_registration": false,
+        "auto_activate": false,
+        "spawn_account_most_usage_claude": false,
+    }))
+    .unwrap();
+    assert_eq!(spawn_most_usage(Some(&values), "claude"), Some(false));
+    assert_eq!(spawn_most_usage(Some(&values), "codex"), None);
+    assert_eq!(
+        serde_json::to_value(spawn_most_usage_change("codex", true)).unwrap(),
+        json!({"spawn_account_most_usage_codex": true})
+    );
+    assert_eq!(
+        serde_json::to_value(spawn_most_usage_change("claude", false)).unwrap(),
+        json!({"spawn_account_most_usage_claude": false})
+    );
+}

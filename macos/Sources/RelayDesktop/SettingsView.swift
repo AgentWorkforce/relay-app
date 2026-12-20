@@ -289,12 +289,42 @@ struct ProviderSpawnSettings: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        if model.settings?.acceptSpawns == true,
-           let harness = SpawnCopy.fullAccessHarness(model.spawn, providerID) {
-            SettingsSection(title: "Spawned agents") {
-                SpawnFullAccessRow(harness: harness)
+        if model.settings?.acceptSpawns == true {
+            let harness = SpawnCopy.fullAccessHarness(model.spawn, providerID)
+            let mostUsage = SpawnCopy.mostUsage(model.settings, providerID) != nil
+            if harness != nil || mostUsage {
+                SettingsSection(title: "Spawned agents") {
+                    if let harness { SpawnFullAccessRow(harness: harness) }
+                    if mostUsage {
+                        if harness != nil { SettingsDivider() }
+                        SpawnMostUsageRow(providerID: providerID)
+                    }
+                }
             }
         }
+    }
+}
+
+/// Whether spawns of `providerID` that name no account start on the
+/// shared, signed-in account with the most usage left (Linux's
+/// `spawn_most_usage_row`).
+private struct SpawnMostUsageRow: View {
+    let providerID: String
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let key = SpawnCopy.mostUsageKey(providerID) ?? ""
+        SettingsToggleRow(
+            title: SpawnCopy.mostUsageTitle,
+            detail: SpawnCopy.mostUsageDetail,
+            systemImage: "gauge.with.dots.needle.33percent",
+            notice: model.settingErrors[key],
+            isPending: model.isSettingPending(key),
+            isOn: Binding(
+                get: { SpawnCopy.mostUsage(model.settings, providerID) ?? true },
+                set: { value in Task { await model.setSetting(SpawnCopy.mostUsageChange(providerID, value)) } }
+            )
+        )
     }
 }
 

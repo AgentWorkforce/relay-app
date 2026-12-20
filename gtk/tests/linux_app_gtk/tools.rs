@@ -504,6 +504,55 @@ pub(super) fn full_access_is_on_the_corresponding_provider_page(runtime: &tokio:
     assert_eq!(case.called("settings.set")[1], from_messages);
 }
 
+/// Claude Code's and Codex's pages offer starting spawned agents on the
+/// account with the most usage left, each with its own setting; the Mac's
+/// `SpawnMostUsageRow` matches.
+pub(super) fn the_most_usage_account_choice_is_on_claude_and_codex_pages(
+    runtime: &tokio::runtime::Runtime,
+) {
+    let title = agent_relay_app::models::SPAWN_MOST_USAGE_TITLE;
+    let mut values = settings();
+    values["accept_spawns"] = json!(true);
+    values["spawn_account_most_usage_claude"] = json!(true);
+    values["spawn_account_most_usage_codex"] = json!(true);
+    let saved = values.clone();
+    let case = Case::with(runtime, |core| {
+        answers(core, true);
+        core.answer("settings.get", check::<method::SettingsGet>(values));
+        core.answer("settings.set", check::<method::SettingsSet>(saved));
+    });
+    case.sign_in();
+    case.set_state(workspace_snapshot());
+    case.app.go(Page::Settings(Pane::Tools));
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.tools.report.is_some() && !state.tools.loading)
+    });
+    case.app.open_provider("codex");
+    case.pump(|case| case.settings_labels().contains(&title.into()));
+    let (switch, _) = super::pages::settings_switch(&case, title);
+    assert!(switch.is_active());
+    switch.set_active(false);
+    case.pump(|case| !case.called("settings.set").is_empty());
+    assert_eq!(
+        case.called("settings.set")[0],
+        json!({"spawn_account_most_usage_codex": false})
+    );
+    case.pump(|case| {
+        case.app
+            .with_state(|state| !state.setting_pending("spawn_account_most_usage_codex"))
+    });
+    case.app.open_provider("claude");
+    case.pump(|case| case.settings_labels().contains(&title.into()));
+    let (switch, _) = super::pages::settings_switch(&case, title);
+    switch.set_active(false);
+    case.pump(|case| case.called("settings.set").len() == 2);
+    assert_eq!(
+        case.called("settings.set")[1],
+        json!({"spawn_account_most_usage_claude": false})
+    );
+}
+
 pub(super) fn failed_selection_stays_visible_with_explicit_escape_and_retry(
     runtime: &tokio::runtime::Runtime,
 ) {

@@ -10,6 +10,7 @@ use crate::models::{
     spawn_claim_can_retry, spawn_claim_line, spawn_full_access, spawn_full_access_change,
     spawn_full_access_detail, spawn_full_access_harness, spawn_full_access_harnesses,
     spawn_full_access_policy_key, spawn_full_access_title, spawn_max_agents_input,
+    spawn_most_usage,
     spawn_node_name_input, spawn_node_name_note, spawn_node_name_placeholder,
     spawn_node_name_unavailable, spawn_status_is_healthy, spawn_status_line, SPAWN_ACCEPT_DETAIL,
     SPAWN_ACCEPT_TITLE, SPAWN_CLAIM_RETRY, SPAWN_DESCRIPTION, SPAWN_MAX_AGENTS_DEFAULT,
@@ -206,11 +207,23 @@ impl App {
         {
             return;
         }
-        if let Some(harness) = spawn_full_access_harness(spawn.as_ref(), id) {
-            let (section, group) = settings_section("Spawned agents", None);
-            group.append(&self.spawn_full_access_row(settings.as_ref(), harness));
-            column.append(&section);
+        let harness = spawn_full_access_harness(spawn.as_ref(), id);
+        let most_usage = spawn_most_usage(settings.as_ref(), id).is_some();
+        if harness.is_none() && !most_usage {
+            return;
         }
+        let (section, group) = settings_section("Spawned agents", None);
+        let full_access = harness.is_some();
+        if let Some(harness) = harness {
+            group.append(&self.spawn_full_access_row(settings.as_ref(), harness));
+        }
+        if most_usage {
+            if full_access {
+                settings_divider(&group, 62);
+            }
+            group.append(&self.spawn_most_usage_row(settings.as_ref(), id));
+        }
+        column.append(&section);
     }
 
     /// Whether spawned `harness` sessions run with full access, as Settings ›

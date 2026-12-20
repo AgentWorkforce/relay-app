@@ -81,6 +81,7 @@ mod settings_provider_accounts;
 mod settings_organization;
 pub mod settings_page;
 mod settings_spawn;
+mod settings_spawn_account;
 mod sharing_disclosure;
 pub mod shell;
 mod sign_in_actions;

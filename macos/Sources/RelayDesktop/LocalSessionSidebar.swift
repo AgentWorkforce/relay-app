@@ -93,6 +93,9 @@ struct LocalSessionSidebar: View {
                     detail("Agent", AgentIconView.name(for: row.source))
                     detail("Machine", "This computer")
                     detail("Folder", row.directory.isEmpty ? "—" : row.directory)
+                    if let account = SpawnHandover.account(session) {
+                        detail(SpawnHandover.accountLabel, account)
+                    }
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     sectionTitle("Sharing")

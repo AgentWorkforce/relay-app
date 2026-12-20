@@ -53,6 +53,16 @@ public enum SpawnHandover: Equatable {
         agent?.spawn?.work.state == .working
     }
 
+    /// The session details' row naming the login a spawned session runs under.
+    public static let accountLabel = "Account"
+
+    /// The login a spawned session runs under, by its folder's name
+    /// (`.claude-2`), when its spawn named one or Agent Relay chose the one
+    /// with the most usage left; `nil` otherwise.
+    public static func account(_ session: LocalSession?) -> String? {
+        session?.registration?.spawn?.account
+    }
+
     public static let joinTitle = "Join"
     public static let joinHelp = "Follow its transcript here and message it."
     public static let following = "Live: new output appears as the agent writes it."

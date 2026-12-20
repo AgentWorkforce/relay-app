@@ -218,6 +218,46 @@ pub fn spawn_full_access_change(harness: &str, enabled: bool) -> SettingsChange 
     }
 }
 
+/// Settings › Claude and Codex: which account a spawn that names none
+/// starts on (`spawn_account_most_usage_<provider>`). The Mac's
+/// `SpawnCopy.mostUsage*` match these word for word.
+pub const SPAWN_MOST_USAGE_TITLE: &str = "Start agents on the account with the most usage left";
+
+pub const SPAWN_MOST_USAGE_DETAIL: &str = "When a spawn names no account, Agent Relay starts the agent on the shared, signed-in account with the most usage left. Off, it starts on the default account.";
+
+/// The setting's key for `provider`, for Claude and Codex only.
+pub fn spawn_most_usage_key(provider: &str) -> Option<String> {
+    ["claude", "codex"]
+        .contains(&provider)
+        .then(|| format!("spawn_account_most_usage_{provider}"))
+}
+
+/// Whether `provider`'s spawns start on the account with the most usage
+/// left; `None` when this core does not offer the choice.
+pub fn spawn_most_usage(settings: Option<&SettingsValues>, provider: &str) -> Option<bool> {
+    let settings = settings?;
+    match provider {
+        "claude" => settings.spawn_account_most_usage_claude,
+        "codex" => settings.spawn_account_most_usage_codex,
+        _ => None,
+    }
+}
+
+/// Turns the choice for `provider` on or off.
+pub fn spawn_most_usage_change(provider: &str, enabled: bool) -> SettingsChange {
+    if provider == "codex" {
+        SettingsChange {
+            spawn_account_most_usage_codex: Some(enabled),
+            ..SettingsChange::default()
+        }
+    } else {
+        SettingsChange {
+            spawn_account_most_usage_claude: Some(enabled),
+            ..SettingsChange::default()
+        }
+    }
+}
+
 /// What the spawn node is doing, or `None` when there is nothing to say.
 /// A live node that takes no spawns (another account owns it) says why,
 /// and one not claimed yet says that Cloud spawns nothing here until it is.

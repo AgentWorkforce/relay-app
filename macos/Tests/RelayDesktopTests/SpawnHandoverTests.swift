@@ -36,6 +36,15 @@ final class SpawnHandoverTests: XCTestCase {
         XCTAssertFalse(SpawnHandover.canEnd(session(.claudeTerminal, spawn: taken)))
     }
 
+    func testTheDetailsNameTheLoginASpawnedSessionRunsUnder() {
+        let chosen = SessionSpawn(account: ".claude-2", canTakeOver: true, harness: "claude", takenOver: false)
+        XCTAssertEqual(SpawnHandover.account(session(.claudeTerminal, spawn: chosen)), ".claude-2")
+        XCTAssertNil(SpawnHandover.account(session(.claudeTerminal, spawn: headless)))
+        XCTAssertNil(SpawnHandover.account(session(.claudeTerminal, spawn: nil)))
+        XCTAssertNil(SpawnHandover.account(nil))
+        XCTAssertEqual(SpawnHandover.accountLabel, "Account")
+    }
+
     func testAHeadlessClaudeIsTakenOverNeverResumedBesideIt() throws {
         XCTAssertNil(SessionOpening(row: row(session(.claudeTerminal, spawn: headless))))
         let resumed = try XCTUnwrap(SessionOpening(row: row(session(.claudeTerminal, spawn: taken))))

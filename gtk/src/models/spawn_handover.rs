@@ -154,6 +154,22 @@ pub fn spawn_waiting(name: &str) -> String {
     format!("Waiting for @{name} to finish its turn…")
 }
 
+/// The session details' row naming the login a spawned session runs under.
+pub const SPAWN_ACCOUNT_LABEL: &str = "Account";
+
+/// The login a spawned session runs under, by its folder's name
+/// (`.claude-2`), when its spawn named one or Agent Relay chose the one
+/// with the most usage left; `None` otherwise.
+pub fn spawn_account(session: Option<&LocalSession>) -> Option<&str> {
+    session?
+        .registration
+        .as_ref()?
+        .spawn
+        .as_ref()?
+        .account
+        .as_deref()
+}
+
 pub fn spawn_taken_over(name: &str) -> String {
     format!("Taken over: this session is yours now. Messages to @{name} reach it while it runs.")
 }

@@ -154,6 +154,34 @@ public enum SpawnCopy {
         settings?.spawnHarnesses?[harness.id]?.fullAccess ?? harness.fullAccess?.defaultOn ?? false
     }
 
+    /// Settings › Claude and Codex: which account a spawn that names none
+    /// starts on (`spawn_account_most_usage_<provider>`).
+    public static let mostUsageTitle = "Start agents on the account with the most usage left"
+
+    public static let mostUsageDetail = "When a spawn names no account, Agent Relay starts the agent on the shared, signed-in account with the most usage left. Off, it starts on the default account."
+
+    /// The setting's key for `providerID`, for Claude and Codex only.
+    public static func mostUsageKey(_ providerID: String) -> String? {
+        ["claude", "codex"].contains(providerID) ? "spawn_account_most_usage_\(providerID)" : nil
+    }
+
+    /// Whether `providerID`'s spawns start on the account with the most
+    /// usage left; `nil` when this core does not offer the choice.
+    public static func mostUsage(_ settings: SettingsValues?, _ providerID: String) -> Bool? {
+        switch providerID {
+        case "claude": return settings?.spawnAccountMostUsageClaude
+        case "codex": return settings?.spawnAccountMostUsageCodex
+        default: return nil
+        }
+    }
+
+    /// Turns the choice for `providerID` on or off.
+    public static func mostUsageChange(_ providerID: String, _ enabled: Bool) -> SettingsChange {
+        providerID == "codex"
+            ? SettingsChange(spawnAccountMostUsageCodex: enabled)
+            : SettingsChange(spawnAccountMostUsageClaude: enabled)
+    }
+
     /// Turns full access for `harness` on or off.
     public static func fullAccessChange(_ harness: String, _ enabled: Bool) -> SettingsChange {
         SettingsChange(spawnHarnesses: [harness: SpawnHarnessSettings(fullAccess: enabled)])

@@ -280,4 +280,18 @@ final class SpawnCopyTests: XCTestCase {
             "Agent Relay can spawn Codex here as mac-desktop. Spawned agents are addressed name@mac-desktop."
         )
     }
+
+    func testTheMostUsageChoiceIsOfferedForClaudeAndCodexOnly() {
+        XCTAssertEqual(SpawnCopy.mostUsageTitle, "Start agents on the account with the most usage left")
+        XCTAssertEqual(
+            SpawnCopy.mostUsageDetail,
+            "When a spawn names no account, Agent Relay starts the agent on the shared, signed-in account with the most usage left. Off, it starts on the default account."
+        )
+        XCTAssertEqual(SpawnCopy.mostUsageKey("claude"), "spawn_account_most_usage_claude")
+        XCTAssertEqual(SpawnCopy.mostUsageKey("codex"), "spawn_account_most_usage_codex")
+        XCTAssertNil(SpawnCopy.mostUsageKey("grok"))
+        XCTAssertNil(SpawnCopy.mostUsage(nil, "claude"))
+        XCTAssertEqual(SpawnCopy.mostUsageChange("codex", false), SettingsChange(spawnAccountMostUsageCodex: false))
+        XCTAssertEqual(SpawnCopy.mostUsageChange("claude", true), SettingsChange(spawnAccountMostUsageClaude: true))
+    }
 }

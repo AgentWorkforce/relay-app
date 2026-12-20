@@ -42,7 +42,23 @@ fn spawn(harness: &str, can_take_over: bool, taken_over: bool) -> Option<Session
         harness: harness.into(),
         can_take_over,
         taken_over,
+        account: None,
     })
+}
+
+#[test]
+fn the_details_name_the_login_a_spawned_session_runs_under() {
+    let mut chosen = spawn("claude", true, false).unwrap();
+    chosen.account = Some(".claude-2".into());
+    assert_eq!(
+        spawn_account(Some(&session(SessionKind::ClaudeTerminal, Some(chosen)))),
+        Some(".claude-2")
+    );
+    let default = session(SessionKind::ClaudeTerminal, spawn("claude", true, false));
+    assert_eq!(spawn_account(Some(&default)), None);
+    assert_eq!(spawn_account(Some(&session(SessionKind::ClaudeTerminal, None))), None);
+    assert_eq!(spawn_account(None), None);
+    assert_eq!(SPAWN_ACCOUNT_LABEL, "Account");
 }
 
 #[test]

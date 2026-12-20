@@ -166,7 +166,7 @@ impl UsageSource for SettingsUsage {
 /// The chooser the core asks (`AccountChooser`).
 pub struct MostUsageLeft {
     home: PathBuf,
-    setting: Arc<Setting>,
+    setting: Setting,
     usage: Arc<dyn UsageSource>,
     /// A background reading is under way; another is not started.
     refreshing: Arc<AtomicBool>,
@@ -174,11 +174,13 @@ pub struct MostUsageLeft {
 }
 
 impl MostUsageLeft {
-    pub fn new(home: PathBuf, setting: Arc<Setting>, usage: Arc<dyn UsageSource>) -> MostUsageLeft {
+    /// The chooser for logins under `home`, on while `setting` says so,
+    /// reading usage from `usage`.
+    pub fn new(home: PathBuf, setting: Setting, usage: impl UsageSource) -> MostUsageLeft {
         MostUsageLeft {
             home,
             setting,
-            usage,
+            usage: Arc::new(usage),
             refreshing: Arc::new(AtomicBool::new(false)),
             wait: WAIT_AT_MOST,
         }
@@ -254,15 +256,16 @@ pub fn install(
     mut plugins: agent_relay_node::relay::daemon::Plugins,
     config: &agent_relay_node::relay::daemon::Config,
 ) -> agent_relay_node::relay::daemon::Plugins {
-    let setting = Arc::new(Setting::new(&config.app_data_dir));
-    plugins.settings.push(setting.clone());
-    let usage = Arc::new(SettingsUsage {
-        home: config.home.clone(),
-    });
+    // Both read and write the same file; neither keeps state of its own.
+    plugins
+        .settings
+        .push(Arc::new(Setting::new(&config.app_data_dir)));
     plugins.spawn_account_chooser = Some(Arc::new(MostUsageLeft::new(
         config.home.clone(),
-        setting,
-        usage,
+        Setting::new(&config.app_data_dir),
+        SettingsUsage {
+            home: config.home.clone(),
+        },
     )));
     plugins
 }
@@ -572,6 +575,19 @@ mod tests {
     }
 
     /// A usage source whose reading appears `after` a refresh starts.
+    #[derive(Clone)]
+    struct Fake(Arc<FakeUsage>);
+
+    impl UsageSource for Fake {
+        fn fresh(&self) -> Option<AccountsUsage> {
+            self.0.fresh()
+        }
+
+        fn refresh(&self) {
+            self.0.refresh()
+        }
+    }
+
     struct FakeUsage {
         reading: Mutex<Option<AccountsUsage>>,
         next: AccountsUsage,
@@ -579,7 +595,7 @@ mod tests {
         refreshes: std::sync::atomic::AtomicUsize,
     }
 
-    impl UsageSource for FakeUsage {
+    impl FakeUsage {
         fn fresh(&self) -> Option<AccountsUsage> {
             self.reading.lock().unwrap().clone()
         }
@@ -611,7 +627,7 @@ mod tests {
             refreshes: Default::default(),
         });
         let mut chooser =
-            MostUsageLeft::new(home.into(), Arc::new(Setting::new(app_data)), usage.clone());
+            MostUsageLeft::new(home.into(), Setting::new(app_data), Fake(usage.clone()));
         chooser.wait = Duration::from_millis(400);
         (chooser, usage)
     }
@@ -695,6 +711,35 @@ mod tests {
             None
         );
         assert_eq!(usage.refreshes.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn the_core_gets_the_chooser_and_its_settings() {
+        use agent_relay_node::relay::daemon::{Config, Plugins};
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            paths: agent_relay_node::relay::paths::CorePaths::for_socket(
+                dir.path().join("core.sock"),
+            )
+            .unwrap(),
+            home: dir.path().to_path_buf(),
+            app_data_dir: dir.path().join("app-data"),
+            env: Default::default(),
+            version: "0.0.0-test".into(),
+            host_name: "Test Desk.local".into(),
+            rediscover_every: Duration::from_secs(3600),
+            push_timing: Default::default(),
+            delivery_timing: Default::default(),
+        };
+        let plugins = install(Plugins::default(), &config);
+        assert!(plugins.spawn_account_chooser.is_some());
+        let settings: Map<String, Value> = plugins
+            .settings
+            .iter()
+            .flat_map(|extension| extension.get())
+            .collect();
+        assert_eq!(settings[CLAUDE_SETTING], true);
+        assert_eq!(settings[CODEX_SETTING], true);
     }
 
     #[test]

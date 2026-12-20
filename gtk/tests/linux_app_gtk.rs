@@ -6487,6 +6487,10 @@ const TESTS: &[(&str, Test)] = &[
         tools::full_access_is_on_the_corresponding_provider_page,
     ),
     (
+        "tools_the_most_usage_account_choice_is_on_claude_and_codex_pages",
+        tools::the_most_usage_account_choice_is_on_claude_and_codex_pages,
+    ),
+    (
         "avatar_rows_share_the_pending_download",
         tools::avatar_rows_share_the_pending_download,
     ),
