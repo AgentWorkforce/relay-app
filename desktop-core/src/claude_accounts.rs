@@ -290,6 +290,49 @@ mod tests {
         );
     }
 
+    /// The fallbacks themselves, whether or not Developer Mode would allow
+    /// a symbolic link: a folder becomes a junction that shows the default
+    /// folder's contents, a file a copy; the default is left as it was.
+    #[cfg(windows)]
+    #[test]
+    fn windows_falls_back_to_a_junction_or_a_copy() {
+        let home = tempfile::tempdir().unwrap();
+        let default = home.path().join(".claude");
+        std::fs::create_dir_all(default.join("skills")).unwrap();
+        std::fs::write(default.join("skills").join("one.md"), "x").unwrap();
+        std::fs::write(default.join("settings.json"), "{}").unwrap();
+        let folder = home.path().join(".claude-2");
+        std::fs::create_dir_all(&folder).unwrap();
+        junction(&default.join("skills"), &folder.join("skills")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.join("skills").join("one.md")).unwrap(),
+            "x"
+        );
+        // Through the junction, a new file lands in the default's folder:
+        // it is shared, not copied.
+        std::fs::write(folder.join("skills").join("two.md"), "y").unwrap();
+        assert!(default.join("skills").join("two.md").is_file());
+        // A file is linked, or copied where links are not allowed; either
+        // way the account reads the person's settings.
+        link(
+            &default.join("settings.json"),
+            &folder.join("settings.json"),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(folder.join("settings.json")).unwrap(),
+            "{}"
+        );
+        // A path cmd would expand is never handed to it.
+        assert!(junction(&home.path().join("%TEMP%"), &folder.join("agents")).is_err());
+        assert!(!folder.join("agents").exists());
+        assert_eq!(
+            std::fs::read_to_string(default.join("settings.json")).unwrap(),
+            "{}"
+        );
+    }
+
     /// Without Developer Mode a symbolic link fails; the junction fallback
     /// still shares the folder, and the file is linked or copied.
     #[cfg(windows)]

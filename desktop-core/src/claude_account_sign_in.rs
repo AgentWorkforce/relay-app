@@ -27,9 +27,15 @@ pub const UNAVAILABLE_LEAD: &str =
     "Starting Claude Code's sign-in from Agent Relay is not available on Linux.";
 
 /// The command that signs in to the account in `folder`, for this
-/// platform's shell.
+/// platform's shell, with Claude Code's auth overrides cleared as the
+/// macOS script and the Windows console clear them.
 pub fn login_command(folder: &Path) -> String {
-    scoped("CLAUDE_CONFIG_DIR", folder, &["claude", "auth", "login"])
+    scoped(
+        "CLAUDE_CONFIG_DIR",
+        folder,
+        crate::claude_sign_in::OVERRIDES,
+        &["claude", "auth", "login"],
+    )
 }
 
 /// What Linux says to run for the account in `folder`.

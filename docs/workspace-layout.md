@@ -673,8 +673,9 @@ Your default `~/.claude` login is never signed in to or changed from here. On
 Windows, shared folders become junctions when symbolic links are not
 allowed, and the line under the button names anything that still could not
 be shared. Linux opens no terminal: Agent Relay makes the folder and shows the
-`CLAUDE_CONFIG_DIR=<folder> claude auth login` command to run, as selectable
-text. When the sign-in cannot open after the folder was made, the error gives
+`env -u ANTHROPIC_API_KEY … CLAUDE_CONFIG_DIR=<folder> claude auth login`
+command to run (the path shell-quoted, Claude Code's auth variables cleared
+as the macOS and Windows sign-ins clear them), as selectable text. When the sign-in cannot open after the folder was made, the error gives
 that folder's own command; one that comes earlier gives no command. Both apps
 let you select and copy what these lines say.
 

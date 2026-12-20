@@ -8,6 +8,12 @@
 //! folder, the login they already use. A refusal that comes before any
 //! folder exists gives no command at all.
 //!
+//! A sign-in command also clears the variables that would make the
+//! provider sign in with something other than the folder's login (its
+//! `OVERRIDES`), as the macOS scripts `unset` them and Windows removes them
+//! from its console: `env -u NAME …` in a POSIX shell, `Remove-Item
+//! Env:NAME` in PowerShell.
+//!
 //! macOS and Linux terminals run a POSIX shell; Windows Terminal and the
 //! console open PowerShell, where `$env:NAME='…'` sets the variable.
 use std::path::Path;
@@ -37,17 +43,43 @@ pub const TERMINAL: &str = "PowerShell";
 #[cfg(not(any(target_os = "macos", windows)))]
 pub const TERMINAL: &str = "a terminal";
 
-/// `words` run with `variable` naming `folder`, for this platform's shell.
-pub fn scoped(variable: &str, folder: &Path, words: &[&str]) -> String {
-    scoped_for(SHELL, variable, &folder.to_string_lossy(), words)
+/// `words` run with `variable` naming `folder` and each of `clear` unset,
+/// for this platform's shell.
+pub fn scoped(variable: &str, folder: &Path, clear: &[&str], words: &[&str]) -> String {
+    scoped_for(SHELL, variable, &folder.to_string_lossy(), clear, words)
 }
 
 /// [`scoped`] for `shell`.
-pub fn scoped_for(shell: Shell, variable: &str, folder: &str, words: &[&str]) -> String {
+pub fn scoped_for(
+    shell: Shell,
+    variable: &str,
+    folder: &str,
+    clear: &[&str],
+    words: &[&str],
+) -> String {
     let words = words.join(" ");
     match shell {
-        Shell::Posix => format!("{variable}={} {words}", posix_quote(folder)),
-        Shell::PowerShell => format!("$env:{variable}={}; {words}", powershell_quote(folder)),
+        Shell::Posix => {
+            let unset: String = clear.iter().map(|key| format!("-u {key} ")).collect();
+            let env = if clear.is_empty() {
+                String::new()
+            } else {
+                format!("env {unset}")
+            };
+            format!("{env}{variable}={} {words}", posix_quote(folder))
+        }
+        Shell::PowerShell => {
+            let remove = if clear.is_empty() {
+                String::new()
+            } else {
+                let paths: Vec<String> = clear.iter().map(|key| format!("Env:{key}")).collect();
+                format!("Remove-Item {} -ErrorAction Ignore; ", paths.join(", "))
+            };
+            format!(
+                "{remove}$env:{variable}={}; {words}",
+                powershell_quote(folder)
+            )
+        }
     }
 }
 
@@ -84,7 +116,7 @@ pub fn advises_unscoped(message: &str, variable: &str, login: &str) -> bool {
         let command = before
             .rfind("run ")
             .map_or(before, |run| &before[run + 4..]);
-        !(command.starts_with(&posix) || command.starts_with(&powershell))
+        !(command.contains(&posix) || command.contains(&powershell))
     })
 }
 
@@ -115,6 +147,7 @@ mod tests {
                 Shell::Posix,
                 "CLAUDE_CONFIG_DIR",
                 "/home/my folder/.claude-2",
+                &[],
                 &["claude", "auth", "login"]
             ),
             "CLAUDE_CONFIG_DIR='/home/my folder/.claude-2' claude auth login"
@@ -124,9 +157,35 @@ mod tests {
                 Shell::PowerShell,
                 "CLAUDE_CONFIG_DIR",
                 r"C:\Users\O'Neil\.claude-2",
+                &[],
                 &["claude", "auth", "login"]
             ),
             r"$env:CLAUDE_CONFIG_DIR='C:\Users\O''Neil\.claude-2'; claude auth login"
+        );
+    }
+
+    #[test]
+    fn a_sign_in_command_clears_the_overrides_in_each_shell() {
+        let clear = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"];
+        assert_eq!(
+            scoped_for(
+                Shell::Posix,
+                "CLAUDE_CONFIG_DIR",
+                "/home/me/.claude-2",
+                &clear,
+                &["claude", "auth", "login"]
+            ),
+            "env -u ANTHROPIC_API_KEY -u CLAUDE_CODE_OAUTH_TOKEN CLAUDE_CONFIG_DIR=/home/me/.claude-2 claude auth login"
+        );
+        assert_eq!(
+            scoped_for(
+                Shell::PowerShell,
+                "CLAUDE_CONFIG_DIR",
+                r"C:\Users\me\.claude-2",
+                &clear,
+                &["claude", "auth", "login"]
+            ),
+            r"Remove-Item Env:ANTHROPIC_API_KEY, Env:CLAUDE_CODE_OAUTH_TOKEN -ErrorAction Ignore; $env:CLAUDE_CONFIG_DIR='C:\Users\me\.claude-2'; claude auth login"
         );
     }
 
@@ -150,6 +209,16 @@ mod tests {
             login
         ));
         assert!(!advises_unscoped(
+            "run env -u ANTHROPIC_API_KEY CLAUDE_CONFIG_DIR=/h/.claude-2 claude auth login in a terminal",
+            variable,
+            login
+        ));
+        assert!(advises_unscoped(
+            "run env -u ANTHROPIC_API_KEY claude auth login in a terminal",
+            variable,
+            login
+        ));
+        assert!(!advises_unscoped(
             "Try Add Claude Account again",
             variable,
             login
@@ -165,6 +234,7 @@ mod tests {
             scoped(
                 "CODEX_HOME",
                 Path::new(r"C:\Users\me\.codex-2"),
+                &[],
                 &["codex", "login"]
             ),
             r"$env:CODEX_HOME='C:\Users\me\.codex-2'; codex login"
@@ -179,6 +249,7 @@ mod tests {
             scoped(
                 "CODEX_HOME",
                 Path::new("/Users/me/.codex-2"),
+                &[],
                 &["codex", "login"]
             ),
             "CODEX_HOME=/Users/me/.codex-2 codex login"

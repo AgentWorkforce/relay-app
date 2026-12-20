@@ -366,7 +366,16 @@ includes both message states again. Sessions stay current automatically.
   default, sibling logins, `AGENT_RELAY_CLAUDE_CONFIG_DIRS`, folders added with
   *Add Folder…*, and any `CLAUDE_CONFIG_DIR` a running Claude Code session
   uses (such as `~/.seclaude`). Turning a folder's switch off keeps its
-  sessions off the relay and out of uploads. Wherever a Claude login directory
+  sessions off the relay and out of uploads. *Add Claude Account…*, beside
+  *Add Folder…*, makes the next free `~/.claude-<n>` folder and links
+  Claude Code's `settings.json`, `CLAUDE.md`, skills, commands and agents
+  into it, but opens no sign-in: Linux has no terminal Agent Relay can open,
+  so a note under the button gives the command that signs in to that folder
+  only (`env -u ANTHROPIC_API_KEY … CLAUDE_CONFIG_DIR=<folder> claude auth
+  login`, the path quoted for the shell and Claude Code's auth variables
+  cleared), as selectable text. Your default `~/.claude` login is never
+  signed in to or changed; nothing is signed in until you run the command.
+  *Add Codex Account…* does the same for a `~/.codex-<n>` home. Wherever a Claude login directory
   exists, *Ask Claude chats to join* (`claude_session_hook`, on by default
   once after sign-in, preserving a saved Off choice)
   adds or removes the same SessionStart hook in each of those logins'

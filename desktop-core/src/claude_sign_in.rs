@@ -581,12 +581,18 @@ fn open(executable: &Path) -> Result<(), String> {
 /// Runs [`login_command`] in a console of its own.
 #[cfg(windows)]
 pub(crate) fn open_console(executable: &Path, folder: Option<&Path>) -> std::io::Result<()> {
+    console_command(executable, folder).spawn().map(drop)
+}
+
+/// [`login_command`] set to open a console of its own: what
+/// [`open_console`] spawns.
+#[cfg(windows)]
+fn console_command(executable: &Path, folder: Option<&Path>) -> std::process::Command {
     use std::os::windows::process::CommandExt;
     const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    login_command(executable, folder)
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .map(drop)
+    let mut command = login_command(executable, folder);
+    command.creation_flags(CREATE_NEW_CONSOLE);
+    command
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
@@ -877,6 +883,39 @@ mod tests {
             [std::ffi::OsStr::new("auth"), std::ffi::OsStr::new("login")]
         );
         assert!(command
+            .get_envs()
+            .any(|(key, value)| key == "CLAUDE_CONFIG_DIR" && value.is_none()));
+    }
+
+    /// The console Windows opens for an account signs in to its folder,
+    /// with every override removed, as the macOS script `unset`s them.
+    #[cfg(windows)]
+    #[test]
+    fn windows_opens_the_account_console_for_its_folder_only() {
+        let folder = Path::new(r"C:\Users\me\.claude-2");
+        let command = console_command(Path::new(r"C:\bin\claude.exe"), Some(folder));
+        assert_eq!(
+            command.get_program(),
+            std::ffi::OsStr::new(r"C:\bin\claude.exe")
+        );
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [std::ffi::OsStr::new("auth"), std::ffi::OsStr::new("login")]
+        );
+        let envs: Vec<_> = command.get_envs().collect();
+        assert!(envs
+            .iter()
+            .any(|(key, value)| *key == "CLAUDE_CONFIG_DIR" && *value == Some(folder.as_os_str())));
+        for key in OVERRIDES {
+            assert!(
+                envs.iter()
+                    .any(|(name, value)| *name == std::ffi::OsStr::new(key) && value.is_none()),
+                "{key}"
+            );
+        }
+        // The default sign-in's console clears the folder instead.
+        let primary = console_command(Path::new(r"C:\bin\claude.exe"), None);
+        assert!(primary
             .get_envs()
             .any(|(key, value)| key == "CLAUDE_CONFIG_DIR" && value.is_none()));
     }

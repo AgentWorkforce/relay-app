@@ -216,24 +216,44 @@ fn the_unknown_failure_gives_no_command() {
 }
 
 /// The command a refusal gives sets the folder for a real shell, however
-/// its path is spelled.
+/// its path is spelled, and clears every one of Claude Code's auth
+/// overrides there, as the macOS script `unset`s them and Windows removes
+/// them from its console.
 #[cfg(unix)]
 #[test]
-fn the_command_given_sets_the_folder_in_a_shell() {
+fn the_command_given_sets_the_folder_and_clears_overrides_in_a_shell() {
     let fixture = Fixture::new();
     let folder = fixture.home.join(".claude-2");
     let command = login_command(&folder);
+    let unset: String = crate::claude_sign_in::OVERRIDES
+        .iter()
+        .map(|key| format!("-u {key} "))
+        .collect();
+    assert!(
+        command.starts_with(&format!("env {unset}CLAUDE_CONFIG_DIR=")),
+        "{command}"
+    );
+    let seen: String = crate::claude_sign_in::OVERRIDES
+        .iter()
+        .map(|key| format!("${{{key}-unset}},"))
+        .collect();
     let probe = command.replace(
         " claude auth login",
-        r#" sh -c 'printf %s "$CLAUDE_CONFIG_DIR"'"#,
+        &format!(r#" sh -c 'printf "%s|%s" "$CLAUDE_CONFIG_DIR" "{seen}"'"#),
     );
-    let output = std::process::Command::new("/bin/sh")
-        .args(["-c", &probe])
-        .output()
-        .unwrap();
+    let mut shell = std::process::Command::new("/bin/sh");
+    shell.args(["-c", &probe]);
+    for key in crate::claude_sign_in::OVERRIDES {
+        shell.env(key, "set by the person's shell");
+    }
+    let output = shell.output().unwrap();
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        folder.to_string_lossy()
+        format!(
+            "{}|{}",
+            folder.display(),
+            "unset,".repeat(crate::claude_sign_in::OVERRIDES.len())
+        )
     );
 }
 
@@ -242,10 +262,17 @@ fn the_command_given_sets_the_folder_in_a_shell() {
 #[test]
 fn windows_refusals_give_a_powershell_command() {
     let folder = Path::new(r"C:\Users\Jo's home\.claude-2");
-    assert_eq!(
-        login_command(folder),
-        r"$env:CLAUDE_CONFIG_DIR='C:\Users\Jo''s home\.claude-2'; claude auth login"
+    let command = login_command(folder);
+    assert!(
+        command.ends_with(
+            r"; $env:CLAUDE_CONFIG_DIR='C:\Users\Jo''s home\.claude-2'; claude auth login"
+        ),
+        "{command}"
     );
+    assert!(command.starts_with("Remove-Item Env:ANTHROPIC_API_KEY, "));
+    for key in crate::claude_sign_in::OVERRIDES {
+        assert!(command.contains(&format!("Env:{key}")), "{key}");
+    }
     assert!(not_started(folder).ends_with(" in PowerShell"));
     assert_scoped(&not_started(folder));
 }

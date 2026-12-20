@@ -1750,21 +1750,39 @@ pub(super) fn adding_a_claude_account_shows_copyable_lines(runtime: &tokio::runt
         },
     );
     case.app.render_settings();
-    assert!(!buttons(case.app.window(), "Add Claude Account…").is_empty());
-    buttons(case.app.window(), "Add Claude Account…")[0].emit_clicked();
+    // Each press goes through the button and reaches the core once.
+    let press = |case: &Case| {
+        let before = case.called("claude_account.add").len();
+        let add = buttons(case.app.window(), "Add Claude Account…");
+        assert_eq!(add.len(), 1, "one Add Claude Account… button");
+        add[0].emit_clicked();
+        case.pump(|case| case.called("claude_account.add").len() > before);
+    };
+    let shown = |case: &Case| {
+        case.app.with_state(|state| {
+            (
+                state.claude_account_note.clone(),
+                state.claude_account_error.clone(),
+            )
+        })
+    };
+    assert!(instructions.contains("run env -u ANTHROPIC_API_KEY "));
+    press(&case);
     case.pump(|case| account_line(case, &instructions).is_some());
     let (label, footer) = account_line(&case, &instructions).unwrap();
     assert!(label.is_selectable(), "the command can be copied");
     assert_eq!(footer.widget_name(), "account-note");
     assert!(!label.has_css_class("error"));
     assert_eq!(glyphs(&footer), ["system-users-symbolic"]);
+    assert_eq!(shown(&case), (Some(instructions.clone()), None));
 
+    // (b) A refusal: the error is shown and the note cleared.
     let failure = account::not_started(folder);
     case.answer(
         "claude_account.add",
         Answer::fail(ErrorKind::Refused, &failure),
     );
-    case.app.add_claude_account();
+    press(&case);
     case.pump(|case| account_line(case, &failure).is_some());
     let (label, footer) = account_line(&case, &failure).unwrap();
     assert!(label.is_selectable());
@@ -1774,12 +1792,15 @@ pub(super) fn adding_a_claude_account_shows_copyable_lines(runtime: &tokio::runt
         account_line(&case, &instructions).is_none(),
         "one outcome at a time"
     );
+    assert_eq!(shown(&case), (None, Some(failure.clone())));
 
+    // (a) A click that opens the sign-in: the success note is shown and
+    // the error cleared.
     case.answer(
         "claude_account.add",
         check::<ClaudeAccountAdd>(json!({"path": "/srv/m/.claude-3", "not_shared": ["skills"]})),
     );
-    case.app.add_claude_account();
+    press(&case);
     let opened = agent_relay_app::models::claude_account_sign_in_opened(
         "/srv/m/.claude-3",
         &agent_relay_app::models::person_home(),
@@ -1792,5 +1813,24 @@ pub(super) fn adding_a_claude_account_shows_copyable_lines(runtime: &tokio::runt
     assert!(opened.ends_with(
         "Agent Relay could not share your skills with it, so this account starts without it."
     ));
-    assert!(account_line(&case, &failure).is_none());
+    assert!(
+        account_line(&case, &failure).is_none(),
+        "the error is cleared"
+    );
+    assert_eq!(shown(&case), (Some(opened.clone()), None));
+
+    // (b) again after a success: the note goes, the error comes back.
+    let missing = account::NOT_FOUND;
+    case.answer(
+        "claude_account.add",
+        Answer::fail(ErrorKind::Refused, missing),
+    );
+    press(&case);
+    case.pump(|case| account_line(case, missing).is_some());
+    assert!(
+        account_line(&case, &opened).is_none(),
+        "the note is cleared"
+    );
+    assert_eq!(shown(&case), (None, Some(missing.to_string())));
+    assert_eq!(case.called("claude_account.add").len(), 4);
 }

@@ -79,7 +79,7 @@ pub fn start_account(home: &Path) -> Result<PathBuf, String> {
 /// The command that signs in to the account in `folder`, for this
 /// platform's shell.
 pub fn login_command(folder: &Path) -> String {
-    crate::account_command::scoped("CODEX_HOME", folder, &["codex", "login"])
+    crate::account_command::scoped("CODEX_HOME", folder, OVERRIDES, &["codex", "login"])
 }
 
 /// What Linux says to run for the account in `folder`.
@@ -248,9 +248,46 @@ mod tests {
         assert!(!NOT_STARTED.contains("codex login"));
         assert!(not_started(folder).contains(&login_command(folder)));
         #[cfg(not(windows))]
+        {
+            let unset: String = OVERRIDES.iter().map(|key| format!("-u {key} ")).collect();
+            assert_eq!(
+                login_command(folder),
+                format!(r"env {unset}CODEX_HOME='/home/Jo'\''s home/.codex-2' codex login")
+            );
+        }
+        #[cfg(windows)]
+        {
+            let command = login_command(Path::new(r"C:\Users\me\.codex-2"));
+            assert!(
+                command.starts_with("Remove-Item Env:CODEX_API_KEY, "),
+                "{command}"
+            );
+            assert!(command.ends_with(r"; $env:CODEX_HOME='C:\Users\me\.codex-2'; codex login"));
+            for key in OVERRIDES {
+                assert!(command.contains(&format!("Env:{key}")), "{key}");
+            }
+        }
+    }
+
+    /// The command Linux shows sets the home and clears every override in a
+    /// real shell, as the macOS script and the Windows console do.
+    #[cfg(unix)]
+    #[test]
+    fn the_command_given_clears_the_overrides_in_a_shell() {
+        let folder = Path::new("/home/Jo's home/.codex-2");
+        let probe = login_command(folder).replace(
+            " codex login",
+            r#" sh -c 'printf "%s|%s" "$CODEX_HOME" "${OPENAI_API_KEY-unset}${CODEX_API_KEY-unset}"'"#,
+        );
+        let output = std::process::Command::new("/bin/sh")
+            .args(["-c", &probe])
+            .env("OPENAI_API_KEY", "a key")
+            .env("CODEX_API_KEY", "another")
+            .output()
+            .unwrap();
         assert_eq!(
-            login_command(folder),
-            r"CODEX_HOME='/home/Jo'\''s home/.codex-2' codex login"
+            String::from_utf8(output.stdout).unwrap(),
+            format!("{}|unsetunset", folder.display())
         );
     }
 }

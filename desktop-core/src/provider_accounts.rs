@@ -191,7 +191,7 @@ impl Provider {
     /// How to use the account in `folder` from this platform's terminal,
     /// its path quoted for the shell ([`crate::account_command`]).
     pub fn run_command(&self, folder: &Path) -> String {
-        crate::account_command::scoped(self.variable, folder, &[self.program])
+        crate::account_command::scoped(self.variable, folder, &[], &[self.program])
     }
 
     /// The sign-in command for the account in `folder`, as typed.
@@ -199,7 +199,7 @@ impl Provider {
         let words: Vec<&str> = std::iter::once(self.program)
             .chain(self.login.iter().copied())
             .collect();
-        crate::account_command::scoped(self.variable, folder, &words)
+        crate::account_command::scoped(self.variable, folder, self.overrides, &words)
     }
 
     /// Why it could not start: the command was not found.
@@ -612,7 +612,7 @@ mod tests {
         {
             assert_eq!(
                 grok().login_command(folder),
-                r"GROK_HOME='/home/Jo'\''s home/.grok-2' grok login"
+                r"env -u XAI_API_KEY GROK_HOME='/home/Jo'\''s home/.grok-2' grok login"
             );
             assert_eq!(
                 provider("pi")
@@ -624,7 +624,7 @@ mod tests {
         #[cfg(windows)]
         assert_eq!(
             grok().login_command(Path::new(r"C:\Users\me\.grok-2")),
-            r"$env:GROK_HOME='C:\Users\me\.grok-2'; grok login"
+            r"Remove-Item Env:XAI_API_KEY -ErrorAction Ignore; $env:GROK_HOME='C:\Users\me\.grok-2'; grok login"
         );
         assert!(grok()
             .not_started(folder)

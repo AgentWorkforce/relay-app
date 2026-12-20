@@ -789,7 +789,18 @@ unsupported provider. The top bar shows Providers without a subtitle. Settings
 follow as aligned rows: **Local sessions › Open with**, and for Claude Code a
 **Sharing** group whose **Claude Code folders** row summarizes how many folders
 are shared and expands to the folder switches with their upload explanation,
-beside **Claude Code cloud sessions** and its consent detail. **Connection
+beside **Claude Code cloud sessions** and its consent detail. Under the
+folders, **Add Claude Account…** makes the next free `~/.claude-<n>` folder in
+your profile (`%USERPROFILE%`, not an MSYS2 or Git Bash `HOME`), shares Claude
+Code's settings, `CLAUDE.md`, skills, commands and agents with it, and opens
+`claude auth login` for that folder in a console of its own, with
+`CLAUDE_CONFIG_DIR` set and Claude Code's auth variables removed. Without
+Developer Mode, shared folders become junctions and shared files copies (a
+copy does not follow later changes); anything still not shared is named under
+the button. If the console cannot open, the error gives a PowerShell command
+for the new folder only (`Remove-Item Env:…; $env:CLAUDE_CONFIG_DIR='<folder>';
+claude auth login`); your default `~/.claude` login is never signed in to or
+changed. **Connection
 details** (diagnostics and the manual Check again action for local
 integrations) and **Opening requirements** (CLI requirements, **Check installed
 apps** and setup links) close the page collapsed; disclosures stay open or
