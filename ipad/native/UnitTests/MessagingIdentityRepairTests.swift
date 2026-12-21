@@ -17,6 +17,7 @@ final class RepairCloudURLProtocol: URLProtocol {
         let device = "cli:auth rth:read rth:sync rth:acquire"
         return nativeDeviceGrant ? (nativeBootstrapDenied ? "owner-inbox:access" : device + " owner-inbox:access") : device
     }
+    static var pushFailuresRemaining = 0
     static var badVerificationLink = false
     static var requests: [URLRequest] = []
 
@@ -70,8 +71,10 @@ final class RepairCloudURLProtocol: URLProtocol {
         }
         // A restricted backend still refuses bootstrap; the client must not bypass the denial.
         let forbidden = Self.nativeBootstrapDenied && (path.hasSuffix("/resolve") || path.hasSuffix("/messaging/identity/credential"))
+        let pushFailure = path == "/v1/mobile/push-device" && Self.pushFailuresRemaining > 0
+        if pushFailure { Self.pushFailuresRemaining -= 1 }
         let payload: [String: Any] = forbidden ? ["error": "forbidden"] : (body ?? [:])
-        let status: Int = forbidden ? 403 : (body == nil ? 404 : 200)
+        let status: Int = forbidden ? 403 : (pushFailure ? 503 : (body == nil ? 404 : 200))
         let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
         let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil,
                                        headerFields: ["Content-Type": "application/json"])!
@@ -102,8 +105,24 @@ final class MessagingIdentityRepairTests: XCTestCase {
     private let agent = RelayAgent(relay: ["name": "builder", "status": "active",
                                            "metadata": ["session_id": "s1", "source": "relay-desktop"]])
 
-    // The app's keychain item, written the way the app writes it (with the
-    // simulator's fallback when the test host has no keychain entitlement).
+    private func body(_ request: URLRequest) throws -> [String: Any] {
+        var data = request.httpBody
+        if data == nil, let stream = request.httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 1024)
+            var collected = Data()
+            while stream.hasBytesAvailable {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                if count <= 0 { break }
+                collected.append(contentsOf: buffer.prefix(count))
+            }
+            data = collected
+        }
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(data)) as? [String: Any])
+    }
+
+    // The app's keychain item, including the simulator fallback.
     private func query(_ key: String) -> [String: Any] {
         [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: Self.service,
          kSecAttrAccount as String: key]
@@ -136,6 +155,7 @@ final class MessagingIdentityRepairTests: XCTestCase {
         RepairCloudURLProtocol.nativeBootstrapDenied = false
         RepairCloudURLProtocol.badVerificationLink = false
         RepairCloudURLProtocol.requests = []
+        RepairCloudURLProtocol.pushFailuresRemaining = 0
         for key in Self.secureKeys { savedSecure.updateValue(readSecure(key), forKey: key) }
         for key in Self.defaultsKeys { savedDefaults.updateValue(UserDefaults.standard.object(forKey: key), forKey: key) }
         // A previously launched UI fixture must not make resumePendingSignIn
@@ -280,22 +300,6 @@ final class MessagingIdentityRepairTests: XCTestCase {
         let requests = RepairCloudURLProtocol.requests
         let start = try XCTUnwrap(requests.first { $0.url?.path.hasSuffix("/device/start") == true })
         let token = try XCTUnwrap(requests.first { $0.url?.path.hasSuffix("/device/token") == true })
-        func body(_ request: URLRequest) throws -> [String: Any] {
-            var data = request.httpBody
-            if data == nil, let stream = request.httpBodyStream {
-                stream.open()
-                defer { stream.close() }
-                var buffer = [UInt8](repeating: 0, count: 1024)
-                var collected = Data()
-                while stream.hasBytesAvailable {
-                    let count = stream.read(&buffer, maxLength: buffer.count)
-                    if count <= 0 { break }
-                    collected.append(contentsOf: buffer.prefix(count))
-                }
-                data = collected
-            }
-            return try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(data)) as? [String: Any])
-        }
         let startBody = try body(start)
         let tokenBody = try body(token)
         let verifier = try XCTUnwrap(tokenBody["code_verifier"] as? String)
@@ -345,7 +349,35 @@ final class MessagingIdentityRepairTests: XCTestCase {
         XCTAssertFalse(RepairCloudURLProtocol.requests.contains { $0.url?.path.hasSuffix("/messaging/identity/credential") == true })
         let push = try XCTUnwrap(RepairCloudURLProtocol.requests.first { $0.url?.path == "/v1/mobile/push-device" })
         XCTAssertEqual(push.value(forHTTPHeaderField: "Authorization"), "Bearer at_live_fixture_new")
+        XCTAssertEqual(push.httpMethod, "PUT")
+        let registration = try body(push)
+        XCTAssertEqual(registration["device_token"] as? String, "fixture-apns-token")
+        XCTAssertEqual(registration["apns_topic"] as? String, Bundle.main.bundleIdentifier)
+        #if RELAY_STAGING
+        XCTAssertEqual(registration["apns_topic"] as? String, "com.agentworkforce.relayipad.alpha")
+        #endif
+        XCTAssertEqual(registration["environment"] as? String, "sandbox")
 
+    }
+
+    func testNativePushRegistrationRetriesFailureAndDeduplicatesSuccess() async throws {
+        RepairCloudURLProtocol.nativeDeviceGrant = true
+        let client = RelayClient()
+        await client.beginSignIn()
+        XCTAssertTrue(client.paired)
+        RepairCloudURLProtocol.requests = []
+        RepairCloudURLProtocol.pushFailuresRemaining = 1
+        await client.registerPushToken("retry-apns-token")
+        await client.registerPushToken("retry-apns-token")
+        let uploaded = RepairCloudURLProtocol.requests.filter { $0.url?.path == "/v1/mobile/push-device" }
+        XCTAssertEqual(uploaded.count, 2, "a failed upload must not mark the token registered")
+        await client.registerPushToken("retry-apns-token")
+        XCTAssertEqual(RepairCloudURLProtocol.requests.filter { $0.url?.path == "/v1/mobile/push-device" }.count, 2,
+                       "a successful upload suppresses duplicates")
+        for request in uploaded {
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Authorization"), "Bearer at_live_fixture_new")
+            XCTAssertEqual(try body(request)["device_token"] as? String, "retry-apns-token")
+        }
     }
 
     func testNativeBootstrapRefusalDoesNotClaimAFullSession() async throws {

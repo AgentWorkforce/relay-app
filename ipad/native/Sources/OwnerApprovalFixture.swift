@@ -59,6 +59,12 @@ import Foundation
         if ProcessInfo.processInfo.arguments.contains("-RelayUITestOwnerChoice") {
             question["choices"] = [["id": "thursday", "label": "Thursday"], ["id": "friday", "label": "Friday"]]
         }
+        if ProcessInfo.processInfo.arguments.contains("-RelayUITestOwnerProse") {
+            question["question"] = #"Can we use the staging upload path?\u{000A}\u{000A}Keep the existing checks.\n- Preserve the reviewed SHA.\n- Use internal testers only."#
+            question["severity"] = "blocking"
+            requests = [question]
+            return
+        }
         requests = [approval, question]
         guard ProcessInfo.processInfo.arguments.contains("-RelayUITestOwnerSwipe") else { return }
         func ask(_ id: String, _ text: String, _ choices: Any = NSNull()) -> [String: Any] {

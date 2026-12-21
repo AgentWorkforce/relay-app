@@ -87,7 +87,7 @@ struct OwnerApprovalRequest: Decodable, Equatable, Identifiable {
     }
 
     var title: String {
-        if let question { return OwnerApprovalText.visible(question) }
+        if let question { return OwnerApprovalText.prose(question) }
         return actions?.map { OwnerApprovalText.visible(Self.actionName($0.class) + " · " + $0.target) }.joined(separator: "\n") ?? "Approval request"
     }
     /// "pr_ops" reads as "PR ops", "secret_change" as "Secret change".
@@ -556,7 +556,47 @@ extension OwnerApprovalServing {
     }
 }
 
+/// Display-only layout. Canonical request fields and confirmation digests remain unchanged.
+struct OwnerApprovalPrompt {
+    let headline: String
+    let body: String?
+    init(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = trimmed.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false)
+        let first = String(lines.first ?? "")
+        if first.count > 120 {
+            let prefix = String(first.prefix(120))
+            let boundary = prefix.lastIndex(of: " ") ?? prefix.endIndex
+            headline = String(prefix[..<boundary]) + "…"
+            body = trimmed
+        } else {
+            headline = first
+            let rest = lines.count > 1 ? String(lines[1]).trimmingCharacters(in: .whitespacesAndNewlines) : ""
+            body = rest.isEmpty ? nil : rest
+        }
+    }
+}
+
 enum OwnerApprovalText {
+    /// Agent prose may contain actual newlines or escaped newlines. Decode only
+    /// those separators, in one pass; keep other control/bidi characters visible.
+    static func prose(_ value: String) -> String {
+        let separators = ["\\u{000A}", "\\u{000a}", "\\u{000D}", "\\u{000d}", "\\n", "\\r"]
+        var remainder = value[...]
+        var normalized = ""
+        while !remainder.isEmpty {
+            if let separator = separators.first(where: { remainder.hasPrefix($0) }) {
+                normalized += separator == "\\r" || separator.lowercased() == "\\u{000d}" ? "\r" : "\n"
+                remainder = remainder.dropFirst(separator.count)
+            } else {
+                normalized.append(remainder.removeFirst())
+            }
+        }
+        return normalized.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .components(separatedBy: "\n").map(visible).joined(separator: "\n")
+    }
+
     /// Expose control/bidi characters instead of allowing them to disguise an exact target.
     static func visible(_ value: String) -> String {
         value.unicodeScalars.map { scalar in

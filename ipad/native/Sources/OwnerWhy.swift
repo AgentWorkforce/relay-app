@@ -17,8 +17,7 @@ enum OwnerRequestOrigin {
 
     /// An agent's prose with its line breaks kept; every other hidden character stays visible.
     static func lines(_ text: String) -> String {
-        text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
-            .map(OwnerApprovalText.visible).joined(separator: "\n")
+        OwnerApprovalText.prose(text)
     }
 
     /// What the agent receives. An agent must not read "yes" in a chat as the owner's decision.

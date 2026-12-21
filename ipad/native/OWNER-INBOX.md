@@ -125,7 +125,10 @@ session ID is used so far.
 Missing capabilities or digests disable decisions. There is no legacy detail or
 settlement fallback. Displayed review preserves targets and every condition,
 including full head SHAs. Agent content is literal text with control and
-bidirectional characters exposed. Agent-provided card URLs are not opened.
+bidirectional characters exposed. Questions and notes preserve paragraph breaks,
+including defensive decoding of literal `\u{000A}` / `\n` separators. Cards use
+a short headline and regular body text; canonical targets and decision fields
+retain their exact representation. Agent-provided card URLs are not opened.
 Reusable legacy approvals cannot be approved. Backgrounding, dismissal, Undo,
 account/workspace changes and credential refresh discard capabilities. Tokens
 remain in memory and never enter notifications, logs, storage or agent messages.
@@ -160,3 +163,11 @@ preparation, expiry, Undo, conflicts, response loss and literal content.
 `OwnerApprovalUITests` uses Debug-only synthetic cards for approval, denial,
 swipes, yes/no, free-text and structured answers, Undo, conflicts and response loss. These
 fixtures establish no live staging consent, real decision or APNs delivery.
+
+A complete `ios_native` session registers with its minted messaging credential
+following workspace bootstrap. Failed uploads remain eligible for the next
+registration attempt; a successful upload suppresses duplicates for that token.
+Simulator tests verify registration shape, authorization and retry behavior.
+Physical delivery additionally requires notification permission, the production
+APNs topic/credentials, and the backend owner-inbox producer/receiver routing.
+A successful registration alone does not prove that routing or device display.

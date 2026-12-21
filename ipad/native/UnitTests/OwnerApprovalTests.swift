@@ -389,6 +389,26 @@ import Combine
         XCTAssertFalse(displayed.contains("\u{202E}"))
 
     }
+    func testQuestionProseRendersNewlinesWithoutChangingCanonicalRequest() throws {
+        let wire = #"Can we proceed?\u{000A}\u{000A}First paragraph.\n- First item.\r\n- Second item."#
+        let item = try Self.item(question: true, overrides: ["question": wire])
+        XCTAssertEqual(item.question, wire)
+        XCTAssertEqual(item.action_digest, Self.digest)
+        XCTAssertEqual(item.title, "Can we proceed?\n\nFirst paragraph.\n- First item.\n- Second item.")
+        let prompt = OwnerApprovalPrompt(item.title)
+        XCTAssertEqual(prompt.headline, "Can we proceed?")
+        XCTAssertEqual(prompt.body, "First paragraph.\n- First item.\n- Second item.")
+        XCTAssertEqual(OwnerApprovalText.prose("First\r\n\r\nSecond\u{202E}\0"), "First\n\nSecond\\u{202E}\\u{0000}")
+        XCTAssertEqual(OwnerApprovalText.visible("target\nnext"), #"target\u{000A}next"#)
+    }
+    func testLongQuestionGetsShortHeadlineAndKeepsEntireBody() {
+        let text = String(repeating: "A long question with details. ", count: 20)
+        let prompt = OwnerApprovalPrompt(text)
+        XCTAssertLessThanOrEqual(prompt.headline.count, 121)
+        XCTAssertTrue(prompt.headline.hasSuffix("…"))
+        XCTAssertEqual(prompt.body, text.trimmingCharacters(in: .whitespacesAndNewlines))
+        XCTAssertNil(OwnerApprovalPrompt("Short question?").body)
+    }
     private static let choices = [["id": "main", "label": "Use main"], ["id": "next", "label": "Use next"]]
     func testStructuredChoicesPreserveOrderAndPrepareOnlyChoiceID() throws {
         let item = try Self.item(question: true, overrides: ["choices": Self.choices])

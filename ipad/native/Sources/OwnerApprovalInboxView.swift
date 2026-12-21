@@ -430,12 +430,12 @@ private struct OwnerApprovalRow: View {
                             .foregroundStyle(.secondary).lineLimit(1)
                     }
                     VStack(alignment: .leading, spacing: 8) {
-                        Text(verbatim: item.title).font(.title3.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
+                        OwnerApprovalPromptView(text: item.title, requestID: item.id)
                         if let swipe, !swipe.meaning.isEmpty {
                             Text(verbatim: swipe.meaning.joined(separator: "\n")).font(.callout).foregroundStyle(.secondary)
                         }
                         if let note = item.note, !note.isEmpty {
-                            Text(verbatim: OwnerApprovalText.visible(note)).font(.callout).foregroundStyle(.secondary).lineLimit(3)
+                            Text(verbatim: OwnerApprovalText.prose(note)).font(.body).lineSpacing(4).foregroundStyle(.secondary)
                         }
                     }.multilineTextAlignment(.leading)
                 }.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
@@ -508,7 +508,7 @@ private struct OwnerApprovalRow: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    Text(verbatim: item.title).font(.title2.weight(.semibold))
+                    OwnerApprovalPromptView(text: item.title, requestID: item.id)
                     if !inbox.supportsDecisions {
                         Text("Answering is not available on this server yet.")
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -745,12 +745,12 @@ private struct OwnerApprovalCardContent: View {
             }
             if let question = item.question {
                 Text("Agent question").font(.caption).foregroundStyle(.secondary)
-                Text(verbatim: OwnerApprovalText.visible(question)).textSelection(.enabled)
+                Text(verbatim: OwnerApprovalText.prose(question)).textSelection(.enabled)
             }
             if let note = item.note, !note.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Agent note").font(.caption).foregroundStyle(.secondary)
-                    Text(verbatim: OwnerApprovalText.visible(note)).font(.subheadline).textSelection(.enabled)
+                    Text(verbatim: OwnerApprovalText.prose(note)).font(.subheadline).textSelection(.enabled)
                 }.padding(10).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
             }
             if item.kind == "approval", item.single_use != true || item.replacement_required == true {
@@ -820,5 +820,22 @@ private struct OwnerApprovalReviewView: View {
             }
         }
         .interactiveDismissDisabled(inbox.busy)
+    }
+}
+
+/// A short headline and readable prose, including paragraph and bullet separators.
+private struct OwnerApprovalPromptView: View {
+    let text: String
+    let requestID: String
+    var body: some View {
+        let prompt = OwnerApprovalPrompt(text)
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: prompt.headline).font(.headline)
+                .accessibilityIdentifier("Owner prompt headline " + requestID)
+            if let body = prompt.body {
+                Text(verbatim: body).font(.body).fontWeight(.regular).lineSpacing(4)
+                    .accessibilityIdentifier("Owner prompt body " + requestID)
+            }
+        }.fixedSize(horizontal: false, vertical: true)
     }
 }

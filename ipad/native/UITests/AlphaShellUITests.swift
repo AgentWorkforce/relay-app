@@ -31,6 +31,26 @@ final class AlphaShellUITests: XCTestCase {
         }
     }
 
+    func testInboxProseHasShortHeadlineAndReadableParagraphs() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset",
+                               "-RelayUITestNativeFullSession", "-RelayUITestOwnerApprovals", "-RelayUITestOwnerProse"]
+        app.launch()
+        XCTAssertTrue(app.staticTexts["What should your agents do?"].waitForExistence(timeout: 20))
+        openDrawer(app)
+        app.buttons["Inbox"].firstMatch.tap()
+        let headline = app.staticTexts["Owner prompt headline huq_fixturequestion"]
+        let body = app.staticTexts["Owner prompt body huq_fixturequestion"]
+        XCTAssertTrue(headline.waitForExistence(timeout: 10))
+        XCTAssertEqual(headline.label, "Can we use the staging upload path?")
+        XCTAssertTrue(body.exists)
+        XCTAssertEqual(body.label, "Keep the existing checks.\n- Preserve the reviewed SHA.\n- Use internal testers only.")
+        XCTAssertFalse(body.label.contains(#"\u{000A}"#))
+        XCTAssertFalse(body.label.contains(#"\n"#))
+        attach(app, name: "Inbox readable paragraphs")
+    }
+
     func testDrawerNavigationAndRequestDraft() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset"]
