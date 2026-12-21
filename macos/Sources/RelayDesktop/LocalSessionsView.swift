@@ -65,7 +65,7 @@ struct LocalSessionsView: View {
                 try? await Task.sleep(for: .seconds(60))
             }
         }
-        .alert("Delete cloud copies?", isPresented: $confirmsDeletion) {
+        .alert("Delete the Cloud copies?", isPresented: $confirmsDeletion) {
             Button("Cancel", role: .cancel) { deletion = [] }
             Button("Delete from Cloud", role: .destructive) {
                 let keys = deletion; let revision = deletionRevision; deletion = []
@@ -73,7 +73,9 @@ struct LocalSessionsView: View {
                 Task { await model.excludeSessions(keys: keys, confirmedAt: revision) }
             }
         } message: {
-            Text("The cloud copies are deleted, future uploads stop, and the sessions leave Relay. Local history stays on this computer.")
+            Text(deletion.count == 1
+                 ? "Turning uploads off deletes this session from Cloud. It stays on this machine and leaves the relay."
+                 : "Turning uploads off deletes these \(deletion.count) sessions from Cloud. They stay on this machine and leave the relay.")
         }
     }
 
@@ -95,7 +97,6 @@ struct LocalSessionsView: View {
                     .popover(isPresented: $display) { displayOptions }
             }.zoomPadding(.horizontal, 18).zoomPadding(.top, 24).zoomPadding(.bottom, 16)
             AskOrchestratorBar(scope: "these \(rows.count) sessions", rows: rows)
-            if !selection.isEmpty { bulkActions }
             GeometryReader { geometry in
                 ScrollView(.horizontal) {
                     VStack(spacing: 0) {
@@ -114,6 +115,13 @@ struct LocalSessionsView: View {
             }
             pager
         }
+        .overlay(alignment: .bottom) {
+            if !selection.isEmpty {
+                bulkActions.zoomPadding(.bottom, 64)
+                    .transition(.opacity.combined(with: .offset(y: 8)))
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: selection.isEmpty)
     }
 
     private var pager: some View {
@@ -343,19 +351,76 @@ struct LocalSessionsView: View {
         }
     }
 
+    /// The bulk bar (spec Part A §3.8): floats over the table while rows
+    /// are selected. Messages and Upload switches act on every selected
+    /// session; a mixed selection shows them off.
     private var bulkActions: some View {
-        HStack(spacing: 12) {
-            Text("\(selection.count) selected")
-            Button("Receive messages") { for row in allRows where selection.contains(row.id) && !model.hiddenSessionIDs.contains(row.id) { if let session = row.relay, relay.canToggle(session, presence: relay.presence(of: session)) { relay.requestRelay(true, for: session) } } }
-            Button("Upload") { Task { await model.includeSessions(keys: Array(selection)) } }
-            Button("Hide") { let keys = Array(selection); selection = []; Task { await model.setSessionsHidden(keys: keys, hidden: true) } }
-            if model.canDeleteFromCloud {
-                Button("Delete cloud copies", role: .destructive) { deletion = Array(selection); deletionRevision = model.uploadConnectionRevision; confirmsDeletion = true }
+        let chosen = allRows.filter { selection.contains($0.id) }
+        let toggleable = chosen.compactMap { row -> LocalSession? in
+            guard let session = row.relay, !model.hiddenSessionIDs.contains(row.id),
+                  relay.canToggle(session, presence: relay.presence(of: session)) else { return nil }
+            return session
+        }
+        let messagesOn = !chosen.isEmpty && chosen.allSatisfy { row in row.relay.map { relay.presence(of: $0).isOn } ?? false }
+        let uploads = chosen.compactMap(\.upload)
+        let uploadOn = !chosen.isEmpty && uploads.count == chosen.count && uploads.allSatisfy(\.included)
+        let allHidden = !chosen.isEmpty && chosen.allSatisfy { model.hiddenSessionIDs.contains($0.id) }
+        return HStack(spacing: 16) {
+            Text("\(selection.count) selected").monospacedDigit()
+            if selection.count < allRows.count {
+                Button("Select all \(allRows.count)") { selection = Set(allRows.map(\.id)) }
+                    .buttonStyle(.plain).underline().opacity(0.8)
             }
-            Spacer()
-            Button("Clear") { selection = [] }
-        }.buttonStyle(CloudControlStyle(flat: true)).zoomFont(size: 12).zoomPadding(.horizontal, 24).zoomPadding(.vertical, 8).background(CloudTheme.card)
+            Rectangle().fill(.white.opacity(0.12)).zoomFrame(width: 1, height: 20)
+            HStack(spacing: 8) {
+                Text("Messages")
+                Toggle("Messages", isOn: Binding(get: { messagesOn }, set: { on in
+                    for session in toggleable { relay.requestRelay(on, for: session) }
+                }))
+                .labelsHidden().toggleStyle(SessionTableSwitchStyle()).disabled(toggleable.isEmpty)
+            }
+            HStack(spacing: 8) {
+                Text("Upload")
+                Toggle("Upload", isOn: Binding(get: { uploadOn }, set: { on in
+                    if on {
+                        Task { await model.includeSessions(keys: Array(selection)) }
+                    } else {
+                        deletion = chosen.filter { $0.upload?.included == true }.map(\.id)
+                        deletionRevision = model.uploadConnectionRevision
+                        confirmsDeletion = !deletion.isEmpty
+                    }
+                }))
+                .labelsHidden().toggleStyle(SessionTableSwitchStyle()).disabled(uploadOn && !model.canDeleteFromCloud)
+            }
+            Button {
+                let keys = Array(selection)
+                if !allHidden { selection = [] }
+                Task { await model.setSessionsHidden(keys: keys, hidden: !allHidden) }
+            } label: {
+                Label(allHidden ? "Unhide" : "Hide", systemImage: allHidden ? "eye" : "eye.slash").zoomFont(size: 13)
+            }
+            .buttonStyle(.plain)
+            Button { selection = [] } label: {
+                Image(systemName: "xmark").zoomFont(size: 12, weight: .medium).zoomFrame(width: 28, height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain).accessibilityLabel("Clear selection")
+        }
+        .environment(\.colorScheme, .dark)
+        .zoomFont(size: 13).foregroundStyle(Color.white.opacity(0.92))
+        .zoomPadding(.leading, 16).zoomPadding(.trailing, 6).zoomFrame(height: 44)
+        .background(SessionsBulkBarStyle.fill, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(color: .black.opacity(0.18), radius: 14, y: 8)
     }
+}
+
+/// The bulk bar's dark fill, in either theme.
+private enum SessionsBulkBarStyle {
+    static let fill = Color(nsColor: NSColor(name: nil) { appearance in
+        let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        let hex: UInt32 = dark ? 0x263240 : 0x1a222b
+        return NSColor(srgbRed: Double((hex >> 16) & 255) / 255, green: Double((hex >> 8) & 255) / 255,
+                       blue: Double(hex & 255) / 255, alpha: 1)
+    })
 }
 
 /// Sessions' empty table: centred title, a line under it, and an action.

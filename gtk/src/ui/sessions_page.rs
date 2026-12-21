@@ -339,8 +339,13 @@ impl App {
         let (title, detail) = if keys.len() == 1 {
             ("Delete cloud copy?", "This removes the uploaded copy of this session and its subagents from Cloud and stops future uploads. Your local history stays on this machine. This session also leaves Agent Relay, including if you put it on the relay yourself. Turn Upload on again to upload a new copy.")
         } else {
-            ("Delete cloud copies?", "This removes the selected cloud copies and stops future uploads. Your local history stays on this machine. The selected sessions also leave Agent Relay, including sessions you put on the relay yourself.")
+            ("Delete the Cloud copies?", "")
         };
+        let many = format!(
+            "Turning uploads off deletes these {} sessions from Cloud. They stay on this machine and leave the relay.",
+            keys.len()
+        );
+        let detail = if detail.is_empty() { many.as_str() } else { detail };
         let answer =
             self.confirm(Confirmation::new(title, detail, "Delete from Cloud").destructive());
         let weak = self.downgrade();
