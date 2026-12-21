@@ -194,6 +194,12 @@ struct LocalTranscriptView: View {
                             .overlay(alignment: .trailing) { SessionDetailsResizeHandle(width: $detailsWidth) }
                     }
                     conversation
+                        .overlay(alignment: .topLeading) {
+                            if !model.showsSessionDetails {
+                                ShowDetailsButton { model.showsSessionDetails = true }
+                                    .zoomPadding(.top, 24).zoomPadding(.leading, 16)
+                            }
+                        }
                 }
                 if narrow && model.showsSessionDetails {
                     details(compact: true).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -607,5 +613,21 @@ struct TranscriptAttachment: View {
                 }
             }
         }
+    }
+}
+
+/// Brings the folded details panel back, at the transcript's top left.
+private struct ShowDetailsButton: View {
+    let action: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "sidebar.left").zoomFrame(width: 28, height: 28)
+                .foregroundStyle(hovering ? CloudTheme.foreground : CloudTheme.secondary)
+                .background(hovering ? CloudTheme.hover : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain).onHover { hovering = $0 }
+        .accessibilityLabel(WorkspaceSidebarCopy.showDetails).help(WorkspaceSidebarCopy.showDetails)
     }
 }

@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, HashSet};
 
 pub const SIDEBAR_HOME: &str = "Orchestrator";
 pub const SIDEBAR_INBOX: &str = "Inbox";
+pub const SIDEBAR_SETTINGS: &str = "Settings";
+pub const SIDEBAR_BACK_TO_APP: &str = "Back to app";
 pub const SIDEBAR_SESSIONS: &str = "Sessions";
 /// Orchestrators, the agents they spawned and their tasks.
 pub const SIDEBAR_AGENTS: &str = "Agents";

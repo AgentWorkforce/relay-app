@@ -1890,12 +1890,20 @@ fn settings_and_back_to_sessions_navigate(runtime: &tokio::runtime::Runtime) {
         "Settings owns its content heading"
     );
     assert!(!shell.topbar_separator.is_visible());
+    // Settings › General in the title bar; Back to app heads the left panel.
     assert!(shell.settings_back.is_visible());
-    assert!(shell.settings_back.is_ancestor(&shell.header));
-    assert!(buttons(&shell.sidebar, "Back to sessions").is_empty());
+    assert!(shell.settings_back.is_ancestor(&shell.sidebar_rows));
+    assert!(!shell.settings_back.is_ancestor(&shell.header));
+    assert_eq!(labels(&shell.sidebar_rows).first().map(String::as_str), Some("Back to app"));
+    assert!(buttons(&shell.header, "Back to sessions").is_empty());
+    assert!(shell.breadcrumb_parent.is_visible());
+    assert_eq!(shell.breadcrumb_parent.label().unwrap(), "Settings");
+    assert_eq!(shell.header_title.text(), "General");
     shell.settings_back.emit_clicked();
-    assert!(!shell.settings_back.is_visible());
+    assert!(!shell.settings_back.is_ancestor(&shell.sidebar_rows));
     assert_eq!(case.app.page(), Page::Sessions);
+    assert!(!shell.breadcrumb_parent.is_visible());
+    assert_eq!(shell.header_title.text(), "Sessions");
     // Outside Settings the left panel is Home, Sessions, Your machines and
     // Saved views.
     assert!(shell.sidebar.is_visible());
