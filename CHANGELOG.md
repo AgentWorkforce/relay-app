@@ -14,6 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: a simpler sidebar.** The sidebar lists Orchestrator, Inbox and Sessions as plain places, without counts, followed by Saved views. Needs your input is now called Inbox. A saved view can open at start, and the Orchestrator page has no title in its title bar.
 - **macOS, Linux and Windows: the new desktop colours.** The window uses the desktop design's palette in light and dark: a white or deep-blue main surface, a calmer sidebar, softer blue accents and amber for anything waiting on you. Primary buttons are now ink-filled and follow the theme, while sign-in keeps its blue brand button. Text uses regular and medium weights only.
 
 - **macOS, Linux and Windows: spawned Claude Code and Codex agents start on the account with the most usage left.** When Agent Relay spawns a Claude Code or Codex agent and the spawn names no account, it now picks among your shared, signed-in accounts of that tool the one whose fuller five-hour or weekly window has the most left. An account over 95% in either window is passed over unless every one is, ties go to your default account, and with no usage reading in time the agent starts on the default account as before. An account the spawn names always wins, and a forked agent keeps its source's account. Turn it off with **Start agents on the account with the most usage left** under Settings › Providers › Claude Code or Codex › Spawned agents. A spawned agent's session details show the account it runs on.

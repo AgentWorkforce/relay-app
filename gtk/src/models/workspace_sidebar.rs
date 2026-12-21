@@ -1,4 +1,4 @@
-//! The window's left panel: Home, Sessions, Agents, Your machines and Saved views,
+//! The window's left panel: Orchestrator, Inbox, Sessions, Agents and Saved views,
 //! and what Home shows. The Mac's `WorkspaceSidebar.swift`
 //! (`RelayDesktopCore`) has the same rows in the same words.
 
@@ -9,13 +9,14 @@ use agent_relay_node::relay::people::{RosterAgent, RosterWhere};
 use chrono::{DateTime, Utc};
 use std::collections::{BTreeMap, HashSet};
 
-pub const SIDEBAR_HOME: &str = "Skip";
+pub const SIDEBAR_HOME: &str = "Orchestrator";
+pub const SIDEBAR_INBOX: &str = "Inbox";
 pub const SIDEBAR_SESSIONS: &str = "Sessions";
 /// Orchestrators, the agents they spawned and their tasks.
 pub const SIDEBAR_AGENTS: &str = "Agents";
 pub const SIDEBAR_MACHINES: &str = "Your machines";
 pub const SIDEBAR_SAVED_VIEWS: &str = "Saved views";
-pub const SIDEBAR_NO_SAVED_VIEWS: &str = "Save a search on Sessions to keep it here.";
+pub const SIDEBAR_NO_SAVED_VIEWS: &str = "Change the list, then choose Save view.";
 pub const SIDEBAR_THIS_COMPUTER: &str = "This computer";
 /// The one row for every cloud server (an AWS private host name such as
 /// `ip-192-0-2-4`) with agents on the relay.
@@ -73,10 +74,12 @@ pub const TOPICS_EMPTY: &str =
 pub const TOPICS_GROUP: &str = "Group my chats";
 
 // Saved views' menu, as the Mac's `WorkspaceNavigation`.
-pub const SAVED_VIEW_DEFAULT: &str = "Default";
-pub const SAVED_VIEW_OPEN_BY_DEFAULT: &str = "Open by default";
-pub const SAVED_VIEW_NOT_BY_DEFAULT: &str = "Don't open by default";
-pub const SAVED_VIEW_DELETE: &str = "Delete";
+/// The tag on the view that opens at start.
+pub const SAVED_VIEW_DEFAULT: &str = "Start";
+pub const SAVED_VIEW_OPEN_BY_DEFAULT: &str = "Open at start";
+/// The same menu item while the view opens at start.
+pub const SAVED_VIEW_NOT_BY_DEFAULT: &str = "Opens at start";
+pub const SAVED_VIEW_DELETE: &str = "Delete view";
 
 // A machine's page, as the Mac's `MachinePage` and `RemoteSessionView`.
 pub const MACHINE_EMPTY: &str = "No agents from this computer are on the relay right now.";
