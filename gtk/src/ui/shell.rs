@@ -75,14 +75,7 @@ impl Shell {
         let home = app.on(|app| app.open_section(Section::Mine));
         sessions_button.connect_clicked(move |_| home());
         header.append(&sessions_button);
-        let agents_tab = gtk::Button::with_label(Page::Agents.title());
-        agents_tab.add_css_class("flat");
-        agents_tab.add_css_class("header-tab");
-        agents_tab.set_valign(gtk::Align::Center);
-        widgets::action_cursor(&agents_tab);
-        agents_tab.set_tooltip_text(Some(Page::Agents.subtitle()));
-        let agents = app.on(|app| app.go(Page::Agents));
-        agents_tab.connect_clicked(move |_| agents());
+        let agents_tab = app.agents_tab();
         header.append(&agents_tab);
         let header_search = hbox(0, &[]);
         header_search.set_hexpand(true);
@@ -286,12 +279,7 @@ impl App {
         if let Some(search) = shell.header_search.first_child() {
             search.set_visible(section != Section::Settings);
         }
-        let agents = self.page() == Page::Agents;
-        shell
-            .header_grouping
-            .set_visible(section != Section::Settings && !agents);
-        shell.agents_tab.set_visible(section != Section::Settings);
-        widgets::toggle_class(&shell.agents_tab, "selected", agents);
+        self.show_agents_tab(&shell, section != Section::Settings);
         self.render_sidebar();
         self.render_topbar();
         self.render_status_bar();
@@ -344,13 +332,7 @@ impl App {
             }
             _ => None,
         };
-        if page == Page::Agents {
-            let controls = &shell.pages.agents.controls;
-            if controls.parent().is_some() {
-                controls.unparent();
-            }
-            actions.append(controls);
-        }
+        self.agents_topbar(&shell, page, &actions);
         shell.topbar.append(&actions);
         if let (Some(search), Some((typed, caret))) = (&search, typing) {
             // The entry reports a change after a short delay: carry over
