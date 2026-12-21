@@ -6,6 +6,17 @@ use agent_relay_desktop_core::cloud_chat::SkipWorkState;
 use agent_relay_desktop_core::contract::chat::ProjectSession;
 
 pub const RUNNING_NOW_TITLE: &str = "Running now";
+
+/// The panel's width (spec Part A §6.1): 288 to start, dragged between
+/// 240 and 440.
+pub const RUNNING_NOW_WIDTH: f64 = 288.0;
+pub fn running_now_width(width: f64) -> f64 {
+    if width.is_finite() {
+        width.clamp(240.0, 440.0)
+    } else {
+        RUNNING_NOW_WIDTH
+    }
+}
 pub const RUNNING_NOW_TASKS: &str = "Tasks";
 pub const RUNNING_NOW_EMPTY: &str = "Nothing is running. When an agent starts, it shows up here.";
 pub const RUNNING_NOW_HIDE: &str = "Hide running now";
@@ -133,6 +144,14 @@ impl RunningStream {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_panel_width_stays_between_240_and_440() {
+        assert_eq!(running_now_width(100.0), 240.0);
+        assert_eq!(running_now_width(320.0), 320.0);
+        assert_eq!(running_now_width(900.0), 440.0);
+        assert_eq!(running_now_width(f64::NAN), 288.0);
+    }
     use agent_relay_desktop_core::cloud_chat::SkipBriefing;
     use agent_relay_desktop_core::contract::chat::{Project, ProjectsReport};
 
