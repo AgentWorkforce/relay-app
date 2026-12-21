@@ -34,11 +34,18 @@ impl App {
             })
             .flatten();
         if self.skip_enabled() {
+            // The Orchestrator's mark is bundled too, like the Mac's
+            // `point.3.connected.trianglepath.dotted`: three agents, linked.
+            let home = page == Page::Home;
             rows.append(&sidebar_row(
                 SIDEBAR_HOME,
                 RowExtras {
-                    icon: Some("go-home-symbolic"),
-                    selected: page == Page::Home,
+                    leading: Some(widgets::glyph(
+                        "point.3.connected.trianglepath.dotted",
+                        16,
+                        if home { "accent" } else { "secondary" },
+                    )),
+                    selected: home,
                     ..Default::default()
                 },
                 self.on(|app| app.go(Page::Home)),
