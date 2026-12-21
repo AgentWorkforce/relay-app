@@ -166,6 +166,10 @@ struct RelayWorkspaceView: View {
         #if DEBUG
         .overlay(alignment: .topLeading) {
             if RelayUITestFixture.enabled { RelayUITestReadPostsProbe() }
+            if NativeFullSessionFixture.enabled {
+                Text(client.nativeFullSessionReceipt).font(.caption2).allowsHitTesting(false)
+                    .accessibilityIdentifier("Native session bootstrap")
+            }
         }
         #endif
         .alert("Agent Relay", isPresented: Binding(get: { client.error != nil }, set: { if !$0 { client.error = nil } })) {
@@ -269,7 +273,12 @@ struct RelayWorkspaceView: View {
         .task {
             client.sceneChanged(foreground: scenePhase != .background)
             let firstLoad = StartupTrace.begin("checkConnection")
+            #if DEBUG
+            if NativeFullSessionFixture.enabled { await client.beginSignIn() }
+            else { await client.checkConnection() }
+            #else
             await client.checkConnection()
+            #endif
             StartupTrace.end(firstLoad)
             Task { await client.resumePendingSignIn() }
             if client.paired { await requestNotifications() }
@@ -316,7 +325,7 @@ struct RelayWorkspaceView: View {
             messageDraft = ""
             selected = nil
             phonePath = []
-            alphaPage = client.ownerInboxOnly ? .inbox : .orchestrator
+            alphaPage = .orchestrator
             alphaComposeRequest = nil
             client.selectConversation(nil)
             // A channel name is only meaningful in the workspace it came from.
@@ -324,7 +333,6 @@ struct RelayWorkspaceView: View {
         }
         .onChange(of: client.paired) { _, paired in
             if paired {
-                if client.ownerInboxOnly { alphaPage = .inbox }
                 Task { await requestNotifications() }
             } else {
                 RelayPushState.shared.pendingOwnerInbox = false
@@ -460,6 +468,9 @@ struct RelayWorkspaceView: View {
     }
 
     private func requestNotifications() async {
+        #if DEBUG
+        if NativeFullSessionFixture.enabled { return }
+        #endif
         let authorized = (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])) ?? false
         if authorized {
             UIApplication.shared.registerForRemoteNotifications()
@@ -518,7 +529,7 @@ struct RelayWorkspaceView: View {
     private var alphaWorkspace: some View {
         // Register root selection here, before the Inbox's escaping content
         // closure, so its async updates cannot replay an earlier destination.
-        let destination = client.ownerInboxOnly && alphaPage == .orchestrator ? AlphaPage.inbox : alphaPage
+        let destination = alphaPage
         let chatID = alphaChatID
         return AlphaInboxHost(client: client) { inbox in
             AlphaShell(client: client, page: $alphaPage,
@@ -576,10 +587,6 @@ struct RelayWorkspaceView: View {
     }
 
     @ViewBuilder private func alphaRoot(destination: AlphaPage, chatID: UUID, inbox: OwnerApprovalInbox) -> some View {
-        if client.ownerInboxOnly && (destination == .orchestrator || destination == .sessions) {
-            ContentUnavailableView("Owner Inbox access", systemImage: "tray",
-                description: Text("This sign-in provides Owner Inbox access. Agent conversations require separate messaging access."))
-        } else {
         switch destination {
         case .orchestrator:
             AlphaOrchestratorView(client: client, openConversation: alphaOpenConversation,
@@ -604,7 +611,6 @@ struct RelayWorkspaceView: View {
             }
         case .settings:
             settingsContent
-        }
         }
     }
     private func alphaNewChat() {
