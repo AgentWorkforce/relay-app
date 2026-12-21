@@ -276,3 +276,33 @@ fn the_opt_in_floor_lists_only_the_sources_sessions() {
         vec![identity("grok-bot:one")]
     );
 }
+
+#[test]
+fn a_weekly_grok_bot_session_shares_its_bots_opt_in() {
+    let (_directory, conn) = store();
+    for key in [
+        "grok-bot:bot@2026-W52",
+        "grok-bot:bot@2027-W01",
+        "grok-bot:other@2026-W52",
+    ] {
+        capture(&conn, key);
+    }
+    assert_eq!(opt_in_key("bot@2026-W52"), "bot");
+    assert_eq!(opt_in_key("bot"), "bot");
+    assert_eq!(opt_in_key("bot@x"), "bot@x");
+    assert_eq!(opt_in_key("a@b@2026-W01"), "a@b");
+    let job = all_job(&conn, "weekly");
+    cancel_job(&conn, &job).unwrap();
+    // Turning one week on turns its bot on: the next week needs no new choice.
+    set_opted_in(&conn, &identity("grok-bot:bot@2026-W52"), true).unwrap();
+    assert!(is_opted_in(&conn, &identity("grok-bot:bot@2027-W01")).unwrap());
+    assert!(is_opted_in(&conn, &identity("grok-bot:bot")).unwrap());
+    assert!(!is_opted_in(&conn, &identity("grok-bot:other@2026-W52")).unwrap());
+    assert_eq!(
+        awaiting_opt_in(&conn).unwrap(),
+        vec![identity("grok-bot:other@2026-W52")]
+    );
+    // Turning any week off turns the bot off.
+    set_opted_in(&conn, &identity("grok-bot:bot@2027-W01"), false).unwrap();
+    assert!(!is_opted_in(&conn, &identity("grok-bot:bot@2026-W52")).unwrap());
+}

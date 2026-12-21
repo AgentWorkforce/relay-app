@@ -26,6 +26,26 @@ pub fn requires_opt_in(source: &str) -> bool {
 
 const TABLE: &str = "delivery_upload_opt_ins";
 
+/// The key an opt-in is recorded under: the bot, not the week. With weekly
+/// Grok Bot sessions (ai-hist `AI_HIST_GROK_BOT_WEEKLY=1`, ids
+/// `<bot id>@<YYYY>-W<ww>`), turning one week on turns its bot on, so a new
+/// week of an opted-in bot uploads without another choice, and turning one
+/// week off turns the bot off. Any other id is its own key.
+pub(super) fn opt_in_key(session_id: &str) -> &str {
+    match session_id.rsplit_once('@') {
+        Some((bot, week)) if !bot.is_empty() && is_iso_week(week) => bot,
+        _ => session_id,
+    }
+}
+
+fn is_iso_week(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    bytes.len() == 8
+        && bytes[..4].iter().all(u8::is_ascii_digit)
+        && &bytes[4..6] == b"-W"
+        && bytes[6..].iter().all(u8::is_ascii_digit)
+}
+
 /// Creates the opt-in table. An older build ignores it, and keeps honouring
 /// the automatic exclusions written beside it.
 pub(super) fn init(conn: &Connection) -> Result<()> {
@@ -54,7 +74,9 @@ fn opted_in(conn: &Connection, source: &str, session_id: &str) -> Result<bool> {
         .prepare_cached(
             "SELECT EXISTS(SELECT 1 FROM delivery_upload_opt_ins WHERE source=? AND session_id=?)",
         )?
-        .query_row(params![source, session_id], |row| row.get::<_, bool>(0))?)
+        .query_row(params![source, opt_in_key(session_id)], |row| {
+            row.get::<_, bool>(0)
+        })?)
 }
 
 /// Whether a job that shares every session withholds `session_id` of
@@ -121,12 +143,12 @@ pub fn set_opted_in(conn: &Connection, session: &SessionIdentity, value: bool) -
         }
         tx.execute(
             "INSERT OR IGNORE INTO delivery_upload_opt_ins(source,session_id) VALUES (?,?)",
-            params![session.source, session.session_id],
+            params![session.source, opt_in_key(&session.session_id)],
         )?;
     } else {
         tx.execute(
             "DELETE FROM delivery_upload_opt_ins WHERE source=? AND session_id=?",
-            params![session.source, session.session_id],
+            params![session.source, opt_in_key(&session.session_id)],
         )?;
         tx.execute("UPDATE delivery_jobs SET fence=fence+1,worker_id=NULL,lease_until_ms=NULL WHERE state <> 'cancelled'", [])?;
         tx.execute(
