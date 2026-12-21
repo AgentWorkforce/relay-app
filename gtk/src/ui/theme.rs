@@ -14,7 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// A theme's colors, by the names the stylesheet uses.
-pub struct Palette(pub [(&'static str, &'static str); 29]);
+pub struct Palette(pub [(&'static str, &'static str); 36]);
 
 // The desktop design's palette (relay-web `tools/design/desktop/spec`, Part A
 // §1.1), tints mixed over their surface as on the Mac. Keep these paired with
@@ -49,6 +49,14 @@ pub const LIGHT: Palette = Palette([
     ("ring", "#4a90c2"),
     ("code_bg", "#0d1723"),
     ("code_fg", "#dbe5f0"),
+    // Inbox tints (Part B §0): hairline, the tag fills and question purple.
+    ("hairline", "#edeeee"),
+    ("approval_fill", "#e2edf5"),
+    ("question", "#7a4fd0"),
+    ("question_fill", "#f0e8fe"),
+    ("danger_fill", "#f9e5e6"),
+    ("danger_fill_hover", "#f6d8da"),
+    ("success_fill", "#dbf0e9"),
 ]);
 
 pub const DARK: Palette = Palette([
@@ -81,6 +89,13 @@ pub const DARK: Palette = Palette([
     ("ring", "#74b8e2"),
     ("code_bg", "#0d1723"),
     ("code_fg", "#dbe5f0"),
+    ("hairline", "#212c3a"),
+    ("approval_fill", "#1f3447"),
+    ("question", "#b893f9"),
+    ("question_fill", "#27294a"),
+    ("danger_fill", "#2f2532"),
+    ("danger_fill_hover", "#3f2a37"),
+    ("success_fill", "#1c3839"),
 ]);
 
 /// The stylesheet, with `$name` for each palette color.
@@ -271,6 +286,53 @@ button.skip-link label, button.skip-link image { color: $accent; }
 .session-filter-options button.session-filter-option { padding: 0 10px; border-radius: 8px; font-size: 13px; color: $secondary; background: transparent; border: 0; }
 .session-filter-options button.session-filter-option:hover { color: $text; background-color: $hover; }
 .session-filter-options .dot { min-width: 7px; min-height: 7px; }
+/* The Inbox (desktop design Part B §1): rows, tags, the card and its decision bar, and the Undo bar. */
+.owner-inbox-list { border-right: 1px solid $hairline; }
+entry.owner-inbox-search, .owner-inbox-search { min-height: 28px; border-radius: 6px; background: $card; border: 0; box-shadow: none; }
+.owner-inbox-search:focus-within { background: $window; box-shadow: 0 0 0 1px $input_border; }
+button.owner-inbox-row { border-radius: 0; padding: 0; background: transparent; border: 0; border-bottom: 1px solid $hairline; box-shadow: none; }
+button.owner-inbox-row:hover { background: $hover; }
+button.owner-inbox-row.selected { background: $card; }
+button.owner-inbox-row:focus-visible { outline: 2px solid $ring; outline-offset: -2px; }
+.owner-inbox-row-title { font-size: 14px; font-weight: 500; color: $text; }
+.owner-inbox-faint, .owner-inbox-faint label { color: $tertiary; }
+.owner-inbox-urgent, .owner-inbox-urgent label, .owner-inbox-urgent image { color: $orange; }
+.owner-inbox-tag { font-size: 12px; font-weight: 500; padding: 0 6px; border-radius: 6px; min-height: 16px; }
+.owner-inbox-card .owner-inbox-tag { padding: 2px 8px; }
+.owner-inbox-tag.approval { color: $accent; background: $approval_fill; }
+.owner-inbox-tag.question { color: $question; background: $question_fill; }
+.owner-inbox-tag.approved { color: $green; background: $success_fill; }
+.owner-inbox-tag.denied { color: $red; background: $danger_fill; }
+.dot-purple { background-color: $question; }
+.dot-blue { background-color: $accent; }
+.dot-faint { background-color: $tertiary; }
+.dot-red { background-color: #d95b63; }
+.owner-inbox-undo .dot, .session-filter-options .dot-purple, .session-filter-options .dot-blue, .session-filter-options .dot-faint { min-width: 8px; min-height: 8px; }
+.owner-inbox-who { font-size: 13px; font-weight: 500; margin-bottom: 4px; }
+.owner-inbox-title { font-size: 24px; font-weight: 500; letter-spacing: -0.3px; }
+.owner-inbox-strong-caption { font-size: 12px; font-weight: 500; }
+.owner-inbox-quote { font-size: 14px; border-left: 2px solid $hairline; padding-left: 14px; }
+button.owner-inbox-link { min-height: 24px; padding: 0 0 0 14px; color: $secondary; font-size: 13px; background: transparent; box-shadow: none; }
+button.owner-inbox-link label { color: $secondary; }
+button.owner-inbox-link:hover label { color: $text; }
+.owner-inbox-facts { background: $card; border-radius: 12px; font-size: 13px; }
+.owner-inbox-facts separator { background: $hairline; min-height: 1px; }
+.owner-inbox-raw { font-size: 12px; background: $card; border-radius: 8px; padding: 12px 16px; }
+.owner-inbox-decision { background: $window; }
+button.owner-inbox-decide { min-height: 36px; border-radius: 8px; font-size: 13px; font-weight: 500; }
+button.owner-inbox-deny { background: $danger_fill; color: $red; border: 0; box-shadow: none; }
+button.owner-inbox-deny label, button.owner-inbox-deny image { color: $red; }
+button.owner-inbox-deny:hover:not(:disabled) { background: $danger_fill_hover; }
+.owner-inbox-key { font-size: 12px; opacity: 0.55; margin-left: 2px; }
+textview.owner-inbox-answer, .owner-inbox-answer text { background: $card; border-radius: 8px; padding: 8px 12px; font-size: 14px; }
+.owner-inbox-answer:focus-within { box-shadow: 0 0 0 2px $ring; }
+.owner-inbox-quiet-status { min-height: 36px; border: 1px solid $hairline; border-radius: 8px; }
+.owner-inbox-undo { background: $text; border-radius: 8px; font-size: 13px; }
+.owner-inbox-undo label { color: $window; }
+.owner-inbox-strong { font-weight: 500; }
+.owner-inbox-undo-title { opacity: 0.6; }
+button.owner-inbox-undo-button { min-height: 28px; border-radius: 6px; padding: 0 10px; background: alpha($window, 0.14); border: 0; box-shadow: none; font-weight: 500; }
+.owner-inbox-keybox { font-size: 11px; opacity: 0.5; border: 1px solid currentColor; border-radius: 4px; padding: 0 4px; }
 .session-display-options flowboxchild { padding: 0; margin: 0; border: 0; }
 .session-display-options button.session-column-chip { min-height: 22px; padding: 0 7px; border-radius: 6px; font-size: 12px; color: $secondary; background: transparent; border: 1px solid $border; }
 .session-display-options button.session-column-chip:checked { background: $card; color: $text; }

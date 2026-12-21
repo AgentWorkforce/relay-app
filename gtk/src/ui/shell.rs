@@ -188,7 +188,7 @@ impl Shell {
         app.connect_agent_chats(&agent_chats);
         let machine = super::machine_page::MachinePage::build();
         page_stack.add_named(&machine.root, Some(Page::Machine.stack_name()));
-        let owner_inbox = super::owner_inbox::OwnerInboxPage::build();
+        let owner_inbox = super::owner_inbox::OwnerInboxPage::build(app);
         page_stack.add_named(&owner_inbox.root, Some(Page::OwnerInbox.stack_name()));
         app.connect_sessions_page(&pages.sessions, &root);
         app.connect_messages_page(&pages.messages);
