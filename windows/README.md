@@ -310,10 +310,10 @@ tray app's Run entry. Upgrading preserves either existing startup opt-in,
 including a task enabled by an older build that removed the tray entry, and
 reconciles both registrations once. A failed migration shows the enabled choice
 and a repair notice. Manually opening the app still starts or connects to its
-core. **Keep agents connected after quitting** controls the current session:
+core. **Keep agents connected after you quit** controls the current session:
 off stops the core when you quit, without changing the next-login setting.
 
-**Quitting.** With **Settings › General › Keep agents connected after quitting**
+**Quitting.** With **Settings › General › Keep agents connected after you quit**
 on, quitting leaves your agents connected and uploads running. With it off,
 quitting while signed in asks **Quit and take your agents offline?**:
 

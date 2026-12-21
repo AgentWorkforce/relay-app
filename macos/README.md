@@ -212,7 +212,7 @@ swift run --package-path macos RelayDesktop                  # terminal 2
 - Agent Relay Dev (a build for a loopback site) never opens the app at login:
   Settings hides the toggle, and launching it removes a login item it
   registered earlier. Its core's LaunchAgent does run at login; turn off
-  **Settings › General › Keep agents connected after quitting** and quit to
+  **Settings › General › Keep agents connected after you quit** and quit to
   remove it. A build for any other site is a release build and opens at login
   like production's.
 - Launch at login and the LaunchAgent need a signed `.app` bundle
@@ -224,7 +224,7 @@ swift run --package-path macos RelayDesktop                  # terminal 2
   `spawn failed` with exit 78 for `Contents/Helpers/...`, the app switches to
   `~/Library/LaunchAgents/com.agentrelay.desktop.core.local.plist`, whose
   `Program` is the helper's absolute path. It is reloaded after app updates
-  and removed when the app quits with **Keep agents connected after quitting**
+  and removed when the app quits with **Keep agents connected after you quit**
   off.
 - App logs: `log stream --predicate 'subsystem == "com.agentrelay.desktop"'`.
   Core diagnostics: `~/Library/Logs/Agent Relay/core.log` (Agent Relay Dev
