@@ -27,7 +27,7 @@ struct SessionHeaderSearch: View {
                         HStack(spacing: 6) {
                             Text(term.displayTitle).lineLimit(1)
                             Button { model.sessionSearch = query.removingTerm(at: index) } label: {
-                                Image(systemName: "xmark").zoomFont(size: 9, weight: .semibold)
+                                Image(systemName: "xmark").zoomFont(size: 9, weight: .medium)
                                     .zoomFrame(width: 18, height: 20).contentShape(Rectangle())
                             }
                             .buttonStyle(HoverPlainButtonStyle(shape: RoundedRectangle(cornerRadius: 3)))

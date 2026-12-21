@@ -55,7 +55,7 @@ struct WorkGroupTopicHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: zoom.scale(6)) {
             HStack(alignment: .firstTextBaseline, spacing: zoom.scale(6)) {
-                Text(topic.label).zoomFont(size: 14, weight: .semibold).lineLimit(2)
+                Text(topic.label).zoomFont(size: 14, weight: .medium).lineLimit(2)
                     .multilineTextAlignment(.leading).foregroundStyle(CloudTheme.foreground)
                 Spacer(minLength: 8)
                 if topic.suggested { tag(WorkGroupsCopy.suggested) }

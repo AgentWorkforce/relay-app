@@ -19,7 +19,7 @@ struct SessionHeaderIdentity: View {
                 .help(folder)
             if let badge = presence.headerBadge {
                 Text(badge)
-                    .zoomFont(size: 10, weight: .semibold)
+                    .zoomFont(size: 10, weight: .medium)
                     .foregroundStyle(presence == .online ? CloudTheme.success : CloudTheme.secondary)
                     .zoomPadding(.horizontal, 7).zoomPadding(.vertical, 1)
                     .background((presence == .online ? CloudTheme.success : CloudTheme.secondary).opacity(0.14), in: Capsule())

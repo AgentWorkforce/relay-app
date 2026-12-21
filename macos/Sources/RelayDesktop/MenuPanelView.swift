@@ -162,7 +162,7 @@ private struct MenuSectionTitle<Detail: View>: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Text(title).zoomFont(size: 11, weight: .semibold).accessibilityAddTraits(.isHeader)
+            Text(title).zoomFont(size: 11, weight: .medium).accessibilityAddTraits(.isHeader)
             Spacer(minLength: 8)
             detail().zoomFont(size: 11)
         }
@@ -225,7 +225,7 @@ private struct CountBadge: View {
 
     var body: some View {
         Text(count.formatted())
-            .zoomFont(size: 11, weight: .semibold).monospacedDigit()
+            .zoomFont(size: 11, weight: .medium).monospacedDigit()
             .foregroundStyle(live ? AgentRelayButtonTheme.foreground : CloudTheme.secondary)
             .zoomPadding(.horizontal, 7)
             .zoomFrame(minWidth: 24, minHeight: 18)
@@ -277,10 +277,12 @@ struct MenuPanelButtonStyle: ButtonStyle {
     var isSelected = false
     // Menus track the pointer immediately; other app surfaces keep their transitions.
     var animatesInteraction = true
+    /// A primary button on a signed-out screen: the blue brand button.
+    var brand = false
 
     @ViewBuilder func makeBody(configuration: Configuration) -> some View {
         if kind == .primary {
-            AgentRelayPrimaryButtonStyle(height: controlHeight ?? 38, expands: true).makeBody(configuration: configuration)
+            AgentRelayPrimaryButtonStyle(height: controlHeight ?? 38, expands: true, brand: brand).makeBody(configuration: configuration)
         } else {
             PanelButtonBody(configuration: configuration, kind: kind, controlHeight: controlHeight, isSelected: isSelected, animatesInteraction: animatesInteraction)
         }

@@ -251,7 +251,7 @@ struct LocalSessionsView: View {
             HStack(alignment: .top, spacing: 10) {
                 Image(systemName: collapsed.contains(id) ? "chevron.right" : "chevron.down").zoomFont(size: 10)
                 VStack(alignment: .leading, spacing: 5) {
-                    HStack { Text(title).zoomFont(size: 13, weight: .semibold); Text(count.formatted()).foregroundStyle(CloudTheme.secondary) }
+                    HStack { Text(title).zoomFont(size: 13, weight: .medium); Text(count.formatted()).foregroundStyle(CloudTheme.secondary) }
                     if !summary.isEmpty { Text(summary).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).lineLimit(3) }
                 }
                 Spacer()

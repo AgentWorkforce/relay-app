@@ -120,7 +120,7 @@ struct WorkspaceShell<Content: View>: View {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Agent Relay needs you to sign in again.")
-                    .zoomFont(size: 12, weight: .semibold)
+                    .zoomFont(size: 12, weight: .medium)
                 Text("Messages, session summaries and subscriptions wait until you do.")
                     .zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
             }
@@ -404,7 +404,7 @@ struct HeaderAccountMenu: View {
             HStack(spacing: 10) {
                 PersonAvatar(name: name, url: model.accountAvatarURL.flatMap(URL.init(string:)), size: 34)
                 VStack(alignment: .leading, spacing: 2) {
-                    if model.accountName != nil { Text(name).zoomFont(.callout, weight: .semibold) }
+                    if model.accountName != nil { Text(name).zoomFont(.callout, weight: .medium) }
                     Text(email).zoomFont(.caption).foregroundStyle(CloudTheme.secondary).textSelection(.enabled)
                 }
             }
