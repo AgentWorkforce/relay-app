@@ -100,16 +100,23 @@ import Foundation
         guard let row = requests.first(where: { $0["request_id"] as? String == id }) else { throw OwnerApprovalFailure.http(404) }
         return try OwnerApprovalCodec.decode(OwnerApprovalRequest.self, from: row)
     }
-    func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceID: String?) async throws -> OwnerApprovalConfirmation {
+    func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceIDs: [String]?) async throws -> OwnerApprovalConfirmation {
         let request = try await getApprovalRequest(item.id)
-        guard request.action_digest == item.action_digest, request.permits(decision, answer: answer, choiceID: choiceID, now: .now) else {
+        guard request.action_digest == item.action_digest, request.permits(decision, answer: answer, choiceIDs: choiceIDs, now: .now) else {
             throw OwnerApprovalFailure.http(409)
         }
         preparations += 1
+        // Shaped as Control's prepare answers: a structured answer names its choices (none
+        // for words alone), the first as `choice_id`, and the words it settles as `other`.
+        let ordered = OwnerApprovalWire.ordered(choiceIDs, in: request)
+        let structured = decision == .answer && request.structuredChoices != nil
+        let other = structured ? answer : nil
         let card = OwnerApprovalConfirmation(
             confirmation_id: "icf_" + String(format: "%032lx", preparations),
             confirmation_token: String(repeating: "a", count: 64), expires_at: .now.addingTimeInterval(299),
-            decision: decision, action_digest: OwnerApprovalWire.confirmationDigest(itemDigest: request.action_digest, choiceID: choiceID), request: request, choice_id: choiceID)
+            decision: decision, action_digest: OwnerApprovalWire.confirmationDigest(itemDigest: request.action_digest, choiceIDs: ordered,
+                                                                                    other: other, structured: structured),
+            request: request, choice_id: ordered?.first, choice_ids: structured ? ordered ?? [] : ordered, other: other)
         cards[card.confirmation_id] = card
         return card
     }
@@ -122,7 +129,7 @@ import Foundation
               issued.action_digest == card.action_digest, issued.expires_at > .now,
               let index = requests.firstIndex(where: { $0["request_id"] as? String == issued.request.id }),
               requests[index]["status"] as? String == "pending" else { throw OwnerApprovalFailure.http(409) }
-        if let choiceID = issued.choice_id { requests[index]["choice_id"] = choiceID }
+        if let picked = issued.cardChoiceIDs { requests[index]["choice_id"] = picked.first; requests[index]["choice_ids"] = picked }
         requests[index]["status"] = issued.decision == .approve ? "approved" : issued.decision == .deny ? "denied" : "answered"
         requests[index][issued.decision == .answer ? "answered_at" : "decided_at"] = ISO8601DateFormatter().string(from: .now)
         cards = cards.filter { $0.value.request.id != issued.request.id }

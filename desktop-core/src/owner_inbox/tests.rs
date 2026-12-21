@@ -624,7 +624,7 @@ async fn a1_an_action_on_another_accounts_item_is_refused_without_a_request() {
         );
         rig.tick().await;
         rig.site.sign_in(Some(account(WS_A, BOB)));
-        let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+        let error = rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::NotFound);
         let error = rig
             .inbox
@@ -633,7 +633,7 @@ async fn a1_an_action_on_another_accounts_item_is_refused_without_a_request() {
             .unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::NotFound);
         rig.site.sign_in(None);
-        let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+        let error = rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::NotSignedIn);
         assert!(rig.site.posts().is_empty());
     }
@@ -844,7 +844,11 @@ async fn a5_answer_goes_to_the_question_in_its_workspace_and_settles_it() {
             s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
         );
         rig.tick().await;
-        let state = rig.inbox.answer(Q1, "Yes, rotate it").await.unwrap();
+        let state = rig
+            .inbox
+            .answer(Q1, Some("Yes, rotate it"), &[])
+            .await
+            .unwrap();
         assert_eq!(
             rig.site.posts(),
             vec![(
@@ -855,7 +859,7 @@ async fn a5_answer_goes_to_the_question_in_its_workspace_and_settles_it() {
         assert_eq!(state.count, 0);
         assert_eq!(state.withdrawn, vec![Q1.to_string()]);
         // Not listed any more: refused here, no second request.
-        let error = rig.inbox.answer(Q1, "again").await.unwrap_err();
+        let error = rig.inbox.answer(Q1, Some("again"), &[]).await.unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::NotFound);
         assert_eq!(rig.site.posts().len(), 1);
     }
@@ -937,7 +941,7 @@ async fn a5_an_item_already_settled_on_the_site_leaves_the_inbox() {
             .unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::Conflict);
         rig.site.settle_elsewhere(Q1);
-        let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+        let error = rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::NotFound);
         assert_eq!(rig.state().count, 0);
     }
@@ -958,16 +962,39 @@ async fn a5_a_failed_action_keeps_the_item() {
         message: None,
         code: None,
     });
-    let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+    let error = rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap_err();
     assert_eq!(error.data.kind, ErrorKind::CloudFailed);
     rig.site.fail(CloudError::Status {
         status: 429,
         message: None,
         code: None,
     });
-    let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+    let error = rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap_err();
     assert_eq!(error.data.kind, ErrorKind::RateLimited);
     assert_eq!(rig.ids(), vec![Q1.to_string()]);
+}
+
+#[tokio::test]
+async fn a_question_the_site_wants_confirmed_elsewhere_stays_waiting() {
+    let mut rig = Rig::new(Flavor::Cloud);
+    let s = &rig.site;
+    s.hold(
+        WS_A,
+        ALICE,
+        s.question(Q1, "blocking", "2026-12-01T00:00:00Z", "builder"),
+    );
+    rig.tick().await;
+    rig.site.fail(CloudError::Status {
+        status: 409,
+        message: Some("A structured question requires a human confirmation".into()),
+        code: Some("confirmation_required".into()),
+    });
+    let error = rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap_err();
+    assert_eq!(error.data.kind, ErrorKind::CloudRefused);
+    assert_eq!(error.message, actions::CONFIRM_ELSEWHERE);
+    // Not taken as answered elsewhere: it is still listed, still notified.
+    assert_eq!(rig.ids(), vec![Q1.to_string()]);
+    assert!(rig.journal_text().contains(Q1));
 }
 
 #[tokio::test]
@@ -996,7 +1023,7 @@ async fn a5_a_refused_sign_in_asks_for_sign_in_and_is_not_used_again() {
             rig.tick().await;
             assert!(rig.state().items[0].alerted);
             rig.site.fail(refused);
-            let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+            let error = rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap_err();
             assert_eq!(error.data.kind, ErrorKind::Unauthorized);
             let state = rig.state();
             assert_eq!((state.status.as_str(), state.count), ("sign_in_again", 0));
@@ -1005,7 +1032,7 @@ async fn a5_a_refused_sign_in_asks_for_sign_in_and_is_not_used_again() {
 
             // Nothing more goes out with that sign-in: no retry of the
             // answer, and no listing before the pause ends.
-            let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+            let error = rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap_err();
             assert_eq!(error.data.kind, ErrorKind::NotFound);
             let listings = rig.site.list_paths().len();
             assert!(rig.tick().await > Duration::ZERO);
@@ -1022,7 +1049,7 @@ async fn a5_a_refused_sign_in_asks_for_sign_in_and_is_not_used_again() {
             rig.site.sign_in(Some(account(WS_A, BOB)));
             rig.tick().await;
             assert_eq!(rig.ids(), vec![BOBQ.to_string()]);
-            let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+            let error = rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap_err();
             assert_eq!(error.data.kind, ErrorKind::NotFound);
             assert_eq!(rig.site.posts().len(), 1);
         }
@@ -1047,11 +1074,11 @@ async fn an_action_forbidden_for_one_item_keeps_the_other_items_and_sign_in() {
             message: None,
             code: None,
         });
-        let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+        let error = rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::CloudRefused);
         assert_eq!(rig.state().status, "ready");
         assert_eq!(rig.state().count, 2);
-        rig.inbox.answer(Q2, "yes").await.unwrap();
+        rig.inbox.answer(Q2, Some("yes"), &[]).await.unwrap();
         assert_eq!(rig.state().count, 1);
         assert_eq!(rig.site.posts().len(), 2);
     }
@@ -1112,7 +1139,7 @@ async fn a5_a_settled_item_leaves_the_notified_journal() {
         assert!(journal.contains(Q1) && journal.contains(Q2) && journal.contains(P1));
 
         // Answered here: 200.
-        rig.inbox.answer(Q1, "yes").await.unwrap();
+        rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap();
         assert!(!rig.journal_text().contains(Q1));
         // Gone on the site: 404.
         rig.site.fail(CloudError::Status {
@@ -1120,7 +1147,7 @@ async fn a5_a_settled_item_leaves_the_notified_journal() {
             message: None,
             code: None,
         });
-        let error = rig.inbox.answer(Q2, "yes").await.unwrap_err();
+        let error = rig.inbox.answer(Q2, Some("yes"), &[]).await.unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::NotFound);
         assert!(!rig.journal_text().contains(Q2));
         // Already decided: 409.
@@ -1171,7 +1198,7 @@ async fn an_expired_item_says_so_and_leaves_the_inbox() {
         message: Some("This question has expired".into()),
         code: None,
     });
-    let error = rig.inbox.answer(Q1, "yes").await.unwrap_err();
+    let error = rig.inbox.answer(Q1, Some("yes"), &[]).await.unwrap_err();
     assert_eq!(error.data.kind, ErrorKind::Conflict);
     assert_eq!(error.message, actions::EXPIRED);
     // Another 409 keeps its own message.
@@ -1180,7 +1207,7 @@ async fn an_expired_item_says_so_and_leaves_the_inbox() {
         message: Some("This question was already answered".into()),
         code: None,
     });
-    let error = rig.inbox.answer(Q2, "yes").await.unwrap_err();
+    let error = rig.inbox.answer(Q2, Some("yes"), &[]).await.unwrap_err();
     assert_eq!(error.data.kind, ErrorKind::Conflict);
     assert_ne!(error.message, actions::EXPIRED);
     let state = rig.state();
@@ -1204,7 +1231,7 @@ async fn a5_malformed_ids_and_answers_are_refused_before_any_request() {
         (Q1, "   "),
         (Q1, &"x".repeat(client::MAX_ANSWER + 1)),
     ] {
-        let error = rig.inbox.answer(id, answer).await.unwrap_err();
+        let error = rig.inbox.answer(id, Some(answer), &[]).await.unwrap_err();
         assert_eq!(error.data.kind, ErrorKind::InvalidParams, "{id}");
     }
     let error = rig
@@ -1827,7 +1854,7 @@ async fn a_listing_under_way_when_an_item_is_settled_does_not_bring_it_back() {
         rig.now += MIN_INTERVAL + Duration::from_millis(1);
         let now = rig.now;
         let (wait, answered) = tokio::join!(rig.inbox.tick(&rig.delivery, now, true), async {
-            let answered = rig.inbox.answer(Q1, "yes").await;
+            let answered = rig.inbox.answer(Q1, Some("yes"), &[]).await;
             release.send(()).unwrap();
             answered
         });
@@ -1861,7 +1888,7 @@ async fn a_listing_under_way_when_the_sign_in_is_refused_keeps_sign_in_again() {
     let (_, answered) = tokio::join!(rig.inbox.tick(&rig.delivery, now, true), async {
         // The listing has taken its answer; the action is refused.
         rig.site.fail(CloudError::Rejected);
-        let answered = rig.inbox.answer(Q1, "yes").await;
+        let answered = rig.inbox.answer(Q1, Some("yes"), &[]).await;
         release.send(()).unwrap();
         answered
     });

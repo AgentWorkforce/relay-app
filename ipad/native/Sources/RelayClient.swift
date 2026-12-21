@@ -976,12 +976,12 @@ private enum SecureStore {
     func getApprovalRequest(_ id: String) async throws -> OwnerApprovalRequest {
         return try await ownerApprovalCall(OwnerApprovalRequest.self, path: ownerApprovalPath(id))
     }
-    func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceID: String?) async throws -> OwnerApprovalConfirmation {
+    func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceIDs: [String]?) async throws -> OwnerApprovalConfirmation {
         guard ownerApprovalConfirmationScope == approvalScope else { throw OwnerApprovalFailure.unavailable }
-        guard item.permits(decision, answer: answer, choiceID: choiceID, now: .now) else { throw OwnerApprovalFailure.invalidResponse }
+        guard item.permits(decision, answer: answer, choiceIDs: choiceIDs, now: .now) else { throw OwnerApprovalFailure.invalidResponse }
         return try await ownerApprovalCall(OwnerApprovalConfirmation.self,
             path: ownerApprovalPath(item.id) + "/confirmations", method: "POST",
-            body: OwnerApprovalWire.prepare(item, decision: decision, answer: answer, choiceID: choiceID))
+            body: OwnerApprovalWire.prepare(item, decision: decision, answer: answer, choiceIDs: choiceIDs))
     }
     func confirmApproval(_ card: OwnerApprovalConfirmation) async throws -> OwnerApprovalRequest {
         guard ownerApprovalConfirmationScope == approvalScope else { throw OwnerApprovalFailure.unavailable }

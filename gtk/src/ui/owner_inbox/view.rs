@@ -10,7 +10,7 @@ use super::OwnerInboxPage;
 use crate::models::{
     owner_inbox_ago, OWNER_INBOX_LIST_EXPIRED, owner_inbox_clock, owner_inbox_expired,
     owner_inbox_minutes_left, owner_inbox_minutes_until, owner_inbox_no_matches,
-    owner_inbox_requester, owner_inbox_title, owner_inbox_urgent, OwnerInboxData,
+    owner_inbox_requester, owner_inbox_takes_words, owner_inbox_title, owner_inbox_urgent, OwnerInboxData,
     OwnerInboxFilter, OwnerInboxHeld, OwnerInboxOutcomeWord, OwnerInboxTab,
     OWNER_INBOX_APPROVAL, OWNER_INBOX_FILTER, OWNER_INBOX_NOTHING_DECIDED,
     OWNER_INBOX_NOTHING_WAITING, OWNER_INBOX_QUESTION, OWNER_INBOX_SEARCH, OWNER_INBOX_TRUNCATED,
@@ -25,6 +25,7 @@ use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 
 mod card;
+mod choices;
 
 /// Builds the page once: the search, the filter, the columns and the keys.
 pub(super) fn build(app: &App) -> OwnerInboxPage {
@@ -189,7 +190,7 @@ impl App {
                 self.hold_owner_inbox_decision(&item.request_id, decision);
             }
             Key::Return | Key::KP_Enter => {
-                if !selected.is_some_and(|item| item.kind == OwnerInboxKind::Question) {
+                if !selected.is_some_and(|item| owner_inbox_takes_words(&item)) {
                     return Propagation::Proceed;
                 }
                 if let Some(view) = self.shell().and_then(|shell| answer_view(&shell.owner_inbox.detail)) {

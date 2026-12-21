@@ -53,7 +53,7 @@ struct OwnerInboxPage: View {
         case .downArrow: inbox.step(1)
         case .upArrow: inbox.step(-1)
         case .return:
-            guard item?.kind == .question else { return .ignored }
+            guard let item, OwnerInbox.takesWords(item) else { return .ignored }
             focus = .answer
         default:
             switch press.characters.lowercased() {
