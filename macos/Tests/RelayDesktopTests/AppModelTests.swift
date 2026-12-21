@@ -4116,7 +4116,7 @@ final class AppModelTests: XCTestCase {
     }
 
     func testMessageSheetWiresDraftRecoveryOnAppearAndAccountChange() async {
-        await assertHostedComposerDraft(endpoint: "@bot", placeholder: "Message") { model in
+        await assertHostedComposerDraft(endpoint: "@bot", placeholder: MessagePickCopy.placeholder("bot")) { model in
             AnyView(MessageSheet(relay: model.relay).environment(model))
         }
     }
@@ -4286,7 +4286,7 @@ final class AppModelTests: XCTestCase {
     }
 
     func testRemountedMessageSheetObservesItsLateFailedSend() async {
-        await assertHostedLateFailure(endpoint: "@bot", placeholder: "Message") { model in
+        await assertHostedLateFailure(endpoint: "@bot", placeholder: MessagePickCopy.placeholder("bot")) { model in
             AnyView(MessageSheet(relay: model.relay).environment(model))
         }
     }

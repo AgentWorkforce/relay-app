@@ -154,6 +154,46 @@ fn cursor_messaging_and_history_share_the_upload_control(runtime: &tokio::runtim
     assert!(page.transcript.save.is_active());
 }
 
+/// New message (spec Part B §4): pick an agent on the relay, then write;
+/// Send closes the dialog and says who it went to.
+fn new_message_picks_then_sends(runtime: &tokio::runtime::Runtime) {
+    let case = Case::new(runtime);
+    case.sign_in();
+    case.app.refresh_roster();
+    case.pump(|case| case.app.with_state(|state| !state.roster.is_empty()));
+    case.app.show_message_composer("");
+    case.settle();
+    let shell = case.app.shell().unwrap();
+    let window = shell.message_dialog.borrow().clone().expect("the dialog is open");
+    let shown = labels(&window);
+    assert!(shown.contains(&"On the relay".to_string()), "{shown:?}");
+    assert!(shown.contains(&"@builder".to_string()), "{shown:?}");
+    let search = named::<gtk::Entry>(&window, "message-pick-search").remove(0);
+    search.set_text("zzz");
+    case.settle();
+    assert!(labels(&window).contains(&"No agent on the relay matches “zzz”.".to_string()));
+    search.set_text("@remote");
+    case.settle();
+    assert!(labels(&window).contains(&"1 on the relay".to_string()));
+    search.emit_activate();
+    case.settle();
+    assert!(!WidgetExt::is_visible(&search), "the pick replaces the search");
+    assert!(labels(&window).contains(&"What should @remote do or know?".to_string()));
+    let send = named::<gtk::Button>(&window, "message-pick-send").remove(0);
+    assert!(!send.is_sensitive());
+    named::<gtk::TextView>(&window, "message-pick-message")[0]
+        .buffer()
+        .set_text("Run the tests");
+    assert!(send.is_sensitive());
+    send.emit_clicked();
+    case.pump(|case| !case.called("messages.send").is_empty());
+    let sent = case.called("messages.send")[0].clone();
+    assert_eq!(sent["address"], "remote@laptop");
+    assert_eq!(sent["text"], "Run the tests");
+    case.pump(|case| case.app.shell().unwrap().message_dialog.borrow().is_none());
+    assert_eq!(shell.new_session.notice.text(), "Sent to @remote");
+}
+
 /// The Ctrl+K command menu (spec Part A §2.7): Go to, the sessions that
 /// match, and asking the Orchestrator when nothing does.
 fn command_menu_jumps_and_asks(runtime: &tokio::runtime::Runtime) {
@@ -2808,6 +2848,7 @@ pub const TESTS: &[(&str, Test)] = &[
         "sessions_show_uploads_and_mutate_through_the_core",
         sessions_show_uploads_and_mutate_through_the_core,
     ),
+    ("new_message_picks_then_sends", new_message_picks_then_sends),
     ("command_menu_jumps_and_asks", command_menu_jumps_and_asks),
     ("new_session_starts_an_agent_in_a_terminal", new_session_starts_an_agent_in_a_terminal),
     (

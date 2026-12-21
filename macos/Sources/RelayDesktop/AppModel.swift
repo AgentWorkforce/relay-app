@@ -256,9 +256,9 @@ final class AppModel {
     var showsCommandMenu = false
     /// The New session dialog is open (desktop design Part A §6.2).
     var showsNewSession = false
-    /// "Started <Tool> on <Machine>" after the dialog started an agent,
-    /// until it is dismissed.
-    var newSessionNotice: String?
+    /// A short confirmation at the bottom of the window, such as "Started
+    /// <Tool> on <Machine>" or "Sent to @agent"; it goes after a few seconds.
+    var toast: String?
     var sessionSort = LocalSessionSort() { didSet { if oldValue != sessionSort { sessionQueryChanged() } } }
     var savedSessionViews = SavedSessionViews() {
         didSet { defaults.set(savedSessionViews.data, forKey: SavedSessionViews.preferenceKey) }
