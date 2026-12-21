@@ -387,3 +387,59 @@ fn search_matches_the_agent_or_the_title() {
     assert!(ids(&data).is_empty());
     assert_eq!(data.selected(), None);
 }
+
+/// A session's request card (Part B §2) shows that agent's requests
+/// whatever the Inbox's search and filter: the one the session was opened
+/// from while it waits, otherwise the first; held ones leave it.
+#[test]
+fn a_session_shows_its_agents_requests_and_the_one_it_came_from() {
+    let mut data = OwnerInboxData::default();
+    let mut other = item(
+        "apq_other000001",
+        OwnerInboxKind::Approval,
+        OwnerInboxSeverity::Normal,
+        "2026-12-01T00:00:01Z",
+    );
+    other.requester_name = Some("reviewer".into());
+    let mut items = mixed();
+    items.push(other.clone());
+    data.apply(state(items, 1));
+    data.search = "nothing matches this".into();
+    data.filter = OwnerInboxFilter::Questions;
+    let now = Utc::now();
+    let waiting: Vec<_> = data
+        .waiting_from(Some("Builder"), now)
+        .iter()
+        .map(|item| item.request_id.as_str())
+        .collect();
+    assert_eq!(waiting, [Q_NEW, P_URGENT, Q_OLD]);
+    assert!(data.banner(None, None, now).is_none());
+    assert!(data.banner(Some("nobody"), None, now).is_none());
+    let first = data.banner(Some("builder"), None, now).unwrap();
+    assert_eq!(first.item.request_id, Q_NEW);
+    assert_eq!(first.more, 2);
+    assert!(!first.from_inbox);
+    let came = data.banner(Some("builder"), Some(Q_OLD), now).unwrap();
+    assert_eq!(came.item.request_id, Q_OLD);
+    assert!(came.from_inbox);
+    assert!(
+        !data
+            .banner(Some("builder"), Some(&other.request_id), now)
+            .unwrap()
+            .from_inbox,
+        "another agent's request is not this session's"
+    );
+    data.search.clear();
+    data.filter = OwnerInboxFilter::All;
+    assert!(data
+        .hold(Q_NEW, OwnerInboxOutcomeWord::Answered, Some("Yes.".into()))
+        .is_some());
+    assert_eq!(
+        data.held_decision(Some("BUILDER")).map(|held| held.item.request_id.as_str()),
+        Some(Q_NEW)
+    );
+    assert!(data.held_decision(Some("reviewer")).is_none());
+    let next = data.banner(Some("builder"), None, now).unwrap();
+    assert_eq!(next.item.request_id, P_URGENT);
+    assert_eq!(next.more, 1);
+}

@@ -23,6 +23,10 @@ final class OwnerInboxModel {
     /// Local read ordering, independent of the core's per-process revision.
     private var readGeneration = 0
 
+    /// The request a session was opened from, for that session's
+    /// "Back to the approval in Inbox".
+    var sessionOrigin: String?
+
     /// How long a decision waits for Undo; tests shorten it.
     var undoWindow: Duration = OwnerInbox.undoWindow
 
@@ -279,13 +283,30 @@ extension AppModel {
     }
 
     /// Opens the session of the agent that asked, in Chat.
-    func openOwnerInboxSession(_ requester: String) {
+    /// Opens the session of the agent that asked: its Session view when it
+    /// runs here, otherwise its conversation in Chat.
+    func openOwnerInboxSession(_ requester: String, from requestId: String? = nil) {
+        let wanted = requester.lowercased()
+        if let row = chatSessionRows.first(where: { $0.relay?.registration?.name.lowercased() == wanted }) {
+            ownerInbox.sessionOrigin = requestId
+            page = .sessions
+            selectedLocalSession = row
+            return
+        }
         let rows = chatSessionRows.map { $0.withTitle(relay.displayedTitle(for: $0)) }
         let agents = ChatAgent.list(rows: rows, roster: relay.roster, localAgents: relay.agents,
                                     summaries: relay.titleOverviews.mapValues(\.description), now: currentTimeMs())
-        let wanted = requester.lowercased()
         selectedChatAgent = agents.first { $0.relayNames.contains { $0.lowercased() == wanted } }?.id
         selectedLocalSession = nil
         page = .chat
+    }
+
+    /// Opens the Inbox with this request selected (a session's request
+    /// card: Back, Details, Answer in Inbox).
+    func backToOwnerInbox(_ requestId: String) {
+        ownerInbox.sessionOrigin = nil
+        ownerInbox.setTab(.waiting)
+        ownerInbox.select(requestId)
+        page = .ownerInbox
     }
 }
