@@ -140,6 +140,7 @@ pub(in crate::ui::agent_chats) fn connect(app: &App, panel: &AgentChatsPanel) {
     panel
         .toolbar
         .append(&widgets::button("Ask", &["flat"], move || send()));
+    panel.search_controls.append(&filter_menu(app, panel));
     let display = gtk::MenuButton::new();
     display.set_label("Display");
     display.add_css_class("flat");
@@ -173,6 +174,81 @@ fn track_ask_owner(app: &App, ask: &gtk::Entry) -> AskOwner {
         }
     });
     draft_owner
+}
+
+/// Filter beside the search, as the Mac's `SessionFilterMenu`: each entry
+/// toggles its tag in the search, and a badge counts the ones on.
+fn filter_menu(app: &App, panel: &AgentChatsPanel) -> gtk::MenuButton {
+    use crate::models::SESSIONS_FILTER;
+    let menu = gtk::MenuButton::new();
+    menu.add_css_class("flat");
+    menu.set_widget_name("session-filter-menu");
+    let label = hbox(6, &[]);
+    label.append(&widgets::icon("view-list-symbolic", 14));
+    label.append(&text(SESSIONS_FILTER, &[]));
+    panel.filter_count.set_visible(false);
+    label.append(&panel.filter_count);
+    menu.set_child(Some(&label));
+    widgets::name(&menu, SESSIONS_FILTER);
+    let pop = gtk::Popover::new();
+    menu.set_popover(Some(&pop));
+    let weak = app.downgrade();
+    pop.connect_show(move |pop| {
+        if let Some(app) = weak.upgrade() {
+            filter_options(&app, pop);
+        }
+    });
+    menu
+}
+
+fn filter_options(app: &App, pop: &gtk::Popover) {
+    use crate::models::{LocalSessionQuery, SESSION_QUICK_FILTERS};
+    let root = vbox(0, &["session-filter-options"]);
+    widgets::pad(&root, 4, Some(4), None);
+    crate::ui::zoom::size(&root, 220, -1);
+    let search = app.with_state(|state| state.session_search.clone());
+    let query = LocalSessionQuery::new(&search);
+    for (title, field, value) in SESSION_QUICK_FILTERS {
+        let weak = app.downgrade();
+        let popover = pop.downgrade();
+        let row = widgets::button("", &["session-filter-option"], move || {
+            let (Some(app), Some(pop)) = (weak.upgrade(), popover.upgrade()) else {
+                return;
+            };
+            let next = app.with_state(|state| {
+                LocalSessionQuery::suggesting(&state.session_search, field, value)
+            });
+            app.set_session_search(&next);
+            filter_options(&app, &pop);
+        });
+        widgets::name(&row, title);
+        let line = hbox(9, &[]);
+        crate::ui::zoom::size(&line, -1, 31);
+        let marker: gtk::Widget = match value {
+            "active" => {
+                let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                dot.add_css_class("dot");
+                dot.add_css_class("dot-green");
+                dot.set_valign(gtk::Align::Center);
+                dot.set_halign(gtk::Align::Center);
+                dot.upcast()
+            }
+            "on-relay" => widgets::icon("network-wireless-symbolic", 12).upcast(),
+            _ => widgets::icon("computer-symbolic", 12).upcast(),
+        };
+        crate::ui::zoom::size(&marker, 16, -1);
+        line.append(&marker);
+        let name = text(title, &[]);
+        name.set_hexpand(true);
+        name.set_xalign(0.0);
+        line.append(&name);
+        let check = widgets::icon("object-select-symbolic", 12);
+        check.set_opacity(if query.contains_selection(field, value) { 1.0 } else { 0.0 });
+        line.append(&check);
+        row.set_child(Some(&line));
+        root.append(&row);
+    }
+    pop.set_child(Some(&root));
 }
 
 fn display_options(app: &App, pop: &gtk::Popover) {

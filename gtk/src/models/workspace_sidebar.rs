@@ -22,6 +22,23 @@ pub const SESSIONS_EMPTY_DETAIL: &str =
     "Sessions show up here as soon as you start Claude Code, Codex or another agent on this computer.";
 pub const SESSIONS_NO_MATCHES: &str = "No sessions match";
 pub const SESSIONS_CLEAR_SEARCH: &str = "Clear search and filters";
+/// Sessions' Filter menu, as the Mac's `SessionQuickFilter`: each entry
+/// (title, field, value) toggles its tag in the search. No Unread or
+/// machines until sessions have read state and come from other machines.
+pub const SESSIONS_FILTER: &str = "Filter";
+pub const SESSION_QUICK_FILTERS: [(&str, &str, &str); 3] = [
+    ("Active", "is", "active"),
+    ("On the relay", "is", "on-relay"),
+    ("Local only", "upload", "local"),
+];
+/// How many Filter entries the search has on, for the button's badge.
+pub fn session_quick_filters_on(search: &str) -> usize {
+    let query = super::LocalSessionQuery::new(search);
+    SESSION_QUICK_FILTERS
+        .iter()
+        .filter(|(_, field, value)| query.contains_selection(field, value))
+        .count()
+}
 pub const SIDEBAR_SESSIONS: &str = "Sessions";
 pub const SIDEBAR_MACHINES: &str = "Your machines";
 pub const SIDEBAR_SAVED_VIEWS: &str = "Saved views";

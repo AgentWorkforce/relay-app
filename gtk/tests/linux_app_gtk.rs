@@ -1722,7 +1722,7 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
     let all = case.chats();
     assert!(all.contains(&"codex:thread-1".into()));
     // Exercise actual menu choices, not a second hidden scope.
-    buttons(&shell.agent_chats.search_controls, "Receives messages")[0].emit_clicked();
+    buttons(&shell.agent_chats.search_controls, "On the relay")[0].emit_clicked();
     case.settle();
     let enabled = case.chats();
     assert_eq!(
@@ -1737,7 +1737,7 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
     );
     buttons(
         &shell.agent_chats.search_controls,
-        "Does not receive messages",
+        "Not on the relay",
     )[0]
     .emit_clicked();
     case.settle();
@@ -1754,19 +1754,19 @@ fn message_filters_preserve_query_and_sort(runtime: &tokio::runtime::Runtime) {
     // Toggling the selected choice off restores the complete list and sort.
     buttons(
         &shell.agent_chats.search_controls,
-        "Does not receive messages",
+        "Not on the relay",
     )[0]
     .emit_clicked();
     case.settle();
     assert_eq!(case.chats(), all);
     case.app.set_session_search("title:API is:active ");
     case.settle();
-    buttons(&shell.agent_chats.search_controls, "Receives messages")[0].emit_clicked();
+    buttons(&shell.agent_chats.search_controls, "On the relay")[0].emit_clicked();
     case.settle();
     assert!(case.chats().is_empty());
     buttons(
         &shell.agent_chats.search_controls,
-        "Does not receive messages",
+        "Not on the relay",
     )[0]
     .emit_clicked();
     case.settle();

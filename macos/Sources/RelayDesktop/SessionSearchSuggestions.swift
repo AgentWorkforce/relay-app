@@ -74,19 +74,19 @@ final class SessionSearchSuggestions {
     }
 
     private func makeOptions(harnesses: [String], projects: [String], agents: [String], now: Date) -> [Suggestion] {
-        return harnesses.map { Suggestion(section: "Harnesses", field: "harness", value: $0, title: AgentIconView.name(for: $0), icon: "terminal") }
+        return harnesses.map { Suggestion(section: "Agent tool", field: "harness", value: $0, title: AgentIconView.name(for: $0), icon: "terminal") }
             + [Suggestion(section: "Status", field: "is", value: "active", title: "Active", icon: "circle.fill"),
                Suggestion(section: "Status", field: "is", value: "inactive", title: "Inactive", icon: "circle"),
-               Suggestion(section: "Messages", field: "is", value: "on-relay", title: "Receives messages", icon: "antenna.radiowaves.left.and.right"),
-               Suggestion(section: "Messages", field: "is", value: "off-relay", title: "Does not receive messages", icon: "antenna.radiowaves.left.and.right.slash")]
+               Suggestion(section: "Messages", field: "is", value: "on-relay", title: "On the relay", icon: "antenna.radiowaves.left.and.right"),
+               Suggestion(section: "Messages", field: "is", value: "off-relay", title: "Not on the relay", icon: "antenna.radiowaves.left.and.right.slash")]
             + projects.map { Suggestion(section: "Projects", field: "project", value: $0, title: $0, icon: "folder") }
             // Roster agents, written `@name` and chosen as an agent filter.
             + LocalSessionQuery.agentSuggestions("", roster: agents).map {
                 Suggestion(section: "Agents", field: "agent", value: $0, title: "@" + $0, icon: "at")
             }
             + [Suggestion(section: "Upload", field: "upload", value: "uploaded", title: "Uploaded", icon: "checkmark.circle"),
-               Suggestion(section: "Upload", field: "upload", value: "in-progress", title: "In progress", icon: "arrow.up.circle"),
-               Suggestion(section: "Upload", field: "upload", value: "local", title: "Not uploading", icon: "desktopcomputer"),
+               Suggestion(section: "Upload", field: "upload", value: "in-progress", title: "Waiting to upload", icon: "arrow.up.circle"),
+               Suggestion(section: "Upload", field: "upload", value: "local", title: "Local only", icon: "desktopcomputer"),
                Suggestion(section: "Upload", field: "upload", value: "discovering", title: "Indexing", icon: "clock")] + dateSuggestions(now: now)
     }
 }
