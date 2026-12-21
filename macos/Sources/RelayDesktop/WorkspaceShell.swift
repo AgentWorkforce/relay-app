@@ -55,7 +55,16 @@ struct WorkspaceShell<Content: View>: View {
         @Bindable var model = model
         return VStack(spacing: 0) {
             globalHeader
-            Divider().hidden().overlay(CloudTheme.border)
+            // The sidebar runs up through the title bar; only the main part
+            // has a hairline, and the Orchestrator's has none (spec Part A §2.2).
+            HStack(spacing: 0) {
+                if showsSidebar {
+                    CloudTheme.sidebar.zoomFrame(width: WorkspaceNavigation.width)
+                    CloudTheme.border.frame(width: 1)
+                }
+                model.page == .home ? CloudTheme.background : CloudTheme.border
+            }
+            .frame(height: 1)
             if model.needsSignIn {
                 signInAgainBanner
                 Divider().hidden().overlay(CloudTheme.border)
@@ -205,7 +214,16 @@ struct WorkspaceShell<Content: View>: View {
         }
         .zoomPadding(.leading, 18).zoomPadding(.trailing, 12)
         .zoomFrame(height: 40)
-        .background(CloudTheme.sidebar)
+        .background(alignment: .leading) {
+            // Two tones: the sidebar's part, then the main surface's.
+            HStack(spacing: 0) {
+                if showsSidebar {
+                    CloudTheme.sidebar.zoomFrame(width: WorkspaceNavigation.width)
+                    CloudTheme.border.frame(width: 1)
+                }
+                CloudTheme.background
+            }
+        }
     }
 
     // MARK: Sidebar
