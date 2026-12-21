@@ -133,7 +133,7 @@ pub const UI_ZOOM: &str = "uiZoom";
 pub const CAPY_SETUP_DISMISSED: &str = "capySetupDismissed";
 /// The Mac's `UserDefaults` key for Not now on the Devin card.
 pub const DEVIN_SETUP_DISMISSED: &str = "devinSetupDismissed";
-/// The Mac's `UserDefaults` key for Keep agents connected after quitting.
+/// The Mac's `UserDefaults` key for Keep agents connected after you quit.
 pub const KEEP_AGENTS_CONNECTED: &str = "keepAgentsConnectedAfterQuit";
 
 /// `$XDG_CONFIG_HOME/agent-relay/desktop.json`, else under `~/.config`.

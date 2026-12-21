@@ -6,7 +6,7 @@ use crate::service::wording as service_wording;
 use crate::ui::desktop::Response;
 
 impl App {
-    /// Quits. With Keep agents connected after quitting off, the core stops
+    /// Quits. With Keep agents connected after you quit off, the core stops
     /// with the app, so a signed-in person is asked first and may keep their
     /// agents connected instead.
     pub fn quit(&self) {

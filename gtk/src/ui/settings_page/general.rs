@@ -34,7 +34,7 @@ impl App {
         let weak = self.downgrade();
         group.append(&toggle_row(
             "Open at login",
-            "Start Agent Relay in the system tray and its background service when you log in. When off, neither starts at login.",
+            "Starts Agent Relay and its background service when you log in.",
             "system-shutdown-symbolic",
             login_item.unwrap_or(false),
             login_item.is_some(),
@@ -47,8 +47,8 @@ impl App {
         settings_divider(&group, 54);
         let weak = self.downgrade();
         group.append(&toggle_row(
-            "Keep agents connected after quitting",
-            "When off, quitting Agent Relay disconnects your agents and stops uploads until you open it again.",
+            "Keep agents connected after you quit",
+            "Off: quitting takes your agents off the relay and pauses uploads until you open the app again.",
             "system-run-symbolic",
             self.prefs().keeps_agents_connected_after_quit(),
             true,
