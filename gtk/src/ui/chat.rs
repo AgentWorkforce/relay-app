@@ -19,6 +19,7 @@ use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 
 mod ask;
+mod request;
 mod composer;
 mod controls;
 mod filters;
@@ -68,6 +69,9 @@ pub struct ChatPage {
     pub thread: Thread,
     ask: gtk::Entry,
     ask_root: widgets::Column,
+    /// The request waiting on you from this session (spec Part B §2).
+    pub request: gtk::Box,
+    pub(super) request_drawn: RefCell<String>,
     /// The message box: attachments, input, Send and the note under them.
     pub composer: composer::Composer,
     /// The agent shown (`Target::key`).
@@ -181,6 +185,9 @@ impl ChatPage {
         let thread = Thread::build();
         let ask = ask::SessionAsk::build();
         conversation.append(&ask.root);
+        let request = vbox(0, &[]);
+        request.set_visible(false);
+        conversation.append(&request);
         conversation.append(&thread.view);
 
         let composer = composer::Composer::build();
@@ -212,6 +219,8 @@ impl ChatPage {
             thread,
             ask: ask.entry,
             ask_root: ask.root,
+            request,
+            request_drawn: RefCell::default(),
             composer,
             selected: RefCell::default(),
             drawn: RefCell::default(),
@@ -469,8 +478,10 @@ impl App {
                 page.stack.set_visible_child_name(THREAD);
                 self.render_chat_header(page, &agent);
                 self.render_breadcrumbs();
+                self.render_session_request_for(page, Some(&agent));
             }
             None => {
+                self.render_session_request_for(page, None);
                 page.stack.set_visible_child_name(EMPTY);
                 page.local_session.set(false);
                 self.render_breadcrumbs();

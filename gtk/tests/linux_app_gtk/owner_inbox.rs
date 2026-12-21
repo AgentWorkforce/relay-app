@@ -10,6 +10,8 @@ use super::*;
 use agent_relay_app::models::{
     OWNER_INBOX_APPROVE, OWNER_INBOX_CHANGED, OWNER_INBOX_DENY, OWNER_INBOX_EXPIRED,
     OWNER_INBOX_LINK, OWNER_INBOX_QUESTIONS, OWNER_INBOX_SEE_IN_SESSION, OWNER_INBOX_SEND_SHORT,
+    SESSION_REQUEST_ANSWER_IN_INBOX, SESSION_REQUEST_BACK, SESSION_REQUEST_DETAILS,
+    SESSION_REQUEST_WAITING_ANSWER, SESSION_REQUEST_WAITING_APPROVAL,
     OWNER_INBOX_TITLE, OWNER_INBOX_UNDO,
 };
 use std::sync::{Arc, Mutex};
@@ -322,6 +324,58 @@ fn an_approval_is_decided_and_its_session_opens(runtime: &tokio::runtime::Runtim
     );
 }
 
+/// A session shows the request waiting on you from it (Part B §2): the one
+/// it was opened from with Back, Approve with Undo through the Inbox's
+/// window, then the next one, which a question answers in the Inbox.
+fn a_sessions_request_card_decides_and_leads_back(runtime: &tokio::runtime::Runtime) {
+    let mut items = mixed();
+    items[0]["requester_name"] = json!("BoS");
+    let mut deploy = item("apq_bosdeploy01", "normal", "2026-12-01T00:00:01Z", "BoS");
+    deploy["actions"] = json!([{"summary": "Deploy the preview"}]);
+    items.push(deploy);
+    let (case, _) = signed_in_with(runtime, items);
+    case.pump(|case| count(case) == 4);
+    case.app.refresh_roster();
+    case.pump(|case| {
+        case.app
+            .with_state(|state| state.roster.iter().any(|agent| agent.name == "bos"))
+    });
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    page_button(&case, "Deploy the preview").emit_clicked();
+    page_button(&case, &format!("{OWNER_INBOX_SEE_IN_SESSION} \u{2197}")).emit_clicked();
+    case.settle();
+    assert_eq!(case.app.page(), Page::Chat);
+    let shell = case.app.shell().unwrap();
+    let card = shell.pages.chat.request.clone();
+    let shown = labels(&card);
+    for expected in [SESSION_REQUEST_BACK, SESSION_REQUEST_WAITING_APPROVAL, "Deploy the preview", "+1 more in Inbox"] {
+        assert!(shown.contains(&expected.to_string()), "{expected} in {shown:?}");
+    }
+    assert!(!shown.contains(&SESSION_REQUEST_DETAILS.to_string()), "Back replaces Details");
+    buttons(&card, OWNER_INBOX_APPROVE)[0].emit_clicked();
+    case.settle();
+    assert!(labels(&card).contains(&"Approved".to_string()));
+    assert!(case.called("owner_inbox.decide").is_empty(), "Nothing is sent during the Undo window");
+    buttons(&card, OWNER_INBOX_UNDO)[0].emit_clicked();
+    case.settle();
+    assert!(labels(&card).contains(&"Deploy the preview".to_string()));
+    quick(&case);
+    buttons(&card, OWNER_INBOX_APPROVE)[0].emit_clicked();
+    case.pump(|case| !case.called("owner_inbox.decide").is_empty());
+    assert_eq!(case.called("owner_inbox.decide")[0]["request_id"], json!("apq_bosdeploy01"));
+    case.pump(|case| count(case) == 3);
+    case.pump(|_| labels(&card).contains(&SESSION_REQUEST_WAITING_ANSWER.to_string()));
+    assert!(buttons(&card, OWNER_INBOX_APPROVE).is_empty(), "A question is answered in the Inbox");
+    buttons(&card, SESSION_REQUEST_ANSWER_IN_INBOX)[0].emit_clicked();
+    case.settle();
+    assert_eq!(case.app.page(), Page::OwnerInbox);
+    assert_eq!(
+        case.app.with_state(|state| state.owner_inbox.selected()),
+        Some(Q_NORMAL.to_string())
+    );
+}
+
 /// A notification's click opens its item, through the Linux action and
 /// through the link Windows' activation hands to `open-link`; a link to
 /// anything else opens nothing here. Signing out clears the list.
@@ -526,6 +580,10 @@ pub const TESTS: &[(&str, Test)] = &[
     (
         "an_approval_is_decided_and_its_session_opens",
         an_approval_is_decided_and_its_session_opens,
+    ),
+    (
+        "a_sessions_request_card_decides_and_leads_back",
+        a_sessions_request_card_decides_and_leads_back,
     ),
     (
         "a_notification_opens_its_item_and_sign_out_clears",

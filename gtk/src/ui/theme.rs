@@ -14,7 +14,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// A theme's colors, by the names the stylesheet uses.
-pub struct Palette(pub [(&'static str, &'static str); 37]);
+pub struct Palette(pub [(&'static str, &'static str); 38]);
 
 // The desktop design's palette (relay-web `tools/design/desktop/spec`, Part A
 // §1.1), tints mixed over their surface as on the Mac. Keep these paired with
@@ -58,6 +58,7 @@ pub const LIGHT: Palette = Palette([
     ("danger_fill_hover", "#f6d8da"),
     ("success_fill", "#dbf0e9"),
     ("bulk_bar", "#1a222b"),
+    ("warning_fill", "#ece6d8"),
 ]);
 
 pub const DARK: Palette = Palette([
@@ -98,6 +99,7 @@ pub const DARK: Palette = Palette([
     ("danger_fill_hover", "#3f2a37"),
     ("success_fill", "#1c3839"),
     ("bulk_bar", "#263240"),
+    ("warning_fill", "#2f3129"),
 ]);
 
 /// The stylesheet, with `$name` for each palette color.
@@ -312,6 +314,17 @@ button.owner-inbox-link:hover label { color: $text; }
 .owner-inbox-raw { font-size: 12px; background: $card; border-radius: 8px; padding: 12px 16px; }
 .owner-inbox-decision { background: $window; }
 button.owner-inbox-decide { min-height: 36px; border-radius: 8px; font-size: 13px; font-weight: 500; }
+.session-request { padding: 16px 16px 12px 16px; border-radius: 12px; background-color: $warning_fill; }
+.session-request-head, .session-request-head label { font-size: 12px; color: $secondary; }
+.session-request-head .session-request-urgent { color: $orange; }
+.session-request-head .session-request-more { color: $tertiary; }
+.session-request-title { font-size: 14px; font-weight: 500; color: $text; }
+.session-request button.owner-inbox-deny { min-height: 28px; border-radius: 6px; padding: 0 10px; }
+.session-request button.primary { min-height: 32px; padding: 0 14px; }
+.session-request-decided { padding: 10px 16px; }
+.session-request-decided .session-request-outcome { font-size: 13px; font-weight: 500; color: $text; }
+.dot-amber { background-color: $orange; }
+.session-request-dot { min-width: 8px; min-height: 8px; }
 button.owner-inbox-deny { background: $danger_fill; color: $red; border: 0; box-shadow: none; }
 button.owner-inbox-deny label, button.owner-inbox-deny image { color: $red; }
 button.owner-inbox-deny:hover:not(:disabled) { background: $danger_fill_hover; }
