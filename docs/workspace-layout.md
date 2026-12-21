@@ -541,7 +541,7 @@ choice supersedes migration. When no service manager/unit is available, the
 GUI login entry remains usable and opening the app starts its hosted upload
 core. An unreadable registration (such as a timed-out scheduler) is reported as
 an error instead of being mistaken for an absent service.
-Keep agents connected after quitting is on by default and leaves the current
+Keep agents connected after you quit is on by default and leaves the current
 session's core running. Off stops it when the app quits, while preserving the
 Open at login choice for the next login.
 The Mac's Quit control reads "Quit Agent Relay (agents stay connected)" while
