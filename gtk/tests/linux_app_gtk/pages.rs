@@ -242,9 +242,23 @@ fn new_session_starts_an_agent_in_a_terminal(runtime: &tokio::runtime::Runtime) 
     let shell = case.app.shell().unwrap();
     let button = &shell.new_session.button;
     assert!(!button.is_visible(), "the Orchestrator has no New session button");
+    assert_eq!(shell.header_rule.opacity(), 0.0, "the Orchestrator's title bar has no hairline");
     case.app.go(Page::Sessions);
     case.settle();
     assert!(button.is_visible());
+    // Two tones: the sidebar's part follows the sidebar (spec Part A §2.2).
+    assert_eq!(shell.header_rule.opacity(), 1.0);
+    assert!(!shell.header_side.has_css_class("sidebar-hidden"));
+    let toggle = shell
+        .header_side
+        .first_child()
+        .and_then(|navigation| navigation.first_child())
+        .and_downcast::<gtk::Button>()
+        .expect("the sidebar toggle");
+    toggle.emit_clicked();
+    assert!(shell.header_side.has_css_class("sidebar-hidden"));
+    toggle.emit_clicked();
+    assert!(!shell.header_side.has_css_class("sidebar-hidden"));
     case.settle();
     button.emit_clicked();
     case.settle();

@@ -25,6 +25,7 @@ impl Navigation {
                 if let Some(shell) = app.shell() {
                     shell.sidebar.set_visible(!shell.sidebar.is_visible());
                 }
+                app.render_header_tones();
             }
         });
         root.append(&toggle);

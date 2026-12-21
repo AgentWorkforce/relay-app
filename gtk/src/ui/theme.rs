@@ -148,7 +148,10 @@ separator { background-color: $border; min-width: 1px; min-height: 1px; }
 .topbar { min-height: 64px; }
 button.header-account { padding: 0; min-height: 34px; box-shadow: none; border: 0; background: transparent; }
 /* Full bleed, like the Mac's: the 24-point gutters are padding inside the band, not margins around it. */
-.global-header { min-height: 40px; background: $sidebar; padding: 0 24px; }
+.global-header { min-height: 40px; background: $window; padding: 0 24px 0 0; }
+.header-side { background: $sidebar; padding-left: 24px; border-right: 1px solid $border; margin-right: 12px; }
+.header-side.sidebar-hidden { background: transparent; border-right-color: transparent; }
+.header-rule-side { background: $sidebar; border-right: 1px solid $border; }
 .page-title { font-size: 15px; font-weight: 500; }
 .page-scope { font-size: 15px; color: $secondary; }
 .page-subtitle { font-size: 11px; color: $secondary; }
@@ -1180,7 +1183,7 @@ mod tests {
                     .unwrap()
         );
         assert!(css.contains(
-            ".global-header { min-height: 40px; background: #f6f9fc; padding: 0 24px; }"
+            ".global-header { min-height: 40px; background: #ffffff; padding: 0 24px 0 0; }"
         ));
     }
 

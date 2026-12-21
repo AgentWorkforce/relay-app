@@ -14,6 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: a two-tone title bar.** The sidebar's colour runs up through the title bar's left part and the rest takes the page's colour, as in the new design. The line under the title bar spans only the main part, and the Orchestrator's has none.
 - **macOS, Linux and Windows: New message picks the agent first.** The dialog searches the agents on the relay by name, session or machine, then asks what @agent should do or know. Its footer says which session and machine the message arrives in, or that an offline agent gets it when it's back. Send (⌘↩, or Ctrl+Enter) closes it with "Sent to @agent". Typing an exact agent@machine still works.
 - **macOS, Linux and Windows: a ⌘K command menu.** ⌘K on the Mac, or Ctrl+K on Linux and Windows, and the title bar's search button open a menu with Go to (Orchestrator, Inbox, Sessions) and the sessions whose title or agent matches what you type. When nothing matches and the Orchestrator is on, Ask the Orchestrator about “…” asks it your words. The ↑ and ↓ keys choose and Return opens.
 - **macOS, Linux and Windows: + New session.** The title bar has a New session button on every page except the Orchestrator (also ⌘N on the Mac). Type what the agent should work on, then choose Claude Code or Codex and a project folder. Start (⌘↩, or Ctrl+Enter on Linux and Windows) opens the agent with that prompt in a new terminal window on this computer.
