@@ -153,7 +153,7 @@ watchdog exposes retry and diagnostics if the service has not become ready.
   --app-data-dir com.agentrelay.desktop.dev`. The agent
   stays registered across sign-out: agents on this Mac's relay workspace need
   no Agent Relay sign-in. With **Settings › General › Keep agents connected
-  after quitting** off (it is on by default), quitting the app unregisters it,
+  after you quit** off (it is on by default), quitting the app unregisters it,
   which stops it until the app opens again; removing the app removes it. The
   app's own login item only brings back the menu bar and notifications, so it is the person's choice and off until they make it.
 - **Linux.** The systemd user unit (`Restart=always`, `UMask=0077`) runs
@@ -165,7 +165,7 @@ watchdog exposes retry and diagnostics if the service has not become ready.
   connects to the socket; when no daemon answers it starts one as its child
   and starts it again with backoff when it exits unexpectedly. Quitting
   leaves that core running, as on the Mac, unless **Keep agents connected
-  after quitting** is off: then the app stops it with `daemon.shutdown`, and
+  after you quit** is off: then the app stops it with `daemon.shutdown`, and
   turning the setting off first turns off the systemd unit with the person's
   agreement. A core an earlier run left running on another version is
   stopped and replaced.

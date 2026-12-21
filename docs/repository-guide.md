@@ -189,7 +189,7 @@ Disconnected services mark their retained snapshot as stale. Account also lets
 you log out.
 Quitting the app leaves the relay core running: agents keep receiving messages
 and uploads continue. Reopen the app from the Dock or Applications. Turn off
-**Settings › General › Keep agents connected after quitting** to have quitting
+**Settings › General › Keep agents connected after you quit** to have quitting
 stop the core until the app opens again.
 
 ### First run
@@ -247,7 +247,7 @@ Helper (Sessions)**. The collector reads local sessions, lists them for *My
 sessions* and uploads the ones being shared; it runs as a background process,
 so it yields to everything else. When macOS asks for approval,
 Settings and the sign-in screen open **System Settings › General › Login
-Items**. With **Keep agents connected after quitting** off, quitting
+Items**. With **Keep agents connected after you quit** off, quitting
 unregisters the LaunchAgent, which stops the core until Agent Relay opens again. Agent Relay Dev has its own label
 (`com.agentrelay.desktop.dev.core`), socket (`core.dev.sock`) and data directory
 (`com.agentrelay.desktop.dev`), and a build with any other bundle id

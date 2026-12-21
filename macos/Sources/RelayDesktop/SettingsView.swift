@@ -79,7 +79,7 @@ struct SettingsPaneView: View {
                 if LoginItem.isAvailable {
                     SettingsToggleRow(
                         title: "Open at login",
-                        detail: "Start Agent Relay in the menu bar and its background service when you log in. When off, neither starts at login.",
+                        detail: "Starts Agent Relay and its background service when you log in.",
                         systemImage: "power",
                         notice: model.loginItemNeedsApproval
                             ? "Allow Agent Relay in System Settings › General › Login Items."
@@ -93,8 +93,8 @@ struct SettingsPaneView: View {
                 }
 
                 SettingsToggleRow(
-                    title: "Keep agents connected after quitting",
-                    detail: "When off, quitting Agent Relay disconnects your agents and stops uploads until you open it again.",
+                    title: "Keep agents connected after you quit",
+                    detail: "Off: quitting takes your agents off the relay and pauses uploads until you open the app again.",
                     systemImage: "bolt.horizontal.circle",
                     isOn: Binding(
                         get: { model.keepsAgentsConnectedAfterQuit },

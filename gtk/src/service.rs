@@ -26,10 +26,10 @@ pub use windows::{LogonTask, TASK};
 /// or a change to it fails: the systemd user unit on Linux, the logon task
 /// on Windows.
 pub mod wording {
-    /// Asked on quitting while Keep agents connected after quitting is off,
+    /// Asked on quitting while Keep agents connected after you quit is off,
     /// in the Mac's words.
     pub const QUIT_OFFLINE_TITLE: &str = "Quit and take your agents offline?";
-    pub const QUIT_OFFLINE_DETAIL: &str = "Keep agents connected after quitting is off, so your agents stop receiving messages and uploads stop until you open Agent Relay again.";
+    pub const QUIT_OFFLINE_DETAIL: &str = "Keep agents connected after you quit is off, so your agents stop receiving messages and uploads stop until you open Agent Relay again.";
     pub const QUIT_ANYWAY: &str = "Quit Anyway";
     pub const KEEP_AGENTS_CONNECTED: &str = "Keep Agents Connected";
 
