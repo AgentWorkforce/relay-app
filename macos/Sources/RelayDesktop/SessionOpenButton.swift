@@ -270,6 +270,11 @@ struct SessionOpenButton: View {
         guard let command = action.command else {
             return "Install Codex to open this session. Its working directory is unavailable for terminal resume."
         }
+        return await openInTerminal(command)
+    }
+
+    /// Runs `command` in a new Terminal window; why it failed, if it did.
+    @MainActor static func openInTerminal(_ command: String) async -> String? {
         guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
             return "Terminal is unavailable. Check your session-opening preferences in Settings."
         }

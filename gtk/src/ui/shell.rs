@@ -41,6 +41,8 @@ pub struct Shell {
     pub header: gtk::Box,
     navigation: history::Navigation,
     pub header_search: gtk::Box,
+    /// "+ New session" at the right of the title bar.
+    pub new_session: super::new_session::NewSessionHeader,
     pub settings_back: gtk::Button,
     pub account_button: gtk::Button,
     pub sidebar: gtk::Box,
@@ -117,6 +119,9 @@ impl Shell {
         header_search.set_hexpand(true);
         header_search.set_valign(gtk::Align::Center);
         header.append(&header_search);
+        let new_session = super::new_session::NewSessionHeader::build(app);
+        header.append(&new_session.notice);
+        header.append(&new_session.button);
         // Settings' left panel starts with Back to app; it is put back at the
         // top of the rows each time Settings draws them.
         let back_home = app.on(|app| app.open_section(Section::Mine));
@@ -232,6 +237,7 @@ impl Shell {
             header,
             navigation,
             header_search,
+            new_session,
             settings_back,
             account_button,
             sidebar,
@@ -356,6 +362,7 @@ impl App {
             search.set_visible(false);
         }
         self.render_breadcrumbs();
+        self.render_new_session_button();
         self.render_sidebar();
         self.render_topbar();
         self.render_status_notices();
