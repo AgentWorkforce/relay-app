@@ -309,14 +309,16 @@ impl App {
         .unwrap_or_default()
     }
 
-    /// Opens Messages to `endpoint`; empty, to the field that opens one.
+    /// Opens Messages to `endpoint`; empty, the New message dialog that
+    /// picks an agent on the relay first (desktop design Part B §4).
     pub fn show_message_composer(&self, endpoint: &str) {
-        self.open_message_composer();
-        if !endpoint.trim().is_empty() {
-            self.open_chat(endpoint);
-        } else if let Some(shell) = self.shell() {
-            shell.pages.messages.recipient.grab_focus();
+        if endpoint.trim().is_empty() {
+            self.record_message_composer();
+            self.open_message_dialog();
+            return;
         }
+        self.open_message_composer();
+        self.open_chat(endpoint);
     }
 
     pub fn render_messages(&self) {

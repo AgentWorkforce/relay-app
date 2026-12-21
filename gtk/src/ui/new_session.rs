@@ -271,7 +271,7 @@ impl App {
             };
             match app.inner.desktop.open_terminal(&start.shell_line()) {
                 Ok(()) => {
-                    app.show_new_session_notice(&new_session_started(start.tool, &machine));
+                    app.show_toast(&new_session_started(start.tool, &machine));
                     if let Some(window) = starting_window.upgrade() {
                         window.close();
                     }
@@ -343,8 +343,9 @@ impl App {
         chooser.show();
     }
 
-    /// "Started <Tool> on <Machine>", beside the button for a few seconds.
-    fn show_new_session_notice(&self, message: &str) {
+    /// A short confirmation, such as "Started <Tool> on <Machine>" or
+    /// "Sent to @agent", beside the New session button for a few seconds.
+    pub(super) fn show_toast(&self, message: &str) {
         let Some(shell) = self.shell() else {
             return;
         };

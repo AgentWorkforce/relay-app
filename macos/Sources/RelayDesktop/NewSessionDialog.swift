@@ -140,7 +140,7 @@ struct NewSessionDialog: View {
         defer { starting = false }
         error = await SessionOpenButton.openInTerminal(start.shellLine)
         if error == nil {
-            model.newSessionNotice = NewSessionCopy.started(start.tool, machine: Self.machine)
+            model.toast = NewSessionCopy.started(start.tool, machine: Self.machine)
             dismiss()
         }
     }

@@ -78,14 +78,14 @@ struct WorkspaceShell<Content: View>: View {
         .sheet(isPresented: $model.showsNewSession) { NewSessionDialog() }
         .overlay { if model.showsCommandMenu { CommandMenuView() } }
         .overlay(alignment: .bottom) {
-            if let notice = model.newSessionNotice {
+            if let notice = model.toast {
                 Text(notice).zoomFont(size: 13)
                     .zoomPadding(.horizontal, 14).zoomPadding(.vertical, 8)
                     .background(Capsule().fill(.regularMaterial).shadow(radius: 6))
                     .zoomPadding(.bottom, 24)
                     .task(id: notice) {
                         try? await Task.sleep(for: .seconds(3))
-                        if model.newSessionNotice == notice { model.newSessionNotice = nil }
+                        if model.toast == notice { model.toast = nil }
                     }
             }
         }
