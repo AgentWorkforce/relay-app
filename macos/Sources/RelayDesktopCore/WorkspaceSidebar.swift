@@ -4,13 +4,18 @@ import Foundation
 /// Linux and Windows read the same rows from
 /// `gtk/src/models/workspace_sidebar.rs`, in the same words.
 public enum WorkspaceSidebarCopy {
-    public static let home = "Skip"
+    public static let home = "Orchestrator"
     public static let sessions = "Sessions"
     /// Orchestrators, the agents they spawned and their tasks.
     public static let agents = "Agents"
     public static let machines = "Your machines"
     public static let savedViews = "Saved views"
-    public static let noSavedViews = "Save a search on Sessions to keep it here."
+    public static let noSavedViews = "Change the list, then choose Save view."
+    public static let inbox = "Inbox"
+    public static let startTag = "Start"
+    public static let openAtStart = "Open at start"
+    public static let opensAtStart = "Opens at start"
+    public static let deleteView = "Delete view"
     public static let thisComputer = "This computer"
     /// The one row for every cloud server (an AWS private host name such as
     /// `ip-192-0-2-4`) with agents on the relay.

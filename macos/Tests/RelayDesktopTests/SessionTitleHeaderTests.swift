@@ -185,7 +185,12 @@ import Vision
             try snapshot("resting")
             let beforeTitle = try XCTUnwrap(resting[title])
             XCTAssertLessThan(rename.minX - beforeTitle.maxX, 45, "Rename stays beside the visible session title")
-            let beforeInk = try leadingGlyphInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: beforeTitle)
+            // Vision's title box can start over the app icon; the provider line
+            // under the title shares its leading edge, so search from there.
+            let codex = try XCTUnwrap(resting["Codex"])
+            var titleStart = beforeTitle
+            titleStart.origin.x = max(beforeTitle.minX, codex.minX)
+            let beforeInk = try leadingGlyphInk(SessionRenderFixture.bitmap(for: host), size: host.bounds.size, near: titleStart)
             clickTitleControl(CGPoint(x: rename.midX, y: rename.midY), window: window)
             try await settle()
             let field = try XCTUnwrap(window.firstResponder as? NSTextView)

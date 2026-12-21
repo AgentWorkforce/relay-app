@@ -345,6 +345,8 @@ impl App {
         if titled {
             let title = match page {
                 Page::Machine => self.shown_machine_name(),
+                // The Orchestrator's title bar has no title.
+                Page::Home => String::new(),
                 _ => page.title().to_string(),
             };
             shell.header_title.set_text(&title);

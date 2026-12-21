@@ -1,7 +1,7 @@
 //! Local-provider assistant: unavailable and legacy cores expose no entry;
 //! available cores answer through local ask RPCs and never message Skip.
 use super::*;
-use agent_relay_app::models::{OrchestratorScope, SKIP_SETTING_TITLE};
+use agent_relay_app::models::{OrchestratorScope, SIDEBAR_HOME, SKIP_SETTING_TITLE};
 
 pub(super) fn local(core: &FakeCore) {
     core.answer("skip_panel.state", json!({"enabled":true,"enabled_by_environment":false,"available":true,"backend":"local_provider","provider":"codex"}));
@@ -53,7 +53,7 @@ fn legacy_or_unavailable_provider_hides_every_assistant_entry(runtime: &tokio::r
         assert_eq!(case.app.page(), Page::Sessions);
         let shell = case.app.shell().unwrap();
         assert!(!shell.skip.root.is_visible());
-        assert!(buttons(&shell.sidebar, "Skip").is_empty());
+        assert!(buttons(&shell.sidebar, SIDEBAR_HOME).is_empty());
         case.app.go(Page::Settings(Pane::Relay));
         assert!(!case
             .settings_labels()

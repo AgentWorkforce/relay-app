@@ -1,8 +1,8 @@
 import RelayDesktopCore
 import SwiftUI
 
-/// The window's left panel outside Settings: Home and Sessions, Your
-/// machines, and Saved views. `gtk/src/ui/shell/navigation.rs` on Linux
+/// The window's left panel outside Settings: Orchestrator, Inbox,
+/// Sessions and Saved views. `gtk/src/ui/shell/navigation.rs` on Linux
 /// and Windows.
 struct WorkspaceNavigation: View {
     /// The panel's width; Settings' panel matches it.
@@ -25,22 +25,23 @@ struct WorkspaceNavigation: View {
                     model.showHome()
                 }
                 }
+                // No counts beside the items: the sidebar is a plain list of places.
+                SidebarRow(title: OwnerInboxCopy.title, symbol: "tray",
+                           selected: model.page == .ownerInbox) {
+                    model.showOwnerInbox()
+                }
                 SidebarRow(title: WorkspaceSidebarCopy.sessions, symbol: "list.bullet.rectangle",
-                           selected: model.page == .sessions && current == nil, count: model.localSessionTotal) {
+                           selected: model.page == .sessions && current == nil) {
                     model.showLocalSessions(search: "")
                 }
                 SidebarRow(title: WorkspaceSidebarCopy.agents, symbol: "person.3", selected: model.page == .agents) {
                     model.showAgents()
                 }
                 .help("Orchestrators, the agents they spawned and their tasks")
-                SidebarRow(title: OwnerInboxCopy.title, symbol: "questionmark.bubble",
-                           selected: model.page == .ownerInbox, count: model.ownerInbox.count) {
-                    model.showOwnerInbox()
-                }
 
                 let open = savedViewsOpen ?? !views.isEmpty
                 SidebarDisclosure(title: WorkspaceSidebarCopy.savedViews, open: open) { savedViewsOpen = !open }
-                    .zoomPadding(.top, 14)
+                    .zoomPadding(.top, 22)
                 if open {
                     if views.isEmpty {
                         Text(WorkspaceSidebarCopy.noSavedViews)
@@ -51,16 +52,16 @@ struct WorkspaceNavigation: View {
                     ForEach(views) { view in
                         SidebarRow(title: view.name, symbol: "line.3.horizontal.decrease",
                                    selected: current?.id == view.id,
-                                   tag: model.savedSessionViews.defaultID == view.id ? "Default" : nil) {
+                                   tag: model.savedSessionViews.defaultID == view.id ? WorkspaceSidebarCopy.startTag : nil) {
                             model.applySessionView(view)
                         }
                         .contextMenu {
-                            if model.savedSessionViews.defaultID == view.id {
-                                Button("Don't open by default") { model.savedSessionViews.setDefault(nil) }
-                            } else {
-                                Button("Open by default") { model.savedSessionViews.setDefault(view.id) }
-                            }
-                            Button("Delete", role: .destructive) { model.savedSessionViews.delete(view.id) }
+                            let starts = model.savedSessionViews.defaultID == view.id
+                            Toggle(starts ? WorkspaceSidebarCopy.opensAtStart : WorkspaceSidebarCopy.openAtStart, isOn: Binding(
+                                get: { starts },
+                                set: { model.savedSessionViews.setDefault($0 ? view.id : nil) }))
+                            Divider()
+                            Button(WorkspaceSidebarCopy.deleteView, role: .destructive) { model.savedSessionViews.delete(view.id) }
                         }
                     }
                 }
@@ -139,12 +140,13 @@ struct SidebarRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
+            HStack(spacing: 8) {
                 Group {
                     if let icon { icon } else if let symbol { Image(systemName: symbol) }
                 }
                 .zoomFrame(width: 18)
                 Text(title).lineLimit(1).truncationMode(.tail)
+                    .fontWeight(selected ? .medium : .regular)
                     .foregroundStyle(selected ? CloudTheme.foreground : CloudTheme.secondary)
                 Spacer(minLength: 4)
                 if let tag {
@@ -163,8 +165,8 @@ struct SidebarRow: View {
                     .foregroundStyle(CloudTheme.secondary)
                 }
             }
-            .zoomFont(size: 14, weight: .regular)
-            .zoomPadding(.horizontal, 8).zoomFrame(height: 30)
+            .zoomFont(size: 13, weight: .regular)
+            .zoomPadding(.leading, 7).zoomPadding(.trailing, 6).zoomFrame(height: 30)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(NavButtonStyle(kind: .sidebar, isSelected: selected))
