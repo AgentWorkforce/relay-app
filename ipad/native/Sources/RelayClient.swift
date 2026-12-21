@@ -2263,13 +2263,14 @@ private enum SecureStore {
         }
     }
 
-    /// The stored source `agent`'s session is read by: what the summary list
-    /// reported, else the source of the events already held, else the
-    /// harness the agent's record states. With it the server opens the
-    /// session from its stored transcript, not the search index.
+    /// The stored source `agent`'s session is read by, only as the server
+    /// reported it: what the summary list gave, else the source of events it
+    /// already returned. Nil otherwise, and the server resolves the source
+    /// itself. Never guessed from the agent's harness: a wrong source is not
+    /// corrected server-side, and harness names are not stored sources.
     func sessionEventSource(for agent: RelayAgent) -> String? {
         let id = agent.sessionID
-        let candidates = [sessionSources[id], sessionEvents[id]?.newest?.key.source, agent.statedCLI.lowercased()]
+        let candidates = [sessionSources[id], sessionEvents[id]?.newest?.key.source]
         return candidates.lazy.compactMap { SessionSummaryRequest.usableSource($0) }.first
     }
 

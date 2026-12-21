@@ -2875,12 +2875,12 @@ public struct CloudTranscriptParams: Codable, Equatable, Hashable, Sendable {
     public let limit: Int?
     /// The uploaded session, as the roster names it.
     public let sessionId: String
-    /// The session's stored source (the harness: `claude`, `codex`, …).
-    /// Always sent, so Cloud opens the session from its stored transcript
-    /// without waiting for the search index.
-    public let source: String
+    /// The session's stored source, only as Cloud reported it (the session
+    /// list). When absent Cloud resolves it; never guess it from the harness,
+    /// since a wrong source is not corrected.
+    public let source: String?
 
-    public init(cursor: String? = nil, limit: Int? = nil, sessionId: String, source: String) {
+    public init(cursor: String? = nil, limit: Int? = nil, sessionId: String, source: String? = nil) {
         self.cursor = cursor
         self.limit = limit
         self.sessionId = sessionId
@@ -2899,7 +2899,7 @@ public struct CloudTranscriptParams: Codable, Equatable, Hashable, Sendable {
         self.cursor = try c.decodeIfPresent(String.self, forKey: .cursor)
         self.limit = try c.decodeIfPresent(Int.self, forKey: .limit)
         self.sessionId = try c.decode(String.self, forKey: .sessionId)
-        self.source = try c.decode(String.self, forKey: .source)
+        self.source = try c.decodeIfPresent(String.self, forKey: .source)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -2907,7 +2907,7 @@ public struct CloudTranscriptParams: Codable, Equatable, Hashable, Sendable {
         try c.encodeIfPresent(self.cursor, forKey: .cursor)
         try c.encodeIfPresent(self.limit, forKey: .limit)
         try c.encode(self.sessionId, forKey: .sessionId)
-        try c.encode(self.source, forKey: .source)
+        try c.encodeIfPresent(self.source, forKey: .source)
     }
 }
 

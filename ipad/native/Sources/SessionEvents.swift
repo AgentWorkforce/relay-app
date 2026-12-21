@@ -191,9 +191,10 @@ struct SessionEventPage: Equatable, Sendable {
 
 /// The events request. The route has no tail and no `since`: the app reads
 /// the newest page (`order=desc`) and follows its cursor to older pages.
-/// Every read names the session's stored `source` (claude, codex, …) when the
-/// app knows it: with it the server opens the session from its stored
-/// transcript, without waiting for the search index. Cursors are opaque and
+/// A read names the session's stored `source` only when the server reported
+/// it (the summary list, or events it returned); otherwise it is left out and
+/// the server resolves it, opening the session from its stored transcript
+/// without waiting for the search index. Cursors are opaque and
 /// sent back exactly as the server gave them.
 enum SessionEventsRequest {
     enum Order: String, Sendable { case asc, desc }

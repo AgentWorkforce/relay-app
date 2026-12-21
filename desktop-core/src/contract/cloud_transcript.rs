@@ -11,10 +11,11 @@ use serde::{Deserialize, Serialize};
 pub struct CloudTranscriptParams {
     /// The uploaded session, as the roster names it.
     pub session_id: String,
-    /// The session's stored source (the harness: `claude`, `codex`, …).
-    /// Always sent, so Cloud opens the session from its stored transcript
-    /// without waiting for the search index.
-    pub source: String,
+    /// The session's stored source, only as Cloud reported it (the session
+    /// list). When absent Cloud resolves it; never guess it from the harness,
+    /// since a wrong source is not corrected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// Continues from where an earlier page ended: an earlier page's
     /// `next_cursor`, passed back exactly as given.
     #[serde(default, skip_serializing_if = "Option::is_none")]

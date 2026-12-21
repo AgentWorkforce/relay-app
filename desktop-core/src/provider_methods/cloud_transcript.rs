@@ -41,7 +41,7 @@ pub(super) async fn read(
     page(&response)
 }
 
-/// `…/reflex/sessions/:id/events?order=desc&limit=…&source=…[&cursor=…]`.
+/// `…/reflex/sessions/:id/events?order=desc&limit=…[&source=…][&cursor=…]`.
 pub(super) fn events_query(
     core: &Arc<Core>,
     request: &CloudTranscriptParams,
@@ -56,17 +56,20 @@ pub(super) fn events_query(
 }
 
 fn query_for(path: &str, request: &CloudTranscriptParams) -> Result<String, RpcError> {
-    let source = request.source.trim();
-    if source.is_empty() || source.len() > 512 {
-        return Err(RpcError::invalid_params(
-            "Give the session's source (claude, codex, …) of at most 512 characters.",
-        ));
-    }
     let limit = request.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
-    let mut query = format!(
-        "{path}/events?order=desc&limit={limit}&source={}",
-        segment(source)
-    );
+    let mut query = format!("{path}/events?order=desc&limit={limit}");
+    // Only a source Cloud reported; without one Cloud resolves it.
+    if let Some(source) = request.source.as_deref().map(str::trim) {
+        if source.len() > 512 {
+            return Err(RpcError::invalid_params(
+                "Give a session source of at most 512 characters.",
+            ));
+        }
+        if !source.is_empty() {
+            query.push_str("&source=");
+            query.push_str(&segment(source));
+        }
+    }
     // The cursor is opaque: sent back byte for byte, only percent-encoded.
     if let Some(cursor) = request
         .cursor
@@ -364,21 +367,21 @@ mod tests {
         assert!(end.entries.is_empty() && end.next_cursor.is_none());
     }
 
-    fn params(source: &str, cursor: Option<&str>) -> CloudTranscriptParams {
+    fn params(source: Option<&str>, cursor: Option<&str>) -> CloudTranscriptParams {
         CloudTranscriptParams {
             session_id: "s".into(),
-            source: source.into(),
+            source: source.map(str::to_string),
             cursor: cursor.map(str::to_string),
             limit: None,
         }
     }
 
     #[test]
-    fn every_read_names_the_source_and_returns_the_cursor_verbatim() {
+    fn a_reported_source_is_sent_and_the_cursor_returns_verbatim() {
         let cursor = "b96c1:eyJvIjo0Mn0+/==&x";
         let query = query_for(
             "/workspaces/w/reflex/sessions/s",
-            &params("claude", Some(cursor)),
+            &params(Some("claude"), Some(cursor)),
         )
         .unwrap();
         let url = url::Url::parse(&format!("https://x{query}")).unwrap();
@@ -389,12 +392,13 @@ mod tests {
             "the opaque cursor round-trips byte for byte"
         );
         assert_eq!(pairs["order"], "desc");
-        let first = query_for("/p", &params("codex", None)).unwrap();
-        assert_eq!(first, "/p/events?order=desc&limit=200&source=codex");
-        assert!(
-            query_for("/p", &params(" ", None)).is_err(),
-            "a read never goes without a source"
-        );
+        let named = query_for("/p", &params(Some("codex"), None)).unwrap();
+        assert_eq!(named, "/p/events?order=desc&limit=200&source=codex");
+        // Without a reported source it is left out and Cloud resolves it.
+        let unnamed = query_for("/p", &params(None, None)).unwrap();
+        assert_eq!(unnamed, "/p/events?order=desc&limit=200");
+        assert_eq!(query_for("/p", &params(Some(" "), None)).unwrap(), unnamed);
+        assert!(query_for("/p", &params(Some(&"x".repeat(513)), None)).is_err());
     }
 
     #[test]

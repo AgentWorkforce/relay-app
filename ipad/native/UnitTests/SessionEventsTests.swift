@@ -824,20 +824,20 @@ final class SessionEventOpenTests: XCTestCase {
         ], nextCursor: next)
     }
 
-    func testEveryReadNamesTheSource() async {
+    func testTheSourceIsOnlyWhatTheServerReported() async {
         var specs: [SessionEventsRequest.Spec] = []
         let client = RelayClient(sessionEventSnapshots: SpySessionEventSnapshots(), sessionEventFetch: { _, spec in
             specs.append(spec)
             return self.page("e\(specs.count)", next: specs.count == 1 ? self.canonicalCursor : nil)
         })
-        // Before anything is held: the harness the agent's record states.
+        // Before the server named one: left out, never the agent's stated CLI ("codex").
         await client.refreshSessionEvents(for: agent)
-        XCTAssertEqual(specs.first?.source, "codex")
-        // Then the stored source of the events held.
+        XCTAssertNil(specs.first?.source)
+        // Then the stored source of the events the server returned.
         await client.loadOlderSessionEvents(for: agent)
         XCTAssertEqual(specs.count, 2)
         XCTAssertEqual(specs.last?.source, "claude")
-        XCTAssertTrue(specs.allSatisfy { $0.source?.isEmpty == false }, "source is never left out")
+        XCTAssertTrue(specs.allSatisfy { $0.source != "codex" }, "the harness is never sent as a source")
     }
 
     func testTheCanonicalCursorRoundTripsVerbatim() async {
