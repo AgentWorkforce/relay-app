@@ -16,6 +16,8 @@ repository variable.
 | `CI_LINUX_ARM64_RUNNER` | `ubuntu-24.04-arm` |
 | `CI_LINUX_2204_RUNNER` | `ubuntu-22.04` |
 | `CI_LINUX_2204_ARM64_RUNNER` | `ubuntu-22.04-arm` |
+| `CI_LINUX_CHECKS_RUNNER` | `CI_LINUX_RUNNER` |
+| `CI_LINUX_CHECKS_2204_RUNNER` | `CI_LINUX_2204_RUNNER` |
 | `DEPLOY_LINUX_RUNNER` | `ubuntu-latest` |
 | `CI_MACOS_ARM64_RUNNER` | `macos-15` |
 | `CI_MACOS_X64_RUNNER` | `macos-15-intel` |
@@ -36,6 +38,12 @@ lacks it. `CI_WINDOWS_CHECKS_RUNNER` moves only Desktop CI's Windows x64 tests
 and unsigned packages (including the checks Desktop Release runs first);
 Desktop Release's own Windows jobs, which build and sign the installers, keep
 `CI_WINDOWS_RUNNER`.
+
+`CI_LINUX_CHECKS_RUNNER` and `CI_LINUX_CHECKS_2204_RUNNER` move only Desktop
+CI's own x64 Linux jobs, so CI can use our own Linux machine (one fresh
+Ubuntu 22.04 container per job). When Desktop Release calls Desktop
+CI, its Linux cores ship in the release, so every Linux job in that call, and
+Desktop Release's own Linux jobs, keep `CI_LINUX_*`.
 
 Keep GTK app builds on Ubuntu 22.04: its GTK 4.6 is the supported minimum.
 Each architecture builds and tests natively. Standalone probe CI uses Ubuntu

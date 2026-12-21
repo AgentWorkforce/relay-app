@@ -149,7 +149,7 @@ jobs:
   changes:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     name: Changed components
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.workflow == 'Desktop CI' && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
       # Reads earlier Desktop CI runs to find the last commit main passed.
@@ -208,13 +208,16 @@ jobs:
         id: matrices
         env:
           FULL_MATRIX: ${{ env.CI_FULL_MATRIX }}
-          LINUX_RUNNER: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+          LINUX_RUNNER: ${{ github.workflow == 'Desktop CI' && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
           LINUX_ARM64_RUNNER: ${{ vars.CI_LINUX_ARM64_RUNNER || 'ubuntu-24.04-arm' }}
-          LINUX_2204_RUNNER: ${{ vars.CI_LINUX_2204_RUNNER || 'ubuntu-22.04' }}
+          LINUX_2204_RUNNER: ${{ github.workflow == 'Desktop CI' && vars.CI_LINUX_CHECKS_2204_RUNNER || vars.CI_LINUX_2204_RUNNER || 'ubuntu-22.04' }}
           LINUX_2204_ARM64_RUNNER: ${{ vars.CI_LINUX_2204_ARM64_RUNNER || 'ubuntu-22.04-arm' }}
           # Repository variables pick each runner, so moving a lane to another
           # provider is a settings change; each falls back to a GitHub-hosted
-          # runner when its variable is unset.
+          # runner when its variable is unset. CI_LINUX_CHECKS_* move only
+          # Desktop CI's own runs: when Desktop Release calls this workflow
+          # (github.workflow is then the caller's name), its Linux cores ship,
+          # so every Linux job keeps CI_LINUX_*.
           MACOS_ARM64_RUNNER: ${{ vars.CI_MACOS_CHECKS_ARM64_RUNNER || vars.CI_MACOS_ARM64_RUNNER || 'macos-15' }}
           MACOS_X64_RUNNER: ${{ vars.CI_MACOS_CHECKS_X64_RUNNER || vars.CI_MACOS_X64_RUNNER || 'macos-15-intel' }}
           # Desktop CI's Windows x64 lanes may run elsewhere than Desktop
@@ -323,7 +326,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.shell == 'true'
     name: Shell scripts
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.workflow == 'Desktop CI' && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -400,7 +403,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.probe == 'true'
     name: Probe
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.workflow == 'Desktop CI' && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     permissions:
       contents: read
     steps:
@@ -1364,7 +1367,7 @@ jobs:
     name: macOS ${{ matrix.arch }}
     needs: [changes, macos-package, macos-swift-tests, macos-core-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.workflow == 'Desktop CI' && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1417,7 +1420,7 @@ jobs:
     name: Windows ${{ matrix.arch }}
     needs: [changes, windows-package, windows-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.workflow == 'Desktop CI' && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1462,7 +1465,7 @@ jobs:
     name: Linux ${{ matrix.arch }}
     needs: [changes, linux-core, linux-package, linux-tests]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.workflow == 'Desktop CI' && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1518,7 +1521,7 @@ jobs:
     name: Linux probe glibc 2.34 (${{ matrix.arch }})
     needs: [changes, linux-core]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.workflow == 'Desktop CI' && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
@@ -1557,7 +1560,7 @@ jobs:
       !inputs.skip-packages && !inputs.core-only && !inputs.reuse-linux-core &&
       !inputs.release-analytics && (inputs.probe-version == '' || inputs.probe-version == '0.0.0') &&
       startsWith(github.ref, 'refs/heads/ci/')
-    runs-on: ${{ vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ github.workflow == 'Desktop CI' && vars.CI_LINUX_CHECKS_RUNNER || vars.CI_LINUX_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read
