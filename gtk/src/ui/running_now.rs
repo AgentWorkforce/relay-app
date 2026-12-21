@@ -3,7 +3,7 @@
 use super::app::App;
 use super::widgets::{self, clear, hbox, text, vbox, LabelStyle};
 use crate::models::{
-    ordered, running_now_badge, running_now_open, running_now_waiting, RunningStream,
+    running_now_width, ordered, running_now_badge, running_now_open, running_now_waiting, RunningStream,
     RUNNING_NOW_EMPTY, RUNNING_NOW_HIDE, RUNNING_NOW_TASKS, RUNNING_NOW_TITLE,
 };
 use gtk::prelude::*;
@@ -12,7 +12,8 @@ use std::cell::RefCell;
 
 /// Whether the panel is open, kept across launches.
 pub const RUNNING_NOW_OPEN_KEY: &str = "runningNowOpen.v1";
-const WIDTH: i32 = 288;
+/// The width the panel was dragged to, kept across launches.
+pub const RUNNING_NOW_WIDTH_KEY: &str = "runningNowWidth.v1";
 
 pub struct RunningNow {
     /// The Orchestrator page with the panel at its right.
@@ -30,7 +31,7 @@ impl RunningNow {
         page.set_hexpand(true);
         row.append(page);
         let panel = vbox(0, &["running-now"]);
-        super::zoom::size(&panel, WIDTH, -1);
+        super::zoom::size(&panel, app.running_now_width() as i32, -1);
         let head = hbox(8, &["running-now-head"]);
         head.append(&text(RUNNING_NOW_TITLE, &["running-now-title"]));
         head.append(&widgets::spacer());
@@ -44,6 +45,29 @@ impl RunningNow {
         panel.append(&head);
         let body = vbox(12, &["running-now-body"]);
         panel.append(&widgets::scrolled(&body));
+        // Dragging the panel's left edge sets its width.
+        let handle = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        handle.set_widget_name("running-now-resize");
+        handle.add_css_class("running-now-resize");
+        handle.set_cursor_from_name(Some("col-resize"));
+        let drag = gtk::GestureDrag::new();
+        let start = std::rc::Rc::new(std::cell::Cell::new(0.0));
+        let (weak, began, resized) = (app.downgrade(), start.clone(), panel.clone());
+        drag.connect_drag_begin(move |_, _, _| {
+            if let Some(app) = weak.upgrade() {
+                began.set(app.running_now_width());
+            }
+        });
+        let weak = app.downgrade();
+        drag.connect_drag_update(move |_, dx, _| {
+            if let Some(app) = weak.upgrade() {
+                let width = running_now_width(start.get() - dx);
+                app.set_running_now_width(width);
+                super::zoom::size(&resized, width as i32, -1);
+            }
+        });
+        handle.add_controller(drag);
+        row.append(&handle);
         row.append(&panel);
         let frame = gtk::Overlay::new();
         frame.set_child(Some(&row));
@@ -83,6 +107,23 @@ impl App {
             .get(RUNNING_NOW_OPEN_KEY)
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(true)
+    }
+
+    pub(in crate::ui) fn running_now_width(&self) -> f64 {
+        running_now_width(
+            self.prefs()
+                .get(RUNNING_NOW_WIDTH_KEY)
+                .and_then(serde_json::Value::as_f64)
+                .unwrap_or(crate::models::RUNNING_NOW_WIDTH),
+        )
+    }
+
+    fn set_running_now_width(&self, width: f64) {
+        let _ = self
+            .inner
+            .prefs
+            .borrow_mut()
+            .set(RUNNING_NOW_WIDTH_KEY, width.into());
     }
 
     pub(in crate::ui) fn set_running_now_open(&self, open: bool) {

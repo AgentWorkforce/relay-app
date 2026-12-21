@@ -4,15 +4,33 @@ import SwiftUI
 /// Where the Orchestrator's Running now panel is open or folded.
 enum RunningNowLayout {
     static let openKey = "agent-relay.desktop.running-now-open"
-    static let width: CGFloat = 288
+    static let widthKey = "agent-relay.desktop.running-now-width"
 }
 
 /// "Running now" beside the Orchestrator (spec Part B §3.3): what waits on
 /// you, then one row per work stream. `gtk/src/ui/running_now.rs` on Linux
 /// and Windows.
 struct RunningNowPanel: View {
+    @AppStorage(RunningNowLayout.widthKey) private var width = RunningNowWidth.standard
+    @State private var dragStart: Double?
     @Environment(AppModel.self) private var model
     @Binding var open: Bool
+
+    /// Dragging the panel's left edge sets its width, kept across launches.
+    private var resizeHandle: some View {
+        Color.clear.zoomFrame(width: 6).contentShape(Rectangle())
+            .onHover { inside in
+                if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { drag in
+                    let start = dragStart ?? RunningNowWidth.clamp(width)
+                    dragStart = start
+                    width = RunningNowWidth.clamp(start - drag.translation.width)
+                }
+                .onEnded { _ in dragStart = nil })
+            .accessibilityHidden(true)
+    }
 
     var body: some View {
         let streams = RunningStream.list(model.workTopics)
@@ -46,7 +64,8 @@ struct RunningNowPanel: View {
                 .zoomPadding(.top, 12).zoomPadding(.horizontal, 10).zoomPadding(.bottom, 24)
             }
         }
-        .zoomFrame(width: RunningNowLayout.width)
+        .zoomFrame(width: RunningNowWidth.clamp(width))
+        .overlay(alignment: .leading) { resizeHandle }
         .frame(maxHeight: .infinity, alignment: .top)
         .overlay(alignment: .leading) { Rectangle().fill(CloudTheme.border).frame(width: 1) }
         .task(id: model.readIdentity) { if model.projects == nil { await model.refreshProjects() } }
