@@ -72,8 +72,8 @@ struct CloudNativeDeviceGrant {
         ["grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": deviceCode,
          "code_verifier": verifier]
     }
-    /// An older staging backend can issue messaging access without native
-    /// Inbox proof. Never turn an absent marker into owner decision authority.
+    /// Saved generic credentials may resume messaging without native Inbox
+    /// proof. Fresh native exchanges must never downgrade to generic access.
     static func messagingWorkspace(from tokens: [String: Any], allowLegacy: Bool) throws -> String? {
         if allowLegacy && (tokens["client_kind"] == nil || tokens["client_kind"] as? String == "") { return nil }
         return try workspace(from: tokens)

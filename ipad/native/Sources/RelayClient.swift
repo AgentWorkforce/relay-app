@@ -628,11 +628,20 @@ private enum SecureStore {
     private let cloud = RelaySite.current.cloudAPI
     private let defaultRelaycast = RelaySite.current.legacyRelaycastFallback ?? ""
 
+    /// A native device grant is an Inbox credential, never a workspace or messaging credential.
+    var ownerInboxOnly: Bool { SecureStore.read("cloudClientKind") == "ios_native" }
+
     private static var startsPaired: Bool {
         #if DEBUG
         RelayUITestFixture.prepare()
         if RelayUITestFixture.enabled { return true }
         #endif
+        if SecureStore.read("cloudClientKind") == "ios_native" {
+            guard let grant = SecureStore.read("cloudGrantWorkspaceID"), UUID(uuidString: grant) != nil,
+                  SecureStore.read("cloudRefreshToken")?.isEmpty == false else { return false }
+            return UserDefaults.standard.string(forKey: "relay.messagingIdentitySource") == "owner-inbox" &&
+                UserDefaults.standard.string(forKey: "relay.workspaceID")?.lowercased() == grant.lowercased()
+        }
         return SecureStore.read("workspaceKey") != nil &&
             (RelaySite.current.legacyRelaycastFallback != nil ||
              SecureStore.read("relaycastURL").map(WorkspaceKeyResolution.isRelaycastOrigin) == true)
@@ -1050,6 +1059,13 @@ private enum SecureStore {
                                      onHTTPStatus: ((Int) -> Void)? = nil,
                                      checkScope: () throws -> Void = {}) async throws -> JSONObject {
         try checkScope()
+        if ownerInboxOnly {
+            let route = String(path.split(separator: "?", maxSplits: 1).first ?? "")
+            let inbox = "/workspaces/\(SecureStore.read("cloudGrantWorkspaceID") ?? "")/delegates/inbox"
+            guard route == inbox || route.hasPrefix(inbox + "/") else {
+                throw RelayAPIError(message: "This sign-in grants Owner Inbox access only.")
+            }
+        }
         let access: String
         if cloudTokenNeedsRefresh() || SecureStore.read("cloudAccessToken") == nil {
             access = try await refreshCloudToken()
@@ -1069,7 +1085,7 @@ private enum SecureStore {
     /// refresh as sign-in. The view never receives a token or a partial page.
     func loadSessionWorkGroups() async throws -> SessionWorkGroupsReader.Result {
         guard let workspaceID = cloudWorkspaceID, let workspaceUUID = UUID(uuidString: workspaceID),
-              hasSavedCloudCredential else { return .unavailable }
+              hasSavedCloudCredential, !ownerInboxOnly else { return .unavailable }
         let generation = sessionGeneration
         let checkScope = {
             try Task.checkCancellation()
@@ -1167,6 +1183,10 @@ private enum SecureStore {
     }
     func checkConnection() async {
         guard paired, !signingOut else { return }
+        if ownerInboxOnly {
+            do { try await finishSavedCloudSignIn() } catch { reportFailure(error) }
+            return
+        }
         if UserDefaults.standard.string(forKey: "relay.messagingIdentitySource") != "cloud" {
             // Existing installations have an agent unique to this device.
             // Upgrade before loading or sending any of its old messages.
@@ -1249,6 +1269,8 @@ private enum SecureStore {
                 }
                 clearPendingCloudGrant()
             }
+            if ownerInboxOnly, paired,
+               UserDefaults.standard.string(forKey: "relay.messagingIdentitySource") == "owner-inbox" { return }
             if SecureStore.read("cloudRefreshToken") != nil &&
                 (!canLoadSummaries || UserDefaults.standard.string(forKey: "relay.messagingIdentitySource") != "cloud") {
                 signInStatus = "Finishing Cloud sign-in…"
@@ -1313,10 +1335,10 @@ private enum SecureStore {
         guard !cloudToken.isEmpty, !refreshToken.isEmpty else {
             throw RelayAPIError(message: "Cloud did not grant persistent access. Start sign-in again.")
         }
-        // Staging still serves the older device protocol. Its credentials may
-        // pair messaging, while ownerApprovalPath keeps native Inbox proof mandatory.
+        // Fresh exchanges must carry the native binding. Only saved generic
+        // credentials may resume the legacy messaging bootstrap.
         let grantWorkspace = try CloudNativeDeviceGrant.messagingWorkspace(
-            from: tokens, allowLegacy: allowingSavedLegacy || RelaySite.current == .staging)
+            from: tokens, allowLegacy: allowingSavedLegacy)
         invalidateCloudRefresh()
         invalidateOwnerApprovalCards()
         // The device code is single-use. Keep the Cloud credential before any
@@ -1334,7 +1356,45 @@ private enum SecureStore {
         guard SecureStore.read("cloudRefreshToken") == refreshToken else {
             throw RelayAPIError(message: "Could not save Cloud access on this device")
         }
+        if grantWorkspace != nil {
+            // Remove stale messaging authority and data before the first profile read.
+            paired = false
+            connected = false
+            refreshGeneration += 1
+            conversationRefreshGeneration += 1
+            conversationMetadataWorkerID = nil
+            advanceSessionGeneration()
+            resetPeople()
+            workspaceKeyRecovery.reset()
+            discardTerminalConnection()
+            clearWorkspaceContent()
+            for key in ["workspaceKey", "agentToken", "relaycastURL"] { SecureStore.remove(key) }
+            storeMessagingAgentID(nil)
+            registeredPushToken = nil
+            UserDefaults.standard.removeObject(forKey: "relay.messagingIdentitySource")
+            UserDefaults.standard.removeObject(forKey: "relay.mobileName")
+            cloudWorkspaceID = nil
+        }
+        let bootstrapGeneration = sessionGeneration
         let identity = try await cloudCall("/auth/whoami", token: cloudToken)
+        guard !signingOut, sessionGeneration == bootstrapGeneration else { throw CancellationError() }
+        if let grantWorkspace {
+            let user = object(identity["user"])
+            let selectedWorkspace = object(identity["currentWorkspace"])
+            account = string(user["name"]).isEmpty ? string(user["email"]) : string(user["name"])
+            workspace = string(selectedWorkspace["id"]).lowercased() == grantWorkspace ? string(selectedWorkspace["name"]) : ""
+            if workspace.isEmpty { workspace = "Workspace" }
+            UserDefaults.standard.set(account, forKey: "relay.accountName")
+            UserDefaults.standard.set(workspace, forKey: "relay.workspaceName")
+            UserDefaults.standard.set(grantWorkspace, forKey: "relay.workspaceID")
+            UserDefaults.standard.set("owner-inbox", forKey: "relay.messagingIdentitySource")
+            cloudWorkspaceID = grantWorkspace
+            rosterLoaded = true
+            summaryCredentialReady = false
+            paired = true
+            connected = true
+            return
+        }
         // whoami's current workspace can differ from the explicitly approved grant.
         let id = grantWorkspace ?? string(object(identity["currentWorkspace"])["id"])
         guard let uuid = UUID(uuidString: id) else { throw RelayAPIError(message: "No Agent Relay workspace is selected") }
@@ -1490,6 +1550,10 @@ private enum SecureStore {
         paired = false
         connected = false
         signingOut = false
+        clearWorkspaceContent()
+    }
+
+    private func clearWorkspaceContent() {
         relayAgents = []
         rosterLoaded = false
         fleetAgents = []
@@ -1539,7 +1603,7 @@ private enum SecureStore {
         #endif
     }
     func registerPushToken(_ token: String) async {
-        guard paired, !signingOut, !token.isEmpty, registeredPushToken != token else { return }
+        guard !ownerInboxOnly, paired, !signingOut, !token.isEmpty, registeredPushToken != token else { return }
         do {
             let request = MobilePushDeviceRequest(token: token, environment: pushEnvironment, registering: true)
             _ = try await api("/mobile/push-device", agent: true, method: request.method, body: request.body)
@@ -1582,7 +1646,7 @@ private enum SecureStore {
     }
 
     func refresh() async {
-        guard paired, !signingOut else { return }
+        guard !ownerInboxOnly, paired, !signingOut else { return }
         refreshGeneration += 1
         let generation = refreshGeneration
         let ticket = connectionReports.begin(.presence)
@@ -2153,7 +2217,7 @@ private enum SecureStore {
         return SummarySearchPage(response)
     }
     var canLoadSummaries: Bool {
-        summaryCredentialReady && cloudWorkspaceID != nil
+        !ownerInboxOnly && summaryCredentialReady && cloudWorkspaceID != nil
     }
     var hasSavedCloudCredential: Bool {
         SecureStore.read("cloudRefreshToken") != nil
@@ -3236,6 +3300,12 @@ private enum SecureStore {
         if let id = terminalSessionID {
             await socketSend(["type": "terminal.close", "session_id": id])
         }
+        discardTerminalConnection()
+    }
+
+    private func discardTerminalConnection() {
+        terminalTask?.cancel()
+        terminalTask = nil
         terminalSocket?.cancel(with: .normalClosure, reason: nil)
         terminalSocket = nil
         terminalSessionID = nil

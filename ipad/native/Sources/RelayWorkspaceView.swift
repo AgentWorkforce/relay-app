@@ -316,7 +316,7 @@ struct RelayWorkspaceView: View {
             messageDraft = ""
             selected = nil
             phonePath = []
-            alphaPage = .orchestrator
+            alphaPage = client.ownerInboxOnly ? .inbox : .orchestrator
             alphaComposeRequest = nil
             client.selectConversation(nil)
             // A channel name is only meaningful in the workspace it came from.
@@ -324,6 +324,7 @@ struct RelayWorkspaceView: View {
         }
         .onChange(of: client.paired) { _, paired in
             if paired {
+                if client.ownerInboxOnly { alphaPage = .inbox }
                 Task { await requestNotifications() }
             } else {
                 RelayPushState.shared.pendingOwnerInbox = false
@@ -517,7 +518,7 @@ struct RelayWorkspaceView: View {
     private var alphaWorkspace: some View {
         // Register root selection here, before the Inbox's escaping content
         // closure, so its async updates cannot replay an earlier destination.
-        let destination = alphaPage
+        let destination = client.ownerInboxOnly && alphaPage == .orchestrator ? AlphaPage.inbox : alphaPage
         let chatID = alphaChatID
         return AlphaInboxHost(client: client) { inbox in
             AlphaShell(client: client, page: $alphaPage,
@@ -575,6 +576,10 @@ struct RelayWorkspaceView: View {
     }
 
     @ViewBuilder private func alphaRoot(destination: AlphaPage, chatID: UUID, inbox: OwnerApprovalInbox) -> some View {
+        if client.ownerInboxOnly && (destination == .orchestrator || destination == .sessions) {
+            ContentUnavailableView("Owner Inbox access", systemImage: "tray",
+                description: Text("This sign-in provides Owner Inbox access. Agent conversations require separate messaging access."))
+        } else {
         switch destination {
         case .orchestrator:
             AlphaOrchestratorView(client: client, openConversation: alphaOpenConversation,
@@ -599,6 +604,7 @@ struct RelayWorkspaceView: View {
             }
         case .settings:
             settingsContent
+        }
         }
     }
     private func alphaNewChat() {

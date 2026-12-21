@@ -62,7 +62,7 @@ struct AlphaSettingsView: View {
                 section(nil) {
                     action("Delete account", icon: "person.crop.circle.badge.minus", danger: true, chevron: false, action: deleteAccount)
                 }
-                Text("Agent Relay Mobile connects directly to Relaycast. An internet connection is required.")
+                Text(client.ownerInboxOnly ? "This sign-in provides access to your workspace's Owner Inbox." : "Agent Relay Mobile connects directly to Relaycast. An internet connection is required.")
                     .font(.system(size: 13)).foregroundStyle(AlphaTheme.faint)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.top, 16)
@@ -104,7 +104,9 @@ struct AlphaSettingsView: View {
     }
 
     @ViewBuilder private var summaryAccess: some View {
-        if client.canLoadSummaries {
+        if client.ownerInboxOnly {
+            row("Access", icon: "tray", value: "Owner Inbox")
+        } else if client.canLoadSummaries {
             row("Session summaries", icon: "text.alignleft", value: "Enabled")
         } else if client.verificationURL != nil {
             action("Continue sign-in", icon: "text.alignleft", action: continueSignIn)

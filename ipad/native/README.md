@@ -133,6 +133,14 @@ from the staging workspace credential; staging never falls back to production
 Relaycast. Sign-in links must belong to the app origin. Installations keep their
 credentials and app data separate through their bundle identifiers.
 
+Native device sign-in uses the `ios_native` S256 PKCE contract and grants only
+Owner Inbox access. It opens Inbox after the profile/bootstrap read, retains the
+approved workspace through refresh, and does not request workspace keys or
+messaging credentials. Sessions and messaging need separate access; old messaging
+state and terminal connections are discarded when a native Inbox session starts.
+Saved generic messaging sessions retain their existing bootstrap, but a new native
+exchange cannot silently downgrade to an unbound generic credential.
+
 The alpha opens on Orchestrator, with a shared dark palette and a left navigation
 drawer for Inbox, Sessions, Settings and recent conversations. The drawer stays
 visible on wide iPads and slides over compact layouts. Waiting cards use live
