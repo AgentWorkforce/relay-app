@@ -98,6 +98,29 @@ fn uploader_with(
 }
 
 #[tokio::test]
+async fn an_enforced_all_still_lets_a_person_turn_a_grok_bot_session_off() {
+    let (_dir, probe, uploader, _policy) = uploader(json!({
+        "workspace_id": "w1", "revision": 1, "fetched_at": 1,
+        "settings": { "sharing_mode": "all" },
+    }));
+    let target = uploader.target().unwrap();
+    // A Grok Bot session uploads only once turned on, so turning it off
+    // again withdraws the person's own opt-in, which the policy never gave.
+    let grok = vec!["grok-bot:s1".to_string()];
+    uploader.sessions_change(false, &grok).await.unwrap();
+    uploader
+        .sessions_change_for(&target, false, &grok)
+        .await
+        .unwrap();
+    assert_eq!(probe.names(), ["sessions exclude", "sessions exclude"]);
+    // Any other session among them is still the organization's.
+    let mixed = vec!["grok-bot:s1".to_string(), "codex:s1".to_string()];
+    let error = uploader.sessions_change(false, &mixed).await.unwrap_err();
+    assert_eq!(error.message, ENFORCED);
+    assert_eq!(probe.names().len(), 2);
+}
+
+#[tokio::test]
 async fn an_enforced_mode_refuses_the_persons_changes_and_runs_nothing() {
     let (_dir, probe, uploader, _policy) = uploader(json!({
         "workspace_id": "w1", "revision": 1, "fetched_at": 1,

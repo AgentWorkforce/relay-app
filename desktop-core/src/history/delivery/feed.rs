@@ -409,7 +409,7 @@ pub(super) fn upload_positions(conn: &Connection, job_id: &str) -> Result<Upload
 
 /// A digest of everything besides the feed that decides what `job` sends:
 /// its identity, generation and selection, each member's cutoff, backfill
-/// state and row, and every stored exclusion.
+/// state and row, every stored exclusion and every opt-in.
 fn basis(
     tx: &Transaction,
     job_id: &str,
@@ -439,6 +439,19 @@ fn basis(
             row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
         ))?);
+    }
+    if schema::table_exists(tx, "delivery_upload_opt_ins")? {
+        digest.update(b"opt-ins");
+        let mut rows = tx.prepare(
+            "SELECT source,session_id FROM delivery_upload_opt_ins ORDER BY source,session_id",
+        )?;
+        let mut rows = rows.query([])?;
+        while let Some(row) = rows.next()? {
+            digest.update(serde_json::to_vec(&(
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+            ))?);
+        }
     }
     Ok(format!("{:x}", digest.finalize()))
 }
@@ -784,7 +797,13 @@ fn touched_since(
         if let Some(&value) = consent.get(&identity) {
             return Ok(value);
         }
-        let value = excluded(conn, &positions.selection, source, Some(session))?;
+        let value = excluded(
+            conn,
+            &positions.selection,
+            positions.scoped,
+            source,
+            Some(session),
+        )?;
         consent.insert(identity, value);
         Ok(value)
     };
@@ -879,7 +898,13 @@ fn drain_sends(
             return Ok(Drain::Sends);
         };
         // Consent withholds an edge that discloses an excluded child.
-        if excluded(conn, &positions.selection, &session.source, Some(child))? {
+        if excluded(
+            conn,
+            &positions.selection,
+            positions.scoped,
+            &session.source,
+            Some(child),
+        )? {
             continue;
         }
         if !positions.scoped {
@@ -923,7 +948,13 @@ fn names_as_child_since(
     while let Some(row) = rows.next()? {
         let parent: String = row.get(0)?;
         // Consent withholds an edge stored under an excluded parent.
-        if excluded(conn, &positions.selection, &child.source, Some(&parent))? {
+        if excluded(
+            conn,
+            &positions.selection,
+            positions.scoped,
+            &child.source,
+            Some(&parent),
+        )? {
             continue;
         }
         if !positions.scoped {

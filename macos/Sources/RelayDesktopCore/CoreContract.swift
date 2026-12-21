@@ -13903,8 +13903,12 @@ public struct UploadSession: Codable, Equatable, Hashable, Sendable {
     /// With `status` `waiting`: when the organization's oops window ends and
     /// the session uploads (Unix milliseconds), unless it is kept back first.
     public let uploadHoldUntilMs: Int64?
+    /// Not shared because the session is a Grok Bot session the person has
+    /// not turned on: under a sharing mode that uploads every session, these
+    /// upload only once their Upload is turned on. Absent otherwise.
+    public let uploadNeedsOptIn: Bool?
 
-    public init(avatar: SessionAvatar? = nil, cwd: String? = nil, firstActivityMs: Int64? = nil, gitBranch: String? = nil, host: String? = nil, included: Bool, isAgent: Bool, lastActivityMs: Int64? = nil, models: [String]? = nil, originator: String? = nil, project: String? = nil, reasoningEffort: String? = nil, sessionId: String, source: String, status: UploadShareStatus, title: String, uploadHoldUntilMs: Int64? = nil) {
+    public init(avatar: SessionAvatar? = nil, cwd: String? = nil, firstActivityMs: Int64? = nil, gitBranch: String? = nil, host: String? = nil, included: Bool, isAgent: Bool, lastActivityMs: Int64? = nil, models: [String]? = nil, originator: String? = nil, project: String? = nil, reasoningEffort: String? = nil, sessionId: String, source: String, status: UploadShareStatus, title: String, uploadHoldUntilMs: Int64? = nil, uploadNeedsOptIn: Bool? = nil) {
         self.avatar = avatar
         self.cwd = cwd
         self.firstActivityMs = firstActivityMs
@@ -13922,6 +13926,7 @@ public struct UploadSession: Codable, Equatable, Hashable, Sendable {
         self.status = status
         self.title = title
         self.uploadHoldUntilMs = uploadHoldUntilMs
+        self.uploadNeedsOptIn = uploadNeedsOptIn
     }
 
     enum CodingKeys: String, CodingKey {
@@ -13942,6 +13947,7 @@ public struct UploadSession: Codable, Equatable, Hashable, Sendable {
         case status
         case title
         case uploadHoldUntilMs = "upload_hold_until_ms"
+        case uploadNeedsOptIn = "upload_needs_opt_in"
     }
 
     public init(from decoder: Decoder) throws {
@@ -13963,6 +13969,7 @@ public struct UploadSession: Codable, Equatable, Hashable, Sendable {
         self.status = try c.decode(UploadShareStatus.self, forKey: .status)
         self.title = try c.decode(String.self, forKey: .title)
         self.uploadHoldUntilMs = try c.decodeIfPresent(Int64.self, forKey: .uploadHoldUntilMs)
+        self.uploadNeedsOptIn = try c.decodeIfPresent(Bool.self, forKey: .uploadNeedsOptIn)
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -13984,6 +13991,7 @@ public struct UploadSession: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.status, forKey: .status)
         try c.encode(self.title, forKey: .title)
         try c.encodeIfPresent(self.uploadHoldUntilMs, forKey: .uploadHoldUntilMs)
+        try c.encodeIfPresent(self.uploadNeedsOptIn, forKey: .uploadNeedsOptIn)
     }
 }
 

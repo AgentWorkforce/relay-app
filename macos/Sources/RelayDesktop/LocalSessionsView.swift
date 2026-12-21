@@ -568,7 +568,7 @@ struct LocalSessionTableRow: View, Equatable {
 
     private var uploadStatusDescription: String {
         if state.stopping { return "Deleting… Deleting the cloud copy and stopping future uploads" }
-        return state.uploadState.iconTitle + ". " + state.uploadState.detail
+        return state.uploadState.iconTitle + ". " + state.uploadState.detail(for: state.upload)
     }
 
     @ViewBuilder private var relayToggle: some View {

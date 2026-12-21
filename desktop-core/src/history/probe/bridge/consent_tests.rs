@@ -2,7 +2,7 @@
 use super::tests::{apply, fixture};
 use super::*;
 
-fn sent(conn: &Connection, job: &str) -> HashSet<String> {
+pub(super) fn sent(conn: &Connection, job: &str) -> HashSet<String> {
     let mut sessions = HashSet::new();
     for _ in 0..100 {
         let now = collector::now();

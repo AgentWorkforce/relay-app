@@ -57,7 +57,10 @@ impl<'a> Consent<'a> {
                 "SELECT EXISTS(SELECT 1 FROM delivery_exclusions WHERE source=? AND session_id=?)",
             )?
             .query_row(params![source, session_id], |row| row.get::<_, bool>(0))?
-            || in_unshared_folder(self.conn, source, session_id)?;
+            || in_unshared_folder(self.conn, source, session_id)?
+            // A job sharing every session sends a Grok Bot session only once
+            // the person turned it on; a session job's membership is that.
+            || (!self.scoped && opt_in::awaits(self.conn, source, session_id)?);
         self.excluded.insert(key, excluded);
         Ok(excluded)
     }

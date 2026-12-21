@@ -503,6 +503,11 @@ pub struct UploadSession {
     /// the session uploads (Unix milliseconds), unless it is kept back first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upload_hold_until_ms: Option<i64>,
+    /// Not shared because the session is a Grok Bot session the person has
+    /// not turned on: under a sharing mode that uploads every session, these
+    /// upload only once their Upload is turned on. Absent otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub upload_needs_opt_in: bool,
 }
 
 /// Provider-native profile settings; desktop clients own rendering and motion.

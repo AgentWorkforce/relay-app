@@ -221,9 +221,19 @@ impl CatalogIndex {
                     self.index.remove(&row.key())?;
                     continue;
                 }
-                upload.included = crate::history::delivery::is_shareable(&self.delivery, &identity)
-                    .map_err(|_| failed())?
+                upload.included = crate::history::delivery::is_shareable_in(
+                    &self.delivery,
+                    &identity,
+                    self.positions.scoped(),
+                )
+                .map_err(|_| failed())?
                     && (!self.positions.scoped() || self.positions.member(&identity));
+                upload.upload_needs_opt_in = crate::history::delivery::needs_opt_in(
+                    &self.delivery,
+                    &identity,
+                    self.positions.scoped(),
+                )
+                .map_err(|_| failed())?;
                 self.index.put(row)?;
             }
         }
@@ -386,9 +396,19 @@ impl CatalogIndex {
             source: row.source.as_str().into(),
             session_id: row.session_id.clone(),
         };
-        let included = crate::history::delivery::is_shareable(&self.delivery, &identity)
-            .unwrap_or(false)
+        let included = crate::history::delivery::is_shareable_in(
+            &self.delivery,
+            &identity,
+            self.positions.scoped(),
+        )
+        .unwrap_or(false)
             && (!self.positions.scoped() || self.positions.member(&identity));
+        let upload_needs_opt_in = crate::history::delivery::needs_opt_in(
+            &self.delivery,
+            &identity,
+            self.positions.scoped(),
+        )
+        .unwrap_or(false);
         let (models, reasoning_effort) = self.execution.project(
             &key,
             row.models.clone(),
@@ -425,6 +445,7 @@ impl CatalogIndex {
                 crate::contract::account::UploadShareStatus::NotShared
             },
             upload_hold_until_ms: None,
+            upload_needs_opt_in,
         }
     }
 }

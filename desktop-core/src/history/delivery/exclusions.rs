@@ -9,10 +9,27 @@ pub fn is_explicitly_excluded(conn: &Connection, identity: &SessionIdentity) -> 
     )?)
 }
 
-/// The combined explicit and folder consent rule for leaving the machine.
+/// The combined explicit, folder and opt-in consent rule for leaving the
+/// machine in a job that shares every session: [`is_shareable_in`] for a job
+/// that is not a selected-sessions job. Where the job is not known, this is
+/// the stricter answer.
 pub fn is_shareable(conn: &Connection, identity: &SessionIdentity) -> Result<bool> {
+    is_shareable_in(conn, identity, false)
+}
+
+/// The combined consent rule for leaving the machine in a job that is a
+/// selected-sessions job (`scoped`) or not. Membership in a selected-sessions
+/// job is a separate check, and is itself the person's per-session choice,
+/// so only a job that shares every session withholds a session of an
+/// [`OPT_IN_SOURCES`] source the person has not turned on.
+pub fn is_shareable_in(
+    conn: &Connection,
+    identity: &SessionIdentity,
+    scoped: bool,
+) -> Result<bool> {
     Ok(!is_explicitly_excluded(conn, identity)?
-        && !in_unshared_folder(conn, &identity.source, &identity.session_id)?)
+        && !in_unshared_folder(conn, &identity.source, &identity.session_id)?
+        && (scoped || !opt_in::awaits_opt_in(conn, identity)?))
 }
 
 /// Records `session` as excluded: its records waiting in an oops window

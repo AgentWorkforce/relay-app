@@ -11,7 +11,7 @@ impl Uploader {
             return Ok(json!({"updated":0}));
         }
         let install = self.install().ok_or_else(not_connected)?;
-        if !include {
+        if !include && !only_opt_in_sessions(&keys) {
             if let Some(policy) = self.operator_policy() {
                 policy.check_exclusion(install.target.workspace_id.as_deref())?;
             }
@@ -54,7 +54,7 @@ impl Uploader {
         include: bool,
         keys: &[String],
     ) -> Result<Value, RpcError> {
-        if !include {
+        if !include && !only_opt_in_sessions(keys) {
             if let Some(policy) = self.operator_policy() {
                 policy.check_exclusion(target.workspace_id.as_deref())?;
             }
@@ -73,6 +73,17 @@ impl Uploader {
             .await?;
         Ok(json!({ "updated": keys.len() }))
     }
+}
+
+/// Whether every key is a Grok Bot session (`delivery::opt_in`). Its Upload
+/// off withdraws the person's own opt-in, which no enforced mode gives, so
+/// the organization's refusal to exclude sessions does not apply to it.
+fn only_opt_in_sessions(keys: &[String]) -> bool {
+    !keys.is_empty()
+        && keys.iter().all(|key| {
+            key.split_once(':')
+                .is_some_and(|(source, _)| crate::history::delivery::requires_opt_in(source))
+        })
 }
 
 fn capturable_exclusions(keys: &[String]) -> Result<Vec<String>, RpcError> {

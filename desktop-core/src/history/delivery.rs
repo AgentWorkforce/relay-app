@@ -20,10 +20,12 @@
 //! resolved. Acknowledgment requires every revision
 //! and a durable remote acceptance level. Delivery is at least once; receiver
 //! idempotency and stale-revision rejection are necessary to prevent duplicate
-//! effects after uncertain outcomes. Consent — the job's kinds, its members
-//! and `delivery_exclusions` — is checked when a batch is prepared and again
-//! when it is claimed and dispatched. Deletes are sent as tombstones. Pausing
-//! preserves the job's position; cancellation is an explicit discard.
+//! effects after uncertain outcomes. Consent — the job's kinds, its members,
+//! `delivery_exclusions` and, for a job sharing every session, the opt-ins of
+//! sources that need one (`opt_in`) — is checked when a batch is prepared
+//! and again when it is claimed and dispatched. Deletes are sent as
+//! tombstones. Pausing preserves the job's position; cancellation is an
+//! explicit discard.
 //!
 //! A record's revision is the feed revision plus this origin's
 //! `revision_base`, which keeps every revision above the highest this origin
@@ -50,8 +52,13 @@ pub use database::{
     open_for_capture, upload_queue_path, UpgradePending,
 };
 pub use exclusions::{
-    is_explicitly_excluded, is_shareable, set_policy_excluded, set_session_excluded,
-    user_exclusions,
+    is_explicitly_excluded, is_shareable, is_shareable_in, set_policy_excluded,
+    set_session_excluded, user_exclusions,
+};
+mod opt_in;
+pub use opt_in::{
+    awaiting_opt_in, awaits_opt_in, is_opted_in, needs_opt_in, opt_in_session_identities,
+    requires_opt_in, set_opted_in, OPT_IN_SOURCES,
 };
 pub use pending::read as pending_sessions;
 mod feed;
@@ -619,9 +626,13 @@ pub(crate) fn job_ids(conn: &Connection) -> Result<Vec<String>> {
         .collect::<rusqlite::Result<Vec<_>>>()?)
 }
 
+/// Whether consent withholds `session` of `source` from a job with
+/// `selection`; `scoped` is a selected-sessions job, whose membership is the
+/// person's choice, so the opt-in floor (`opt_in`) does not apply to it.
 fn excluded(
     conn: &Connection,
     selection: &ExportSelection,
+    scoped: bool,
     source: &str,
     session: Option<&str>,
 ) -> Result<bool> {
@@ -635,12 +646,13 @@ fn excluded(
     {
         return Ok(true);
     }
-    Ok(!is_shareable(
+    Ok(!is_shareable_in(
         conn,
         &SessionIdentity {
             source: source.into(),
             session_id: session_id.into(),
         },
+        scoped,
     )?)
 }
 

@@ -178,6 +178,24 @@ pub fn uploads_in(until_ms: i64, now_ms: i64) -> String {
     format!("Uploads in {} min", minutes.max(1))
 }
 
+/// Why a Grok Bot session is not uploading where the sharing mode uploads
+/// every session: it waits for its Upload to be turned on. As on the Mac
+/// (`SessionUploadState.optInDetail`).
+pub const OPT_IN_DETAIL: &str = "Grok Bot sessions upload only when you turn them on.";
+
+/// The reason a session that is not uploading gives beyond its state's own
+/// detail: [`OPT_IN_DETAIL`] for a Grok Bot session the core says waits for
+/// the person (`upload_needs_opt_in`), else none.
+pub fn opt_in_reason(state: SessionUploadState, session: &UploadSession) -> Option<&'static str> {
+    (state == SessionUploadState::Local && session.upload_needs_opt_in).then_some(OPT_IN_DETAIL)
+}
+
+/// A session's full upload wording: [`opt_in_reason`], else the state's
+/// [`SessionUploadState::detail`].
+pub fn upload_detail(state: SessionUploadState, session: &UploadSession) -> &'static str {
+    opt_in_reason(state, session).unwrap_or_else(|| state.detail())
+}
+
 /// The row's short upload label: [`uploads_in`] for a waiting session whose
 /// window end is known, else the state's own label.
 pub fn upload_label(state: SessionUploadState, session: &UploadSession, now_ms: i64) -> String {

@@ -10,6 +10,8 @@ mod sharing_entry;
 use sharing_entry::{newer_sharing_entry, sharing_entry};
 #[cfg(test)]
 mod consent_tests;
+#[cfg(test)]
+mod grok_opt_in_tests;
 mod session_rows;
 mod cloud_selection_error;
 use cloud_selection_error::cloud_selection_error;
@@ -476,13 +478,18 @@ fn catalog_session_rows(directory: &Path, config: &Config, limit: usize) -> Resu
     rank_catalog(sessions, limit, false, &store).into_iter().map(|ranked| {
         let session = ranked.session;
         let identity = SessionIdentity { source: session.source.as_str().into(), session_id: session.session_id.clone() };
-        let included = delivery::is_shareable(&conn, &identity)?
+        let included = delivery::is_shareable_in(&conn, &identity, positions.scoped())?
             && (!positions.scoped() || positions.member(&identity));
-        Ok(json!({"avatar":ranked.profile.and_then(|profile|profile.avatar),"models":session.models, "source":identity.source,"session_id":identity.session_id,
+        let needs_opt_in = delivery::needs_opt_in(&conn, &identity, positions.scoped())?;
+        let mut row = json!({"avatar":ranked.profile.and_then(|profile|profile.avatar),"models":session.models, "source":identity.source,"session_id":identity.session_id,
             "cwd":session.cwd,"git_branch":session.git_branch,
             "first_activity_ms":session.first_activity_ms,"last_activity_ms":ranked.last_activity_ms,
             "is_agent":ranked.is_agent,"host":conductor::host(session.cwd.as_deref()),"originator":session.originator.clone(),"title":title(&session),
-            "included":included,"status":if included {"checking"} else {"not_shared"}}))
+            "included":included,"status":if included {"checking"} else {"not_shared"}});
+        if needs_opt_in {
+            row["upload_needs_opt_in"] = json!(true);
+        }
+        Ok(row)
     }).collect()
 }
 
@@ -629,6 +636,10 @@ struct ChangePlan {
     delta: Option<(Vec<SessionIdentity>, bool)>,
     #[serde(default)]
     cloud_selection: Option<CloudSelection>,
+    /// Grok Bot sessions this change turns on (`true`) or off under the
+    /// opt-in floor (`delivery::opt_in`). None: an older plan, or none.
+    #[serde(default)]
+    opt_ins: Option<(Vec<SessionIdentity>, bool)>,
 }
 #[derive(Serialize, Deserialize)]
 struct CloudSelection {
@@ -797,6 +808,8 @@ fn apply_plan_with_cloud(
         send(&plan.config, &origin, selection)?;
         save_json(&directory.join("deleted-uploads.json"), &selection.deleted)?;
     }
+    // Turning off withdraws an opt-in before anything else changes.
+    sharing_plan::apply_opt_ins(&conn, &plan, false)?;
     if let Some((identities, include)) = &plan.delta {
         // Adoption preserves pending batches and retries. It is idempotent
         // across a crash between any two steps of this intent.
@@ -824,6 +837,9 @@ fn apply_plan_with_cloud(
         }
     }
     sharing_plan::apply_exclusions(&conn, &plan)?;
+    // Turning on opts in once no live job has stepped over the session; the
+    // new generation then sends its whole history.
+    sharing_plan::apply_opt_ins(&conn, &plan, true)?;
     let job = if mode(&plan.config) == SharingMode::Selected {
         let job = delivery::create_session_job(&conn, &plan.job, collector::now())?;
         for identity in &plan.selected {

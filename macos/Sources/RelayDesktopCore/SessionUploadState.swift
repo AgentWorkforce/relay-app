@@ -98,6 +98,21 @@ public enum SessionUploadState: String, CaseIterable {
         }
     }
 
+    /// Why a Grok Bot session is not uploading where the sharing mode uploads
+    /// every session. As the core's `session_state::OPT_IN_DETAIL`.
+    public static let optInDetail = "Grok Bot sessions upload only when you turn them on."
+
+    /// `optInDetail` for a session the core says waits for its Upload to be
+    /// turned on (`uploadNeedsOptIn`), else none.
+    public func optInReason(for session: UploadSession?) -> String? {
+        self == .local && session?.uploadNeedsOptIn == true ? Self.optInDetail : nil
+    }
+
+    /// The session's full upload wording: `optInReason`, else `detail`.
+    public func detail(for session: UploadSession?) -> String {
+        optInReason(for: session) ?? detail
+    }
+
     /// Not yet confirmed is not waiting to upload.
     public var isPending: Bool { self != .local && self != .uploaded && self != .discovering && self != .checking }
 

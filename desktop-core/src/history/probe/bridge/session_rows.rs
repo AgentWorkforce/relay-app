@@ -56,6 +56,8 @@ pub(super) fn session_rows_selected_cached_within(
     let store = crate::history::probe::history::open_read(&directory.join("history.db"))?;
     let sessions = candidate_sessions(directory, &store, limit, keys)?;
     let mut listed = Vec::new();
+    // Sessions that wait for the person to turn them on (`delivery::opt_in`).
+    let mut awaiting = HashSet::new();
     for ranked in rank_sessions(sessions, limit, &store) {
         let session = ranked.session;
         let identity = SessionIdentity {
@@ -64,8 +66,11 @@ pub(super) fn session_rows_selected_cached_within(
         };
         // Membership comes from the same snapshot as the positions, so a
         // member added during the listing is not yet listed as shared.
-        let included = delivery::is_shareable(&conn, &identity)?
+        let included = delivery::is_shareable_in(&conn, &identity, positions.scoped())?
             && (!positions.scoped() || positions.member(&identity));
+        if delivery::needs_opt_in(&conn, &identity, positions.scoped())? {
+            awaiting.insert(identity.clone());
+        }
         listed.push((
             session,
             identity,
@@ -143,6 +148,9 @@ pub(super) fn session_rows_selected_cached_within(
             "first_activity_ms":session.first_activity_ms,"last_activity_ms":last_activity_ms,
             "is_agent":is_agent,"host":conductor::host(session.cwd.as_deref()),"originator":session.originator,"title":title(&session),"included":included,"status":state});
         hold.mark(&mut row, state);
+        if awaiting.contains(&identity) {
+            row["upload_needs_opt_in"] = json!(true);
+        }
         rows.push(serde_json::to_value(query_observation::ObservedSession {
             session: row,
             observation,

@@ -2,7 +2,7 @@
 //! "Managed by your organization." line, the status with its
 //! "Uploads in N min" label, and "Don't upload" while it waits.
 use super::*;
-use crate::models::upload_label;
+use crate::models::{opt_in_reason, upload_label};
 use crate::ui::state::State;
 use agent_relay_desktop_core::contract::account::UploadSession;
 
@@ -35,6 +35,13 @@ impl App {
         let status = SessionUploadState::of(upload, state.status.as_ref());
         page.status
             .append(&upload_status_line(status, upload, requesting, stopping));
+        // A Grok Bot session says it waits for its Upload, as on the Mac.
+        if let Some(reason) = opt_in_reason(status, upload).filter(|_| !stopping && !requesting) {
+            let reason = text(reason, &["caption"]);
+            reason.set_wrap(true);
+            reason.set_xalign(0.0);
+            page.status.append(&reason);
+        }
         // Only while the session waits in the organization's upload
         // window, as on the Mac.
         if status == SessionUploadState::Waiting && !stopping && !requesting {

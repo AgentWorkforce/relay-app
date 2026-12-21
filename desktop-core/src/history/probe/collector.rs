@@ -128,7 +128,12 @@ pub fn record_baseline(conn: &Connection, include_existing: bool) -> Result<usiz
     let identities = delivery::session_identities(conn)?;
     let mut withheld = 0;
     for identity in &identities {
-        delivery::set_policy_excluded(conn, identity, !include_existing)?;
+        // A Grok Bot session uploads only once the person turns it on, even
+        // when every session is shared (`delivery::opt_in`). Consent
+        // computes that withhold for every check; the exclusion written
+        // here also keeps it in an older build.
+        let withhold = !include_existing || delivery::awaits_opt_in(conn, identity)?;
+        delivery::set_policy_excluded(conn, identity, withhold)?;
         withheld += usize::from(delivery::is_explicitly_excluded(conn, identity)?);
     }
     Ok(withheld)

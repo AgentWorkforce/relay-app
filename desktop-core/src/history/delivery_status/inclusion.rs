@@ -15,7 +15,9 @@ pub struct Inclusion {
     /// The install uploads it: it is not withheld, and a selected-sessions
     /// job counts it among its members.
     pub included: bool,
-    /// A saved user choice that automatic relay registration must not reverse.
+    /// A saved user choice that automatic relay registration must not reverse,
+    /// or a session the person must turn on themselves (a Grok Bot session
+    /// under a mode that shares every session; see `delivery::opt_in`).
     pub explicitly_excluded: bool,
     /// Cloud confirmed deletion under the person's explicit deletion consent.
     pub deleted_from_cloud: bool,
@@ -75,9 +77,12 @@ pub fn inclusion(
         .map(|identity| {
             Ok(Inclusion {
                 selectable: delivery::is_selectable(&conn, identity)?,
-                explicitly_excluded: delivery::is_explicitly_excluded(&conn, identity)?,
+                // Joining the relay never turns a Grok Bot session's upload on
+                // where the mode shares every session: only its Upload switch does.
+                explicitly_excluded: delivery::is_explicitly_excluded(&conn, identity)?
+                    || (!scoped && delivery::awaits_opt_in(&conn, identity)?),
                 deleted_from_cloud: deleted.contains(identity),
-                included: delivery::is_shareable(&conn, identity)?
+                included: delivery::is_shareable_in(&conn, identity, scoped)?
                     && (!scoped
                         || delivery::job_session_included(&conn, &config.job_id, identity)?),
             })

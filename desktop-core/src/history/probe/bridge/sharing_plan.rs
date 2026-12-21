@@ -14,6 +14,7 @@ pub(super) fn make_plan(
     let mut selected = selected(directory)?;
     let mut user_excluded: HashSet<_> = delivery::user_exclusions(conn)?.into_iter().collect();
     let incremental = requested.is_none() && mode(&config) == SharingMode::Selected;
+    let opt_ins = opt_ins(&config, requested, identities_requested, include);
     let mut withheld = if incremental {
         HashSet::new()
     } else {
@@ -61,6 +62,16 @@ pub(super) fn make_plan(
         }
     }
     let selected = kept;
+    // A mode that shares every session still withholds each Grok Bot
+    // session the person has not turned on, whatever an earlier mode or the
+    // organization's enforced mode cleared.
+    if mode(&config) != SharingMode::Selected {
+        for id in delivery::awaiting_opt_in(conn)? {
+            if !matches!(&opt_ins, Some((ids, true)) if ids.contains(&id)) {
+                withheld.insert(id);
+            }
+        }
+    }
     let mut job = old.config;
     job.selection = collector::selection(mode(&config) == SharingMode::All);
     Ok(ChangePlan {
@@ -72,7 +83,45 @@ pub(super) fn make_plan(
         paused: old.state == "paused",
         delta: incremental.then(|| (identities_requested.to_vec(), include)),
         cloud_selection: None,
+        opt_ins,
     })
+}
+
+/// The opt-ins (`delivery::opt_in`) a per-session change records: turning a
+/// Grok Bot session's Upload on where the mode shares every session opts it
+/// in, and turning it off in any mode withdraws that. Under `selected` the
+/// job's membership is the choice, and joining that job is not an opt-in
+/// for a later mode. A mode change records none.
+fn opt_ins(
+    config: &Config,
+    requested: Option<SharingMode>,
+    identities: &[SessionIdentity],
+    include: bool,
+) -> Option<(Vec<SessionIdentity>, bool)> {
+    if requested.is_some() || (include && mode(config) == SharingMode::Selected) {
+        return None;
+    }
+    let ids: Vec<_> = identities
+        .iter()
+        .filter(|id| delivery::requires_opt_in(&id.source))
+        .cloned()
+        .collect();
+    (!ids.is_empty()).then_some((ids, include))
+}
+
+/// Records the plan's opt-ins. Opting in happens after the plan's live jobs
+/// are cancelled and before the new generation backfills the session;
+/// opting out before anything else. Both are idempotent, so a replay of the
+/// saved plan converges.
+pub(super) fn apply_opt_ins(conn: &Connection, plan: &ChangePlan, include: bool) -> Result<()> {
+    if let Some((ids, value)) = &plan.opt_ins {
+        if *value == include {
+            for id in ids {
+                delivery::set_opted_in(conn, id, *value)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether the install already carries this request, which then replies

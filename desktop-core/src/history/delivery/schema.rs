@@ -151,6 +151,7 @@ CREATE TABLE IF NOT EXISTS delivery_origin (
             "ALTER TABLE delivery_batches ADD COLUMN isolation_frontier TEXT NOT NULL DEFAULT '[]';",
         )?;
     }
+    opt_in::init(conn)?;
     add_later_columns(conn)
 }
 

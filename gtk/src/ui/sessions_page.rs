@@ -1092,6 +1092,9 @@ impl App {
             drawn.stopping,
         ));
         upload_control.append(&text(&upload_status, &["caption"]));
+        if let Some(reason) = policy::row_opt_in_reason(drawn) {
+            upload_control.set_tooltip_text(Some(reason));
+        }
         holder.set_center_widget(Some(&upload_control));
         let checkbox = gtk::CheckButton::new();
         widgets::action_cursor(&checkbox);

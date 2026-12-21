@@ -369,6 +369,31 @@ locally recorded raster image. Reduced motion keeps the avatars still. Missing
 or unsupported artwork falls back to the Grok Bot app icon. Each native chat
 retains its own session row and UUID for identity.
 
+Grok Bot sessions are mostly the owner's chat and voice transcripts, so they
+upload only once the person turns each one on, even when the sharing mode is
+**Automatically upload new sessions** or **all sessions, past and future**,
+and even when the organization enforces that mode: the withhold is a privacy
+floor an operator policy does not lift. **Only sessions I choose** is
+unchanged, since choosing a session there is already that choice. The rule
+lives in `desktop-core/src/history/delivery/opt_in.rs`. A job that shares
+every session withholds a `grok-bot` session that has no row in
+`delivery_upload_opt_ins` (in `delivery-queue.db`) whenever consent is
+checked (a batch's preparation, claim and dispatch, the listings, the
+session counts and the relay's own inclusion), so a session captured after
+setup is withheld before any exclusion could be written for it, and a store
+without the table holds no opt-ins. Turning a Grok Bot session's Upload on
+under those modes records its opt-in (after the live job is cancelled, so
+the new generation sends its whole history); Upload off, in any mode, removes
+it and saves the person's denial. The opt-in survives restarts and mode
+changes. Choosing a Grok Bot session under **Only sessions I choose** records
+no opt-in, so switching to a sharing-everything mode withholds it again until
+it is turned on there. A switch to `all` or `new` (also an enforced one) and
+setup also write an automatic exclusion for each Grok Bot session not opted
+in, which an older build honours too. Joining the relay never turns a
+withheld Grok Bot session's upload on. The session row carries
+`upload_needs_opt_in`, and macOS and GTK say "Grok Bot sessions upload only
+when you turn them on." in the row's upload detail and the session's details.
+
 Each row has a **Receives messages** orb and a read-only **Upload** status.
 The Session column's second line leads with the agent's relay name once the
 session is registered, then the observed model, harness name and reasoning
@@ -2197,7 +2222,10 @@ signing out keeps.
   sessions too and clears exclusions, as choosing **Upload all past and future
   sessions** does). `uploader.sharing.set` and excluding a session while
   `all` is enforced are refused with "This setting is set by your
-  organization." Resuming while uploads are withheld is refused with "Uploads
+  organization." Grok Bot sessions still upload only once the person turns
+  each one on: that privacy floor (see Grok Bot above) holds under an
+  enforced mode too, and turning a Grok Bot session's Upload off again is
+  never refused by the policy (nor by an ended oops window). Resuming while uploads are withheld is refused with "Uploads
   wait until your organization's upload policy can be checked." The person's
   own choice is kept and given back when the operator lifts the setting; a
   sign-in under an enforced mode remembers the mode the person picked there.

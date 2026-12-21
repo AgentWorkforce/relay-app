@@ -386,13 +386,34 @@ pub fn counts(conn: &Connection, job_id: &str) -> Result<Option<SessionCounts>> 
             |r| r.get(0),
         )?
     } else {
-        total - excluded
+        total - excluded - awaiting_opt_in(conn)?
     };
     Ok(Some(SessionCounts {
         total,
         shared,
         excluded: total - shared,
     }))
+}
+
+/// Census sessions a job sharing every session withholds until the person
+/// turns them on (`opt_in`), beyond those an exclusion already counts. They
+/// are few (one per Grok Bot), and read through the census's primary key.
+fn awaiting_opt_in(conn: &Connection) -> Result<i64> {
+    let opted_in = schema::table_exists(conn, "delivery_upload_opt_ins")?;
+    let mut awaiting = 0;
+    for source in opt_in::OPT_IN_SOURCES {
+        let sql = format!(
+            "SELECT COUNT(*) FROM delivery_session_census c WHERE c.source=?1
+             AND NOT EXISTS(SELECT 1 FROM delivery_exclusions e WHERE e.source=c.source AND e.session_id=c.session_id){}",
+            if opted_in {
+                " AND NOT EXISTS(SELECT 1 FROM delivery_upload_opt_ins o WHERE o.source=c.source AND o.session_id=c.session_id)"
+            } else {
+                ""
+            }
+        );
+        awaiting += conn.query_row(&sql, [source], |r| r.get::<_, i64>(0))?;
+    }
+    Ok(awaiting)
 }
 
 #[cfg(test)]
@@ -464,7 +485,9 @@ mod tests {
         let shared = rows
             .iter()
             .filter(|row| {
-                !is_explicitly_excluded(conn, row).unwrap() && (!scoped || members.contains(*row))
+                !is_explicitly_excluded(conn, row).unwrap()
+                    && (!scoped || members.contains(*row))
+                    && (scoped || !opt_in::awaits_opt_in(conn, row).unwrap())
             })
             .count() as i64;
         SessionCounts {

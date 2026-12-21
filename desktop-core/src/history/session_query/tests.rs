@@ -22,6 +22,7 @@ fn row(id: usize, title: &str) -> LocalSessionRow {
             included: true,
             status: UploadShareStatus::Uploaded,
             upload_hold_until_ms: None,
+            upload_needs_opt_in: false,
         }),
         relay: None,
     }

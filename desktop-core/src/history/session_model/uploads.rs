@@ -12,7 +12,9 @@ mod stages;
 pub use stages::{stage_headline, StageAction, StageState, UploadStage};
 use stages::stage_detail;
 mod session_state;
-pub use session_state::{upload_label, uploads_in, SessionUploadState};
+pub use session_state::{
+    opt_in_reason, upload_detail, upload_label, uploads_in, SessionUploadState, OPT_IN_DETAIL,
+};
 mod capture;
 use capture::capture_is_paused;
 pub use capture::{capture_detail, capture_fraction, capture_headline, capture_is_active};
@@ -1036,6 +1038,34 @@ pub(super) mod tests {
         // A status this build does not know reads as unknown.
         let future = row(json!({"included": true, "status": "a_future_status"}));
         assert_eq!(future.status, UploadShareStatus::Unknown);
+    }
+
+    #[test]
+    fn a_grok_bot_session_waiting_for_its_opt_in_says_why() {
+        let waiting = row(json!({"source": "grok-bot", "included": false,
+            "status": "not_shared", "upload_needs_opt_in": true}));
+        assert!(waiting.upload_needs_opt_in);
+        let state = SessionUploadState::of(&waiting, None);
+        assert_eq!(state, SessionUploadState::Local);
+        assert_eq!(opt_in_reason(state, &waiting), Some(OPT_IN_DETAIL));
+        assert_eq!(
+            upload_detail(state, &waiting),
+            "Grok Bot sessions upload only when you turn them on."
+        );
+        // Absent on every other row, which keeps its state's own wording,
+        // and never sent when false.
+        let other = row(json!({"included": false, "status": "not_shared"}));
+        assert!(!other.upload_needs_opt_in);
+        assert_eq!(opt_in_reason(state, &other), None);
+        assert_eq!(upload_detail(state, &other), state.detail());
+        assert!(serde_json::to_value(&other)
+            .unwrap()
+            .get("upload_needs_opt_in")
+            .is_none());
+        // Once turned on, it reads as any uploading session.
+        let on = row(json!({"source": "grok-bot", "included": true, "status": "queued"}));
+        let state = SessionUploadState::of(&on, None);
+        assert_eq!(opt_in_reason(state, &on), None);
     }
 }
 

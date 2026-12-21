@@ -152,10 +152,17 @@ pub(super) fn preflight_plan(
     delete: bool,
 ) -> Result<ChangePlan> {
     if !include && !delete && requested.is_none() {
+        // A Grok Bot session's Upload off withdraws the person's own opt-in,
+        // which the organization's window never gave.
+        let windowed: Vec<_> = identities
+            .iter()
+            .filter(|id| !delivery::requires_opt_in(&id.source))
+            .cloned()
+            .collect();
         refuse_exclusion_after_window(
             directory,
             &config,
-            identities,
+            &windowed,
             chrono::Utc::now().timestamp_millis(),
         )?;
     }
@@ -198,7 +205,8 @@ pub(super) fn mutation_unchanged(
     include: bool,
 ) -> Result<bool> {
     let member = delivery::job_session_included(conn, job, id)?;
-    let shareable = delivery::is_shareable(conn, id)?;
+    // Only a selected-sessions job reaches here: membership is the choice.
+    let shareable = delivery::is_shareable_in(conn, id, true)?;
     Ok(if include {
         member && shareable
     } else {
@@ -236,7 +244,12 @@ pub(super) fn mutations_unchanged(
     validate_mutation_identities(conn, identities, true)?;
     let accepted = selected(directory)?;
     for identity in identities {
-        if !accepted.contains(identity) || delivery::is_explicitly_excluded(conn, identity)? {
+        // A Grok Bot session listed as accepted by an older build, or before
+        // its opt-in was recorded, still needs its opt-in.
+        if !accepted.contains(identity)
+            || delivery::is_explicitly_excluded(conn, identity)?
+            || delivery::awaits_opt_in(conn, identity)?
+        {
             return Ok(false);
         }
     }

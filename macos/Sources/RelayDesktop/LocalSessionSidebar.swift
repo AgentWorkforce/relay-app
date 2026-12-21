@@ -151,6 +151,9 @@ struct LocalSessionSidebar: View {
                             SessionStatusCell(state: state, stopping: model.stoppingUploads.contains(upload.id))
                             Text(model.stoppingUploads.contains(upload.id) ? "Deleting…" : state.label(for: upload))
                         }.foregroundStyle(CloudTheme.secondary)
+                        if let reason = state.optInReason(for: upload) {
+                            Text(reason).foregroundStyle(CloudTheme.secondary)
+                        }
                         // Only while the session waits in the organization's upload window.
                         if state == .waiting && !model.stoppingUploads.contains(upload.id) {
                             Button("Don't upload") { Task { await model.keepBack(upload) } }

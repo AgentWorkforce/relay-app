@@ -7,12 +7,15 @@ pub(super) fn init(conn: &Connection) -> Result<()> {
         "delivery_session_members",
         "delivery_session_jobs",
         "delivery_exclusions",
+        "delivery_upload_opt_ins",
     ] {
         for operation in ["INSERT", "DELETE", "UPDATE"] {
             let update = if operation == "UPDATE" {
                 match table {
                     "delivery_session_members" => "UPDATE OF job_id,source,session_id,delegated",
-                    "delivery_exclusions" => "UPDATE OF source,session_id",
+                    "delivery_exclusions" | "delivery_upload_opt_ins" => {
+                        "UPDATE OF source,session_id"
+                    }
                     _ => continue,
                 }
             } else {

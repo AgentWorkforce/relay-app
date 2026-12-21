@@ -261,9 +261,9 @@ extension SharingMode {
     public var explanation: String {
         switch self {
         case .all:
-            return "Existing and future local coding sessions upload automatically. Sessions you turned off stay off until you enable Upload session again."
+            return "Existing and future local coding sessions upload automatically. Sessions you turned off stay off until you enable Upload session again. Grok Bot sessions upload only when you turn them on."
         case .new:
-            return "Upload new sessions automatically. Existing sessions stay local unless you choose to share them."
+            return "Upload new sessions automatically. Existing sessions stay local unless you choose to share them. Grok Bot sessions upload only when you turn them on."
         case .selected:
             return "New sessions stay local until you turn on Upload session. Once enabled, those sessions keep uploading changes until you turn it off."
         }

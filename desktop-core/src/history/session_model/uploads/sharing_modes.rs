@@ -27,8 +27,8 @@ impl SharingModeText for SharingMode {
 
     fn explanation(self) -> &'static str {
         match self {
-            SharingMode::All => "Existing and future local coding sessions upload automatically. Sessions you turned off stay off until you enable Upload session again.",
-            SharingMode::New => "Upload new sessions automatically. Existing sessions stay local unless you choose to share them.",
+            SharingMode::All => "Existing and future local coding sessions upload automatically. Sessions you turned off stay off until you enable Upload session again. Grok Bot sessions upload only when you turn them on.",
+            SharingMode::New => "Upload new sessions automatically. Existing sessions stay local unless you choose to share them. Grok Bot sessions upload only when you turn them on.",
             SharingMode::Selected => "New sessions stay local until you turn on Upload session. Once enabled, those sessions keep uploading changes until you turn it off.",
         }
     }

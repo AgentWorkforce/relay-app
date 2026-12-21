@@ -3,7 +3,7 @@
 //! waiting session back.
 
 use super::*;
-use crate::models::upload_label;
+use crate::models::{opt_in_reason, upload_label};
 
 /// The status a row reads out: deleting, preparing, or the upload's own
 /// label, "Uploads in N min" while it waits in the upload window.
@@ -19,6 +19,16 @@ pub(super) fn row_upload_status(drawn: &DrawnRow) -> String {
             (None, _) => SessionUploadState::Discovering.icon_title().to_string(),
         }
     }
+}
+
+/// Why a row that is not uploading is not, beyond its label: a Grok Bot
+/// session waits for its Upload to be turned on. None while a change is
+/// under way. As the Mac's `optInReason(for:)`.
+pub(super) fn row_opt_in_reason(drawn: &DrawnRow) -> Option<&'static str> {
+    if drawn.stopping || drawn.requesting {
+        return None;
+    }
+    opt_in_reason(drawn.state?, drawn.session.upload.as_ref()?)
 }
 
 impl App {
