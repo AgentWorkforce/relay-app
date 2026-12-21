@@ -108,9 +108,7 @@ pub(super) fn render(app: &App, panel: &AgentChatsPanel) {
     };
     render_flat(app, &data, grouping, &grouped);
     if rows.is_empty() {
-        panel
-            .list
-            .append(&text("No sessions match these filters.", &["secondary"]));
+        panel.list.append(&empty_state(app));
     }
 }
 struct TableData<'a> {
@@ -492,4 +490,33 @@ fn resize_flexible_cells(panel: &AgentChatsPanel, layout: &SessionColumnLayout) 
             widget.set_width_request(crate::ui::zoom::px(layout.width(column)));
         }
     }
+}
+
+/// Sessions' empty table, as the Mac's `SessionsEmptyState`: none yet, or
+/// nothing matching with a way to clear the search.
+fn empty_state(app: &App) -> gtk::Box {
+    use crate::models::{
+        SESSIONS_CLEAR_SEARCH, SESSIONS_EMPTY, SESSIONS_EMPTY_DETAIL, SESSIONS_NO_MATCHES,
+    };
+    let root = vbox(8, &["sessions-empty"]);
+    root.set_halign(gtk::Align::Center);
+    crate::ui::zoom::margins(&root, 48, 0, 48, 0);
+    let searching = !app.with_state(|state| state.session_search.trim().is_empty());
+    if searching {
+        root.append(&widgets::icon("system-search-symbolic", 20));
+        root.append(&text(SESSIONS_NO_MATCHES, &["placeholder-title"]).centered());
+        let clear = widgets::button(
+            SESSIONS_CLEAR_SEARCH,
+            &[],
+            app.on(|app| app.set_session_search("")),
+        );
+        clear.set_halign(gtk::Align::Center);
+        root.append(&clear);
+    } else {
+        root.append(&text(SESSIONS_EMPTY, &["placeholder-title"]).centered());
+        let detail = text(SESSIONS_EMPTY_DETAIL, &["secondary"]).wrapped().centered();
+        detail.set_max_width_chars(48);
+        root.append(&detail);
+    }
+    root
 }

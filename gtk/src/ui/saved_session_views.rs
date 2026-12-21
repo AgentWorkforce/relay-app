@@ -15,7 +15,15 @@ impl App {
         SessionColumnLayout::from_value(self.prefs().get(SESSION_COLUMNS_KEY))
     }
     pub fn saved_session_views(&self) -> SavedSessionViews {
-        SavedSessionViews::from_value(self.prefs().get(SAVED_SESSION_VIEWS_KEY))
+        match self.prefs().get(SAVED_SESSION_VIEWS_KEY) {
+            Some(value) => SavedSessionViews::from_value(Some(value)),
+            // By thread (5) with the default sort, as Sessions opens.
+            None => SavedSessionViews::starting(
+                5,
+                Default::default(),
+                self.session_columns().value(),
+            ),
+        }
     }
     pub fn store_saved_session_views(&self, views: &SavedSessionViews) -> Result<(), String> {
         let result = self

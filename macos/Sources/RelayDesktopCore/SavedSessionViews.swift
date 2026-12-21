@@ -42,6 +42,18 @@ public struct SavedSessionViews: Codable, Equatable {
         }
     }
     public var data: Data { (try? JSONEncoder().encode(self)) ?? Data() }
+    /// What a first run starts with, before anything was ever saved: the
+    /// sessions on the relay, and those not uploaded grouped by machine.
+    /// Deleting them stores the empty list, so they don't come back.
+    public static func starting(grouping: LocalSessionGrouping, sort: LocalSessionSort,
+                                columns: SessionColumnLayout) -> SavedSessionViews {
+        var views = SavedSessionViews()
+        views.save(name: WorkspaceSidebarCopy.onTheRelay, configuration: SessionViewConfiguration(
+            search: "is:on-relay", grouping: grouping, sort: sort, columns: columns, showHidden: false), makeDefault: false)
+        views.save(name: WorkspaceSidebarCopy.notUploaded, configuration: SessionViewConfiguration(
+            search: "upload:local", grouping: .machine, sort: sort, columns: columns, showHidden: false), makeDefault: false)
+        return views
+    }
     public func canSave(name: String) -> Bool {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return !name.isEmpty && !views.contains { $0.name.caseInsensitiveCompare(name) == .orderedSame }

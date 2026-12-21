@@ -14,6 +14,7 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows: two saved views to start with, and clearer empty Sessions.** The first time you open the app, Saved views has On the relay and Not uploaded (grouped by machine). Delete them and they stay gone. With no sessions yet, Sessions says how they appear; when a search matches nothing, it offers Clear search and filters.
 - **macOS, Linux and Windows: breadcrumbs in the title bar.** The title bar is one slim row everywhere and says where you are: Inbox, Sessions, Sessions › the session's title, which you can still rename there, or Settings › the page. Settings' panel starts with Back to app and keeps your account at its foot. On a session, the agent's name and status are in the details panel; on the Mac, a button at the top left of the conversation shows details again after you hide them.
 - **macOS, Linux and Windows: a simpler sidebar.** The sidebar lists Orchestrator, Inbox and Sessions as plain places, without counts, followed by Saved views. Needs your input is now called Inbox. A saved view can open at start, and the Orchestrator page has no title in its title bar.
 - **macOS, Linux and Windows: the new desktop colours.** The window uses the desktop design's palette in light and dark: a white or deep-blue main surface, a calmer sidebar, softer blue accents and amber for anything waiting on you. Primary buttons are now ink-filled and follow the theme, while sign-in keeps its blue brand button. Text uses regular and medium weights only.
