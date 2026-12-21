@@ -4,6 +4,7 @@
 //! [`crate::models::task_tree`].
 
 use super::app::App;
+use super::shell::Shell;
 use super::state::Page;
 use super::widgets::{self, avatar, clear, hbox, text, vbox, Color, Dot, LabelStyle};
 use crate::models::task_tree::{
@@ -106,6 +107,19 @@ impl AgentsPage {
 }
 
 impl App {
+    /// Puts the page's grouping toggle, Refresh and "Updated …" in the top
+    /// bar's actions while the Agents page shows.
+    pub(super) fn agents_topbar(&self, shell: &Shell, page: Page, actions: &gtk::Box) {
+        if page != Page::Agents {
+            return;
+        }
+        let controls = &shell.pages.agents.controls;
+        if controls.parent().is_some() {
+            controls.unparent();
+        }
+        actions.append(controls);
+    }
+
     pub(super) fn connect_agents_page(&self, page: &AgentsPage) {
         let stored = self
             .inner
@@ -278,43 +292,11 @@ impl App {
         let line = hbox(10, &["task-tree-row"]);
         widgets::pad(&line, 0, Some(8), None);
         super::zoom::size(&line, -1, if row.depth == 0 { 44 } else { 36 });
-        // The tree's guide: a vertical line per level with a tick to the row.
-        for level in 0..row.depth {
-            let guide = hbox(0, &["task-tree-guide"]);
-            if level + 1 == row.depth {
-                guide.add_css_class("task-tree-tick");
-            }
-            super::zoom::size(&guide, 18, -1);
-            line.append(&guide);
+        append_guides(&line, row.depth);
+        if let Some(picture) = row_avatar(row) {
+            line.append(&picture);
         }
-        match &row.kind {
-            TaskTreeRowKind::Manager { online } => {
-                let dot = Dot::colored(
-                    8,
-                    if *online == Some(true) {
-                        Color::Green
-                    } else {
-                        Color::Grey
-                    },
-                );
-                line.append(&widgets::with_dot(&avatar(&row.title, None, 28), &dot));
-            }
-            TaskTreeRowKind::Agent => line.append(&avatar(&row.title, None, 20)),
-            TaskTreeRowKind::Section | TaskTreeRowKind::Task => {}
-        }
-        let words = vbox(1, &[]);
-        words.set_hexpand(true);
-        words.set_valign(gtk::Align::Center);
-        let title_classes: &[&str] = match (row.depth == 0, row.dimmed) {
-            (true, _) => &["task-tree-heading"],
-            (false, true) => &["tertiary"],
-            (false, false) => &[],
-        };
-        words.append(&text(&row.title, title_classes).ellipsized());
-        if let Some(detail) = &row.detail {
-            words.append(&text(detail, &["secondary", "page-subtitle"]).ellipsized());
-        }
-        line.append(&words);
+        line.append(&row_words(row));
         if let Some(trailing) = &row.trailing {
             line.append(&text(trailing, &["secondary"]));
         }
@@ -322,40 +304,34 @@ impl App {
             line.append(&self.agents_accessory(accessory));
         }
         if let Some(open) = open {
-            let chevron = widgets::icon(
-                if open {
-                    "pan-down-symbolic"
-                } else {
-                    "pan-end-symbolic"
-                },
-                14,
-            );
-            chevron.set_tooltip_text(Some(if open { "Collapse" } else { "Expand" }));
-            widgets::action_cursor(&chevron);
-            line.append(&chevron);
+            line.append(&chevron(open));
         }
         if row.agent_endpoint.is_some() || row.session_id.is_some() {
-            widgets::action_cursor(&line);
-            let click = gtk::GestureClick::new();
-            let weak = self.downgrade();
-            let target = row.clone();
-            click.connect_released(move |gesture, _, x, _| {
-                let Some(app) = weak.upgrade() else {
-                    return;
-                };
-                // A click on a heading's chevron only toggles it.
-                if open.is_some() {
-                    if let Some(widget) = gesture.widget() {
-                        if x >= f64::from(widget.width() - 32) {
-                            return;
-                        }
-                    }
-                }
-                app.open_task_tree_row(&target);
-            });
-            line.add_controller(click);
+            self.open_on_click(&line, row, open.is_some());
         }
         line
+    }
+
+    /// A click opens the row's session or messages its agent; on a heading,
+    /// a click on the chevron only toggles it.
+    fn open_on_click(&self, line: &gtk::Box, row: &TaskTreeRow, heading: bool) {
+        widgets::action_cursor(line);
+        let click = gtk::GestureClick::new();
+        let weak = self.downgrade();
+        let target = row.clone();
+        click.connect_released(move |gesture, _, x, _| {
+            let Some(app) = weak.upgrade() else {
+                return;
+            };
+            let on_chevron = gesture
+                .widget()
+                .is_some_and(|widget| x >= f64::from(widget.width() - 32));
+            if heading && on_chevron {
+                return;
+            }
+            app.open_task_tree_row(&target);
+        });
+        line.add_controller(click);
     }
 
     fn agents_accessory(&self, accessory: &TaskTreeAccessory) -> gtk::Widget {
@@ -448,4 +424,64 @@ fn placeholder(title: &str, detail: Option<&str>) -> gtk::Box {
 
 fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
+}
+
+/// The tree's guide: a vertical line per level with a tick to the row.
+fn append_guides(line: &gtk::Box, depth: usize) {
+    for level in 0..depth {
+        let guide = hbox(0, &["task-tree-guide"]);
+        if level + 1 == depth {
+            guide.add_css_class("task-tree-tick");
+        }
+        super::zoom::size(&guide, 18, -1);
+        line.append(&guide);
+    }
+}
+
+/// An orchestrator's picture with its online dot, or an agent's; none for
+/// sections and tasks.
+fn row_avatar(row: &TaskTreeRow) -> Option<gtk::Widget> {
+    match &row.kind {
+        TaskTreeRowKind::Manager { online } => {
+            let color = if *online == Some(true) {
+                Color::Green
+            } else {
+                Color::Grey
+            };
+            let dot = Dot::colored(8, color);
+            Some(widgets::with_dot(&avatar(&row.title, None, 28), &dot).upcast())
+        }
+        TaskTreeRowKind::Agent => Some(avatar(&row.title, None, 20).upcast()),
+        TaskTreeRowKind::Section | TaskTreeRowKind::Task => None,
+    }
+}
+
+/// The row's title over its detail.
+fn row_words(row: &TaskTreeRow) -> gtk::Box {
+    let words = vbox(1, &[]);
+    words.set_hexpand(true);
+    words.set_valign(gtk::Align::Center);
+    let title_classes: &[&str] = match (row.depth == 0, row.dimmed) {
+        (true, _) => &["task-tree-heading"],
+        (false, true) => &["tertiary"],
+        (false, false) => &[],
+    };
+    words.append(&text(&row.title, title_classes).ellipsized());
+    if let Some(detail) = &row.detail {
+        words.append(&text(detail, &["secondary", "page-subtitle"]).ellipsized());
+    }
+    words
+}
+
+/// A heading's fold control.
+fn chevron(open: bool) -> gtk::Image {
+    let (name, tip) = if open {
+        ("pan-down-symbolic", "Collapse")
+    } else {
+        ("pan-end-symbolic", "Expand")
+    };
+    let chevron = widgets::icon(name, 14);
+    chevron.set_tooltip_text(Some(tip));
+    widgets::action_cursor(&chevron);
+    chevron
 }

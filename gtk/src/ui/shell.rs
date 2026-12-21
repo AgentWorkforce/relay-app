@@ -403,13 +403,7 @@ impl App {
             }
             _ => None,
         };
-        if page == Page::Agents {
-            let controls = &shell.pages.agents.controls;
-            if controls.parent().is_some() {
-                controls.unparent();
-            }
-            actions.append(controls);
-        }
+        self.agents_topbar(&shell, page, &actions);
         shell.topbar.append(&actions);
         if let (Some(search), Some((typed, caret))) = (&search, typing) {
             // The entry reports a change after a short delay: carry over
