@@ -40,10 +40,8 @@ struct AgentTasksPage: View {
 
     private var toolbar: some View {
         HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Agents").zoomFont(size: 15, weight: .semibold)
-                Text("Orchestrators and their tasks").zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
-            }
+            // The workspace header already names the page.
+            Text("Orchestrators and their tasks").zoomFont(.caption).foregroundStyle(CloudTheme.secondary)
             Spacer(minLength: 0)
             if let readAt {
                 TimelineView(.periodic(from: .now, by: 30)) { context in
