@@ -76,6 +76,7 @@ struct WorkspaceShell<Content: View>: View {
         .onChange(of: destination, initial: true) { remember() }
         .onChange(of: model.readIdentity) { history = []; historyIndex = -1; remember() }
         .sheet(isPresented: $model.showsNewSession) { NewSessionDialog() }
+        .overlay { if model.showsCommandMenu { CommandMenuView() } }
         .overlay(alignment: .bottom) {
             if let notice = model.newSessionNotice {
                 Text(notice).zoomFont(size: 13)
@@ -161,8 +162,8 @@ struct WorkspaceShell<Content: View>: View {
                 Button { navigate(historyIndex + 1) } label: { Image(systemName: "arrow.right").zoomFrame(width: 28) }
                     .disabled(historyIndex + 1 >= history.count).accessibilityLabel("Forward").keyboardShortcut("]", modifiers: .command)
                 Spacer(minLength: 0)
-                Button { model.showLocalSessions(); model.showsSessionSearch = true } label: { Image(systemName: "magnifyingglass").zoomFrame(width: 28) }
-                    .accessibilityLabel("Search sessions").keyboardShortcut("k", modifiers: .command)
+                Button { model.showsCommandMenu = true } label: { Image(systemName: "magnifyingglass").zoomFrame(width: 28) }
+                    .help("Search ⌘K").accessibilityLabel("Search").keyboardShortcut("k", modifiers: .command)
             }
             .buttonStyle(CloudControlStyle(flat: true, height: 28, horizontalPadding: 0))
             .zoomPadding(.leading, 58).zoomPadding(.trailing, 12)
