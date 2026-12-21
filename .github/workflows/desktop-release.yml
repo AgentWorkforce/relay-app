@@ -783,6 +783,12 @@ jobs:
         if: needs.version.outputs.node-overridden == 'true'
         run: scripts/generate-contract.sh
 
+      # x64 may build on Apple silicon (CI_MACOS_X64_RUNNER): every build
+      # names its target, build-app.sh refuses a binary of the wrong
+      # architecture, and the x64 core's checks run under Rosetta 2.
+      - name: Check this Mac runs ${{ matrix.arch }} binaries
+        run: bash scripts/ensure-macos-runtime.sh '${{ matrix.arch }}'
+
       - name: Build the probe
         env:
           VERSION: ${{ needs.version.outputs.version }}
