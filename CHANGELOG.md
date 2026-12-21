@@ -14,6 +14,8 @@ whose `## Unreleased` section has no bullet stops before building.
 
 ## Unreleased
 
+- **macOS, Linux and Windows** — Spawned Codex and Claude Code chats can join Relay and manage their own approval requests when the signed-in account and Desktop node match the verified launch record. Long-running chats keep access as newer chats launch.
+
 - **macOS, Linux and Windows: spawned Codex identity sync requires spawn-time ownership.** Agent Relay admits a spawned Codex identity only with a verified spawn-time owner binding. Spawns without that binding remain excluded until their provenance is available.
 
 - **macOS, Linux and Windows: spawned Claude Code and Codex agents start on the account with the most usage left.** When Agent Relay spawns a Claude Code or Codex agent and the spawn names no account, it now picks among your shared, signed-in accounts of that tool the one whose fuller five-hour or weekly window has the most left. An account over 95% in either window is passed over unless every one is, ties go to your default account, and with no usage reading in time the agent starts on the default account as before. An account the spawn names always wins, and a forked agent keeps its source's account. Turn it off with **Start agents on the account with the most usage left** under Settings › Providers › Claude Code or Codex › Spawned agents. A spawned agent's session details show the account it runs on.

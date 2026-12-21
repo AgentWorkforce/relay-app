@@ -10,11 +10,25 @@ use agent_relay_node::relay::{
 };
 use serde_json::{json, Value};
 
+/// Returned over the account-authenticated Desktop identity read. Kept
+/// only in this generation, never copied into general delivery authority.
+#[derive(PartialEq, serde::Deserialize)]
+struct LaunchReceipt {
+    relay_workspace_id: String,
+    invocation_id: String,
+    node_id: String,
+    agent_id: String,
+    name: String,
+    address: String,
+    kind: String,
+}
+
 #[derive(PartialEq)]
 pub(super) struct Capability {
     account: CloudAccount,
     generation: u64,
     supported: bool,
+    receipts: Option<Vec<LaunchReceipt>>,
     spawned_native_session: bool,
     codex_active_sender: bool,
     provider_supported: bool,
@@ -179,6 +193,38 @@ impl DesktopIdentitySync {
                 c.account == *account && c.generation == generation && c.codex_active_sender
             })
     }
+    pub(super) fn receipted(
+        &self,
+        account: &CloudAccount,
+        generation: u64,
+        registration: &Registration,
+        spawn: &SpawnOrigin,
+        prefix: &str,
+        workspace: Option<&str>,
+    ) -> bool {
+        self.native_capability
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .filter(|c| {
+                c.account == *account && c.generation == generation && c.spawned_native_session
+            })
+            .and_then(|c| c.receipts.as_ref())
+            .is_some_and(|rows| {
+                let mut matching = rows
+                    .iter()
+                    .filter(|r| r.invocation_id == spawn.invocation_id);
+                matching.next().is_some_and(|r| {
+                    Some(r.relay_workspace_id.as_str()) == workspace
+                        && r.node_id == spawn.node_id
+                        && r.agent_id == registration.agent_id
+                        && r.name == registration.name
+                        && r.address == registration.direct_address(prefix)
+                        && r.kind == spawn.harness
+                }) && matching.next().is_none()
+            })
+    }
+
     /// Whether a capability is recorded for this account generation.
     pub(super) fn capability_known(&self, account: &CloudAccount, generation: u64) -> bool {
         self.native_capability
@@ -197,6 +243,11 @@ impl DesktopIdentitySync {
         let recorded = Some(Capability {
             account: account.clone(),
             generation,
+            receipts: serde_json::from_value::<Vec<LaunchReceipt>>(
+                response["spawn_receipts"].clone(),
+            )
+            .ok()
+            .filter(|rows| rows.len() <= 512),
             supported: response["capabilities"]["native_session_identity"].as_u64() == Some(1),
             spawned_native_session: response["capabilities"]["spawned_native_session_identity"]
                 .as_u64()
@@ -415,14 +466,17 @@ pub(super) fn sending_identity(
 }
 
 /// A scoped row keeps the spawn's own credential and node ID for Cloud's
-/// live agent and node claim checks. Its native kind is always Codex.
-pub(super) fn spawned_codex_identity(
+/// live agent and node claim checks.
+pub(super) fn spawned_identity(
     registration: &Registration,
     spawn: &SpawnOrigin,
     token: &Secret,
     prefix: &str,
 ) -> Option<Value> {
-    if registration.target.kind != SessionKind::Codex
+    let claude =
+        registration.target.kind == SessionKind::ClaudeTerminal && spawn.harness == "claude";
+    let codex = registration.target.kind == SessionKind::Codex && spawn.harness == "codex";
+    if !(codex || claude)
         || registration.archived_at.is_some()
         || spawn.taken_over_at.is_some()
         || !valid_spawn_node_id(&spawn.node_id)
@@ -436,12 +490,19 @@ pub(super) fn spawned_codex_identity(
         &mut identity,
         &registration.target,
         Support {
-            codex: true,
+            codex,
+            claude,
             ..Support::default()
         },
     );
     identity.get("native_session")?;
+    if identity.get("web_session_id").is_some() {
+        return None;
+    }
     identity["spawn_node_id"] = json!(spawn.node_id);
+    if spawn.owner.is_none() || claude {
+        identity["spawn_invocation_id"] = json!(spawn.invocation_id);
+    }
     Some(identity)
 }
 
