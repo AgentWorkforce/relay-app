@@ -50,6 +50,7 @@ pub(super) fn events_query(
         core,
         &SessionOverviewParams {
             session_id: request.session_id.clone(),
+            source: None,
         },
     )?;
     query_for(&path, request)

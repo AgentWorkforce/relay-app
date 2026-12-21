@@ -9717,23 +9717,31 @@ public struct SessionOpenRequest: Codable, Equatable, Hashable, Sendable {
 /// One uploaded session whose Cloud summary is read or requested.
 public struct SessionOverviewParams: Codable, Equatable, Hashable, Sendable {
     public let sessionId: String
+    /// The session's stored source (the harness: `claude`, `codex`, …).
+    /// With it, a session's events are read from its stored transcript
+    /// rather than waiting for the search index. Absent from older callers.
+    public let source: String?
 
-    public init(sessionId: String) {
+    public init(sessionId: String, source: String? = nil) {
         self.sessionId = sessionId
+        self.source = source
     }
 
     enum CodingKeys: String, CodingKey {
         case sessionId = "session_id"
+        case source
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.sessionId = try c.decode(String.self, forKey: .sessionId)
+        self.source = try c.decodeIfPresent(String.self, forKey: .source)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encodeIfPresent(self.source, forKey: .source)
     }
 }
 
