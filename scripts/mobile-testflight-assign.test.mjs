@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, verify } from "node:crypto";
 import { test } from "node:test";
-import { assignBuild, scopedToken } from "./mobile-testflight-assign.mjs";
+import { appleError, assignBuild, scopedToken } from "./mobile-testflight-assign.mjs";
 
 const bundleId = "com.agentworkforce.relayipad.alpha";
 const app = { id: "app-1", type: "apps", attributes: { bundleId } };
@@ -151,13 +151,14 @@ test("API errors and transport errors never expose credentials or group identifi
     (error) => error.message === "App Store Connect returned HTTP 409 for POST /v1/betaGroups/{id}/relationships/builds." );
 });
 
-test("each signed JWT is scoped to one method and request; POST only for group membership", () => {
+test("reads are scoped to their request; the one membership POST is unscoped but still expires in five minutes", () => {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const credentials = { key: privateKey, keyId: "key-id", issuer: "issuer" };
   const token = scopedToken(credentials, "POST", "/v1/betaGroups/group-1/relationships/builds", 1000);
   const [header, payload, signature] = token.split(".");
-  assert.deepEqual(JSON.parse(Buffer.from(payload, "base64url")), { iss: "issuer", iat: 1000, exp: 1300,
-    aud: "appstoreconnect-v1", scope: ["POST /v1/betaGroups/group-1/relationships/builds"] });
+  // Apple answered HTTP 405 to this POST when the JWT carried a scope claim.
+  assert.deepEqual(JSON.parse(Buffer.from(payload, "base64url")), { iss: "issuer", iat: 1000, exp: 1300, aud: "appstoreconnect-v1" });
+  assert.deepEqual(JSON.parse(Buffer.from(header, "base64url")), { alg: "ES256", kid: "key-id", typ: "JWT" });
   assert.ok(verify("sha256", Buffer.from(`${header}.${payload}`), { key: publicKey, dsaEncoding: "ieee-p1363" }, Buffer.from(signature, "base64url")));
   assert.match(JSON.parse(Buffer.from(scopedToken(credentials, "GET", "/v1/builds?filter%5Bversion%5D=77", 1000).split(".")[1], "base64url")).scope[0],
     /^GET \/v1\/builds\?filter%5Bversion%5D=77$/);
@@ -175,8 +176,36 @@ test("each request is signed for its exact method, path and query", async () => 
   transport.fetchImpl = async (input, options) => {
     const target = new URL(input);
     const claims = JSON.parse(Buffer.from(options.headers.Authorization.slice("Bearer ".length).split(".")[1], "base64url"));
-    assert.deepEqual(claims.scope, [`${options.method} ${target.pathname}${target.search}`]);
+    if (options.method === "GET") assert.deepEqual(claims.scope, [`GET ${target.pathname}${target.search}`]);
+    else assert.equal("scope" in claims, false);
+    assert.equal(claims.exp - claims.iat, 300);
     return underlying(input, options, transport);
   };
   await assignBuild({ ...transport, bundleId, build: "77" });
+  assert.equal(transport.calls.filter(({ options }) => options.method === "POST").length, 1);
+});
+
+test("a rejected POST reports Apple's error code and title, never the detail or credentials", async () => {
+  const transport = stub({ "POST /v1/betaGroups/group-1/relationships/builds": async () => ({ ok: false, status: 405,
+    json: async () => ({ errors: [{ status: "405", code: "METHOD_NOT_ALLOWED",
+      title: "The request method is not valid for the resource path.",
+      detail: "secret group-1 Authorization: Bearer test-token" }] }) }) });
+  await assert.rejects(assignBuild({ ...transport, bundleId, build: "77" }), (error) => {
+    assert.equal(error.message, "App Store Connect returned HTTP 405 for POST /v1/betaGroups/{id}/relationships/builds." +
+      " Apple error: METHOD_NOT_ALLOWED: The request method is not valid for the resource path.");
+    return true;
+  });
+});
+
+test("Apple error text is filtered to plain text, truncated and optional", async () => {
+  const body = (value) => ({ json: async () => value });
+  assert.equal(await appleError(body({ errors: [{ code: "FORBIDDEN_ERROR", title: "Forbidden\n::error::x <b>`$(id)`" }] })),
+    " Apple error: FORBIDDEN_ERROR: Forbiddenerrorx b(id).");
+  assert.equal((await appleError(body({ errors: [{ code: "C".repeat(200), title: "T".repeat(500) }] }))).length,
+    " Apple error: ".length + 64 + 2 + 160 + 1);
+  assert.equal(await appleError(body({ errors: [{ title: "Only a title" }] })), " Apple error: Only a title.");
+  for (const value of [{}, { errors: [] }, { errors: [{ detail: "secret" }] }, { error: "secret" }, null]) {
+    assert.equal(await appleError(body(value)), "");
+  }
+  assert.equal(await appleError({ json: async () => { throw new Error("not JSON"); } }), "");
 });

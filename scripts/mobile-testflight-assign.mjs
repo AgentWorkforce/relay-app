@@ -7,6 +7,11 @@
 // make is POST /v1/betaGroups/{id}/relationships/builds for that build.
 // Credentials and JWTs never leave memory except for an Authorization header
 // sent to Apple's fixed API host.
+//
+// Reads use JWTs scoped to their exact request. Apple rejected a scoped JWT
+// for the membership POST with HTTP 405 (Alpha 1.1 (79), run 50867379640), so
+// that one POST is signed without a scope claim. It still expires in five
+// minutes, and this script refuses to sign any other write.
 import { createPrivateKey, sign } from "node:crypto";
 import { appendFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
@@ -36,13 +41,29 @@ export function scopedToken(credentials, method, path, now = Math.floor(Date.now
   }
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const header = encode({ alg: "ES256", kid: credentials.keyId, typ: "JWT" });
-  const payload = encode({ iss: credentials.issuer, iat: now, exp: now + 300,
-    aud: "appstoreconnect-v1", scope: [`${method} ${target.pathname}${target.search}`] });
+  const claims = { iss: credentials.issuer, iat: now, exp: now + 300, aud: "appstoreconnect-v1" };
+  if (method === "GET") claims.scope = [`GET ${target.pathname}${target.search}`];
+  const payload = encode(claims);
   const unsigned = `${header}.${payload}`;
   const signature = sign("sha256", Buffer.from(unsigned), {
     key: credentials.key, dsaEncoding: "ieee-p1363",
   }).toString("base64url");
   return `${unsigned}.${signature}`;
+}
+
+// Apple's error code and title are fixed descriptions such as
+// "FORBIDDEN_ERROR" and "This request is forbidden for security reasons".
+// Only those two fields are reported, filtered to plain text and truncated.
+// The detail field and anything else in the body are dropped.
+export async function appleError(response) {
+  let value;
+  try { value = await response.json(); } catch { return ""; }
+  const first = Array.isArray(value?.errors) ? value.errors[0] : undefined;
+  const clean = (text, allowed, max) => typeof text === "string"
+    ? text.replace(allowed, "").slice(0, max).replace(/[\s.]+$/, "").trim() : "";
+  const code = clean(first?.code, /[^A-Za-z0-9_]/g, 64);
+  const title = clean(first?.title, /[^A-Za-z0-9 _.,'()-]/g, 160);
+  return code || title ? ` Apple error: ${[code, title].filter(Boolean).join(": ")}.` : "";
 }
 
 function url(path, query = {}) {
@@ -73,7 +94,9 @@ export async function assignBuild({
         ...(body ? { body: JSON.stringify(body) } : {}),
         signal: AbortSignal.timeout(30000) });
     } catch { throw new AssignError("App Store Connect could not be reached."); }
-    if (!response.ok) throw new AssignError(`App Store Connect returned HTTP ${response.status} for ${method} ${target.pathname.replace(/\/betaGroups\/[^/]+/, "/betaGroups/{id}")}.`);
+    if (!response.ok) {
+      throw new AssignError(`App Store Connect returned HTTP ${response.status} for ${method} ${target.pathname.replace(/\/betaGroups\/[^/]+/, "/betaGroups/{id}")}.${await appleError(response)}`);
+    }
     return response;
   }
 
