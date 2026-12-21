@@ -45,11 +45,18 @@ impl App {
             ));
         }
         // No counts beside the items: the sidebar is a plain list of places.
+        // Inbox's tray is bundled, like the Mac's `tray`: icon themes have no
+        // inbox glyph everywhere, and a question mark reads as help.
+        let inbox = page == Page::OwnerInbox;
         rows.append(&sidebar_row(
             OWNER_INBOX_TITLE,
             RowExtras {
-                icon: Some("dialog-question-symbolic"),
-                selected: page == Page::OwnerInbox,
+                leading: Some(widgets::glyph(
+                    "tray",
+                    16,
+                    if inbox { "accent" } else { "secondary" },
+                )),
+                selected: inbox,
                 ..Default::default()
             },
             self.on(|app| app.go(Page::OwnerInbox)),
