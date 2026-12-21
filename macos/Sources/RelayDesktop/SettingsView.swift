@@ -2103,7 +2103,7 @@ private struct AccountSettingsSection: View {
                                  url: model.accountAvatarURL.flatMap(URL.init(string:)), size: 44)
                     VStack(alignment: .leading, spacing: 5) {
                         Text(model.accountName ?? model.accountEmail ?? "Not signed in")
-                            .zoomFont(size: 15, weight: .semibold)
+                            .zoomFont(size: 15, weight: .medium)
                             .fixedSize(horizontal: false, vertical: true)
                         if model.accountName != nil, let email = model.accountEmail {
                             Text(email).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
@@ -2268,7 +2268,7 @@ struct ClaudeDeliverySettings: View {
             }
         } label: {
             Text(approvals.title)
-                .zoomFont(size: 13, weight: .semibold)
+                .zoomFont(size: 13, weight: .medium)
                 .accessibilityAddTraits(.isHeader)
         }
         .task { await delivery.refresh() }

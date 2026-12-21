@@ -27,7 +27,7 @@ struct ProviderSetupOptions: View {
                                 AgentIconView(source: agent.id, size: 22).accessibilityHidden(true)
                                 Text(agent.title).zoomFont(.body, weight: .medium).foregroundStyle(CloudTheme.foreground)
                                 Spacer(minLength: 12)
-                                Image(systemName: "chevron.right").zoomFont(size: 11, weight: .semibold)
+                                Image(systemName: "chevron.right").zoomFont(size: 11, weight: .medium)
                                     .foregroundStyle(CloudTheme.secondary).accessibilityHidden(true)
                             }
                             .zoomPadding(.horizontal, 14).zoomPadding(.vertical, 11)

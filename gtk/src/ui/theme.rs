@@ -16,68 +16,69 @@ use std::rc::Rc;
 /// A theme's colors, by the names the stylesheet uses.
 pub struct Palette(pub [(&'static str, &'static str); 29]);
 
-// Effective Cloud workspace tokens, from workspace-chrome.module.css.
-// Keep these paired with macOS CloudTheme, including the light-theme 600 primary.
+// The desktop design's palette (relay-web `tools/design/desktop/spec`, Part A
+// §1.1), tints mixed over their surface as on the Mac. Keep these paired with
+// macOS `CloudTheme`.
 pub const LIGHT: Palette = Palette([
-    ("window", "#f9fafb"),
+    ("window", "#ffffff"),
     ("panel", "#ffffff"),
-    ("panel_alt", "#f3f4f6"),
-    ("card", "#ffffff"),
+    ("panel_alt", "#f4f4f5"),
+    ("card", "#f7f8f8"),
     ("border", "rgba(74, 144, 194, 0.16)"),
-    ("text", "#111827"),
-    ("secondary", "#4b5563"),
-    ("tertiary", "#6b7280"),
-    ("accent", "#2d6a9c"),
+    ("text", "#20282e"),
+    ("secondary", "#4a555c"),
+    ("tertiary", "#8d9ca7"),
+    ("accent", "#4a90c2"),
     ("accent_text", "#ffffff"),
-    ("accent_soft", "#e7eff7"),
-    ("hover", "#e7eff7"),
-    ("pressed", "#e7eff7"),
+    ("accent_soft", "#ebf3f8"),
+    ("hover", "#f4f4f5"),
+    ("pressed", "#ebf3f8"),
     ("green", "#1d9f73"),
-    ("message_connecting", "#aa7d12"),
-    ("orange", "#c1674b"),
-    ("red", "#d95b63"),
-    ("input", "#f9fafb"),
-    ("warn_soft", "rgba(193, 103, 75, 0.14)"),
+    ("message_connecting", "#b27a00"),
+    ("orange", "#b27a00"),
+    ("red", "#c2414a"),
+    ("input", "#ffffff"),
+    ("warn_soft", "rgba(232, 162, 0, 0.12)"),
     ("error_soft", "rgba(217, 91, 99, 0.14)"),
-    ("selection", "#e7eff7"),
-    ("switch_off", "#c9ddee"),
-    ("switch_thumb", "#f9fafb"),
+    ("selection", "#ebf3f8"),
+    ("switch_off", "#dbddde"),
+    ("switch_thumb", "#ffffff"),
     ("hero", "#0a1a26"),
-    ("sidebar", "#ffffff"),
-    ("input_border", "#c9ddee"),
+    ("sidebar", "#f6f9fc"),
+    ("input_border", "rgba(74, 144, 194, 0.30)"),
     ("ring", "#4a90c2"),
     ("code_bg", "#0d1723"),
     ("code_fg", "#dbe5f0"),
 ]);
 
 pub const DARK: Palette = Palette([
-    ("window", "#121b28"),
-    ("panel", "#1b2430"),
-    ("panel_alt", "#1c2a39"),
-    ("card", "#1b2430"),
-    ("border", "rgba(168, 184, 200, 0.13)"),
-    ("text", "#eef4fa"),
-    ("secondary", "#abb7c6"),
-    ("tertiary", "#abb7c6"),
-    ("accent", "#83b6de"),
-    ("accent_text", "#08111a"),
-    ("accent_soft", "#1d2633"),
-    ("hover", "#1d2633"),
-    ("pressed", "#1d2633"),
+    ("window", "#0f1b29"),
+    ("panel", "#182a3e"),
+    ("panel_alt", "#1a2633"),
+    ("card", "#172330"),
+    ("border", "rgba(116, 184, 226, 0.16)"),
+    ("text", "#edf4fb"),
+    ("secondary", "#a8b8c8"),
+    ("tertiary", "#738394"),
+    ("accent", "#74b8e2"),
+    ("accent_text", "#0b1825"),
+    ("accent_soft", "#192b3c"),
+    ("hover", "#1a2633"),
+    ("pressed", "#192b3c"),
     ("green", "#63d18b"),
-    ("message_connecting", "#e5bf55"),
-    ("orange", "#ce9178"),
-    ("red", "#f0727f"),
-    ("input", "#121b28"),
-    ("warn_soft", "rgba(206, 145, 120, 0.14)"),
-    ("error_soft", "rgba(240, 114, 127, 0.14)"),
-    ("selection", "#1d2633"),
-    ("switch_off", "rgba(116, 184, 226, 0.32)"),
-    ("switch_thumb", "#eef4fa"),
+    ("message_connecting", "#e8a200"),
+    ("orange", "#e8a200"),
+    ("red", "#e5767d"),
+    ("input", "#0f1b29"),
+    ("warn_soft", "rgba(232, 162, 0, 0.12)"),
+    ("error_soft", "rgba(229, 118, 125, 0.14)"),
+    ("selection", "#192b3c"),
+    ("switch_off", "#323e4b"),
+    ("switch_thumb", "#ffffff"),
     ("hero", "#0a1a26"),
-    ("sidebar", "#101b29"),
-    ("input_border", "rgba(116, 184, 226, 0.32)"),
-    ("ring", "#83b6de"),
+    ("sidebar", "#0a1520"),
+    ("input_border", "rgba(116, 184, 226, 0.28)"),
+    ("ring", "#74b8e2"),
     ("code_bg", "#0d1723"),
     ("code_fg", "#dbe5f0"),
 ]);
@@ -123,13 +124,13 @@ separator { background-color: $border; min-width: 1px; min-height: 1px; }
 .sidebar button.sidebar-row image { color: $secondary; }
 .sidebar button.sidebar-row.selected image { color: $accent; }
 .count { font-size: 11px; color: $secondary; }
-.badge { background-color: $accent; color: $accent_text; border-radius: 8px; padding: 0 6px; font-size: 10px; font-weight: 600; }
+.badge { background-color: $accent; color: $accent_text; border-radius: 8px; padding: 0 6px; font-size: 10px; font-weight: 500; }
 
 .topbar { min-height: 64px; }
 button.header-account { padding: 0; min-height: 34px; box-shadow: none; border: 0; background: transparent; }
 /* Full bleed, like the Mac's: the 24-point gutters are padding inside the band, not margins around it. */
 .global-header { min-height: 40px; background: $sidebar; padding: 0 24px; }
-.page-title { font-size: 15px; font-weight: 600; }
+.page-title { font-size: 15px; font-weight: 500; }
 .page-scope { font-size: 15px; color: $secondary; }
 .page-subtitle { font-size: 11px; color: $secondary; }
 
@@ -195,15 +196,15 @@ entry.search { border-radius: 7px; min-height: 26px; }
 .row.hover { background-color: $hover; }
 .row-title { font-size: 13px; }
 .row-subtitle { font-size: 11px; color: $secondary; }
-.agent-icon { background-color: $panel_alt; border-radius: 8px; min-width: 32px; min-height: 32px; font-size: 11px; font-weight: 700; color: $secondary; }
-.section-header { font-size: 11px; font-weight: 600; color: $secondary; min-height: 26px; }
+.agent-icon { background-color: $panel_alt; border-radius: 8px; min-width: 32px; min-height: 32px; font-size: 11px; font-weight: 500; color: $secondary; }
+.section-header { font-size: 11px; font-weight: 500; color: $secondary; min-height: 26px; }
 .section-detail { font-size: 11px; color: $secondary; }
 .empty-note { font-size: 11px; color: $secondary; }
 .detail-panel { background-color: $card; border-radius: 8px; }
 .detail-label { font-size: 11px; color: $secondary; }
 .detail-value { font-size: 11px; }
 .overview { background-color: $accent_soft; border-radius: 7px; padding: 9px; }
-.tool-heading { font-size: 11px; font-weight: 600; color: $secondary; }
+.tool-heading { font-size: 11px; font-weight: 500; color: $secondary; }
 .caption { font-size: 11px; color: $secondary; }
 /* A co-branded build's "for <customer>" line, as macOS's CoBrandLineView: 13pt, the name medium. */
 .cobrand-for { font-size: 13px; }
@@ -219,13 +220,13 @@ entry.search { border-radius: 7px; min-height: 26px; }
 .skip-mark { background-color: $hover; border-radius: 999px; }
 .skip-mark image { color: $accent; }
 button.skip-mark-button { padding: 0; min-width: 0; min-height: 0; border-radius: 999px; }
-.skip-title { font-size: 14px; font-weight: 600; }
+.skip-title { font-size: 14px; font-weight: 500; }
 .skip-subtitle { font-size: 11px; }
-.skip-about-title { font-size: 15px; font-weight: 600; }
-.skip-ability { font-size: 13px; font-weight: 600; }
+.skip-about-title { font-size: 15px; font-weight: 500; }
+.skip-ability { font-size: 13px; font-weight: 500; }
 .skip-body { font-size: 13px; }
 .skip-small { font-size: 12px; }
-.skip-heading { font-size: 11px; font-weight: 600; letter-spacing: 0.6px; }
+.skip-heading { font-size: 11px; font-weight: 500; letter-spacing: 0.6px; }
 .skip-card { background-color: $card; border: 1px solid $border; border-radius: 10px; padding: 12px; }
 .skip-bubble { background-color: $card; border: 1px solid $border; border-radius: 10px; padding: 9px 12px; }
 .skip-bubble-mine { background-color: $hover; border-radius: 10px; padding: 9px 12px; }
@@ -282,15 +283,15 @@ button.skip-link label, button.skip-link image { color: $accent; }
 .home-composer { padding: 14px; background-color: $card; border: 1px solid $input_border; border-radius: 12px; }
 .home-composer:focus-within { border-color: $accent; }
 .home-composer entry.flat, .home-composer entry.flat:focus { background: transparent; border: 0; box-shadow: none; outline: none; font-size: 14px; }
-.home-section-title { font-size: 15px; font-weight: 600; }
+.home-section-title { font-size: 15px; font-weight: 500; }
 .home-card { background-color: $card; border: 1px solid $border; border-radius: 10px; }
 button.topic-header, button.topic-chat { background: transparent; border: 0; border-radius: 7px; box-shadow: none; padding: 0; }
 button.topic-header:hover:not(:disabled), button.topic-chat:hover:not(:disabled) { background-color: $hover; }
-label.topic-title { font-size: 14px; font-weight: 600; }
+label.topic-title { font-size: 14px; font-weight: 500; }
 label.topic-meta { font-size: 12px; color: $secondary; }
 label.topic-requests { font-weight: 500; color: $orange; }
 label.topic-tag { font-size: 11px; color: $secondary; border: 1px solid $border; border-radius: 999px; padding: 2px 6px; }
-.header-title { font-size: 15px; font-weight: 600; }
+.header-title { font-size: 15px; font-weight: 500; }
 button.sidebar-disclosure { background: transparent; border: 0; box-shadow: none; padding: 6px 10px 4px 10px; min-height: 0; }
 button.sidebar-disclosure image { color: $secondary; }
 .machine-page button.sidebar-row { background: transparent; border: 0; border-radius: 7px; box-shadow: none; }
@@ -303,7 +304,7 @@ button.sidebar-disclosure image { color: $secondary; }
 .settings-section-description { font-size: 12px; color: $secondary; }
 .settings-group { background-color: $card; border: 0; border-radius: 12px; }
 .settings-icon { color: $secondary; min-width: 24px; min-height: 28px; }
-.settings-profile-name { font-size: 15px; font-weight: 600; }
+.settings-profile-name { font-size: 15px; font-weight: 500; }
 .settings-provider-name { font-size: 18px; font-weight: 500; }
 .settings-content button.text-button:not(.flat) { min-height: 28px; padding: 0 10px; font-size: 13px; font-weight: 400; border: 0; border-radius: 6px; background: $hover; color: $text; }
 .settings-content button.text-button:not(.flat):hover:not(:disabled) { background: $hover; }
@@ -336,8 +337,8 @@ button.sidebar-disclosure image { color: $secondary; }
 .appearance-option.selected { border-color: $accent; }
 .person-card { background-color: $card; border: 1px solid $border; border-radius: 10px; }
 .presence-count { background-color: alpha($green, 0.15); border-radius: 9px; padding: 0 7px; font-size: 11px; }
-.avatar { background-color: $accent_soft; color: $accent; border-radius: 50%; font-weight: 600; }
-.headline { font-size: 16px; font-weight: 600; }
+.avatar { background-color: $accent_soft; color: $accent; border-radius: 50%; font-weight: 500; }
+.headline { font-size: 16px; font-weight: 500; }
 .pill { background-color: $panel_alt; border-radius: 12px; padding: 2px 10px; font-size: 12px; }
 image.accent { color: $accent; }
 list.conversations { background-color: transparent; }
@@ -349,7 +350,7 @@ entry.session-title-entry, entry.session-title-entry:focus, entry.session-title-
 entry.session-title-entry text { margin: 0; padding: 0; background: transparent; }
 .session-activity label { font-size: 10px; }
 .transcript-user { padding: 12px 20px; background-color: alpha($panel_alt, 0.6); border-radius: 16px; }
-.transcript-author { font-size: 12px; font-weight: 600; color: $secondary; }
+.transcript-author { font-size: 12px; font-weight: 500; color: $secondary; }
 .transcript-tool-group > title { padding: 8px 0; font-size: 12px; color: $secondary; }
 .transcript-text { font-size: 14px; line-height: 2; }
 /* The session composer: one chat-bubble shell (Cloud's --radius-bubble-lg) around the growing input and Send, with one focus ring. */
@@ -358,7 +359,7 @@ entry.session-title-entry text { margin: 0; padding: 0; background: transparent;
 /* The list's divider: a hairline with a grab area wide enough to drag. */
 paned.chat-split > separator { min-width: 7px; background-color: transparent; background-image: linear-gradient(to right, transparent 3px, $border 3px, $border 4px, transparent 4px); }
 paned.chat-split > separator:hover { background-image: linear-gradient(to right, transparent 2px, $ring 2px, $ring 5px, transparent 5px); }
-label.chat-status { font-size: 10px; font-weight: 600; border-radius: 9px; padding: 0 7px; color: $secondary; background-color: alpha($secondary, 0.14); }
+label.chat-status { font-size: 10px; font-weight: 500; border-radius: 9px; padding: 0 7px; color: $secondary; background-color: alpha($secondary, 0.14); }
 label.chat-status.working, .presence-badge.working { color: $green; background-color: alpha($green, 0.16); }
 label.chat-status.offline { color: $tertiary; background-color: transparent; }
 label.chat-glance { font-size: 12px; color: $secondary; }
@@ -396,14 +397,14 @@ button.session-details-fold:hover { background-color: $hover; color: $text; }
 button.session-details-ask-send { min-width: 26px; min-height: 26px; padding: 0; border: none; border-radius: 6px; }
 button.session-details-ask-key { min-height: 18px; padding: 0 5px; border: 1px solid $border; border-radius: 4px; font-size: 12px; color: $secondary; background: transparent; }
 button.chat-jump { border-radius: 999px; min-width: 36px; min-height: 36px; padding: 0; background-color: $card; border: 1px solid $border; box-shadow: 0 2px 8px rgba(0,0,0,0.35); }
-label.chat-unread { background-color: $accent; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 700; min-width: 8px; }
+label.chat-unread { background-color: $accent; color: #fff; border-radius: 9px; padding: 0 6px; font-size: 11px; font-weight: 500; min-width: 8px; }
 .relay-turn { border-left: 3px solid $accent; padding-left: 10px; }
 .skip-task { background-color: $card; border: 1px solid $border; border-radius: 10px; padding: 12px; }
-label.skip-task-title { font-weight: 600; }
-label.skip-task-fact { font-size: 11px; font-weight: 600; color: $secondary; }
+label.skip-task-title { font-weight: 500; }
+label.skip-task-fact { font-size: 11px; font-weight: 500; color: $secondary; }
 .skip-task-agent { border-top: 1px solid $border; padding-top: 6px; }
-label.skip-task-agent-name { font-weight: 600; }
-label.relay-marker { font-size: 11px; font-weight: 600; color: $accent; }
+label.skip-task-agent-name { font-weight: 500; }
+label.relay-marker { font-size: 11px; font-weight: 500; color: $accent; }
 .chat-working { padding: 4px 2px; }
 .chat-composer { background-color: $card; border: 1px solid $border; border-radius: 20px 20px 20px 3px; padding: 6px 6px 6px 14px; }
 .chat-composer.typing { border-color: $ring; box-shadow: inset 0 0 0 1px $ring; }
@@ -411,7 +412,7 @@ textview.chat-input, textview.chat-input text { background: transparent; color: 
 textview.chat-input { padding-top: 5px; padding-bottom: 5px; }
 textview.home-message-input { font-size: 14px; padding: 0; }
 label.home-message-placeholder { font-size: 14px; }
-.presence-badge { border-radius: 9px; padding: 0 7px; font-size: 10px; font-weight: 600; color: $secondary; background-color: alpha($secondary, 0.14); }
+.presence-badge { border-radius: 9px; padding: 0 7px; font-size: 10px; font-weight: 500; color: $secondary; background-color: alpha($secondary, 0.14); }
 .presence-badge.online { color: $green; background-color: alpha($green, 0.14); }
 .transcript-latest-row { border-top: 1px solid $border; }
 .transcript-latest { background-color: $panel_alt; border: 1px solid $border; border-radius: 18px; padding: 6px 12px; }
@@ -421,7 +422,7 @@ label.home-message-placeholder { font-size: 14px; }
 .transcript-code-block label { color: $code_fg; }
 .transcript-code-block .caption { color: #7c8a9b; }
 .transcript-code { font-size: 12px; padding: 6px; }
-.transcript-heading { font-size: 14px; font-weight: 600; margin-top: 6px; }
+.transcript-heading { font-size: 14px; font-weight: 500; margin-top: 6px; }
 .transcript-heading-one { font-size: 20px; }
 .transcript-heading-two { font-size: 18px; }
 .transcript-quote { border-left: 3px solid $accent; padding-left: 10px; color: $secondary; }
@@ -431,7 +432,7 @@ list.conversations > row:selected { background-color: $selection; color: $text; 
 .table-header { border-bottom: 1px solid $border; padding: 0 10px 5px 10px; }
 .table-divider { background-color: $border; min-width: 1px; margin-top: 2px; margin-bottom: 0; }
 checkbutton:focus:not(:focus-visible), checkbutton:focus:not(:focus-visible) check { outline: none; }
-.agent-tile { background-color: alpha($text, 0.045); border-radius: 8px; min-width: 32px; min-height: 32px; font-size: 11px; font-weight: 700; color: $secondary; }
+.agent-tile { background-color: alpha($text, 0.045); border-radius: 8px; min-width: 32px; min-height: 32px; font-size: 11px; font-weight: 500; color: $secondary; }
 .agent-icon.brand-muse, .agent-tile.brand-muse { background-color: #4091ff; color: #ffffff; }
 .agent-icon.brand-grok, .agent-tile.brand-grok { background-color: #000000; color: #ffffff; border: 1px solid alpha($text, 0.14); }
 .agent-icon.brand-claude, .agent-tile.brand-claude { background-color: #d97757; color: #ffffff; }
@@ -459,7 +460,7 @@ switch.mini slider { min-width: 14px; min-height: 14px; margin: 1px; }
 columnview, listview { background-color: $window; color: $text; }
 columnview > listview > row:hover:not(:disabled) { background-color: $hover; }
 columnview > listview > row:selected { background-color: $selection; color: $text; }
-columnview > header > button { background-color: $window; color: $secondary; border: 0; border-bottom: 1px solid $border; border-radius: 0; font-size: 11px; font-weight: 600; padding: 6px 8px; }
+columnview > header > button { background-color: $window; color: $secondary; border: 0; border-bottom: 1px solid $border; border-radius: 0; font-size: 11px; font-weight: 500; padding: 6px 8px; }
 scrolledwindow, scrolledwindow viewport { background-color: transparent; border: 0; }
 scrolledwindow undershoot, scrolledwindow overshoot { background: none; }
 popover.menu > contents { background-color: $window; color: $text; border: 1px solid $border; }
@@ -471,7 +472,7 @@ tooltip label { color: $text; }
 progressbar trough { background-color: $panel_alt; border: 0; border-radius: 3px; min-height: 4px; }
 progressbar progress { background-color: $accent; border: 0; border-radius: 3px; min-height: 4px; margin: 0; }
 switch { background-color: $switch_off; border: 0; border-radius: 14px; box-shadow: none; }
-switch:checked { background-color: #245580; }
+switch:checked { background-color: #2f7bb0; }
 switch:hover:not(:disabled), switch:focus-visible { outline: 2px solid $ring; outline-offset: 2px; }
 switch:checked slider { background-color: $switch_thumb; }
 switch slider { background-image: none; background-color: $switch_thumb; border: 0; border-radius: 50%; box-shadow: 0 1px 2px alpha(#000000, 0.25); min-width: 16px; min-height: 16px; }
@@ -498,7 +499,7 @@ button.session-filter-remove:hover { background-color: $hover; }
 check, radio { background-image: none; background-color: $input; border: 1px solid $tertiary; color: $accent_text; box-shadow: none; }
 check { border-radius: 4px; }
 /* Checked marks take the brand blue with a white tick in both themes, like the Mac's session checkboxes. */
-check:checked, radio:checked { background-image: none; background-color: #2d6a9c; border-color: #2d6a9c; color: #ffffff; }
+check:checked, radio:checked { background-image: none; background-color: $accent; border-color: $accent; color: #ffffff; }
 check:disabled, radio:disabled { opacity: 0.5; }
 scrollbar { background-color: transparent; border: 0; }
 scrollbar slider { background-color: alpha($secondary, 0.5); border-radius: 8px; min-width: 6px; min-height: 6px; }
@@ -521,12 +522,19 @@ expander title arrow { color: $secondary; }
 .signin-panel button:active:not(:disabled), .signin-panel button:checked { background-color: #d9e6f2; }
 .signin-panel button.link, .signin-panel button.link:hover:not(:disabled), .signin-panel button.link:active:not(:disabled) { background: transparent; border: 0; box-shadow: none; min-height: 0; padding: 0; }
 .signin-panel button.link label { color: #7c8a9b; }
-/* Canonical Agent Relay brand action, independent of workspace accent colors. */
-button.primary { background: #2d6a9c; color: #ffffff; border: 1.5px solid #234969; border-radius: 10px 10px 10px 3px; font-size: 12px; font-weight: 600; box-shadow: none; text-shadow: none; }
-button.primary label { color: #ffffff; }
-button.primary:hover:not(:disabled) { background: #26557e; border-color: #234969; }
-button.primary:active:not(:disabled) { background: shade(#26557e, 0.92); }
-button.primary:focus-visible { outline: 2px solid $ring; outline-offset: 3px; }
+/* The primary action: an ink fill with the surface's color as its label; it inverts with the theme (desktop spec, Part A §6.3). */
+button.primary { background: $text; color: $window; border: none; border-radius: 8px; font-size: 12px; font-weight: 500; box-shadow: none; text-shadow: none; }
+button.primary label { color: $window; }
+button.primary:hover:not(:disabled) { background: mix($text, $window, 0.1); }
+button.primary:active:not(:disabled) { background: mix($text, $window, 0.18); }
+button.primary:disabled { opacity: 0.35; }
+button.primary:focus-visible { outline: 2px solid $ring; outline-offset: 2px; }
+/* The signed-out screens keep the brand action, independent of the theme, until they are restyled. */
+.signin-panel button.primary { background: #2d6a9c; color: #ffffff; border: 1.5px solid #234969; border-radius: 10px 10px 10px 3px; font-weight: 500; }
+.signin-panel button.primary label { color: #ffffff; }
+.signin-panel button.primary:hover:not(:disabled) { background: #26557e; border-color: #234969; }
+.signin-panel button.primary:active:not(:disabled) { background: shade(#26557e, 0.92); }
+.signin-panel button.primary:focus-visible { outline-offset: 3px; }
 /* Authentication buttons follow the website's white provider controls. */
 .signin-panel button.provider-signin { background: #ffffff; color: #0d1a27; border: 1px solid alpha(#0d1a27, 0.14); border-radius: 12px 12px 12px 4px; padding: 0 12px; box-shadow: 0 1px 2px alpha(#0d1a27, 0.12); }
 .signin-panel button.provider-signin label { color: #0d1a27; font-size: 15px; font-weight: 600; }
@@ -539,9 +547,9 @@ button.primary:focus-visible { outline: 2px solid $ring; outline-offset: 3px; }
 .signin-works-caption { font-family: monospace; font-size: 11px; letter-spacing: 0.4px; }
 .signin-divider { min-height: 0; background: transparent; border-top: 1px dashed alpha(#7c8a9b, 0.35); }
 .signin-legal button.link label { font-size: 11px; }
-.loading-bar { background-color: #2d6a9c; border-radius: 2px; }
+.loading-bar { background-color: $accent; border-radius: 2px; }
 .avatar-picture { border-radius: 50%; }
-.placeholder-title { font-size: 15px; font-weight: 600; }
+.placeholder-title { font-size: 15px; font-weight: 500; }
 
 /* Last, so no generic button rule above outranks them. */
 /* The logo is a plain button on the Mac: it returns to Sessions and never shows a hover, pressed or focus box. */
@@ -958,24 +966,34 @@ mod tests {
             let text = css(theme);
             assert!(!text.contains('$'), "{theme:?} leaves a $name");
         }
-        assert!(css(Theme::Dark).contains("#121b28"));
+        assert!(css(Theme::Dark).contains("#0f1b29"));
         assert!(css(Theme::Light).contains("#ffffff"));
     }
 
     #[test]
-    fn primary_buttons_keep_brand_color_and_tail_in_both_themes() {
-        for theme in [Theme::Light, Theme::Dark] {
+    fn primary_buttons_are_ink_and_sign_in_keeps_the_brand() {
+        for (theme, ink, surface) in [
+            (Theme::Light, "#20282e", "#ffffff"),
+            (Theme::Dark, "#edf4fb", "#0f1b29"),
+        ] {
             let css = css(theme);
-            let primary_rules = rules_for(&css, "button.primary");
-            assert_eq!(primary_rules.len(), 1, "Only the global brand rule is tested here");
-            let primary = primary_rules[0];
-            assert!(rules_for(&css, ".settings-content button.text-button.primary label")[0]
-                .contains("color: inherit;"), "Compact settings labels inherit their ink/surface contrast");
-            assert!(primary.contains("background: #2d6a9c;"));
-            assert!(primary.contains("color: #ffffff;"));
-            assert!(primary.contains("border: 1.5px solid #234969;"));
-            assert!(primary.contains("border-radius: 10px 10px 10px 3px;"));
-            assert!(primary.contains("box-shadow: none;"));
+            let primary = rules_for(&css, "button.primary");
+            assert_eq!(primary.len(), 1, "{theme:?}");
+            assert!(primary[0].contains(&format!("background: {ink};")));
+            assert!(primary[0].contains(&format!("color: {surface};")));
+            assert!(primary[0].contains("border-radius: 8px;"));
+            assert!(primary[0].contains("box-shadow: none;"));
+            let brand = rules_for(&css, ".signin-panel button.primary");
+            assert_eq!(brand.len(), 1, "{theme:?}");
+            assert!(brand[0].contains("background: #2d6a9c;"));
+            assert!(brand[0].contains("color: #ffffff;"));
+            assert!(brand[0].contains("border: 1.5px solid #234969;"));
+            assert!(brand[0].contains("border-radius: 10px 10px 10px 3px;"));
+            // The brand rule must follow the generic one to win.
+            assert!(
+                css.find(".signin-panel button.primary {").unwrap()
+                    > css.find("\nbutton.primary {").unwrap()
+            );
         }
     }
 
@@ -1042,7 +1060,7 @@ mod tests {
                     .unwrap()
         );
         assert!(css.contains(
-            ".global-header { min-height: 40px; background: #ffffff; padding: 0 24px; }"
+            ".global-header { min-height: 40px; background: #f6f9fc; padding: 0 24px; }"
         ));
     }
 
@@ -1051,7 +1069,8 @@ mod tests {
         for theme in [Theme::Light, Theme::Dark] {
             let css = css(theme);
             let checked = rules_for(&css, "check:checked");
-            assert!(checked[0].contains("background-color: #2d6a9c;"));
+            let accent = if theme == Theme::Light { "#4a90c2" } else { "#74b8e2" };
+            assert!(checked[0].contains(&format!("background-color: {accent};")));
             let unfocused = rules_for(&css, "checkbutton:focus:not(:focus-visible) check");
             assert!(unfocused[0].contains("outline: none;"));
         }

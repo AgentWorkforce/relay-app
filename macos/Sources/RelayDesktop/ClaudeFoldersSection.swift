@@ -59,7 +59,7 @@ struct ClaudeFoldersSection: View {
                 Text(ClaudeFolders.title).zoomFont(.body, weight: .medium).foregroundStyle(CloudTheme.foreground)
                 Spacer(minLength: 12)
                 Text(Self.summary(folders)).zoomFont(.footnote).foregroundStyle(CloudTheme.secondary)
-                Image(systemName: "chevron.right").zoomFont(size: 11, weight: .semibold)
+                Image(systemName: "chevron.right").zoomFont(size: 11, weight: .medium)
                     .foregroundStyle(CloudTheme.secondary)
                     .rotationEffect(.degrees(isExpanded ? 90 : 0))
                     .accessibilityHidden(true)
@@ -136,7 +136,7 @@ struct ClaudeFoldersSection: View {
                     if cloud {
                         let health = model.status?.claudeCloud
                         Label(ClaudeCloudHealthCopy.label(health), systemImage: healthIcon(health))
-                            .zoomFont(.footnote, weight: .semibold)
+                            .zoomFont(.footnote, weight: .medium)
                             .foregroundStyle(healthColor(health))
                             .zoomPadding(.top, 4)
                         Text(ClaudeCloudHealthCopy.detail(health))
