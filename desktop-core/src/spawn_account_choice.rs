@@ -363,6 +363,7 @@ mod tests {
             path: home.join(name).to_string_lossy().into_owned(),
             state,
             plan: None,
+            email: None,
             windows,
         }
     }
