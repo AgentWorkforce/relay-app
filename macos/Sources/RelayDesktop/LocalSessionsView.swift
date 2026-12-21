@@ -205,8 +205,16 @@ struct LocalSessionsView: View {
 
     @ViewBuilder private var emptyState: some View {
         if rows.isEmpty {
-            Text(model.isLoadingSessions ? "Reading sessions…" : "No sessions match these filters.")
-                .zoomFont(size: 13).foregroundStyle(CloudTheme.secondary).zoomPadding(40)
+            if model.isLoadingSessions {
+                Text("Reading sessions…").zoomFont(size: 13).foregroundStyle(CloudTheme.secondary).zoomPadding(40)
+            } else if model.sessionSearch.trimmingCharacters(in: .whitespaces).isEmpty {
+                SessionsEmptyState(title: WorkspaceSidebarCopy.noSessions, detail: WorkspaceSidebarCopy.noSessionsDetail)
+            } else {
+                SessionsEmptyState(symbol: "magnifyingglass", title: WorkspaceSidebarCopy.noMatches) {
+                    Button(WorkspaceSidebarCopy.clearSearch) { model.sessionSearch = "" }
+                        .buttonStyle(CloudControlStyle(flat: false, height: 28))
+                }
+            }
         }
     }
 
@@ -346,5 +354,36 @@ struct LocalSessionsView: View {
             Spacer()
             Button("Clear") { selection = [] }
         }.buttonStyle(CloudControlStyle(flat: true)).zoomFont(size: 12).zoomPadding(.horizontal, 24).zoomPadding(.vertical, 8).background(CloudTheme.card)
+    }
+}
+
+/// Sessions' empty table: centred title, a line under it, and an action.
+private struct SessionsEmptyState<Action: View>: View {
+    var symbol: String?
+    let title: String
+    var detail: String?
+    @ViewBuilder var action: Action
+
+    var body: some View {
+        VStack(spacing: 8) {
+            if let symbol {
+                Image(systemName: symbol).zoomFont(size: 20).foregroundStyle(CloudTheme.placeholder)
+            }
+            Text(title).zoomFont(size: 14, weight: .medium).foregroundStyle(CloudTheme.foreground)
+            if let detail {
+                Text(detail).zoomFont(size: 13).foregroundStyle(CloudTheme.secondary)
+                    .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
+            }
+            action.zoomPadding(.top, 4)
+        }
+        .zoomFrame(maxWidth: 360)
+        .frame(maxWidth: .infinity)
+        .zoomPadding(.vertical, 48)
+    }
+}
+
+private extension SessionsEmptyState where Action == EmptyView {
+    init(symbol: String? = nil, title: String, detail: String? = nil) {
+        self.init(symbol: symbol, title: title, detail: detail) { EmptyView() }
     }
 }

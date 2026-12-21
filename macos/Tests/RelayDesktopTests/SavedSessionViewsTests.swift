@@ -37,7 +37,8 @@ import XCTest
         XCTAssertEqual(restarted.sessionViewConfiguration, expected)
         restarted.savedSessionViews.delete(id)
         let afterDeletion = model()
-        XCTAssertTrue(afterDeletion.savedSessionViews.views.isEmpty)
+        XCTAssertEqual(afterDeletion.savedSessionViews.views.map(\.name), ["On the relay", "Not uploaded"],
+                       "Only the first run's views remain")
         XCTAssertNil(afterDeletion.savedSessionViews.defaultID)
         XCTAssertEqual(afterDeletion.sessionSearch, "")
         XCTAssertEqual(afterDeletion.sessionGrouping, .thread)
@@ -95,6 +96,22 @@ import XCTest
         XCTAssertTrue(SavedSessionViews(data: Data("broken".utf8)).views.isEmpty)
     }
 
+    func testAFirstRunStartsWithOnTheRelayAndNotUploadedOnce() throws {
+        let suite = "saved-views-starting-\(UUID())"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let app = AppModel(manageSystemServices: false, defaults: defaults)
+        let views = app.savedSessionViews.views
+        XCTAssertEqual(views.map(\.name), ["On the relay", "Not uploaded"])
+        XCTAssertEqual(views.map(\.configuration.search), ["is:on-relay", "upload:local"])
+        XCTAssertEqual(views.map(\.configuration.grouping), [.thread, .machine])
+        XCTAssertNil(app.savedSessionViews.defaultID, "Neither opens at start")
+        XCTAssertEqual(app.sessionSearch, "", "Sessions still opens on all sessions")
+        for view in views { app.savedSessionViews.delete(view.id) }
+        let restarted = AppModel(manageSystemServices: false, defaults: defaults)
+        XCTAssertTrue(restarted.savedSessionViews.views.isEmpty, "Deleted starting views don't come back")
+    }
+
     func testSavingWithoutDefaultKeepsByThreadStartup() throws {
         let suite = "saved-views-no-default-\(UUID())"
         let defaults = UserDefaults(suiteName: suite)!
@@ -104,7 +121,7 @@ import XCTest
         app.sessionGrouping = .project
         app.savedSessionViews.save(name: "Cloud", configuration: app.sessionViewConfiguration, makeDefault: false)
         let restarted = AppModel(manageSystemServices: false, defaults: defaults)
-        XCTAssertEqual(restarted.savedSessionViews.views.count, 1)
+        XCTAssertEqual(restarted.savedSessionViews.views.map(\.name), ["On the relay", "Not uploaded", "Cloud"])
         XCTAssertEqual(restarted.sessionSearch, "")
         XCTAssertEqual(restarted.sessionGrouping, .thread)
     }
