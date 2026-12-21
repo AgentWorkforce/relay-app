@@ -66,6 +66,8 @@ pub struct Shell {
     /// Skip's conversation, at the head of Home.
     pub skip: super::skip_panel::SkipPanel,
     pub home: super::home::HomePage,
+    /// The Orchestrator's Running now panel (spec Part B §3.3).
+    pub running_now: super::running_now::RunningNow,
     pub machine: super::machine_page::MachinePage,
     /// Needs your input.
     pub owner_inbox: super::owner_inbox::OwnerInboxPage,
@@ -182,7 +184,8 @@ impl Shell {
         }
         let skip = super::skip_panel::SkipPanel::build(app);
         let home = super::home::HomePage::build(app, &skip.root);
-        page_stack.add_named(&home.root, Some(Page::Home.stack_name()));
+        let running_now = super::running_now::RunningNow::build(app, &home.root);
+        page_stack.add_named(&running_now.frame, Some(Page::Home.stack_name()));
         let agent_chats = super::agent_chats::AgentChatsPanel::build();
         page_stack.add_named(&agent_chats.root, Some(Page::Sessions.stack_name()));
         app.connect_agent_chats(&agent_chats);
@@ -265,6 +268,7 @@ impl Shell {
             pages,
             skip,
             home,
+            running_now,
             machine,
             owner_inbox,
             agent_chats,

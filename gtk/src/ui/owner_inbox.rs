@@ -125,6 +125,9 @@ impl App {
             self.render_owner_inbox();
         }
         self.render_session_request();
+        if self.page() == Page::Home {
+            self.render_running_now();
+        }
     }
 
     /// Opens the item a notification's link names; false for any other link.
