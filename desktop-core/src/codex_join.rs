@@ -56,6 +56,7 @@ pub(crate) async fn route(
         ));
     }
     let identities = Identities::new(outbound.core.clone());
+    identities.refresh_worker_receipt(&target).await;
     identities.sync_desktop_identities().await;
     if !identities.codex_identity_accepted(&target) {
         // Roster credit can arrive after launch. It cannot supply the
@@ -68,7 +69,7 @@ pub(crate) async fn route(
         });
         if unbound {
             return Ok(deny(
-                "Agent Relay cannot sync this spawned Codex chat because its owner was not verified at launch. Retrying this join cannot establish ownership. Report the blocked task to the agent that started this chat.",
+                "Agent Relay cannot sync this spawned Codex chat because its owner was not verified at launch. Have the launching agent check the launch status, then retry after Desktop sync.",
             ));
         }
         return Ok(deny(

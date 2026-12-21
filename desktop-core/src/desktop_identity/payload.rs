@@ -104,20 +104,131 @@ fn spawn_matches_owner(
     account: &CloudAccount,
     cloud: &CloudWorkspace,
     claimed_node: Option<&str>,
+    receipted: bool,
 ) -> bool {
-    let Some(bound) = spawn.owner.as_ref() else {
-        return false;
-    };
     !spawn.gate_launch
         && claimed_node == Some(spawn.node_id.as_str())
         && Some(owner.user_id.as_str()) == account.user_id.as_deref()
         && owner.workspace_id.as_deref() == Some(account.workspace_id.as_str())
-        && bound.user_id == owner.user_id
-        && bound.workspace_id == account.workspace_id
-        && cloud.workspace_id.as_deref() == Some(bound.relay_workspace_id.as_str())
+        && cloud.workspace_id.is_some()
+        && match &spawn.owner {
+            Some(bound) => {
+                bound.user_id == owner.user_id
+                    && bound.workspace_id == account.workspace_id
+                    && cloud.workspace_id.as_deref() == Some(bound.relay_workspace_id.as_str())
+            }
+            None => receipted,
+        }
+}
+
+struct WorkerContext<'a> {
+    owner: &'a AgentOwner,
+    account: &'a CloudAccount,
+    generation: u64,
+    cloud: &'a CloudWorkspace,
+    claimed_node: Option<&'a str>,
+    support: native::Support,
 }
 
 impl Identities {
+    /// The GET supplies no worker credentials. Ask only for the locally
+    /// enrolled live node, never a node named by a caller.
+    pub(super) fn receipt_queries(&self) -> Option<(String, Vec<String>)> {
+        let node =
+            SpawnNodeEnrollment::live_claimed(&self.status().spawn?, &self.config.app_data_dir)?;
+        let ids = self.store.read(|store| {
+            store
+                .registrations
+                .iter()
+                .filter_map(|reg| {
+                    let s = reg.spawn.as_ref()?;
+                    (reg.missing_since.is_none()
+                        && !s.gate_launch
+                        && s.taken_over_at.is_none()
+                        && s.node_id == node.node_id
+                        && matches!(s.harness.as_str(), "codex" | "claude")
+                        && (1..=256).contains(&s.invocation_id.len()))
+                    .then(|| s.invocation_id.clone())
+                })
+                .collect::<std::collections::BTreeSet<_>>()
+        });
+        (!ids.is_empty()).then(|| (node.node_id, ids.into_iter().collect()))
+    }
+
+    /// The account may already have negotiated capabilities before this
+    /// worker was launched. Refresh missing evidence on the first native
+    /// call rather than waiting for the periodic link refresh.
+    pub(crate) async fn refresh_worker_receipt(&self, target: &Target) {
+        let Some(account) = self.plugins.cloud.account() else {
+            return;
+        };
+        let generation = self.plugins.cloud.identity_sync_generation();
+        let missing = self.store.read(|store| {
+            let Some(reg) = store.registration_for(target) else {
+                return false;
+            };
+            let Some(spawn) = reg.spawn.as_ref() else {
+                return false;
+            };
+            !spawn.gate_launch
+                && spawn.taken_over_at.is_none()
+                && reg.missing_since.is_none()
+                && (spawn.owner.is_none() || spawn.harness == "claude")
+                && !self.state.receipted(
+                    &account,
+                    generation,
+                    reg,
+                    spawn,
+                    &self.machine_prefix,
+                    store.cloud.as_ref().and_then(|c| c.workspace_id.as_deref()),
+                )
+        });
+        if missing && self.receipt_queries().is_some() {
+            self.refresh_mcp_links().await;
+        }
+    }
+
+    fn worker_rows(
+        &self,
+        registration: &Registration,
+        spawn: &SpawnOrigin,
+        token: &Secret,
+        context: WorkerContext<'_>,
+    ) -> Option<Vec<Value>> {
+        let WorkerContext {
+            owner,
+            account,
+            generation,
+            cloud,
+            claimed_node,
+            support,
+        } = context;
+        let receipted = self.state.receipted(
+            account,
+            generation,
+            registration,
+            spawn,
+            &self.machine_prefix,
+            cloud.workspace_id.as_deref(),
+        );
+        if !spawn_matches_owner(spawn, owner, account, cloud, claimed_node, receipted) {
+            return None;
+        }
+        // Scoped workers keep their launch credential even when Cloud supports
+        // credential-bound Claude proofs. They cannot adopt an active alias.
+        if spawn.harness == "claude"
+            && (!receipted || !support.claude || registration.alias.is_some())
+        {
+            return None;
+        }
+        Some(vec![native::spawned_identity(
+            registration,
+            spawn,
+            token,
+            &self.machine_prefix,
+        )?])
+    }
+
     /// The complete identity set this desktop syncs for the account, or
     /// `None` when there is nothing it may send now.
     pub(super) fn sync_payload(
@@ -133,7 +244,7 @@ impl Identities {
         let active_status = status.workspace;
         let claimed_spawn_node = status
             .spawn
-            .filter(|_| support.spawned_native_session && target.is_none())
+            .filter(|_| support.spawned_native_session)
             .and_then(|spawn| SpawnNodeEnrollment::live_claimed(&spawn, &self.config.app_data_dir));
         self.store.read(|store| {
             let source_id = store.desktop_sync_source_id.clone()?;
@@ -209,18 +320,28 @@ impl Identities {
                         return None;
                     }
                     if let Some(spawn) = &registration.spawn {
-                        let owner = store.agent_owners.get(&registration.agent_id)?;
-                        if !spawn_matches_owner(spawn, owner, account, cloud, claimed_spawn_node_id)
-                        {
-                            return None;
-                        }
-                        return native::spawned_codex_identity(
+                        let rows = self.worker_rows(
                             registration,
                             spawn,
                             token,
+                            WorkerContext {
+                                owner: store.agent_owners.get(&registration.agent_id)?,
+                                account,
+                                generation,
+                                cloud,
+                                claimed_node: claimed_spawn_node_id,
+                                support,
+                            },
+                        )?;
+                        if let Some(sender) = claude::Sender::from_rows(
+                            registration,
                             &self.machine_prefix,
-                        )
-                        .map(|identity| vec![identity]);
+                            support,
+                            &rows,
+                        ) {
+                            claude_senders.push(sender);
+                        }
+                        return Some(rows);
                     }
                     let rows =
                         native::identities(registration, token, &self.machine_prefix, support);
