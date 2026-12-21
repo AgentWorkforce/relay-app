@@ -70,10 +70,6 @@ struct WorkspaceShell<Content: View>: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            if model.page.isSettings {
-                Divider().hidden().overlay(CloudTheme.border)
-                WorkspaceStatusBar(relay: relay)
-            }
         }
         .ignoresSafeArea(.container, edges: .top)
         .onChange(of: destination, initial: true) { remember() }
@@ -245,39 +241,6 @@ struct WorkspaceShell<Content: View>: View {
         SidebarRow(title: title, symbol: symbol, icon: icon, selected: selected, count: count, live: live,
                    badge: badge, action: action)
     }
-}
-
-/// The window's footer: the machine's session count and live agents. Its
-/// own view, so a count changing re-renders only it.
-struct WorkspaceStatusBar: View {
-    @Environment(AppModel.self) private var model
-    var relay: RelayModel
-
-    var body: some View {
-        let _ = BodyEvaluations.record("WorkspaceStatusBar")
-        HStack(spacing: 4) {
-            Text(model.localSessionCountText)
-                .foregroundStyle(CloudTheme.secondary)
-                .zoomPadding(.horizontal, 8)
-            Spacer(minLength: 8)
-            Button { model.showLocalSessions(search: "is:active is:on-relay") } label: {
-                HStack(spacing: 6) {
-                    Circle().fill(liveRelayCount > 0 ? CloudTheme.success : CloudTheme.secondary)
-                        .zoomFrame(width: 6, height: 6).accessibilityHidden(true)
-                    Text("Live Agents on Relay: \(liveRelayCount)")
-                }
-                .zoomPadding(.horizontal, 8).zoomFrame(height: 22)
-            }
-            .buttonStyle(NavButtonStyle(kind: .icon))
-            .help("Show live sessions on the relay")
-
-        }
-        .zoomFont(size: 11)
-        .zoomPadding(.horizontal, 6).zoomFrame(height: 28)
-        .background(CloudTheme.card)
-    }
-
-    private var liveRelayCount: Int { relay.liveOnRelayCount }
 }
 
 /// Whether messages and uploads can flow, shown by the header's account dot.

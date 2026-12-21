@@ -66,7 +66,7 @@ impl App {
                     Err(_) => state.request_log_error = Some("Request log unavailable. The background service may need to be updated or restarted.".into()),
                 }
             });
-            app.render_status_bar();
+            app.render_status_notices();
             if app.page() == Page::Settings(Pane::Diagnostics) { app.render_settings(); }
         });
     }
@@ -181,7 +181,7 @@ impl App {
             Page::Settings(pane) if !busy => self.render_uploader_settings(pane),
             _ => {}
         }
-        self.render_status_bar();
+        self.render_status_notices();
         if self.page().section() == Section::Mine {
             self.render_sidebar();
         }

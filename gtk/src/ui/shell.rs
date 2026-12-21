@@ -20,8 +20,6 @@ mod history;
 mod navigation;
 mod notices;
 mod providers;
-mod status_bar;
-use status_bar::status_bar;
 mod upgrade_notice;
 
 /// The shell's widgets that change after it is built.
@@ -53,14 +51,9 @@ pub struct Shell {
     pub topbar_search: RefCell<Option<(gtk::SearchEntry, Page)>>,
     pub page_error: gtk::Label,
     pub page_stack: gtk::Stack,
-    pub session_summary: gtk::Box,
-    status_bar: gtk::Box,
-    status_separator: gtk::Separator,
     pub upgrade_notice: gtk::Box,
     /// The notice's title and message, set for its reason.
     pub upgrade_text: (gtk::Label, gtk::Label),
-    pub relay_count_dot: Dot,
-    pub relay_count_text: gtk::Label,
     pub settings: SettingsPage,
     pub pages: Pages,
     /// Skip's conversation, at the head of Home.
@@ -215,13 +208,6 @@ impl Shell {
         let (upgrade_notice, upgrade_text) = upgrade_notice::build(app);
         root.append(&upgrade_notice);
 
-        let status_separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-        root.append(&status_separator);
-        let (bar, relay_count_dot, relay_count_text) = status_bar(app);
-        widgets::pad(&pages.sessions.count, 0, Some(8), None);
-        let session_summary = hbox(4, &[]);
-        session_summary.append(&pages.sessions.count);
-        bar.prepend(&session_summary);
         let page_error = text("⚠ Needs attention", &["warn"]);
         page_error.set_visible(false);
         widgets::pad(&page_error, 0, Some(8), None);
@@ -232,7 +218,6 @@ impl Shell {
             .connect_released(move |_, _, _, _| error_app.show_status_problems(&error_label));
         page_error.add_controller(error_click);
         main.insert_child_after(&page_error, Some(&topbar_separator));
-        root.append(&bar);
         root.set_hexpand(true);
         let frame = hbox(0, &[]);
         frame.append(&root);
@@ -257,13 +242,8 @@ impl Shell {
             topbar_search: RefCell::new(None),
             page_error,
             page_stack,
-            session_summary,
-            status_bar: bar,
-            status_separator,
             upgrade_notice,
             upgrade_text,
-            relay_count_dot,
-            relay_count_text,
             settings,
             pages,
             skip,
@@ -362,17 +342,13 @@ impl App {
 
     // Rendering.
 
-    /// The shared header, settings navigation, page heading and status bar.
+    /// The shared header, settings navigation, page heading and notices.
     pub fn render_chrome(&self) {
         let Some(shell) = self.shell() else {
             return;
         };
         let page = self.page();
         let section = page.section();
-        shell.status_bar.set_visible(section == Section::Settings);
-        shell
-            .status_separator
-            .set_visible(section == Section::Settings);
         shell.navigation.record(self);
         shell
             .settings_back
@@ -383,7 +359,7 @@ impl App {
         self.render_breadcrumbs();
         self.render_sidebar();
         self.render_topbar();
-        self.render_status_bar();
+        self.render_status_notices();
         self.render_account_button(&shell);
         self.render_skip_panel();
     }
@@ -515,33 +491,12 @@ impl App {
         }
     }
 
-    pub fn render_status_bar(&self) {
+    /// The notices the status asks for: signing in again, upgrades and
+    /// problems.
+    pub fn render_status_notices(&self) {
         let Some(shell) = self.shell() else {
             return;
         };
         self.render_notices(&shell);
-        let on_relay = self.with_state(|state| {
-            state
-                .local_sessions
-                .iter()
-                .filter(|session| session.live && session.registration.is_some())
-                .count()
-        });
-        shell
-            .pages
-            .sessions
-            .count
-            .set_text(&self.with_state(|state| state.local_session_count_text()));
-        shell.relay_count_dot.set(
-            Some(if on_relay > 0 {
-                widgets::Color::Green
-            } else {
-                widgets::Color::Grey
-            }),
-            true,
-        );
-        shell
-            .relay_count_text
-            .set_text(&format!("Live Agents on Relay: {on_relay}"));
     }
 }

@@ -153,11 +153,6 @@ button.header-account { padding: 0; min-height: 34px; box-shadow: none; border: 
 .page-scope { font-size: 15px; color: $secondary; }
 .page-subtitle { font-size: 11px; color: $secondary; }
 
-.statusbar { background-color: $panel; min-height: 28px; padding: 0 6px; }
-.statusbar button { background: transparent; border: 0; box-shadow: none; padding: 0 8px; min-height: 22px; border-radius: 6px; }
-.statusbar button.status-icon { padding: 0; min-width: 22px; }
-.statusbar button:hover:not(:disabled) { background-color: $hover; }
-.statusbar label { font-size: 11px; }
 
 button.header-tab { min-height: 44px; padding: 0 8px; border-radius: 0; border: 0; border-bottom: 2px solid transparent; box-shadow: none; background: transparent; color: $secondary; }
 button.header-tab:hover:not(:disabled) { color: $text; border-bottom-color: $border; }

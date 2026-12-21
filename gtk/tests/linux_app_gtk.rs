@@ -1938,36 +1938,20 @@ fn paired_reads_asked_again_mid_read_each_read_once_more(runtime: &tokio::runtim
     }
 }
 
-fn footer_totals_ignore_pagination_and_the_core_invalidating_refreshes(
-    runtime: &tokio::runtime::Runtime,
-) {
+/// The window has no status bar (desktop design Part A §7), and the core
+/// invalidating the uploader reads its status again.
+fn no_status_bar_and_the_core_invalidating_refreshes(runtime: &tokio::runtime::Runtime) {
     let case = Case::new(runtime);
-    let mut status = uploader();
-    status["sessions"]["total"] = json!(12345);
-    case.answer(
-        "uploader.status",
-        check::<agent_relay_desktop_core::contract::method::UploaderStatus>(status),
-    );
     case.sign_in();
     case.pump(|case| !case.app.with_state(|state| state.busy));
     let shell = case.app.shell().unwrap();
-    case.app.set_session_search("no matching sessions");
-    case.settle();
-    case.app.render_status_bar();
-    assert_eq!(
-        shell.pages.sessions.count.text(),
-        "12345 sessions on this machine"
-    );
-    let bar = shell.session_summary.parent().unwrap();
-    walk(&bar, &mut |widget| {
-        assert_ne!(widget.widget_name(), "app-status");
-        assert_ne!(widget.widget_name(), "status-update");
-    });
-    assert!(buttons(&bar, "Pause messages and uploads").is_empty());
-    assert!(shell.relay_count_dot.widget.has_css_class("dot-green"));
-    case.app.update_state(|state| state.local_sessions.clear());
-    case.app.render_status_bar();
-    assert!(shell.relay_count_dot.widget.has_css_class("dot-grey"));
+    for page in [Page::Sessions, Page::Settings(Pane::Account)] {
+        case.app.go(page);
+        case.settle();
+        assert!(!labels(&shell.root)
+            .iter()
+            .any(|label| label.starts_with("Live Agents on Relay") || label.ends_with("on this machine")));
+    }
     case.settle();
     let before = case.called("uploader.status").len();
     case.emit("invalidated", json!({"what": "uploader"}));
@@ -3576,7 +3560,7 @@ fn request_failures_link_to_exact_entry(runtime: &tokio::runtime::Runtime) {
     case.app.refresh_request_log();
     case.pump(|case| case.app.with_state(|state| state.request_failure.is_some()));
     let shell = case.app.shell().unwrap();
-    assert!(!labels(&shell.session_summary.parent().unwrap())
+    assert!(!labels(&shell.root)
         .iter()
         .any(|label| label.contains("request failed")));
     case.app.open_failed_request();
@@ -3621,10 +3605,6 @@ fn request_failures_link_to_exact_entry(runtime: &tokio::runtime::Runtime) {
         "Settings content is centered in the available width");
     case.app.refresh_request_log();
     case.pump(|case| !case.app.with_state(|state| state.reading_requests));
-    assert_eq!(
-        shell.pages.sessions.count.text(),
-        "2 sessions on this machine"
-    );
     case.core
         .answer("diagnostics.requests", json!({"entries":[]}));
     case.app.refresh_request_log();
@@ -6668,8 +6648,8 @@ const TESTS: &[(&str, Test)] = &[
         paired_reads_asked_again_mid_read_each_read_once_more,
     ),
     (
-        "footer_totals_ignore_pagination_and_the_core_invalidating_refreshes",
-        footer_totals_ignore_pagination_and_the_core_invalidating_refreshes,
+        "no_status_bar_and_the_core_invalidating_refreshes",
+        no_status_bar_and_the_core_invalidating_refreshes,
     ),
     (
         "typing_in_search_survives_a_status_refresh",
