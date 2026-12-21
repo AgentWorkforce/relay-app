@@ -3,6 +3,40 @@
 //! Orchestrator when nothing does.
 
 pub const COMMAND_MENU_PLACEHOLDER: &str = "Jump to a session…";
+/// In Settings (spec Part A §5.2).
+pub const COMMAND_MENU_SETTINGS_PLACEHOLDER: &str = "Find a setting…";
+pub const COMMAND_MENU_SETTINGS: &str = "Settings";
+
+/// What Find a setting searches: each page, then its rows, by the titles
+/// they show, with the key of their page. The Mac's
+/// `CommandMenu.settingsIndex` lists the same.
+pub const SETTINGS_INDEX: &[(&str, &str)] = &[
+    ("General", "general"), ("Appearance", "general"), ("Text size", "general"),
+    ("Open at login", "general"), ("Keep agents connected after you quit", "general"),
+    ("Agents", "tools"),
+    ("Messages", "relay"), ("Let sessions put themselves on the relay", "relay"),
+    ("Starting agents", "starting"),
+    ("Sharing & privacy", "sharing"), ("Automatically connect sessions to Relay", "sharing"),
+    ("Upload policy", "sharing"), ("Share diagnostics", "sharing"), ("Keep session history", "sharing"),
+    ("Account", "account"), ("Account health", "account"), ("Workspace", "account"), ("Log out…", "account"),
+    ("Updates", "about"), ("Automatically check for updates", "about"), ("Include beta releases", "about"),
+    ("Diagnostics", "diagnostics"),
+];
+
+/// A Settings page's name in the sidebar, by its key.
+pub fn settings_page_name(page: &str) -> &'static str {
+    match page {
+        "general" => "General",
+        "tools" => "Agents",
+        "relay" => "Messages",
+        "starting" => "Starting agents",
+        "sharing" => "Sharing & privacy",
+        "account" => "Account",
+        "about" => "Updates",
+        "diagnostics" => "Diagnostics",
+        _ => "",
+    }
+}
 pub const COMMAND_MENU_GO_TO: &str = "Go to";
 pub const COMMAND_MENU_SESSIONS: &str = "Sessions";
 pub const COMMAND_MENU_ORCHESTRATOR: &str = "Orchestrator";
@@ -30,6 +64,8 @@ pub enum CommandMenuItem {
     Sessions,
     Session(CommandMenuSession),
     Ask(String),
+    /// A setting's row title, and the key of the Settings page it is on.
+    Setting(&'static str, &'static str),
 }
 
 impl CommandMenuItem {
@@ -40,12 +76,14 @@ impl CommandMenuItem {
             CommandMenuItem::Sessions => COMMAND_MENU_SESSIONS.into(),
             CommandMenuItem::Session(session) => session.title.clone(),
             CommandMenuItem::Ask(query) => command_menu_ask(query),
+            CommandMenuItem::Setting(label, _) => (*label).into(),
         }
     }
 
     pub fn hint(&self) -> &str {
         match self {
             CommandMenuItem::Session(session) => &session.hint,
+            CommandMenuItem::Setting(_, page) => settings_page_name(page),
             _ => "",
         }
     }
@@ -98,6 +136,25 @@ pub fn command_menu_groups(
     groups
 }
 
+/// Find a setting: the rows whose title or page contains `query`.
+pub fn command_menu_setting_groups(query: &str) -> Vec<CommandMenuGroup> {
+    let needle = query.trim().to_lowercase();
+    let items: Vec<_> = SETTINGS_INDEX
+        .iter()
+        .filter(|(label, page)| {
+            needle.is_empty()
+                || label.to_lowercase().contains(&needle)
+                || settings_page_name(page).to_lowercase().contains(&needle)
+        })
+        .map(|(label, page)| CommandMenuItem::Setting(label, page))
+        .collect();
+    if items.is_empty() {
+        Vec::new()
+    } else {
+        vec![CommandMenuGroup { title: COMMAND_MENU_SETTINGS, items }]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +164,16 @@ mod tests {
             CommandMenuSession { id: "a".into(), title: "Fix login".into(), hint: "@api-work".into(), source: "codex".into() },
             CommandMenuSession { id: "b".into(), title: "Docs".into(), hint: String::new(), source: "claude".into() },
         ]
+    }
+
+    #[test]
+    fn find_a_setting_searches_titles_and_pages() {
+        let items: Vec<_> = command_menu_setting_groups("beta").into_iter().flat_map(|g| g.items).collect();
+        assert_eq!(items, [CommandMenuItem::Setting("Include beta releases", "about")]);
+        assert_eq!(items[0].hint(), "Updates");
+        assert!(command_menu_setting_groups("sharing")[0].items.contains(&CommandMenuItem::Setting("Upload policy", "sharing")));
+        assert!(command_menu_setting_groups("zzz").is_empty());
+        assert_eq!(command_menu_setting_groups("")[0].items.len(), SETTINGS_INDEX.len());
     }
 
     #[test]
