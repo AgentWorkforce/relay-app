@@ -585,3 +585,6 @@ pub(crate) fn for_account(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod choice_tests;

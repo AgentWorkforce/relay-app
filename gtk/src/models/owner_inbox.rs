@@ -6,7 +6,7 @@
 
 use crate::bridge::{CoreError, Failure};
 use agent_relay_desktop_core::contract::owner_inbox::{
-    OwnerInboxItem, OwnerInboxKind, OwnerInboxState,
+    OwnerInboxChoice, OwnerInboxItem, OwnerInboxKind, OwnerInboxState,
 };
 use agent_relay_node::relay::protocol::ErrorKind;
 use chrono::{DateTime, Utc};
@@ -39,6 +39,11 @@ pub const OWNER_INBOX_APPROVAL: &str = "Approval";
 pub const OWNER_INBOX_UNKNOWN_AGENT: &str = "An agent";
 pub const OWNER_INBOX_ACTIONS: &str = "Wants to run";
 pub const OWNER_INBOX_SINGLE_USE: &str = "Approval covers one use.";
+pub const OWNER_INBOX_YES: &str = "Yes";
+pub const OWNER_INBOX_NO: &str = "No";
+pub const OWNER_INBOX_SUBMIT: &str = "Submit";
+pub const OWNER_INBOX_OTHER_PLACEHOLDER: &str = "Or type another answer";
+pub const OWNER_INBOX_SESSION: &str = "session";
 
 /// The link a notification opens an item with; desktop-core's
 /// `owner_inbox::LINK`.
@@ -113,6 +118,8 @@ pub struct OwnerInboxData {
     pub sending: Option<String>,
     /// "Request expired", or why the last action failed.
     pub notice: Option<String>,
+    /// The choices ticked on the open multi-select question, by id.
+    pub picked: Vec<String>,
 }
 
 impl OwnerInboxData {
@@ -151,6 +158,7 @@ impl OwnerInboxData {
             .is_some_and(|open| self.item(open).is_none())
         {
             self.open = None;
+            self.picked.clear();
         }
         changed
     }
@@ -241,6 +249,9 @@ impl OwnerInboxData {
         if !self.filter.shows(kind) {
             self.filter = OwnerInboxFilter::All;
         }
+        if self.open.as_deref() != Some(request_id) {
+            self.picked.clear();
+        }
         self.open = Some(request_id.to_string());
         self.notice = None;
         true
@@ -256,9 +267,19 @@ impl OwnerInboxData {
         }
         if self.open.as_deref() == Some(request_id) {
             self.open = None;
+            self.picked.clear();
         }
         if self.sending.as_deref() == Some(request_id) {
             self.sending = None;
+        }
+    }
+
+    /// Ticks or unticks one of the open question's choices.
+    pub fn toggle_choice(&mut self, choice_id: &str) {
+        if let Some(at) = self.picked.iter().position(|id| id == choice_id) {
+            self.picked.remove(at);
+        } else {
+            self.picked.push(choice_id.to_string());
         }
     }
 
@@ -363,6 +384,103 @@ pub fn owner_inbox_requester(item: &OwnerInboxItem) -> &str {
 /// Whether an answer can be sent: 1 to 4000 characters, not only spaces.
 pub fn owner_inbox_answer_ok(answer: &str) -> bool {
     !answer.trim().is_empty() && answer.chars().count() <= OWNER_INBOX_MAX_ANSWER
+}
+
+/// How a question is answered in the window.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum OwnerInboxAnswerStyle<'a> {
+    /// In words only, as before choices.
+    Text,
+    /// An exact yes/no pair: big Yes and No buttons.
+    YesNo {
+        yes: &'a OwnerInboxChoice,
+        no: &'a OwnerInboxChoice,
+    },
+    /// One button per choice, in order; a tap answers.
+    Pick,
+    /// A tick box per choice and Submit.
+    Tick,
+}
+
+/// The choice-id pairs that read as yes and no. Only ids decide: a label
+/// is the agent's free text.
+const YES_NO_IDS: [(&str, &str); 3] = [("yes", "no"), ("approve", "deny"), ("allow", "deny")];
+
+/// How `item` is answered: its choices decide, and a question without
+/// any is answered in words. `allow_other` adds the text field to any of
+/// them. The Mac's `OwnerInbox.answerStyle` matches.
+pub fn owner_inbox_answer_style(item: &OwnerInboxItem) -> OwnerInboxAnswerStyle<'_> {
+    if item.kind != OwnerInboxKind::Question || item.choices.is_empty() {
+        return OwnerInboxAnswerStyle::Text;
+    }
+    if item.multi_select {
+        return OwnerInboxAnswerStyle::Tick;
+    }
+    if let [first, second] = item.choices.as_slice() {
+        let (a, b) = (
+            first.id.to_ascii_lowercase(),
+            second.id.to_ascii_lowercase(),
+        );
+        for (yes, no) in YES_NO_IDS {
+            if a == yes && b == no {
+                return OwnerInboxAnswerStyle::YesNo {
+                    yes: first,
+                    no: second,
+                };
+            }
+            if a == no && b == yes {
+                return OwnerInboxAnswerStyle::YesNo {
+                    yes: second,
+                    no: first,
+                };
+            }
+        }
+    }
+    OwnerInboxAnswerStyle::Pick
+}
+
+/// Where the question was asked: "Codex · session 019b2f4e… · Bash ·
+/// relay-app". `None` when the site said nothing. The Mac's
+/// `OwnerInbox.sourceLine` matches.
+pub fn owner_inbox_source_line(item: &OwnerInboxItem) -> Option<String> {
+    let source = item.source.as_ref()?;
+    let mut parts = Vec::new();
+    if let Some(harness) = &source.harness {
+        parts.push(owner_inbox_harness_name(harness));
+    }
+    if let Some(session) = &source.session_id {
+        let short: String = session.chars().take(8).collect();
+        let more = if session.chars().count() > 8 {
+            "…"
+        } else {
+            ""
+        };
+        parts.push(format!("{OWNER_INBOX_SESSION} {short}{more}"));
+    }
+    parts.extend(source.tool.clone());
+    parts.extend(source.cwd_label.clone());
+    (!parts.is_empty()).then(|| parts.join(" · "))
+}
+
+/// A harness as people name it; one this build does not know, as sent.
+pub fn owner_inbox_harness_name(harness: &str) -> String {
+    let known = match harness
+        .to_ascii_lowercase()
+        .replace(['-', ' '], "_")
+        .as_str()
+    {
+        "codex" => "Codex",
+        "claude" | "claude_code" => "Claude Code",
+        "cursor" => "Cursor",
+        "copilot" => "Copilot",
+        "devin" => "Devin",
+        "gemini" => "Gemini",
+        "grok" => "Grok",
+        "opencode" | "open_code" => "OpenCode",
+        "antigravity" => "Antigravity",
+        _ => return harness.to_string(),
+    };
+    known.to_string()
 }
 
 #[cfg(test)]

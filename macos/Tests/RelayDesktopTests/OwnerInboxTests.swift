@@ -197,6 +197,11 @@ final class OwnerInboxTests: XCTestCase {
                                        "severity": item.severity.rawValue, "requester_name": item.requesterName ?? "",
                                        "actions": [Any](), "created_at": item.createdAt, "alerted": false]
              if let question = item.question { row["question"] = question }
+             if !item.choices.isEmpty {
+                 row["choices"] = item.choices.map { ["id": $0.id, "label": $0.label] }
+                 row["multi_select"] = item.multiSelect
+                 row["allow_other"] = item.allowOther
+             }
              return row
          }]
     }
@@ -439,4 +444,82 @@ extension OwnerInboxTests {
         list.settle("new")
         XCTAssertTrue(list.shown.contains { $0.requestId == "old" })
     }
+
+    // MARK: Choices
+
+    private static func asking(_ choices: [(String, String)], multi: Bool = false, other: Bool = false,
+                               id: String = "huq_choices001") -> OwnerInboxItem {
+        OwnerInboxItem(alerted: false, allowOther: other,
+                       choices: choices.map { OwnerInboxChoice(id: $0.0, label: $0.1) },
+                       createdAt: "2026-12-21T10:00:00Z", kind: .question, multiSelect: multi,
+                       question: "Synthetic question?", requestId: id, requesterName: "builder", severity: .urgent)
+    }
+
+    func testOnlyAnExactYesNoIdPairGetsYesAndNo() {
+        for (a, b) in [("yes", "no"), ("no", "yes"), ("approve", "deny"), ("deny", "allow"), ("YES", "No")] {
+            guard case .yesNo(let yes, let no) = OwnerInbox.answerStyle(Self.asking([(a, "First"), (b, "Second")])) else {
+                return XCTFail("\(a)/\(b) is yes/no")
+            }
+            XCTAssertTrue(["yes", "approve", "allow"].contains(yes.id.lowercased()))
+            XCTAssertTrue(["no", "deny"].contains(no.id.lowercased()))
+        }
+        for choices in [[("a", "Yes"), ("b", "No")], [("yes", "Yes"), ("maybe", "Maybe")],
+                        [("approve", "Approve"), ("no", "No")], [("yes", "Yes"), ("no", "No"), ("later", "Later")]] {
+            XCTAssertEqual(OwnerInbox.answerStyle(Self.asking(choices)), .pick)
+        }
+        XCTAssertEqual(OwnerInbox.answerStyle(Self.asking([("yes", "Yes"), ("no", "No")], multi: true)), .tick)
+        XCTAssertEqual(OwnerInbox.answerStyle(Self.asking([])), .text)
+    }
+
+    func testTheSourceLineNamesTheHarnessAndAShortSession() throws {
+        let json = #"{"kind":"question","request_id":"huq_choices001","severity":"normal","created_at":"2026-12-21T10:00:00Z","alerted":false,"source":{"harness":"codex","session_id":"019b2f4e-77aa-4c1d","tool":"request_user_input","cwd_label":"relay-app"}}"#
+        let item = try JSONDecoder().decode(OwnerInboxItem.self, from: Data(json.utf8))
+        XCTAssertEqual(OwnerInbox.sourceLine(item), "Codex · session 019b2f4e… · request_user_input · relay-app")
+        XCTAssertEqual(item.choices, [])
+        XCTAssertFalse(item.multiSelect)
+        XCTAssertFalse(item.allowOther)
+        XCTAssertNil(OwnerInbox.sourceLine(Self.asking([])))
+        XCTAssertEqual(OwnerInbox.harnessName("some-new-cli"), "some-new-cli")
+    }
+
+    func testChoicesAreSentAsIdsThroughTheCore() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let lock = NSLock()
+        let yesNo = Self.asking([("yes", "Yes"), ("no", "No")], id: "huq_yesno00001")
+        let several = Self.asking([("lint", "Lint"), ("test", "Test"), ("docs", "Docs")], multi: true, other: true,
+                                  id: "huq_several0001")
+        var held = [yesNo, several]
+        var revision = 1
+        core.on("owner_inbox.status") { _ in lock.withLock { Self.listing(held, revision) } }
+        core.on("owner_inbox.answer") { params in
+            lock.withLock {
+                held.removeAll { $0.requestId == params["request_id"] as? String }
+                revision += 1
+                return Self.listing(held, revision)
+            }
+        }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        await inbox.refresh()
+        XCTAssertEqual(inbox.list.item(yesNo.requestId)?.choices.map(\.id), ["yes", "no"])
+
+        await inbox.answerChoice(yesNo.requestId, "no")
+        var sent = try XCTUnwrap(core.lastParams("owner_inbox.answer"))
+        XCTAssertEqual(sent["request_id"] as? String, yesNo.requestId)
+        XCTAssertEqual(sent["choice_ids"] as? [String], ["no"])
+        XCTAssertTrue(sent["answer"] == nil || sent["answer"] is NSNull)
+        XCTAssertEqual(inbox.count, 1)
+
+        inbox.toggle(several.requestId)
+        inbox.toggleChoice("docs")
+        inbox.toggleChoice("lint")
+        inbox.answer = "typed but not sent with the choices"
+        await inbox.submitChoices(several.requestId)
+        sent = try XCTUnwrap(core.lastParams("owner_inbox.answer"))
+        XCTAssertEqual(sent["choice_ids"] as? [String], ["docs", "lint"])
+        XCTAssertTrue(sent["answer"] == nil || sent["answer"] is NSNull)
+        XCTAssertEqual(inbox.count, 0)
+        XCTAssertTrue(inbox.list.picked.isEmpty)
+    }
+
 }

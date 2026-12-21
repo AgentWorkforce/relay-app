@@ -6974,31 +6974,74 @@ public struct OrganizationPolicyState: Codable, Equatable, Hashable, Sendable {
 }
 
 public struct OwnerInboxAnswerParams: Codable, Equatable, Hashable, Sendable {
-    /// 1 to 4000 characters.
-    public let answer: String
+    /// The answer in words: 1 to 4000 characters. Needed for a question
+    /// without choices; with choices, only when it allows another answer.
+    public let answer: String?
+    /// The ids of the picked choices, from the listed item's `choices`:
+    /// exactly one unless it is `multi_select`.
+    public let choiceIds: [String]
     /// The question's `huq_…` id.
     public let requestId: String
 
-    public init(answer: String, requestId: String) {
+    public init(answer: String? = nil, choiceIds: [String] = [], requestId: String) {
         self.answer = answer
+        self.choiceIds = choiceIds
         self.requestId = requestId
     }
 
     enum CodingKeys: String, CodingKey {
         case answer
+        case choiceIds = "choice_ids"
         case requestId = "request_id"
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.answer = try c.decode(String.self, forKey: .answer)
+        self.answer = try c.decodeIfPresent(String.self, forKey: .answer)
+        self.choiceIds = try c.decodeIfPresent([String].self, forKey: .choiceIds) ?? []
         self.requestId = try c.decode(String.self, forKey: .requestId)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encode(self.answer, forKey: .answer)
+        try c.encodeIfPresent(self.answer, forKey: .answer)
+        try c.encode(self.choiceIds, forKey: .choiceIds)
         try c.encode(self.requestId, forKey: .requestId)
+    }
+}
+
+/// One of a question's ready answers, in the order the agent gave them.
+public struct OwnerInboxChoice: Codable, Equatable, Hashable, Sendable {
+    /// More about the choice, shown under its label.
+    public let description: String?
+    /// What the answer sends: 1 to 64 ASCII letters, digits, `_` or `-`.
+    public let id: String
+    public let label: String
+
+    public init(description: String? = nil, id: String, label: String) {
+        self.description = description
+        self.id = id
+        self.label = label
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case description
+        case id
+        case label
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.description = try c.decodeIfPresent(String.self, forKey: .description)
+        self.id = try c.decode(String.self, forKey: .id)
+        self.label = try c.decode(String.self, forKey: .label)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.description, forKey: .description)
+        try c.encode(self.id, forKey: .id)
+        try c.encode(self.label, forKey: .label)
     }
 }
 
@@ -7076,11 +7119,18 @@ public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
     public let actions: [JSONValue]
     /// A system notification was requested for this item.
     public let alerted: Bool
+    /// An answer in words may be sent besides (or instead of) `choices`.
+    public let allowOther: Bool
+    /// A question's ready answers, in order; empty for a question answered
+    /// in words only (and for every approval request).
+    public let choices: [OwnerInboxChoice]
     /// RFC 3339, as the site sent it.
     public let createdAt: String
     /// When an approval request expires (RFC 3339).
     public let expiresAt: String?
     public let kind: OwnerInboxKind
+    /// More than one of `choices` may be picked.
+    public let multiSelect: Bool
     /// An approval request's note from the agent.
     public let note: String?
     /// A question's text.
@@ -7093,13 +7143,18 @@ public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
     public let severity: OwnerInboxSeverity
     /// Whether an approval is used up by one action.
     public let singleUse: Bool?
+    /// Where the question was asked.
+    public let source: OwnerInboxSource?
 
-    public init(actions: [JSONValue] = [], alerted: Bool, createdAt: String, expiresAt: String? = nil, kind: OwnerInboxKind, note: String? = nil, question: String? = nil, requestId: String, requesterAgentId: String? = nil, requesterName: String? = nil, severity: OwnerInboxSeverity, singleUse: Bool? = nil) {
+    public init(actions: [JSONValue] = [], alerted: Bool, allowOther: Bool = false, choices: [OwnerInboxChoice] = [], createdAt: String, expiresAt: String? = nil, kind: OwnerInboxKind, multiSelect: Bool = false, note: String? = nil, question: String? = nil, requestId: String, requesterAgentId: String? = nil, requesterName: String? = nil, severity: OwnerInboxSeverity, singleUse: Bool? = nil, source: OwnerInboxSource? = nil) {
         self.actions = actions
         self.alerted = alerted
+        self.allowOther = allowOther
+        self.choices = choices
         self.createdAt = createdAt
         self.expiresAt = expiresAt
         self.kind = kind
+        self.multiSelect = multiSelect
         self.note = note
         self.question = question
         self.requestId = requestId
@@ -7107,14 +7162,18 @@ public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
         self.requesterName = requesterName
         self.severity = severity
         self.singleUse = singleUse
+        self.source = source
     }
 
     enum CodingKeys: String, CodingKey {
         case actions
         case alerted
+        case allowOther = "allow_other"
+        case choices
         case createdAt = "created_at"
         case expiresAt = "expires_at"
         case kind
+        case multiSelect = "multi_select"
         case note
         case question
         case requestId = "request_id"
@@ -7122,15 +7181,19 @@ public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
         case requesterName = "requester_name"
         case severity
         case singleUse = "single_use"
+        case source
     }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.actions = try c.decodeIfPresent([JSONValue].self, forKey: .actions) ?? []
         self.alerted = try c.decode(Bool.self, forKey: .alerted)
+        self.allowOther = try c.decodeIfPresent(Bool.self, forKey: .allowOther) ?? false
+        self.choices = try c.decodeIfPresent([OwnerInboxChoice].self, forKey: .choices) ?? []
         self.createdAt = try c.decode(String.self, forKey: .createdAt)
         self.expiresAt = try c.decodeIfPresent(String.self, forKey: .expiresAt)
         self.kind = try c.decode(OwnerInboxKind.self, forKey: .kind)
+        self.multiSelect = try c.decodeIfPresent(Bool.self, forKey: .multiSelect) ?? false
         self.note = try c.decodeIfPresent(String.self, forKey: .note)
         self.question = try c.decodeIfPresent(String.self, forKey: .question)
         self.requestId = try c.decode(String.self, forKey: .requestId)
@@ -7138,15 +7201,19 @@ public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
         self.requesterName = try c.decodeIfPresent(String.self, forKey: .requesterName)
         self.severity = try c.decode(OwnerInboxSeverity.self, forKey: .severity)
         self.singleUse = try c.decodeIfPresent(Bool.self, forKey: .singleUse)
+        self.source = try c.decodeIfPresent(OwnerInboxSource.self, forKey: .source)
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(self.actions, forKey: .actions)
         try c.encode(self.alerted, forKey: .alerted)
+        try c.encode(self.allowOther, forKey: .allowOther)
+        try c.encode(self.choices, forKey: .choices)
         try c.encode(self.createdAt, forKey: .createdAt)
         try c.encode(self.expiresAt, forKey: .expiresAt)
         try c.encode(self.kind, forKey: .kind)
+        try c.encode(self.multiSelect, forKey: .multiSelect)
         try c.encode(self.note, forKey: .note)
         try c.encode(self.question, forKey: .question)
         try c.encode(self.requestId, forKey: .requestId)
@@ -7154,6 +7221,7 @@ public struct OwnerInboxItem: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.requesterName, forKey: .requesterName)
         try c.encode(self.severity, forKey: .severity)
         try c.encode(self.singleUse, forKey: .singleUse)
+        try c.encode(self.source, forKey: .source)
     }
 }
 
@@ -7230,6 +7298,48 @@ public enum OwnerInboxSeverity: RawRepresentable, Codable, CaseIterable, Hashabl
     public func encode(to encoder: Encoder) throws {
         var c = encoder.singleValueContainer()
         try c.encode(rawValue)
+    }
+}
+
+/// Where a question was asked, as the agent's harness reported it. Every
+/// part is optional and only shown, never used to route anything.
+public struct OwnerInboxSource: Codable, Equatable, Hashable, Sendable {
+    /// A short name for the folder the session works in.
+    public let cwdLabel: String?
+    /// The harness that asked (`codex`, `claude`, …), as sent.
+    public let harness: String?
+    public let sessionId: String?
+    /// The tool the question came from (`AskUserQuestion`, …).
+    public let tool: String?
+
+    public init(cwdLabel: String? = nil, harness: String? = nil, sessionId: String? = nil, tool: String? = nil) {
+        self.cwdLabel = cwdLabel
+        self.harness = harness
+        self.sessionId = sessionId
+        self.tool = tool
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case cwdLabel = "cwd_label"
+        case harness
+        case sessionId = "session_id"
+        case tool
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.cwdLabel = try c.decodeIfPresent(String.self, forKey: .cwdLabel)
+        self.harness = try c.decodeIfPresent(String.self, forKey: .harness)
+        self.sessionId = try c.decodeIfPresent(String.self, forKey: .sessionId)
+        self.tool = try c.decodeIfPresent(String.self, forKey: .tool)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(self.cwdLabel, forKey: .cwdLabel)
+        try c.encode(self.harness, forKey: .harness)
+        try c.encode(self.sessionId, forKey: .sessionId)
+        try c.encode(self.tool, forKey: .tool)
     }
 }
 

@@ -170,7 +170,7 @@ struct OwnerSwipe {
         let decision: OwnerApprovalDecision
         var answer: OwnerQuestionStyle.Answer?
         func permitted(_ item: OwnerApprovalRequest, now: Date) -> Bool {
-            item.permits(decision, answer: answer?.text, choiceID: answer?.choiceID, now: now)
+            item.permits(decision, answer: answer?.text, choiceIDs: answer?.choiceIDs, now: now)
         }
     }
     let left: Side
@@ -317,7 +317,7 @@ private struct OwnerApprovalRow: View {
                 showingDetails = false
                 decided()
                 feedback(decision, answer: answer)
-                Task { await inbox.decide(request, decision: decision, answer: answer?.text, choiceID: answer?.choiceID) }
+                Task { await inbox.decide(request, decision: decision, answer: answer?.text, choiceIDs: answer?.choiceIDs) }
             }
         }
     }
@@ -354,7 +354,7 @@ private struct OwnerApprovalRow: View {
         Task {
             try? await Task.sleep(for: .milliseconds(200))
             decided()
-            await inbox.decide(item, decision: side.decision, answer: side.answer?.text, choiceID: side.answer?.choiceID)
+            await inbox.decide(item, decision: side.decision, answer: side.answer?.text, choiceIDs: side.answer?.choiceIDs)
             // Undone, refused or failed: the card is back in its place.
             sliding = false
             x = 0
@@ -431,6 +431,10 @@ private struct OwnerApprovalRow: View {
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         OwnerApprovalPromptView(text: item.title, requestID: item.id)
+                        if let source = OwnerApprovalText.sourceLine(item.source) {
+                            Text(verbatim: source).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                                .accessibilityIdentifier("Owner request source " + item.id)
+                        }
                         if let swipe, !swipe.meaning.isEmpty {
                             Text(verbatim: swipe.meaning.joined(separator: "\n")).font(.callout).foregroundStyle(.secondary)
                         }
@@ -467,14 +471,42 @@ private struct OwnerApprovalRow: View {
                         Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
                     }.foregroundStyle(RelaySurface.background).background(Color.primary, in: Capsule())
                 }
+                if item.allow_other { answerButton("Other answer") }
+            } else if item.questionStyle == .choices, let options = item.structuredChoices {
+                // One tap answers: each choice in the agent's order, with what it means.
+                VStack(spacing: 8) {
+                    ForEach(options) { option in
+                        let answer = OwnerQuestionStyle.Answer(label: option.label, text: nil, choiceIDs: [option.id])
+                        let enabled = !blocked && item.permits(.answer, answer: nil, choiceIDs: [option.id], now: now)
+                        tap { pick(answer) } label: {
+                            OwnerChoiceLabel(choice: option).padding(.horizontal, 16).padding(.vertical, 8)
+                                .frame(maxWidth: .infinity, minHeight: 46, alignment: .leading).contentShape(Rectangle())
+                        }
+                        .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+                        .disabled(!enabled).opacity(enabled ? 1 : 0.4)
+                        .accessibilityIdentifier("Owner card choice " + option.id)
+                    }
+                    if item.allow_other { answerButton("Other answer") }
+                }
             } else if item.kind == "question" {
-                tap { answering = true } label: {
-                    HStack(spacing: 6) { Image(systemName: "text.bubble").font(.system(size: 15)); Text("Answer") }
-                        .font(.callout.weight(.medium)).frame(maxWidth: .infinity, minHeight: 46).contentShape(Capsule())
-                }.background(Color.primary.opacity(0.08), in: Capsule())
+                answerButton("Answer")
             }
         }
         .padding(20).frame(minHeight: 236)
+    }
+    private func answerButton(_ title: String) -> some View {
+        tap { answering = true } label: {
+            HStack(spacing: 6) { Image(systemName: "text.bubble").font(.system(size: 15)); Text(title) }
+                .font(.callout.weight(.medium)).frame(maxWidth: .infinity, minHeight: 46).contentShape(Capsule())
+        }.background(Color.primary.opacity(0.08), in: Capsule())
+            .accessibilityIdentifier("Owner answer " + item.id)
+    }
+    /// A choice tapped on the card goes into the Undo window like a swipe does.
+    private func pick(_ answer: OwnerQuestionStyle.Answer) {
+        guard !blocked, !sliding, item.permits(.answer, answer: answer.text, choiceIDs: answer.choiceIDs, now: .now) else { return }
+        decided()
+        feedback(.answer, answer: answer)
+        Task { await inbox.decide(item, decision: .answer, answer: answer.text, choiceIDs: answer.choiceIDs) }
     }
     /// Every button on the card. They move with it, so a swipe can end on the button it
     /// started on; that must not press it, or a swipe right from Deny would deny.
@@ -517,7 +549,7 @@ private struct OwnerApprovalRow: View {
                         answering = false
                         decided()
                         feedback(.answer, answer: answer)
-                        Task { await inbox.decide(item, decision: .answer, answer: answer.text, choiceID: answer.choiceID) }
+                        Task { await inbox.decide(item, decision: .answer, answer: answer.text, choiceIDs: answer.choiceIDs) }
                     }
                 }.padding(20)
             }
@@ -535,19 +567,43 @@ private struct OwnerAnswerControls: View {
     @ObservedObject var inbox: OwnerApprovalInbox
     let send: (OwnerQuestionStyle.Answer) -> Void
     @State private var text = ""
+    @State private var ticked: Set<String> = []
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             switch item.questionStyle {
             case .yesNo(let yes, let no):
                 yesNo(yes: yes, no: no)
+                if item.allow_other { field("Or type another answer") }
             case .possible:
                 yesNo(yes: .yes, no: .no)
                 field("Or type another answer")
             case .choices:
                 ForEach(item.structuredChoices ?? []) { option in
-                    let answer = OwnerQuestionStyle.Answer(label: option.label, text: nil, choiceID: option.id)
-                    button(answer, fill: Color.primary.opacity(0.08), ink: .primary).accessibilityIdentifier("Owner choice " + option.id)
+                    let answer = OwnerQuestionStyle.Answer(label: option.label, text: nil, choiceIDs: [option.id])
+                    choiceButton(answer, option).accessibilityIdentifier("Owner choice " + option.id)
                 }
+                if item.allow_other { field("Or type another answer") }
+            case .several:
+                let options = item.structuredChoices ?? []
+                ForEach(options) { option in
+                    let on = ticked.contains(option.id)
+                    Button { if on { ticked.remove(option.id) } else { ticked.insert(option.id) } } label: {
+                        HStack(alignment: .firstTextBaseline, spacing: 12) {
+                            Image(systemName: on ? "checkmark.square.fill" : "square").font(.system(size: 20))
+                                .foregroundStyle(on ? Color.accentColor : .secondary)
+                            OwnerChoiceLabel(choice: option)
+                        }.frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                        .accessibilityIdentifier("Owner tick " + option.id)
+                }
+                let picked = options.map(\.id).filter(ticked.contains)
+                let labels = options.filter { ticked.contains($0.id) }.map(\.label).joined(separator: ", ")
+                let answer = OwnerQuestionStyle.Answer(label: labels, text: nil, choiceIDs: picked)
+                Button { send(answer) } label: { Text("Submit").frame(maxWidth: .infinity, minHeight: 36) }
+                    .buttonStyle(.borderedProminent).disabled(picked.isEmpty || !permitted(answer))
+                    .accessibilityIdentifier("Submit choices")
+                if item.allow_other { field("Or type another answer") }
             case .open:
                 field("Type your answer")
             case .unavailable:
@@ -562,6 +618,15 @@ private struct OwnerAnswerControls: View {
             button(yes, fill: .primary, ink: RelaySurface.background).accessibilityIdentifier("Answer sheet yes")
         }
     }
+    private func choiceButton(_ answer: OwnerQuestionStyle.Answer, _ option: OwnerApprovalRequest.Choice) -> some View {
+        let enabled = permitted(answer)
+        return Button { send(answer) } label: {
+            OwnerChoiceLabel(choice: option).padding(.horizontal, 16).padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading).contentShape(Rectangle())
+        }.buttonStyle(.plain).foregroundStyle(.primary)
+            .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .disabled(!enabled).opacity(enabled ? 1 : 0.4)
+    }
     private func button(_ answer: OwnerQuestionStyle.Answer, fill: Color, ink: Color) -> some View {
         let enabled = permitted(answer)
         return Button { send(answer) } label: {
@@ -573,7 +638,7 @@ private struct OwnerAnswerControls: View {
     }
     @ViewBuilder private func field(_ prompt: String) -> some View {
         let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let answer = OwnerQuestionStyle.Answer(label: typed, text: typed, choiceID: nil)
+        let answer = OwnerQuestionStyle.Answer(label: typed, text: typed, choiceIDs: nil)
         TextField(prompt, text: $text, axis: .vertical).lineLimit(2...8).padding(14)
             .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .accessibilityIdentifier("Owner question answer")
@@ -581,7 +646,20 @@ private struct OwnerAnswerControls: View {
             .buttonStyle(.borderedProminent).disabled(!permitted(answer)).accessibilityIdentifier("Queue answer")
     }
     private func permitted(_ answer: OwnerQuestionStyle.Answer) -> Bool {
-        inbox.canDecide && item.permits(.answer, answer: answer.text, choiceID: answer.choiceID, now: .now)
+        inbox.canDecide && item.permits(.answer, answer: answer.text, choiceIDs: answer.choiceIDs, now: .now)
+    }
+}
+
+/// A choice's label, with its description under it.
+private struct OwnerChoiceLabel: View {
+    let choice: OwnerApprovalRequest.Choice
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(verbatim: OwnerApprovalText.visible(choice.label)).font(.body.weight(.medium))
+            if let description = choice.description {
+                Text(verbatim: OwnerApprovalText.prose(description)).font(.footnote).foregroundStyle(.secondary)
+            }
+        }.multilineTextAlignment(.leading)
     }
 }
 
@@ -592,12 +670,12 @@ private struct OwnerHeldToast: View {
     let undo: () -> Void
     let review: () -> Void
     private var answer: String? {
-        held.choiceID.flatMap { id in held.item.structuredChoices?.first { $0.id == id }?.label } ?? held.answer
+        OwnerApprovalText.choiceLabels(held.choiceIDs, of: held.item) ?? held.answer
     }
     private var negative: Bool {
         if held.decision == .deny { return true }
         guard held.decision == .answer, let side = OwnerSwipe(held.item)?.left.answer else { return false }
-        return side.choiceID == held.choiceID && side.text == held.answer
+        return side.choiceIDs == held.choiceIDs && side.text == held.answer
     }
     private var outcome: String {
         if held.needsConfirmation {
@@ -803,7 +881,7 @@ private struct OwnerApprovalReviewView: View {
                         Button(label) { Task { await inbox.confirm() } }
                             .buttonStyle(.borderedProminent).tint(review.card.decision == .deny ? .red : .accentColor)
                             .disabled(inbox.busy || !review.card.validates(for: review.card.request, decision: review.card.decision,
-                                                                        answer: review.answer, choiceID: review.choiceID, now: timeline.date))
+                                                                        answer: review.answer, choiceIDs: review.choiceIDs, now: timeline.date))
                             .accessibilityIdentifier("Confirm owner decision")
                         Divider()
                         OwnerWhySection(item: review.card.request, routes: routes, open: open,

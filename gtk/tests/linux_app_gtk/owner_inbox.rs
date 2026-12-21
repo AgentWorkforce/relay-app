@@ -7,7 +7,7 @@
 
 use super::*;
 use agent_relay_app::models::{
-    OWNER_INBOX_APPROVE, OWNER_INBOX_EXPIRED, OWNER_INBOX_LINK, OWNER_INBOX_OPEN_SESSION,
+    OWNER_INBOX_NO, OWNER_INBOX_SUBMIT, OWNER_INBOX_YES, OWNER_INBOX_APPROVE, OWNER_INBOX_EXPIRED, OWNER_INBOX_LINK, OWNER_INBOX_OPEN_SESSION,
     OWNER_INBOX_QUESTIONS, OWNER_INBOX_SEND, OWNER_INBOX_TITLE,
 };
 use std::sync::{Arc, Mutex};
@@ -511,7 +511,72 @@ fn a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted(
     assert_eq!(case.called("owner_inbox.decide").len(), 1);
 }
 
+fn tick_box(case: &Case, label: &str) -> gtk::CheckButton {
+    let root = case.app.shell().unwrap().owner_inbox.root.clone();
+    let mut found = None;
+    walk(root.upcast_ref(), &mut |widget| {
+        if let Some(check) = widget.downcast_ref::<gtk::CheckButton>() {
+            if check.label().as_deref() == Some(label) {
+                found = Some(check.clone());
+            }
+        }
+    });
+    found.unwrap_or_else(|| panic!("no tick box {label}"))
+}
+
+/// A question with ready answers is answered in one click: an exact yes/no
+/// pair as Yes and No, several picks as tick boxes and Submit. Its source
+/// shows under it. The core gets the choice ids, never words.
+fn ready_answers_are_sent_as_choice_ids(runtime: &tokio::runtime::Runtime) {
+    let mut yes_no = item(Q_NORMAL, "urgent", "2026-12-01T00:00:00Z", "yes-asker");
+    yes_no["choices"] = json!([{ "id": "yes", "label": "Ship it" }, { "id": "no", "label": "Hold" }]);
+    yes_no["source"] = json!({ "harness": "codex", "session_id": "019b2f4e-77aa-4c1d" });
+    let mut several = item(Q_BLOCKING, "normal", "2026-12-01T00:00:05Z", "pick-asker");
+    several["choices"] = json!([
+        { "id": "lint", "label": "Lint", "description": "Run the linters" },
+        { "id": "test", "label": "Test" },
+        { "id": "docs", "label": "Docs" },
+    ]);
+    several["multi_select"] = json!(true);
+    let (case, _) = signed_in_with(runtime, vec![yes_no, several]);
+    case.pump(|case| count(case) == 2);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+
+    page_button(&case, "yes-asker").emit_clicked();
+    assert!(page_labels(&case).contains(&"Codex · session 019b2f4e…".to_string()));
+    assert!(buttons(&case.app.shell().unwrap().owner_inbox.root, OWNER_INBOX_SEND).is_empty());
+    page_button(&case, OWNER_INBOX_NO);
+    page_button(&case, OWNER_INBOX_YES).emit_clicked();
+    case.pump(|case| !case.called("owner_inbox.answer").is_empty());
+    let sent = &case.called("owner_inbox.answer")[0];
+    assert_eq!(sent["request_id"], json!(Q_NORMAL));
+    assert_eq!(sent["choice_ids"], json!(["yes"]));
+    assert!(sent["answer"].is_null());
+    case.pump(|case| count(case) == 1);
+
+    page_button(&case, "pick-asker").emit_clicked();
+    assert!(page_labels(&case).contains(&"Run the linters".to_string()));
+    assert!(!page_button(&case, OWNER_INBOX_SUBMIT).is_sensitive());
+    // Each tick redraws the page: find the box again every time.
+    tick_box(&case, "Docs").set_active(true);
+    case.settle();
+    tick_box(&case, "Lint").set_active(true);
+    case.settle();
+    assert!(page_button(&case, OWNER_INBOX_SUBMIT).is_sensitive());
+    page_button(&case, OWNER_INBOX_SUBMIT).emit_clicked();
+    case.pump(|case| case.called("owner_inbox.answer").len() == 2);
+    let sent = &case.called("owner_inbox.answer")[1];
+    assert_eq!(sent["request_id"], json!(Q_BLOCKING));
+    assert_eq!(sent["choice_ids"], json!(["docs", "lint"]));
+    case.pump(|case| count(case) == 0);
+}
+
 pub const TESTS: &[(&str, Test)] = &[
+    (
+        "ready_answers_are_sent_as_choice_ids",
+        ready_answers_are_sent_as_choice_ids,
+    ),
     (
         "a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted",
         a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted,

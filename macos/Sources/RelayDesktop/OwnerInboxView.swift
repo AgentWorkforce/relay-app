@@ -121,6 +121,10 @@ struct OwnerInboxPage: View {
                 Text(question).zoomFont(size: 13).textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if let source = OwnerInbox.sourceLine(item) {
+                Text(source).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if !item.actions.isEmpty {
                 Text(OwnerInboxCopy.actions).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
                 ForEach(Array(item.actions.enumerated()), id: \.offset) { _, action in
@@ -140,7 +144,7 @@ struct OwnerInboxPage: View {
             } else if item.kind == .approval {
                 decision(item, sending: sending)
             } else {
-                answerBox(item.requestId, sending: sending)
+                answerControls(item, sending: sending)
             }
             if let requester = item.requesterName {
                 Button(OwnerInboxCopy.openSession) { model.openOwnerInboxSession(requester) }
@@ -150,10 +154,85 @@ struct OwnerInboxPage: View {
         .zoomPadding(.leading, 12).zoomPadding(.trailing, 6).zoomPadding(.bottom, 10)
     }
 
-    private func answerBox(_ id: String, sending: Bool) -> some View {
+    /// How a question is answered: Yes and No, a button per choice, tick
+    /// boxes and Submit, or words; a question that allows another answer
+    /// adds the text field. `owner_inbox_answer` in GTK's view matches.
+    @ViewBuilder
+    private func answerControls(_ item: OwnerInboxItem, sending: Bool) -> some View {
+        let id = item.requestId
+        switch OwnerInbox.answerStyle(item) {
+        case .text:
+            answerBox(id, sending: sending, placeholder: OwnerInboxCopy.answerPlaceholder)
+        case .yesNo(let yes, let no):
+            HStack(spacing: 10) {
+                choiceButton(id, no, title: OwnerInboxCopy.no, sending: sending)
+                    .buttonStyle(CloudControlStyle())
+                choiceButton(id, yes, title: OwnerInboxCopy.yes, sending: sending)
+                    .buttonStyle(AgentRelayPrimaryButtonStyle())
+            }
+            if item.allowOther {
+                answerBox(id, sending: sending, placeholder: OwnerInboxCopy.otherPlaceholder)
+            }
+        case .pick:
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(item.choices, id: \.id) { choice in
+                    choiceButton(id, choice, title: choice.label, sending: sending)
+                        .buttonStyle(CloudControlStyle())
+                }
+            }
+            if item.allowOther {
+                answerBox(id, sending: sending, placeholder: OwnerInboxCopy.otherPlaceholder)
+            }
+        case .tick:
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(item.choices, id: \.id) { choice in
+                    Toggle(isOn: Binding(get: { inbox.list.picked.contains(choice.id) },
+                                         set: { _ in inbox.toggleChoice(choice.id) })) {
+                        choiceLabel(choice, title: choice.label)
+                    }
+                    .toggleStyle(.checkbox)
+                    .disabled(sending)
+                }
+            }
+            Button(sending ? OwnerInboxCopy.sending : OwnerInboxCopy.submit) {
+                Task { await inbox.submitChoices(id) }
+            }
+            .buttonStyle(AgentRelayPrimaryButtonStyle())
+            .disabled(sending || inbox.list.picked.isEmpty)
+            if item.allowOther {
+                answerBox(id, sending: sending, placeholder: OwnerInboxCopy.otherPlaceholder)
+            }
+        }
+    }
+
+    /// A choice as a button that answers with it in one tap.
+    private func choiceButton(_ id: String, _ choice: OwnerInboxChoice, title: String, sending: Bool) -> some View {
+        Button { Task { await inbox.answerChoice(id, choice.id) } } label: {
+            choiceLabel(choice, title: title)
+                .frame(maxWidth: .infinity, minHeight: zoom.scale(32), alignment: .leading)
+                .contentShape(Rectangle())
+        }
+        .disabled(sending)
+        .help(title == choice.label ? "" : choice.label)
+        .accessibilityLabel(title)
+    }
+
+    /// A choice's title, with its description under it.
+    private func choiceLabel(_ choice: OwnerInboxChoice, title: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).zoomFont(size: 13, weight: .medium)
+                .fixedSize(horizontal: false, vertical: true)
+            if let description = choice.description {
+                Text(description).zoomFont(size: 11).foregroundStyle(CloudTheme.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func answerBox(_ id: String, sending: Bool, placeholder: String) -> some View {
         @Bindable var inbox = inbox
         return HStack(alignment: .bottom, spacing: 10) {
-            TextField(OwnerInboxCopy.answerPlaceholder, text: $inbox.answer, axis: .vertical)
+            TextField(placeholder, text: $inbox.answer, axis: .vertical)
                 .lineLimit(3...8)
                 .textFieldStyle(.roundedBorder)
                 .disabled(sending)
