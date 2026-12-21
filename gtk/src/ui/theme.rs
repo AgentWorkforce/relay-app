@@ -350,6 +350,23 @@ button.owner-inbox-undo-button { min-height: 28px; border-radius: 6px; padding: 
 .session-table-search entry { min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: $card; font-size: 13px; box-shadow: none; }
 .session-table-search menubutton > button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: $card; font-size: 14px; font-weight: 400; box-shadow: none; }
 /* Home, Sessions' agent chats and Your machines (ui/home.rs, ui/agent_chats.rs, ui/machine_page.rs), as the Mac's HomePage, AgentChatsPanel and WorkspaceNavigation. */
+.running-now { border-left: 1px solid $border; background-color: $window; }
+.running-now-head { min-height: 40px; padding: 0 8px 0 16px; border-bottom: 1px solid $hairline; }
+.running-now-title { font-size: 13px; font-weight: 500; color: $text; }
+.running-now-body { padding: 12px 10px 24px 10px; }
+.running-now-label { font-size: 12px; color: $tertiary; padding: 0 6px 4px 6px; }
+button.running-now-row { min-height: 44px; padding: 6px 6px 6px 7px; border-radius: 8px; background: transparent; box-shadow: none; }
+button.running-now-row:hover { background-color: $hover; }
+.running-now-name { font-size: 13px; color: $text; }
+.running-now-now, .running-now-count { font-size: 12px; color: $tertiary; }
+.running-now-count { font-feature-settings: "tnum"; }
+button.running-now-waiting { min-height: 30px; padding: 0 8px; border-radius: 8px; border: 0; box-shadow: none; background-color: $warn_soft; }
+button.running-now-waiting, button.running-now-waiting label, button.running-now-waiting image { color: $orange; font-weight: 500; }
+.running-now-status { min-width: 12px; min-height: 12px; border-radius: 50%; font-size: 9px; font-weight: 700; }
+.running-now-status.waiting { background-color: $orange; color: $window; }
+.running-now-status.running { border: 1.5px solid $green; min-width: 9px; min-height: 9px; }
+.running-now-empty { font-size: 13px; margin: 8px; }
+.running-now-badge { min-width: 13px; min-height: 13px; border-radius: 7px; padding: 0 3px; font-size: 9px; font-weight: 600; background-color: $accent; color: #ffffff; box-shadow: 0 0 0 2px $window; }
 .home-page { background-color: $window; }
 .home-heading { font-size: 24px; font-weight: 500; }
 .home-composer { padding: 14px; background-color: $card; border: 1px solid $input_border; border-radius: 12px; }

@@ -607,6 +607,11 @@ impl OwnerInboxData {
         );
     }
 
+    /// Every listed request, as the core sorted them.
+    pub fn items(&self) -> &[OwnerInboxItem] {
+        &self.items
+    }
+
     pub fn item(&self, request_id: &str) -> Option<&OwnerInboxItem> {
         self.items.iter().find(|item| item.request_id == request_id)
     }

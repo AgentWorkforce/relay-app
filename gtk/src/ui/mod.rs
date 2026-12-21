@@ -57,6 +57,7 @@ mod home;
 mod launch;
 mod machine_page;
 mod owner_inbox;
+mod running_now;
 pub mod messages;
 mod mobile_native_continuation;
 pub mod pages;

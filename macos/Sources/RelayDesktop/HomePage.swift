@@ -49,21 +49,33 @@ enum HomeCopy {
 struct HomePage: View {
     @Environment(AppModel.self) private var model
     @Environment(\.uiZoom) private var zoom
+    @AppStorage(RunningNowLayout.openKey) private var runningNowOpen = true
 
     var body: some View {
-        if model.skipPanel.isEnabled {
-            GeometryReader { viewport in
-                ScrollView {
-                    HomeConversation(panel: model.skipPanel)
-                        .padding(.horizontal, zoom.scale(28))
-                        .padding(.vertical, zoom.scale(36))
-                        .frame(maxWidth: zoom.scale(696))
-                        // Center short conversations; let longer ones grow and scroll.
-                        .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+        HStack(spacing: 0) {
+            Group {
+                if model.skipPanel.isEnabled {
+                    GeometryReader { viewport in
+                        ScrollView {
+                            HomeConversation(panel: model.skipPanel)
+                                .padding(.horizontal, zoom.scale(28))
+                                .padding(.vertical, zoom.scale(36))
+                                .frame(maxWidth: zoom.scale(696))
+                                // Center short conversations; let longer ones grow and scroll.
+                                .frame(maxWidth: .infinity, minHeight: viewport.size.height)
+                        }
+                    }
+                } else {
+                    Color.clear
                 }
             }
-            .background(CloudTheme.background)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if !runningNowOpen { RunningNowReopen(open: $runningNowOpen).zoomPadding(.top, 6).zoomPadding(.trailing, 10) }
+            }
+            if runningNowOpen { RunningNowPanel(open: $runningNowOpen) }
         }
+        .background(CloudTheme.background)
     }
 }
 
