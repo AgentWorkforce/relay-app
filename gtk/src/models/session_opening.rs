@@ -192,7 +192,7 @@ impl SessionOpening {
 pub const BACKGROUND_HOLDER_NOTE: &str =
     "A headless Claude Code process is running this session. Run claude agents to find it, or stop it, to continue it here.";
 
-fn shell_quote(value: &str) -> String {
+pub(crate) fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\"'\"'"))
 }
 

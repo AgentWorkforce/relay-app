@@ -154,6 +154,40 @@ fn cursor_messaging_and_history_share_the_upload_control(runtime: &tokio::runtim
     assert!(page.transcript.save.is_active());
 }
 
+/// "+ New session" in the title bar (spec Part A §2, §6.2): not on the
+/// Orchestrator; its dialog starts the agent on the prompt in a terminal, in
+/// the most recent session's folder.
+fn new_session_starts_an_agent_in_a_terminal(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::NEW_SESSION_START;
+    let case = Case::with(runtime, super::skip_panel::local);
+    super::skip_panel::open(&case);
+    assert_eq!(case.app.page(), Page::Home);
+    let shell = case.app.shell().unwrap();
+    let button = &shell.new_session.button;
+    assert!(!button.is_visible(), "the Orchestrator has no New session button");
+    case.app.go(Page::Sessions);
+    case.settle();
+    assert!(button.is_visible());
+    case.settle();
+    button.emit_clicked();
+    case.settle();
+    let window = shell.new_session.window.borrow().clone().expect("the dialog is open");
+    let start = named::<gtk::Button>(&window, "new-session-start").remove(0);
+    assert_eq!(start.tooltip_text().unwrap(), NEW_SESSION_START);
+    assert!(!start.is_sensitive(), "Start waits for a prompt");
+    let prompt = named::<gtk::TextView>(&window, "new-session-prompt").remove(0);
+    prompt.buffer().set_text("-v Fix the login's test");
+    assert!(start.is_sensitive());
+    start.emit_clicked();
+    case.settle();
+    let opened = case.desktop.opened.borrow().last().cloned().unwrap();
+    assert!(opened.starts_with("cd -- '/w/"), "{opened}");
+    assert!(opened.ends_with("&& claude ' -v Fix the login'\"'\"'s test'"), "{opened}");
+    assert!(shell.new_session.window.borrow().is_none(), "Start closes the dialog");
+    assert!(shell.new_session.notice.is_visible());
+    assert!(shell.new_session.notice.text().starts_with("Started Claude Code on "));
+}
+
 /// The bulk bar floats over the table while rows are selected (spec Part A
 /// §3.8): its count, Select all, the Upload switch and the close button.
 fn sessions_bulk_bar_floats_over_the_table(runtime: &tokio::runtime::Runtime) {
@@ -2737,6 +2771,7 @@ pub const TESTS: &[(&str, Test)] = &[
         "sessions_show_uploads_and_mutate_through_the_core",
         sessions_show_uploads_and_mutate_through_the_core,
     ),
+    ("new_session_starts_an_agent_in_a_terminal", new_session_starts_an_agent_in_a_terminal),
     (
         "sessions_bulk_bar_floats_over_the_table",
         sessions_bulk_bar_floats_over_the_table,
