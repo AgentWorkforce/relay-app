@@ -252,7 +252,10 @@ public struct OwnerInboxList: Equatable, Sendable {
     private var revision: Int?
     public var filter: OwnerInboxFilter = .all
     /// The item opened in place.
-    public var open: String?
+    /// The request shown. Choosing another clears the ticked choices.
+    public var open: String? {
+        didSet { if open != oldValue { picked = [] } }
+    }
     /// An item to open with the next listing (a notification's).
     public var wanted: String?
     /// The item an answer or decision is being sent for.
@@ -296,33 +299,113 @@ public struct OwnerInboxList: Equatable, Sendable {
         return changed
     }
 
-    /// The listed items the filter shows: most severe first, then oldest.
-    public var showEarlier = false
+    /// Search requests: the agent's name or the title, any case.
+    public var search = ""
+    /// Waiting or Done.
+    public var tab: OwnerInboxTab = .waiting
+    /// A decision waiting out the Undo window; its request leaves Waiting.
+    public private(set) var held: OwnerInboxHeld?
+    /// What this window decided, newest first.
+    public private(set) var done: [OwnerInboxDone] = []
+    private var holds = 0
 
-    // A newer question isn't proof of settlement. Fold only in the list,
-    // keeping the pending count, notification targets and any draft intact.
-    private var earlier: Set<String> {
-        guard filter.shows(.question) else { return [] }
-        var latest: [OwnerInboxSeverity: [String: String]] = [:]
-        var ids = Set<String>()
-        for item in items.reversed() where item.kind == .question {
-            guard let agent = item.requesterAgentId, !agent.isEmpty else { continue }
-            if let time = latest[item.severity]?[agent] {
-                if time > item.createdAt, item.requestId != open, item.requestId != sending {
-                    ids.insert(item.requestId)
-                }
-            } else {
-                latest[item.severity, default: [:]][agent] = item.createdAt
-            }
+    /// Waiting: urgent first, then oldest, each agent's requests together;
+    /// the kind filter and search apply, and a held or sending request is
+    /// left out.
+    public var shown: [OwnerInboxItem] {
+        OwnerInbox.ordered(items).filter {
+            filter.shows($0.kind) && $0.requestId != held?.item.requestId && $0.requestId != sending && matches($0)
         }
-        return ids
     }
 
-    public var earlierCount: Int { earlier.count }
+    /// Done, newest first, with the same filter and search.
+    public var decided: [OwnerInboxDone] {
+        done.filter { filter.shows($0.item.kind) && matches($0.item) }
+    }
 
-    public var shown: [OwnerInboxItem] {
-        let folded = showEarlier ? [] : earlier
-        return items.filter { filter.shows($0.kind) && !folded.contains($0.requestId) }
+    /// How many each tab holds, for the filter menu.
+    public func count(_ tab: OwnerInboxTab, _ kind: OwnerInboxFilter? = nil) -> Int {
+        let kind = kind ?? filter
+        switch tab {
+        case .waiting:
+            return OwnerInbox.ordered(items).filter {
+                kind.shows($0.kind) && $0.requestId != held?.item.requestId && $0.requestId != sending && matches($0)
+            }.count
+        case .done: return done.filter { kind.shows($0.item.kind) && matches($0.item) }.count
+        }
+    }
+
+    private func matches(_ item: OwnerInboxItem) -> Bool {
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return true }
+        return OwnerInbox.requester(item).localizedCaseInsensitiveContains(query)
+            || OwnerInbox.title(item).localizedCaseInsensitiveContains(query)
+    }
+
+    /// The request the detail shows: the one opened, or the first listed.
+    public var selected: String? {
+        switch tab {
+        case .waiting:
+            let rows = shown
+            if let open, rows.contains(where: { $0.requestId == open }) { return open }
+            return rows.first?.requestId
+        case .done:
+            let rows = decided
+            if let open, rows.contains(where: { $0.item.requestId == open }) { return open }
+            return rows.first?.item.requestId
+        }
+    }
+
+    /// Moves the selection one row down or up the list shown.
+    public mutating func step(_ offset: Int) {
+        let ids = tab == .waiting ? shown.map(\.requestId) : decided.map(\.item.requestId)
+        guard !ids.isEmpty else { return }
+        let index = selected.flatMap { ids.firstIndex(of: $0) } ?? 0
+        open = ids[min(max(index + offset, 0), ids.count - 1)]
+    }
+
+    /// Holds a decision for the Undo window and selects the next request,
+    /// or the previous one after the last. Nil while another is held (the
+    /// model sends that one first), while this one is sending, or when the
+    /// request is not listed.
+    public mutating func hold(_ requestId: String, _ outcome: OwnerInboxOutcomeWord, answer: String? = nil,
+                              choiceIds: [String] = []) -> OwnerInboxHeld? {
+        guard held == nil, sending != requestId, let item = item(requestId) else { return nil }
+        let ids = shown.map(\.requestId)
+        let index = ids.firstIndex(of: requestId)
+        holds += 1
+        let staged = OwnerInboxHeld(item: item, outcome: outcome, answer: answer, choiceIds: choiceIds, token: holds)
+        held = staged
+        notice = nil
+        if let index {
+            let rest = ids.filter { $0 != requestId }
+            open = rest.isEmpty ? nil : rest[min(index, rest.count - 1)]
+        }
+        return staged
+    }
+
+    /// Takes back the held decision; its request is listed and selected
+    /// again. The id, or nil when nothing was held.
+    @discardableResult
+    public mutating func undo() -> String? {
+        guard let held else { return nil }
+        self.held = nil
+        tab = .waiting
+        open = held.item.requestId
+        return held.item.requestId
+    }
+
+    /// The held decision leaves the hold to be sent.
+    public mutating func release(_ token: Int) -> OwnerInboxHeld? {
+        guard let held, held.token == token else { return nil }
+        self.held = nil
+        return held
+    }
+
+    /// A sent decision goes to Done.
+    public mutating func record(_ held: OwnerInboxHeld, at: Date = Date()) {
+        settle(held.item.requestId)
+        done.insert(OwnerInboxDone(item: held.item, outcome: held.outcome, answer: held.answer, at: at), at: 0)
     }
 
     public func item(_ requestId: String) -> OwnerInboxItem? { items.first { $0.requestId == requestId } }
@@ -333,7 +416,7 @@ public struct OwnerInboxList: Equatable, Sendable {
     public mutating func openItem(_ requestId: String) -> Bool {
         guard let kind = item(requestId)?.kind else { return false }
         if !filter.shows(kind) { filter = .all }
-        if open != requestId { picked = [] }
+        tab = .waiting
         open = requestId
         notice = nil
         return true

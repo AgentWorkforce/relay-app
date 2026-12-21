@@ -52,6 +52,18 @@ enum CloudTheme {
     static let codeBackground = Color(nsColor: rgb(0x0d1723))
     static let codeForeground = Color(nsColor: rgb(0xdbe5f0))
     static let codeMuted = Color(nsColor: rgb(0x7c8a9b))
+    /// Ink 8 %: hairlines and 1 px inner rings (Part B §0, `--v2-line`).
+    static let hairline = color(0xedeeee, 0x212c3a)
+    /// The Approval tag: blue text on blue 16 %.
+    static let approvalFill = color(0xe2edf5, 0x1f3447)
+    /// The Question tag and dot: purple text on purple 16 %.
+    static let question = color(0x7a4fd0, 0xb893f9)
+    static let questionFill = color(0xf0e8fe, 0x27294a)
+    /// Deny and Denied: red 16 %, 24 % on hover.
+    static let dangerFill = color(0xf9e5e6, 0x2f2532)
+    static let dangerFillHover = color(0xf6d8da, 0x3f2a37)
+    /// Approved and Answered: green 16 %.
+    static let successFill = color(0xdbf0e9, 0x1c3839)
 
     static func previewBackground(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x0f1b29 : 0xffffff)) }
     static func previewPanel(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x1a2633 : 0xf4f4f5)) }

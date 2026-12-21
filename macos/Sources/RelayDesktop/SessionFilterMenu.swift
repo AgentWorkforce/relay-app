@@ -60,7 +60,7 @@ struct SessionFilterMenu: View {
 }
 
 /// A menu row (spec §3.9): muted text that inks and fills on hover.
-private struct SessionFilterRowStyle: ButtonStyle {
+struct SessionFilterRowStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Row(configuration: configuration) }
     private struct Row: View {
         let configuration: Configuration

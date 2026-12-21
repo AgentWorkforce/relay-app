@@ -1,7 +1,8 @@
-//! Needs your input (`Page::OwnerInbox`): the questions and approval
-//! requests the person's own agents are waiting on, read from desktop-core's
-//! `owner_inbox.*`. An item opens in place: a question takes an answer, an
-//! approval request Approve or Deny, and a link opens the agent's session.
+//! The Inbox (`Page::OwnerInbox`; desktop design Part B §1): the questions
+//! and approval requests the person's own agents are waiting on, read from
+//! desktop-core's `owner_inbox.*`. The list sits beside the selected
+//! request; a question takes an answer, an approval request Approve or
+//! Deny, and a decision waits five seconds for Undo before it is sent.
 //! A notification's link (`OWNER_INBOX_LINK` and the item's id) opens its
 //! item here, on Linux through `app.open-owner-inbox` and on Windows through
 //! the activation's `open-link`. The Mac's `OwnerInboxPage`
@@ -13,45 +14,57 @@
 use super::app::App;
 use super::state::Page;
 use crate::bridge::CoreError;
-use crate::models::{owner_inbox_answer_ok, owner_inbox_link_item, OwnerInboxOutcome};
+use crate::models::{
+    owner_inbox_answer_ok, owner_inbox_expired, owner_inbox_link_item,
+    owner_inbox_still_as_shown, OwnerInboxHeld, OwnerInboxOutcome,
+    OwnerInboxOutcomeWord, OwnerInboxTab, OWNER_INBOX_CHANGED, OWNER_INBOX_EXPIRED,
+    OWNER_INBOX_UNDO_WINDOW,
+};
 use agent_relay_desktop_core::contract::method;
 use agent_relay_desktop_core::contract::owner_inbox::{
-    OwnerInboxAnswerParams, OwnerInboxDecideParams, OwnerInboxDecision, OwnerInboxState,
+    OwnerInboxAnswerParams, OwnerInboxDecideParams, OwnerInboxDecision, OwnerInboxKind,
+    OwnerInboxState,
 };
 use agent_relay_node::relay::contract::NoParams;
 use agent_relay_node::relay::protocol::ErrorKind;
 use gtk::prelude::*;
 use gtk4 as gtk;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
-mod review;
 mod view;
 
-/// The page's widgets.
+/// The page's widgets. The search field and the columns are built once, so
+/// a redraw takes no focus from what the person types.
 pub struct OwnerInboxPage {
     pub root: gtk::Box,
+    pub search: gtk::SearchEntry,
+    filter: gtk::MenuButton,
+    filter_label: gtk::Box,
+    filter_menu: gtk::Box,
+    status: gtk::Box,
+    pub list: gtk::Box,
+    pub detail: gtk::Box,
+    undo: gtk::Box,
     /// What the page was last drawn from.
     drawn: RefCell<String>,
-    /// The open question's answer, kept across redraws so a listing that
-    /// arrives while the person types takes nothing from them.
+    /// The selected question's answer, kept across redraws so a listing
+    /// that arrives while the person types takes nothing from them.
     answer: gtk::TextBuffer,
     /// The item `answer` is for.
     answer_for: RefCell<Option<String>>,
-    review: RefCell<Option<review::Staged>>,
+    /// Details and Raw request, open for the request shown.
+    details: Cell<bool>,
+    raw: Cell<bool>,
+    /// How long a decision waits for Undo; tests shorten it.
+    pub undo_window: Cell<std::time::Duration>,
 }
 
 impl OwnerInboxPage {
-    pub fn build() -> OwnerInboxPage {
-        let root = super::widgets::vbox(0, &["owner-inbox-page"]);
-        root.set_hexpand(true);
-        root.set_vexpand(true);
-        OwnerInboxPage {
-            root,
-            drawn: RefCell::default(),
-            answer: gtk::TextBuffer::new(None),
-            answer_for: RefCell::default(),
-            review: RefCell::default(),
-        }
+    pub fn build(app: &App) -> OwnerInboxPage {
+        let page = view::build(app);
+        page.root.set_hexpand(true);
+        page.root.set_vexpand(true);
+        page
     }
 
     /// The typed answer.
@@ -130,17 +143,15 @@ impl App {
         true
     }
 
-    /// Opens a listed item in place, or closes the one open.
-    pub(super) fn toggle_owner_inbox_item(&self, id: &str) {
-        self.update_state(|state| {
-            let data = &mut state.owner_inbox;
-            if data.open.as_deref() == Some(id) {
-                data.open = None;
-                data.picked.clear();
-            } else {
-                data.open_item(id);
-            }
-        });
+    /// Selects a listed request in the detail.
+    pub fn select_owner_inbox_item(&self, id: &str) {
+        self.update_state(|state| state.owner_inbox.open = Some(id.to_string()));
+        self.render_owner_inbox();
+    }
+
+    /// The next or previous request (J/K, the arrow keys).
+    pub(super) fn step_owner_inbox(&self, offset: isize) {
+        self.update_state(|state| state.owner_inbox.step(offset));
         self.render_owner_inbox();
     }
 
@@ -149,7 +160,245 @@ impl App {
         self.render_owner_inbox();
     }
 
-    /// Sends the open question's typed answer.
+    pub(super) fn set_owner_inbox_tab(&self, tab: OwnerInboxTab) {
+        self.update_state(|state| {
+            state.owner_inbox.tab = tab;
+            state.owner_inbox.open = None;
+        });
+        self.render_owner_inbox();
+    }
+
+    pub(super) fn set_owner_inbox_search(&self, search: &str) {
+        let changed = self.update_state(|state| {
+            let data = &mut state.owner_inbox;
+            let changed = data.search != search;
+            data.search = search.to_string();
+            changed
+        });
+        if changed {
+            self.render_owner_inbox();
+        }
+    }
+
+    /// Approves or denies after the Undo window (A, D, the decision bar).
+    pub fn hold_owner_inbox_decision(&self, id: &str, decision: OwnerInboxDecision) {
+        let outcome = match decision {
+            OwnerInboxDecision::Approve => OwnerInboxOutcomeWord::Approved,
+            OwnerInboxDecision::Deny => OwnerInboxOutcomeWord::Denied,
+        };
+        let now = chrono::Utc::now();
+        let ok = self.with_state(|state| {
+            state.owner_inbox.item(id).is_some_and(|item| {
+                item.kind == OwnerInboxKind::Approval && !owner_inbox_expired(item, now)
+            })
+        });
+        if ok {
+            self.send_held_owner_inbox_now();
+        }
+        let held = self.update_state(|state| {
+            let data = &mut state.owner_inbox;
+            if ok {
+                data.hold(id, outcome, None)
+            } else {
+                None
+            }
+        });
+        if let Some(held) = held {
+            self.schedule_owner_inbox(held);
+        }
+    }
+
+    /// Sends the typed answer after the Undo window.
+    pub fn hold_owner_inbox_answer(&self, id: &str) {
+        let Some(shell) = self.shell() else {
+            return;
+        };
+        let answer = shell.owner_inbox.answer_text();
+        let question = self.with_state(|state| {
+            state
+                .owner_inbox
+                .item(id)
+                .is_some_and(|item| item.kind == OwnerInboxKind::Question)
+        });
+        if !owner_inbox_answer_ok(&answer) || !question {
+            return;
+        }
+        self.send_held_owner_inbox_now();
+        let held = self.update_state(|state| {
+            let data = &mut state.owner_inbox;
+            if data.item(id).is_some_and(|item| item.kind == OwnerInboxKind::Question) {
+                data.hold(id, OwnerInboxOutcomeWord::Answered, Some(answer.clone()))
+            } else {
+                None
+            }
+        });
+        if let Some(held) = held {
+            if shell.owner_inbox.answer_for.borrow().as_deref() == Some(id) {
+                shell.owner_inbox.set_answer_text("");
+            }
+            self.schedule_owner_inbox(held);
+        }
+    }
+
+    /// Takes back the held decision (Undo, Ctrl+Z); an answer comes back too.
+    pub fn undo_owner_inbox(&self) {
+        let Some(held) = self.update_state(|state| state.owner_inbox.undo()) else {
+            return;
+        };
+        if let Some(shell) = self.shell() {
+            shell
+                .owner_inbox
+                .answer_for
+                .replace(Some(held.item.request_id.clone()));
+            // A picked choice comes back as the choices, not as typed words.
+            let typed = held.answer.as_deref().filter(|_| held.choice_ids.is_empty());
+            shell.owner_inbox.set_answer_text(typed.unwrap_or_default());
+        }
+        self.render_owner_inbox();
+    }
+
+    fn schedule_owner_inbox(&self, held: OwnerInboxHeld) {
+        self.render_owner_inbox();
+        let window = self
+            .shell()
+            .map(|shell| shell.owner_inbox.undo_window.get())
+            .unwrap_or(OWNER_INBOX_UNDO_WINDOW);
+        let epoch = self.with_state(|state| state.owner_inbox.owner_epoch());
+        let token = held.token;
+        let commit = self.on(move |app| app.commit_owner_inbox(token, epoch));
+        gtk::glib::timeout_add_local_once(window, commit);
+    }
+
+    /// The next decision ends the earlier one's Undo window and sends it,
+    /// as on iOS, so a list can be worked through without waiting.
+    fn send_held_owner_inbox_now(&self) {
+        let (token, epoch) = self.with_state(|state| {
+            let data = &state.owner_inbox;
+            (data.held().map(|held| held.token), data.owner_epoch())
+        });
+        if let Some(token) = token {
+            self.commit_owner_inbox(token, epoch);
+        }
+    }
+
+    /// Sends a held decision once its window has passed.
+    fn commit_owner_inbox(&self, token: u64, epoch: u64) {
+        let released = self.update_state(|state| {
+            let data = &mut state.owner_inbox;
+            (data.owner_epoch() == epoch)
+                .then(|| data.release(token))
+                .flatten()
+        });
+        if let Some(held) = released {
+            self.send_owner_inbox_held(held, epoch);
+        }
+    }
+
+    /// Sends a released decision if the request is still the one shown.
+    /// One send at a time: a decision made while another is on its way
+    /// waits for it.
+    fn send_owner_inbox_held(&self, held: OwnerInboxHeld, epoch: u64) {
+        let busy = self.with_state(|state| {
+            let data = &state.owner_inbox;
+            (data.owner_epoch() == epoch).then(|| data.sending.is_some())
+        });
+        match busy {
+            None => return,
+            Some(true) => {
+                let retry = self.on(move |app| app.send_owner_inbox_held(held.clone(), epoch));
+                gtk::glib::timeout_add_local_once(std::time::Duration::from_millis(50), retry);
+                return;
+            }
+            Some(false) => {}
+        }
+        let now = chrono::Utc::now();
+        let current = self.update_state(|state| {
+            let data = &mut state.owner_inbox;
+            let id = held.item.request_id.clone();
+            if owner_inbox_still_as_shown(&held.item, data.item(&id), now) {
+                return true;
+            }
+            if data.item(&id).is_some() {
+                data.open = Some(id);
+                data.notice = Some(
+                    if owner_inbox_expired(&held.item, now) {
+                        OWNER_INBOX_EXPIRED
+                    } else {
+                        OWNER_INBOX_CHANGED
+                    }
+                    .into(),
+                );
+            }
+            false
+        });
+        if !current {
+            self.render_owner_inbox();
+            return;
+        }
+        let id = held.item.request_id.clone();
+        if !self.start_owner_inbox_send(&id) {
+            return;
+        }
+        let answer = held.answer.clone().filter(|_| held.choice_ids.is_empty());
+        match (answer, held.choice_ids.is_empty()) {
+            (answer, false) | (answer @ Some(_), true) => {
+                let params = OwnerInboxAnswerParams {
+                    request_id: id.clone(),
+                    answer,
+                    choice_ids: held.choice_ids.clone(),
+                };
+                self.view_call::<method::OwnerInboxAnswer>(params, move |app, result| match result {
+                    Ok(state) => app.owner_inbox_recorded(held.clone(), state),
+                    Err(error) => app.owner_inbox_refused(&held, &error),
+                });
+            }
+            (None, true) => {
+                let decision = if held.outcome == OwnerInboxOutcomeWord::Approved {
+                    OwnerInboxDecision::Approve
+                } else {
+                    OwnerInboxDecision::Deny
+                };
+                let params = OwnerInboxDecideParams {
+                    request_id: id.clone(),
+                    decision,
+                };
+                self.view_call::<method::OwnerInboxDecide>(params, move |app, result| match result {
+                    Ok(decided) => app.owner_inbox_recorded(held.clone(), decided.state),
+                    Err(error) => app.owner_inbox_refused(&held, &error),
+                });
+            }
+        }
+    }
+
+    fn owner_inbox_recorded(&self, held: OwnerInboxHeld, state: OwnerInboxState) {
+        self.update_state(|data| {
+            data.owner_inbox.record(held, chrono::Utc::now());
+            data.owner_inbox.apply(state);
+        });
+        self.owner_inbox_changed();
+    }
+
+    /// A refusal keeps the request: it is selected again, with its answer.
+    fn owner_inbox_refused(&self, held: &OwnerInboxHeld, error: &CoreError) {
+        let id = held.item.request_id.as_str();
+        self.owner_inbox_failed(id, error);
+        let kept = self.update_state(|state| {
+            let data = &mut state.owner_inbox;
+            let kept = data.item(id).is_some();
+            if kept {
+                data.open = Some(id.to_string());
+            }
+            kept
+        });
+        let typed = held.answer.as_ref().filter(|_| held.choice_ids.is_empty());
+        if let (true, Some(answer), Some(shell)) = (kept, typed, self.shell()) {
+            shell.owner_inbox.answer_for.replace(Some(id.to_string()));
+            shell.owner_inbox.set_answer_text(answer);
+        }
+        self.render_owner_inbox();
+    }
+
+    /// Sends the open question's answer.
     pub fn send_owner_inbox_answer(&self, id: &str) {
         let Some(answer) = self.shell().map(|shell| shell.owner_inbox.answer_text()) else {
             return;
@@ -160,24 +409,41 @@ impl App {
         self.send_owner_inbox(id, Some(answer), Vec::new());
     }
 
-    /// Sends the choices ticked on the open multi-select question.
+    /// Sends the choices ticked on the open multi-select question, after
+    /// the Undo window.
     pub fn submit_owner_inbox_choices(&self, id: &str) {
         let picked = self.with_state(|state| {
             let data = &state.owner_inbox;
             if data.open.as_deref() == Some(id) {
-                data.picked.clone()
+                data.picked().to_vec()
             } else {
                 Vec::new()
             }
         });
-        if !picked.is_empty() {
-            self.send_owner_inbox(id, None, picked);
-        }
+        self.hold_owner_inbox_choices(id, picked);
     }
 
-    /// Answers a question with one of its choices, in one tap.
+    /// Answers a question with one of its choices, in one tap, after the
+    /// Undo window like a typed answer.
     pub fn answer_owner_inbox_choice(&self, id: &str, choice_id: &str) {
-        self.send_owner_inbox(id, None, vec![choice_id.to_string()]);
+        self.hold_owner_inbox_choices(id, vec![choice_id.to_string()]);
+    }
+
+    fn hold_owner_inbox_choices(&self, id: &str, choice_ids: Vec<String>) {
+        let now = chrono::Utc::now();
+        let ok = !choice_ids.is_empty()
+            && self.with_state(|state| {
+                state.owner_inbox.item(id).is_some_and(|item| {
+                    item.kind == OwnerInboxKind::Question && !owner_inbox_expired(item, now)
+                })
+            });
+        if !ok {
+            return;
+        }
+        self.send_held_owner_inbox_now();
+        if let Some(held) = self.update_state(|state| state.owner_inbox.hold_choices(id, choice_ids)) {
+            self.schedule_owner_inbox(held);
+        }
     }
 
     /// Ticks or unticks a choice of the open multi-select question.

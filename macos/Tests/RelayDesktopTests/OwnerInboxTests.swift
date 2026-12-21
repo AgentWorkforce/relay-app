@@ -43,25 +43,98 @@ final class OwnerInboxTests: XCTestCase {
 
     private func ids(_ list: OwnerInboxList) -> [String] { list.shown.map(\.requestId) }
 
-    func testApprovalReviewPreservesExactActionsAndBindsItsSnapshot() throws {
+    func testAHeldDecisionIsSentOnlyForTheRequestAsShown() throws {
         let action: JSONValue = .object(["summary": .string("Publish change"), "command": .string("git push origin test"), "conditions": .object(["head_sha": .string(String(repeating: "0", count: 40))])])
         let item = OwnerInboxItem(actions: [action], alerted: false, createdAt: "2026-12-01T00:00:00Z", expiresAt: "2026-12-02T00:00:00Z", kind: .approval, requestId: Self.pUrgent, severity: .urgent)
-        let review = OwnerApprovalReview(item: item, decision: .approve, identity: "site|owner|workspace")
         let formatter = ISO8601DateFormatter()
         let before = try XCTUnwrap(formatter.date(from: "2026-12-01T12:00:00Z"))
         let after = try XCTUnwrap(formatter.date(from: "2026-12-03T00:00:00Z"))
-        XCTAssertTrue(review.canConfirm(current: item, identity: review.identity, now: before))
+        XCTAssertTrue(OwnerInbox.stillAsShown(item, current: item, now: before))
         let notified = OwnerInboxItem(actions: item.actions, alerted: true, createdAt: item.createdAt,
             expiresAt: item.expiresAt, kind: item.kind, requestId: item.requestId, severity: item.severity)
-        XCTAssertTrue(review.canConfirm(current: notified, identity: review.identity, now: before), "Notification delivery does not change reviewed actions")
+        XCTAssertTrue(OwnerInbox.stillAsShown(item, current: notified, now: before), "Notification delivery does not change the actions")
         let changed = OwnerInboxItem(actions: [.string("Changed action")], alerted: true, createdAt: item.createdAt,
             expiresAt: item.expiresAt, kind: item.kind, requestId: item.requestId, severity: item.severity)
-        XCTAssertFalse(review.canConfirm(current: changed, identity: review.identity, now: before))
-        XCTAssertFalse(review.canConfirm(current: item, identity: "another-site|owner|workspace", now: before))
-        XCTAssertFalse(review.canConfirm(current: nil, identity: review.identity, now: before))
-        XCTAssertFalse(review.canConfirm(current: item, identity: review.identity, now: after))
-        let details = OwnerApprovalReview.actionDetails(action)
-        XCTAssertTrue(details.contains("git push origin test") && details.contains("head_sha"))
+        XCTAssertFalse(OwnerInbox.stillAsShown(item, current: changed, now: before))
+        XCTAssertFalse(OwnerInbox.stillAsShown(item, current: nil, now: before))
+        XCTAssertFalse(OwnerInbox.stillAsShown(item, current: item, now: after))
+        let raw = OwnerInbox.raw(item)
+        XCTAssertTrue(raw.contains("git push origin test") && raw.contains("head_sha"))
+    }
+
+    func testTheCardReadsAgentRelayActionsAndFallsBackToTheirWords() {
+        let push: JSONValue = .object(["class": .string("push"), "target": .string("acme/web:fix@abc123"),
+                                       "conditions": .object(["head_sha": .string("abc123")])])
+        let parsed = OwnerInboxAction(push)
+        XCTAssertEqual(parsed.verb, "Push")
+        XCTAssertEqual(parsed.target, "acme/web:fix@abc123")
+        XCTAssertEqual(parsed.note, "head_sha: abc123")
+        XCTAssertEqual(OwnerInboxAction(.object(["class": .string("secret_write"), "target": .string("API_KEY")])).sentence,
+                       "Secret write API_KEY")
+        XCTAssertEqual(OwnerInboxAction(.object(["kind": .string("command"), "command": .string("make test")])).sentence,
+                       "Command make test")
+        XCTAssertEqual(OwnerInboxAction(.string("deploy")).sentence, "deploy")
+        let approval = OwnerInboxItem(actions: [push], alerted: false, createdAt: "2026-12-01T00:00:00Z",
+                                      kind: .approval, requestId: Self.pUrgent, severity: .normal)
+        XCTAssertEqual(OwnerInbox.title(approval), "Push acme/web:fix@abc123")
+        XCTAssertEqual(OwnerInbox.title(Self.item(Self.qOld, .question, .normal, "2026-12-01T00:00:00Z")), "Synthetic question?")
+        let now = ISO8601DateFormatter().date(from: "2026-12-01T01:30:00Z")!
+        XCTAssertEqual(OwnerInbox.ago(approval, now: now), "1h")
+        XCTAssertEqual(OwnerInbox.ago(approval, now: now.addingTimeInterval(-5390)), "now")
+        let expiring = OwnerInboxItem(alerted: false, createdAt: approval.createdAt, expiresAt: "2026-12-01T01:41:10Z",
+                                      kind: .approval, requestId: Self.pUrgent, severity: .urgent)
+        XCTAssertEqual(OwnerInbox.minutesLeft(expiring, now: now), 12)
+        XCTAssertEqual(OwnerInbox.expiresClock(expiring, timeZone: TimeZone(secondsFromGMT: 0)!), "01:41")
+        XCTAssertTrue(OwnerInbox.isUrgent(expiring))
+        XCTAssertEqual(OwnerInboxCardCopy.noMatches("deploy"), "No matches for \u{201C}deploy\u{201D}")
+    }
+
+    func testHoldingSelectsTheNextAndUndoBringsItBack() {
+        var list = OwnerInboxList()
+        list.apply(Self.state(Self.mixed(), 1))
+        XCTAssertEqual(list.selected, Self.qNew, "The first row is selected without one opened")
+        list.step(1)
+        XCTAssertEqual(list.selected, Self.pUrgent)
+        let held = list.hold(Self.pUrgent, .approved)
+        XCTAssertNotNil(held)
+        XCTAssertNil(list.hold(Self.qOld, .answered, answer: "no"), "One decision is held at a time")
+        XCTAssertEqual(list.shown.map(\.requestId), [Self.qNew, Self.qOld])
+        XCTAssertEqual(list.selected, Self.qOld, "The next request is selected")
+        XCTAssertEqual(list.count(.waiting), 2)
+        XCTAssertEqual(list.undo(), Self.pUrgent)
+        XCTAssertEqual(list.selected, Self.pUrgent)
+        XCTAssertEqual(list.shown.count, 3)
+
+        let last = list.hold(Self.qOld, .answered, answer: "Use main.")!
+        XCTAssertEqual(list.selected, Self.pUrgent, "After the last, the previous one")
+        XCTAssertNil(list.release(last.token + 1))
+        let sent = list.release(last.token)!
+        list.record(sent, at: Date(timeIntervalSince1970: 0))
+        XCTAssertEqual(list.count, 2)
+        XCTAssertEqual(list.count(.done), 1)
+        list.tab = .done
+        XCTAssertEqual(list.decided.map(\.outcome), [.answered])
+        XCTAssertEqual(list.decided.first?.answer, "Use main.")
+        XCTAssertEqual(list.selected, Self.qOld)
+        list.filter = .approvals
+        XCTAssertTrue(list.decided.isEmpty)
+    }
+
+    func testSearchMatchesTheAgentOrTheTitle() {
+        var list = OwnerInboxList()
+        let other = OwnerInboxItem(alerted: false, createdAt: "2026-12-01T00:00:09Z", kind: .question,
+                                   question: "Which region?", requestId: "huq_region0001", requesterName: "Reviewer",
+                                   severity: .normal)
+        list.apply(Self.state(Self.mixed() + [other], 1))
+        list.search = "REGION"
+        XCTAssertEqual(list.shown.map(\.requestId), ["huq_region0001"])
+        list.search = "reviewer"
+        XCTAssertEqual(list.shown.map(\.requestId), ["huq_region0001"])
+        list.search = "builder"
+        XCTAssertEqual(list.shown.count, 3)
+        list.search = "nothing like it"
+        XCTAssertTrue(list.shown.isEmpty)
+        XCTAssertNil(list.selected)
     }
 
     func testMostSevereFirstThenOldestAndTheFilterPicksAKind() {
@@ -419,7 +492,7 @@ final class OwnerInboxTests: XCTestCase {
 }
 
 extension OwnerInboxTests {
-    func testEarlierQuestionsFoldByAgentAndSeverityWithoutSettling() {
+    func testEachAgentsRequestsStayTogetherAsSeparateRows() {
         func question(_ id: String, _ agent: String, _ second: Int, _ severity: OwnerInboxSeverity = .blocking) -> OwnerInboxItem {
             OwnerInboxItem(alerted: false, createdAt: "2026-12-01T00:00:0\(second)Z", kind: .question,
                            question: "Synthetic question?", requestId: id, requesterAgentId: agent, severity: severity)
@@ -429,20 +502,114 @@ extension OwnerInboxTests {
         list.apply(Self.state([question("old", "a", 1), question("new", "a", 5), question("other", "b", 2),
                                question("normal", "a", 0, .normal), approval], 1))
         XCTAssertEqual(list.count, 5)
-        XCTAssertEqual(list.shown.map(\.requestId), ["other", "new", Self.pUrgent, "normal"])
-        XCTAssertEqual(list.earlierCount, 1)
+        XCTAssertEqual(list.shown.map(\.requestId), ["old", "new", "normal", "other", Self.pUrgent])
         list.filter = .approvals
-        XCTAssertEqual(list.earlierCount, 0)
         XCTAssertEqual(list.shown, [approval])
-        list.filter = .questions
-        list.showEarlier = true
-        XCTAssertEqual(list.shown.count, 4)
-        list.showEarlier = false
-        XCTAssertTrue(list.openItem("old"))
-        XCTAssertEqual(list.shown.count, 4)
-        list.open = nil
-        list.settle("new")
-        XCTAssertTrue(list.shown.contains { $0.requestId == "old" })
+    }
+
+    /// A decision waits out the Undo window, then goes through the core;
+    /// Undo in the window sends nothing.
+    func testHeldDecisionsWaitForUndoThenGoThroughTheCore() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let lock = NSLock()
+        var held = Self.mixed()
+        var revision = 1
+        core.on("owner_inbox.status") { _ in lock.withLock { Self.listing(held, revision) } }
+        core.on("owner_inbox.decide") { params in
+            lock.withLock {
+                held.removeAll { $0.requestId == params["request_id"] as? String }
+                revision += 1
+                return ["status": "approved", "state": Self.listing(held, revision)]
+            }
+        }
+        core.on("owner_inbox.answer") { params in
+            lock.withLock {
+                held.removeAll { $0.requestId == params["request_id"] as? String }
+                revision += 1
+                return Self.listing(held, revision)
+            }
+        }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        inbox.undoWindow = .milliseconds(150)
+        await inbox.refresh()
+
+        inbox.hold(Self.pUrgent, .deny)
+        XCTAssertNotNil(inbox.list.held)
+        inbox.undo()
+        XCTAssertNil(inbox.list.held)
+        XCTAssertEqual(inbox.list.selected, Self.pUrgent)
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(core.callCount("owner_inbox.decide"), 0, "Undo sends nothing")
+
+        inbox.hold(Self.pUrgent, .approve)
+        XCTAssertEqual(core.callCount("owner_inbox.decide"), 0, "Nothing is sent during the window")
+        let sent = await eventually { core.callCount("owner_inbox.decide") == 1 }
+        XCTAssertTrue(sent)
+        XCTAssertEqual(core.lastParams("owner_inbox.decide")?["decision"] as? String, "approve")
+        let recorded = await eventually { inbox.list.count(.done) == 1 }
+        XCTAssertTrue(recorded)
+        XCTAssertEqual(inbox.count, 2)
+
+        // The next decision sends the earlier one at once.
+        inbox.undoWindow = .seconds(30)
+        inbox.hold(Self.qNew, .approve)
+        XCTAssertNil(inbox.list.held, "A question is not approved")
+        inbox.select(Self.qNew)
+        inbox.answer = "Ship it."
+        inbox.holdAnswer(Self.qNew)
+        XCTAssertNotNil(inbox.list.held)
+        inbox.select(Self.qOld)
+        inbox.answer = "Use the test branch."
+        inbox.holdAnswer(Self.qOld)
+        let earlierSent = await eventually { core.callCount("owner_inbox.answer") == 1 }
+        XCTAssertTrue(earlierSent, "The earlier answer went without waiting out its window")
+        XCTAssertEqual(core.lastParams("owner_inbox.answer")?["answer"] as? String, "Ship it.")
+        XCTAssertEqual(inbox.list.held?.item.requestId, Self.qOld)
+        inbox.undo()
+        XCTAssertEqual(inbox.answer, "Use the test branch.", "Undo gives the answer back")
+        XCTAssertEqual(core.callCount("owner_inbox.answer"), 1)
+    }
+
+    func testUndoGivesAnAnswerBack() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        core.on("owner_inbox.status") { _ in Self.listing(Self.mixed(), 1) }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        inbox.undoWindow = .seconds(30)
+        await inbox.refresh()
+        inbox.select(Self.qOld)
+        inbox.answer = "Use the test branch."
+        inbox.holdAnswer(Self.qOld)
+        XCTAssertEqual(inbox.answer, "")
+        inbox.undo()
+        XCTAssertEqual(inbox.answer, "Use the test branch.", "Undo gives the answer back")
+        XCTAssertEqual(core.callCount("owner_inbox.answer"), 0)
+    }
+
+    /// A request that changed during the window is not decided.
+    func testARequestThatChangedDuringTheWindowIsReadAgain() async throws {
+        let core = FakeCore()
+        defer { core.stop() }
+        let lock = NSLock()
+        var items = Self.mixed()
+        var revision = 1
+        core.on("owner_inbox.status") { _ in lock.withLock { Self.listing(items, revision) } }
+        let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        inbox.undoWindow = .milliseconds(200)
+        await inbox.refresh()
+        inbox.hold(Self.pUrgent, .approve)
+        lock.withLock {
+            items = items.map { $0.requestId == Self.pUrgent
+                ? Self.item(Self.pUrgent, .approval, .blocking, $0.createdAt) : $0 }
+            revision += 1
+        }
+        await inbox.refresh()
+        let readAgain = await eventually { inbox.list.notice == OwnerInboxCardCopy.changed }
+        XCTAssertTrue(readAgain)
+        XCTAssertEqual(core.callCount("owner_inbox.decide"), 0)
+        XCTAssertEqual(inbox.list.selected, Self.pUrgent)
+        XCTAssertNil(inbox.list.held)
     }
 
     // MARK: Choices
@@ -500,25 +667,42 @@ extension OwnerInboxTests {
             }
         }
         let inbox = OwnerInboxModel(client: CoreClient(socketPath: core.path))
+        inbox.undoWindow = .milliseconds(100)
         await inbox.refresh()
         XCTAssertEqual(inbox.list.item(yesNo.requestId)?.choices.map(\.id), ["yes", "no"])
 
-        await inbox.answerChoice(yesNo.requestId, "no")
+        // A choice waits out the Undo window, like a typed answer.
+        inbox.answerChoice(yesNo.requestId, "no")
+        XCTAssertEqual(inbox.list.held?.answer, "No")
+        XCTAssertEqual(core.callCount("owner_inbox.answer"), 0, "Nothing is sent during the window")
+        inbox.undo()
+        XCTAssertEqual(inbox.answer, "", "Undo brings back no typed words for a choice")
+        try await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(core.callCount("owner_inbox.answer"), 0, "Undo sends nothing")
+
+        inbox.answerChoice(yesNo.requestId, "no")
+        let first = await eventually { core.callCount("owner_inbox.answer") == 1 }
+        XCTAssertTrue(first)
         var sent = try XCTUnwrap(core.lastParams("owner_inbox.answer"))
         XCTAssertEqual(sent["request_id"] as? String, yesNo.requestId)
         XCTAssertEqual(sent["choice_ids"] as? [String], ["no"])
         XCTAssertTrue(sent["answer"] == nil || sent["answer"] is NSNull)
-        XCTAssertEqual(inbox.count, 1)
+        let one = await eventually { inbox.count == 1 }
+        XCTAssertTrue(one)
 
-        inbox.toggle(several.requestId)
+        inbox.select(several.requestId)
         inbox.toggleChoice("docs")
         inbox.toggleChoice("lint")
         inbox.answer = "typed but not sent with the choices"
-        await inbox.submitChoices(several.requestId)
+        inbox.submitChoices(several.requestId)
+        XCTAssertEqual(inbox.list.held?.answer, "Docs, Lint")
+        let second = await eventually { core.callCount("owner_inbox.answer") == 2 }
+        XCTAssertTrue(second)
         sent = try XCTUnwrap(core.lastParams("owner_inbox.answer"))
         XCTAssertEqual(sent["choice_ids"] as? [String], ["docs", "lint"])
         XCTAssertTrue(sent["answer"] == nil || sent["answer"] is NSNull)
-        XCTAssertEqual(inbox.count, 0)
+        let none = await eventually { inbox.count == 0 }
+        XCTAssertTrue(none)
         XCTAssertTrue(inbox.list.picked.isEmpty)
     }
 

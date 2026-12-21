@@ -1,14 +1,16 @@
-//! Needs your input (`ui/owner_inbox.rs`): the sidebar row counts what the
-//! core's `owner_inbox.status` lists, the page lists it most severe first
-//! and then oldest, filters by kind, and opens an item in place to answer
-//! or decide through `owner_inbox.answer` and `owner_inbox.decide`. A
+//! The Inbox (`ui/owner_inbox.rs`): the page lists what the core's
+//! `owner_inbox.status` lists, most severe first and then oldest, filters by
+//! kind, and shows the selected request beside the list. A decision waits
+//! out the Undo window, then goes through `owner_inbox.answer` or
+//! `owner_inbox.decide`, only for the request as it was shown. A
 //! notification's link opens its item. Every item here is synthetic. The
 //! Mac's `OwnerInboxTests` cover the same rules.
 
 use super::*;
 use agent_relay_app::models::{
-    OWNER_INBOX_NO, OWNER_INBOX_SUBMIT, OWNER_INBOX_YES, OWNER_INBOX_APPROVE, OWNER_INBOX_EXPIRED, OWNER_INBOX_LINK, OWNER_INBOX_OPEN_SESSION,
-    OWNER_INBOX_QUESTIONS, OWNER_INBOX_SEND, OWNER_INBOX_TITLE,
+    OWNER_INBOX_APPROVE, OWNER_INBOX_CHANGED, OWNER_INBOX_DENY, OWNER_INBOX_EXPIRED,
+    OWNER_INBOX_LINK, OWNER_INBOX_NO, OWNER_INBOX_QUESTIONS, OWNER_INBOX_SEE_IN_SESSION,
+    OWNER_INBOX_SEND_SHORT, OWNER_INBOX_SUBMIT, OWNER_INBOX_TITLE, OWNER_INBOX_UNDO, OWNER_INBOX_YES,
 };
 use std::sync::{Arc, Mutex};
 
@@ -125,10 +127,20 @@ fn page_button(case: &Case, label: &str) -> gtk::Button {
 
 /// The requesters as the list shows them, in order.
 fn askers(case: &Case) -> Vec<String> {
-    page_labels(case)
+    labels(&case.app.shell().unwrap().owner_inbox.list)
         .into_iter()
         .filter(|label| label.ends_with("-asker"))
         .collect()
+}
+
+/// Shortens the Undo window so a decision goes within the test.
+fn quick(case: &Case) {
+    case.app
+        .shell()
+        .unwrap()
+        .owner_inbox
+        .undo_window
+        .set(std::time::Duration::from_millis(50));
 }
 
 fn signed_in_with(
@@ -142,7 +154,8 @@ fn signed_in_with(
 }
 
 /// The sidebar row is a plain place with no count; the page lists the core's
-/// items most severe first, then oldest, and the filter shows one kind.
+/// items most severe first, then oldest, selects the first, and the filter
+/// shows one kind.
 fn needs_your_input_counts_and_lists_by_severity_then_age(runtime: &tokio::runtime::Runtime) {
     let (case, _) = signed_in_with(runtime, mixed());
     case.pump(|case| count(case) == 3);
@@ -159,16 +172,11 @@ fn needs_your_input_counts_and_lists_by_severity_then_age(runtime: &tokio::runti
         askers(&case),
         ["blocking-asker", "urgent-asker", "normal-asker"]
     );
-    let local = chrono::DateTime::parse_from_rfc3339("2026-12-01T00:00:00Z")
-        .unwrap()
-        .with_timezone(&chrono::Local)
-        .format("%b %-d %Y, %H:%M")
-        .to_string();
-    let timestamps = || page_labels(&case).iter().filter(|s| **s == local).count();
-    assert_eq!(timestamps(), 3);
+    assert!(labels(&shell.owner_inbox.detail).contains(&"blocking-asker".to_string()));
     page_button(&case, OWNER_INBOX_QUESTIONS).emit_clicked();
-    assert_eq!(timestamps(), 2);
+    case.settle();
     assert_eq!(askers(&case), ["blocking-asker", "normal-asker"]);
+    assert!(!page_labels(&case).contains(&"Push to the test branch".to_string()));
 }
 
 /// An answer goes to the core with the item's id and the item leaves; an
@@ -178,6 +186,7 @@ fn an_answer_is_sent_and_an_expired_item_says_so(runtime: &tokio::runtime::Runti
     case.pump(|case| count(case) == 3);
     case.app.go(Page::OwnerInbox);
     case.settle();
+    quick(&case);
     page_button(&case, "normal-asker").emit_clicked();
     assert!(page_labels(&case).contains(&"Which branch should I use?".to_string()));
     case.app
@@ -185,7 +194,7 @@ fn an_answer_is_sent_and_an_expired_item_says_so(runtime: &tokio::runtime::Runti
         .unwrap()
         .owner_inbox
         .set_answer_text("Use the test branch.");
-    page_button(&case, OWNER_INBOX_SEND).emit_clicked();
+    page_button(&case, OWNER_INBOX_SEND_SHORT).emit_clicked();
     case.pump(|case| !case.called("owner_inbox.answer").is_empty());
     let sent = &case.called("owner_inbox.answer")[0];
     assert_eq!(
@@ -220,7 +229,7 @@ fn an_answer_is_sent_and_an_expired_item_says_so(runtime: &tokio::runtime::Runti
         .unwrap()
         .owner_inbox
         .set_answer_text("Too late.");
-    page_button(&case, OWNER_INBOX_SEND).emit_clicked();
+    page_button(&case, OWNER_INBOX_SEND_SHORT).emit_clicked();
     case.pump(|case| page_labels(case).contains(&OWNER_INBOX_EXPIRED.to_string()));
     assert_eq!(askers(&case), ["urgent-asker"]);
     case.pump(|case| case.called("owner_inbox.status").len() > reads);
@@ -232,12 +241,11 @@ fn an_answer_is_sent_and_an_expired_item_says_so(runtime: &tokio::runtime::Runti
         fail(ErrorKind::Conflict, "Someone already decided this."),
     );
     page_button(&case, "urgent-asker").emit_clicked();
-    page_button(&case, "Review approval").emit_clicked();
+    page_button(&case, OWNER_INBOX_APPROVE).emit_clicked();
     assert!(
         case.called("owner_inbox.decide").is_empty(),
-        "Opening review never decides"
+        "Nothing is sent during the Undo window"
     );
-    page_button(&case, OWNER_INBOX_APPROVE).emit_clicked();
     case.pump(|case| count(case) == 0);
     assert!(!page_labels(&case).contains(&OWNER_INBOX_EXPIRED.to_string()));
 }
@@ -260,10 +268,11 @@ fn a_late_answer_keeps_the_next_questions_draft(runtime: &tokio::runtime::Runtim
     case.pump(|case| count(case) == 3);
     case.app.go(Page::OwnerInbox);
     case.settle();
+    quick(&case);
     let shell = case.app.shell().unwrap();
     page_button(&case, "normal-asker").emit_clicked();
     shell.owner_inbox.set_answer_text("The first answer");
-    page_button(&case, OWNER_INBOX_SEND).emit_clicked();
+    page_button(&case, OWNER_INBOX_SEND_SHORT).emit_clicked();
     case.pump(|case| !case.called("owner_inbox.answer").is_empty());
 
     page_button(&case, "blocking-asker").emit_clicked();
@@ -273,7 +282,8 @@ fn a_late_answer_keeps_the_next_questions_draft(runtime: &tokio::runtime::Runtim
     assert_eq!(shell.owner_inbox.answer_text(), "The next draft");
 }
 
-/// Approve decides through the core; Open session selects the agent's chat.
+/// Approve decides through the core after the Undo window; See it in the
+/// session selects the agent's chat.
 fn an_approval_is_decided_and_its_session_opens(runtime: &tokio::runtime::Runtime) {
     let mut items = mixed();
     items[0]["requester_name"] = json!("BoS");
@@ -286,14 +296,14 @@ fn an_approval_is_decided_and_its_session_opens(runtime: &tokio::runtime::Runtim
     });
     case.app.go(Page::OwnerInbox);
     case.settle();
+    quick(&case);
     page_button(&case, "urgent-asker").emit_clicked();
     assert!(page_labels(&case).contains(&"Push to the test branch".to_string()));
-    page_button(&case, "Review approval").emit_clicked();
+    page_button(&case, OWNER_INBOX_APPROVE).emit_clicked();
     assert!(
         case.called("owner_inbox.decide").is_empty(),
-        "Opening review never decides"
+        "Nothing is sent during the Undo window"
     );
-    page_button(&case, OWNER_INBOX_APPROVE).emit_clicked();
     case.pump(|case| !case.called("owner_inbox.decide").is_empty());
     let decided = &case.called("owner_inbox.decide")[0];
     assert_eq!(
@@ -302,7 +312,7 @@ fn an_approval_is_decided_and_its_session_opens(runtime: &tokio::runtime::Runtim
     );
     case.pump(|case| count(case) == 2);
     page_button(&case, "BoS").emit_clicked();
-    page_button(&case, OWNER_INBOX_OPEN_SESSION).emit_clicked();
+    page_button(&case, &format!("{OWNER_INBOX_SEE_IN_SESSION} \u{2197}")).emit_clicked();
     case.settle();
     assert_eq!(case.app.page(), Page::Chat);
     let shell = case.app.shell().unwrap();
@@ -368,70 +378,51 @@ fn a_notification_opens_its_item_and_sign_out_clears(runtime: &tokio::runtime::R
         .with_state(|state| state.owner_inbox.shown().is_empty()));
 }
 
-fn a_swipe_stages_exact_actions_and_replaces_a_changed_review(runtime: &tokio::runtime::Runtime) {
+/// Undo sends nothing; a request whose actions changed during the window is
+/// read again instead of decided, while notification bookkeeping alone
+/// still lets the decision go.
+fn undo_and_a_changed_request_send_nothing(runtime: &tokio::runtime::Runtime) {
     let mut approval = item(P_URGENT, "urgent", "2026-12-01T00:00:00Z", "urgent-asker");
     approval["actions"] = json!([{"summary":"Publish change", "command":"git push origin test", "conditions":{"head_sha":"0000000000000000000000000000000000000000"}}]);
     let (case, _) = signed_in_with(runtime, vec![approval.clone()]);
     case.pump(|case| count(case) == 1);
     case.app.go(Page::OwnerInbox);
     case.settle();
-    let row = page_button(&case, "urgent-asker");
-    let controllers = row.observe_controllers();
-    let drag = (0..controllers.n_items())
-        .filter_map(|index| controllers.item(index))
-        .find_map(|item| item.downcast::<gtk::GestureDrag>().ok())
-        .unwrap();
-    drag.emit_by_name::<()>("drag-end", &[&120.0f64, &0.0f64]);
+    let shell = case.app.shell().unwrap();
+    shell
+        .owner_inbox
+        .undo_window
+        .set(std::time::Duration::from_millis(300));
+
+    page_button(&case, OWNER_INBOX_DENY).emit_clicked();
+    assert!(askers(&case).is_empty(), "A held request leaves the list");
+    page_button(&case, OWNER_INBOX_UNDO).emit_clicked();
+    assert_eq!(askers(&case), ["urgent-asker"]);
+    std::thread::sleep(std::time::Duration::from_millis(400));
     case.settle();
+    assert!(case.called("owner_inbox.decide").is_empty(), "Undo sends nothing");
+
+    page_button(&case, OWNER_INBOX_APPROVE).emit_clicked();
+    let mut changed = approval.clone();
+    changed["actions"][0]["command"] = json!("git push origin another");
+    case.answer("owner_inbox.status", listing(&[changed.clone()], 2));
+    case.app.refresh_owner_inbox();
+    case.pump(|case| page_labels(case).contains(&OWNER_INBOX_CHANGED.to_string()));
     assert!(
         case.called("owner_inbox.decide").is_empty(),
-        "Swipe only opens review"
+        "Changed actions need a new decision"
     );
-    let shown = page_labels(&case);
-    assert!(
-        shown
-            .iter()
-            .any(|text| text.contains("git push origin test") && text.contains("head_sha")),
-        "{shown:?}"
-    );
-    assert!(!buttons(
-        &case.app.shell().unwrap().owner_inbox.root,
-        OWNER_INBOX_APPROVE
-    )
-    .is_empty());
-    approval["alerted"] = json!(true);
-    case.answer("owner_inbox.status", listing(&[approval.clone()], 2));
+    assert_eq!(askers(&case), ["urgent-asker"]);
+
+    page_button(&case, OWNER_INBOX_APPROVE).emit_clicked();
+    changed["alerted"] = json!(true);
+    case.answer("owner_inbox.status", listing(&[changed], 3));
     case.app.refresh_owner_inbox();
-    case.pump(|case| {
-        case.app.with_state(|state| {
-            state
-                .owner_inbox
-                .item(P_URGENT)
-                .is_some_and(|item| item.alerted)
-        })
-    });
-    case.settle();
-    assert!(
-        !buttons(
-            &case.app.shell().unwrap().owner_inbox.root,
-            OWNER_INBOX_APPROVE
-        )
-        .is_empty(),
-        "Delivery bookkeeping keeps the staged review"
-    );
-    approval["actions"][0]["command"] = json!("git push origin another");
-    case.answer("owner_inbox.status", listing(&[approval], 3));
-    case.app.refresh_owner_inbox();
-    case.pump(|case| {
-        buttons(
-            &case.app.shell().unwrap().owner_inbox.root,
-            OWNER_INBOX_APPROVE,
-        )
-        .is_empty()
-    });
-    assert!(
-        case.called("owner_inbox.decide").is_empty(),
-        "Changed actions require a new explicit review"
+    case.pump(|case| !case.called("owner_inbox.decide").is_empty());
+    assert_eq!(
+        case.called("owner_inbox.decide")[0]["decision"],
+        json!("approve"),
+        "Delivery bookkeeping keeps the decision"
     );
 }
 
@@ -525,8 +516,9 @@ fn tick_box(case: &Case, label: &str) -> gtk::CheckButton {
 }
 
 /// A question with ready answers is answered in one click: an exact yes/no
-/// pair as Yes and No, several picks as tick boxes and Submit. Its source
-/// shows under it. The core gets the choice ids, never words.
+/// pair as Yes and No, several picks as tick boxes and Submit, each after
+/// the Undo window. Its source shows under it. The core gets the choice
+/// ids, never words.
 fn ready_answers_are_sent_as_choice_ids(runtime: &tokio::runtime::Runtime) {
     let mut yes_no = item(Q_NORMAL, "urgent", "2026-12-01T00:00:00Z", "yes-asker");
     yes_no["choices"] = json!([{ "id": "yes", "label": "Ship it" }, { "id": "no", "label": "Hold" }]);
@@ -542,12 +534,14 @@ fn ready_answers_are_sent_as_choice_ids(runtime: &tokio::runtime::Runtime) {
     case.pump(|case| count(case) == 2);
     case.app.go(Page::OwnerInbox);
     case.settle();
+    quick(&case);
 
     page_button(&case, "yes-asker").emit_clicked();
     assert!(page_labels(&case).contains(&"Codex · session 019b2f4e…".to_string()));
-    assert!(buttons(&case.app.shell().unwrap().owner_inbox.root, OWNER_INBOX_SEND).is_empty());
+    assert!(buttons(&case.app.shell().unwrap().owner_inbox.root, OWNER_INBOX_SEND_SHORT).is_empty());
     page_button(&case, OWNER_INBOX_NO);
     page_button(&case, OWNER_INBOX_YES).emit_clicked();
+    assert!(case.called("owner_inbox.answer").is_empty(), "Nothing is sent during the window");
     case.pump(|case| !case.called("owner_inbox.answer").is_empty());
     let sent = &case.called("owner_inbox.answer")[0];
     assert_eq!(sent["request_id"], json!(Q_NORMAL));
@@ -582,8 +576,8 @@ pub const TESTS: &[(&str, Test)] = &[
         a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted,
     ),
     (
-        "a_swipe_stages_exact_actions_and_replaces_a_changed_review",
-        a_swipe_stages_exact_actions_and_replaces_a_changed_review,
+        "undo_and_a_changed_request_send_nothing",
+        undo_and_a_changed_request_send_nothing,
     ),
     (
         "needs_your_input_counts_and_lists_by_severity_then_age",
