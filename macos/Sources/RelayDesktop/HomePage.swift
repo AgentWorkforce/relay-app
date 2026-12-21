@@ -184,7 +184,7 @@ private struct HomeConversation: View {
                 .accessibilityLabel(panel.conversation.isOnCall ? "End local conversation" : "Start local conversation")
                 .disabled(panel.dictation.isOn || (!panel.conversation.isOnCall && !panel.canStartLocalConversation))
                 Button { send() } label: {
-                    Image(systemName: "arrow.up").zoomFont(size: 13, weight: .semibold).zoomFrame(width: 30, height: 30)
+                    Image(systemName: "arrow.up").zoomFont(size: 13, weight: .medium).zoomFrame(width: 30, height: 30)
                 }
                 .buttonStyle(NavButtonStyle(kind: .icon, isSelected: panel.canSendLocal))
                 .help(HomeCopy.send).accessibilityLabel(HomeCopy.send)
@@ -316,7 +316,7 @@ private struct HomeCurrentWork: View {
         let topics = model.workTopics
         VStack(alignment: .leading, spacing: zoom.scale(10)) {
             HStack(spacing: 8) {
-                Text(HomeCopy.currentWork).zoomFont(size: 15, weight: .semibold)
+                Text(HomeCopy.currentWork).zoomFont(size: 15, weight: .medium)
                 Spacer(minLength: 0)
                 if refreshing || model.projects?.refreshing == true {
                     ProgressView().controlSize(.small)
@@ -374,7 +374,7 @@ private struct HomePersonalWork: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: zoom.scale(10)) {
-            Text(PersonalWorkCopy.title).zoomFont(size: 15, weight: .semibold)
+            Text(PersonalWorkCopy.title).zoomFont(size: 15, weight: .medium)
             switch model.personalWork {
             case .reading:
                 HStack(spacing: 6) { ProgressView().controlSize(.mini); Text(PersonalWorkCopy.reading) }
@@ -472,7 +472,7 @@ struct WorkTopicRow: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: zoom.scale(6)) {
             HStack(alignment: .firstTextBaseline) {
-                Text(topic.name).zoomFont(size: 14, weight: .semibold).lineLimit(1).foregroundStyle(CloudTheme.foreground)
+                Text(topic.name).zoomFont(size: 14, weight: .medium).lineLimit(1).foregroundStyle(CloudTheme.foreground)
                 Spacer(minLength: 8)
                 Text(WorkTopic.age(of: topic.updatedAt)).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
             }

@@ -32,9 +32,9 @@ final class QuitConfirmationPanelTests: XCTestCase {
         XCTAssertEqual(response { $0.performClose(nil) }, .cancel)
     }
 
-    func testPrimaryActionUsesBrandBlueInBothAppearances() throws {
+    func testPrimaryActionUsesTheInkFillInBothAppearances() throws {
         _ = NSApplication.shared
-        for appearance in [NSAppearance.Name.aqua, .darkAqua] {
+        for (appearance, ink) in [(NSAppearance.Name.aqua, (0x20, 0x28, 0x2e)), (.darkAqua, (0xed, 0xf4, 0xfb))] {
             let panel = QuitConfirmationPanel()
             panel.appearance = NSAppearance(named: appearance)
             let host = try XCTUnwrap(panel.contentView)
@@ -44,17 +44,17 @@ final class QuitConfirmationPanelTests: XCTestCase {
                 let data = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
                 try data.write(to: URL(fileURLWithPath: directory).appendingPathComponent("quit-\(appearance.rawValue).png"))
             }
-            var brandPixels = 0
+            var inkPixels = 0
             for y in 0..<bitmap.pixelsHigh {
                 for x in 0..<bitmap.pixelsWide {
                     guard let color = bitmap.colorAt(x: x, y: y),
-                          abs(color.redComponent - 45 / 255.0) < 0.01,
-                          abs(color.greenComponent - 106 / 255.0) < 0.01,
-                          abs(color.blueComponent - 156 / 255.0) < 0.01 else { continue }
-                    brandPixels += 1
+                          abs(color.redComponent - Double(ink.0) / 255.0) < 0.01,
+                          abs(color.greenComponent - Double(ink.1) / 255.0) < 0.01,
+                          abs(color.blueComponent - Double(ink.2) / 255.0) < 0.01 else { continue }
+                    inkPixels += 1
                 }
             }
-            XCTAssertGreaterThan(brandPixels, 5_000, "The primary action must use the shared brand fill in \(appearance)")
+            XCTAssertGreaterThan(inkPixels, 5_000, "The primary action must use the shared ink fill in \(appearance)")
         }
     }
 }

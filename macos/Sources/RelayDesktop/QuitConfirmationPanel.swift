@@ -43,7 +43,7 @@ private struct QuitConfirmationView: View {
                 .zoomFont(size: 32)
                 .foregroundStyle(.yellow)
             Text(QuitConfirmation.title)
-                .zoomFont(size: 20, weight: .semibold)
+                .zoomFont(size: 20, weight: .medium)
             Text(QuitConfirmation.detail)
                 .zoomFont(size: 13)
                 .fixedSize(horizontal: false, vertical: true)

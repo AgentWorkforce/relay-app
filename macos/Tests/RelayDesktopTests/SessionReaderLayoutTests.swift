@@ -168,7 +168,9 @@ final class SessionReaderLayoutTests: XCTestCase {
             XCTAssertLessThan(back.1.maxX, title.1.minX, "Back precedes the session icon and title")
             XCTAssertGreaterThan(back.1.minX, 0.15, "Back follows the wordmark")
             let sharing = try XCTUnwrap(words.first { $0.0 == "Sharing" })
-            let messages = try XCTUnwrap(words.first { $0.0 == "Messages" })
+            // Vision may join the label with its value ("Messages Offline");
+            // only the row's vertical position is used.
+            let messages = try XCTUnwrap(words.first { $0.0 == "Messages" || $0.0.hasPrefix("Messages ") })
             let upload = try XCTUnwrap(words.first { $0.0 == "Upload" })
             let detailsEnd = (WorkspaceNavigation.width + SessionDetailsLayout.defaultWidth) / host.bounds.width
             XCTAssertLessThan(sharing.1.maxX, detailsEnd, "Sharing belongs in the left details pane")

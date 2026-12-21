@@ -33,7 +33,7 @@ struct WorkspaceSkip: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 12) {
                         ForEach(turns, id: \.id) { turn in
-                            Text(turn.role == "user" ? "You" : "Skip").bold()
+                            Text(turn.role == "user" ? "You" : "Skip").fontWeight(.medium)
                             Text(verbatim: turn.content).textSelection(.enabled)
                             ForEach(Array(turn.references.enumerated()), id: \.offset) { _, ref in
                                 if let workspace = model.workspaceID,
@@ -44,7 +44,7 @@ struct WorkspaceSkip: View {
                             }
                             ForEach(turn.actions, id: \.id) { action in
                                 if action.type == "send_message" {
-                                    Text(verbatim: "To " + action.agentId).bold()
+                                    Text(verbatim: "To " + action.agentId).fontWeight(.medium)
                                     Text(verbatim: action.message).textSelection(.enabled)
                                     if let receipt = receipts[action.id] ?? action.receipt?.state.rawValue {
                                         Text(verbatim: receipt)

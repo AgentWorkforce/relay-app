@@ -275,7 +275,7 @@ struct PersonAvatar: View {
 
     private var fallback: some View {
         Text(initials)
-            .zoomFont(size: size * 0.38, weight: .semibold)
+            .zoomFont(size: size * 0.38, weight: .medium)
             .foregroundStyle(Color.accentColor)
     }
 }

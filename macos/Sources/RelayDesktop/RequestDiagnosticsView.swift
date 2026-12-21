@@ -59,9 +59,9 @@ struct RequestDiagnosticsView: View {
                 )) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text(entry.endpoint).textSelection(.enabled)
-                        Text("Request").fontWeight(.semibold)
+                        Text("Request").fontWeight(.medium)
                         Text(entry.request).textSelection(.enabled)
-                        Text("Response").fontWeight(.semibold)
+                        Text("Response").fontWeight(.medium)
                         Text(entry.response).textSelection(.enabled)
                         Button("Copy request details") {
                             RelayClipboard.copy("\(entry.serviceName) · \(entry.method) \(entry.endpoint)\nStatus: \(entry.status.map(String.init) ?? "Unavailable") · \(entry.durationMs.map { "\($0) ms" } ?? "Pending")\nRequest\n\(entry.request)\nResponse\n\(entry.response)")
