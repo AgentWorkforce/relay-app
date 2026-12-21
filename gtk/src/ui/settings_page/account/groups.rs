@@ -163,14 +163,7 @@ impl App {
             },
             12,
         ));
-        let title = text(
-            &directory_group_label(group),
-            if directory_group_retired(group) {
-                &["settings-row-detail"][..]
-            } else {
-                &[][..]
-            },
-        );
+        let title = text(&directory_group_label(group), &[]);
         title.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         title.set_hexpand(true);
         head.append(&title);
@@ -193,12 +186,7 @@ impl App {
         });
         row.append(&toggle);
         if open {
-            let editor = self.directory_group_editor(
-                group,
-                ui,
-                editable && !directory_group_retired(group),
-                busy,
-            );
+            let editor = self.directory_group_editor(group, ui, editable, busy);
             widgets::pad(&editor, 0, None, None);
             editor.set_margin_start(20);
             row.append(&editor);
@@ -326,6 +314,7 @@ impl App {
                     editor.append(&line);
                 }
             }
+            None if ui.members_hidden => {}
             None if ui.members_message.is_none() => {
                 editor.append(&text(
                     DIRECTORY_GROUPS_MEMBERS_LOADING,
@@ -485,6 +474,7 @@ impl App {
         let opened = self.update_state(|state| {
             let ui = &mut state.directory_groups;
             ui.members = None;
+            ui.members_hidden = false;
             ui.candidates.clear();
             ui.choice = None;
             ui.members_message = None;
@@ -593,6 +583,7 @@ fn show_groups(ui: &mut DirectoryGroupsUi, answer: Option<DirectoryGroupsAnswer>
     if !still_listed {
         ui.selected = None;
         ui.members = None;
+        ui.members_hidden = false;
         ui.candidates.clear();
         ui.choice = None;
     }
@@ -611,6 +602,11 @@ fn show_members(
         ui.members_message = Some(DIRECTORY_GROUPS_MEMBERS_FAILED.into());
         return;
     };
+    // Not known to be empty: the count shown stays.
+    ui.members_hidden = directory_group_members_hidden(&answer);
+    if ui.members_hidden {
+        ui.members = None;
+    }
     if let Some(members) = &answer.members {
         let count = members.len() as u32;
         if let Some(group) = ui
@@ -631,7 +627,15 @@ fn show_members(
     {
         ui.choice = None;
     }
-    ui.members_message = answer.message;
+    ui.members_message = if ui.members_hidden {
+        Some(
+            answer
+                .message
+                .unwrap_or_else(|| DIRECTORY_GROUPS_MEMBERS_ADMIN_ONLY.into()),
+        )
+    } else {
+        answer.message
+    };
     if answer.outcome == DirectoryGroupsOutcome::AdminOnly {
         if let Some(groups) = ui.answer.as_mut() {
             groups.can_manage = false;

@@ -70,7 +70,8 @@ pub enum SessionAccessGroupsOutcome {
     Unavailable,
     /// A remove did not happen or could not be confirmed and the groups could
     /// not be read again, or the groups are being updated (a list or remove
-    /// still `directory_stale` after one retry): keep the chips shown and
-    /// show `message`.
+    /// still `directory_stale` after one retry), or the picker's directory
+    /// could not be read for an outage: keep the chips shown and show
+    /// `message`.
     Failed,
 }

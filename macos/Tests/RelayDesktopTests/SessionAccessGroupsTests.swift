@@ -114,4 +114,12 @@ final class SessionAccessGroupsTests: XCTestCase {
         }
     }
 
+
+    func testADirectoryOutageSaysSoAndARefusalHidesThePicker() {
+        XCTAssertEqual(SessionAccessGroups.directoryFailure(nil), SessionAccessGroups.directoryFailed)
+        let outage = SessionAccessGroupsAnswer(groups: [], message: "Couldn't load groups to add. Try again.", outcome: .failed)
+        XCTAssertEqual(SessionAccessGroups.directoryFailure(outage), "Couldn't load groups to add. Try again.")
+        XCTAssertNil(SessionAccessGroups.directoryFailure(SessionAccessGroupsAnswer(groups: [], outcome: .unavailable)))
+        XCTAssertNil(SessionAccessGroups.directoryFailure(SessionAccessGroupsAnswer(groups: [], outcome: .ok)))
+    }
 }

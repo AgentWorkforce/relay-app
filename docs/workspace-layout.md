@@ -1493,7 +1493,8 @@ API changes (#478) to be deployed together. Current workspace members can list
 active directory groups. Add group for session owners requires Relaygate and
 Control to allow members to share their own sessions. Retired grants show
 **(retired)** and remain removable. An outage shows a short message. A refused directory
-read, including a 403, omits the picker. Older servers continue to show id-only
+read, including a 403, omits the picker; a directory outage after a good
+access-list read says "Couldn't load groups to add. Try again." with **Retry**. Older servers continue to show id-only
 chips and omit the picker when the directory endpoint is unavailable.
 
 **Settings › Account › Groups** (below Workspace) manages those same directory
@@ -1501,8 +1502,8 @@ groups with `directory_groups.*`, in the attached install's workspace and with
 the person's sign-in, as the chips do. It always shows the policy: *Only the
 core group sees all sessions. New members start private. Tags grant no
 access.* Groups are listed by display name (UUID fallback) with *1 member* /
-*N members*; retired groups follow the active ones as **<name> (retired)** and
-cannot be changed. Workspace owners and admins get **New group name** with
+*N members*. Control lists active groups only, so a retired group is no
+longer listed. Workspace owners and admins get **New group name** with
 **Create group**; opening a group shows **Group name** with **Rename**, its
 members each with **Remove**, **Choose a member** with **Add member** (workspace
 members not already in the group), and **Retire group…**, which asks
@@ -1510,7 +1511,9 @@ members not already in the group), and **Retire group…**, which asks
 **Retire group** or **Cancel**. Names are trimmed and 1–80 characters.
 Everyone else, or anyone a change is refused for (401/403), sees the groups
 read-only under "Only workspace admins can change groups.", never as an
-error. Gone, conflicting or stale targets (404/409/`directory_stale`) read the
+error. A group whose members only admins may read keeps its count and says
+"Only workspace admins can see this group's members." (never *No members
+yet.*). Gone, conflicting or stale targets (404/409/`directory_stale`) read the
 groups again and say so; a taken name says "Choose a different group name.
 Names must be unique regardless of case."; an outage keeps what is shown with a
 short message, and a change whose outcome is unknown is never resent.

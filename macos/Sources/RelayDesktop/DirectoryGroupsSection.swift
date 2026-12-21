@@ -75,7 +75,7 @@ struct DirectoryGroupsSection: View {
                 HStack {
                     Image(systemName: open ? "chevron.down" : "chevron.right").imageScale(.small)
                     Text(DirectoryGroups.label(group))
-                        .foregroundStyle(DirectoryGroups.isRetired(group) ? CloudTheme.secondary : CloudTheme.foreground)
+                        .foregroundStyle(CloudTheme.foreground)
                         .lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 8)
                     Text(DirectoryGroups.count(group)).foregroundStyle(CloudTheme.secondary)
@@ -86,10 +86,10 @@ struct DirectoryGroupsSection: View {
             .accessibilityValue(open ? "Expanded" : "Collapsed")
             .help(group.groupId)
             if open {
-                DirectoryGroupEditor(group: group, editable: editable && !DirectoryGroups.isRetired(group)) { change in
+                DirectoryGroupEditor(group: group, editable: editable) { change in
                     await apply(change)
                 } membersChanged: { count in
-                    groups = groups?.map { $0.groupId == group.groupId ? DirectoryGroup(displayName: $0.displayName, groupId: $0.groupId, memberCount: count, state: $0.state) : $0 }
+                    groups = groups?.map { $0.groupId == group.groupId ? DirectoryGroup(displayName: $0.displayName, groupId: $0.groupId, memberCount: count) : $0 }
                 } refused: {
                     answer = answer.map { DirectoryGroupsAnswer(canManage: false, groups: $0.groups, message: $0.message, outcome: .adminOnly) }
                 }
@@ -155,6 +155,9 @@ private struct DirectoryGroupEditor: View {
     @State private var message: String?
     @State private var busy = false
     @State private var confirming = false
+    /// The members may be read by admins only: the group's count stays, and
+    /// no retry is offered.
+    @State private var membersHidden = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -204,6 +207,8 @@ private struct DirectoryGroupEditor: View {
                             .disabled(busy || choice.isEmpty)
                     }
                 }
+            } else if membersHidden {
+                EmptyView()
             } else if message == nil {
                 Text(DirectoryGroups.membersLoading).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
             } else {
@@ -244,13 +249,16 @@ private struct DirectoryGroupEditor: View {
 
     private func show(_ answer: DirectoryGroupMembersAnswer?) {
         guard let answer else { message = DirectoryGroups.membersFailed; return }
+        membersHidden = DirectoryGroups.membersHidden(answer)
         if let shown = answer.members {
             members = shown
             membersChanged(shown.count)
+        } else if membersHidden {
+            members = nil
         }
         candidates = answer.candidates
         if !candidates.contains(where: { $0.userId == choice }) { choice = "" }
-        message = answer.message
+        message = membersHidden ? (answer.message ?? DirectoryGroups.membersAdminOnly) : answer.message
         if answer.outcome == .adminOnly { refused() }
     }
 

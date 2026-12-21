@@ -9,6 +9,8 @@ struct SessionAccessGroupChips: View {
     @State private var directory: [SessionAccessGroup]?
     @State private var changing = false
     @State private var message: String?
+    /// Why the directory could not be read for an outage; Retry reads it again.
+    @State private var directoryFailure: String?
     @State private var ticket = UUID()
 
     private var key: String { [sessionID, model.accountID ?? ""].joined(separator: "\u{1f}") }
@@ -42,6 +44,13 @@ struct SessionAccessGroupChips: View {
                 .disabled(changing)
                 .accessibilityLabel("Add group")
             }
+            if let directoryFailure {
+                HStack(spacing: 6) {
+                    Text(directoryFailure).foregroundStyle(CloudTheme.warning)
+                    Button(SessionAccessGroups.retry) { Task { await loadDirectory(ticket: ticket, identity: key) } }
+                        .disabled(changing)
+                }
+            }
             if let message { Text(message).foregroundStyle(CloudTheme.warning) }
         }
         .task(id: key) { await load() }
@@ -53,6 +62,7 @@ struct SessionAccessGroupChips: View {
         let identity = key
         groups = []
         directory = nil
+        directoryFailure = nil
         changing = false
         message = nil
         let answer = try? await model.client.sessionsAccessGroupsList(SessionAccessGroupsParams(sessionId: sessionID))
@@ -61,8 +71,16 @@ struct SessionAccessGroupChips: View {
         if let shown = SessionAccessGroups.after(answer, removing: false) { groups = shown }
         message = answer.message
         guard answer.outcome == .ok else { return }
+        await loadDirectory(ticket: read, identity: identity)
+    }
+
+    /// The picker's groups. An outage says so with Retry; a refusal hides
+    /// the picker silently.
+    private func loadDirectory(ticket read: UUID, identity: String) async {
+        directoryFailure = nil
         let choices = try? await model.client.sessionsAccessGroupsDirectory(SessionAccessGroupsParams(sessionId: sessionID))
         guard read == ticket, identity == key, !Task.isCancelled else { return }
+        directoryFailure = SessionAccessGroups.directoryFailure(choices)
         if let choices, choices.outcome == .ok { directory = choices.groups }
     }
 

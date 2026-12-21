@@ -720,3 +720,38 @@ async fn a_refused_grant_keeps_the_current_chips() {
         assert_eq!(answer.message.as_deref(), Some(expected));
     }
 }
+
+async fn run_directory(answers: Vec<Result<Answer, Unreachable>>) -> SessionAccessGroupsAnswer {
+    let (answers, _asked) = transport(answers);
+    directory(
+        |_, _| {
+            let next = answers.borrow_mut().pop_front().expect("an answer");
+            async move { next }
+        },
+        Duration::ZERO,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_directory_outage_says_so_and_a_refusal_hides_the_picker() {
+    for outage in [
+        Err(Unreachable::default()),
+        reply(500, Value::Null),
+        reply(503, json!({ "error": "unavailable" })),
+        reply(200, json!({ "nope": 1 })),
+    ] {
+        let answer = run_directory(vec![outage]).await;
+        assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Failed);
+        assert_eq!(answer.message.as_deref(), Some(DIRECTORY_FAILED));
+        assert!(answer.groups.is_empty());
+    }
+    for refusal in [401, 403, 404] {
+        let answer = run_directory(vec![reply(refusal, Value::Null)]).await;
+        assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Unavailable, "{refusal}");
+        assert_eq!(answer.message, None);
+    }
+    let answer = run_directory(vec![reply(200, json!({ "groups": [{ "id": GROUP, "display_name": "Research" }] }))]).await;
+    assert_eq!(answer.outcome, SessionAccessGroupsOutcome::Ok);
+    assert_eq!(ids(&answer), vec![GROUP]);
+}

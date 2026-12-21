@@ -52,16 +52,14 @@ pub struct DirectoryGroupsAnswer {
     pub message: Option<String>,
 }
 
-/// One directory group.
+/// One active directory group. Control lists active groups only: a retired
+/// group is no longer listed.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, JsonSchema, Deserialize)]
 pub struct DirectoryGroup {
     pub group_id: String,
     /// The group's name; older servers may omit it, and the id is shown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
-    /// `active`, or `tombstoned` for a retired group, which is shown apart
-    /// and cannot be changed.
-    pub state: String,
     /// How many people are in the group, when known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member_count: Option<u32>,
@@ -72,7 +70,9 @@ pub struct DirectoryGroup {
 pub struct DirectoryGroupMembersAnswer {
     pub outcome: DirectoryGroupsOutcome,
     pub can_manage: bool,
-    /// The group's members now, or `None` to keep those shown.
+    /// The group's members now, or `None` when they could not be read (keep
+    /// those shown) or may not be read by this person (`admin_only`: keep the
+    /// group's count and show `message`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub members: Option<Vec<DirectoryGroupMember>>,
     /// Workspace members not in the group, sorted by name; empty when they
