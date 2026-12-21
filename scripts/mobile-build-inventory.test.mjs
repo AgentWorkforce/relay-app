@@ -121,3 +121,25 @@ test("each scoped token includes the exact filters and fields of its read reques
   assert.equal(transport.calls.length, 4);
   assert.ok(transport.calls[0].target.searchParams.has("filter[bundleId]"));
 });
+
+
+test("staging inventory reads only the Alpha app and Agent Relay Team group", async () => {
+  const bundleId = "com.agentworkforce.relayipad.alpha";
+  const transport = stub({
+    "/v1/apps": async () => ({ data: [{ ...app, attributes: { bundleId } }] }),
+    "/v1/betaGroups": async () => ({ data: [{ ...group, attributes: { ...group.attributes, name: "Agent Relay Team" } }] }),
+  });
+  const report = await inventory({ ...transport, bundleId });
+  assert.equal(report.bundleId, bundleId);
+  assert.equal(report.testerGroup, "Agent Relay Team");
+  assert.equal(transport.calls[0].target.searchParams.get("filter[bundleId]"), bundleId);
+  assert.equal(transport.calls.find(({ target }) => target.pathname === "/v1/betaGroups").target.searchParams.get("filter[name]"), "Agent Relay Team");
+  assert.ok(transport.calls.every(({ options }) => options.method === "GET"));
+});
+
+test("unknown inventory bundle is rejected before any credential or network call", async () => {
+  let touched = false;
+  await assert.rejects(inventory({ bundleId: "example.unrelated", tokenFor: () => { touched = true; },
+    fetchImpl: async () => { touched = true; } }), /Unsupported mobile app/);
+  assert.equal(touched, false);
+});

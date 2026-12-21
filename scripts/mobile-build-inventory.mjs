@@ -5,8 +5,11 @@ import { appendFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 const ORIGIN = "https://api.appstoreconnect.apple.com";
-const BUNDLE = "com.agentworkforce.relayipad";
-const GROUP = "Internal Devices";
+const DEFAULT_BUNDLE = "com.agentworkforce.relayipad";
+const TARGETS = new Map([
+  [DEFAULT_BUNDLE, "Internal Devices"],
+  ["com.agentworkforce.relayipad.alpha", "Agent Relay Team"],
+]);
 const MAX_PAGES = 50;
 class InventoryError extends Error {}
 
@@ -38,7 +41,9 @@ function url(path, query) {
   return result.href;
 }
 
-export async function inventory({ fetchImpl = fetch, tokenFor }) {
+export async function inventory({ fetchImpl = fetch, tokenFor, bundleId = DEFAULT_BUNDLE }) {
+  const groupName = TARGETS.get(bundleId);
+  if (!groupName) throw new InventoryError("Unsupported mobile app.");
   async function pages(first) {
     const path = new URL(first).pathname;
     let next = first;
@@ -71,16 +76,16 @@ export async function inventory({ fetchImpl = fetch, tokenFor }) {
     return { data, included };
   }
 
-  const apps = await pages(url("/v1/apps", { "filter[bundleId]": BUNDLE, "fields[apps]": "bundleId", limit: "200" }));
-  const matching = apps.data.filter((app) => app.attributes?.bundleId === BUNDLE);
+  const apps = await pages(url("/v1/apps", { "filter[bundleId]": bundleId, "fields[apps]": "bundleId", limit: "200" }));
+  const matching = apps.data.filter((app) => app.attributes?.bundleId === bundleId);
   if (matching.length !== 1 || !/^[A-Za-z0-9_-]+$/.test(matching[0].id)) {
     throw new InventoryError("The exact mobile app could not be identified uniquely.");
   }
   const app = matching[0].id;
   const groups = await pages(url("/v1/betaGroups", { "filter[app]": app,
-    "filter[name]": GROUP, "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds", limit: "200" }));
-  const matchingGroups = groups.data.filter((group) => group.attributes?.name === GROUP);
-  if (matchingGroups.length > 1) throw new InventoryError("Internal Devices is not a unique beta group.");
+    "filter[name]": groupName, "fields[betaGroups]": "name,isInternalGroup,hasAccessToAllBuilds", limit: "200" }));
+  const matchingGroups = groups.data.filter((group) => group.attributes?.name === groupName);
+  if (matchingGroups.length > 1) throw new InventoryError("The selected internal tester group is not unique.");
   const group = matchingGroups[0];
   let assigned = new Set();
   if (group) {
@@ -100,7 +105,8 @@ export async function inventory({ fetchImpl = fetch, tokenFor }) {
   const version = (value) => typeof value === "string" && /^[A-Za-z0-9.+-]{1,64}$/.test(value) ? value : "unknown";
   const state = (value) => typeof value === "string" && /^[A-Z_]{1,64}$/.test(value) ? value : "UNKNOWN";
   return {
-    bundleId: BUNDLE,
+    bundleId,
+    testerGroup: groupName,
     internalDevices: { found: Boolean(group), isInternalGroup: group?.attributes?.isInternalGroup === true,
       hasAccessToAllBuilds: group?.attributes?.hasAccessToAllBuilds === true },
     builds: builds.data.map((build) => ({
@@ -123,7 +129,7 @@ async function main() {
   try { key = createPrivateKey(Buffer.from(process.env.APPLE_MOBILE_API_KEY_BASE64, "base64")); }
   catch { throw new InventoryError("The App Store Connect signing key could not be loaded."); }
   const credentials = { key, keyId: process.env.APPLE_MOBILE_API_KEY_ID, issuer: process.env.APPLE_MOBILE_API_ISSUER };
-  const report = JSON.stringify(await inventory({ tokenFor: (path) => readOnlyToken(credentials, path) }), null, 2);
+  const report = JSON.stringify(await inventory({ bundleId: process.env.MOBILE_BUNDLE_ID || DEFAULT_BUNDLE, tokenFor: (path) => readOnlyToken(credentials, path) }), null, 2);
   process.stdout.write(`${report}\n`);
   if (process.env.GITHUB_STEP_SUMMARY) await appendFile(process.env.GITHUB_STEP_SUMMARY, `## Mobile build inventory\n\n\`\`\`json\n${report}\n\`\`\`\n`);
 }
