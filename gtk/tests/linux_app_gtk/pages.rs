@@ -229,6 +229,22 @@ fn command_menu_jumps_and_asks(runtime: &tokio::runtime::Runtime) {
     case.settle();
     assert_eq!(case.app.page(), Page::Home);
     case.pump(|case| case.app.shell().unwrap().skip.entry.text().is_empty());
+
+    // In Settings it finds settings (spec Part A §5.2).
+    case.app.go(Page::Settings(Pane::General));
+    case.settle();
+    case.app.open_command_menu();
+    let menu = shell.command_menu.borrow().clone().unwrap();
+    let entry = named::<gtk::Entry>(&menu, "command-menu-entry").remove(0);
+    assert_eq!(entry.placeholder_text().unwrap(), "Find a setting…");
+    entry.set_text("beta");
+    case.settle();
+    let shown = labels(&menu);
+    assert!(shown.contains(&"Include beta releases".to_string()), "{shown:?}");
+    assert!(shown.contains(&"Updates".to_string()));
+    entry.emit_activate();
+    case.settle();
+    assert_eq!(case.app.page(), Page::Settings(Pane::About));
 }
 
 /// "+ New session" in the title bar (spec Part A §2, §6.2): not on the
