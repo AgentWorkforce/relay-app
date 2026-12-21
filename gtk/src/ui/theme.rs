@@ -117,10 +117,10 @@ separator { background-color: $border; min-width: 1px; min-height: 1px; }
 .workspace-menu > button:hover { background-color: $hover; }
 .workspace-badge { background-color: $accent_soft; color: $accent; border-radius: 8px; min-width: 32px; min-height: 32px; }
 .section-title { font-size: 11px; font-weight: 500; color: $secondary; }
-.sidebar button.sidebar-row { background: transparent; border: 0; border-radius: 8px; padding: 0 8px; min-height: 30px; font-size: 14px; box-shadow: none; }
+.sidebar button.sidebar-row { background: transparent; border: 0; border-radius: 8px; padding: 0 6px 0 7px; min-height: 30px; font-size: 13px; box-shadow: none; }
 .sidebar button.sidebar-row:hover:not(:disabled) { background-color: $hover; }
 .sidebar button.sidebar-row.selected { background-color: $accent_soft; }
-.sidebar button.sidebar-row.selected label.row-title { font-weight: 400; }
+.sidebar button.sidebar-row.selected label.row-title { font-weight: 500; color: $text; }
 .sidebar button.sidebar-row image { color: $secondary; }
 .sidebar button.sidebar-row.selected image { color: $accent; }
 .count { font-size: 11px; color: $secondary; }

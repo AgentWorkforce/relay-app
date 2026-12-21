@@ -106,7 +106,7 @@ fn count(case: &Case) -> usize {
     case.app.with_state(|state| state.owner_inbox.count())
 }
 
-fn sidebar_count(case: &Case) -> Vec<String> {
+fn sidebar_labels(case: &Case) -> Vec<String> {
     let shell = case.app.shell().unwrap();
     labels(&buttons(&shell.sidebar_rows, OWNER_INBOX_TITLE)[0])
 }
@@ -141,12 +141,12 @@ fn signed_in_with(
     (case, held.unwrap())
 }
 
-/// The row counts the core's items; the page lists them most severe first,
-/// then oldest, and the filter shows one kind.
+/// The sidebar row is a plain place with no count; the page lists the core's
+/// items most severe first, then oldest, and the filter shows one kind.
 fn needs_your_input_counts_and_lists_by_severity_then_age(runtime: &tokio::runtime::Runtime) {
     let (case, _) = signed_in_with(runtime, mixed());
     case.pump(|case| count(case) == 3);
-    case.pump(|case| sidebar_count(case) == [OWNER_INBOX_TITLE, "3"]);
+    assert_eq!(sidebar_labels(&case), [OWNER_INBOX_TITLE]);
     buttons(&case.app.shell().unwrap().sidebar_rows, OWNER_INBOX_TITLE)[0].emit_clicked();
     case.settle();
     assert_eq!(case.app.page(), Page::OwnerInbox);

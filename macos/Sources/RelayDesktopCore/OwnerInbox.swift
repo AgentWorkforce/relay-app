@@ -6,7 +6,7 @@ import Foundation
 ///
 /// What an item says is shown in the window only: nothing here logs it.
 public enum OwnerInboxCopy {
-    public static let title = "Needs your input"
+    public static let title = WorkspaceSidebarCopy.inbox
     public static let subtitle = "Questions and approval requests from your agents."
     public static let all = "All"
     public static let questions = "Questions"

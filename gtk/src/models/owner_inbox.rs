@@ -11,7 +11,7 @@ use agent_relay_desktop_core::contract::owner_inbox::{
 use agent_relay_node::relay::protocol::ErrorKind;
 use chrono::{DateTime, Utc};
 
-pub const OWNER_INBOX_TITLE: &str = "Needs your input";
+pub const OWNER_INBOX_TITLE: &str = super::SIDEBAR_INBOX;
 pub const OWNER_INBOX_SUBTITLE: &str = "Questions and approval requests from your agents.";
 pub const OWNER_INBOX_ALL: &str = "All";
 pub const OWNER_INBOX_QUESTIONS: &str = "Questions";
