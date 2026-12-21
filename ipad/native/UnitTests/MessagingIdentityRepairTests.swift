@@ -12,6 +12,11 @@ final class RepairCloudURLProtocol: URLProtocol {
     static var resolutionRelaycastURL: String? = relaycast
     static var currentWorkspaceID = workspaceID
     static var nativeDeviceGrant = false
+    static var nativeBootstrapDenied = false
+    static var tokenScope: String {
+        let device = "cli:auth rth:read rth:sync rth:acquire"
+        return nativeDeviceGrant ? (nativeBootstrapDenied ? "owner-inbox:access" : device + " owner-inbox:access") : device
+    }
     static var badVerificationLink = false
     static var requests: [URLRequest] = []
 
@@ -35,7 +40,7 @@ final class RepairCloudURLProtocol: URLProtocol {
             if Self.nativeDeviceGrant {
                 token["client_kind"] = "ios_native"
                 token["workspace_id"] = Self.workspaceID
-                token["scope"] = "owner-inbox:access"
+                token["scope"] = Self.tokenScope
             }
             body = token
 
@@ -43,7 +48,11 @@ final class RepairCloudURLProtocol: URLProtocol {
             body = ["items": [], "truncated": false]
         case "/cloud/api/v1/auth/token/refresh":
             body = ["accessToken": "access-fixture-refreshed", "refreshToken": "refresh-fixture-rotated",
-                    "scope": "owner-inbox:access", "accessTokenExpiresAt": ISO8601DateFormatter().string(from: .now.addingTimeInterval(3600))]
+                    "scope": Self.tokenScope, "accessTokenExpiresAt": ISO8601DateFormatter().string(from: .now.addingTimeInterval(3600))]
+        case "/v1/agents", "/v1/nodes", "/v1/dm/conversations":
+            body = ["data": []]
+        case "/v1/mobile/push-device":
+            body = [:]
         case "/cloud/api/v1/auth/whoami":
             body = ["user": ["name": "Fixture Person"], "currentWorkspace": ["id": Self.currentWorkspaceID]]
         case "/cloud/api/v1/workspaces/\(Self.workspaceID)/resolve":
@@ -59,8 +68,8 @@ final class RepairCloudURLProtocol: URLProtocol {
         default:
             body = nil
         }
-        // Match Control: native tokens cannot resolve workspace keys or mint messaging credentials.
-        let forbidden = Self.nativeDeviceGrant && (path.hasSuffix("/resolve") || path.hasSuffix("/messaging/identity/credential"))
+        // A restricted backend still refuses bootstrap; the client must not bypass the denial.
+        let forbidden = Self.nativeBootstrapDenied && (path.hasSuffix("/resolve") || path.hasSuffix("/messaging/identity/credential"))
         let payload: [String: Any] = forbidden ? ["error": "forbidden"] : (body ?? [:])
         let status: Int = forbidden ? 403 : (body == nil ? 404 : 200)
         let data = (try? JSONSerialization.data(withJSONObject: payload)) ?? Data()
@@ -124,6 +133,7 @@ final class MessagingIdentityRepairTests: XCTestCase {
         RepairCloudURLProtocol.resolutionRelaycastURL = RepairCloudURLProtocol.relaycast
         RepairCloudURLProtocol.currentWorkspaceID = RepairCloudURLProtocol.workspaceID
         RepairCloudURLProtocol.nativeDeviceGrant = false
+        RepairCloudURLProtocol.nativeBootstrapDenied = false
         RepairCloudURLProtocol.badVerificationLink = false
         RepairCloudURLProtocol.requests = []
         for key in Self.secureKeys { savedSecure.updateValue(readSecure(key), forKey: key) }
@@ -140,6 +150,7 @@ final class MessagingIdentityRepairTests: XCTestCase {
         RepairCloudURLProtocol.resolutionRelaycastURL = RepairCloudURLProtocol.relaycast
         RepairCloudURLProtocol.currentWorkspaceID = RepairCloudURLProtocol.workspaceID
         RepairCloudURLProtocol.nativeDeviceGrant = false
+        RepairCloudURLProtocol.nativeBootstrapDenied = false
         RepairCloudURLProtocol.badVerificationLink = false
         RepairCloudURLProtocol.requests = []
         for (key, value) in savedSecure { writeSecure(value, for: key) }
@@ -260,11 +271,10 @@ final class MessagingIdentityRepairTests: XCTestCase {
         XCTAssertEqual(client.cloudWorkspaceID, RepairCloudURLProtocol.workspaceID)
         XCTAssertEqual(readSecure("cloudClientKind"), "ios_native")
         XCTAssertEqual(readSecure("cloudGrantWorkspaceID"), RepairCloudURLProtocol.workspaceID)
-        XCTAssertTrue(client.ownerInboxOnly)
-        XCTAssertFalse(client.canLoadSummaries)
-        XCTAssertNil(readSecure("workspaceKey"))
-        XCTAssertNil(readSecure("agentToken"))
-        XCTAssertNil(readSecure("relaycastURL"))
+        XCTAssertTrue(client.canLoadSummaries)
+        XCTAssertEqual(readSecure("workspaceKey"), "rk_live_fixturefixturefixture01")
+        XCTAssertEqual(readSecure("agentToken"), "at_live_fixture_new")
+        XCTAssertEqual(readSecure("relaycastURL"), RepairCloudURLProtocol.relaycast)
         let inbox = try await client.loadApprovalInbox()
         XCTAssertTrue(inbox.items.isEmpty)
         let requests = RepairCloudURLProtocol.requests
@@ -289,8 +299,8 @@ final class MessagingIdentityRepairTests: XCTestCase {
         let startBody = try body(start)
         let tokenBody = try body(token)
         let verifier = try XCTUnwrap(tokenBody["code_verifier"] as? String)
-        XCTAssertFalse(requests.contains { $0.url?.path.hasSuffix("/resolve") == true })
-        XCTAssertFalse(requests.contains { $0.url?.path.hasSuffix("/messaging/identity/credential") == true })
+        XCTAssertTrue(requests.contains { $0.url?.path == "/cloud/api/v1/workspaces/\(RepairCloudURLProtocol.workspaceID)/resolve" })
+        XCTAssertTrue(requests.contains { $0.url?.path == "/cloud/api/v1/workspaces/\(RepairCloudURLProtocol.workspaceID)/messaging/identity/credential" })
         XCTAssertEqual(startBody["client_kind"] as? String, "ios_native")
         XCTAssertEqual(startBody["code_challenge_method"] as? String, "S256")
         XCTAssertEqual(startBody["code_challenge"] as? String,
@@ -298,7 +308,7 @@ final class MessagingIdentityRepairTests: XCTestCase {
         XCTAssertEqual(tokenBody["device_code"] as? String, "fixture-device-code")
     }
 
-    func testNativeInboxSessionResumesWithoutMessagingAndClearsPriorData() async throws {
+    func testNativeFullSessionResumesMessagingAndKeepsGrantBinding() async throws {
         RepairCloudURLProtocol.nativeDeviceGrant = true
         writeSecure("old-workspace-key", for: "workspaceKey")
         writeSecure("old-messaging-token", for: "agentToken")
@@ -306,37 +316,47 @@ final class MessagingIdentityRepairTests: XCTestCase {
         let client = RelayClient()
         client.relayAgents = [agent]
         client.conversations = [agent]
-        client.attachedID = "old-terminal"
         await client.beginSignIn()
         XCTAssertEqual(client.signInFailures, 0)
         XCTAssertTrue(client.paired)
         XCTAssertTrue(client.relayAgents.isEmpty)
         XCTAssertTrue(client.conversations.isEmpty)
-        XCTAssertNil(client.attachedID)
-        XCTAssertNil(readSecure("workspaceKey"))
-        XCTAssertNil(readSecure("agentToken"))
-        XCTAssertNil(readSecure("relaycastURL"))
+        XCTAssertEqual(readSecure("workspaceKey"), "rk_live_fixturefixturefixture01")
+        XCTAssertEqual(readSecure("agentToken"), "at_live_fixture_new")
+        XCTAssertEqual(readSecure("relaycastURL"), RepairCloudURLProtocol.relaycast)
 
         RepairCloudURLProtocol.requests = []
         writeSecure(ISO8601DateFormatter().string(from: .distantPast), for: "cloudAccessExpiresAt")
         let resumed = RelayClient()
-        XCTAssertTrue(resumed.paired, "the persisted Inbox binding needs no workspace key")
+        XCTAssertTrue(resumed.paired, "the full native session persists its workspace key")
         await resumed.checkConnection()
         await resumed.resumePendingSignIn()
         await resumed.refresh()
         await resumed.registerPushToken("fixture-apns-token")
         XCTAssertTrue(resumed.paired)
-        XCTAssertTrue(resumed.ownerInboxOnly)
+        XCTAssertTrue(resumed.canLoadSummaries)
         XCTAssertEqual(readSecure("cloudRefreshToken"), "refresh-fixture-rotated")
         XCTAssertEqual(readSecure("cloudGrantWorkspaceID"), RepairCloudURLProtocol.workspaceID)
         XCTAssertNil(resumed.error)
         XCTAssertEqual(resumed.cloudWorkspaceID, RepairCloudURLProtocol.workspaceID)
         let inbox = try await resumed.loadApprovalInbox()
         XCTAssertTrue(inbox.items.isEmpty)
-        XCTAssertTrue(RepairCloudURLProtocol.requests.allSatisfy {
-            $0.url?.path == "/cloud/api/v1/auth/whoami" || $0.url?.path == "/cloud/api/v1/auth/token/refresh" ||
-            $0.url?.path.hasSuffix("/delegates/inbox") == true
-        }, "native bootstrap and background refresh cannot query generic workspace or Relaycast routes")
+        XCTAssertFalse(RepairCloudURLProtocol.requests.contains { $0.url?.path.hasSuffix("/resolve") == true }, "a complete session reuses its workspace credential")
+        XCTAssertFalse(RepairCloudURLProtocol.requests.contains { $0.url?.path.hasSuffix("/messaging/identity/credential") == true })
+        let push = try XCTUnwrap(RepairCloudURLProtocol.requests.first { $0.url?.path == "/v1/mobile/push-device" })
+        XCTAssertEqual(push.value(forHTTPHeaderField: "Authorization"), "Bearer at_live_fixture_new")
+
+    }
+
+    func testNativeBootstrapRefusalDoesNotClaimAFullSession() async throws {
+        RepairCloudURLProtocol.nativeDeviceGrant = true
+        RepairCloudURLProtocol.nativeBootstrapDenied = true
+        let client = RelayClient()
+        await client.beginSignIn()
+        XCTAssertFalse(client.paired)
+        XCTAssertEqual(client.signInFailures, 1)
+        XCTAssertNil(readSecure("workspaceKey"))
+        XCTAssertFalse(RepairCloudURLProtocol.requests.contains { $0.url?.path.hasSuffix("/messaging/identity/credential") == true })
     }
 
     func testUntrustedDeviceLinkStopsBeforePollingOrSavingCredentials() async throws {

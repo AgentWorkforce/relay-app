@@ -1,6 +1,36 @@
 import XCTest
 
 final class AlphaShellUITests: XCTestCase {
+    func testNativeSignInKeepsAllFourTabsLive() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset",
+                               "-RelayUITestNativeFullSession", "-RelayUITestOwnerApprovals"]
+        app.launch()
+        let receipt = app.staticTexts["Native session bootstrap"]
+        XCTAssertTrue(app.staticTexts["What should your agents do?"].waitForExistence(timeout: 20))
+        XCTAssertTrue(receipt.exists)
+        XCTAssertTrue(receipt.label.contains("start token whoami resolve messaging"), receipt.label)
+        XCTAssertTrue(receipt.label.contains("kind=ios_native paired=true"), receipt.label)
+        for destination in ["Orchestrator", "Sessions", "Inbox", "Settings", "Orchestrator"] {
+            openDrawer(app)
+            app.buttons[destination].firstMatch.tap()
+            switch destination {
+            case "Orchestrator":
+                XCTAssertTrue(app.staticTexts["What should your agents do?"].waitForExistence(timeout: 5))
+                XCTAssertTrue(app.textFields["Ask Relay"].exists)
+            case "Sessions":
+                XCTAssertTrue(app.buttons["Session filters"].waitForExistence(timeout: 5))
+            case "Inbox":
+                XCTAssertTrue(app.descendants(matching: .any).matching(identifier: "Owner request apq_fixtureapproval").firstMatch.waitForExistence(timeout: 5))
+            default:
+                XCTAssertTrue(app.staticTexts["Settings profile name"].waitForExistence(timeout: 5))
+            }
+            XCTAssertFalse(app.staticTexts["Owner Inbox access"].exists)
+            attach(app, name: "Native sign-in - " + destination)
+        }
+    }
+
     func testDrawerNavigationAndRequestDraft() throws {
         let app = XCUIApplication()
         app.launchArguments = ["-RelayUITestConversations", "-RelayUITestReset"]
@@ -121,7 +151,7 @@ final class AlphaShellUITests: XCTestCase {
         for _ in 0..<8 where !app.buttons["Log out"].isHittable { app.swipeUp() }
         XCTAssertTrue(app.buttons["Reconnect"].exists)
         XCTAssertTrue(app.buttons["Delete account"].exists)
-        XCTAssertTrue(app.staticTexts["1.1 (72)"].isHittable)
+        XCTAssertTrue(app.staticTexts["1.1 (79)"].isHittable)
         XCTAssertTrue(app.staticTexts["Staging Alpha"].isHittable)
         attach(app, name: "Settings About and account actions")
         app.buttons["Log out"].tap()
