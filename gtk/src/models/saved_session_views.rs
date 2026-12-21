@@ -38,6 +38,29 @@ impl SavedSessionViews {
         }
         result
     }
+    /// What a first run starts with, before anything was ever saved, as the
+    /// Mac's `SavedSessionViews.starting`: the sessions on the relay, and
+    /// those not uploaded grouped by machine (6). Deleting them stores the
+    /// empty list, so they don't come back.
+    pub fn starting(grouping: u32, sort: LocalSessionSort, columns: Value) -> Self {
+        let mut views = Self::default();
+        let mut add = |name: &str, search: &str, grouping: u32| {
+            views.save(
+                name,
+                SessionViewConfiguration {
+                    search: search.into(),
+                    grouping,
+                    sort: sort.clone(),
+                    columns: columns.clone(),
+                    show_hidden: false,
+                },
+                false,
+            );
+        };
+        add(super::SAVED_VIEW_ON_THE_RELAY, "is:on-relay", grouping);
+        add(super::SAVED_VIEW_NOT_UPLOADED, "upload:local", 6);
+        views
+    }
     pub fn default_view(&self) -> Option<&SavedSessionView> {
         self.views.iter().find(|v| Some(v.id) == self.default_id)
     }
@@ -89,6 +112,29 @@ impl SavedSessionViews {
 mod tests {
     use super::*;
     use crate::models::{LocalSessionSortColumn, SessionColumn};
+    /// As the Mac's `testAFirstRunStartsWithOnTheRelayAndNotUploadedOnce`.
+    #[test]
+    fn a_first_run_starts_with_on_the_relay_and_not_uploaded() {
+        let views = SavedSessionViews::starting(5, LocalSessionSort::default(), Value::Null);
+        let names: Vec<&str> = views.views.iter().map(|v| v.name.as_str()).collect();
+        assert_eq!(names, ["On the relay", "Not uploaded"]);
+        let searches: Vec<&str> = views
+            .views
+            .iter()
+            .map(|v| v.configuration.search.as_str())
+            .collect();
+        assert_eq!(searches, ["is:on-relay", "upload:local"]);
+        let groupings: Vec<u32> = views.views.iter().map(|v| v.configuration.grouping).collect();
+        assert_eq!(groupings, [5, 6], "By thread, then Machine");
+        assert_eq!(views.default_id, None, "Neither opens at start");
+        // Deleting both stores an empty list, which stays empty.
+        let mut emptied = views.clone();
+        for id in [1, 2] {
+            emptied.delete(id);
+        }
+        let stored = serde_json::to_value(&emptied).unwrap();
+        assert!(SavedSessionViews::from_value(Some(&stored)).views.is_empty());
+    }
     #[test]
     fn saved_views_restore_the_entire_configuration_after_restart() {
         let dir = tempfile::tempdir().unwrap();

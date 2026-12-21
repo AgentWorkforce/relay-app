@@ -713,7 +713,8 @@ final class AppModel {
             }
         }
         relay.model = self
-        savedSessionViews = SavedSessionViews(data: defaults.data(forKey: SavedSessionViews.preferenceKey))
+        savedSessionViews = defaults.data(forKey: SavedSessionViews.preferenceKey).map { SavedSessionViews(data: $0) }
+            ?? .starting(grouping: sessionGrouping, sort: sessionSort, columns: sessionColumns)
         if let view = savedSessionViews.defaultView { applySessionView(view) }
         sessionResultsFeed = ModelReaction(read: { [unowned self] in sessionResultsInput }, apply: { [unowned self] in scheduleSessionResults($0) })
     }

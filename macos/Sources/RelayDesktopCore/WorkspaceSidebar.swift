@@ -13,6 +13,14 @@ public enum WorkspaceSidebarCopy {
     public static let settings = "Settings"
     public static let backToApp = "Back to app"
     public static let showDetails = "Show details"
+    /// The saved views a first run starts with.
+    public static let onTheRelay = "On the relay"
+    public static let notUploaded = "Not uploaded"
+    /// Sessions when there are none, and when nothing matches.
+    public static let noSessions = "No sessions yet"
+    public static let noSessionsDetail = "Sessions show up here as soon as you start Claude Code, Codex or another agent on this computer."
+    public static let noMatches = "No sessions match"
+    public static let clearSearch = "Clear search and filters"
     public static let startTag = "Start"
     public static let openAtStart = "Open at start"
     public static let opensAtStart = "Opens at start"

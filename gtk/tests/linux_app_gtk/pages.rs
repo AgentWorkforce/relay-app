@@ -3018,12 +3018,14 @@ fn saved_views_save_restore_and_delete(runtime: &tokio::runtime::Runtime) {
     case.settle();
     assert!(named::<gtk::Button>(&shell.sidebar, &format!("open-saved-view-{id}")).is_empty());
     assert_eq!(case.app.saved_session_views().default_id, None);
+    // Only the first run's views remain.
     let persisted = Preferences::load(case.prefs_path.clone());
-    assert!(
-        SavedSessionViews::from_value(persisted.get(SAVED_SESSION_VIEWS_KEY))
-            .views
-            .is_empty()
-    );
+    let names: Vec<String> = SavedSessionViews::from_value(persisted.get(SAVED_SESSION_VIEWS_KEY))
+        .views
+        .into_iter()
+        .map(|view| view.name)
+        .collect();
+    assert_eq!(names, ["On the relay", "Not uploaded"]);
 }
 
 fn saved_views_default_on_first_open(runtime: &tokio::runtime::Runtime) {
