@@ -236,6 +236,7 @@ impl App {
 
     /// Draws Home: Skip's conversation and the current work.
     pub fn render_home(&self) {
+        self.render_running_now();
         let Some(shell) = self.shell() else {
             return;
         };

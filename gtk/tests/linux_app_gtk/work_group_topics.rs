@@ -125,6 +125,59 @@ fn skip_projects() -> Value {
     }))
 }
 
+/// Running now beside the Orchestrator (Part B §3.3): the streams with a
+/// running session, what moved last in each, and the fold that keeps it
+/// closed.
+fn running_now_lists_streams_and_folds(runtime: &tokio::runtime::Runtime) {
+    use agent_relay_app::models::{RUNNING_NOW_TASKS, RUNNING_NOW_TITLE};
+    let session = |id: &str, state: &str, at: &str| json!({
+        "key": format!("codex:{id}"), "session_id": id, "source": "codex", "title": format!("Session {id}"),
+        "state": state, "reason": "", "nudge": null, "last_active_at": at, "push_key": null, "receipt": null,
+    });
+    let projects = check::<agent_relay_desktop_core::contract::method::ChatProjects>(json!({
+        "durable": true, "error": null, "stale": false, "refreshing": false,
+        "report": {
+            "generated_at": "2000-01-01T00:00:00Z",
+            "briefing": {"headline": "", "stuck": [], "moving": [], "ready": []},
+            "projects": [
+                {"id": "quiet", "name": "Quiet task", "summary": "", "state": "idle", "next": null,
+                 "repositories": [], "last_active_at": null, "sessions": [session("q", "idle", "2000-01-01T00:00:00Z")]},
+                {"id": "busy", "name": "Busy task", "summary": "", "state": "working", "next": null,
+                 "repositories": [], "last_active_at": null,
+                 "sessions": [session("a", "working", "2000-01-01T00:00:00Z"), session("b", "done", "2000-01-01T01:00:00Z")]},
+            ],
+        },
+    }));
+    let case = Case::with(runtime, |core| {
+        super::skip_panel::local(core);
+        core.answer("chat.projects", projects);
+    });
+    super::skip_panel::open(&case);
+    assert_eq!(case.app.page(), Page::Home);
+    let shell = case.app.shell().unwrap();
+    let panel = shell.running_now.panel.clone();
+    case.pump(|_| labels(&panel).contains(&"Busy task".to_string()));
+    let shown = labels(&panel);
+    for expected in [RUNNING_NOW_TITLE, RUNNING_NOW_TASKS, "Busy task", "Session b", "2"] {
+        assert!(shown.contains(&expected.to_string()), "{expected} in {shown:?}");
+    }
+    assert!(!shown.contains(&"Quiet task".to_string()), "nothing runs in it");
+    let mut fold = None;
+    walk(panel.upcast_ref(), &mut |widget| {
+        if widget.has_css_class("running-now-fold") {
+            fold = widget.downcast_ref::<gtk::Button>().cloned();
+        }
+    });
+    fold.expect("fold button").emit_clicked();
+    case.settle();
+    assert!(!panel.is_visible());
+    assert!(shell.running_now.reopen.is_visible());
+    assert!(labels(&shell.running_now.reopen).contains(&"1".to_string()), "the badge counts the streams");
+    shell.running_now.reopen.emit_clicked();
+    case.settle();
+    assert!(panel.is_visible());
+}
+
 /// Signed in, on Sessions with Topics chosen.
 fn topics(runtime: &tokio::runtime::Runtime, prepare: impl FnOnce(&FakeCore)) -> Case {
     let case = Case::with(runtime, |core| {
@@ -442,6 +495,7 @@ fn another_workspace_never_sees_the_last_ones_work_groups(runtime: &tokio::runti
 }
 
 pub const TESTS: &[(&str, Test)] = &[
+    ("running_now_lists_streams_and_folds", running_now_lists_streams_and_folds),
     (
         "topics_list_the_work_groups_read_for_the_person",
         topics_list_the_work_groups_read_for_the_person,
