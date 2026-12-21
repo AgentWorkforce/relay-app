@@ -1,4 +1,5 @@
 use super::*;
+use agent_relay_desktop_core::contract::owner_inbox::OwnerInboxChoice;
 use agent_relay_desktop_core::contract::owner_inbox::OwnerInboxSeverity;
 
 fn item(id: &str, kind: OwnerInboxKind, severity: OwnerInboxSeverity, at: &str) -> OwnerInboxItem {
@@ -9,6 +10,10 @@ fn item(id: &str, kind: OwnerInboxKind, severity: OwnerInboxSeverity, at: &str) 
         requester_name: Some("builder".into()),
         requester_agent_id: None,
         question: (kind == OwnerInboxKind::Question).then(|| "Synthetic question?".into()),
+        choices: Vec::new(),
+        multi_select: false,
+        allow_other: false,
+        source: None,
         actions: Vec::new(),
         note: None,
         single_use: None,
@@ -259,4 +264,109 @@ fn earlier_questions_fold_by_agent_and_severity_without_settling() {
     data.open = None;
     data.settle(Q_NEW);
     assert!(ids(&data).contains(&"huq_earlier01"));
+}
+
+fn choice(id: &str, label: &str) -> OwnerInboxChoice {
+    OwnerInboxChoice {
+        id: id.into(),
+        label: label.into(),
+        description: None,
+    }
+}
+
+fn asking(choices: &[(&str, &str)], multi_select: bool) -> OwnerInboxItem {
+    OwnerInboxItem {
+        choices: choices
+            .iter()
+            .map(|(id, label)| choice(id, label))
+            .collect(),
+        multi_select,
+        ..item(
+            "huq_choices01",
+            OwnerInboxKind::Question,
+            OwnerInboxSeverity::Urgent,
+            "2026-12-21T10:00:00Z",
+        )
+    }
+}
+
+#[test]
+fn only_an_exact_yes_no_id_pair_gets_yes_and_no() {
+    for (a, b) in [
+        ("yes", "no"),
+        ("no", "yes"),
+        ("approve", "deny"),
+        ("deny", "allow"),
+        ("YES", "No"),
+    ] {
+        let question = asking(&[(a, "First"), (b, "Second")], false);
+        let OwnerInboxAnswerStyle::YesNo { yes, no } = owner_inbox_answer_style(&question) else {
+            panic!("{a}/{b} is yes/no");
+        };
+        assert!(["yes", "approve", "allow"].contains(&yes.id.to_ascii_lowercase().as_str()));
+        assert!(["no", "deny"].contains(&no.id.to_ascii_lowercase().as_str()));
+    }
+    // Labels never decide, and a third choice or multi-select is not yes/no.
+    for (choices, multi) in [
+        (vec![("a", "Yes"), ("b", "No")], false),
+        (vec![("yes", "Yes"), ("maybe", "Maybe")], false),
+        (vec![("approve", "Approve"), ("no", "No")], false),
+        (
+            vec![("yes", "Yes"), ("no", "No"), ("later", "Later")],
+            false,
+        ),
+    ] {
+        assert_eq!(
+            owner_inbox_answer_style(&asking(&choices, multi)),
+            OwnerInboxAnswerStyle::Pick
+        );
+    }
+    assert_eq!(
+        owner_inbox_answer_style(&asking(&[("yes", "Yes"), ("no", "No")], true)),
+        OwnerInboxAnswerStyle::Tick
+    );
+    assert_eq!(
+        owner_inbox_answer_style(&asking(&[], false)),
+        OwnerInboxAnswerStyle::Text
+    );
+}
+
+#[test]
+fn the_source_line_names_the_harness_and_a_short_session() {
+    use agent_relay_desktop_core::contract::owner_inbox::OwnerInboxSource;
+    let mut question = asking(&[], false);
+    assert_eq!(owner_inbox_source_line(&question), None);
+    question.source = Some(OwnerInboxSource {
+        harness: Some("codex".into()),
+        session_id: Some("019b2f4e-77aa-4c1d".into()),
+        tool: Some("request_user_input".into()),
+        cwd_label: Some("relay-app".into()),
+    });
+    assert_eq!(
+        owner_inbox_source_line(&question).as_deref(),
+        Some("Codex · session 019b2f4e… · request_user_input · relay-app")
+    );
+    question.source = Some(OwnerInboxSource {
+        harness: Some("some-new-cli".into()),
+        session_id: Some("abc".into()),
+        ..Default::default()
+    });
+    assert_eq!(
+        owner_inbox_source_line(&question).as_deref(),
+        Some("some-new-cli · session abc")
+    );
+}
+
+#[test]
+fn ticked_choices_belong_to_the_open_question_only() {
+    let question = asking(&[("a", "A"), ("b", "B")], true);
+    let mut data = OwnerInboxData::default();
+    data.apply(state(vec![question.clone()], 1));
+    assert!(data.open_item(&question.request_id));
+    data.toggle_choice("a");
+    data.toggle_choice("b");
+    data.toggle_choice("a");
+    assert_eq!(data.picked, vec!["b".to_string()]);
+    data.settle(&question.request_id);
+    assert!(data.picked.is_empty());
 }

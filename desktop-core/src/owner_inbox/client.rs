@@ -5,7 +5,9 @@
 //! longer pending is skipped, and an unknown severity counts as normal.
 
 use super::*;
-use crate::contract::owner_inbox::{OwnerInboxItem, OwnerInboxKind, OwnerInboxSeverity};
+use crate::contract::owner_inbox::{
+    OwnerInboxChoice, OwnerInboxItem, OwnerInboxKind, OwnerInboxSeverity, OwnerInboxSource,
+};
 use futures_util::future::BoxFuture;
 
 /// Inbox writes must use the sign-in that listed the item, including on retry.
@@ -24,6 +26,14 @@ pub const LIST_LIMIT: usize = 200;
 pub const MAX_ANSWER: usize = 4000;
 /// The longest requester name kept, in characters.
 const MAX_NAME: usize = 80;
+/// The most choices a question offers; more are not read.
+pub const MAX_CHOICES: usize = 10;
+/// The longest choice label kept, in characters.
+const MAX_LABEL: usize = 200;
+/// The longest choice description kept, in characters.
+const MAX_DESCRIPTION: usize = 1000;
+/// The longest source part kept, in characters.
+const MAX_SOURCE: usize = 120;
 
 /// `GET` the person's pending items in `workspace`.
 pub(super) fn list_path(workspace: &str) -> String {
@@ -103,15 +113,23 @@ fn item(row: &Value) -> Option<OwnerInboxItem> {
     if !valid_id(kind, request_id) || row["status"].as_str() != Some("pending") {
         return None;
     }
+    let question = kind == OwnerInboxKind::Question;
+    let choices = if question {
+        choices(&row["choices"])
+    } else {
+        Vec::new()
+    };
     Some(OwnerInboxItem {
         kind,
         request_id: request_id.to_string(),
         severity: severity(&row["severity"]),
         requester_name: text(&row["requester"]["name"]).map(|name| bounded(&name, MAX_NAME)),
         requester_agent_id: text(&row["requester"]["agent_id"]),
-        question: (kind == OwnerInboxKind::Question)
-            .then(|| text(&row["question"]))
-            .flatten(),
+        question: question.then(|| text(&row["question"])).flatten(),
+        multi_select: !choices.is_empty() && row["multi_select"].as_bool() == Some(true),
+        allow_other: question && row["allow_other"].as_bool() == Some(true),
+        choices,
+        source: question.then(|| source(&row["source"])).flatten(),
         actions: row["actions"].as_array().cloned().unwrap_or_default(),
         note: text(&row["note"]),
         single_use: row["single_use"].as_bool(),
@@ -119,6 +137,59 @@ fn item(row: &Value) -> Option<OwnerInboxItem> {
         expires_at: text(&row["expires_at"]),
         alerted: false,
     })
+}
+
+/// Whether `id` can be a choice's id: 1 to 64 ASCII letters, digits, `_`
+/// or `-`.
+pub fn valid_choice_id(id: &str) -> bool {
+    (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+/// A question's choices, in order. Read defensively: anything but a list of
+/// two to [`MAX_CHOICES`] well-formed choices with distinct ids is no
+/// choices at all, so the question is answered in words as before and never
+/// with a guess at what the agent offered.
+fn choices(value: &Value) -> Vec<OwnerInboxChoice> {
+    let Some(rows) = value.as_array() else {
+        return Vec::new();
+    };
+    if !(2..=MAX_CHOICES).contains(&rows.len()) {
+        return Vec::new();
+    }
+    let mut seen = HashSet::new();
+    let mut choices = Vec::with_capacity(rows.len());
+    for row in rows {
+        let Some(id) = row["id"].as_str().filter(|id| valid_choice_id(id)) else {
+            return Vec::new();
+        };
+        let Some(label) = text(&row["label"]) else {
+            return Vec::new();
+        };
+        if !seen.insert(id) {
+            return Vec::new();
+        }
+        choices.push(OwnerInboxChoice {
+            id: id.to_string(),
+            label: bounded(&label, MAX_LABEL),
+            description: text(&row["description"]).map(|text| bounded(&text, MAX_DESCRIPTION)),
+        });
+    }
+    choices
+}
+
+/// Where a question was asked; `None` when nothing usable was sent.
+fn source(value: &Value) -> Option<OwnerInboxSource> {
+    let part = |key: &str| text(&value[key]).map(|text| bounded(&text, MAX_SOURCE));
+    let source = OwnerInboxSource {
+        harness: part("harness"),
+        session_id: part("session_id"),
+        tool: part("tool"),
+        cwd_label: part("cwd_label"),
+    };
+    (source != OwnerInboxSource::default()).then_some(source)
 }
 
 fn severity(value: &Value) -> OwnerInboxSeverity {

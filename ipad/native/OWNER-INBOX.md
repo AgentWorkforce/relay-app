@@ -49,20 +49,42 @@ itself authority based on a client name or an Apple bundle identifier.
    current state through the same workspace-scoped bearer.
 3. `POST .../requests/{request_id}/confirmations` prepares the exact `decision`
    and item `action_digest`. Free-text questions add `answer`. Structured
-   questions add `choice_id` and omit `answer`. A swipe or a tap prepares a card.
+   questions add `choice_id` for one picked choice or `choice_ids` for several,
+   and omit `answer`; a question with `allow_other` may send `answer` alone
+   instead. Choices and words are never sent together. A swipe or a tap
+   prepares a card.
 4. Undo shows for five seconds (20 with VoiceOver), then the app confirms that
    card. A gated request waits for the person to review it and tap Confirm. `POST
    .../confirmations/{confirmation_id}` sends only `confirmation_token` and the
    card's `action_digest`. Confirmation never refreshes credentials or retries
    its POST. Conflicts and lost responses trigger a canonical current-state read.
 
-Structured questions contain two to ten ordered `{id, label}` choices with
-unique IDs. The UI shows their labels in wire order. The returned card must echo
-the selected `choice_id`, preserve the original request and item digest, and
-supply the SHA-256 of compact UTF-8 JSON
-`["owner-inbox-v1-choice", item_digest, choice_id]` as its card digest. Both are
-validated before review and again before confirmation. Unknown or malformed
-choice shapes remain read-only. The final response must carry the selected ID.
+Structured questions contain two to ten ordered `{id, label, description?}`
+choices with unique IDs. Other keys a newer server adds are ignored; a wrong
+type, a duplicate or a malformed ID makes the choices read-only. The UI shows
+labels, with their descriptions, in wire order. `multi_select`, `allow_other`,
+`source` and an answered question's `choice_ids` are optional: absent or
+malformed values read as false or absent and never hide a request.
+
+The returned card must echo the selected choices (`choice_ids`, and
+`choice_id` when there is one; a #7029 server sends only `choice_id`),
+preserve the original request, item digest and flags, and supply as its card
+digest the SHA-256 of compact UTF-8 JSON
+`["owner-inbox-v1-choice", item_digest, choice_id]` for one choice or
+`["owner-inbox-v1-choices", item_digest, [ids in the question's order]]` for
+several. Both are validated before review and again before confirmation. The
+final response must carry the selected IDs.
+
+**How a structured question is answered:**
+
+- An exact two-choice pair with IDs `yes`/`no`, `approve`/`deny` or
+  `allow`/`deny`, or labels that read as yes and no, gets the Yes and No
+  buttons and the swipe (right is yes).
+- Other single-choice questions show one button per choice on the card, in
+  order with descriptions; a tap answers, with the same Undo window.
+- `multi_select` questions open **Answer**: a tick box per choice and Submit.
+- `allow_other` adds **Other answer** and a text field.
+- `source` shows under the question, for example "Codex · session 019b2f4e…".
 
 ## Swipes, buttons and the confirm step
 

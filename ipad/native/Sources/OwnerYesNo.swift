@@ -10,9 +10,9 @@ enum OwnerQuestionStyle: Equatable {
         /// What the person sees; an option's own label, or Yes/No.
         let label: String
         let text: String?
-        let choiceID: String?
-        static let yes = Answer(label: "Yes", text: "yes", choiceID: nil)
-        static let no = Answer(label: "No", text: "no", choiceID: nil)
+        let choiceIDs: [String]?
+        static let yes = Answer(label: "Yes", text: "yes", choiceIDs: nil)
+        static let no = Answer(label: "No", text: "no", choiceIDs: nil)
     }
     /// Right is yes, left is no.
     case yesNo(yes: Answer, no: Answer)
@@ -20,6 +20,8 @@ enum OwnerQuestionStyle: Equatable {
     case possible
     /// The agent's ready answers, as buttons.
     case choices
+    /// The agent's ready answers, as tick boxes and Submit.
+    case several
     /// Needs the person's own words.
     case open
     /// Options this version can't read; nothing can be sent.
@@ -29,9 +31,18 @@ enum OwnerQuestionStyle: Equatable {
 enum OwnerYesNo {
     // MARK: Structured options
 
-    /// Exactly two options, one clearly a yes and the other clearly a no, in either order.
+    /// The choice-id pairs that are yes and no whatever their labels say.
+    static let pairIDs: [(yes: String, no: String)] = [("yes", "no"), ("approve", "deny"), ("allow", "deny")]
+
+    /// Exactly two options, one clearly a yes and the other clearly a no, in either order:
+    /// an exact id pair first, then the labels' own first words.
     static func pair(_ choices: [OwnerApprovalRequest.Choice]) -> (yes: OwnerApprovalRequest.Choice, no: OwnerApprovalRequest.Choice)? {
         guard choices.count == 2 else { return nil }
+        let ids = (choices[0].id.lowercased(), choices[1].id.lowercased())
+        for pair in pairIDs {
+            if ids == (pair.yes, pair.no) { return (choices[0], choices[1]) }
+            if ids == (pair.no, pair.yes) { return (choices[1], choices[0]) }
+        }
         switch (polarity(choices[0].label), polarity(choices[1].label)) {
         case (true?, false?): return (choices[0], choices[1])
         case (false?, true?): return (choices[1], choices[0])
@@ -115,9 +126,10 @@ extension OwnerApprovalRequest {
         guard kind == "question", let question else { return .unavailable }
         guard let choices, choices != .null else { return OwnerYesNo.style(of: question) }
         guard let options = structuredChoices else { return .unavailable }
+        if multi_select { return .several }
         guard let pair = OwnerYesNo.pair(options) else { return .choices }
-        return .yesNo(yes: .init(label: pair.yes.label, text: nil, choiceID: pair.yes.id),
-                      no: .init(label: pair.no.label, text: nil, choiceID: pair.no.id))
+        return .yesNo(yes: .init(label: pair.yes.label, text: nil, choiceIDs: [pair.yes.id]),
+                      no: .init(label: pair.no.label, text: nil, choiceIDs: [pair.no.id]))
     }
 
     /// Actions that can't be taken back ask once more after the swipe. Only the
@@ -131,7 +143,8 @@ extension OwnerApprovalRequest {
         }
         // An agent may act on "yes", so the same actions named in a question or the
         // options are confirmed as well.
-        return Self.namesGatedAction(([question ?? ""] + (structuredChoices ?? []).map(\.label)).joined(separator: " "))
+        let options = (structuredChoices ?? []).flatMap { [$0.label, $0.description ?? ""] }
+        return Self.namesGatedAction(([question ?? ""] + options).joined(separator: " "))
     }
     /// Letters on either side rule a word out, so "product" isn't "prod" but "prod-eu" and "rm_prod" are.
     static func namesGatedAction(_ text: String) -> Bool {

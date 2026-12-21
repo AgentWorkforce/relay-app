@@ -64,13 +64,34 @@ final class OwnerInboxModel {
 
     func setFilter(_ filter: OwnerInboxFilter) { list.filter = filter }
 
-    /// Sends the open question's answer.
+    /// Sends the open question's typed answer.
     func sendAnswer(_ id: String) async {
         let text = answer
-        guard OwnerInbox.answerOK(text), start(id) else { return }
+        guard OwnerInbox.answerOK(text) else { return }
+        await send(id, answer: text, choiceIds: [])
+    }
+
+    /// Sends the choices ticked on the open multi-select question.
+    func submitChoices(_ id: String) async {
+        let picked = list.open == id ? list.picked : []
+        guard !picked.isEmpty else { return }
+        await send(id, answer: nil, choiceIds: picked)
+    }
+
+    /// Answers a question with one of its choices, in one tap.
+    func answerChoice(_ id: String, _ choiceId: String) async {
+        await send(id, answer: nil, choiceIds: [choiceId])
+    }
+
+    /// Ticks or unticks a choice of the open multi-select question.
+    func toggleChoice(_ choiceId: String) { list.toggleChoice(choiceId) }
+
+    private func send(_ id: String, answer text: String?, choiceIds: [String]) async {
+        guard start(id) else { return }
         let current = generation
         do {
-            let state = try await client.ownerInboxAnswer(OwnerInboxAnswerParams(answer: text, requestId: id))
+            let params = OwnerInboxAnswerParams(answer: text, choiceIds: choiceIds, requestId: id)
+            let state = try await client.ownerInboxAnswer(params)
             guard current == generation else { return }
             settled(id, state)
         } catch {

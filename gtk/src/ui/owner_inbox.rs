@@ -136,6 +136,7 @@ impl App {
             let data = &mut state.owner_inbox;
             if data.open.as_deref() == Some(id) {
                 data.open = None;
+                data.picked.clear();
             } else {
                 data.open_item(id);
             }
@@ -148,17 +149,51 @@ impl App {
         self.render_owner_inbox();
     }
 
-    /// Sends the open question's answer.
+    /// Sends the open question's typed answer.
     pub fn send_owner_inbox_answer(&self, id: &str) {
         let Some(answer) = self.shell().map(|shell| shell.owner_inbox.answer_text()) else {
             return;
         };
-        if !owner_inbox_answer_ok(&answer) || !self.start_owner_inbox_send(id) {
+        if !owner_inbox_answer_ok(&answer) {
+            return;
+        }
+        self.send_owner_inbox(id, Some(answer), Vec::new());
+    }
+
+    /// Sends the choices ticked on the open multi-select question.
+    pub fn submit_owner_inbox_choices(&self, id: &str) {
+        let picked = self.with_state(|state| {
+            let data = &state.owner_inbox;
+            if data.open.as_deref() == Some(id) {
+                data.picked.clone()
+            } else {
+                Vec::new()
+            }
+        });
+        if !picked.is_empty() {
+            self.send_owner_inbox(id, None, picked);
+        }
+    }
+
+    /// Answers a question with one of its choices, in one tap.
+    pub fn answer_owner_inbox_choice(&self, id: &str, choice_id: &str) {
+        self.send_owner_inbox(id, None, vec![choice_id.to_string()]);
+    }
+
+    /// Ticks or unticks a choice of the open multi-select question.
+    pub(super) fn toggle_owner_inbox_choice(&self, choice_id: &str) {
+        self.update_state(|state| state.owner_inbox.toggle_choice(choice_id));
+        self.render_owner_inbox();
+    }
+
+    fn send_owner_inbox(&self, id: &str, answer: Option<String>, choice_ids: Vec<String>) {
+        if !self.start_owner_inbox_send(id) {
             return;
         }
         let params = OwnerInboxAnswerParams {
             request_id: id.to_string(),
             answer,
+            choice_ids,
         };
         let id = id.to_string();
         self.view_call::<method::OwnerInboxAnswer>(params, move |app, result| match result {

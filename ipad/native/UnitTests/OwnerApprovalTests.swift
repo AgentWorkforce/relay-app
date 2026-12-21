@@ -58,6 +58,7 @@ import Combine
         var getContinuation: CheckedContinuation<Void, Never>?
         var prepareContinuation: CheckedContinuation<Void, Never>?
         var lastAnswer: String?
+        var lastChoiceIDs: [String]?
         init(item: OwnerApprovalRequest) { self.item = item }
         func loadApprovalInbox() async throws -> OwnerApprovalEnvelope {
             let first = OwnerApprovalTests.envelope(item, capable: capable)
@@ -69,14 +70,17 @@ import Combine
             if let getFailure { throw getFailure }
             return item
         }
-        func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceID: String?) async throws -> OwnerApprovalConfirmation {
+        func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceIDs: [String]?) async throws -> OwnerApprovalConfirmation {
             preparations += 1
             lastAnswer = answer
+            lastChoiceIDs = choiceIDs
+            let ordered = OwnerApprovalWire.ordered(choiceIDs, in: item)
             if pausePrepare { await withCheckedContinuation { prepareContinuation = $0 } }
             if let prepareFailure { throw prepareFailure }
             return .init(confirmation_id: "icf_" + String(repeating: "d", count: 32),
                          confirmation_token: String(repeating: "e", count: 64), expires_at: .now.addingTimeInterval(299),
-                         decision: decision, action_digest: OwnerApprovalWire.confirmationDigest(itemDigest: item.action_digest, choiceID: choiceID), request: item, choice_id: choiceID)
+                         decision: decision, action_digest: OwnerApprovalWire.confirmationDigest(itemDigest: item.action_digest, choiceIDs: ordered),
+                         request: item, choice_id: ordered?.count == 1 ? ordered?.first : nil, choice_ids: ordered)
         }
         func confirmApproval(_ card: OwnerApprovalConfirmation) async throws -> OwnerApprovalRequest {
             confirmations += 1
@@ -85,9 +89,12 @@ import Combine
             let status = card.decision == .approve ? "approved" : card.decision == .deny ? "denied" : "answered"
             if terminalOnFailure || confirmFailure == nil {
                 var payload = OwnerApprovalTests.payload(question: card.decision == .answer, overrides: ["status": status, "request_id": card.request.id])
-                if let choiceID = card.choice_id {
-                    payload["choices"] = OwnerApprovalTests.choices
-                    payload["choice_id"] = choiceID
+                if let picked = card.cardChoiceIDs {
+                    let raw = try JSONEncoder().encode(card.request.choices)
+                    payload["choices"] = try JSONSerialization.jsonObject(with: raw, options: .fragmentsAllowed)
+                    payload["multi_select"] = card.request.multi_select
+                    payload["choice_id"] = picked.first
+                    payload["choice_ids"] = picked
                 }
                 item = try OwnerApprovalCodec.decode(OwnerApprovalRequest.self, from: payload)
             }
@@ -413,11 +420,11 @@ import Combine
     func testStructuredChoicesPreserveOrderAndPrepareOnlyChoiceID() throws {
         let item = try Self.item(question: true, overrides: ["choices": Self.choices])
         XCTAssertEqual(item.structuredChoices?.map(\.id), ["main", "next"])
-        XCTAssertTrue(item.permits(.answer, answer: nil, choiceID: "next", now: .now))
+        XCTAssertTrue(item.permits(.answer, answer: nil, choiceIDs: ["next"], now: .now))
         XCTAssertFalse(item.permits(.answer, answer: "Use next", now: .now))
-        XCTAssertFalse(item.permits(.answer, answer: "Use next", choiceID: "next", now: .now))
-        XCTAssertFalse(item.permits(.answer, answer: nil, choiceID: "missing", now: .now))
-        let wire = OwnerApprovalWire.prepare(item, decision: .answer, answer: nil, choiceID: "next")
+        XCTAssertFalse(item.permits(.answer, answer: "Use next", choiceIDs: ["next"], now: .now))
+        XCTAssertFalse(item.permits(.answer, answer: nil, choiceIDs: ["missing"], now: .now))
+        let wire = OwnerApprovalWire.prepare(item, decision: .answer, answer: nil, choiceIDs: ["next"])
         XCTAssertEqual(Set(wire.keys), ["decision", "action_digest", "choice_id"])
         XCTAssertEqual(wire["decision"] as? String, "answer")
         XCTAssertEqual(wire["choice_id"] as? String, "next")
@@ -425,19 +432,19 @@ import Combine
     }
     func testChoiceCardVerifiesDerivedDigestSelectedIDAndOriginalRequest() throws {
         let item = try Self.item(question: true, overrides: ["choices": Self.choices])
-        let digest = OwnerApprovalWire.confirmationDigest(itemDigest: item.action_digest, choiceID: "next")
+        let digest = OwnerApprovalWire.confirmationDigest(itemDigest: item.action_digest, choiceIDs: ["next"])
         XCTAssertEqual(digest, "92d0d239403e5227adca6373f3e43cfc5515fc32df504b5b045e32a2aeddd5bd")
         func card(_ id: String?, _ action: String, _ request: OwnerApprovalRequest) -> OwnerApprovalConfirmation {
             .init(confirmation_id: "icf_" + String(repeating: "d", count: 32), confirmation_token: String(repeating: "e", count: 64),
                   expires_at: .now.addingTimeInterval(290), decision: .answer, action_digest: action, request: request, choice_id: id)
         }
         let valid = card("next", digest, item)
-        XCTAssertTrue(valid.validates(for: item, decision: .answer, answer: nil, choiceID: "next", now: .now))
-        XCTAssertFalse(card("main", digest, item).validates(for: item, decision: .answer, answer: nil, choiceID: "next", now: .now))
-        XCTAssertFalse(card(nil, digest, item).validates(for: item, decision: .answer, answer: nil, choiceID: "next", now: .now))
-        XCTAssertFalse(card("next", item.action_digest, item).validates(for: item, decision: .answer, answer: nil, choiceID: "next", now: .now))
+        XCTAssertTrue(valid.validates(for: item, decision: .answer, answer: nil, choiceIDs: ["next"], now: .now))
+        XCTAssertFalse(card("main", digest, item).validates(for: item, decision: .answer, answer: nil, choiceIDs: ["next"], now: .now))
+        XCTAssertFalse(card(nil, digest, item).validates(for: item, decision: .answer, answer: nil, choiceIDs: ["next"], now: .now))
+        XCTAssertFalse(card("next", item.action_digest, item).validates(for: item, decision: .answer, answer: nil, choiceIDs: ["next"], now: .now))
         let changed = try Self.item(question: true, overrides: ["choices": Self.choices.reversed().map { $0 }])
-        XCTAssertFalse(card("next", digest, changed).validates(for: item, decision: .answer, answer: nil, choiceID: "next", now: .now))
+        XCTAssertFalse(card("next", digest, changed).validates(for: item, decision: .answer, answer: nil, choiceIDs: ["next"], now: .now))
         let wire = OwnerApprovalWire.confirm(valid)
         XCTAssertEqual(Set(wire.keys), ["confirmation_token", "action_digest"])
         XCTAssertEqual(wire["action_digest"] as? String, digest)
@@ -446,15 +453,90 @@ import Combine
         let service = Service(item: try Self.item(question: true, overrides: ["choices": Self.choices]))
         let inbox = OwnerApprovalInbox(service: service)
         await inbox.load()
-        await inbox.queue(service.item, decision: .answer, choiceID: "next")
+        await inbox.queue(service.item, decision: .answer, choiceIDs: ["next"])
         XCTAssertEqual(service.preparations, 1)
         XCTAssertEqual(service.confirmations, 0)
-        XCTAssertEqual(inbox.review?.choiceID, "next")
+        XCTAssertEqual(inbox.review?.choiceIDs, ["next"])
         XCTAssertEqual(inbox.review?.answerLabel, "Use next")
         XCTAssertNil(inbox.review?.answer)
         await inbox.confirm()
         XCTAssertEqual(service.confirmations, 1)
         XCTAssertEqual(inbox.done.first?.choice_id, "next")
+    }
+    private static let several: [[String: Any]] = [["id": "lint", "label": "Lint", "description": "Run the linters"],
+                                                   ["id": "test", "label": "Test"], ["id": "docs", "label": "Docs"]]
+    func testNewQuestionFieldsDecodeTolerantly() throws {
+        let item = try Self.item(question: true, overrides: [
+            "choices": Self.several, "multi_select": true, "allow_other": true,
+            "source": ["harness": "codex", "session_id": "019b2f4e-77aa-4c1d", "cwd_label": "relay\napp", "extra": 1],
+            "choice_ids": ["lint"]])
+        XCTAssertTrue(item.multi_select)
+        XCTAssertTrue(item.allow_other)
+        XCTAssertEqual(item.structuredChoices?.first?.description, "Run the linters")
+        XCTAssertEqual(item.answeredChoiceIDs, ["lint"])
+        XCTAssertEqual(OwnerApprovalText.sourceLine(item.source), "Codex · session 019b2f4e… · relay app")
+        // Wrong types never hide the card: they read as absent.
+        let odd = try Self.item(question: true, overrides: [
+            "multi_select": "yes", "allow_other": 1, "source": "codex", "choice_ids": "lint", "severity": "catastrophic"])
+        XCTAssertFalse(odd.multi_select)
+        XCTAssertFalse(odd.allow_other)
+        XCTAssertNil(odd.source)
+        XCTAssertNil(odd.choice_ids)
+        XCTAssertEqual(odd.severity, "catastrophic")
+        let plain = try Self.item(question: true)
+        XCTAssertFalse(plain.multi_select)
+        XCTAssertNil(plain.source)
+        XCTAssertNil(OwnerApprovalText.sourceLine(plain.source))
+    }
+    func testSeveralChoicesPrepareChoiceIDsInTheAgentsOrderWithTheirOwnDigest() throws {
+        let item = try Self.item(question: true, overrides: ["choices": Self.several, "multi_select": true])
+        XCTAssertTrue(item.permits(.answer, answer: nil, choiceIDs: ["docs", "lint"], now: .now))
+        XCTAssertFalse(item.permits(.answer, answer: nil, choiceIDs: [], now: .now))
+        XCTAssertFalse(item.permits(.answer, answer: nil, choiceIDs: ["lint", "lint"], now: .now))
+        XCTAssertFalse(item.permits(.answer, answer: "and more", choiceIDs: ["lint"], now: .now))
+        XCTAssertFalse(item.permits(.answer, answer: "only words", now: .now), "Words need allow_other")
+        let wire = OwnerApprovalWire.prepare(item, decision: .answer, answer: nil, choiceIDs: ["docs", "lint"])
+        XCTAssertEqual(Set(wire.keys), ["decision", "action_digest", "choice_ids"])
+        XCTAssertEqual(wire["choice_ids"] as? [String], ["lint", "docs"])
+        let one = OwnerApprovalWire.prepare(item, decision: .answer, answer: nil, choiceIDs: ["test"])
+        XCTAssertEqual(Set(one.keys), ["decision", "action_digest", "choice_id"])
+        // sha256 of the server's JSON.stringify(["owner-inbox-v1-choices", item digest, ids]).
+        let main = try Self.item(question: true, overrides: ["choices": Self.choices, "multi_select": true])
+        XCTAssertEqual(OwnerApprovalWire.confirmationDigest(itemDigest: main.action_digest, choiceIDs: ["main", "next"]),
+                       "c06b5970ee8db809c56a40d7941b4ae8e42eaf89b6196bf0e870a6ff374ce21b")
+        let single = try Self.item(question: true, overrides: ["choices": Self.choices])
+        XCTAssertFalse(single.permits(.answer, answer: nil, choiceIDs: ["main", "next"], now: .now), "One pick unless multi_select")
+    }
+    func testAnotherAnswerGoesAloneWhenAllowed() throws {
+        let item = try Self.item(question: true, overrides: ["choices": Self.choices, "allow_other": true])
+        XCTAssertTrue(item.permits(.answer, answer: "Use a new branch", now: .now))
+        XCTAssertFalse(item.permits(.answer, answer: "Use a new branch", choiceIDs: ["next"], now: .now))
+        let wire = OwnerApprovalWire.prepare(item, decision: .answer, answer: "Use a new branch")
+        XCTAssertEqual(Set(wire.keys), ["decision", "action_digest", "answer"])
+    }
+    func testSeveralChoicesQueueReviewAndConfirmWithTheirLabels() async throws {
+        let item = try Self.item(question: true, overrides: ["choices": Self.several, "multi_select": true])
+        let service = Service(item: item)
+        let inbox = OwnerApprovalInbox(service: service)
+        await inbox.load()
+        await inbox.queue(service.item, decision: .answer, choiceIDs: ["docs", "lint"])
+        XCTAssertEqual(service.lastChoiceIDs, ["docs", "lint"])
+        XCTAssertEqual(inbox.review?.answerLabel, "Lint, Docs")
+        await inbox.confirm()
+        XCTAssertEqual(service.confirmations, 1)
+        XCTAssertEqual(inbox.done.first?.answeredChoiceIDs, ["lint", "docs"])
+    }
+    func testACardThatSettlesOtherChoicesIsRefused() throws {
+        let item = try Self.item(question: true, overrides: ["choices": Self.several, "multi_select": true])
+        let digest = OwnerApprovalWire.confirmationDigest(itemDigest: item.action_digest, choiceIDs: ["lint", "docs"])
+        func card(_ ids: [String]?, _ id: String? = nil) -> OwnerApprovalConfirmation {
+            .init(confirmation_id: "icf_" + String(repeating: "d", count: 32), confirmation_token: String(repeating: "e", count: 64),
+                  expires_at: .now.addingTimeInterval(290), decision: .answer, action_digest: digest, request: item,
+                  choice_id: id, choice_ids: ids)
+        }
+        XCTAssertTrue(card(["lint", "docs"]).validates(for: item, decision: .answer, answer: nil, choiceIDs: ["docs", "lint"], now: .now))
+        XCTAssertFalse(card(["lint"]).validates(for: item, decision: .answer, answer: nil, choiceIDs: ["docs", "lint"], now: .now))
+        XCTAssertFalse(card(["lint", "docs"], "test").validates(for: item, decision: .answer, answer: nil, choiceIDs: ["docs", "lint"], now: .now))
     }
     func testMalformedOrDuplicateChoiceIDsStayReadOnly() throws {
         for choices in [
@@ -464,7 +546,7 @@ import Combine
         ] {
             let item = try Self.item(question: true, overrides: ["choices": choices])
             XCTAssertNil(item.structuredChoices)
-            XCTAssertFalse(item.permits(.answer, answer: nil, choiceID: "next", now: .now))
+            XCTAssertFalse(item.permits(.answer, answer: nil, choiceIDs: ["next"], now: .now))
         }
     }
     func testTokenRotationImmediatelyDiscardsPreparedCardAndAllowsFreshLoad() async throws {
@@ -604,7 +686,7 @@ import Combine
         let inbox = OwnerApprovalInbox(service: service, undoWindow: .zero)
         await inbox.load()
         let no = try XCTUnwrap(OwnerSwipe(service.item)).left
-        await inbox.decide(service.item, decision: no.decision, answer: no.answer?.text, choiceID: no.answer?.choiceID)
+        await inbox.decide(service.item, decision: no.decision, answer: no.answer?.text, choiceIDs: no.answer?.choiceIDs)
         XCTAssertEqual(service.lastAnswer, "no")
         XCTAssertEqual(service.preparations, 1)
         XCTAssertEqual(service.confirmations, 1)

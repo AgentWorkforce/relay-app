@@ -3,14 +3,17 @@
 use super::super::app::App;
 use super::super::widgets::{self, clear, hbox, text, vbox, LabelStyle, Tone};
 use crate::models::{
-    owner_inbox_action_text, owner_inbox_expired, owner_inbox_requested_at, owner_inbox_requester,
-    OwnerInboxData, OwnerInboxFilter, OWNER_INBOX_ACTIONS, OWNER_INBOX_ANSWER_PLACEHOLDER,
-    OWNER_INBOX_APPROVAL, OWNER_INBOX_BLOCKING, OWNER_INBOX_EMPTY, OWNER_INBOX_EMPTY_FILTERED,
-    OWNER_INBOX_EXPIRED, OWNER_INBOX_OPEN_SESSION, OWNER_INBOX_QUESTION, OWNER_INBOX_SEND,
-    OWNER_INBOX_SENDING, OWNER_INBOX_SINGLE_USE, OWNER_INBOX_TRUNCATED, OWNER_INBOX_URGENT,
+    owner_inbox_action_text, owner_inbox_answer_style, owner_inbox_expired,
+    owner_inbox_requested_at, owner_inbox_requester, owner_inbox_source_line,
+    OwnerInboxAnswerStyle, OwnerInboxData, OwnerInboxFilter, OWNER_INBOX_ACTIONS,
+    OWNER_INBOX_ANSWER_PLACEHOLDER, OWNER_INBOX_APPROVAL, OWNER_INBOX_BLOCKING, OWNER_INBOX_EMPTY,
+    OWNER_INBOX_EMPTY_FILTERED, OWNER_INBOX_EXPIRED, OWNER_INBOX_NO, OWNER_INBOX_OPEN_SESSION,
+    OWNER_INBOX_OTHER_PLACEHOLDER, OWNER_INBOX_QUESTION, OWNER_INBOX_SEND, OWNER_INBOX_SENDING,
+    OWNER_INBOX_SINGLE_USE, OWNER_INBOX_SUBMIT, OWNER_INBOX_TRUNCATED, OWNER_INBOX_URGENT,
+    OWNER_INBOX_YES,
 };
 use agent_relay_desktop_core::contract::owner_inbox::{
-    OwnerInboxDecision, OwnerInboxItem, OwnerInboxKind, OwnerInboxSeverity,
+    OwnerInboxChoice, OwnerInboxDecision, OwnerInboxItem, OwnerInboxKind, OwnerInboxSeverity,
 };
 use chrono::{DateTime, Utc};
 use gtk::prelude::*;
@@ -143,7 +146,12 @@ impl App {
         widgets::pad(&content, 8, Some(6), Some(8));
         let heading = hbox(8, &[]);
         heading.append(&text(owner_inbox_requester(item), &["row-title"]).ellipsized());
-        heading.append(&text(&kind_words(item), &["caption", "secondary"]));
+        let tone = if item.severity == OwnerInboxSeverity::Normal {
+            "secondary"
+        } else {
+            "warning"
+        };
+        heading.append(&text(&kind_words(item), &["caption", tone]));
         if let Some(at) = owner_inbox_requested_at(item, &chrono::Local) {
             let timestamp = text(&at, &["caption", "secondary"]);
             timestamp.set_hexpand(true);
@@ -186,6 +194,9 @@ impl App {
         if let Some(question) = &item.question {
             detail.append(&text(question, &[]).wrapped().copyable());
         }
+        if let Some(source) = owner_inbox_source_line(item) {
+            detail.append(&text(&source, &["caption", "secondary"]).wrapped());
+        }
         if !item.actions.is_empty() {
             detail.append(&text(OWNER_INBOX_ACTIONS, &["caption", "secondary"]));
             for action in &item.actions {
@@ -203,7 +214,7 @@ impl App {
         if expired {
             detail.append(&text(OWNER_INBOX_EXPIRED, &["caption", "warning"]));
         } else if item.kind == OwnerInboxKind::Question {
-            detail.append(&self.owner_inbox_answer_box(&item.request_id, sending));
+            self.owner_inbox_answer(&detail, item, sending);
         } else {
             if let Some(review) = self
                 .shell()
@@ -228,7 +239,111 @@ impl App {
         detail
     }
 
-    fn owner_inbox_answer_box(&self, id: &str, sending: bool) -> gtk::Box {
+    /// How a question is answered: Yes and No, a button per choice, tick
+    /// boxes and Submit, or words; a question that allows another answer
+    /// adds the text field.
+    fn owner_inbox_answer(&self, detail: &gtk::Box, item: &OwnerInboxItem, sending: bool) {
+        let id = item.request_id.as_str();
+        match owner_inbox_answer_style(item) {
+            OwnerInboxAnswerStyle::Text => {
+                detail.append(&self.owner_inbox_answer_box(
+                    id,
+                    sending,
+                    OWNER_INBOX_ANSWER_PLACEHOLDER,
+                ));
+                return;
+            }
+            OwnerInboxAnswerStyle::YesNo { yes, no } => {
+                let buttons = hbox(10, &[]);
+                buttons.set_homogeneous(true);
+                for (word, choice, class) in [
+                    (OWNER_INBOX_NO, no, "flat"),
+                    (OWNER_INBOX_YES, yes, "primary"),
+                ] {
+                    let button = self.owner_inbox_choice_button(id, choice, word, sending);
+                    button.add_css_class(class);
+                    button.add_css_class("owner-inbox-yes-no");
+                    super::super::zoom::size(&button, -1, 44);
+                    buttons.append(&button);
+                }
+                detail.append(&buttons);
+            }
+            OwnerInboxAnswerStyle::Pick => {
+                let column = vbox(6, &[]);
+                for choice in &item.choices {
+                    column.append(&self.owner_inbox_choice_button(
+                        id,
+                        choice,
+                        &choice.label,
+                        sending,
+                    ));
+                }
+                detail.append(&column);
+            }
+            OwnerInboxAnswerStyle::Tick => {
+                let picked = self.with_state(|state| state.owner_inbox.picked.clone());
+                let column = vbox(6, &[]);
+                for choice in &item.choices {
+                    let tick = gtk::CheckButton::with_label(&choice.label);
+                    tick.set_active(picked.contains(&choice.id));
+                    tick.set_sensitive(!sending);
+                    widgets::action_cursor(&tick);
+                    let choice_id = choice.id.clone();
+                    let toggle = self.on(move |app| app.toggle_owner_inbox_choice(&choice_id));
+                    tick.connect_toggled(move |_| toggle());
+                    column.append(&tick);
+                    if let Some(description) = &choice.description {
+                        let under = text(description, &["caption", "secondary"]).wrapped();
+                        under.set_xalign(0.0);
+                        super::super::zoom::margins(&under, 0, 0, 0, 28);
+                        column.append(&under);
+                    }
+                }
+                detail.append(&column);
+                let submit = gtk::Button::with_label(if sending {
+                    OWNER_INBOX_SENDING
+                } else {
+                    OWNER_INBOX_SUBMIT
+                });
+                submit.add_css_class("primary");
+                submit.set_halign(gtk::Align::Start);
+                widgets::action_cursor(&submit);
+                submit.set_sensitive(!sending && !picked.is_empty());
+                let ticked = id.to_string();
+                let send = self.on(move |app| app.submit_owner_inbox_choices(&ticked));
+                submit.connect_clicked(move |_| send());
+                detail.append(&submit);
+            }
+        }
+        if item.allow_other {
+            detail.append(&self.owner_inbox_answer_box(id, sending, OWNER_INBOX_OTHER_PLACEHOLDER));
+        }
+    }
+
+    /// A choice as a button that answers with it in one tap.
+    fn owner_inbox_choice_button(
+        &self,
+        id: &str,
+        choice: &OwnerInboxChoice,
+        title: &str,
+        sending: bool,
+    ) -> gtk::Button {
+        let button = gtk::Button::new();
+        button.set_child(Some(&choice_label(choice, title)));
+        button.set_sensitive(!sending);
+        widgets::action_cursor(&button);
+        widgets::name(&button, title);
+        if title != choice.label {
+            button.set_tooltip_text(Some(&choice.label));
+        }
+        let id = id.to_string();
+        let choice_id = choice.id.clone();
+        let answer = self.on(move |app| app.answer_owner_inbox_choice(&id, &choice_id));
+        button.connect_clicked(move |_| answer());
+        button
+    }
+
+    fn owner_inbox_answer_box(&self, id: &str, sending: bool, placeholder: &str) -> gtk::Box {
         let compose = hbox(10, &[]);
         let typed = self
             .shell()
@@ -239,7 +354,7 @@ impl App {
         typed.set_hexpand(true);
         typed.add_css_class("compose");
         typed.set_sensitive(!sending);
-        widgets::name(&typed, OWNER_INBOX_ANSWER_PLACEHOLDER);
+        widgets::name(&typed, placeholder);
         compose.append(&typed);
         let send = gtk::Button::with_label(if sending {
             OWNER_INBOX_SENDING
@@ -278,6 +393,20 @@ impl App {
         }
         buttons
     }
+}
+
+/// A choice's title, with its description under it.
+fn choice_label(choice: &OwnerInboxChoice, title: &str) -> gtk::Box {
+    let column = vbox(2, &[]);
+    let heading = text(title, &[]).wrapped();
+    heading.set_xalign(0.0);
+    column.append(&heading);
+    if let Some(description) = &choice.description {
+        let under = text(description, &["caption", "secondary"]).wrapped();
+        under.set_xalign(0.0);
+        column.append(&under);
+    }
+    column
 }
 
 /// "Question", "Approval", led by how pressing it is.
