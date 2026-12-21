@@ -15,12 +15,17 @@ const DEFAULT_LIMIT: u32 = 200;
 const MAX_LIMIT: u32 = 1000;
 
 /// Reads after the first that a `session_partial` answer gets, and the wait
-/// before each: the session is in Cloud but its index is still catching up.
+/// before each when Cloud names none: the session is in Cloud but its index
+/// is still catching up. A `Retry-After` Cloud gives is waited instead,
+/// between `MIN_ASKED_WAIT` and `MAX_ASKED_WAIT`.
 const PARTIAL_WAITS: [Duration; 3] = [
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(4),
 ];
+
+const MIN_ASKED_WAIT: Duration = Duration::from_secs(1);
+const MAX_ASKED_WAIT: Duration = Duration::from_secs(10);
 
 /// What the app shows when the session is still being indexed after the
 /// retries: a state that clears on its own, not a failure.
@@ -86,8 +91,9 @@ fn query_for(path: &str, request: &CloudTranscriptParams) -> Result<String, RpcE
 /// One read's outcome.
 pub(super) enum Fetched {
     Page(Value),
-    /// A 503 or 501 whose reason is `session_partial`.
-    Indexing,
+    /// A 503 or 501 whose reason is `session_partial`, with the
+    /// `Retry-After` it gave.
+    Indexing(Option<Duration>),
     Failed(RpcError),
 }
 
@@ -103,7 +109,7 @@ async fn fetch(cloud: &dyn CloudAccess, query: &str) -> Fetched {
         };
     };
     let send = |site: String, bearer: Secret| async move {
-        cloud_http::send(
+        cloud_http::send_with_retry_after(
             "GET",
             format!("{}{query}", cloud_session::api_base(&site)),
             Some(bearer.expose().to_string()),
@@ -113,26 +119,26 @@ async fn fetch(cloud: &dyn CloudAccess, query: &str) -> Fetched {
         .await
     };
     let mut answer = send(site, bearer.clone()).await;
-    if matches!(&answer, Ok(first) if first.status == 401) {
+    if matches!(&answer, Ok((first, _)) if first.status == 401) {
         answer = match cloud.credential(Some(bearer)).await {
             Some((site, renewed)) => send(site, renewed).await,
             None => return Fetched::Failed(overview_error(CloudError::Rejected)),
         };
     }
     match answer {
-        Ok(answer) => classify(&answer),
+        Ok((answer, retry_after)) => classify(&answer, retry_after),
         Err(unreachable) => Fetched::Failed(overview_error(CloudError::from(unreachable))),
     }
 }
 
-/// A Cloud answer as a page, `Indexing`, or the error the plain request
-/// path would have given.
-pub(super) fn classify(answer: &cloud_http::Answer) -> Fetched {
+/// A Cloud answer (and its `Retry-After`) as a page, `Indexing`, or the
+/// error the plain request path would have given.
+pub(super) fn classify(answer: &cloud_http::Answer, retry_after: Option<Duration>) -> Fetched {
     if answer.ok() {
         return Fetched::Page(answer.body.clone());
     }
     if is_session_partial(answer.status, &answer.body) {
-        return Fetched::Indexing;
+        return Fetched::Indexing(retry_after);
     }
     Fetched::Failed(overview_error(cloud_session::status_error(answer)))
 }
@@ -148,8 +154,10 @@ pub(super) fn is_session_partial(status: u16, body: &Value) -> bool {
     named(&body["reason"]) || named(&body["error"]["reason"]) || named(&body["error"]["code"])
 }
 
-/// Reads until a page comes back, retrying `Indexing` after each of
-/// `PARTIAL_WAITS`; after the last it answers `STILL_INDEXING`.
+/// Reads until a page comes back, retrying `Indexing` up to
+/// `PARTIAL_WAITS.len()` times: after the `Retry-After` Cloud asked for
+/// (1–10 s), else the matching `PARTIAL_WAITS` entry. After the last it
+/// answers `STILL_INDEXING`, carrying the last asked delay as its retry-after.
 pub(super) async fn read_with_retries<F, Fut, S, SFut>(
     mut fetch: F,
     mut sleep: S,
@@ -160,17 +168,26 @@ where
     S: FnMut(Duration) -> SFut,
     SFut: std::future::Future<Output = ()>,
 {
+    let mut last_asked = None;
     for attempt in 0..=PARTIAL_WAITS.len() {
         match fetch(attempt).await {
             Fetched::Page(value) => return Ok(value),
             Fetched::Failed(error) => return Err(error),
-            Fetched::Indexing => match PARTIAL_WAITS.get(attempt) {
-                Some(wait) => sleep(*wait).await,
-                None => break,
-            },
+            Fetched::Indexing(asked) => {
+                last_asked = asked;
+                let Some(fallback) = PARTIAL_WAITS.get(attempt) else {
+                    break;
+                };
+                let wait = asked.map_or(*fallback, |asked| {
+                    asked.clamp(MIN_ASKED_WAIT, MAX_ASKED_WAIT)
+                });
+                sleep(wait).await;
+            }
         }
     }
-    Err(RpcError::new(ErrorKind::CloudFailed, STILL_INDEXING))
+    let mut error = RpcError::new(ErrorKind::CloudFailed, STILL_INDEXING);
+    error.retry_after_secs = last_asked.map(|asked| asked.as_secs().max(1));
+    Err(error)
 }
 
 /// Cloud's events page as transcript entries.
@@ -414,15 +431,16 @@ mod tests {
             &json!({"error": "relayhistory_session_failed"})
         ));
         let answer = |status, body| cloud_http::Answer { status, body };
-        assert!(matches!(classify(&answer(503, native)), Fetched::Indexing));
         assert!(matches!(
-            classify(&answer(200, json!({"events": []}))),
+            classify(&answer(503, native), None),
+            Fetched::Indexing(None)
+        ));
+        assert!(matches!(
+            classify(&answer(200, json!({"events": []})), None),
             Fetched::Page(_)
         ));
-        match classify(&answer(
-            503,
-            json!({"error": "relayhistory_session_failed"}),
-        )) {
+        let failed = answer(503, json!({"error": "relayhistory_session_failed"}));
+        match classify(&failed, Some(Duration::from_secs(5))) {
             Fetched::Failed(error) => assert_ne!(error.message, STILL_INDEXING),
             _ => panic!("another 503 is a failure"),
         }
@@ -432,8 +450,8 @@ mod tests {
     async fn session_partial_is_retried_then_the_page_opens() {
         let mut sleeps = Vec::new();
         let mut answers = vec![
-            Fetched::Indexing,
-            Fetched::Indexing,
+            Fetched::Indexing(None),
+            Fetched::Indexing(None),
             Fetched::Page(json!({"events": []})),
         ]
         .into_iter();
@@ -462,7 +480,7 @@ mod tests {
         let error = read_with_retries(
             |_| {
                 fetches += 1;
-                std::future::ready(Fetched::Indexing)
+                std::future::ready(Fetched::Indexing(None))
             },
             |wait| {
                 sleeps.push(wait);
@@ -486,5 +504,50 @@ mod tests {
         .await;
         assert!(refused.is_err());
         assert_eq!(fetches, 1);
+    }
+
+    #[tokio::test]
+    async fn the_asked_retry_after_is_waited_within_bounds() {
+        let asked = [Some(7), Some(0), Some(600), None].map(|s| s.map(Duration::from_secs));
+        let mut fetches = 0;
+        let mut sleeps = Vec::new();
+        let error = read_with_retries(
+            |attempt| {
+                fetches += 1;
+                std::future::ready(Fetched::Indexing(asked[attempt.min(3)]))
+            },
+            |wait| {
+                sleeps.push(wait);
+                std::future::ready(())
+            },
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(fetches, 4);
+        // 7 s as asked, 0 raised to 1 s, 600 s capped at 10 s.
+        assert_eq!(sleeps, [7, 1, 10].map(Duration::from_secs));
+        assert_eq!(error.message, STILL_INDEXING);
+        assert_eq!(
+            error.retry_after_secs, None,
+            "the last answer asked for no delay"
+        );
+        // The last asked delay rides on the final error.
+        let error = read_with_retries(
+            |_| std::future::ready(Fetched::Indexing(Some(Duration::from_secs(30)))),
+            |_| std::future::ready(()),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error.retry_after_secs, Some(30));
+    }
+
+    #[test]
+    fn a_session_partial_keeps_the_retry_after_it_gave() {
+        let answer = cloud_http::Answer {
+            status: 503,
+            body: json!({"error": "unavailable", "reason": "session_partial"}),
+        };
+        let asked = Some(Duration::from_secs(9));
+        assert!(matches!(classify(&answer, asked), Fetched::Indexing(got) if got == asked));
     }
 }
