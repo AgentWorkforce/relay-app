@@ -4,10 +4,16 @@
 Main push runs retain the existing release contract. A review snapshot must
 have the identical Git tree and positive evidence for every native test suite;
 a green workflow with skipped lanes is not a substitute for release checks.
+
+With --discover, nobody selected the run: the release looks for one itself
+among Desktop CI runs of the exact source commit and recent dispatched gates
+(`ci/<sha12>`, review snapshots) whose commit has the identical tree, and
+accepts only a run that passes the same verification as --run-id.
 """
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import os
 import re
 import subprocess
 
@@ -84,6 +90,62 @@ def api(path):
     return json.loads(subprocess.check_output(['gh', 'api', f'repos/{REPOSITORY}/{path}'], text=True))
 
 
+# How many recent dispatched gates discovery compares by tree. The exact
+# commit's own runs are always listed in full.
+RECENT_GATES = 50
+
+
+def created_at(run):
+    return datetime.fromisoformat(run['created_at'].replace('Z', '+00:00'))
+
+
+def discover(sha, get=None, verify_run=None, trees=None, now=None):
+    """Find a verified Desktop CI run of this exact source tree, or say one is still running.
+
+    Every candidate goes through check(), which fetches the run, both commits
+    and the latest attempt's jobs again: listing fields only narrow the search.
+    """
+    if not re.fullmatch(r'[0-9a-f]{40}', sha):
+        raise ValueError('a full source SHA is required')
+    get = get or api
+    verify_run = verify_run or check
+    trees = {} if trees is None else trees
+    now = now or datetime.now(timezone.utc)
+
+    def tree_of(commit):
+        if commit not in trees:
+            trees[commit] = get(f'commits/{commit}').get('commit', {}).get('tree', {}).get('sha')
+        return trees[commit]
+
+    tree = tree_of(sha)
+    if not tree:
+        raise ValueError('the source commit has no tree')
+    runs = get(f'actions/workflows/desktop-ci.yml/runs?head_sha={sha}&per_page=100')['workflow_runs']
+    runs += get(f'actions/workflows/desktop-ci.yml/runs?event=workflow_dispatch&per_page={RECENT_GATES}')['workflow_runs']
+    seen, pending, refused = set(), [], []
+    for run in sorted(runs, key=created_at, reverse=True):
+        if run['id'] in seen:
+            continue
+        seen.add(run['id'])
+        if (run.get('event') not in ('push', 'workflow_dispatch')
+                or run.get('path') != WORKFLOW
+                or run.get('head_repository', {}).get('full_name') != REPOSITORY
+                or now - created_at(run) > timedelta(days=7)
+                or not re.fullmatch(r'[0-9a-f]{40}', run.get('head_sha', ''))
+                or tree_of(run['head_sha']) != tree):
+            continue
+        if run.get('status') != 'completed':
+            pending.append(run['id'])
+            continue
+        if run.get('conclusion') != 'success':
+            continue
+        try:
+            return {'state': 'verified', **verify_run(run['id'], sha)}
+        except (ValueError, KeyError, subprocess.CalledProcessError) as error:
+            refused.append({'run_id': run['id'], 'reason': str(error)})
+    return {'state': 'pending' if pending else 'none', 'pending': pending, 'refused': refused}
+
+
 def check(run_id, sha):
     if not re.fullmatch(r'[1-9][0-9]*', str(run_id)) or not re.fullmatch(r'[0-9a-f]{40}', sha):
         raise ValueError('a numeric run ID and full source SHA are required')
@@ -103,10 +165,26 @@ def check(run_id, sha):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--run-id', required=True)
+    choice = parser.add_mutually_exclusive_group(required=True)
+    choice.add_argument('--run-id')
+    choice.add_argument('--discover', action='store_true',
+                        help='find and verify a run of this source tree instead of being given one')
     parser.add_argument('--source-sha', required=True)
+    parser.add_argument('--tree-cache', help='JSON file remembering commit trees between discovery polls')
     args = parser.parse_args()
     try:
-        print(json.dumps(check(args.run_id, args.source_sha)))
+        if not args.discover:
+            print(json.dumps(check(args.run_id, args.source_sha)))
+            raise SystemExit(0)
+        trees = {}
+        if args.tree_cache and os.path.exists(args.tree_cache):
+            with open(args.tree_cache) as cache:
+                trees = json.load(cache)
+        try:
+            print(json.dumps(discover(args.source_sha, trees=trees)))
+        finally:
+            if args.tree_cache:
+                with open(args.tree_cache, 'w') as cache:
+                    json.dump(trees, cache)
     except (ValueError, KeyError, subprocess.CalledProcessError) as error:
         raise SystemExit(f'release CI evidence refused: {error}') from error

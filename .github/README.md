@@ -115,7 +115,15 @@ Release first looks for a passing Desktop CI push run of its exact commit on
 `main` (waiting for one still in progress). With one, it skips the test matrix,
 which `main` already ran on both architectures, builds only the versioned
 Linux cores its packages need, and starts the macOS and Windows builds at
-once. Without one (a tag on a commit `main` never passed, or a failed run), or
+once. A source `main` has not passed (a `hotfix/*` or `alpha` build) is treated
+the same way when a dispatched Desktop CI gate (`ci/<sha12>` or a review
+snapshot) of that commit or of a commit with the identical tree passed: the
+release finds the run itself and runs `scripts/release-ci-evidence.py
+--discover`, checked out from `main`, which accepts it only through the same
+verification as a Cloud-selected `ci-run-id` (this repository, `desktop-ci.yml`,
+no fork, at most seven days old, and every native suite green on both
+architectures in its latest attempt), and waits for one still running. Without
+either (a commit nothing passed, or a failed run), with crate overrides, or
 when dispatched with `full-checks`, it runs reusable CI tests for every
 platform and both arm64 and x64 before release packaging begins, regardless of
 changed-path selection, as before. Either way the release's own build jobs then

@@ -101,7 +101,10 @@ an identical Git tree and positive successful job/step evidence for **both
 architectures of every native test suite**. Skipped or missing test steps,
 forks, unrelated workflows, failed/pending runs and evidence older than seven
 days are refused. When a path-selected gate did not run all release-required
-suites, run one full gate and supply its ID. Crate overrides and explicit full
+suites, run one full gate and supply its ID. A dispatch without `ci-run-id`
+discovers such a run itself (`release-ci-evidence.py --discover`) among the
+exact commit's Desktop CI runs and recent dispatched gates of the same tree,
+and reuses it only if that same verification passes. Crate overrides and explicit full
 checks cannot reuse this evidence. Native package checks still run on the
 newly built bytes. For Windows, a same-architecture successful package build
 may supply the entrypoint compilation that the test job deliberately skips;

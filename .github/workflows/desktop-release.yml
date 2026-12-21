@@ -62,7 +62,7 @@ on:
         default: ''
         type: string
       full-checks:
-        description: 'Run the full test matrix even if Desktop CI already passed this commit on main.'
+        description: 'Run the full test matrix even if Desktop CI (on main or a verified gate of this tree) already passed this commit.'
         required: false
         default: false
         type: boolean
@@ -423,8 +423,12 @@ jobs:
 
   # Desktop CI tests every architecture on main and compares each push with
   # the last commit main passed, so a passing main run for this exact commit
-  # stands in for the full test matrix. Waits for that run if it is still
-  # going; a commit main has not passed (a tag elsewhere, a failed run) gets
+  # stands in for the full test matrix. So does a passing dispatched gate
+  # (`ci/<sha12>`, a review snapshot) of this commit or of a commit with the
+  # identical tree: the verifier checked out from main finds it through the
+  # GitHub API and accepts it only with every native suite green on both
+  # architectures, exactly as it verifies a Cloud-selected ci-run-id. Waits
+  # for such a run if one is still going; a source nothing has passed gets
   # the full matrix below, as does a dispatch with full-checks.
   ci-status:
     name: Desktop CI on main
@@ -437,6 +441,7 @@ jobs:
       actions: read
     outputs:
       tested: ${{ steps.check.outputs.tested }}
+      ci-run-id: ${{ steps.check.outputs.ci-run-id }}
     steps:
       - name: Check out trusted evidence verifier
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -508,6 +513,7 @@ jobs:
           else
             deadline=$(( $(date +%s) + 75 * 60 ))
             lookup_failures=0
+            gate_failures=0
             while :; do
               # A failed lookup is retried a few times, then falls back to the
               # full matrix: it must never block the release on its own.
@@ -526,17 +532,39 @@ jobs:
                 tested=true
                 echo "Desktop CI passed $SHA on main: $passed"
                 break
-              elif [ "$pending" -gt 0 ] && [ "$(date +%s)" -lt "$deadline" ]; then
-                echo "Desktop CI is still running for $SHA on main; checking again in a minute."
+              fi
+              # Not (yet) passed on main: a verified dispatched gate of this
+              # exact tree stands in too. Crate overrides build other crates
+              # than any gate tested, and a verifier error only ever means the
+              # full matrix, never a skip.
+              gate=none
+              if [ "${CRATE_OVERRIDES:-}" != true ] && [ "$gate_failures" -lt 5 ]; then
+                if found="$(python3 scripts/release-ci-evidence.py --discover --source-sha "$SHA" --tree-cache ci-trees.json)"; then
+                  gate="$(jq -r .state <<<"$found")"
+                else
+                  gate_failures=$((gate_failures + 1))
+                  echo "::warning::Could not look for a Desktop CI gate of $SHA (attempt $gate_failures)."
+                  if [ "$gate_failures" -lt 5 ]; then gate=pending; fi
+                fi
+              fi
+              if [ "$gate" = verified ]; then
+                run_id="$(jq -er .run_id <<<"$found")"
+                [[ "$run_id" =~ ^[1-9][0-9]*$ ]]
+                tested=true
+                echo "ci-run-id=$run_id" >> "$GITHUB_OUTPUT"
+                echo "Desktop CI gate $run_id passed the tree of $SHA: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id"
+                break
+              elif { [ "$pending" -gt 0 ] || [ "$gate" = pending ]; } && [ "$(date +%s)" -lt "$deadline" ]; then
+                echo "Desktop CI is still running for $SHA; checking again in a minute."
                 sleep 60
               else
-                echo "No passing Desktop CI run of $SHA on main; running the full test matrix."
+                echo "No passing Desktop CI run of $SHA on main or verified gate of its tree; running the full test matrix."
                 break
               fi
             done
           fi
           echo "tested=$tested" >> "$GITHUB_OUTPUT"
-          echo "Desktop CI already passed this commit on main: $tested" >> "$GITHUB_STEP_SUMMARY"
+          echo "Desktop CI already passed this commit (on main or a verified gate of its tree): $tested" >> "$GITHUB_STEP_SUMMARY"
 
   pre-release:
     name: Full architecture checks
@@ -1761,7 +1789,8 @@ jobs:
       - build-linux
       - build-windows
     # Verification and packaging overlap. A skipped fallback matrix is safe
-    # only when this exact commit passed Desktop CI on main.
+    # only when this exact commit passed Desktop CI on main, or ci-status
+    # verified a passing gate of its exact tree.
     if: >-
       always() && !cancelled() && needs.version.outputs.skip != 'true' &&
       needs.version.result == 'success' && needs.ci-status.result == 'success' &&
@@ -2086,7 +2115,7 @@ jobs:
           VERSION: ${{ needs.version.outputs.version }}
           CHANNEL: ${{ needs.version.outputs.channel }}
           SOURCE_SHA: ${{ needs.version.outputs.source-sha }}
-          CI_RUN_ID: ${{ inputs.ci-run-id || github.event.workflow_run.id }}
+          CI_RUN_ID: ${{ inputs.ci-run-id || github.event.workflow_run.id || needs.ci-status.outputs.ci-run-id }}
           UNLISTED: ${{ needs.version.outputs.unlisted }}
           CRATES: ${{ needs.version.outputs.crates }}
         run: |

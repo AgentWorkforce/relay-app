@@ -423,7 +423,10 @@ esac
             self.assertEqual(result.stdout.splitlines(), expected)
         preparation = block(self.publish, '- name: Prepare verified release candidate', 6)
         self.assertIn('SOURCE_SHA: ${{ needs.version.outputs.source-sha }}', preparation)
-        self.assertIn('CI_RUN_ID: ${{ inputs.ci-run-id || github.event.workflow_run.id }}', preparation)
+        # An automatic candidate keeps its main push run (Desktop Promote
+        # verifies it); a dispatch records the gate ci-status verified.
+        self.assertIn('CI_RUN_ID: ${{ inputs.ci-run-id || github.event.workflow_run.id || '
+                      'needs.ci-status.outputs.ci-run-id }}', preparation)
 
     def test_automatic_preparation_only_accepts_successful_main_pushes(self):
         gate = Gate(condition(block(self.workflow, 'version:', 2), 4))
@@ -1352,6 +1355,85 @@ esac
                 fixture.write_text(json.dumps(run))
                 result = subprocess.run(['bash', '-c', script], cwd=root, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def run_gate_discovery(self, discoveries, main_runs='[]', **overrides):
+        """Run ci-status's real shell for a dispatch nobody gave a ci-run-id.
+
+        gh answers the main push lookup with main_runs; python3 (the verifier
+        checked out from main) answers each --discover poll with the next
+        entry of discoveries: a JSON document, or an int exit status.
+        """
+        ci = block(self.workflow, 'ci-status:', 2)
+        step = block(ci, '- name: Look for a passing Desktop CI run of this commit on main', 6)
+        script = textwrap.dedent(step.split('        run: |\n', 1)[1])
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / 'main.json').write_text(main_runs)
+            for i, answer in enumerate(discoveries):
+                (root / f'discover-{i}').write_text(answer if isinstance(answer, str) else f'exit {answer}')
+            (root / 'gh').write_text('#!/bin/sh\ncat "$ROOT/main.json"\n')
+            (root / 'python3').write_text("""#!/bin/sh
+printf '%s\\n' "$*" >> "$ROOT/calls"
+n=$(cat "$ROOT/count" 2>/dev/null || echo 0); echo $((n+1)) > "$ROOT/count"
+answer="$ROOT/discover-$n"; [ -f "$answer" ] || answer="$ROOT/discover-$(ls "$ROOT" | grep -c '^discover-' | awk '{print $1-1}')"
+case "$(cat "$answer")" in exit*) exit "$(cut -d' ' -f2 "$answer")" ;; *) cat "$answer" ;; esac
+""")
+            (root / 'sleep').write_text('#!/bin/sh\nexit 0\n')
+            for name in ('gh', 'python3', 'sleep'): (root / name).chmod(0o755)
+            env = dict(os.environ, PATH=f'{root}{os.pathsep}' + os.environ['PATH'], ROOT=str(root),
+                       SHA='a' * 40, AUTO_CI_RUN_ID='', FULL_CHECKS='false', SELECTED_CI_RUN_ID='',
+                       CRATE_OVERRIDES='false', GITHUB_REPOSITORY='AgentWorkforce/relay-app',
+                       GITHUB_SERVER_URL='https://github.com',
+                       GITHUB_OUTPUT=str(root / 'output'), GITHUB_STEP_SUMMARY=str(root / 'summary'))
+            env.update(overrides)
+            result = subprocess.run(['bash', '-c', script], cwd=root, env=env, capture_output=True, text=True)
+            calls = (root / 'calls').read_text() if (root / 'calls').exists() else ''
+            output = (root / 'output').read_text() if (root / 'output').exists() else ''
+            return result, calls, dict(line.split('=', 1) for line in output.splitlines())
+
+    def test_a_verified_gate_of_the_source_tree_skips_the_release_matrix(self):
+        # A hotfix or alpha source is never pushed to main: its ci/<sha12>
+        # gate (or a snapshot of the same tree) is the evidence, found by the
+        # trusted verifier rather than trusted from any input.
+        verified = json.dumps({'state': 'verified', 'run_id': 50803811176, 'source_sha': 'a' * 40,
+                               'source_tree': 'c' * 40, 'kind': 'native-gate'})
+        result, calls, output = self.run_gate_discovery(['{"state":"pending"}', verified])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(output, {'tested': 'true', 'ci-run-id': '50803811176'})
+        self.assertEqual(calls.count('scripts/release-ci-evidence.py --discover --source-sha ' + 'a' * 40), 2)
+        self.assertIn('--tree-cache ci-trees.json', calls)
+
+    def test_no_refused_or_unreachable_gate_ever_skips_the_matrix(self):
+        for name, discoveries in [('none', ['{"state":"none","refused":[{"run_id":1,"reason":"skipped"}]}']),
+                                  ('verifier error', [1]),
+                                  ('bad run id', ['{"state":"verified","run_id":"1; echo tested=true"}']),
+                                  ('missing run id', ['{"state":"verified"}'])]:
+            with self.subTest(name):
+                result, calls, output = self.run_gate_discovery(discoveries)
+                self.assertNotEqual(output.get('tested'), 'true', result.stdout + result.stderr)
+                self.assertNotIn('ci-run-id', output)
+        # A verifier that keeps failing is retried a bounded number of times,
+        # then the release runs the full matrix rather than waiting or failing.
+        result, calls, output = self.run_gate_discovery([1])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(output, {'tested': 'false'})
+        self.assertEqual(calls.count('--discover'), 5)
+
+    def test_full_checks_and_crate_overrides_never_reuse_a_discovered_gate(self):
+        verified = json.dumps({'state': 'verified', 'run_id': 7})
+        for overrides in ({'FULL_CHECKS': 'true'}, {'CRATE_OVERRIDES': 'true'}):
+            with self.subTest(overrides):
+                result, calls, output = self.run_gate_discovery([verified], **overrides)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(output, {'tested': 'false'})
+                self.assertEqual(calls, '')
+
+    def test_a_passing_main_push_still_wins_without_running_discovery(self):
+        main = json.dumps([{'status': 'completed', 'conclusion': 'success', 'html_url': 'https://x/1'}])
+        result, calls, output = self.run_gate_discovery(['{"state":"verified","run_id":7}'], main_runs=main)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(output, {'tested': 'true'})
+        self.assertEqual(calls, '')
 
     def test_automatic_ci_api_lookup_retries_transient_failures_but_is_bounded(self):
         ci = block(self.workflow, 'ci-status:', 2)

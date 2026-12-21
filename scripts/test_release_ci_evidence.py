@@ -96,4 +96,80 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.check()['kind'], 'main')
 
 
+
+class DiscoveryTests(unittest.TestCase):
+    """A release nobody gave a ci-run-id finds its gate itself, never trusting the listing."""
+    SOURCE = 'a' * 40
+
+    def setUp(self):
+        self.trees = {self.SOURCE: 't' * 40, 'b' * 40: 't' * 40, 'd' * 40: 'x' * 40}
+        self.exact, self.recent, self.verified, self.fetched = [], [], {}, []
+
+    def run_(self, id, sha, **fields):
+        return dict(dict(id=id, head_sha=sha, event='workflow_dispatch', path=evidence.WORKFLOW,
+                         head_repository={'full_name': evidence.REPOSITORY}, status='completed',
+                         conclusion='success', created_at='2026-11-10T00:00:00Z'), **fields)
+
+    def get(self, path):
+        if path.startswith('commits/'):
+            self.fetched.append(path)
+            return {'commit': {'tree': {'sha': self.trees[path.removeprefix('commits/')]}}}
+        if 'head_sha=' in path:
+            return {'workflow_runs': self.exact}
+        return {'workflow_runs': self.recent}
+
+    def verify(self, run_id, sha):
+        self.assertEqual(sha, self.SOURCE)
+        outcome = self.verified.get(run_id, ValueError('CI did not pass the required suite'))
+        if isinstance(outcome, Exception): raise outcome
+        return outcome
+
+    def discover(self):
+        return evidence.discover(self.SOURCE, self.get, self.verify, now=NOW)
+
+    def test_exact_commit_gate_is_reused_only_after_full_verification(self):
+        self.exact = [self.run_(1, self.SOURCE)]
+        self.verified[1] = {'run_id': 1, 'kind': 'native-gate'}
+        self.assertEqual(self.discover(), {'state': 'verified', 'run_id': 1, 'kind': 'native-gate'})
+
+    def test_snapshot_of_the_same_tree_counts_and_other_trees_never_do(self):
+        self.recent = [self.run_(2, 'd' * 40, created_at='2026-11-10T02:00:00Z'), self.run_(3, 'b' * 40)]
+        self.verified.update({2: {'run_id': 2}, 3: {'run_id': 3}})
+        self.assertEqual(self.discover()['run_id'], 3)
+
+    def test_green_listing_that_fails_verification_is_refused(self):
+        # A partial run (skipped lanes or architecture) is green in the listing.
+        self.exact = [self.run_(4, self.SOURCE)]
+        found = self.discover()
+        self.assertEqual(found['state'], 'none')
+        self.assertEqual(found['refused'][0]['run_id'], 4)
+
+    def test_running_gate_of_the_tree_is_waited_for(self):
+        self.exact = [self.run_(5, self.SOURCE, status='queued', conclusion=None),
+                      self.run_(6, self.SOURCE, conclusion='cancelled')]
+        self.assertEqual(self.discover()['state'], 'pending')
+        self.recent = [self.run_(7, 'd' * 40, status='in_progress', conclusion=None)]
+        self.exact = []
+        self.assertEqual(self.discover()['state'], 'none')
+
+    def test_forks_other_workflows_events_and_stale_runs_are_not_candidates(self):
+        self.exact = [self.run_(8, self.SOURCE, head_repository={'full_name': 'attacker/fork'}),
+                      self.run_(9, self.SOURCE, path='.github/workflows/desktop-release.yml'),
+                      self.run_(10, self.SOURCE, event='pull_request'),
+                      self.run_(11, self.SOURCE, created_at='2026-10-01T00:00:00Z')]
+        self.verified.update({i: {'run_id': i} for i in (8, 9, 10, 11)})
+        self.assertEqual(self.discover()['state'], 'none')
+
+    def test_trees_are_cached_between_polls_and_duplicates_listed_once(self):
+        self.exact = [self.run_(12, self.SOURCE)]
+        self.recent = [self.run_(12, self.SOURCE), self.run_(13, 'b' * 40)]
+        cache = {}
+        for _ in range(2):
+            evidence.discover(self.SOURCE, self.get, self.verify, trees=cache, now=NOW)
+        self.assertEqual(sorted(self.fetched), ['commits/' + 'a' * 40, 'commits/' + 'b' * 40])
+
+    def test_requires_a_full_source_sha(self):
+        with self.assertRaises(ValueError): evidence.discover('a' * 12, self.get, self.verify, now=NOW)
+
+
 if __name__ == '__main__': unittest.main()
