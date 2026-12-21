@@ -24,22 +24,52 @@ struct OwnerApprovalRequest: Decodable, Equatable, Identifiable {
     let single_use: Bool?
     let replacement_required: Bool?
     let question: String?
-    struct Choice: Equatable, Identifiable { let id: String; let label: String }
+    struct Choice: Equatable, Identifiable {
+        let id: String
+        let label: String
+        var description: String? = nil
+    }
+    /// Where the question was asked, as the agent's harness reported it. Display only.
+    struct Source: Equatable {
+        let harness: String?
+        let session_id: String?
+        let tool: String?
+        let cwd_label: String?
+    }
     let choices: OwnerApprovalJSON?
     let choice_id: String?
-    /// Preserve wire order; malformed or future shapes stay read-only.
+    /// The settled choices of an answered question; older servers send only `choice_id`.
+    let choice_ids: [String]?
+    /// Several choices may be picked. Only meaningful with readable choices.
+    let multi_select: Bool
+    /// An answer in words may be sent instead of a choice.
+    let allow_other: Bool
+    let source: Source?
+    /// Preserve wire order; malformed shapes stay read-only. A description and
+    /// keys added later are allowed, so a newer server never hides the buttons.
     var structuredChoices: [Choice]? {
         guard case .array(let values) = choices, (2...10).contains(values.count) else { return nil }
         var result: [Choice] = []
         for value in values {
-            guard case .object(let fields) = value, Set(fields.keys) == ["id", "label"],
+            guard case .object(let fields) = value,
                   case .string(let id) = fields["id"], case .string(let label) = fields["label"],
                   Self.matches(id, "^[A-Za-z0-9_-]{1,64}$"), !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   label.utf16.count <= 200, !label.contains("\0"), !result.contains(where: { $0.id == id }) else { return nil }
-            result.append(Choice(id: id, label: label))
+            var description: String?
+            switch fields["description"] {
+            case nil, .null?: description = nil
+            case .string(let text)?:
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard text.utf16.count <= 1000, !text.contains("\0") else { return nil }
+                description = trimmed.isEmpty ? nil : text
+            default: return nil
+            }
+            result.append(Choice(id: id, label: label, description: description))
         }
         return result
     }
+    /// The settled choices, however the server reported them.
+    var answeredChoiceIDs: [String]? { choice_ids ?? choice_id.map { [$0] } }
     let decided_at: Date?
     let answered_at: Date?
     /// The session that asked, as the server recorded it. Older servers and requests send none.
@@ -53,6 +83,7 @@ struct OwnerApprovalRequest: Decodable, Equatable, Identifiable {
     private enum CodingKeys: String, CodingKey {
         case kind, request_id, status, severity, requester, created_at, expires_at, action_digest, approve_url
         case actions, note, single_use, replacement_required, question, choices, choice_id, decided_at, answered_at
+        case choice_ids, multi_select, allow_other, source
         case origin_session_id, origin_session_kind, origin_thread_id, origin_run_id
     }
     init(from decoder: Decoder) throws {
@@ -73,6 +104,21 @@ struct OwnerApprovalRequest: Decodable, Equatable, Identifiable {
         question = try box.decodeIfPresent(String.self, forKey: .question)
         choices = try box.decodeIfPresent(OwnerApprovalJSON.self, forKey: .choices)
         choice_id = try box.decodeIfPresent(String.self, forKey: .choice_id)
+        // Additions after #7029: a surprise in any of them must not hide a request.
+        choice_ids = try? box.decodeIfPresent([String].self, forKey: .choice_ids)
+        multi_select = (try? box.decodeIfPresent(Bool.self, forKey: .multi_select)) == true
+        allow_other = (try? box.decodeIfPresent(Bool.self, forKey: .allow_other)) == true
+        if case .object(let fields)? = try? box.decodeIfPresent(OwnerApprovalJSON.self, forKey: .source) {
+            func part(_ key: String) -> String? {
+                guard case .string(let text)? = fields[key] else { return nil }
+                let line = text.components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
+                return line.isEmpty ? nil : String(line.prefix(120))
+            }
+            let found = Source(harness: part("harness"), session_id: part("session_id"), tool: part("tool"), cwd_label: part("cwd_label"))
+            source = found == Source(harness: nil, session_id: nil, tool: nil, cwd_label: nil) ? nil : found
+        } else {
+            source = nil
+        }
         decided_at = try box.decodeIfPresent(Date.self, forKey: .decided_at)
         answered_at = try box.decodeIfPresent(Date.self, forKey: .answered_at)
         // Only a link back to the session: a surprise here must not hide a request.
@@ -97,22 +143,30 @@ struct OwnerApprovalRequest: Decodable, Equatable, Identifiable {
     }
     var settledAt: Date? { decided_at ?? answered_at }
 
-    func permits(_ decision: OwnerApprovalDecision, answer: String?, choiceID: String? = nil, now: Date) -> Bool {
+    func permits(_ decision: OwnerApprovalDecision, answer: String?, choiceIDs: [String]? = nil, now: Date) -> Bool {
         guard status == "pending", expires_at.map({ $0 > now }) ?? true,
               Self.matches(action_digest, "^[a-f0-9]{64}$") else { return false }
         switch (kind, decision) {
         case ("approval", .approve), ("approval", .deny):
-            guard choiceID == nil, Self.matches(id, "^apq_[A-Za-z0-9]{8,64}$"), let actions, !actions.isEmpty,
+            guard choiceIDs == nil, Self.matches(id, "^apq_[A-Za-z0-9]{8,64}$"), let actions, !actions.isEmpty,
                   actions.allSatisfy({ !$0.class.isEmpty && !$0.target.isEmpty }) else { return false }
             return decision == .deny || (single_use == true && replacement_required != true)
         case ("question", .answer):
             guard Self.matches(id, "^huq_[A-Za-z0-9]{8,64}$"), question?.isEmpty == false else { return false }
-            if choices != nil && choices != .null {
-                return answer == nil && choiceID.map { selected in structuredChoices?.contains { $0.id == selected } == true } == true
+            func wordsOK(_ answer: String?) -> Bool {
+                guard let answer, !answer.isEmpty, answer.utf16.count <= 4000, !answer.contains("\0") else { return false }
+                return true
             }
-            guard choiceID == nil, let answer, !answer.isEmpty,
-                  answer.utf16.count <= 4000, !answer.contains("\0") else { return false }
-            return true
+            guard choices != nil && choices != .null else { return choiceIDs == nil && wordsOK(answer) }
+            // Choices the app can't read can't be answered at all.
+            guard let options = structuredChoices else { return false }
+            // The picked choices, or (when allowed) words; both only on a
+            // multi-select question that allows words, as Control's resolveSelection.
+            guard let picked = choiceIDs else { return allow_other && wordsOK(answer) }
+            guard !picked.isEmpty, Set(picked).count == picked.count,
+                  picked.count == 1 || multi_select else { return false }
+            if answer != nil { guard multi_select, allow_other, wordsOK(answer) else { return false } }
+            return picked.allSatisfy { id in options.contains { $0.id == id } }
         default: return false
         }
     }
@@ -176,9 +230,13 @@ struct OwnerApprovalConfirmation: Decodable {
     let action_digest: String
     let request: OwnerApprovalRequest
     let choice_id: String?
+    let choice_ids: [String]?
+    /// The words a structured answer settles, alone or beside its choices.
+    let other: String?
 
     init(confirmation_id: String, confirmation_token: String, expires_at: Date, decision: OwnerApprovalDecision,
-         action_digest: String, request: OwnerApprovalRequest, choice_id: String? = nil) {
+         action_digest: String, request: OwnerApprovalRequest, choice_id: String? = nil, choice_ids: [String]? = nil,
+         other: String? = nil) {
         self.confirmation_id = confirmation_id
         self.confirmation_token = confirmation_token
         self.expires_at = expires_at
@@ -186,13 +244,33 @@ struct OwnerApprovalConfirmation: Decodable {
         self.action_digest = action_digest
         self.request = request
         self.choice_id = choice_id
+        self.choice_ids = choice_ids
+        self.other = other
     }
 
-    func validates(for original: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceID: String? = nil, now: Date) -> Bool {
-        request.id == original.id && request.action_digest == original.action_digest && self.choice_id == choiceID &&
-        action_digest == OwnerApprovalWire.confirmationDigest(itemDigest: original.action_digest, choiceID: choiceID) &&
+    /// The choices this card settles: `choice_ids`, or the single `choice_id` of a #7029 server.
+    var cardChoiceIDs: [String]? { choice_ids ?? choice_id.map { [$0] } }
+    /// Control sends `choice_id` as the first of `choice_ids` (#466 compatibility); a card
+    /// whose two disagree settles nothing.
+    var cardChoicesAgree: Bool {
+        guard let choice_id, let choice_ids else { return true }
+        return choice_ids.first == choice_id
+    }
+
+    func validates(for original: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceIDs: [String]? = nil, now: Date) -> Bool {
+        let ordered = OwnerApprovalWire.ordered(choiceIDs, in: original)
+        // A structured answer's card names its choices (none for words alone)
+        // and the words it settles; a free-text card names neither.
+        let structured = decision == .answer && original.structuredChoices != nil
+        let typed = structured ? answer : nil
+        let expectedIDs = structured ? ordered ?? [] : ordered
+        return request.id == original.id && request.action_digest == original.action_digest &&
+        cardChoicesAgree && cardChoiceIDs == expectedIDs && other == typed &&
+        action_digest == OwnerApprovalWire.confirmationDigest(itemDigest: original.action_digest, choiceIDs: ordered,
+                                                              other: typed, structured: structured) &&
         request.actions == original.actions && request.question == original.question && request.choices == original.choices &&
-        self.decision == decision && request.permits(decision, answer: answer, choiceID: choiceID, now: now) &&
+        request.multi_select == original.multi_select && request.allow_other == original.allow_other &&
+        self.decision == decision && request.permits(decision, answer: answer, choiceIDs: choiceIDs, now: now) &&
         OwnerApprovalRequest.matches(confirmation_id, "^icf_[a-f0-9]{32}$") &&
         OwnerApprovalRequest.matches(confirmation_token, "^[a-f0-9]{64}$") && expires_at > now &&
         expires_at <= now.addingTimeInterval(300) && (request.expires_at.map { expires_at <= $0 } ?? true)
@@ -216,17 +294,57 @@ enum OwnerApprovalCodec {
 }
 
 enum OwnerApprovalWire {
-    static func confirmationDigest(itemDigest: String, choiceID: String?) -> String {
-        guard let choiceID else { return itemDigest }
-        // IDs and digests are ASCII. This is the backend's compact UTF-8 JSON array.
-        let data = try! JSONEncoder().encode(["owner-inbox-v1-choice", itemDigest, choiceID])
+    /// Picked choices in the agent's order, as the server binds them.
+    static func ordered(_ picked: [String]?, in item: OwnerApprovalRequest) -> [String]? {
+        guard let picked else { return nil }
+        guard let options = item.structuredChoices else { return picked }
+        return options.map(\.id).filter(picked.contains)
+    }
+    /// Control's `selectionDigest`: a free-text answer, and a structured
+    /// one with nothing picked, confirm the item digest; one choice alone
+    /// keeps the #466/#7029 `owner-inbox-v1-choice` vector; words alone bind
+    /// `owner-inbox-v1-other`; anything else binds the ordered ids and the
+    /// words or null as `owner-inbox-v1-choices`.
+    static func confirmationDigest(itemDigest: String, choiceIDs: [String]?, other: String? = nil,
+                                   structured: Bool = true) -> String {
+        let ids = choiceIDs ?? []
+        guard structured, !ids.isEmpty || other != nil else { return itemDigest }
+        // The backend hashes JSON.stringify's compact UTF-8 array, which
+        // leaves "/" unescaped.
+        struct Selection: Encodable {
+            let tag: String, item: String, ids: [String]?, id: String?, other: String?, bindsOther: Bool
+            func encode(to encoder: Encoder) throws {
+                var array = encoder.unkeyedContainer()
+                try array.encode(tag)
+                try array.encode(item)
+                if let id { try array.encode(id) }
+                if let ids { try array.encode(ids) }
+                if bindsOther { if let other { try array.encode(other) } else { try array.encodeNil() } }
+            }
+        }
+        let selection: Selection
+        if ids.isEmpty {
+            selection = Selection(tag: "owner-inbox-v1-other", item: itemDigest, ids: nil, id: nil, other: other, bindsOther: true)
+        } else if ids.count == 1 && other == nil {
+            selection = Selection(tag: "owner-inbox-v1-choice", item: itemDigest, ids: nil, id: ids[0], other: nil, bindsOther: false)
+        } else {
+            selection = Selection(tag: "owner-inbox-v1-choices", item: itemDigest, ids: ids, id: nil, other: other, bindsOther: true)
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let data = try! encoder.encode(selection)
         return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
-    static func prepare(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceID: String? = nil) -> [String: Any] {
+    /// One choice alone sends `choice_id`, which every choice-aware server reads; several,
+    /// or choices with words, send `choice_ids`. Never both keys. Words go alone, or beside
+    /// the choices only where `permits` allows it (multi-select that allows words).
+    static func prepare(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceIDs: [String]? = nil) -> [String: Any] {
         var body: [String: Any] = ["decision": decision.rawValue, "action_digest": item.action_digest]
         if decision == .answer {
-            if let choiceID { body["choice_id"] = choiceID }
-            else if let answer { body["answer"] = answer }
+            let picked = ordered(choiceIDs, in: item) ?? []
+            if picked.count == 1 && answer == nil { body["choice_id"] = picked[0] }
+            else if !picked.isEmpty { body["choice_ids"] = picked }
+            if let answer { body["answer"] = answer }
         }
         return body
     }
@@ -256,7 +374,7 @@ enum OwnerApprovalFailure: Error, LocalizedError {
     var approvalScopeUpdates: AnyPublisher<String, Never> { get }
     func loadApprovalInbox() async throws -> OwnerApprovalEnvelope
     func getApprovalRequest(_ id: String) async throws -> OwnerApprovalRequest
-    func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceID: String?) async throws -> OwnerApprovalConfirmation
+    func prepareApproval(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String?, choiceIDs: [String]?) async throws -> OwnerApprovalConfirmation
     func confirmApproval(_ card: OwnerApprovalConfirmation) async throws -> OwnerApprovalRequest
 }
 
@@ -268,8 +386,8 @@ extension OwnerApprovalServing {
     struct Review: Identifiable {
         let card: OwnerApprovalConfirmation
         let answer: String?
-        let choiceID: String?
-        var answerLabel: String? { choiceID.flatMap { id in card.request.structuredChoices?.first { $0.id == id }?.label } ?? answer }
+        let choiceIDs: [String]?
+        var answerLabel: String? { OwnerApprovalText.choiceLabels(choiceIDs, of: card.request) ?? answer }
         var id: String { card.confirmation_id }
     }
     @Published private(set) var items: [OwnerApprovalRequest] = []
@@ -287,7 +405,7 @@ extension OwnerApprovalServing {
         let item: OwnerApprovalRequest
         let decision: OwnerApprovalDecision
         let answer: String?
-        let choiceID: String?
+        let choiceIDs: [String]?
         var needsConfirmation: Bool { item.needsConfirmation }
     }
     @Published private(set) var held: Held?
@@ -359,12 +477,12 @@ extension OwnerApprovalServing {
     /// prepared card until the person confirms it. Another decision ends the window early,
     /// and takes the place of a gated one still waiting for its Review: that one returns to
     /// the list unsent, since nothing gated is sent without the Review.
-    func decide(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String? = nil, choiceID: String? = nil) async {
+    func decide(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String? = nil, choiceIDs: [String]? = nil) async {
         let answer = answer?.trimmingCharacters(in: .whitespacesAndNewlines)
         guard current(generation), canDecide, items.contains(item), !leaving.contains(item.id),
-              item.permits(decision, answer: answer, choiceID: choiceID, now: .now) else { return }
+              item.permits(decision, answer: answer, choiceIDs: choiceIDs, now: .now) else { return }
         if held?.needsConfirmation == true { undo() }
-        let entry = Held(item: item, decision: decision, answer: answer, choiceID: choiceID)
+        let entry = Held(item: item, decision: decision, answer: answer, choiceIDs: choiceIDs)
         let started = generation
         let deadline = ContinuousClock.now + undoWindow
         held = entry
@@ -387,7 +505,7 @@ extension OwnerApprovalServing {
         guard !dropped() else { return }
         running = entry
         defer { if running?.id == entry.id { running = nil } }
-        await queue(entry.item, decision: entry.decision, answer: entry.answer, choiceID: entry.choiceID)
+        await queue(entry.item, decision: entry.decision, answer: entry.answer, choiceIDs: entry.choiceIDs)
         guard !dropped() else { return }
         guard review?.card.request.id == entry.item.id else {
             release(entry)
@@ -466,19 +584,19 @@ extension OwnerApprovalServing {
         }
         return item
     }
-    func queue(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String? = nil, choiceID: String? = nil, now: Date = .now) async {
+    func queue(_ item: OwnerApprovalRequest, decision: OwnerApprovalDecision, answer: String? = nil, choiceIDs: [String]? = nil, now: Date = .now) async {
         guard !busy, current(generation), review == nil, !needsRefresh, supportsDecisions, items.contains(item) else { return }
         let answer = answer?.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard item.permits(decision, answer: answer, choiceID: choiceID, now: now) else { return }
+        guard item.permits(decision, answer: answer, choiceIDs: choiceIDs, now: now) else { return }
         busy = true
         notice = nil
         let started = generation
         defer { if generation == started { busy = false } }
         do {
-            let card = try await service.prepareApproval(item, decision: decision, answer: answer, choiceID: choiceID)
+            let card = try await service.prepareApproval(item, decision: decision, answer: answer, choiceIDs: choiceIDs)
             guard current(started) else { return }
-            guard card.validates(for: item, decision: decision, answer: answer, choiceID: choiceID, now: .now) else { throw OwnerApprovalFailure.invalidResponse }
-            review = Review(card: card, answer: answer, choiceID: choiceID)
+            guard card.validates(for: item, decision: decision, answer: answer, choiceIDs: choiceIDs, now: .now) else { throw OwnerApprovalFailure.invalidResponse }
+            review = Review(card: card, answer: answer, choiceIDs: choiceIDs)
         } catch {
             guard current(started) else { return }
             await reconcile(item.id, error: error, started: started)
@@ -492,7 +610,7 @@ extension OwnerApprovalServing {
         if held?.item.id == queued.card.request.id { held = nil }
         let confirming = generation
         defer { if generation == confirming { leaving.remove(queued.card.request.id) } }
-        guard queued.card.validates(for: queued.card.request, decision: queued.card.decision, answer: queued.answer, choiceID: queued.choiceID, now: now) else {
+        guard queued.card.validates(for: queued.card.request, decision: queued.card.decision, answer: queued.answer, choiceIDs: queued.choiceIDs, now: now) else {
             notice = "This card expired. Queue the decision again for a fresh card."
             return
         }
@@ -504,7 +622,7 @@ extension OwnerApprovalServing {
             guard current(started) else { return }
             let expected = queued.card.decision == .approve ? "approved" : queued.card.decision == .deny ? "denied" : "answered"
             guard response.id == queued.card.request.id, response.status == expected,
-                  queued.choiceID == nil || response.choice_id == queued.choiceID else { throw OwnerApprovalFailure.invalidResponse }
+                  queued.choiceIDs == nil || response.answeredChoiceIDs == OwnerApprovalWire.ordered(queued.choiceIDs, in: queued.card.request) else { throw OwnerApprovalFailure.invalidResponse }
             items.removeAll { $0.id == response.id }
             remember(response)
             updatedAt = .now
@@ -599,6 +717,40 @@ enum OwnerApprovalText {
         return normalized.replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .components(separatedBy: "\n").map(visible).joined(separator: "\n")
+    }
+
+    /// The labels of `ids` in the request's own order, or nil without readable choices.
+    static func choiceLabels(_ ids: [String]?, of request: OwnerApprovalRequest) -> String? {
+        guard let ids, let options = request.structuredChoices else { return nil }
+        let labels = options.filter { ids.contains($0.id) }.map(\.label)
+        return labels.isEmpty ? nil : labels.joined(separator: ", ")
+    }
+
+    /// Where the question was asked: "Codex · session 019b2f4e… · Bash · relay-app".
+    /// The desktop apps' `OwnerInbox.sourceLine` matches.
+    static func sourceLine(_ source: OwnerApprovalRequest.Source?) -> String? {
+        guard let source else { return nil }
+        var parts: [String] = []
+        if let harness = source.harness { parts.append(harnessName(harness)) }
+        if let session = source.session_id { parts.append("session \(session.prefix(8))\(session.count > 8 ? "…" : "")") }
+        if let tool = source.tool { parts.append(tool) }
+        if let cwd = source.cwd_label { parts.append(cwd) }
+        return parts.isEmpty ? nil : visible(parts.joined(separator: " · "))
+    }
+
+    static func harnessName(_ harness: String) -> String {
+        switch harness.lowercased().replacingOccurrences(of: "-", with: "_").replacingOccurrences(of: " ", with: "_") {
+        case "codex": "Codex"
+        case "claude", "claude_code": "Claude Code"
+        case "cursor": "Cursor"
+        case "copilot": "Copilot"
+        case "devin": "Devin"
+        case "gemini": "Gemini"
+        case "grok": "Grok"
+        case "opencode", "open_code": "OpenCode"
+        case "antigravity": "Antigravity"
+        default: harness
+        }
     }
 
     /// Expose control/bidi characters instead of allowing them to disguise an exact target.

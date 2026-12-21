@@ -12,7 +12,7 @@ use agent_relay_app::models::{
     OWNER_INBOX_LINK, OWNER_INBOX_QUESTIONS, OWNER_INBOX_SEE_IN_SESSION, OWNER_INBOX_SEND_SHORT,
     SESSION_REQUEST_ANSWER_IN_INBOX, SESSION_REQUEST_BACK, SESSION_REQUEST_DETAILS,
     SESSION_REQUEST_WAITING_ANSWER, SESSION_REQUEST_WAITING_APPROVAL,
-    OWNER_INBOX_TITLE, OWNER_INBOX_UNDO,
+    OWNER_INBOX_TITLE, OWNER_INBOX_UNDO, OWNER_INBOX_NO, OWNER_INBOX_SUBMIT, OWNER_INBOX_YES,
 };
 use std::sync::{Arc, Mutex};
 
@@ -569,8 +569,109 @@ fn capture_inbox_parity(runtime: &tokio::runtime::Runtime) {
     capture_parity(&case, "gtk-inbox");
 }
 
+fn tick_box(case: &Case, label: &str) -> gtk::CheckButton {
+    let root = case.app.shell().unwrap().owner_inbox.root.clone();
+    let mut found = None;
+    walk(root.upcast_ref(), &mut |widget| {
+        if let Some(check) = widget.downcast_ref::<gtk::CheckButton>() {
+            if check.label().as_deref() == Some(label) {
+                found = Some(check.clone());
+            }
+        }
+    });
+    found.unwrap_or_else(|| panic!("no tick box {label}"))
+}
+
+/// A question with ready answers is answered in one click: an exact yes/no
+/// pair as Yes and No, several picks as tick boxes and Submit, each after
+/// the Undo window. Its source shows under it. The core gets the choice
+/// ids, never words.
+fn ready_answers_are_sent_as_choice_ids(runtime: &tokio::runtime::Runtime) {
+    let mut yes_no = item(Q_NORMAL, "urgent", "2026-12-01T00:00:00Z", "yes-asker");
+    yes_no["choices"] = json!([{ "id": "yes", "label": "Ship it" }, { "id": "no", "label": "Hold" }]);
+    yes_no["source"] = json!({ "harness": "codex", "session_id": "019b2f4e-77aa-4c1d" });
+    let mut several = item(Q_BLOCKING, "normal", "2026-12-01T00:00:05Z", "pick-asker");
+    several["choices"] = json!([
+        { "id": "lint", "label": "Lint", "description": "Run the linters" },
+        { "id": "test", "label": "Test" },
+        { "id": "docs", "label": "Docs" },
+    ]);
+    several["multi_select"] = json!(true);
+    let (case, _) = signed_in_with(runtime, vec![yes_no, several]);
+    case.pump(|case| count(case) == 2);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    quick(&case);
+
+    page_button(&case, "yes-asker").emit_clicked();
+    assert!(page_labels(&case).contains(&"Codex · session 019b2f4e…".to_string()));
+    assert!(buttons(&case.app.shell().unwrap().owner_inbox.root, OWNER_INBOX_SEND_SHORT).is_empty());
+    page_button(&case, OWNER_INBOX_NO);
+    page_button(&case, OWNER_INBOX_YES).emit_clicked();
+    assert!(case.called("owner_inbox.answer").is_empty(), "Nothing is sent during the window");
+    case.pump(|case| !case.called("owner_inbox.answer").is_empty());
+    let sent = &case.called("owner_inbox.answer")[0];
+    assert_eq!(sent["request_id"], json!(Q_NORMAL));
+    assert_eq!(sent["choice_ids"], json!(["yes"]));
+    assert!(sent["answer"].is_null());
+    case.pump(|case| count(case) == 1);
+
+    page_button(&case, "pick-asker").emit_clicked();
+    assert!(page_labels(&case).contains(&"Run the linters".to_string()));
+    assert!(!page_button(&case, OWNER_INBOX_SUBMIT).is_sensitive());
+    // Each tick redraws the page: find the box again every time.
+    tick_box(&case, "Docs").set_active(true);
+    case.settle();
+    tick_box(&case, "Lint").set_active(true);
+    case.settle();
+    assert!(page_button(&case, OWNER_INBOX_SUBMIT).is_sensitive());
+    page_button(&case, OWNER_INBOX_SUBMIT).emit_clicked();
+    case.pump(|case| case.called("owner_inbox.answer").len() == 2);
+    let sent = &case.called("owner_inbox.answer")[1];
+    assert_eq!(sent["request_id"], json!(Q_BLOCKING));
+    assert_eq!(sent["choice_ids"], json!(["docs", "lint"]));
+    case.pump(|case| count(case) == 0);
+}
+
+/// Yes and No keep the agent's labels under them, and a question that also
+/// takes words sends the typed answer alone, never with a choice.
+fn yes_no_keeps_labels_and_other_sends_words_alone(runtime: &tokio::runtime::Runtime) {
+    let mut asked = item(Q_NORMAL, "urgent", "2026-12-01T00:00:00Z", "label-asker");
+    asked["choices"] = json!([
+        { "id": "approve", "label": "Ship it", "description": "Deploys to staging" },
+        { "id": "deny", "label": "Hold" },
+    ]);
+    asked["allow_other"] = json!(true);
+    let (case, _) = signed_in_with(runtime, vec![asked]);
+    case.pump(|case| count(case) == 1);
+    case.app.go(Page::OwnerInbox);
+    case.settle();
+    quick(&case);
+
+    page_button(&case, "label-asker").emit_clicked();
+    let labels = page_labels(&case);
+    assert!(labels.contains(&"Ship it \u{2014} Deploys to staging".to_string()), "{labels:?}");
+    assert!(labels.contains(&"Hold".to_string()), "{labels:?}");
+    page_button(&case, OWNER_INBOX_YES);
+    page_button(&case, OWNER_INBOX_NO);
+    case.app.shell().unwrap().owner_inbox.set_answer_text("Ship it after lunch");
+    page_button(&case, OWNER_INBOX_SEND_SHORT).emit_clicked();
+    case.pump(|case| !case.called("owner_inbox.answer").is_empty());
+    let sent = &case.called("owner_inbox.answer")[0];
+    assert_eq!(sent["answer"], json!("Ship it after lunch"));
+    assert_eq!(sent["choice_ids"], json!([]));
+}
+
 pub const TESTS: &[(&str, Test)] = &[
     ("capture_inbox_parity", capture_inbox_parity),
+    (
+        "ready_answers_are_sent_as_choice_ids",
+        ready_answers_are_sent_as_choice_ids,
+    ),
+    (
+        "yes_no_keeps_labels_and_other_sends_words_alone",
+        yes_no_keeps_labels_and_other_sends_words_alone,
+    ),
     (
         "a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted",
         a_late_listing_stays_discarded_and_a_restarted_revision_is_accepted,

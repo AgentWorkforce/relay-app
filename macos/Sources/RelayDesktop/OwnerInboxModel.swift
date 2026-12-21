@@ -118,7 +118,8 @@ final class OwnerInboxModel {
     func undo() {
         guard let held = list.held, list.undo() != nil else { return }
         answerFor = held.item.requestId
-        answer = held.answer ?? ""
+        // A picked choice comes back as the choices, with only the words typed.
+        answer = held.typed ?? ""
     }
 
     private func schedule(_ staged: OwnerInboxHeld) {
@@ -161,7 +162,10 @@ final class OwnerInboxModel {
         guard start(id) else { return }
         do {
             let state: OwnerInboxState
-            if let text = held.answer {
+            if !held.choiceIds.isEmpty {
+                state = try await client.ownerInboxAnswer(OwnerInboxAnswerParams(answer: held.other, choiceIds: held.choiceIds,
+                                                                                 requestId: id))
+            } else if let text = held.answer {
                 state = try await client.ownerInboxAnswer(OwnerInboxAnswerParams(answer: text, requestId: id))
             } else {
                 let decision: OwnerInboxDecision = held.outcome == .approved ? .approve : .deny
@@ -178,18 +182,57 @@ final class OwnerInboxModel {
             // A refusal keeps the request: it is selected again, with its answer.
             if list.item(id) != nil {
                 list.open = id
-                if let text = held.answer { answerFor = id; answer = text }
+                if let text = held.typed { answerFor = id; answer = text }
             }
         }
     }
 
-    /// Sends the open question's answer.
+    /// Sends the open question's typed answer.
     func sendAnswer(_ id: String) async {
         let text = answer
-        guard OwnerInbox.answerOK(text), start(id) else { return }
+        guard OwnerInbox.answerOK(text) else { return }
+        await send(id, answer: text, choiceIds: [])
+    }
+
+    /// Answers a question with one of its choices, in one tap, after the
+    /// Undo window like a typed answer.
+    func answerChoice(_ id: String, _ choiceId: String) { holdChoices(id, [choiceId]) }
+
+    /// Sends the choices ticked on the open multi-select question, after
+    /// the Undo window.
+    /// A multi-select question that allows another answer sends the words
+    /// typed beside the ticks too, as the site records them.
+    func submitChoices(_ id: String) {
+        let typed = answer.trimmingCharacters(in: .whitespacesAndNewlines)
+        let allowsOther = list.item(id)?.allowOther == true
+        let other = allowsOther && answerFor == id && OwnerInbox.answerOK(typed) ? typed : nil
+        if holdChoices(id, list.open == id ? list.picked : [], other: other), other != nil { answer = "" }
+    }
+
+    /// Ticks or unticks a choice of the open multi-select question.
+    func toggleChoice(_ choiceId: String) { list.toggleChoice(choiceId) }
+
+    /// Holds picked choices, shown as their labels then any words typed
+    /// beside them. Only ids the question offers are sent, and words only
+    /// on a multi-select question that allows another answer. True when held.
+    @discardableResult
+    private func holdChoices(_ id: String, _ choiceIds: [String], other: String? = nil) -> Bool {
+        guard !choiceIds.isEmpty, let item = list.item(id), item.kind == .question, !OwnerInbox.isExpired(item) else { return false }
+        let labels = item.choices.filter { choiceIds.contains($0.id) }.map(\.label)
+        guard labels.count == choiceIds.count, other == nil || (item.multiSelect && item.allowOther) else { return false }
+        sendHeldNow()
+        let shown = (labels + [other].compactMap { $0 }).joined(separator: ", ")
+        guard let staged = list.hold(id, .answered, answer: shown, choiceIds: choiceIds, other: other) else { return false }
+        schedule(staged)
+        return true
+    }
+
+    private func send(_ id: String, answer text: String?, choiceIds: [String]) async {
+        guard start(id) else { return }
         let current = generation
         do {
-            let state = try await client.ownerInboxAnswer(OwnerInboxAnswerParams(answer: text, requestId: id))
+            let params = OwnerInboxAnswerParams(answer: text, choiceIds: choiceIds, requestId: id)
+            let state = try await client.ownerInboxAnswer(params)
             guard current == generation else { return }
             settled(id, state)
         } catch {

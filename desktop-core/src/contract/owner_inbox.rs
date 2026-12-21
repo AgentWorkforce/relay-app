@@ -30,6 +30,29 @@ pub enum OwnerInboxSeverity {
     Normal,
 }
 
+/// One of a question's ready answers, in the order the agent gave them.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct OwnerInboxChoice {
+    /// What the answer sends: 1 to 64 ASCII letters, digits, `_` or `-`.
+    pub id: String,
+    pub label: String,
+    /// More about the choice, shown under its label.
+    pub description: Option<String>,
+}
+
+/// Where a question was asked, as the agent's harness reported it. Every
+/// part is optional and only shown, never used to route anything.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]
+pub struct OwnerInboxSource {
+    /// The harness that asked (`codex`, `claude`, …), as sent.
+    pub harness: Option<String>,
+    pub session_id: Option<String>,
+    /// The tool the question came from (`AskUserQuestion`, …).
+    pub tool: Option<String>,
+    /// A short name for the folder the session works in.
+    pub cwd_label: Option<String>,
+}
+
 /// One pending item.
 #[derive(Clone, Debug, PartialEq, Deserialize, JsonSchema, Serialize)]
 pub struct OwnerInboxItem {
@@ -42,6 +65,18 @@ pub struct OwnerInboxItem {
     pub requester_agent_id: Option<String>,
     /// A question's text.
     pub question: Option<String>,
+    /// A question's ready answers, in order; empty for a question answered
+    /// in words only (and for every approval request).
+    #[serde(default)]
+    pub choices: Vec<OwnerInboxChoice>,
+    /// More than one of `choices` may be picked.
+    #[serde(default)]
+    pub multi_select: bool,
+    /// An answer in words may be sent besides (or instead of) `choices`.
+    #[serde(default)]
+    pub allow_other: bool,
+    /// Where the question was asked.
+    pub source: Option<OwnerInboxSource>,
     /// An approval request's exact actions, as the site sent them.
     #[serde(default)]
     pub actions: Vec<serde_json::Value>,
@@ -90,8 +125,13 @@ pub struct OwnerInboxState {
 pub struct OwnerInboxAnswerParams {
     /// The question's `huq_…` id.
     pub request_id: String,
-    /// 1 to 4000 characters.
-    pub answer: String,
+    /// The answer in words: 1 to 4000 characters. Needed for a question
+    /// without choices; with choices, only when it allows another answer.
+    pub answer: Option<String>,
+    /// The ids of the picked choices, from the listed item's `choices`:
+    /// exactly one unless it is `multi_select`.
+    #[serde(default)]
+    pub choice_ids: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, JsonSchema, Serialize)]

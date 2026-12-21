@@ -403,11 +403,10 @@ final class OwnerApprovalUITests: XCTestCase {
     }
     func testStructuredChoiceIsSentAfterTheUndoWindow() throws {
         let app = try open(["-RelayUITestOwnerChoice"])
-        let answer = app.buttons["Answer"]
-        if !answer.isHittable { app.swipeUp() }
-        answer.tap()
-        let choice = app.buttons["Owner choice friday"]
+        // One tap on the card answers: no sheet in between.
+        let choice = app.buttons["Owner card choice friday"]
         XCTAssertTrue(choice.waitForExistence(timeout: 10))
+        if !choice.isHittable { app.swipeUp() }
         choice.tap()
         XCTAssertTrue(app.staticTexts["Answered"].waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["Friday"].exists)

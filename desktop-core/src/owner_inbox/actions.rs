@@ -12,27 +12,31 @@
 //! listing is retried with it, and another sign-in starts afresh.
 
 use super::*;
-use crate::contract::owner_inbox::{OwnerInboxDecided, OwnerInboxDecision, OwnerInboxKind};
+use crate::contract::owner_inbox::{
+    OwnerInboxDecided, OwnerInboxDecision, OwnerInboxItem, OwnerInboxKind,
+};
 use agent_relay_node::relay::protocol::{ErrorKind, RpcError};
 
 impl Inbox {
+    /// Answers a question: in words (`answer`), with some of its choices
+    /// (`choice_ids`), or both when it allows another answer.
     pub async fn answer(
         &self,
         request_id: &str,
-        answer: &str,
+        answer: Option<&str>,
+        choice_ids: &[String],
     ) -> Result<OwnerInboxState, RpcError> {
         if !client::valid_id(OwnerInboxKind::Question, request_id) {
             return Err(invalid("That is not a question's id."));
         }
-        let length = answer.chars().count();
-        if answer.trim().is_empty() || length > client::MAX_ANSWER {
+        let answer = answer.filter(|answer| !answer.trim().is_empty());
+        if answer.is_some_and(|answer| answer.chars().count() > client::MAX_ANSWER) {
             return Err(invalid("An answer is 1 to 4000 characters."));
         }
-        let (cloud, principal) = self.listed_item(OwnerInboxKind::Question, request_id)?;
+        let (cloud, principal, item) = self.listed_item(OwnerInboxKind::Question, request_id)?;
+        let body = answer_body(&item, answer, choice_ids)?;
         let path = client::answer_path(&principal.workspace_id, request_id);
-        let result = cloud
-            .post(&principal, path, json!({ "answer": answer }))
-            .await;
+        let result = cloud.post(&principal, path, body).await;
         self.after(&principal, request_id, &result, OwnerInboxKind::Question)?;
         Ok(self.status())
     }
@@ -45,7 +49,7 @@ impl Inbox {
         if !client::valid_id(OwnerInboxKind::Approval, request_id) {
             return Err(invalid("That is not an approval request's id."));
         }
-        let (cloud, principal) = self.listed_item(OwnerInboxKind::Approval, request_id)?;
+        let (cloud, principal, _) = self.listed_item(OwnerInboxKind::Approval, request_id)?;
         let word = match decision {
             OwnerInboxDecision::Approve => "approve",
             OwnerInboxDecision::Deny => "deny",
@@ -66,13 +70,13 @@ impl Inbox {
         })
     }
 
-    /// The account and person to act as, when `request_id` is a listed
-    /// item of `kind` of the person signed in now.
+    /// The account and person to act as, and the item as listed, when
+    /// `request_id` is a listed item of `kind` of the person signed in now.
     fn listed_item(
         &self,
         kind: OwnerInboxKind,
         request_id: &str,
-    ) -> Result<(Arc<dyn InboxAccess>, Principal), RpcError> {
+    ) -> Result<(Arc<dyn InboxAccess>, Principal, OwnerInboxItem), RpcError> {
         let Some((cloud, principal)) = self.current() else {
             return Err(RpcError::new(
                 ErrorKind::NotSignedIn,
@@ -81,14 +85,15 @@ impl Inbox {
         };
         let mut state = self.state();
         state.belong_to(Some(&principal), Instant::now());
-        let listed = state
+        let Some(item) = state
             .items
             .iter()
-            .any(|item| item.kind == kind && item.request_id == request_id);
-        if !listed {
+            .find(|item| item.kind == kind && item.request_id == request_id)
+            .cloned()
+        else {
             return Err(gone(kind));
-        }
-        Ok((cloud, principal))
+        };
+        Ok((cloud, principal, item))
     }
 
     /// Settles the item when the site says it is settled, asks for a new
@@ -102,6 +107,8 @@ impl Inbox {
     ) -> Result<Value, RpcError> {
         let settled = match result {
             Ok(_) => true,
+            // Still waiting: the site wants this answer confirmed elsewhere.
+            Err(error) if needs_confirmation(error) => false,
             Err(CloudError::Status { status, .. }) => matches!(status, 404 | 409),
             Err(_) => false,
         };
@@ -145,6 +152,61 @@ impl Inbox {
     }
 }
 
+/// What answering `item` sends: `{"answer"}` for a question without
+/// choices; `{"choice_ids"}` with ids from its listed choices (exactly one
+/// unless it is multi-select), in the agent's order; `{"answer"}` alone
+/// when it allows another answer; or both only for a multi-select question
+/// that allows another answer, as the site's `resolveSelection` takes them.
+/// Never an id the agent did not offer.
+pub(crate) fn answer_body(
+    item: &OwnerInboxItem,
+    answer: Option<&str>,
+    choice_ids: &[String],
+) -> Result<Value, RpcError> {
+    if item.choices.is_empty() {
+        if !choice_ids.is_empty() {
+            return Err(invalid("This question has no choices; answer it in words."));
+        }
+        let Some(answer) = answer else {
+            return Err(invalid("An answer is 1 to 4000 characters."));
+        };
+        return Ok(json!({ "answer": answer }));
+    }
+    if choice_ids.is_empty() {
+        return match answer {
+            Some(answer) if item.allow_other => Ok(json!({ "answer": answer })),
+            Some(_) => Err(invalid("Pick one of this question's choices.")),
+            None if item.allow_other => Err(invalid("Pick a choice or type an answer.")),
+            None => Err(invalid("Pick one of this question's choices.")),
+        };
+    }
+    if answer.is_some() && !(item.multi_select && item.allow_other) {
+        return Err(invalid(
+            "Send either your choices or your own answer, not both.",
+        ));
+    }
+    if choice_ids
+        .iter()
+        .any(|id| !item.choices.iter().any(|choice| choice.id == *id))
+    {
+        return Err(invalid("That is not one of this question's choices."));
+    }
+    // The agent's order, whatever order they were picked in; a repeat is one pick.
+    let picked: Vec<&str> = item
+        .choices
+        .iter()
+        .map(|choice| choice.id.as_str())
+        .filter(|id| choice_ids.iter().any(|picked| picked == id))
+        .collect();
+    if picked.len() > 1 && !item.multi_select {
+        return Err(invalid("Pick one of this question's choices."));
+    }
+    Ok(match answer {
+        Some(answer) => json!({ "choice_ids": picked, "answer": answer }),
+        None => json!({ "choice_ids": picked }),
+    })
+}
+
 /// The message of the conflict an expired item gets (the site's 409 code
 /// `expired`), which the apps show as it is and answer by listing again.
 pub const EXPIRED: &str = "Request expired";
@@ -153,6 +215,20 @@ pub const EXPIRED: &str = "Request expired";
 /// reach the core, only its short message ("This question has expired").
 fn expired(message: Option<&str>) -> bool {
     message.is_some_and(|message| message.to_ascii_lowercase().contains("expired"))
+}
+
+/// What the app shows when the site takes this answer only through a
+/// confirmed client: the question stays where it is.
+pub const CONFIRM_ELSEWHERE: &str =
+    "Answer this question in the Agent Relay app on your phone; this site needs it confirmed there.";
+
+/// Whether the site refused the answer until it is confirmed in a human
+/// client (`409 confirmation_required`): the question is still waiting.
+fn needs_confirmation(error: &CloudError) -> bool {
+    matches!(
+        error,
+        CloudError::Status { status: 409, code: Some(code), .. } if code == "confirmation_required"
+    )
 }
 
 fn invalid(message: &str) -> RpcError {
@@ -180,6 +256,9 @@ fn refusal(error: &CloudError, kind: OwnerInboxKind) -> RpcError {
             "You don't have permission to answer or decide this request.",
         ),
         CloudError::Status { status: 404, .. } => gone(kind),
+        error if needs_confirmation(error) => {
+            RpcError::new(ErrorKind::CloudRefused, CONFIRM_ELSEWHERE)
+        }
         CloudError::Status {
             status: 409,
             message,

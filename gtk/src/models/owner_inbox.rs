@@ -11,9 +11,11 @@ use agent_relay_desktop_core::contract::owner_inbox::{
 use agent_relay_node::relay::protocol::ErrorKind;
 use chrono::{DateTime, Utc};
 
+mod choices;
 mod items;
 mod time;
 
+pub use choices::*;
 pub use items::*;
 pub use time::*;
 
@@ -47,6 +49,11 @@ pub const OWNER_INBOX_APPROVAL: &str = "Approval";
 pub const OWNER_INBOX_UNKNOWN_AGENT: &str = "An agent";
 pub const OWNER_INBOX_ACTIONS: &str = "Wants to run";
 pub const OWNER_INBOX_SINGLE_USE: &str = "Approval covers one use.";
+pub const OWNER_INBOX_YES: &str = "Yes";
+pub const OWNER_INBOX_NO: &str = "No";
+pub const OWNER_INBOX_SUBMIT: &str = "Submit";
+pub const OWNER_INBOX_OTHER_PLACEHOLDER: &str = "Or type another answer";
+pub const OWNER_INBOX_SESSION: &str = "session";
 
 // The Inbox card from the desktop design (Part B §1), drawn from what a
 // request carries today; the Mac's `OwnerInboxCardCopy`.
@@ -189,7 +196,13 @@ pub struct OwnerInboxHeld {
     /// The request as it was shown when decided.
     pub item: OwnerInboxItem,
     pub outcome: OwnerInboxOutcomeWord,
+    /// The answer as shown: typed, or the picked choices' labels.
     pub answer: Option<String>,
+    /// The picked choices, by id; empty for a typed answer.
+    pub choice_ids: Vec<String>,
+    /// Words typed beside the picked choices, on a multi-select question
+    /// that allows another answer.
+    pub other: Option<String>,
     /// Tells one hold from the next, so a stale timer sends nothing.
     pub token: u64,
 }
@@ -228,7 +241,6 @@ pub struct OwnerInboxDone {
     pub at: DateTime<Utc>,
 }
 
-
 /// What the window knows of the inbox, for the account shown now.
 #[derive(Clone, Debug, Default)]
 pub struct OwnerInboxData {
@@ -260,6 +272,10 @@ pub struct OwnerInboxData {
     pub sending: Option<String>,
     /// "Request expired", or why the last action failed.
     pub notice: Option<String>,
+    /// The choices ticked on the open multi-select question, by id. Read
+    /// them with `picked()`: they belong to the request they were ticked on.
+    pub picked: Vec<String>,
+    picked_for: Option<String>,
 }
 
 impl OwnerInboxData {
@@ -298,6 +314,7 @@ impl OwnerInboxData {
             .is_some_and(|open| self.item(open).is_none())
         {
             self.open = None;
+            self.picked.clear();
         }
         changed
     }
@@ -491,6 +508,8 @@ impl OwnerInboxData {
             item,
             outcome,
             answer,
+            choice_ids: Vec::new(),
+            other: None,
             token: self.holds,
         };
         self.held = Some(held.clone());
@@ -552,6 +571,9 @@ impl OwnerInboxData {
         if !self.filter.shows(kind) {
             self.filter = OwnerInboxFilter::All;
         }
+        if self.open.as_deref() != Some(request_id) {
+            self.picked.clear();
+        }
         self.tab = OwnerInboxTab::Waiting;
         self.open = Some(request_id.to_string());
         self.notice = None;
@@ -568,6 +590,7 @@ impl OwnerInboxData {
         }
         if self.open.as_deref() == Some(request_id) {
             self.open = None;
+            self.picked.clear();
         }
         if self.sending.as_deref() == Some(request_id) {
             self.sending = None;
