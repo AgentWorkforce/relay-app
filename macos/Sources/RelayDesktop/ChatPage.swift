@@ -149,7 +149,7 @@ struct ChatPage: View {
             HStack(alignment: .top, spacing: 8) {
                 AgentIconView(source: agent.source, size: 18)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(agent.name).zoomFont(size: 13, weight: .semibold).lineLimit(1)
+                    Text(agent.name).zoomFont(size: 13, weight: .medium).lineLimit(1)
                     Text(agent.isLocal ? agent.activity.title : "\(agent.activity.title) · \(agent.machine)")
                         .zoomFont(.caption).foregroundStyle(CloudTheme.secondary).lineLimit(1)
                     if !agent.summary.isEmpty {

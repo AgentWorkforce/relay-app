@@ -159,7 +159,7 @@ struct AboutDiagnosticsView: View {
         VStack(alignment: .leading, spacing: 20) {
             HStack {
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("Diagnostic report").zoomFont(.title3, weight: .semibold)
+                    Text("Diagnostic report").zoomFont(.title3, weight: .medium)
                     Text("Build, connection and workspace details.")
                         .zoomFont(.callout).foregroundStyle(CloudTheme.secondary)
                 }

@@ -419,7 +419,7 @@ private struct TranscriptGroupView: View {
                 Button { expanded.toggle() } label: {
                     HStack(spacing: 8) {
                         Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                            .zoomFont(size: 9, weight: .semibold)
+                            .zoomFont(size: 9, weight: .medium)
                         Text("Activity")
                     }.zoomFont(size: 12).zoomPadding(.vertical, 8).contentShape(Rectangle())
                 }.buttonStyle(.plain).foregroundStyle(CloudTheme.secondary)
@@ -487,7 +487,7 @@ private struct TranscriptEntryView: View {
                                 .lineLimit(1).foregroundStyle(CloudTheme.secondary.opacity(0.7))
                         }
                         Spacer(minLength: 4)
-                        if !context { Image(systemName: expanded ? "chevron.down" : "chevron.right").zoomFont(size: 9, weight: .semibold) }
+                        if !context { Image(systemName: expanded ? "chevron.down" : "chevron.right").zoomFont(size: 9, weight: .medium) }
                     }.zoomFont(size: 12).zoomPadding(context ? 4 : 12).contentShape(Rectangle())
                 }.buttonStyle(NavButtonStyle(kind: .icon))
                     .help(expanded ? "Collapse \(title.lowercased())" : "Expand \(title.lowercased())")
@@ -516,7 +516,7 @@ private struct TranscriptEntryView: View {
                     if user {
                         PersonAvatar(name: model.accountName ?? "You", url: model.accountAvatarURL.flatMap(URL.init(string:)), size: 24)
                     } else { AgentIconView(source: source, size: 16) }
-                    Text(user ? model.accountName ?? "You" : source.lowercased() == "claude" ? "Claude Code" : AgentIconView.name(for: source)).zoomFont(size: 12, weight: .semibold)
+                    Text(user ? model.accountName ?? "You" : source.lowercased() == "claude" ? "Claude Code" : AgentIconView.name(for: source)).zoomFont(size: 12, weight: .medium)
                         .foregroundStyle(CloudTheme.secondary)
                         // A narrow reader beside the chat list keeps the
                         // name and time on one line each.
@@ -576,7 +576,7 @@ struct TranscriptAttachment: View {
         VStack(alignment: .leading, spacing: 12) {
             Button { expanded.toggle() } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: expanded ? "chevron.down" : "chevron.right").zoomFont(size: 9, weight: .semibold)
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right").zoomFont(size: 9, weight: .medium)
                     Text("Attached image")
                 }.zoomFont(size: 12).zoomPadding(.vertical, 4).contentShape(Rectangle())
             }.buttonStyle(.plain).foregroundStyle(CloudTheme.secondary)

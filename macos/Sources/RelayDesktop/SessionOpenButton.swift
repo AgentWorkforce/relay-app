@@ -19,7 +19,7 @@ struct SessionOpenActionLabel: View {
             Text(title)
             if showsArrow && !terminal {
                 Image(systemName: "arrow.up.right")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(.system(size: 10, weight: .medium))
             }
         }.frame(maxWidth: .infinity)
     }
@@ -210,7 +210,7 @@ struct SessionOpenButton: View {
                         AgentIconView(source: row.source, size: 18)
                         Text(title)
                         Image(systemName: "arrow.up.right")
-                            .zoomFont(size: 10, weight: .semibold)
+                            .zoomFont(size: 10, weight: .medium)
                     } else {
                         Label(title, systemImage: destination == .terminal ? "terminal" : "arrow.up.right")
                     }

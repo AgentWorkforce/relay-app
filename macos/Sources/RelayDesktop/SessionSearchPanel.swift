@@ -87,7 +87,7 @@ struct SessionSearchPanel: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 if index == 0 || items[index - 1].section != option.section {
                                     Divider().overlay(CloudTheme.border)
-                                    Text(option.section).zoomFont(size: 11, weight: .semibold)
+                                    Text(option.section).zoomFont(size: 11, weight: .medium)
                                         .foregroundStyle(CloudTheme.secondary).zoomPadding(.horizontal, 12).zoomPadding(.top, 12).zoomPadding(.bottom, 6)
                                 }
                                 Button { choose(option) } label: {
@@ -98,7 +98,7 @@ struct SessionSearchPanel: View {
                                         Spacer()
                                         Text(option.id).zoomFont(size: 11, design: .monospaced).foregroundStyle(CloudTheme.secondary)
                                         if list.selectedIDs.contains(option.id) { Image(systemName: "checkmark")
-                                            .zoomFont(size: 10, weight: .bold)
+                                            .zoomFont(size: 10, weight: .medium)
                                             .foregroundStyle(.white)
                                             .zoomFrame(width: 18, height: 18)
                                             .background(Color(red: 44 / 255.0, green: 106 / 255.0, blue: 156 / 255.0), in: Circle()) }

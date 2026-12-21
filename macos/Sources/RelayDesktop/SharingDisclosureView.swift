@@ -14,7 +14,7 @@ struct SharingDisclosureView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(SharingDisclosureCopy.title)
-                .zoomFont(.callout, weight: .semibold)
+                .zoomFont(.callout, weight: .medium)
                 .foregroundStyle(foreground)
                 .accessibilityAddTraits(.isHeader)
             ForEach(SharingDisclosureCopy.points(policy: policy), id: \.self) { point in

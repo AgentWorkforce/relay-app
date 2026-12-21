@@ -106,7 +106,7 @@ struct SidebarDisclosure: View {
         Button(action: toggle) {
             HStack(spacing: 4) {
                 Text(title)
-                Image(systemName: open ? "chevron.down" : "chevron.right").zoomFont(size: 8, weight: .semibold)
+                Image(systemName: open ? "chevron.down" : "chevron.right").zoomFont(size: 8, weight: .medium)
                 Spacer(minLength: 0)
             }
             .zoomFont(size: 12, weight: .regular)
@@ -187,7 +187,7 @@ struct MachinePage: View {
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 10) {
-                        Text(machine?.name ?? machineID).zoomFont(size: 15, weight: .semibold).lineLimit(1)
+                        Text(machine?.name ?? machineID).zoomFont(size: 15, weight: .medium).lineLimit(1)
                         Text(agents.count == 1 ? "1 agent on the relay" : "\(agents.count) agents on the relay")
                             .zoomFont(size: 12).foregroundStyle(CloudTheme.secondary)
                         Spacer(minLength: 0)
@@ -205,7 +205,7 @@ struct MachinePage: View {
                                 ForEach(groups.indices, id: \.self) { index in
                                     // Cloud servers lists its agents server by server.
                                     if let title = groups[index].title {
-                                        Text(title).zoomFont(size: 12, weight: .semibold)
+                                        Text(title).zoomFont(size: 12, weight: .medium)
                                             .foregroundStyle(CloudTheme.secondary)
                                             .frame(maxWidth: .infinity, alignment: .leading)
                                             .zoomPadding(.horizontal, 24).zoomPadding(.top, 14).zoomPadding(.bottom, 6)
@@ -291,7 +291,7 @@ struct RemoteSessionView: View {
                     .buttonStyle(CloudControlStyle(flat: true, height: 30))
                 AgentIconView(source: agent.provider ?? "", size: 24)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(agent.name).zoomFont(size: 14, weight: .semibold).lineLimit(1)
+                    Text(agent.name).zoomFont(size: 14, weight: .medium).lineLimit(1)
                     Text(MachineAgentRow.detail(agent)).zoomFont(size: 12).foregroundStyle(CloudTheme.secondary).lineLimit(1)
                 }
                 Spacer(minLength: 0)

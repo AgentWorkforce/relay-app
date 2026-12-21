@@ -87,7 +87,7 @@ struct OwnerInboxPage: View {
         return Button { inbox.toggle(item.requestId) } label: {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
-                    Text(OwnerInbox.requester(item)).zoomFont(size: 13, weight: .semibold).lineLimit(1)
+                    Text(OwnerInbox.requester(item)).zoomFont(size: 13, weight: .medium).lineLimit(1)
                     Text(OwnerInbox.kindWords(item)).zoomFont(size: 11)
                         .foregroundStyle(item.severity == .normal ? CloudTheme.secondary : CloudTheme.warning)
                     if let requestedAt {
