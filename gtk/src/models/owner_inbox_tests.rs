@@ -1,4 +1,5 @@
 use super::*;
+use agent_relay_desktop_core::contract::owner_inbox::OwnerInboxChoice;
 use agent_relay_desktop_core::contract::owner_inbox::OwnerInboxSeverity;
 
 fn item(id: &str, kind: OwnerInboxKind, severity: OwnerInboxSeverity, at: &str) -> OwnerInboxItem {
@@ -9,6 +10,10 @@ fn item(id: &str, kind: OwnerInboxKind, severity: OwnerInboxSeverity, at: &str) 
         requester_name: Some("builder".into()),
         requester_agent_id: None,
         question: (kind == OwnerInboxKind::Question).then(|| "Synthetic question?".into()),
+        choices: Vec::new(),
+        multi_select: false,
+        allow_other: false,
+        source: None,
         actions: Vec::new(),
         note: None,
         single_use: None,
@@ -442,4 +447,167 @@ fn a_session_shows_its_agents_requests_and_the_one_it_came_from() {
     let next = data.banner(Some("builder"), None, now).unwrap();
     assert_eq!(next.item.request_id, P_URGENT);
     assert_eq!(next.more, 1);
+}
+
+fn choice(id: &str, label: &str) -> OwnerInboxChoice {
+    OwnerInboxChoice {
+        id: id.into(),
+        label: label.into(),
+        description: None,
+    }
+}
+
+fn asking(choices: &[(&str, &str)], multi_select: bool) -> OwnerInboxItem {
+    OwnerInboxItem {
+        choices: choices
+            .iter()
+            .map(|(id, label)| choice(id, label))
+            .collect(),
+        multi_select,
+        ..item(
+            "huq_choices01",
+            OwnerInboxKind::Question,
+            OwnerInboxSeverity::Urgent,
+            "2026-12-21T10:00:00Z",
+        )
+    }
+}
+
+#[test]
+fn only_an_exact_yes_no_id_pair_gets_yes_and_no() {
+    for (a, b) in [
+        ("yes", "no"),
+        ("no", "yes"),
+        ("approve", "deny"),
+        ("deny", "allow"),
+        ("YES", "No"),
+    ] {
+        let question = asking(&[(a, "First"), (b, "Second")], false);
+        let OwnerInboxAnswerStyle::YesNo { yes, no } = owner_inbox_answer_style(&question) else {
+            panic!("{a}/{b} is yes/no");
+        };
+        assert!(["yes", "approve", "allow"].contains(&yes.id.to_ascii_lowercase().as_str()));
+        assert!(["no", "deny"].contains(&no.id.to_ascii_lowercase().as_str()));
+    }
+    // Labels never decide, and a third choice or multi-select is not yes/no.
+    for (choices, multi) in [
+        (vec![("a", "Yes"), ("b", "No")], false),
+        (vec![("yes", "Yes"), ("maybe", "Maybe")], false),
+        (vec![("approve", "Approve"), ("no", "No")], false),
+        (
+            vec![("yes", "Yes"), ("no", "No"), ("later", "Later")],
+            false,
+        ),
+    ] {
+        assert_eq!(
+            owner_inbox_answer_style(&asking(&choices, multi)),
+            OwnerInboxAnswerStyle::Pick
+        );
+    }
+    assert_eq!(
+        owner_inbox_answer_style(&asking(&[("yes", "Yes"), ("no", "No")], true)),
+        OwnerInboxAnswerStyle::Tick
+    );
+    assert_eq!(
+        owner_inbox_answer_style(&asking(&[], false)),
+        OwnerInboxAnswerStyle::Text
+    );
+}
+
+#[test]
+fn the_source_line_names_the_harness_and_a_short_session() {
+    use agent_relay_desktop_core::contract::owner_inbox::OwnerInboxSource;
+    let mut question = asking(&[], false);
+    assert_eq!(owner_inbox_source_line(&question), None);
+    question.source = Some(OwnerInboxSource {
+        harness: Some("codex".into()),
+        session_id: Some("019b2f4e-77aa-4c1d".into()),
+        tool: Some("request_user_input".into()),
+        cwd_label: Some("relay-app".into()),
+    });
+    assert_eq!(
+        owner_inbox_source_line(&question).as_deref(),
+        Some("Codex · session 019b2f4e… · request_user_input · relay-app")
+    );
+    question.source = Some(OwnerInboxSource {
+        harness: Some("some-new-cli".into()),
+        session_id: Some("abc".into()),
+        ..Default::default()
+    });
+    assert_eq!(
+        owner_inbox_source_line(&question).as_deref(),
+        Some("some-new-cli · session abc")
+    );
+}
+
+#[test]
+fn ticked_choices_belong_to_the_open_question_only() {
+    let question = asking(&[("a", "A"), ("b", "B")], true);
+    let mut data = OwnerInboxData::default();
+    data.apply(state(vec![question.clone()], 1));
+    assert!(data.open_item(&question.request_id));
+    data.toggle_choice("a");
+    data.toggle_choice("b");
+    data.toggle_choice("a");
+    assert_eq!(data.picked, vec!["b".to_string()]);
+    data.settle(&question.request_id);
+    assert!(data.picked.is_empty());
+}
+
+#[test]
+fn held_choices_show_their_labels_and_take_words_only_where_the_site_does() {
+    let mut several = asking(&[("lint", "Lint"), ("test", "Test"), ("docs", "Docs")], true);
+    several.allow_other = true;
+    let mut data = OwnerInboxData::default();
+    data.apply(state(vec![several.clone()], 1));
+    // An id the agent did not offer holds nothing.
+    assert!(data.hold_choices(&several.request_id, vec!["deploy".into()], None).is_none());
+    let held = data
+        .hold_choices(
+            &several.request_id,
+            vec!["docs".into(), "lint".into()],
+            Some("and the changelog".into()),
+        )
+        .expect("held");
+    // Shown as the site records it: labels in the agent's order, then the words.
+    assert_eq!(held.answer.as_deref(), Some("Lint, Docs, and the changelog"));
+    assert_eq!(held.choice_ids, vec!["docs".to_string(), "lint".to_string()]);
+    assert_eq!(held.other.as_deref(), Some("and the changelog"));
+
+    // A single-choice question never takes words beside its choice.
+    let mut single = asking(&[("a", "A"), ("b", "B")], false);
+    single.allow_other = true;
+    let mut data = OwnerInboxData::default();
+    data.apply(state(vec![single.clone()], 1));
+    assert!(data
+        .hold_choices(&single.request_id, vec!["a".into()], Some("and C".into()))
+        .is_none());
+    assert!(data.hold_choices(&single.request_id, vec!["a".into()], None).is_some());
+}
+
+#[test]
+fn yes_and_no_keep_the_agents_label_and_description() {
+    let allow = OwnerInboxChoice {
+        id: "allow".into(),
+        label: "Run it".into(),
+        description: Some("Runs the migration on staging".into()),
+    };
+    assert_eq!(
+        owner_inbox_choice_note(&allow, OWNER_INBOX_YES).as_deref(),
+        Some("Run it \u{2014} Runs the migration on staging")
+    );
+    assert_eq!(owner_inbox_choice_note(&choice("no", "No"), OWNER_INBOX_NO), None);
+    assert_eq!(
+        owner_inbox_choice_note(&allow, &allow.label).as_deref(),
+        Some("Runs the migration on staging")
+    );
+}
+
+#[test]
+fn return_starts_an_answer_only_where_there_is_a_field() {
+    assert!(owner_inbox_takes_words(&asking(&[], false)));
+    assert!(!owner_inbox_takes_words(&asking(&[("yes", "Yes"), ("no", "No")], false)));
+    let mut other = asking(&[("yes", "Yes"), ("no", "No")], false);
+    other.allow_other = true;
+    assert!(owner_inbox_takes_words(&other));
 }

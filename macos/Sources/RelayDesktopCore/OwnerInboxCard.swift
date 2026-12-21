@@ -109,7 +109,16 @@ public struct OwnerInboxHeld: Equatable, Sendable {
     /// The request as it was shown when decided.
     public let item: OwnerInboxItem
     public let outcome: OwnerInboxOutcomeWord
+    /// The answer as shown: typed, or the picked choices' labels.
     public let answer: String?
+    /// The picked choices, by id; empty for a typed answer.
+    public var choiceIds: [String] = []
+    /// Words typed beside the picked choices, on a multi-select question
+    /// that allows another answer.
+    public var other: String? = nil
+    /// The words typed for this answer: the answer itself when no choice
+    /// was picked, otherwise only what was typed beside the choices.
+    public var typed: String? { choiceIds.isEmpty ? answer : other }
     /// Tells one hold from the next, so a stale timer sends nothing.
     public let token: Int
 }

@@ -48,11 +48,32 @@ final class OwnerYesNoTests: XCTestCase {
         for (options, yes, no) in [(choices("Yes, retry once", "No, fail right away"), "c0", "c1"),
                                    (choices("Don\u{2019}t retry", "Go ahead"), "c1", "c0"), (choices("no", "yes"), "c1", "c0")] {
             guard case .yesNo(let right, let left) = try item(["choices": options]).questionStyle else { return XCTFail("\(options)") }
-            XCTAssertEqual(right.choiceID, yes)
-            XCTAssertEqual(left.choiceID, no)
+            XCTAssertEqual(right.choiceIDs, [yes])
+            XCTAssertEqual(left.choiceIDs, [no])
             XCTAssertNil(right.text, "An option is answered by its ID alone")
             XCTAssertNil(left.text)
         }
+    }
+    func testAnExactIDPairIsYesAndNoWhateverTheLabelsSay() throws {
+        for (a, b, yes, no) in [("yes", "no", "yes", "no"), ("no", "yes", "yes", "no"), ("approve", "deny", "approve", "deny"),
+                                ("deny", "allow", "allow", "deny"), ("YES", "No", "YES", "No")] {
+            let options = [["id": a, "label": "Thursday"], ["id": b, "label": "Friday"]]
+            guard case .yesNo(let right, let left) = try item(["choices": options]).questionStyle else { return XCTFail("\(a)/\(b)") }
+            XCTAssertEqual(right.choiceIDs, [yes])
+            XCTAssertEqual(left.choiceIDs, [no])
+        }
+        // A multi-select pair is ticked, never swiped.
+        let pair = [["id": "yes", "label": "Yes"], ["id": "no", "label": "No"]]
+        XCTAssertEqual(try item(["choices": pair, "multi_select": true]).questionStyle, .several)
+    }
+    func testDescriptionsAndNewKeysKeepTheButtons() throws {
+        let options: [[String: Any]] = [["id": "a", "label": "Alpha", "description": "First one", "icon": "star"],
+                                        ["id": "b", "label": "Beta", "description": NSNull()]]
+        let question = try item(["choices": options])
+        XCTAssertEqual(question.questionStyle, .choices)
+        XCTAssertEqual(question.structuredChoices?.map(\.description), ["First one", nil])
+        let wrong: [[String: Any]] = [["id": "a", "label": "Alpha", "description": 3], ["id": "b", "label": "Beta"]]
+        XCTAssertEqual(try item(["choices": wrong]).questionStyle, .unavailable)
     }
     func testOtherOptionsAreTappedEvenWhenTheQuestionReadsLikeYesNo() throws {
         for options in [choices("Thursday", "Friday"), choices("Yes", "Yes, later"), choices("Yes", "No", "Later"),

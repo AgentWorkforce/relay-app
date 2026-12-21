@@ -31,6 +31,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 use std::cell::{Cell, RefCell};
 
+mod choices;
 mod view;
 
 /// The page's widgets. The search field and the columns are built once, so
@@ -257,9 +258,8 @@ impl App {
                 .owner_inbox
                 .answer_for
                 .replace(Some(held.item.request_id.clone()));
-            shell
-                .owner_inbox
-                .set_answer_text(held.answer.as_deref().unwrap_or_default());
+            // A picked choice comes back as the choices, with only the words typed.
+            shell.owner_inbox.set_answer_text(held.typed().unwrap_or_default());
         }
         self.render_owner_inbox();
     }
@@ -346,18 +346,22 @@ impl App {
         if !self.start_owner_inbox_send(&id) {
             return;
         }
-        match held.answer.clone() {
-            Some(answer) => {
+        // Picked choices go as their ids, with only the words typed beside
+        // them, never with the labels shown.
+        let answer = held.typed().map(str::to_string);
+        match (answer, held.choice_ids.is_empty()) {
+            (answer, false) | (answer @ Some(_), true) => {
                 let params = OwnerInboxAnswerParams {
                     request_id: id.clone(),
                     answer,
+                    choice_ids: held.choice_ids.clone(),
                 };
                 self.view_call::<method::OwnerInboxAnswer>(params, move |app, result| match result {
                     Ok(state) => app.owner_inbox_recorded(held.clone(), state, epoch),
                     Err(error) => app.owner_inbox_refused(&held, &error, epoch),
                 });
             }
-            None => {
+            (None, true) => {
                 let decision = if held.outcome == OwnerInboxOutcomeWord::Approved {
                     OwnerInboxDecision::Approve
                 } else {
@@ -407,7 +411,7 @@ impl App {
             }
             kept
         });
-        if let (true, Some(answer), Some(shell)) = (kept, &held.answer, self.shell()) {
+        if let (true, Some(answer), Some(shell)) = (kept, held.typed(), self.shell()) {
             shell.owner_inbox.answer_for.replace(Some(id.to_string()));
             shell.owner_inbox.set_answer_text(answer);
         }
@@ -424,7 +428,8 @@ impl App {
         }
         let params = OwnerInboxAnswerParams {
             request_id: id.to_string(),
-            answer,
+            answer: Some(answer),
+            choice_ids: Vec::new(),
         };
         let id = id.to_string();
         let epoch = self.with_state(|state| state.owner_inbox.owner_epoch());
