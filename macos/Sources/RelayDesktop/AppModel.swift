@@ -774,9 +774,9 @@ final class AppModel {
     /// and when the organization has none.
     var workspacePlan: WorkspacePlan? { core?.workspace.plan }
     var workspaceUsage: WorkspaceUsage? { core?.workspace.usage }
-    /// The full indexed history, independent of loaded rows, filters and hidden sessions.
-    private(set) var localSessionCountText = "Counting sessions…"
-    /// Sessions on this machine, as Your machines counts them; nil while counting.
+    /// Sessions on this machine, as Your machines counts them: the full
+    /// indexed history, independent of loaded rows, filters and hidden
+    /// sessions; nil while counting.
     private(set) var localSessionTotal: Int?
     /// The uploader's status as the window and panel show it.
     private(set) var statusViewModel: StatusViewModel? { didSet { updateRelayProblem() } }
@@ -796,16 +796,8 @@ final class AppModel {
     /// assigned only when it changed, so a status whose counters alone
     /// moved re-renders only what shows them.
     private func updateDerivedStatus() {
-        let text: String
-        if let status, !status.upgrading, phase != .preparingSessions {
-            let count = status.sessions.total
-            text = "\(count) \(count == 1 ? "session" : "sessions") on this machine"
-            if localSessionTotal != count { localSessionTotal = count }
-        } else {
-            text = "Counting sessions…"
-            if localSessionTotal != nil { localSessionTotal = nil }
-        }
-        if localSessionCountText != text { localSessionCountText = text }
+        let total = status.flatMap { !$0.upgrading && phase != .preparingSessions ? $0.sessions.total : nil }
+        if localSessionTotal != total { localSessionTotal = total }
         let shown = status.map(StatusViewModel.init(status:))
         if statusViewModel != shown { statusViewModel = shown }
         let gate = UploaderGate(status: status)

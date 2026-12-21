@@ -51,7 +51,7 @@ impl App {
         if !start {
             return;
         }
-        self.render_status_bar();
+        self.render_status_notices();
         let params = SignInRequest {
             workspace: None,
             sharing: SharingMode::New,
@@ -79,7 +79,7 @@ impl App {
                     state.sign_in_error = Some(error.message);
                 }),
             }
-            app.render_status_bar();
+            app.render_status_notices();
         });
     }
 

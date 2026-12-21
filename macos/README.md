@@ -178,7 +178,7 @@ properties. A view re-renders only when a property its body read changes, so:
 - **Models assign only what changed.** Every answer from the core is compared
   before it is stored; an identical answer notifies no one.
 - **Derived values are stored.** What a view would filter, sort or count
-  (`phase`, `relayProblem`, `localSessionCountText`, `listedSessions`,
+  (`phase`, `relayProblem`, `localSessionTotal`, `listedSessions`,
   `liveOnRelayCount`, the menu summary, the Sessions table's results) is kept
   by the model when its inputs change, or memoized on their revisions; a body
   reads it ready-made. The uploader status is read through slices
