@@ -13418,6 +13418,11 @@ public struct TaskTreeAnswer: Codable, Equatable, Hashable, Sendable {
     public let reason: String?
     /// Task trees whose root is done.
     public let settled: [TaskTreeNode]
+    /// Where the tree came from: `workspace` (the control plane's task
+    /// tree) or `local` (agents spawned on this computer, grouped by the
+    /// agent that spawned them, while the workspace's tree is not
+    /// available or cannot show who spawned whom).
+    public let source: String?
     /// Active task trees whose orchestrator is unknown or hidden from this
     /// person.
     public let unmanaged: [TaskTreeNode]
@@ -13426,11 +13431,12 @@ public struct TaskTreeAnswer: Codable, Equatable, Hashable, Sendable {
     /// session was removed. Absent unless the outcome is `ok`.
     public let visibility: String?
 
-    public init(managers: [TaskTreeManager], outcome: TaskTreeOutcome, reason: String? = nil, settled: [TaskTreeNode], unmanaged: [TaskTreeNode], visibility: String? = nil) {
+    public init(managers: [TaskTreeManager], outcome: TaskTreeOutcome, reason: String? = nil, settled: [TaskTreeNode], source: String? = nil, unmanaged: [TaskTreeNode], visibility: String? = nil) {
         self.managers = managers
         self.outcome = outcome
         self.reason = reason
         self.settled = settled
+        self.source = source
         self.unmanaged = unmanaged
         self.visibility = visibility
     }
@@ -13440,6 +13446,7 @@ public struct TaskTreeAnswer: Codable, Equatable, Hashable, Sendable {
         case outcome
         case reason
         case settled
+        case source
         case unmanaged
         case visibility
     }
@@ -13450,6 +13457,7 @@ public struct TaskTreeAnswer: Codable, Equatable, Hashable, Sendable {
         self.outcome = try c.decode(TaskTreeOutcome.self, forKey: .outcome)
         self.reason = try c.decodeIfPresent(String.self, forKey: .reason)
         self.settled = try c.decode([TaskTreeNode].self, forKey: .settled)
+        self.source = try c.decodeIfPresent(String.self, forKey: .source)
         self.unmanaged = try c.decode([TaskTreeNode].self, forKey: .unmanaged)
         self.visibility = try c.decodeIfPresent(String.self, forKey: .visibility)
     }
@@ -13460,6 +13468,7 @@ public struct TaskTreeAnswer: Codable, Equatable, Hashable, Sendable {
         try c.encode(self.outcome, forKey: .outcome)
         try c.encode(self.reason, forKey: .reason)
         try c.encode(self.settled, forKey: .settled)
+        try c.encode(self.source, forKey: .source)
         try c.encode(self.unmanaged, forKey: .unmanaged)
         try c.encode(self.visibility, forKey: .visibility)
     }
