@@ -42,6 +42,15 @@ impl SessionSearchTerm {
             (Some("upload"), "in-progress") => "Waiting to upload",
             (Some("upload"), "local") => "Local only",
             (Some("upload"), "discovering") => "Indexing",
+            // Agent tools by name, as the Mac's `HarnessName`.
+            (Some("harness" | "source"), _) => {
+                let name = super::source_name(&self.value);
+                return if self.excluded {
+                    format!("Not {name}")
+                } else {
+                    name
+                };
+            }
             _ => return self.raw.clone(),
         };
         if self.excluded {
@@ -783,7 +792,7 @@ mod tests {
     #[test]
     fn tags_carry_the_filter_names() {
         let query = LocalSessionQuery::new(
-            "is:on-relay -is:on-relay is:active -is:inactive upload:in-progress -upload:local upload:discovering harness:codex",
+            "is:on-relay -is:on-relay is:active -is:inactive upload:in-progress -upload:local upload:discovering harness:codex -source:claude-code",
         );
         let titles: Vec<String> = query.terms.iter().map(|t| t.display_title()).collect();
         assert_eq!(
@@ -796,7 +805,8 @@ mod tests {
                 "Waiting to upload",
                 "Not local only",
                 "Indexing",
-                "harness:codex",
+                "Codex",
+                "Not Claude Code",
             ]
         );
     }
