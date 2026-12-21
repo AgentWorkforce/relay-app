@@ -465,9 +465,17 @@ final class OwnerInboxTests: XCTestCase {
         let opened = await eventually { app.ownerInbox.list.open == Self.qNew }
         XCTAssertTrue(opened)
 
-        app.openOwnerInboxSession("BuILDER")
+        app.openOwnerInboxSession("BuILDER", from: Self.qNew)
         XCTAssertEqual(app.page, .chat)
         XCTAssertEqual(app.selectedChatAgent, .elsewhere("builder@box"))
+        XCTAssertNil(app.ownerInbox.sessionOrigin, "an agent elsewhere has no Session view to go back from")
+
+        // A session's request card leads back to its request in the Inbox.
+        app.ownerInbox.setTab(.done)
+        app.backToOwnerInbox(Self.qOld)
+        XCTAssertEqual(app.page, .ownerInbox)
+        XCTAssertEqual(app.ownerInbox.list.tab, .waiting)
+        XCTAssertEqual(app.ownerInbox.list.selected, Self.qOld)
     }
 
     func testAppModelDiscardsALaunchNotificationWhenSignedOut() async {
@@ -505,6 +513,38 @@ extension OwnerInboxTests {
         XCTAssertEqual(list.shown.map(\.requestId), ["old", "new", "normal", "other", Self.pUrgent])
         list.filter = .approvals
         XCTAssertEqual(list.shown, [approval])
+    }
+
+    /// A session's request card (Part B §2) shows that agent's requests
+    /// whatever the Inbox's search and filter: the one the session was
+    /// opened from while it waits, otherwise the first; held ones leave it.
+    func testASessionShowsItsAgentsRequestsAndTheOneItCameFrom() {
+        var list = OwnerInboxList()
+        var other = Self.item("apq_other000001", .approval, .normal, "2026-12-01T00:00:01Z")
+        other = OwnerInboxItem(alerted: false, createdAt: other.createdAt, kind: .approval, requestId: other.requestId,
+                               requesterName: "reviewer", severity: .normal)
+        list.apply(Self.state(Self.mixed() + [other], 1))
+        list.search = "nothing matches this"
+        list.filter = .questions
+        XCTAssertEqual(list.waiting(from: "Builder").map(\.requestId), [Self.qNew, Self.pUrgent, Self.qOld])
+        XCTAssertNil(list.banner(for: nil, origin: nil))
+        XCTAssertNil(list.banner(for: "nobody", origin: nil))
+        let first = list.banner(for: "builder", origin: nil)
+        XCTAssertEqual(first?.item.requestId, Self.qNew)
+        XCTAssertEqual(first?.more, 2)
+        XCTAssertEqual(first?.fromInbox, false)
+        let came = list.banner(for: "builder", origin: Self.qOld)
+        XCTAssertEqual(came?.item.requestId, Self.qOld)
+        XCTAssertEqual(came?.fromInbox, true)
+        XCTAssertEqual(list.banner(for: "builder", origin: other.requestId)?.fromInbox, false,
+                       "another agent's request is not this session's")
+        list.search = ""
+        list.filter = .all
+        XCTAssertNotNil(list.hold(Self.qNew, .answered, answer: "Yes."))
+        XCTAssertEqual(list.heldDecision(from: "BUILDER")?.item.requestId, Self.qNew)
+        XCTAssertNil(list.heldDecision(from: "reviewer"))
+        XCTAssertEqual(list.banner(for: "builder", origin: nil)?.item.requestId, Self.pUrgent)
+        XCTAssertEqual(list.banner(for: "builder", origin: nil)?.more, 1)
     }
 
     /// A decision waits out the Undo window, then goes through the core;

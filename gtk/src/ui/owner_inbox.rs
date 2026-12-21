@@ -57,6 +57,9 @@ pub struct OwnerInboxPage {
     raw: Cell<bool>,
     /// How long a decision waits for Undo; tests shorten it.
     pub undo_window: Cell<std::time::Duration>,
+    /// The request a session was opened from, for that session's
+    /// "Back to the approval in Inbox".
+    pub session_origin: RefCell<Option<String>>,
 }
 
 impl OwnerInboxPage {
@@ -121,6 +124,7 @@ impl App {
         if self.page() == Page::OwnerInbox {
             self.render_owner_inbox();
         }
+        self.render_session_request();
     }
 
     /// Opens the item a notification's link names; false for any other link.
@@ -525,8 +529,12 @@ impl App {
         }
     }
 
-    /// Opens the session of the agent that asked, in Chat.
-    pub(super) fn open_owner_inbox_session(&self, requester: &str) {
+    /// Opens the session of the agent that asked, in Chat. `from` is the
+    /// request it was opened from, for the session's Back button.
+    pub(super) fn open_owner_inbox_session(&self, requester: &str, from: Option<&str>) {
+        if let Some(shell) = self.shell() {
+            *shell.owner_inbox.session_origin.borrow_mut() = from.map(str::to_string);
+        }
         let key = self
             .chat_agents_with_unlisted(true)
             .into_iter()
@@ -539,5 +547,16 @@ impl App {
             .map(|agent| agent.key());
         self.window().present();
         self.show_chat_page(key.as_deref());
+    }
+
+    /// Opens the Inbox with this request selected (a session's request
+    /// card: Back, Details, Answer in Inbox).
+    pub(in crate::ui) fn back_to_owner_inbox(&self, id: &str) {
+        if let Some(shell) = self.shell() {
+            shell.owner_inbox.session_origin.borrow_mut().take();
+        }
+        self.set_owner_inbox_tab(OwnerInboxTab::Waiting);
+        self.select_owner_inbox_item(id);
+        self.go(Page::OwnerInbox);
     }
 }

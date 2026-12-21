@@ -35,7 +35,7 @@ struct OwnerInboxDetail: View {
 
     private func card(_ item: OwnerInboxItem, outcome: OwnerInboxDone?) -> some View {
         ScrollView {
-            OwnerInboxCard(item: item, outcome: outcome) { name in model.openOwnerInboxSession(name) }
+            OwnerInboxCard(item: item, outcome: outcome) { name in model.openOwnerInboxSession(name, from: outcome == nil ? item.requestId : nil) }
                 .frame(maxWidth: 680, alignment: .leading)
                 .zoomPadding(.top, 32).zoomPadding(.horizontal, 40).zoomPadding(.bottom, 16)
                 .frame(maxWidth: .infinity)
@@ -205,7 +205,7 @@ private struct OwnerInboxCard: View {
 }
 
 /// Muted text that inks on hover.
-private struct OwnerInboxLinkStyle: ButtonStyle {
+struct OwnerInboxLinkStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration) }
     private struct Styled: View {
         let configuration: Configuration
@@ -381,18 +381,22 @@ private struct OwnerInboxChoiceStyle: ButtonStyle {
 }
 
 /// Deny: red text on red 16 %, 24 % on hover.
-private struct OwnerInboxDenyStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration) }
+struct OwnerInboxDenyStyle: ButtonStyle {
+    var height: CGFloat = 36
+    var radius: CGFloat = 8
+    func makeBody(configuration: Configuration) -> some View { Styled(configuration: configuration, height: height, radius: radius) }
     private struct Styled: View {
         let configuration: Configuration
+        let height: CGFloat
+        let radius: CGFloat
         @Environment(\.isEnabled) private var isEnabled
         @State private var hovered = false
         var body: some View {
             configuration.label
                 .foregroundStyle(CloudTheme.danger)
-                .zoomFrame(height: 36)
+                .zoomFrame(height: height)
                 .background(hovered || configuration.isPressed ? CloudTheme.dangerFillHover : CloudTheme.dangerFill,
-                            in: RoundedRectangle(cornerRadius: 8))
+                            in: RoundedRectangle(cornerRadius: radius))
                 .contentShape(Rectangle())
                 .onHover { hovered = $0 }
                 .opacity(isEnabled ? 1 : 0.35)

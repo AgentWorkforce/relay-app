@@ -215,3 +215,53 @@ extension OwnerInbox {
         return fractional.date(from: text) ?? ISO8601DateFormatter().date(from: text)
     }
 }
+
+/// The request card at the top of a session (spec Part B §2): the same
+/// requests as the Inbox, matched to the session by the agent's relay name.
+/// `gtk/src/models/owner_inbox.rs` (`OwnerInboxBanner`) on Linux and Windows.
+public enum SessionRequestCopy {
+    public static let waitingApproval = "Waiting for your approval"
+    public static let waitingAnswer = "Waiting for your answer"
+    public static let urgent = "Urgent"
+    public static let details = "Details"
+    public static let answerInInbox = "Answer in Inbox"
+    public static let back = "Back to the approval in Inbox"
+    public static func more(_ count: Int) -> String { "+\(count) more in Inbox" }
+}
+
+public struct SessionRequestBanner: Equatable, Sendable {
+    /// The request the card shows: the one the session was opened from if it
+    /// still waits, otherwise the session's first open request.
+    public let item: OwnerInboxItem
+    /// The session's other open requests.
+    public let more: Int
+    /// The session was opened from this request in the Inbox.
+    public let fromInbox: Bool
+}
+
+extension OwnerInboxList {
+    /// The session's open requests, in Inbox order, whatever the Inbox's own
+    /// search and filter; a held or sending request is left out.
+    public func waiting(from agent: String?) -> [OwnerInboxItem] {
+        guard let name = agent?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !name.isEmpty else { return [] }
+        return OwnerInbox.ordered(items).filter {
+            $0.requestId != held?.item.requestId && $0.requestId != sending
+                && $0.requesterName?.lowercased() == name && !OwnerInbox.isExpired($0)
+        }
+    }
+
+    /// What the session's card shows, or nil when nothing waits on it.
+    public func banner(for agent: String?, origin: String?) -> SessionRequestBanner? {
+        let open = waiting(from: agent)
+        let origin = origin.flatMap { id in open.first { $0.requestId == id } }
+        guard let item = origin ?? open.first else { return nil }
+        return SessionRequestBanner(item: item, more: open.count - 1, fromInbox: origin != nil)
+    }
+
+    /// The decision held for one of the session's requests, for the
+    /// just-decided row with Undo.
+    public func heldDecision(from agent: String?) -> OwnerInboxHeld? {
+        guard let held, let name = agent?.lowercased(), held.item.requesterName?.lowercased() == name else { return nil }
+        return held
+    }
+}

@@ -194,6 +194,31 @@ pub struct OwnerInboxHeld {
     pub token: u64,
 }
 
+/// The request card at the top of a session (spec Part B §2), as
+/// `SessionRequestBanner` in OwnerInboxCard.swift.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnerInboxBanner {
+    /// The one the session was opened from while it waits, otherwise the
+    /// session's first open request.
+    pub item: OwnerInboxItem,
+    /// The session's other open requests.
+    pub more: usize,
+    /// The session was opened from this request in the Inbox.
+    pub from_inbox: bool,
+}
+
+pub const SESSION_REQUEST_WAITING_APPROVAL: &str = "Waiting for your approval";
+pub const SESSION_REQUEST_WAITING_ANSWER: &str = "Waiting for your answer";
+pub const SESSION_REQUEST_URGENT: &str = "Urgent";
+pub const SESSION_REQUEST_DETAILS: &str = "Details";
+pub const SESSION_REQUEST_ANSWER_IN_INBOX: &str = "Answer in Inbox";
+pub const SESSION_REQUEST_BACK: &str = "Back to the approval in Inbox";
+
+/// `+{n} more in Inbox`.
+pub fn session_request_more(count: usize) -> String {
+    format!("+{count} more in Inbox")
+}
+
 /// A decision sent from this window.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OwnerInboxDone {
@@ -428,6 +453,59 @@ impl OwnerInboxData {
 
     pub fn held(&self) -> Option<&OwnerInboxHeld> {
         self.held.as_ref()
+    }
+
+    /// A session's open requests (spec Part B §2), in Inbox order, whatever
+    /// the Inbox's own search and filter; a held, sending or expired request
+    /// is left out. Matched by the agent's relay name, any case.
+    pub fn waiting_from(&self, agent: Option<&str>, now: DateTime<Utc>) -> Vec<&OwnerInboxItem> {
+        let Some(name) = agent.map(str::trim).filter(|name| !name.is_empty()) else {
+            return Vec::new();
+        };
+        let held = self.held.as_ref().map(|held| held.item.request_id.as_str());
+        let sending = self.sending.as_deref();
+        ordered(&self.items)
+            .into_iter()
+            .filter(|item| {
+                let id = Some(item.request_id.as_str());
+                held != id
+                    && sending != id
+                    && item
+                        .requester_name
+                        .as_deref()
+                        .is_some_and(|requester| requester.eq_ignore_ascii_case(name))
+                    && !owner_inbox_expired(item, now)
+            })
+            .collect()
+    }
+
+    /// What a session's request card shows, or none when nothing waits.
+    pub fn banner(
+        &self,
+        agent: Option<&str>,
+        origin: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Option<OwnerInboxBanner> {
+        let open = self.waiting_from(agent, now);
+        let came = origin.and_then(|id| open.iter().find(|item| item.request_id == id));
+        let item = came.or(open.first())?;
+        Some(OwnerInboxBanner {
+            item: (*item).clone(),
+            more: open.len() - 1,
+            from_inbox: came.is_some(),
+        })
+    }
+
+    /// The decision held for one of a session's requests, for the
+    /// just-decided row with Undo.
+    pub fn held_decision(&self, agent: Option<&str>) -> Option<&OwnerInboxHeld> {
+        let name = agent?;
+        self.held.as_ref().filter(|held| {
+            held.item
+                .requester_name
+                .as_deref()
+                .is_some_and(|requester| requester.eq_ignore_ascii_case(name))
+        })
     }
 
     /// The request the detail shows: the one opened, or the first listed.
