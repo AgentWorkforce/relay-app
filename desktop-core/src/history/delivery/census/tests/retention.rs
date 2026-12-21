@@ -148,15 +148,32 @@ fn missing_old_writer_journal_batch_requires_a_full_census() {
 fn expired_journal_cursor_requires_a_full_census() {
     let (directory, conn) = store();
     let job_id = job(&conn);
-    expired(&conn, 1025);
+    expired(&conn, 1);
     refresh(&conn).unwrap();
     let history = history(&directory);
-    for batch in 0..1027 {
-        if evict(&history, 1).sessions == 1 {
-            break;
-        }
-        assert!(batch < 1026, "the expired session must finish draining");
-    }
+    assert_eq!(evict(&history, 1).sessions, 0);
+
+    // Fill the journal with copies of the first real batch in one transaction.
+    // The next real eviction crosses the 1,024-generation retention boundary.
+    let evidence = crate::history::delivery::test_evidence(&conn);
+    evidence
+        .execute_batch(
+            "BEGIN;
+             WITH RECURSIVE batches(n) AS (
+                 VALUES(2) UNION ALL SELECT n + 1 FROM batches WHERE n < 1024
+             )
+             INSERT INTO retention_changes(generation, identities)
+             SELECT printf('%020d', n), identities FROM batches, retention_changes
+             WHERE generation = printf('%020d', 1);
+             UPDATE store_settings SET value='1024' WHERE key='retention.catalog_generation';
+             COMMIT;",
+        )
+        .unwrap();
+    assert_eq!(history.retention_generation().unwrap(), 1024);
+    assert!(history.retention_changes_since(0).unwrap().sessions.is_some());
+    assert_eq!(evict(&history, 1).sessions, 1);
+    assert_eq!(history.retention_generation().unwrap(), 1025);
+    assert!(history.retention_changes_since(1).unwrap().sessions.is_some());
     assert!(history
         .retention_changes_since(0)
         .unwrap()

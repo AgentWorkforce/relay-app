@@ -310,10 +310,16 @@ fn failed_remote_listing_keeps_provider_interval_pacing() {
         ..short()
     };
     let worker = start(&directory, &stopped, &shared, &options);
+    // A newly created marker can still be empty. Wait for the worker to
+    // finish publishing the failure before testing the next five passes.
     eventually(
-        "failed listing marker written",
+        "failed listing published",
         Duration::from_secs(5),
-        || db.with_extension("remote-enumerated").exists(),
+        || shared.remote_catalogued.load(Ordering::Relaxed),
+    );
+    assert_eq!(
+        crate::history::probe::remote_sources::last_enumeration(&db).failed(),
+        1
     );
     for _ in 0..5 {
         assert!(enumerate(&db, &home, || false).unwrap().is_none());
