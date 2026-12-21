@@ -157,10 +157,12 @@ struct WorkspaceShell<Content: View>: View {
             .buttonStyle(CloudControlStyle(flat: true, height: 28, horizontalPadding: 0))
             .zoomPadding(.leading, 58).zoomPadding(.trailing, 12)
             .zoomFrame(width: showsSidebar ? WorkspaceNavigation.width - 18 : 230)
-            if model.page == .home {
-                // The Orchestrator's title bar has no title.
+            if model.page == .home || model.page == .ownerInbox {
+                // The Orchestrator's and the Inbox's title bars have no
+                // title: the Orchestrator names itself, and the Inbox's
+                // search and filter head its list (spec Part B §1.1).
                 Spacer(minLength: 0)
-            } else if model.page.isMachine || model.page == .ownerInbox {
+            } else if model.page.isMachine {
                 Breadcrumbs { BreadcrumbCurrent(title: model.page.title) }
             } else if model.page == .chat {
                 Button("Sessions") { model.showLocalSessions() }

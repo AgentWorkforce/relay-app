@@ -402,7 +402,9 @@ impl App {
             _ => None,
         };
         let current = match page {
-            Page::Home => String::new(),
+            // The Orchestrator names itself; the Inbox's search and filter
+            // head its list (spec Part B §1.1).
+            Page::Home | Page::OwnerInbox => String::new(),
             Page::Machine => self.shown_machine_name(),
             Page::Settings(pane) => pane.title().to_string(),
             _ if session => String::new(),
