@@ -142,6 +142,7 @@ pub(super) fn build(app: &App) -> OwnerInboxPage {
         details: Cell::new(false),
         raw: Cell::new(false),
         undo_window: Cell::new(OWNER_INBOX_UNDO_WINDOW),
+        session_origin: RefCell::default(),
     }
 }
 
@@ -209,6 +210,7 @@ impl App {
         let Some(shell) = self.shell() else {
             return;
         };
+        self.render_session_request();
         let page = &shell.owner_inbox;
         let data = self.with_state(|state| state.owner_inbox.clone());
         let now = Utc::now();
@@ -452,10 +454,11 @@ impl App {
                 summary.append(&quote);
             }
             if let Some(requester) = item.requester_name.clone() {
+                let from = done.is_none().then(|| item.request_id.clone());
                 let link = widgets::button(
                     &format!("{OWNER_INBOX_SEE_IN_SESSION} \u{2197}"),
                     &["flat", "owner-inbox-link"],
-                    self.on(move |app| app.open_owner_inbox_session(&requester)),
+                    self.on(move |app| app.open_owner_inbox_session(&requester, from.as_deref())),
                 );
                 link.set_halign(gtk::Align::Start);
                 summary.append(&link);

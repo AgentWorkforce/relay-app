@@ -229,6 +229,7 @@ struct LocalTranscriptView: View {
     private var conversation: some View {
             VStack(spacing: 0) {
                 AskOrchestratorBar(scope: "this session", sessionRow: transcript.row, transcriptEntries: transcript.entries)
+                SessionRequestCard(agent: session?.registration?.name)
                 TranscriptScroll(transcript: transcript, topInset: model.skipPanel.isEnabled ? 0 : 40)
                 if let chatActivity {
                     chatControls(chatActivity)

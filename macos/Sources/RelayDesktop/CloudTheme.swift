@@ -64,6 +64,8 @@ enum CloudTheme {
     static let dangerFillHover = color(0xf6d8da, 0x3f2a37)
     /// Approved and Answered: green 16 %.
     static let successFill = color(0xdbf0e9, 0x1c3839)
+    /// Amber 12 % over the fill: the request card at the top of a session.
+    static let warningFill = color(0xece6d8, 0x2f3129)
 
     static func previewBackground(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x0f1b29 : 0xffffff)) }
     static func previewPanel(dark: Bool) -> Color { Color(nsColor: rgb(dark ? 0x1a2633 : 0xf4f4f5)) }
